@@ -10,6 +10,37 @@ enum UITestWait {
   static let timeout: TimeInterval = 30
 }
 
+/// Layout limits known before the app launches (beid#878). A test whose
+/// coverage needs a window this device can never give the app skips before
+/// `launch()`, so a skipped case never launches or terminates the app. Each
+/// limit only rules out geometry the app window cannot reach, so it never
+/// skips a case the post-launch guard would run; those guards stay in place.
+enum UITestLayoutLimits {
+  /// `ios/project.yml` declares landscape only under
+  /// `UISupportedInterfaceOrientations~ipad`. The runner is built for both
+  /// device families, so its idiom is the device's own.
+  static var appCanBecomeWiderThanTall: Bool {
+    UIDevice.current.userInterfaceIdiom == .pad
+  }
+
+  /// The widest window the app can have here, or nil when no limit is known.
+  /// A portrait-only app is no wider than the screen's portrait width. The
+  /// screen comes from the runner's own scene, so no other app is queried;
+  /// without exactly one screen the post-launch check alone decides.
+  static var maximumAppWindowWidth: CGFloat? {
+    guard !appCanBecomeWiderThanTall else { return nil }
+    let screens = Set(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen })
+    guard screens.count == 1, let bounds = screens.first?.bounds, !bounds.isEmpty else { return nil }
+    return min(bounds.width, bounds.height)
+  }
+
+  /// True only when a known limit rules the width out; unknown means launch.
+  static func appWindowCannotReach(width: CGFloat) -> Bool {
+    guard let limit = maximumAppWindowWidth else { return false }
+    return limit < width
+  }
+}
+
 enum ControlledDemoPhase: String {
   case sensing, eventFound, recording
 }
@@ -106,6 +137,7 @@ extension XCUIElement {
   /// Check its full frame as well as the accessibility hit test.
   func scrollToHittable(
     in app: XCUIApplication, within scrollView: XCUIElement,
+    ignoringBackgroundTabBar: Bool = false,
     file: StaticString = #filePath, line: UInt = #line
   ) {
     scrollView.assertExists(file: file, line: line)
@@ -114,7 +146,7 @@ extension XCUIElement {
     var drags = 0
     for _ in 0..<5 {
       let scrollFrame = scrollView.frame
-      let visible = app.visibleScrollFrame(for: scrollFrame)
+      let visible = app.visibleScrollFrame(for: scrollFrame, ignoringBackgroundTabBar: ignoringBackgroundTabBar)
       let target = frame
       guard !visible.isEmpty, !target.isEmpty, !visible.contains(target) else { break }
       scrollView.drag(in: visible, scrollFrame: scrollFrame, upward: target.minY >= visible.minY)
@@ -122,7 +154,9 @@ extension XCUIElement {
     }
 
     let (state, passed, target) = waitForState {
-      $0 && scrollView.exists && app.visibleScrollFrame(for: scrollView.frame).contains(self.frame) && self.isHittable
+      $0 && scrollView.exists && app.visibleScrollFrame(
+        for: scrollView.frame, ignoringBackgroundTabBar: ignoringBackgroundTabBar
+      ).contains(self.frame) && self.isHittable
     }
     XCTAssertTrue(
       passed,
@@ -144,14 +178,15 @@ extension XCUIElement {
 }
 
 extension XCUIApplication {
-  func visibleScrollFrame(for scrollFrame: CGRect) -> CGRect {
+  func visibleScrollFrame(for scrollFrame: CGRect, ignoringBackgroundTabBar: Bool = false) -> CGRect {
     let window = windows.firstMatch
     let viewport = scrollFrame.intersection(window.frame)
     guard !viewport.isEmpty else { return .null }
     let navigationBar = window.navigationBars.firstMatch
     let tabBar = window.tabBars.firstMatch
     let navigationFrame = navigationBar.exists ? navigationBar.frame : .null
-    let tabFrame = tabBar.exists ? tabBar.frame : .null
+    // The presenting screen can keep its tab bar in the accessibility tree behind a sheet.
+    let tabFrame = !ignoringBackgroundTabBar && tabBar.exists ? tabBar.frame : .null
 
     // Only bars on the corresponding edge can cover the central drag path.
     let top = navigationFrame.intersects(viewport) && navigationFrame.midY < viewport.midY &&

@@ -304,15 +304,27 @@ struct VenueSignedServingView: View {
           }
         }
         keyValueRow("Until") {
-          Text(verbatim: fixtureCode != nil ? "THU 10/15 18:00 JST" : Self.instantText(viewModel.broadcastUntilUnixSeconds ?? stopAtUnixSeconds))
+          // Current permit end: the exclusive stop of the permit that is ready
+          // or on the radio. The loaded chain's end can be later, but the next
+          // lease is installed only after it has been evaluated, and a new
+          // chain only after it has been fetched and verified.
+          Text(verbatim: fixtureCode != nil ? "THU 10/15 18:00 JST" : Self.instantText(stopAtUnixSeconds))
             .beidTextStyle(DS.Font.Library.labelMono11Time)
             .accessibilityIdentifier("venue.until")
         }
         keyValueRow("Remaining") {
           TimelineView(.periodic(from: .now, by: 1)) { context in
-            Text(remainingText(at: context.date, until: viewModel.broadcastUntilUnixSeconds ?? stopAtUnixSeconds))
+            Text(remainingText(at: context.date, until: stopAtUnixSeconds))
               .beidTextStyle(DS.Font.Library.labelMono11Time)
               .accessibilityIdentifier("venue.remaining")
+          }
+        }
+        if fixtureCode == nil, let packEnd = viewModel.broadcastUntilUnixSeconds,
+           packEnd > stopAtUnixSeconds {
+          keyValueRow("Pack schedule ends") {
+            Text(verbatim: Self.instantText(packEnd))
+              .beidTextStyle(DS.Font.Library.labelMono11Time)
+              .accessibilityIdentifier("venue.pack-schedule-end")
           }
         }
       case .idle:
@@ -401,11 +413,13 @@ struct VenueSignedServingView: View {
         statusMessage(refreshFailureMessage(failure))
       } else if viewModel.isRefreshing {
         statusMessage("Refreshing the pack. The current valid announcement stays in use until its end.")
+      } else if isBroadcasting && viewModel.noNewerPack {
+        statusMessage("No newer pack is available.")
       }
       if viewModel.storedSourceDescription != nil, fixtureCode == nil, !isReady {
-        textAction(isBroadcasting ? "Refresh pack" : "Load saved pack", identifier: "Refresh pack") {
+        textAction(isBroadcasting ? "Check for pack update" : "Load saved pack", identifier: "Refresh pack") {
           requestTask?.cancel()
-          requestTask = Task { await viewModel.restoreFromStorage() }
+          requestTask = Task { await viewModel.performPackAction() }
         }
       }
       if effectiveRadio.state == .advertisingRequested {
@@ -538,7 +552,7 @@ struct VenueSignedServingView: View {
   private func remainingText(at date: Date, until end: Int64) -> String {
     let seconds = fixtureCode != nil ? 8_040 : max(0, end - Int64(date.timeIntervalSince1970.rounded(.up)))
     let duration = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
-    return String(localized: "venue.remaining", defaultValue: "\(duration) left", comment: "Time left in the loaded valid broadcast chain.")
+    return String(localized: "venue.remaining", defaultValue: "\(duration) left", comment: "Time left until the current permit end, the exclusive stop of the announcement that is ready or on the air. Not the end of the whole pack schedule.")
   }
 
   private func shortEventId(_ value: String) -> String {
@@ -637,6 +651,7 @@ struct VenueSignedServingView: View {
 
   private func refreshFailureMessage(_ failure: VenueRefreshFailure) -> LocalizedStringKey {
     switch failure {
+    case .noUpdateSource: return "This saved pack has no source for checking updates."
     case .acquisition(let reason): return message(for: reason)
     case .rejected(let reason): return message(for: reason)
     case .anotherEvent: return "The refreshed pack is for another event. The loaded pack was kept."
