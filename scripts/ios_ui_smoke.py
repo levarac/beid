@@ -265,6 +265,8 @@ def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_
     else:
         ui = selected_full_ui(ui, scope)
         ui_lanes = ui_shard_lanes(manifest.get("shards"))
+        if scope == "release-gate" and len(ui_lanes) != 2:
+            raise ValueError("release UI gate requires exactly two shards")
         if Counter(test for shard in ui_lanes.values() for test in shard) != Counter(ui):
             raise ValueError("UI shard union has a gap or duplicate")
         lanes = {"unit": unit, **ui_lanes}

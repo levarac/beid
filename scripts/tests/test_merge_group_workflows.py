@@ -29,14 +29,17 @@ def expression_value(expression, *, event, ref, sha="a" * 40, pr=None, labels=No
         "github.workflow": "PR CI",
         "github.event.pull_request.number": pr or "",
         "github.event.pull_request.head.sha": "b" * 40 if pr else "",
+        "github.event.pull_request.base.ref": "",
+        "github.event.merge_group.base_ref": "",
         "github.event.pull_request.base.sha": "c" * 40 if pr else "",
         "github.event.pull_request.labels": labels,
     }
     values.update(bindings or {})
-    expression = expression.replace(
-        "contains(github.event.pull_request.labels.*.name, 'ci:full-ui')",
-        repr(labels is not None and any(label["name"] == "ci:full-ui" for label in labels)),
-    )
+    for name in ("ci:full-ui", "ci:gate-ui"):
+        expression = expression.replace(
+            f"contains(github.event.pull_request.labels.*.name, '{name}')",
+            repr(labels is not None and any(label["name"] == name for label in labels)),
+        )
     expression = re.sub(r"(?:github|inputs|needs|steps|matrix|env)(?:\.[\w-]+)+", lambda m: repr(values[m[0]]), expression)
     expression = expression.replace("null", "None").replace("&&", " and ").replace("||", " or ")
     expression = re.sub(r"!(?!=)", " not ", expression)

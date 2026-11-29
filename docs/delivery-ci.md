@@ -182,7 +182,10 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     merge groups, the UI shards run the methods in
     `ios/ci/release-ui-gate.json`. All unit tests run. The full compiled UI
     inventory stays in the manifest and the aggregate verifies exact shard
-    membership against the checked-in gate. An explicit `ci:full-ui` label,
+    membership against the checked-in gate. Add `ci:gate-ui` to a release PR
+    to request the 18 UI tests and all unit tests even on smoke or independent
+    paths. Gate runs use two UI shards and one unit job after the build.
+    An explicit `ci:full-ui` label (including when both labels are present),
     main queue, nightly or manual full run covers the complete UI inventory. On `merge_group`, the optional
     classifier is skipped and the required iOS job always executes, including
     documentation-only changes. This reuses the existing non-PR condition and
