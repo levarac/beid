@@ -410,20 +410,35 @@ class AggregateContractTest(unittest.TestCase):
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
             return result, summary.read_text() if summary.exists() else ""
 
-    def test_aggregate_cli_combines_retried_shard_with_previous_lanes(self):
+    def test_aggregate_cli_accepts_one_complete_attempt(self):
+        self.add_ui_shards(4)
+        first = {"build": self.manifest, **self.evidence}
+        result, summary = self.run_aggregate_cli({1: first}, current_attempt=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("all 5 cases accounted for; BeidTests: 1 passed, 0 skipped", summary)
+
+    def test_aggregate_cli_never_combines_a_retried_lane_with_earlier_attempt_lanes(self):
+        # Re-run failed jobs keeps the build and passing lanes at attempt 1.
         self.add_ui_shards(4)
         first = {"build": self.manifest, **self.evidence}
         retry = {"ui-4": first.pop("ui-4")}
-        result, summary = self.run_aggregate_cli({1: first, 2: retry}, current_attempt=2)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("all 5 cases accounted for; BeidTests: 1 passed, 0 skipped", summary)
+        for build_attempt, error in ((1, "build evidence is from attempt 1, not attempt 2"),
+                                     (2, "missing evidence for build attempt 2")):
+            with self.subTest(build_attempt=build_attempt):
+                result, _ = self.run_aggregate_cli({1: first, 2: retry}, current_attempt=2,
+                                                   build_attempt=build_attempt)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(error, result.stderr)
+        rebuilt = {"build": self.manifest, "ui-4": retry["ui-4"]}
+        result, _ = self.run_aggregate_cli({1: first, 2: rebuilt}, current_attempt=2, build_attempt=2)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertRegex(result.stderr, r"evidence for (unit|ui-[123]) is from attempt 1, not attempt 2")
 
     def test_aggregate_cli_rejects_lane_missing_from_all_attempts(self):
         self.add_ui_shards(4)
         first = {"build": self.manifest, **self.evidence}
-        retry = {"ui-4": first.pop("ui-4")}
         del first["ui-3"]
-        result, _ = self.run_aggregate_cli({1: first, 2: retry}, current_attempt=2)
+        result, _ = self.run_aggregate_cli({1: first}, current_attempt=1)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("missing or extra lane artifacts", result.stderr)
 
@@ -439,7 +454,8 @@ class AggregateContractTest(unittest.TestCase):
         for payload, error in ((failed, "test did not pass: BeidUITests/FlowTests/testShard4: Failed"),
                                (None, "missing or extra lane artifacts")):
             with self.subTest(error=error):
-                result, _ = self.run_aggregate_cli({1: first, 2: {"ui-4": payload}}, current_attempt=2)
+                result, _ = self.run_aggregate_cli({1: first, 2: {**first, "ui-4": payload}}, current_attempt=2,
+                                                   build_attempt=2)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(error, result.stderr)
 
@@ -453,7 +469,7 @@ class AggregateContractTest(unittest.TestCase):
     def test_aggregate_cli_rejects_stale_evidence_after_build_rerun(self):
         first = {"build": self.manifest, **self.evidence}
         for missing, error in (("build", "missing evidence for build attempt 2"),
-                               ("ui-2", "evidence for ui-2 predates build attempt 2")):
+                               ("ui-2", "evidence for ui-2 is from attempt 1, not attempt 2")):
             with self.subTest(missing=missing):
                 latest = {lane: payload for lane, payload in first.items() if lane != missing}
                 result, _ = self.run_aggregate_cli({1: first, 2: latest}, current_attempt=2, build_attempt=2)

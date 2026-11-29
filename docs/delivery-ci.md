@@ -290,10 +290,10 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     successful queue attempt's job list must show a passing build-for-testing,
     unit lane, every UI shard and the aggregate's execution-ledger check.
     When GitHub re-runs failed jobs, it lists retained successes with new job
-    IDs and the new attempt number. The push can credit those earlier successes
-    together with the re-run jobs because the queue accepted their combined
-    full-suite evidence for the same workflow run and commit. The push aggregate
-    links to that attempt and the push starts no macOS jobs. An unsuccessful
+    IDs and the new attempt number. The queue aggregate never combines those
+    retained lanes with re-run lanes, so such an attempt does not pass and the
+    push executes the suite itself. The push aggregate links to the successful
+    queue attempt and the push starts no macOS jobs. An unsuccessful
     queue run, a different SHA, an older serial workflow, incomplete evidence
     or an unavailable API causes fresh execution. **Re-run all jobs** on the
     push also executes the suite. This takes effect on main after the release
@@ -351,31 +351,15 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     test paths. Open the original result's activity log to identify the last
     started operation and record the query or screen in the issue.
 
-    For a release PR, the CI owner may retry a failed UI lane once on the
-    original full run. Before retrying, check that the run is complete at
-    attempt 1 on the current PR head. The build, unit lane and all other UI
-    lanes must be successful. Check that the failed lane has complete
-    structured results, its failed cases are outside the PR's changed code
-    paths, and every failure has the exact query-timeout message above.
-    Assertion failures, launch or termination errors, and missing or mixed
-    evidence follow the normal failure investigation.
-
-    Retain the first failing job link, manifest, structured result and raw
-    `.xcresult` under their original attempt-1 names. Save a copy of the first
-    failure artifacts with their SHA-256 digests before retrying, and confirm
-    the build products and successful lane evidence remain available in Actions.
-    Use **Re-run job** on the failed UI lane. To use the CLI, run
-    `gh run view RUN_ID --repo levarac/beid --attempt 1 --json jobs` and find
-    the failed lane's `databaseId` by its `name`. Pass that ID to
-    `gh run rerun RUN_ID --job FAILED_JOB_ID --repo levarac/beid`.
-    GitHub reuses the build's products and reruns the dependent checks. The
-    lane runs its full manifest on a fresh simulator with the existing limits.
-
-    Record the two job links, the first failed test IDs and both outcomes.
-    Require the retried lane and the normal aggregate check to pass. Keep a
-    passing retry visible as a recovery in #949 and leave it out of the
-    consecutive clean-run count. If the second attempt fails or is incomplete,
-    leave the run red and investigate the retained evidence.
+    The aggregate accepts evidence from exactly one workflow attempt. Every
+    lane, including the build, must come from the attempt being checked, so
+    **Re-run job** or **Re-run failed jobs** on one UI lane leaves the check
+    red. Before running the workflow again, retain the first failing job link,
+    manifest, structured result and raw `.xcresult` and save a copy with their
+    SHA-256 digests. Then select **Re-run all jobs**. Record a query timeout
+    that passes on the next attempt as a recovery in #949 and leave it out of
+    the consecutive clean-run count. Assertion failures, launch or termination
+    errors, and missing evidence follow the normal failure investigation.
 
     On pushes to `release/1.1.0`, `ios-release-cache-seed.yml` populates the
     Gradle distribution, KMP dependencies and SwiftPM checkouts with the same

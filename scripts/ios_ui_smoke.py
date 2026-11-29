@@ -539,14 +539,19 @@ def main() -> int:
                     raise ValueError("missing or invalid build attempt")
                 if "build" not in latest or latest["build"][0] != build_attempt:
                     raise ValueError(f"missing evidence for build attempt {build_attempt}")
+                if build_attempt != args.attempt:
+                    raise ValueError(f"build evidence is from attempt {build_attempt}, not attempt {args.attempt}; "
+                                     "select Re-run all jobs")
 
             # Select folders before reading results so missing or failed evidence
             # from the latest attempt cannot be replaced by an older success.
+            # One verdict uses one attempt: lanes retained from an earlier
+            # attempt are never combined with lanes executed in this one.
             evidence, manifest = {}, None
             for lane, (attempt, folder) in latest.items():
-                # Rerunning the build also reruns all jobs that depend on it.
-                if attempt < build_attempt:
-                    raise ValueError(f"evidence for {lane} predates build attempt {build_attempt}")
+                if attempt != args.attempt:
+                    raise ValueError(f"evidence for {lane} is from attempt {attempt}, not attempt {args.attempt}; "
+                                     "select Re-run all jobs")
                 if lane == "build":
                     manifest = json.loads((folder / "manifest.json").read_text())
                     # Old build artifacts lack the scope field. New artifacts
