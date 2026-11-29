@@ -727,6 +727,44 @@ func waitForStoredSubmissionState(
   )
 }
 
+#if DEBUG
+/// Waits for `runtime` to settle, then requires `expected` in the store.
+///
+/// The runtime adds a record to its in-flight set before it posts or looks
+/// up a receipt, and removes it only after it has handled the answer: the
+/// verified receipt is stored, or the failure is recorded. "Nothing in flight"
+/// therefore means the outcome is final, whichever it is. Waiting for that,
+/// instead of polling for `expected` under a fixed budget, keeps a passing run
+/// independent of how long receipt verification takes on the host (beid#754),
+/// and a wrong outcome fails as soon as the runtime settles.
+@MainActor
+func waitForSettledSubmissionState(
+  _ expected: ReportSubmissionState,
+  at fileURL: URL,
+  runtime: ReportSubmissionRuntime,
+  server: StubOperatorServer
+) async throws {
+  let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+    runtime.activeSubmissionCountForTesting == 0
+  }
+  let state = ReportSubmissionStore(fileURL: fileURL).records.first?.submissionState
+  guard settled else {
+    throw StubOperatorError.submissionStateTimedOut(
+      expected: expected.rawValue,
+      diagnostics: "runtime still had a submission in flight after the \(SubmissionTestWait.hangGuard)s hang guard; " +
+        "last state \(state?.rawValue ?? "no record"); \(server.timeoutDiagnostics)"
+    )
+  }
+  guard state == expected else {
+    throw StubOperatorError.submissionSettledInWrongState(
+      expected: expected.rawValue,
+      actual: state?.rawValue ?? "no record",
+      diagnostics: server.diagnostics
+    )
+  }
+}
+#endif
+
 @MainActor
 func waitForSubmissionJoin(_ coordinator: SensingCoordinator, eventIdHex: String) async throws {
   if try await SubmissionTestWait.until({
@@ -749,6 +787,7 @@ enum StubOperatorError: Error, CustomStringConvertible {
   case startTimedOut(diagnostics: String)
   case requestTimedOut(diagnostics: String)
   case submissionStateTimedOut(expected: String, diagnostics: String)
+  case submissionSettledInWrongState(expected: String, actual: String, diagnostics: String)
   case joinedStateTimedOut(expected: String, actual: String?, refusal: String)
 
   var description: String {
@@ -759,6 +798,8 @@ enum StubOperatorError: Error, CustomStringConvertible {
       return "stub operator request timeout: \(diagnostics)"
     case let .submissionStateTimedOut(expected, diagnostics):
       return "submission state timeout: expected \(expected); \(diagnostics)"
+    case let .submissionSettledInWrongState(expected, actual, diagnostics):
+      return "submission settled in the wrong state: expected \(expected), got \(actual); \(diagnostics)"
     case let .joinedStateTimedOut(expected, actual, refusal):
       return "join timeout: expected \(expected), actual \(actual ?? "nil"), refusal \(refusal)"
     }
