@@ -175,14 +175,40 @@ internal object Secp256k1 {
      * (c = 2^32 + 977 for p, c < 2^129 for n), so the 512-bit product reduces
      * by folding: hi * 2^256 + lo is congruent to hi * c + lo.
      */
-    private fun modMultiply(left: U256, right: U256, modulus: U256): U256 {
+    private fun modMultiply(left: U256, right: U256, modulus: U256): U256 =
+        modMultiplyCountingFolds(left, right, modulus) {}
+
+    // onFold is inlined; the production call passes an empty lambda, so the
+    // count exists only for the test hook below.
+    private inline fun modMultiplyCountingFolds(
+        left: U256,
+        right: U256,
+        modulus: U256,
+        onFold: () -> Unit,
+    ): U256 {
         require(left < modulus)
         val reduction = when {
             modulus === fieldPrime -> fieldReduction
             modulus === groupOrder -> orderReduction
             else -> throw IllegalArgumentException("unsupported modulus")
         }
-        return reduction.reduce(multiplyFull(left.limbs, right.limbs))
+        return reduction.reduce(multiplyFull(left.limbs, right.limbs), onFold)
+    }
+
+    /**
+     * Test hook: [left] * [right] mod p (when [field]) or mod n, through the
+     * same multiply and reduction as production, with the number of fold
+     * rounds the reduction took. 32-byte big-endian operands; requires
+     * left below the modulus, as production does.
+     */
+    internal fun modMultiplyForTesting(left: ByteArray, right: ByteArray, field: Boolean): Pair<ByteArray, Int> {
+        var folds = 0
+        val product = modMultiplyCountingFolds(
+            U256.fromBytes(left),
+            U256.fromBytes(right),
+            if (field) fieldPrime else groupOrder,
+        ) { folds++ }
+        return product.toByteArray() to folds
     }
 
     /** Schoolbook 256 x 256 -> 512-bit product in 16-bit limbs. */
@@ -230,7 +256,7 @@ internal object Secp256k1 {
             limbs.copyOf(limbs.indexOfLast { it != 0 } + 1)
         }
 
-        fun reduce(product: IntArray): U256 {
+        inline fun reduce(product: IntArray, onFold: () -> Unit): U256 {
             var value = product
             var top = value.indexOfLast { it != 0 }
             while (top >= LIMB_COUNT) {
@@ -245,6 +271,7 @@ internal object Secp256k1 {
                 }
                 value = carry(folded)
                 top = value.indexOfLast { it != 0 }
+                onFold()
             }
             var result = U256.ofLimbs(value.copyOf(LIMB_COUNT))
             // Now result < 2^256 < 2 * modulus, so one subtraction is enough;
