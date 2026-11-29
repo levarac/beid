@@ -281,6 +281,22 @@ jobs:
       products_artifact_name: ${{ steps.package.outputs.artifact_name }}
       evidence_attempt: ${{ steps.initialize.outputs.attempt }}
     steps:
+      - name: Turn off Spotlight indexing
+        # First step, before checkout, build or simulator work: the indexer
+        # (mdworker_shared) otherwise restarts for every product and simulator
+        # write on these 3-CPU runners. Uses no pull request input, so it is
+        # safe on fork pull requests, and it never fails the job.
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          if sudo -n mdutil -a -i off; then
+            mdutil -a -s || true
+          else
+            echo "::warning title=Spotlight::mdutil could not turn off indexing; continuing with it on"
+            mdutil -a -s || true
+          fi
+          exit 0
+
       - name: Initialize CI output path
         id: initialize
         env:
@@ -727,6 +743,22 @@ jobs:
     env:
       TEST_LANE: ${{ matrix.lane }}
     steps:
+      - name: Turn off Spotlight indexing
+        # First step, before checkout, build or simulator work: the indexer
+        # (mdworker_shared) otherwise restarts for every product and simulator
+        # write on these 3-CPU runners. Uses no pull request input, so it is
+        # safe on fork pull requests, and it never fails the job.
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          if sudo -n mdutil -a -i off; then
+            mdutil -a -s || true
+          else
+            echo "::warning title=Spotlight::mdutil could not turn off indexing; continuing with it on"
+            mdutil -a -s || true
+          fi
+          exit 0
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}

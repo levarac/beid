@@ -65,6 +65,29 @@ def run_commands(text: str) -> str:
 
 
 class PrCiIosMacosWorkflowTest(unittest.TestCase):
+    def test_macos_jobs_turn_off_spotlight_before_any_heavy_step(self):
+        jobs = workflow_data(workflow_text())["jobs"]
+        macos = {name: job for name, job in jobs.items()
+                 if str(job.get("runs-on", "")).startswith("xcode")}
+        self.assertEqual(set(macos), {"build", "tests"})
+        heavy = ("actions/checkout", "actions/setup-java", "xcodebuild", "simctl",
+                 "gradlew", "xcodegen")
+        for name, job in macos.items():
+            steps = job["steps"]
+            first = steps[0]
+            self.assertEqual(first.get("name"), "Turn off Spotlight indexing", name)
+            self.assertIn("mdutil -a -i off", first["run"], name)
+            self.assertIn("mdutil -a -s", first["run"], name)
+            self.assertIn("::warning", first["run"], name)
+            self.assertNotIn("continue-on-error", first, name)
+            self.assertTrue(first["run"].rstrip().endswith("exit 0"), name)
+            self.assertLessEqual(int(first["timeout-minutes"]), 2, name)
+            self.assertNotIn("${{", first["run"], name)
+            self.assertNotIn("./", first["run"], name)
+            self.assertNotIn("env", first, name)
+            self.assertFalse(any(word in first.get("uses", "") + first["run"]
+                                 for word in heavy), name)
+
     def test_xcodegen_drift_checks_the_lab_plist_and_generated_project(self):
         script = step_data(workflow_text(), "Verify XcodeGen pin and generated project")["run"]
         target = "git status --porcelain -- Beid.xcodeproj Lab/Info.plist"
