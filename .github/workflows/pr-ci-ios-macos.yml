@@ -778,6 +778,7 @@ jobs:
           printf 'udid=%s\n' "$simulator_udid" >> "$GITHUB_OUTPUT"
 
       - name: Boot shard-owned simulator
+        id: boot
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -827,6 +828,13 @@ jobs:
           python3 -m scripts.ios_ui_smoke verify-lane --lane "$TEST_LANE" \
             --manifest "$CI_OUTPUT_ROOT/manifest.json" --tests-json "$CI_OUTPUT_ROOT/test-tree.json" \
             --summary-json "$CI_OUTPUT_ROOT/test-summary.json" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Report original test failures
+        if: ${{ always() && (steps.boot.outcome == 'failure' || steps.run_tests.outcome == 'failure' || steps.structured.outcome == 'failure') }}
+        run: |
+          python3 -m scripts.ios_first_failure --summary "$CI_OUTPUT_ROOT/test-summary.json" \
+            --boot-outcome "${{ steps.boot.outcome }}" --execution-outcome "${{ steps.run_tests.outcome }}" \
+            --output "$CI_OUTPUT_ROOT/test-first-failures.json" --job-summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload shard test evidence
         if: always()
