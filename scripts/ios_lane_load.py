@@ -1,5 +1,6 @@
 """Collect optional macOS UI shard observations in the lane's isolated output root."""
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -14,11 +15,14 @@ MAX_BYTES = 256 * 1024
 MAX_SAMPLES = 660  # 55-minute job at five seconds per sample
 VM_FIELDS = {"Pageouts": "pageouts", "Swapouts": "swapouts", "Pages occupied by compressor": "compressor_pages"}
 METRICS = {"utc_ms", "monotonic_s", "io_elapsed_s", "cpu_user_pct", "cpu_system_pct", "cpu_idle_pct",
-           "pressure_level", "disk_free_bytes", "top_s", *VM_FIELDS.values()}
+           "pressure_level", "disk_free_bytes", *VM_FIELDS.values()}
+# Written together for one window and dropped together when a row has no room for them.
+PROCESS_FIELDS = ("top_s", "top", "other_pct", "gone", "gone_top")
 LOG_PREFIX = "BEID_UI_LOAD "
 # Bytes one stored row may use on average so that MAX_SAMPLES rows also fit the public log.
 ROW_BUDGET = (MAX_BYTES - 256) // MAX_SAMPLES - len(LOG_PREFIX) - 1
 TOP_N = 5
+GONE_N = 3
 MAX_INT = 2**31 - 1
 # Process names reach the public job log, so only plain executable names pass.
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+() -]{0,31}")
@@ -81,7 +85,13 @@ class ProcessTracker:
         self.previous = self.pending or self.previous
 
     def update(self, output, now):
-        """Return (window seconds, [[name, CPU % of one core, RSS MB], ...]) or None."""
+        """Return the process fields for the window since the last recorded list, or None.
+
+        top: [[name, CPU % of one core, RSS MB], ...] for the TOP_N busiest processes.
+        other_pct: CPU % of one core of every other process visible at the end of the window, so top plus
+        other_pct is all CPU the snapshots can attribute. Time of processes that exited inside the window is
+        not visible; gone and gone_top count the processes of the starting snapshot that are no longer there.
+        """
         current = parse_ps(output)
         if not current:
             return None
@@ -91,29 +101,66 @@ class ProcessTracker:
             self.commit()
             return None
         elapsed = now - previous[0]
+        capacity = elapsed * self.cpus
         used = []
-        for pid, (seconds, rss_kb, name) in current.items():
+        total = 0.0
+        for pid, entry in current.items():
+            seconds, rss_kb, name = entry
             before = previous[1].get(pid)
             # A pid that is new, renamed or whose CPU time went back is a new process: all of its time is recent.
-            if before is not None and before[2] == name and before[0] <= seconds:
+            if same_process(before, entry):
                 seconds -= before[0]
-            pct = round(min(seconds, elapsed * self.cpus) / elapsed * 100)
+            seconds = min(seconds, capacity)
+            total += seconds
+            pct = round(seconds / elapsed * 100)
             if pct > 0:
-                used.append((-pct, pid, [name, min(pct, MAX_INT), min(round(rss_kb / 1024), MAX_INT)]))
-        top = [entry for _, _, entry in sorted(used)[:TOP_N]]
-        return (round(elapsed), top) if top else None
+                used.append((-pct, pid, seconds, [name, min(pct, MAX_INT), min(round(rss_kb / 1024), MAX_INT)]))
+        ranked = sorted(used)[:TOP_N]
+        other = max(0.0, min(total, capacity) - sum(seconds for _, _, seconds, _ in ranked))
+        gone = Counter(before[2] for pid, before in previous[1].items() if not same_process(before, current.get(pid)))
+        fields = {"top_s": min(round(elapsed), MAX_INT), "top": [entry for *_, entry in ranked],
+                  "other_pct": min(round(other / elapsed * 100), MAX_INT), "gone": min(sum(gone.values()), MAX_INT)}
+        if gone:
+            fields["gone_top"] = [[name, min(count, MAX_INT)]
+                                  for name, count in sorted(gone.items(), key=lambda item: (-item[1], item[0]))[:GONE_N]]
+        return fields if fields["top"] or fields["other_pct"] or fields["gone"] else None
 
 
-def public_top(value):
-    if not isinstance(value, list) or not 0 < len(value) <= TOP_N:
+def same_process(before, after):
+    return before is not None and after is not None and before[2] == after[2] and before[0] <= after[0]
+
+
+def bounded(value):
+    return type(value) is int and 0 <= value <= MAX_INT
+
+
+def public_entries(value, limit, numbers):
+    """Validate [[name, int, ...], ...] with at most limit entries; names are filtered again."""
+    if not isinstance(value, list) or len(value) > limit:
         return None
     entries = []
     for entry in value:
-        if not (isinstance(entry, list) and len(entry) == 3
-                and all(type(n) is int and 0 <= n <= MAX_INT for n in entry[1:])):
+        if not (isinstance(entry, list) and len(entry) == numbers + 1 and all(map(bounded, entry[1:]))):
             return None
-        entries.append([public_name(entry[0]), entry[1], entry[2]])
+        entries.append([public_name(entry[0]), *entry[1:]])
     return entries
+
+
+def public_top(value):
+    return public_entries(value, TOP_N, 2)
+
+
+def public_processes(record):
+    """Return the validated process fields of a stored row; all are dropped without a valid top."""
+    top = public_top(record.get("top"))
+    if top is None or not bounded(record.get("top_s")):
+        return {}
+    fields = {"top_s": record["top_s"], "top": top}
+    fields.update((key, record[key]) for key in ("other_pct", "gone") if bounded(record.get(key)))
+    gone_top = public_entries(record.get("gone_top"), GONE_N, 1)
+    if gone_top:
+        fields["gone_top"] = gone_top
+    return fields
 
 
 def interval_io(output):
@@ -158,7 +205,7 @@ def sample(root, tracker=None):
     if tracker is not None:
         result = tracker.update(probe("/bin/ps", "-Ao", "pid=,time=,rss=,comm="), time.monotonic())
         if result:
-            row["top_s"], row["top"] = result
+            row.update(result)
     return row
 
 
@@ -178,7 +225,8 @@ def collect(root):
             line = encode(row)
             # Processes ride on bytes the base rows left unused, so they never displace a later sample.
             if "top" in row and output.tell() + len(line) > count * ROW_BUDGET:
-                del row["top"], row["top_s"]
+                for key in PROCESS_FIELDS:
+                    row.pop(key, None)
                 line = encode(row)
             if stop.exists() or output.tell() + len(line) > MAX_BYTES:
                 break
@@ -218,11 +266,7 @@ def finish(root):
                   and type(v) in (int, float) and 0 <= v <= 2**63 - 1}
         if "utc_ms" not in public:
             continue
-        top = public_top(record.get("top"))
-        if top and "top_s" in public:
-            public["top"] = top
-        else:
-            public.pop("top_s", None)
+        public.update(public_processes(record))
         text = LOG_PREFIX + json.dumps(public, separators=(",", ":"))
         if rows == MAX_SAMPLES or len(text) + 1 > remaining:
             break
