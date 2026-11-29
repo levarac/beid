@@ -17,6 +17,8 @@ internal object Secp256k1 {
     private val fieldSquareRootExponent = hex("3FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFBFFFFF0C")
     private val fieldInverseExponent = hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2D")
     private val orderInverseExponent = hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD036413F")
+    private val fieldReduction = PseudoMersenneReduction(fieldPrime)
+    private val orderReduction = PseudoMersenneReduction(groupOrder)
 
     internal fun isValidCompressedPublicKey(publicKey: ByteArray): Boolean {
         return try {
@@ -164,14 +166,92 @@ internal object Secp256k1 {
         return result
     }
 
+    /**
+     * left * right mod modulus, for left < modulus and any 256-bit right (the
+     * same contract as the former double-and-add loop, which required
+     * left < modulus through modAdd and reduced right implicitly).
+     *
+     * Both moduli this object uses have the form 2^256 - c with a small c
+     * (c = 2^32 + 977 for p, c < 2^129 for n), so the 512-bit product reduces
+     * by folding: hi * 2^256 + lo is congruent to hi * c + lo.
+     */
     private fun modMultiply(left: U256, right: U256, modulus: U256): U256 {
-        var result = U256.ZERO
-        var addend = left
-        for (bit in 0 until 256) {
-            if (right.bitAt(bit)) result = modAdd(result, addend, modulus)
-            addend = modAdd(addend, addend, modulus)
+        require(left < modulus)
+        val reduction = when {
+            modulus === fieldPrime -> fieldReduction
+            modulus === groupOrder -> orderReduction
+            else -> throw IllegalArgumentException("unsupported modulus")
         }
+        return reduction.reduce(multiplyFull(left.limbs, right.limbs))
+    }
+
+    /** Schoolbook 256 x 256 -> 512-bit product in 16-bit limbs. */
+    private fun multiplyFull(left: IntArray, right: IntArray): IntArray {
+        // Each column sums at most 16 products below 2^32, so a Long never overflows.
+        val columns = LongArray(2 * LIMB_COUNT)
+        for (i in 0 until LIMB_COUNT) {
+            val a = left[i].toLong()
+            if (a == 0L) continue
+            for (j in 0 until LIMB_COUNT) {
+                columns[i + j] += a * right[j].toLong()
+            }
+        }
+        return carry(columns)
+    }
+
+    /** Propagates carries so every limb is below 2^16; adds limbs as needed. */
+    private fun carry(columns: LongArray): IntArray {
+        val result = IntArray(columns.size + 3)
+        var carry = 0L
+        for (index in result.indices) {
+            val value = (if (index < columns.size) columns[index] else 0L) + carry
+            result[index] = (value and LIMB_MASK.toLong()).toInt()
+            carry = value ushr LIMB_BITS
+        }
+        check(carry == 0L)
         return result
+    }
+
+    private class PseudoMersenneReduction(private val modulus: U256) {
+        /** c = 2^256 - modulus, least significant limb first, trailing zeros dropped. */
+        private val c: IntArray = run {
+            val limbs = IntArray(LIMB_COUNT)
+            var borrow = 0
+            for (index in 0 until LIMB_COUNT) {
+                var difference = -modulus.limbs[index] - borrow
+                if (difference < 0) {
+                    difference += LIMB_BASE
+                    borrow = 1
+                } else {
+                    borrow = 0
+                }
+                limbs[index] = difference
+            }
+            limbs.copyOf(limbs.indexOfLast { it != 0 } + 1)
+        }
+
+        fun reduce(product: IntArray): U256 {
+            var value = product
+            var top = value.indexOfLast { it != 0 }
+            while (top >= LIMB_COUNT) {
+                // Each fold shrinks the value by 256 - bitLength(c) bits, so
+                // this ends after at most four rounds for either modulus.
+                val folded = LongArray(maxOf(LIMB_COUNT, top + 1 - LIMB_COUNT + c.size) + 1)
+                for (index in 0 until LIMB_COUNT) folded[index] = value[index].toLong()
+                for (index in LIMB_COUNT..top) {
+                    val high = value[index].toLong()
+                    if (high == 0L) continue
+                    for (j in c.indices) folded[index - LIMB_COUNT + j] += high * c[j].toLong()
+                }
+                value = carry(folded)
+                top = value.indexOfLast { it != 0 }
+            }
+            var result = U256.ofLimbs(value.copyOf(LIMB_COUNT))
+            // Now result < 2^256 < 2 * modulus, so one subtraction is enough;
+            // the loop keeps the bound explicit.
+            while (result >= modulus) result -= modulus
+            return result
+        }
     }
 
     private fun multiplyBySmall(value: U256, factor: Int, modulus: U256): U256 {
@@ -202,7 +282,7 @@ internal object Secp256k1 {
         }
     }
 
-    private class U256 private constructor(private val limbs: IntArray) : Comparable<U256> {
+    private class U256 private constructor(val limbs: IntArray) : Comparable<U256> {
         override fun compareTo(other: U256): Int {
             for (index in limbs.lastIndex downTo 0) {
                 if (limbs[index] != other.limbs[index]) return limbs[index] - other.limbs[index]
@@ -253,6 +333,11 @@ internal object Secp256k1 {
 
         companion object {
             val ZERO = U256(IntArray(LIMB_COUNT))
+
+            fun ofLimbs(limbs: IntArray): U256 {
+                require(limbs.size == LIMB_COUNT && limbs.all { it in 0 until LIMB_BASE })
+                return U256(limbs)
+            }
             val ONE = fromLong(1)
 
             fun fromLong(value: Long): U256 {
