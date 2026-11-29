@@ -78,3 +78,117 @@ class IOSLaneLoadTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual(result.stderr, "")
             self.assertEqual(result.stdout.strip(), 'BEID_UI_LOAD {"sampling_error":1}')
+
+
+def ps_output(*rows, cut=False):
+    text = "".join(f"{pid:>6} {cpu:>10} {rss:>8} {comm}\n" for pid, cpu, rss, comm in rows)
+    return text[:-5] if cut else text
+
+
+class IOSLaneProcessTests(unittest.TestCase):
+    def test_parsing_keeps_base_names_with_spaces_and_drops_a_cut_last_line(self):
+        output = ps_output((1, "0:01.50", 2048, "/sbin/launchd"),
+                           (42, "1:02:03.25", 4096, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+                           (77, "123:04.00", 100, "/usr/bin/simctl"), cut=True)
+        self.assertEqual(ios_lane_load.parse_ps(output), {
+            1: (1.5, 2048, "launchd"),
+            42: (3723.25, 4096, "Google Chrome"),
+        })
+        self.assertEqual(ios_lane_load.cpu_seconds("2-01:00:00.5"), 2 * 86400 + 3600.5)
+        for bad in ("", "1.5", "a:01.00", "1:2:3:4.0", "x-1:00.0"):
+            self.assertIsNone(ios_lane_load.cpu_seconds(bad))
+
+    def test_top_uses_cpu_time_between_samples(self):
+        tracker = ios_lane_load.ProcessTracker(cpus=3)
+        first = ps_output((10, "0:10.00", 1024, "/a/XCTRunner"), (11, "0:20.00", 2048, "/b/Simulator"),
+                          (12, "0:05.00", 512, "/c/gone"), (13, "0:30.00", 512, "/d/old"))
+        self.assertIsNone(tracker.update(first, 100.0))
+        # pid 12 disappears, pid 13 is reused by another program, pid 14 is new.
+        second = ps_output((10, "0:14.00", 1024, "/a/XCTRunner"), (11, "0:20.50", 3072, "/b/Simulator"),
+                           (13, "0:01.00", 256, "/d/new"), (14, "0:02.00", 10240, "/e/xcodebuild"))
+        self.assertEqual(tracker.update(second, 105.0), (5, [
+            ["XCTRunner", 80, 1], ["xcodebuild", 40, 10], ["new", 20, 0], ["Simulator", 10, 3]]))
+
+    def test_an_unrecorded_list_is_folded_into_the_next_window(self):
+        tracker = ios_lane_load.ProcessTracker(cpus=1)
+        tracker.update(ps_output((5, "0:00.00", 0, "a")), 0.0)
+        self.assertEqual(tracker.update(ps_output((5, "0:01.00", 0, "a")), 5.0), (5, [["a", 20, 0]]))
+        # Not committed: the next window still starts at 0 s.
+        self.assertEqual(tracker.update(ps_output((5, "0:04.00", 0, "a")), 10.0), (10, [["a", 40, 0]]))
+        tracker.commit()
+        self.assertEqual(tracker.update(ps_output((5, "0:09.00", 0, "a")), 15.0), (5, [["a", 100, 0]]))
+
+    def test_top_keeps_five_and_caps_at_all_cpus(self):
+        tracker = ios_lane_load.ProcessTracker(cpus=2)
+        rows = [(pid, "0:00.00", 0, f"p{pid}") for pid in range(1, 9)]
+        tracker.update(ps_output(*rows), 0.0)
+        later = [(pid, f"0:{pid:02d}.00", 0, f"p{pid}") for pid in range(1, 8)] + [(8, "9:00.00", 0, "p8")]
+        _, top = tracker.update(ps_output(*later), 10.0)
+        self.assertEqual([entry[:2] for entry in top], [["p8", 200], ["p7", 70], ["p6", 60], ["p5", 50], ["p4", 40]])
+
+    def test_failing_probe_leaves_the_field_absent_and_keeps_the_last_snapshot(self):
+        tracker = ios_lane_load.ProcessTracker(cpus=1)
+        tracker.update(ps_output((5, "0:00.00", 0, "a")), 0.0)
+        self.assertIsNone(tracker.update("", 5.0))
+        self.assertIsNone(tracker.update("garbage\n", 5.0))
+        self.assertEqual(tracker.update(ps_output((5, "0:05.00", 0, "a")), 10.0), (10, [["a", 50, 0]]))
+        with tempfile.TemporaryDirectory() as root, patch.object(ios_lane_load, "probe", return_value=""):
+            self.assertNotIn("top", ios_lane_load.sample(Path(root), tracker))
+
+    def test_names_that_could_forge_log_lines_become_the_placeholder(self):
+        for name in ("Simulator", "Google Chrome Helper (GPU)", "com.apple.CoreSimulator.CoreSimulatorService"[:32]):
+            self.assertEqual(ios_lane_load.public_name(name), name)
+        for name in ("evil\n::error::x", "a::b", "café", "日本語", "-zsh", "tab\tname", "x" * 33, "", None, 7):
+            self.assertEqual(ios_lane_load.public_name(name), "?")
+        self.assertEqual(ios_lane_load.parse_ps(ps_output((3, "0:01.00", 0, "/x/café")))[3][2], "?")
+
+    def test_public_log_revalidates_stored_processes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rows = [{"utc_ms": 1, "top_s": 5, "top": [["ok", 5, 2], ["bad\n::warning::", 3, 1]]},
+                    {"utc_ms": 2, "top_s": 5, "top": [["ok", "5", 2]]},
+                    {"utc_ms": 3, "top_s": 5, "top": [["ok", 1, 1]] * 6},
+                    {"utc_ms": 4, "top": "launchd"}, {"utc_ms": 5, "top": [["ok", 1, 1]]}]
+            (root / "ui-load.live").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            lines = recorded(root).splitlines()
+        self.assertEqual(lines[1:6], ['BEID_UI_LOAD {"utc_ms":1,"top_s":5,"top":[["ok",5,2],["?",3,1]]}',
+                                      'BEID_UI_LOAD {"utc_ms":2}', 'BEID_UI_LOAD {"utc_ms":3}',
+                                      'BEID_UI_LOAD {"utc_ms":4}', 'BEID_UI_LOAD {"utc_ms":5}'])
+        self.assertTrue(all(line.startswith("BEID_UI_LOAD {") for line in lines))
+
+    def test_all_samples_fit_with_worst_case_processes(self):
+        top = [["x" * 32, ios_lane_load.MAX_INT, ios_lane_load.MAX_INT]] * ios_lane_load.TOP_N
+        top_s = ios_lane_load.MAX_INT
+        for disks in (1, 2, 4):
+            base = {"utc_ms": 1764400000000, "monotonic_s": 1234567.123, "io_elapsed_s": 7.002,
+                    "cpu_user_pct": 100, "cpu_system_pct": 100, "cpu_idle_pct": 100, "pressure_level": 4,
+                    "pageouts": 4294967295, "swapouts": 4294967295, "compressor_pages": 4294967295,
+                    "disk_free_bytes": 999999999999999}
+            for d in range(disks):
+                base.update({f"disk{10 + d}_tps": 99999, f"disk{10 + d}_MB_s": 9999.99})
+            with self.subTest(disks=disks):
+                plain, plain_rows = self.collected(base)
+                stored, with_top = self.collected(dict(base, top_s=top_s, top=top))
+                self.assertLessEqual(len(stored.encode()), ios_lane_load.MAX_BYTES)
+                # Processes never cost a base sample, whatever the number of disks.
+                self.assertEqual(with_top.splitlines()[-1], plain_rows.splitlines()[-1])
+                self.assertEqual([json.loads(line)["utc_ms"] for line in stored.splitlines()],
+                                 [json.loads(line)["utc_ms"] for line in plain.splitlines()])
+                if disks <= 2:
+                    self.assertEqual(with_top.splitlines()[-1],
+                                     'BEID_UI_LOAD {"samples":%d}' % ios_lane_load.MAX_SAMPLES)
+                    self.assertGreater(stored.count('"top"'), 0)
+                else:  # Four disks at their widest already exceed the row budget without processes.
+                    self.assertGreater(len(json.dumps(base, separators=(",", ":"))), ios_lane_load.ROW_BUDGET)
+                    self.assertEqual(stored.count('"top"'), 0)
+
+    def collected(self, row):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(ios_lane_load, "sample", lambda *_: dict(row)), \
+                    patch.object(ios_lane_load.time, "sleep"):
+                ios_lane_load.collect(root)
+            stored = (root / "ui-load.live").read_text()
+            output = recorded(root)
+        self.assertLessEqual(len(output.encode()), ios_lane_load.MAX_BYTES)
+        return stored, output
