@@ -217,9 +217,11 @@ final class EventMembershipUITests: XCTestCase {
   }
 
   // Removed testNativeBackDuringPendingCodeEntryIgnoresLateCompletion (beid#993).
-  // A late lookup after Back on the scan route is covered by
-  // EventCodeLookupJoinIntegrationTests.testScanCodeEntryPopIntentInvalidatesLookupBeforeDisappearance
-  // and testNativeBackLeavesBothScanCodeEntryRoutesUsable below.
+  // testNativeBackLeavesBothScanCodeEntryRoutesUsable below delivers a late
+  // success after native Back on the discovery route and a late failure on
+  // the join-refusal route; EventCodeLookupJoinIntegrationTests
+  // .testScanCodeEntryPopIntentInvalidatesLookupBeforeDisappearance covers
+  // the binding that native Back writes through.
   // Removed flaky hosted gesture tests. Forwarding address: beid#828.
   // testLeadingEdgeSwipeLeavesBothScanCodeEntryRoutesUsable
   // testLeadingEdgeSwipePopsProofDetailBackToCollection
@@ -252,11 +254,13 @@ final class EventMembershipUITests: XCTestCase {
   }
 
   private func assertScanCodeEntryCanPopAndReopen() {
-    let routes: [(String, ScanCodeEntrySource)] = [
-      ("-beid-clock-preflight-fixture", .discovery),
-      ("-beid-join-refusal-fixture", .joinRefusal),
+    // A late success after Back must not join; a late failure must not
+    // write an error into the new route. Each route takes one of the two.
+    let routes: [(String, ScanCodeEntrySource, String)] = [
+      ("-beid-clock-preflight-fixture", .discovery, "fixture.code.succeed"),
+      ("-beid-join-refusal-fixture", .joinRefusal, "fixture.code.fail"),
     ]
-    for (fixture, source) in routes {
+    for (fixture, source, lateCompletion) in routes {
       launchCodeProgressFixture(extraArguments: [fixture])
       openScanCodeEntry(from: source)
       app.textFields["Event code"].typeText("ABANDONED\n")
@@ -266,8 +270,9 @@ final class EventMembershipUITests: XCTestCase {
 
       // Each code entry route must return to its own source.
       openScanCodeEntryFromScan(source)
-      app.buttons["fixture.code.fail"].tap()
+      app.buttons[lateCompletion].tap()
       assertCodeReceipt("submissions=1 resumed=1")
+      // assertFreshCodeEntry also requires that Stop sensing does not exist.
       assertFreshCodeEntry()
       // A new route is editable and can submit after the old route's pop.
       app.textFields["Event code"].tap()
@@ -278,6 +283,10 @@ final class EventMembershipUITests: XCTestCase {
       assertCodeReceipt("submissions=2 resumed=2")
       app.staticTexts["eventCode.pending"].assertDisappears()
       XCTAssertTrue(app.textFields["Event code"].isEnabled)
+      // Checked again after the retry, so a join that the late completion
+      // started slowly would still be caught: code entry stays and no
+      // sensing screen was presented.
+      XCTAssertFalse(app.buttons["scan.stop-sensing"].exists, "a late \(lateCompletion) after Back started sensing")
       app.terminate()
     }
   }
