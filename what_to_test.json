@@ -1,6 +1,10 @@
 [
   {
+    "language": "ja",
+    "text": "画面の直しのうち、本線に入った分を載せた確認用ビルドです。前回のビルド 332 からの変更:\n- 計測を終えて記録が保存されたあと、「Record saved」のカードで Done を押すと、2 枚目の確認画面を出さずに Now に戻るか。Now に「Sensing stopped」と保存の案内が出て、Records に新しい記録が載っているか\n- 記録の詳細に DATE の行と「What we send」への案内があるか\n- Bluetooth がオフの時、Now の案内が墨色の文字と赤い点で出るか\n- 初めて記録を送る前の説明で、Privacy Policy がリンクとして見えるか。保存期間の説明が、Levarac の観測オペレーターを使うイベントとそれ以外のオペレーターのイベントを分けて書いているか\nまだ入っていないもの: 参加前と参加中のカードの見分け、Now の次にすることの案内、複数イベントの並べ方、ナビゲーションバーの状態の色、ダークモード。"
+  },
+  {
     "language": "en-US",
-    "text": "This build sends your signed attendance observations to the event's server while you take part, as Android already does. Join the test event from the nearby card, keep the app in front and the screen unlocked for about ten minutes next to the other test phones, and check that Recording starts and the record grows. Tell us if the app says it could not send, or if anything looks different from the last build."
+    "text": "A check build with the screen fixes that are now in the main line. Changes since build 332:\n- After a session ends and the record is saved, Done on the “Record saved” card returns to Now without a second confirmation screen. Now shows “Sensing stopped” with the saved message, and the new record is listed in Records\n- Record detail shows a DATE row and a link to “What we send”\n- With Bluetooth off, the guidance on Now uses ink-colored text with a red dot\n- Before the first upload, the Privacy Policy in the explanation looks like a link, and the retention sentence treats events that use the Levarac observation operator separately from events with other operators\nNot in this build yet: telling the before-join card from the joined card, next-step guidance on Now, the multi-event layout, the navigation bar status color, and dark mode."
   }
 ]
