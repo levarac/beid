@@ -59,6 +59,35 @@ class Secp256k1KnownAnswerTest {
         assertFalse(Secp256k1.isValidCompressedPublicKey(key.copyOf(34)))
     }
 
+    /**
+     * Valid signatures at the verifier's edges, built from the signature side
+     * with plain integer arithmetic outside this module: pick R, r, s and the
+     * digest z, then the key Q = r^-1 (sR - zG), so that u1 G + u2 Q = R.
+     * Each rejected case uses a key built the same way, so the ECDSA equation
+     * holds and only the rule named in the case refuses it.
+     */
+    @Test
+    fun validSignaturesAtTheEdgesVerifyAndTheirOutOfRangeTwinsDoNot() {
+        val edges = listOf(
+            "largest low s, s = floor(n / 2), verifies" to Edge("0229526c14182d8befb9b4ec299c7163dad9aca9b3ae2db5736d042ece39823f6d", "a02bff2f31bfa6af28b58ab4d47a9a78c4e08e67b822b63b4e6980ee651011cb", "ddfc627f6c9357e5357f36d7854c92e6628dfd68e353f7aea8caa806c7897866", "7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0", true),
+            "smallest high s, s = floor(n / 2) + 1, is rejected" to Edge("02b769f506027435266e38374bfaba505fd0421d84d574e7927be4377d9b4de353", "a02bff2f31bfa6af28b58ab4d47a9a78c4e08e67b822b63b4e6980ee651011cb", "ddfc627f6c9357e5357f36d7854c92e6628dfd68e353f7aea8caa806c7897866", "7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a1", false),
+            "digest = n (reduces to 0) verifies" to Edge("0286af84a25b2f84e9a2c82573c14dd06ab9be158a384c4c44a15459c274907535", "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141", "1c4946ad7464f61b2ccc62f773d1c65b1e97d40f4c9608db56041d0869909f19", "0098ecdb9d4615766cd44f91fda536a3a434d6f9e7fb3f46c9374388167dd69b", true),
+            "digest = n + 1 verifies" to Edge("028def2eb7eb3eb8b2ee4d549ef46ec7c4783d24ffa534ea14c2cec7160e9ad6e3", "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364142", "1c4946ad7464f61b2ccc62f773d1c65b1e97d40f4c9608db56041d0869909f19", "0098ecdb9d4615766cd44f91fda536a3a434d6f9e7fb3f46c9374388167dd69b", true),
+            "digest = 2^256 - 1 verifies" to Edge("03193a205704092c7f41bd33cdbf6fd812e15bc91ce0404bfd87f6d00d96bb119b", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "1c4946ad7464f61b2ccc62f773d1c65b1e97d40f4c9608db56041d0869909f19", "0098ecdb9d4615766cd44f91fda536a3a434d6f9e7fb3f46c9374388167dd69b", true),
+            "point x = n + 2 verifies with r = x - n" to Edge("0342e6c6187164ba564b85e98a5a1bf6bf642e0d2fa348e76d6ea6b402cea85c9e", "95c43054d031f0fbc96d793e37c6f9aa9a1dfac40445af0491d644844a8f8e61", "0000000000000000000000000000000000000000000000000000000000000002", "4debf9c53ddab6b5edb6ce2f0d8eb596c8965f789eb22b5a9059e86a9d97fce7", true),
+            "point x = n + 2 is rejected with r = x, which is out of range" to Edge("0342e6c6187164ba564b85e98a5a1bf6bf642e0d2fa348e76d6ea6b402cea85c9e", "95c43054d031f0fbc96d793e37c6f9aa9a1dfac40445af0491d644844a8f8e61", "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364143", "4debf9c53ddab6b5edb6ce2f0d8eb596c8965f789eb22b5a9059e86a9d97fce7", false),
+        )
+        for ((name, edge) in edges) {
+            assertEquals(
+                edge.valid,
+                Secp256k1.verify(edge.digest.hexBytes(), signature(edge.r, edge.s), edge.key.hexBytes()),
+                name,
+            )
+        }
+    }
+
+    private class Edge(val key: String, val digest: String, val r: String, val s: String, val valid: Boolean)
+
     private fun signature(r: String, s: String) = CompactEs256kSignature(r.hexBytes(), s.hexBytes())
 
     private operator fun <T> List<T>.component6(): T = this[5]

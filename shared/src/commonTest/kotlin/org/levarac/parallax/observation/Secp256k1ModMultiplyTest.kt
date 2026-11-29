@@ -31,6 +31,39 @@ class Secp256k1ModMultiplyTest {
         }
     }
 
+    /**
+     * (m - 1)^2 = 1 mod m: its folded value is m + 1, so only the final
+     * subtraction makes it canonical. (m - 1)(m - c) = c mod m and takes the
+     * deepest folding: 3 rounds for p, 4 for n (one of them without shrinking).
+     */
+    @Test
+    fun identitiesCoverTheFinalSubtractionAndTheDeepestFolding() {
+        for (modulus in Secp256k1ModMultiplyCases.moduli) {
+            val mMinusOne = Hex.subtract(modulus.hex, ONE)
+            val mMinusC = Hex.subtract(modulus.hex, modulus.cHex)
+
+            val (square, squareRounds) = Secp256k1.modMultiplyForTesting(
+                mMinusOne.decodeTestHex(), mMinusOne.decodeTestHex(), modulus.isField,
+            )
+            assertEquals(ONE, square.encodeTestHex(), "${modulus.name}: (m - 1)^2")
+            assertEquals(if (modulus.isField) 2 else 3, squareRounds, "${modulus.name}: (m - 1)^2 fold rounds")
+
+            val (product, productRounds) = Secp256k1.modMultiplyForTesting(
+                mMinusOne.decodeTestHex(), mMinusC.decodeTestHex(), modulus.isField,
+            )
+            assertEquals(modulus.cHex, product.encodeTestHex(), "${modulus.name}: (m - 1)(m - c)")
+            assertEquals(modulus.deepestFold, productRounds, "${modulus.name}: (m - 1)(m - c) fold rounds")
+
+            for ((left, right) in listOf(mMinusOne to mMinusOne, mMinusOne to mMinusC)) {
+                assertEquals(
+                    DoubleAndAddOracle.multiply(left, right, modulus.hex),
+                    Secp256k1.modMultiplyForTesting(left.decodeTestHex(), right.decodeTestHex(), modulus.isField)
+                        .first.encodeTestHex(),
+                )
+            }
+        }
+    }
+
     @Test
     fun constructedProductsReachTheDeepestFoldRound() {
         for (modulus in Secp256k1ModMultiplyCases.moduli) {
@@ -45,6 +78,10 @@ class Secp256k1ModMultiplyTest {
                 "${modulus.name}: too few vectors at the deepest fold",
             )
         }
+    }
+
+    private companion object {
+        const val ONE = "0000000000000000000000000000000000000000000000000000000000000001"
     }
 }
 

@@ -9,6 +9,7 @@ import org.bouncycastle.crypto.params.ECPrivateKeyParameters
 import org.bouncycastle.crypto.params.ECPublicKeyParameters
 import org.bouncycastle.crypto.signers.ECDSASigner
 import org.bouncycastle.crypto.signers.HMacDSAKCalculator
+import org.bouncycastle.math.ec.ECPoint
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -57,7 +58,6 @@ class Secp256k1DifferentialTest {
                 Case(digest, r, BigInteger.ZERO, key),
                 Case(digest, n, lowS, key),
                 Case(digest, r, n, key),
-                Case(digest, r.add(n).takeIf { it.bitLength() <= 256 } ?: r, lowS, key),
                 Case(digest, BigInteger(256, random), BigInteger(256, random), key),
                 Case(digest, r, lowS, randomXKey(random)),
                 Case(digest, r, lowS, byteArrayOf(2) + p.add(BigInteger.valueOf(random.nextInt(1000).toLong())).toFixed32()),
@@ -65,13 +65,6 @@ class Secp256k1DifferentialTest {
                 Case(digest.copyOf(31), r, lowS, key),
                 Case(digest, r, lowS, key.copyOf(32)),
             )
-            if (round % 8 == 0) {
-                // s exactly n / 2 is the largest accepted s; n / 2 + 1 is the smallest rejected.
-                cases += Case(digest, r, halfN, key)
-                cases += Case(digest, r, halfN.add(BigInteger.ONE), key)
-                // A digest at or above n is reduced modulo n by both.
-                cases += Case(n.add(BigInteger.valueOf(round.toLong())).toFixed32(), r, lowS, key)
-            }
             for (case in cases) {
                 val expected = reference(case)
                 val actual = Secp256k1.verify(
@@ -91,6 +84,103 @@ class Secp256k1DifferentialTest {
         assertTrue(rejected >= KEYS * 10, "too few rejected cases: $rejected")
         println("Secp256k1DifferentialTest: seed=$SEED accepted=$accepted rejected=$rejected keys=$keysChecked")
     }
+
+    /**
+     * Valid signatures at the verifier's edges. The baseline signatures above
+     * cannot reach them (changing s or the digest of a real signature only
+     * makes it invalid), so each case is built from the signature side: pick
+     * R, r, s and the digest z, then the key Q = r^-1 (sR - zG), which makes
+     * u1 G + u2 Q = R. The rejected twins use keys built the same way, so the
+     * ECDSA equation holds and only the named rule refuses them.
+     */
+    @Test
+    fun validSignaturesBuiltAtTheEdgesAgreeWithBouncyCastle() {
+        val random = Random(SEED + 1)
+        var accepted = 0
+        var rejected = 0
+        repeat(EDGE_ROUNDS) { round ->
+            val label = "seed ${SEED + 1} round $round"
+            // Largest low s verifies; the smallest high s satisfies the equation but is refused.
+            val point = params.g.multiply(randomScalar(random)).normalize()
+            val r = point.affineXCoord.toBigInteger().mod(n)
+            val digest = ByteArray(32).also(random::nextBytes)
+            val lowEdge = Case(digest, r, halfN, keyFor(point, r, halfN, digest))
+            val highS = halfN.add(BigInteger.ONE)
+            val highEdge = Case(digest, r, highS, keyFor(point, r, highS, digest))
+            assertTrue(bouncyCastleEquationHolds(highEdge), "$label: the high-s twin must satisfy the ECDSA equation")
+            expectDecision(lowEdge, true, "$label: s = floor(n / 2)")
+            expectDecision(highEdge, false, "$label: s = floor(n / 2) + 1")
+
+            // A digest at or above n is reduced modulo n.
+            val digestPoint = params.g.multiply(randomScalar(random)).normalize()
+            val digestR = digestPoint.affineXCoord.toBigInteger().mod(n)
+            val lowS = randomLowS(random)
+            val aboveN = BigInteger(256, random).mod(BigInteger.ONE.shiftLeft(256).subtract(n)).add(n)
+            for (z in listOf(n, n.add(BigInteger.ONE), aboveN)) {
+                val zBytes = z.toFixed32()
+                expectDecision(Case(zBytes, digestR, lowS, keyFor(digestPoint, digestR, lowS, zBytes)), true, "$label: digest ${z.toString(16)}")
+            }
+
+            // A verification point whose x is at or above n: r = x - n verifies, r = x is out of range.
+            val high = pointWithXAtOrAboveN(random)
+            val x = high.affineXCoord.toBigInteger()
+            val xDigest = ByteArray(32).also(random::nextBytes)
+            val xS = randomLowS(random)
+            val xKey = keyFor(high, x.subtract(n), xS, xDigest)
+            expectDecision(Case(xDigest, x.subtract(n), xS, xKey), true, "$label: x = ${x.toString(16)}, r = x - n")
+            // r = x is r + n of the valid small r above: same point, out of range.
+            expectDecision(Case(xDigest, x, xS, xKey), false, "$label: x = ${x.toString(16)}, r = x")
+            accepted += 5
+            rejected += 2
+        }
+        println("Secp256k1DifferentialTest edges: seed=${SEED + 1} rounds=$EDGE_ROUNDS accepted=$accepted rejected=$rejected")
+    }
+
+    private fun expectDecision(case: Case, expected: Boolean, label: String) {
+        assertEquals(expected, reference(case), "reference: $label")
+        assertEquals(
+            expected,
+            Secp256k1.verify(case.digest, CompactEs256kSignature(case.r.toFixed32(), case.s.toFixed32()), case.key),
+            "$label: $case",
+        )
+    }
+
+    private fun keyFor(point: ECPoint, r: BigInteger, s: BigInteger, digest: ByteArray): ByteArray {
+        val z = BigInteger(1, digest).mod(n)
+        val key = point.multiply(s).subtract(params.g.multiply(z)).multiply(r.modInverse(n)).normalize()
+        check(!key.isInfinity)
+        return key.getEncoded(true)
+    }
+
+    /** ECDSA equation only, without the range and low-s rules the verifier adds. */
+    private fun bouncyCastleEquationHolds(case: Case): Boolean {
+        val verifier = ECDSASigner()
+        verifier.init(false, ECPublicKeyParameters(params.curve.decodePoint(case.key), domain))
+        return verifier.verifySignature(case.digest, case.r, case.s)
+    }
+
+    private fun pointWithXAtOrAboveN(random: Random): ECPoint {
+        var x = BigInteger(127, random).add(n).add(BigInteger.ONE)
+        while (true) {
+            if (x < p) {
+                try {
+                    return params.curve.decodePoint(byteArrayOf((2 + random.nextInt(2)).toByte()) + x.toFixed32()).normalize()
+                } catch (_: IllegalArgumentException) {
+                    // x^3 + 7 is not a square; try the next x.
+                }
+            } else {
+                x = n.add(BigInteger.ONE)
+                continue
+            }
+            x = x.add(BigInteger.ONE)
+        }
+    }
+
+    private fun randomScalar(random: Random): BigInteger =
+        BigInteger(256, random).mod(n.subtract(BigInteger.ONE)).add(BigInteger.ONE)
+
+    private fun randomLowS(random: Random): BigInteger =
+        BigInteger(255, random).mod(halfN).add(BigInteger.ONE)
 
     /**
      * Per-verify timing on this JVM, for comparing implementations. Runs only
@@ -171,6 +261,7 @@ class Secp256k1DifferentialTest {
     private companion object {
         const val SEED = 20261129L
         const val KEYS = 400
+        const val EDGE_ROUNDS = 100
         const val WARMUP = 20
         const val MEASURED = 50
     }

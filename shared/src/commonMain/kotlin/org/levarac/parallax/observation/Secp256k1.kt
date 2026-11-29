@@ -260,8 +260,18 @@ internal object Secp256k1 {
             var value = product
             var top = value.indexOfLast { it != 0 }
             while (top >= LIMB_COUNT) {
-                // Each fold shrinks the value by 256 - bitLength(c) bits, so
-                // this ends after at most four rounds for either modulus.
+                // A fold replaces hi * 2^256 + lo with hi * c + lo. It does not
+                // always shorten the value (for n, (n - 1)(n - c) goes 512, 385,
+                // 257, 257, 129 bits), but the rounds are bounded. The product
+                // is below m * 2^256, so after round 1 hi <= c and after round
+                // 2 the value is below 2^256 + c^2.
+                // p (c = 2^32 + 977, c^2 < 2^67): round 2 leaves hi <= 1 and
+                //   lo < c^2, and round 3 gives lo + c < 2^256: at most 3 rounds.
+                // n (c < 2^129, c^2 < 1.62 * 2^256): round 2 leaves hi <= 2,
+                //   round 3 gives a value below 2^256 + 2c (hi <= 1, lo < 2c),
+                //   and round 4 gives lo + c < 3c < 2^256: at most 4 rounds.
+                // Secp256k1ModMultiplyTest reaches both bounds with
+                // (m - 1)(m - c) and asserts no deeper round occurs.
                 val folded = LongArray(maxOf(LIMB_COUNT, top + 1 - LIMB_COUNT + c.size) + 1)
                 for (index in 0 until LIMB_COUNT) folded[index] = value[index].toLong()
                 for (index in LIMB_COUNT..top) {
