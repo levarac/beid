@@ -523,10 +523,9 @@ Voice registers by moment:
 
 - **Sensing** (`SensingView`, `EventFoundView`): calm, factual, present tense.
   "Listening for nearby events." No exclamation marks.
-- **Recording and record entrance** (`RecordingView`): one short,
-  declarative, slightly formal entrance moment ("Record collected."), then
-  calm factual recording status. Give the entrance one quiet moment of
-  weight, not a celebration.
+- **Recording and completion** (`RecordingView`, `SensingSealedView`):
+  calm, factual recording status, followed once by “Record saved” and the
+  on-device storage explanation after a successful stop.
 - **Recovery** (`SignalLostView`, `BluetoothOffView`): plain instructions,
   no blame, always a way forward.
 
@@ -920,7 +919,7 @@ spec §3.2; §0 records which styles were observed in Figma.
 | --- | --- | --- | --- | --- | --- |
 | Display/60 | Bricolage Grotesque ExtraBold | 60 | −2% | 100% | Home title "Events" |
 | Display/52 | 〃 | 52 | −2% | 100% | Onboarding titles (spec only; not observed in Figma, §0) |
-| Display/46 | 〃 | 46 | −1.5% | 100% | Screen titles (event name, Session 1, Report #2, Record collected) |
+| Display/46 | 〃 | 46 | −1.5% | 100% | Screen titles (event name, Session 1, Report #2) |
 | Display/Number 40 | 〃 | 40 | −1% | auto | Sensing figures |
 | Display/Address 34 | 〃 | 34 | −1% | auto | Account sheet address (typeface open: spec §10-5, #642) |
 | Title/19 · 17 · 16 · 15 | DM Sans Bold | 19–15 | 0 | auto | Row titles, buttons, key-value values |
@@ -1271,7 +1270,7 @@ and [ArrangementView documentation](https://developer.apple.com/documentation/sw
 
 Implement in this order: (1) continuity instrumentation/tests and this
 contract; (2) availability-safe shell/navigation state; (3) Records split;
-(4) Sensing arrangement with persistent Stop; (5) Record collected, Now and
+(4) Sensing arrangement with persistent Stop; (5) Record saved, Now and
 venue adaptation; (6) sheets, state screens and scanner. Each affected slice
 includes available Duo/Split View checks and documentation. Keep Sensing
 pushed from Now for 1.1 and ordinary-iPhone portrait support unchanged.
@@ -2146,7 +2145,7 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   explicitly deferred to #141 (per `Screen.kt`/`RecordsScreen.kt`'s own
   kdoc), not something this document should describe as already true.]**
 - **Now registration period**: show the verified date range inside the nearby-event card. Organizer messaging is outside the product scope, so the standalone organizer tile shown in Figma is omitted.
-- **Sensing detail (05–07)**: push from the Now tab's `NavigationStack`.
+- **Sensing detail (05–06)**: push from the Now tab's `NavigationStack`.
   The native Back button and interactive pop gesture return to Now without
   ending participation, changing the live session, or stopping its radio.
   The `Stop sensing` button sits on the light page outside the scrolling
@@ -2185,8 +2184,10 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   "NOW" sits under it. When a seventh window begins, every slot shifts one
   place left and the oldest drops off. The left label is the start time of
   the oldest visible window. The sealed Record view has no wall clock, so
-  its rightmost slot is the last observed window and the label reads "END". DONE advances to the collected-record
-  screen, and View collection opens Records. After an explicit stop Now
+  its rightmost slot is the last observed window and the label reads "END".
+  Frame 06 is the only completion screen. Its Done button returns to Now.
+  Record ID, sealing status, event, date, device summary and What we send
+  are available in Record detail. After an explicit stop Now
   stays quiet: "Sensing stopped" with "Your Record is saved in Records on
   this device. You can close the app." (or "No Record was created for this
   session.") and a `Look for events` button. Nearby-event discovery is gated
@@ -3260,6 +3261,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-11-22 | §12 records the native Record event-name disclosure as an exception to uppercase DM Mono controls. | Adopted — maintainer preference for system controls |
 | 2026-11-24 | **Stop alert and quiet Now after Stop** (maintainer decision [beid#892](https://github.com/levarac/beid/issues/892)): one stop action, `Look for events` gates nearby-event discovery after an explicit stop, Record explained once where first met. Adopted |
 | 2026-11-24 | **Bounded live-session panels** (maintainer decision [beid#883](https://github.com/levarac/beid/issues/883)): Now and every Sensing phase use the same radius-20 ink panel on a light page. Page and system bar appearance never switch with the phase. Stop uses the light-page primary style outside scrolling content. The radar is reduced inside the panel to keep measurements readable; larger text scrolls above the fixed Stop footer. This supersedes full-screen sensing ink in §§5/14 and extends §9's Now card to Sensing. iOS-only implementation; Android's native surface is outside this assigned change. | Adopted |
+| 2026-11-26 | **Single completion** ([beid#898](https://github.com/levarac/beid/issues/898)): keep the sealed ink card in frame 06, return to Now on Done, and retire the separate frame 07. Record detail retains the ID and disclosure. | Adopted — maintainer decision and deviation from the two-screen Figma flow |
 
 ### D. Deprecated patterns
 

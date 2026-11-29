@@ -233,8 +233,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     }
     capture(named: "recording-\(orientation)")
 
-    // CLOSE confirms the real Proof, DONE advances through persistent 07,
-    // then View records dismisses to Home.
+    // A confirmed stop shows the seal. Done returns to Now before opening Records.
     app.buttons["scan.stop-sensing"].tap()
     XCTAssertTrue(app.staticTexts["Stop sensing?"].waitForExistence(timeout: 5))
     capture(named: "stop-confirm-\(orientation)")
@@ -245,13 +244,14 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.buttons["scan.stop-sensing"].tap()
     XCTAssertTrue(app.staticTexts["Stop sensing?"].waitForExistence(timeout: 5))
     app.alerts.buttons["Stop sensing"].tap()
-    XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+    let done = app.buttons["Done"]
+    done.assertHittable()
     capture(named: "sealed-\(orientation)")
-    app.buttons["Done"].tap()
-    XCTAssertTrue(app.buttons["View records"].waitForExistence(timeout: 5))
-    assertProofCollectedHeader()
-    capture(named: "proof-collected-\(orientation)")
-    app.buttons["View records"].tap()
+    app.staticTexts["scan.sealed.explainer"].scrollToHittable(in: app)
+    done.assertHittable()
+    closeSealAndAssertQuietNow()
+    capture(named: "now-after-stop-\(orientation)")
+    app.tabButton("Records").tap()
 
     XCTAssertTrue(app.scrollViews["records.grid"].waitForExistence(timeout: 5))
     capture(named: "collection-with-proof-\(orientation)")
@@ -261,6 +261,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.buttons["event-detail.proof.1"].tap()
     XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
     capture(named: "proof-detail-\(orientation)")
+    assertSavedRecordIdentityAndSeal()
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
@@ -554,14 +555,11 @@ final class BeidIPadLayoutTests: XCTestCase {
       XCTAssertTrue(app.staticTexts["Stop sensing?"].waitForExistence(timeout: 5))
       app.alerts.buttons["Stop sensing"].tap()
     }
-    XCTContext.runActivity(named: "Open the saved-record outcome") { _ in
-      XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
-      app.buttons["Done"].tap()
-      XCTAssertTrue(app.buttons["View records"].waitForExistence(timeout: 5))
-      assertProofCollectedHeader()
+    XCTContext.runActivity(named: "Close the seal and return to quiet Now") { _ in
+      closeSealAndAssertQuietNow()
     }
-    XCTContext.runActivity(named: "Open Records from the saved-record outcome") { _ in
-      app.buttons["View records"].tap()
+    XCTContext.runActivity(named: "Open Records using the tab bar") { _ in
+      app.tabButton("Records").tap()
 
       XCTAssertTrue(
         app.scrollViews["records.grid"].waitForExistence(timeout: 5),
@@ -587,13 +585,22 @@ final class BeidIPadLayoutTests: XCTestCase {
     }
   }
 
-  private func assertProofCollectedHeader() {
-    let recordID = app.staticTexts["proof-collected.record-id"]
-    XCTAssertTrue(recordID.waitForExistence(timeout: 5))
-    XCTAssertTrue(recordID.label.hasPrefix("Record ID "))
+  private func closeSealAndAssertQuietNow() {
+    app.buttons["Done"].assertHittable()
+    app.buttons["Done"].tap()
+    app.staticTexts["home.stopped.title"].assertExists()
+    app.buttons["home.saved.view-record"].assertExists()
+    app.buttons["home.look-for-events"].assertExists()
+    XCTAssertFalse(app.buttons["View records"].exists)
+    XCTAssertFalse(app.staticTexts["home.listening"].exists)
+  }
+
+  private func assertSavedRecordIdentityAndSeal() {
+    let recordID = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Record ID ")).firstMatch
+    recordID.scrollToHittable(in: app)
     XCTAssertEqual(recordID.label.count, "Record ID ".count + 36, "VoiceOver needs the full UUID")
-    XCTAssertGreaterThan(recordID.frame.width, 100, "The visible record label must not truncate")
-    XCTAssertEqual(app.staticTexts["proof-collected.status"].label, "SEALED")
+    assertVisibleInWindow(recordID)
+    app.staticTexts["SEALED ON THIS DEVICE"].scrollToHittable(in: app)
   }
 
   private func assertWelcomeLayout(named name: String) {
