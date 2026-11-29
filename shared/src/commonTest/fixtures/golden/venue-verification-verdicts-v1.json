@@ -1,0 +1,1023 @@
+{
+  "artifactRoot": "ios/BeidTests/Fixtures/venue-bundle-conformance",
+  "artifacts": {
+    "foreign-event-id": {
+      "bundle": "foreign-event-id.venue-bundle.cbor",
+      "handoff": "foreign-event-id.venue-handoff.cbor"
+    },
+    "full-schedule": {
+      "bundle": "full-schedule.venue-bundle.hex",
+      "handoff": "full-schedule.venue-handoff.hex"
+    },
+    "mixed-valid-tampered": {
+      "bundle": "mixed-valid-tampered.venue-bundle.cbor",
+      "handoff": "mixed-valid-tampered.venue-handoff.cbor"
+    },
+    "overlapping-envelope": {
+      "bundle": "overlapping-envelope.venue-bundle.cbor",
+      "handoff": "overlapping-envelope.venue-handoff.cbor"
+    },
+    "tampered-envelope": {
+      "bundle": "tampered-envelope.venue-bundle.cbor",
+      "handoff": "tampered-envelope.venue-handoff.cbor"
+    },
+    "valid": {
+      "bundle": "valid.venue-bundle.cbor",
+      "handoff": "valid.venue-handoff.cbor"
+    }
+  },
+  "logicCases": {
+    "barnardJoinMode": [
+      {
+        "expected": 0,
+        "mode": "OPEN"
+      },
+      {
+        "expected": 1,
+        "mode": "GATED"
+      },
+      {
+        "expected": null,
+        "mode": null
+      }
+    ],
+    "coverageGap": [
+      {
+        "candidates": [
+          [
+            10,
+            20
+          ]
+        ],
+        "expected": true,
+        "requiredEnd": 30,
+        "requiredStart": 10
+      },
+      {
+        "candidates": [
+          [
+            10,
+            20
+          ],
+          [
+            20,
+            30
+          ]
+        ],
+        "expected": false,
+        "requiredEnd": 30,
+        "requiredStart": 10
+      },
+      {
+        "candidates": [
+          [
+            10,
+            25
+          ],
+          [
+            20,
+            30
+          ]
+        ],
+        "expected": false,
+        "requiredEnd": 30,
+        "requiredStart": 10
+      },
+      {
+        "candidates": [
+          [
+            10,
+            19
+          ],
+          [
+            20,
+            30
+          ]
+        ],
+        "expected": true,
+        "requiredEnd": 30,
+        "requiredStart": 10
+      },
+      {
+        "candidates": [
+          [
+            20,
+            30
+          ],
+          [
+            10,
+            20
+          ]
+        ],
+        "expected": false,
+        "requiredEnd": 30,
+        "requiredStart": 10
+      },
+      {
+        "candidates": [],
+        "expected": false,
+        "requiredEnd": 10,
+        "requiredStart": 10
+      },
+      {
+        "candidates": [],
+        "expected": true,
+        "requiredEnd": 11,
+        "requiredStart": 10
+      },
+      {
+        "candidates": [
+          [
+            11,
+            30
+          ]
+        ],
+        "expected": true,
+        "requiredEnd": 30,
+        "requiredStart": 10
+      }
+    ],
+    "coverageOutcome": [
+      {
+        "expected": "uncomputable",
+        "intervals": [],
+        "referenceEninSeconds": null,
+        "validFrom": 1790294400,
+        "validUntil": 1790467200
+      },
+      {
+        "expected": "uncomputable",
+        "intervals": [],
+        "referenceEninSeconds": 300,
+        "validFrom": 100,
+        "validUntil": 99
+      },
+      {
+        "expected": "covered",
+        "intervals": [
+          [
+            10,
+            12
+          ]
+        ],
+        "referenceEninSeconds": 300,
+        "validFrom": 3000,
+        "validUntil": 3899
+      },
+      {
+        "expected": "gap",
+        "intervals": [
+          [
+            10,
+            11
+          ]
+        ],
+        "referenceEninSeconds": 300,
+        "validFrom": 3000,
+        "validUntil": 3899
+      },
+      {
+        "expected": "covered",
+        "intervals": [
+          [
+            10,
+            11
+          ],
+          [
+            11,
+            12
+          ]
+        ],
+        "referenceEninSeconds": 300,
+        "validFrom": 3000,
+        "validUntil": 3899
+      }
+    ],
+    "definitionClassification": [
+      {
+        "classification": "OPEN_WITH_EVENT_CODE_HASH",
+        "expected": {
+          "importFailure": null,
+          "projection": "open"
+        }
+      },
+      {
+        "classification": "GATED_REQUIRES_EXTERNAL_HASH",
+        "expected": {
+          "importFailure": "gatedEventUnsupported",
+          "projection": "gatedUnsupported"
+        }
+      },
+      {
+        "classification": "NO_USABLE_JOIN_DECLARATION",
+        "expected": {
+          "importFailure": null,
+          "projection": "unusable"
+        }
+      }
+    ],
+    "definitionEninWindow": [
+      {
+        "eninSeconds": 300,
+        "expected": [
+          5999990,
+          6000011
+        ],
+        "validFrom": 1799997000,
+        "validUntil": 1800003599
+      },
+      {
+        "eninSeconds": 300,
+        "expected": [
+          5967648,
+          5968223
+        ],
+        "validFrom": 1790294400,
+        "validUntil": 1790467200
+      },
+      {
+        "eninSeconds": 300,
+        "expected": [
+          5967649,
+          5968223
+        ],
+        "validFrom": 1790294401,
+        "validUntil": 1790467199
+      },
+      {
+        "eninSeconds": 300,
+        "expected": [
+          0,
+          -1
+        ],
+        "validFrom": 0,
+        "validUntil": 0
+      },
+      {
+        "eninSeconds": 300,
+        "expected": null,
+        "validFrom": 100,
+        "validUntil": 99
+      },
+      {
+        "eninSeconds": 300,
+        "expected": null,
+        "validFrom": -1,
+        "validUntil": 300
+      },
+      {
+        "eninSeconds": 0,
+        "expected": null,
+        "validFrom": 0,
+        "validUntil": 300
+      }
+    ],
+    "floorDivMod": [
+      {
+        "a": 7,
+        "b": 2,
+        "expected": {
+          "div": 3,
+          "mod": 1
+        }
+      },
+      {
+        "a": -7,
+        "b": 2,
+        "expected": {
+          "div": -4,
+          "mod": 1
+        }
+      },
+      {
+        "a": 7,
+        "b": -2,
+        "expected": {
+          "div": -4,
+          "mod": -1
+        }
+      },
+      {
+        "a": -7,
+        "b": -2,
+        "expected": {
+          "div": 3,
+          "mod": -1
+        }
+      },
+      {
+        "a": -1,
+        "b": 300,
+        "expected": {
+          "div": -1,
+          "mod": 299
+        }
+      },
+      {
+        "a": 0,
+        "b": 300,
+        "expected": {
+          "div": 0,
+          "mod": 0
+        }
+      },
+      {
+        "a": 1790294401,
+        "b": 300,
+        "expected": {
+          "div": 5967648,
+          "mod": 1
+        }
+      },
+      {
+        "a": -9223372036854775808,
+        "b": 300,
+        "expected": {
+          "div": -30744573456182587,
+          "mod": 292
+        }
+      }
+    ],
+    "importFailureForIdentityCode": [
+      {
+        "code": "handoff_mismatch",
+        "expected": "handoffMismatch"
+      },
+      {
+        "code": "deployment_mismatch",
+        "expected": "unsupportedDeployment"
+      },
+      {
+        "code": "registry_unavailable",
+        "expected": "registryUnavailable"
+      },
+      {
+        "code": "registry_source_mismatch",
+        "expected": "registrySourceMismatch"
+      },
+      {
+        "code": "definition_not_registered",
+        "expected": "anchoredRecordMissing"
+      },
+      {
+        "code": "invalid_definition",
+        "expected": "definitionRejected"
+      },
+      {
+        "code": "handoffMismatch",
+        "expected": null
+      },
+      {
+        "code": "unknown",
+        "expected": null
+      },
+      {
+        "code": "",
+        "expected": null
+      }
+    ],
+    "importFailureForProjection": [
+      {
+        "expected": null,
+        "projection": "open"
+      },
+      {
+        "expected": "gatedEventUnsupported",
+        "projection": "gatedUnsupported"
+      },
+      {
+        "expected": null,
+        "projection": "unusable"
+      }
+    ],
+    "overlap": [
+      {
+        "expected": false,
+        "intervals": []
+      },
+      {
+        "expected": false,
+        "intervals": [
+          [
+            10,
+            20,
+            1
+          ],
+          [
+            20,
+            30,
+            1
+          ]
+        ]
+      },
+      {
+        "expected": true,
+        "intervals": [
+          [
+            10,
+            21,
+            1
+          ],
+          [
+            20,
+            30,
+            1
+          ]
+        ]
+      },
+      {
+        "expected": true,
+        "intervals": [
+          [
+            10,
+            20,
+            1
+          ],
+          [
+            10,
+            20,
+            1
+          ]
+        ]
+      },
+      {
+        "expected": true,
+        "intervals": [
+          [
+            1,
+            2,
+            300
+          ],
+          [
+            300,
+            601,
+            1
+          ]
+        ]
+      },
+      {
+        "expected": false,
+        "intervals": [
+          [
+            1,
+            2,
+            300
+          ],
+          [
+            600,
+            900,
+            1
+          ]
+        ]
+      },
+      {
+        "expected": true,
+        "intervals": [
+          [
+            5,
+            5,
+            1
+          ]
+        ]
+      },
+      {
+        "expected": true,
+        "intervals": [
+          [
+            5,
+            6,
+            0
+          ]
+        ]
+      },
+      {
+        "expected": false,
+        "intervals": [
+          [
+            30744073709551615,
+            30744073709551616,
+            300
+          ]
+        ]
+      }
+    ],
+    "servingBlockForCode": [
+      {
+        "code": "clockUnavailable",
+        "expected": "clockUnavailable"
+      },
+      {
+        "code": "notStarted",
+        "expected": "notStarted"
+      },
+      {
+        "code": "expired",
+        "expected": "expired"
+      },
+      {
+        "code": "noCurrentEnvelope",
+        "expected": "noCurrentEnvelope"
+      },
+      {
+        "code": "envelopeRejected",
+        "expected": "envelopeRejected"
+      },
+      {
+        "code": "staleDefinition",
+        "expected": "staleDefinition"
+      },
+      {
+        "code": "registryUnavailable",
+        "expected": "registryUnavailable"
+      },
+      {
+        "code": "not_started",
+        "expected": null
+      },
+      {
+        "code": "",
+        "expected": null
+      }
+    ],
+    "servingRejectionPairing": [
+      {
+        "expected": true,
+        "reason": "notStarted",
+        "recheckAtUnixSeconds": 1790294400
+      },
+      {
+        "expected": true,
+        "reason": "notStarted",
+        "recheckAtUnixSeconds": 0
+      },
+      {
+        "expected": false,
+        "reason": "notStarted",
+        "recheckAtUnixSeconds": -1
+      },
+      {
+        "expected": false,
+        "reason": "notStarted",
+        "recheckAtUnixSeconds": null
+      },
+      {
+        "expected": true,
+        "reason": "expired",
+        "recheckAtUnixSeconds": null
+      },
+      {
+        "expected": false,
+        "reason": "expired",
+        "recheckAtUnixSeconds": 1
+      },
+      {
+        "expected": true,
+        "reason": "clockUnavailable",
+        "recheckAtUnixSeconds": null
+      },
+      {
+        "expected": false,
+        "reason": "registryUnavailable",
+        "recheckAtUnixSeconds": 5
+      }
+    ]
+  },
+  "producer": "ios/BeidTests/GoldenVenueVerificationVerdictsTests.swift",
+  "readerAddressHex": "0xd4852f8526a1555a1b2c34145f0ecda412a53c51",
+  "registries": {
+    "fullSchedule": {
+      "blockHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+      "contextAbiHex": "000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000b7a3010102a40154df6986bbadd189309d52d437851c10e47ca02e200254d34c8acff6dbc4dc192e0712aa97b1c836770512035820e8dab1e251bac55f04aa0316e67916b7fff99c15c9ee4e4f41ba44599b5bf223041a6ab4641803a301010201038186015820000000000000000000000000000000000000000000000000000000000000000058203440ccbda7e59782ff36f7760275298ee2ebb71e994f11d4127fb1259efb5c2c1a6ab5b9801a6ab85c801a6ab46800000000000000000000"
+    },
+    "none": {
+      "noClient": true
+    },
+    "outage": {
+      "jsonRpcError": true
+    },
+    "phase1": {
+      "blockHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+      "contextAbiHex": "000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000b7a3010102a40154111111111111111111111111111111111111111102542222222222222222222222222222222222222222035820cba59e50c7666ef2468a14f2e53f04decfd078933cd245a9a2d77532eb23b700041a6b49c26003a30101020103818601582000000000000000000000000000000000000000000000000000000000000000005820f1b4b54e6c911f1f02c1c9383c4914af56ffa3888ec28910f9f3204812276d7f1a6b49c6481a6b49dee31a6b49c3f0000000000000000000"
+    }
+  },
+  "schema": "beid-golden/venue-verification-verdicts/v1",
+  "verifierCases": [
+    {
+      "bundle": "valid",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "definitionRejected",
+          "result": "rejected"
+        }
+      },
+      "handoff": "valid",
+      "importRegistry": "phase1",
+      "name": "phase1-valid-incomplete-schedule"
+    },
+    {
+      "bundle": "foreign-event-id",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "definitionRejected",
+          "result": "rejected"
+        }
+      },
+      "handoff": "foreign-event-id",
+      "importRegistry": "phase1",
+      "name": "phase1-foreign-event-id"
+    },
+    {
+      "bundle": "tampered-envelope",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "definitionRejected",
+          "result": "rejected"
+        }
+      },
+      "handoff": "tampered-envelope",
+      "importRegistry": "phase1",
+      "name": "phase1-tampered-envelope"
+    },
+    {
+      "bundle": "overlapping-envelope",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "definitionRejected",
+          "result": "rejected"
+        }
+      },
+      "handoff": "overlapping-envelope",
+      "importRegistry": "phase1",
+      "name": "phase1-overlapping-envelope"
+    },
+    {
+      "bundle": "mixed-valid-tampered",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "definitionRejected",
+          "result": "rejected"
+        }
+      },
+      "handoff": "mixed-valid-tampered",
+      "importRegistry": "phase1",
+      "name": "phase1-mixed-valid-tampered"
+    },
+    {
+      "bundleHex": "00",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "malformedOrOutOfBounds",
+          "result": "rejected"
+        }
+      },
+      "handoff": "valid",
+      "importRegistry": "phase1",
+      "name": "malformed-bundle-bytes"
+    },
+    {
+      "bundle": "valid",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "malformedOrOutOfBounds",
+          "result": "rejected"
+        }
+      },
+      "handoffHex": "a0",
+      "importRegistry": "phase1",
+      "name": "malformed-handoff-bytes"
+    },
+    {
+      "bundle": "valid",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "handoffMismatch",
+          "result": "rejected"
+        }
+      },
+      "handoff": "foreign-event-id",
+      "importRegistry": "phase1",
+      "name": "handoff-from-another-bundle"
+    },
+    {
+      "bundle": "full-schedule",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "handoffMismatch",
+          "result": "rejected"
+        }
+      },
+      "handoff": "full-schedule",
+      "handoffFlipByteAt": 122,
+      "importRegistry": "fullSchedule",
+      "name": "handoff-digest-byte-flipped"
+    },
+    {
+      "bundle": "full-schedule",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "broadcastUntilUnixSeconds": 1790466900,
+          "bundleDigestHex": "060042290e515f7bfdad6d9d82b45ded2fb18e26d8aa8c6d0afddce9be2bb59c",
+          "definitionSequence": 1,
+          "eventIdHex": "996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94",
+          "registrarHex": "0xdf6986bbadd189309d52d437851c10e47ca02e20",
+          "result": "imported"
+        }
+      },
+      "handoff": "full-schedule",
+      "handoffFlipByteAt": 265,
+      "importRegistry": "fullSchedule",
+      "name": "handoff-source-url-last-byte-flipped"
+    },
+    {
+      "bundle": "valid",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "handoffMismatch",
+          "result": "rejected"
+        }
+      },
+      "handoff": "valid",
+      "handoffFlipByteAt": 122,
+      "importRegistry": "phase1",
+      "name": "phase1-handoff-digest-last-byte-flipped"
+    },
+    {
+      "bundle": "full-schedule",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "anchoredRecordMissing",
+          "result": "rejected"
+        }
+      },
+      "handoff": "full-schedule",
+      "importRegistry": "phase1",
+      "name": "full-schedule-against-phase1-registry"
+    },
+    {
+      "bundle": "full-schedule",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "registryUnavailable",
+          "result": "rejected"
+        }
+      },
+      "handoff": "full-schedule",
+      "importRegistry": "none",
+      "name": "full-schedule-no-registry-client"
+    },
+    {
+      "bundle": "full-schedule",
+      "evaluations": [],
+      "expected": {
+        "evaluations": [],
+        "import": {
+          "failure": "registryUnavailable",
+          "result": "rejected"
+        }
+      },
+      "handoff": "full-schedule",
+      "importRegistry": "outage",
+      "name": "full-schedule-registry-outage-at-import"
+    },
+    {
+      "bundle": "full-schedule",
+      "evaluations": [
+        {
+          "clock": null,
+          "registry": "fullSchedule"
+        },
+        {
+          "clock": 0,
+          "registry": "fullSchedule"
+        },
+        {
+          "clock": 1790294399,
+          "registry": "fullSchedule"
+        },
+        {
+          "clock": 1790294400,
+          "registry": "fullSchedule"
+        },
+        {
+          "clock": 1790294401,
+          "registry": "fullSchedule"
+        },
+        {
+          "clock": 1790294699,
+          "registry": "fullSchedule"
+        },
+        {
+          "clock": 1790294700,
+          "registry": "fullSchedule"
+        },
+        {
+          "clock": 1790298000,
+          "registry": "fullSchedule"
+        },
+        {
+          "clock": 1790467199,
+          "registry": "fullSchedule"
+        },
+        {
+          "clock": 1790467200,
+          "registry": "fullSchedule"
+        },
+        {
+          "clock": 1900000000,
+          "registry": "fullSchedule"
+        }
+      ],
+      "expected": {
+        "evaluations": [
+          {
+            "reason": "clockUnavailable",
+            "recheckAtUnixSeconds": null,
+            "result": "blocked"
+          },
+          {
+            "reason": "notStarted",
+            "recheckAtUnixSeconds": 1790294400,
+            "result": "blocked"
+          },
+          {
+            "reason": "notStarted",
+            "recheckAtUnixSeconds": 1790294400,
+            "result": "blocked"
+          },
+          {
+            "containerBytes": 238,
+            "containerSha256": "6d17c5c98c0d0bf43a1d2002237634c43a5af33b647011055c2772e1ae29809e",
+            "currentEnin": 5967648,
+            "displayName": "Levarac Sepolia fresh occurrence 48h",
+            "eventIdHex": "996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94",
+            "payloadDigestHex": "14fc2894337fb5728e14ca043dd23d3ff9aab4c9a1215a9d7af7ab9ee6bf2740",
+            "relayHopCount": 0,
+            "result": "permitted",
+            "startAtUnixSeconds": 1790294400,
+            "stopAtUnixSeconds": 1790294700,
+            "verificationScope": "currentLeaseOnly"
+          },
+          {
+            "containerBytes": 238,
+            "containerSha256": "6d17c5c98c0d0bf43a1d2002237634c43a5af33b647011055c2772e1ae29809e",
+            "currentEnin": 5967648,
+            "displayName": "Levarac Sepolia fresh occurrence 48h",
+            "eventIdHex": "996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94",
+            "payloadDigestHex": "14fc2894337fb5728e14ca043dd23d3ff9aab4c9a1215a9d7af7ab9ee6bf2740",
+            "relayHopCount": 0,
+            "result": "permitted",
+            "startAtUnixSeconds": 1790294400,
+            "stopAtUnixSeconds": 1790294700,
+            "verificationScope": "currentLeaseOnly"
+          },
+          {
+            "containerBytes": 238,
+            "containerSha256": "6d17c5c98c0d0bf43a1d2002237634c43a5af33b647011055c2772e1ae29809e",
+            "currentEnin": 5967648,
+            "displayName": "Levarac Sepolia fresh occurrence 48h",
+            "eventIdHex": "996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94",
+            "payloadDigestHex": "14fc2894337fb5728e14ca043dd23d3ff9aab4c9a1215a9d7af7ab9ee6bf2740",
+            "relayHopCount": 0,
+            "result": "permitted",
+            "startAtUnixSeconds": 1790294400,
+            "stopAtUnixSeconds": 1790294700,
+            "verificationScope": "currentLeaseOnly"
+          },
+          {
+            "containerBytes": 238,
+            "containerSha256": "6d17c5c98c0d0bf43a1d2002237634c43a5af33b647011055c2772e1ae29809e",
+            "currentEnin": 5967649,
+            "displayName": "Levarac Sepolia fresh occurrence 48h",
+            "eventIdHex": "996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94",
+            "payloadDigestHex": "14fc2894337fb5728e14ca043dd23d3ff9aab4c9a1215a9d7af7ab9ee6bf2740",
+            "relayHopCount": 0,
+            "result": "permitted",
+            "startAtUnixSeconds": 1790294700,
+            "stopAtUnixSeconds": 1790295000,
+            "verificationScope": "currentLeaseOnly"
+          },
+          {
+            "containerBytes": 238,
+            "containerSha256": "95d70a98b2cc33ddc7b7bb43ce65b2e7ab1b86d892e150682252100689f6b850",
+            "currentEnin": 5967660,
+            "displayName": "Levarac Sepolia fresh occurrence 48h",
+            "eventIdHex": "996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94",
+            "payloadDigestHex": "4ed6ddd071a5dfe8954b9f77a780803e3ca4f2c05bdf2c9937795009d4a68fdc",
+            "relayHopCount": 0,
+            "result": "permitted",
+            "startAtUnixSeconds": 1790298000,
+            "stopAtUnixSeconds": 1790298300,
+            "verificationScope": "currentLeaseOnly"
+          },
+          {
+            "reason": "envelopeRejected",
+            "recheckAtUnixSeconds": null,
+            "result": "blocked"
+          },
+          {
+            "reason": "envelopeRejected",
+            "recheckAtUnixSeconds": null,
+            "result": "blocked"
+          },
+          {
+            "reason": "expired",
+            "recheckAtUnixSeconds": null,
+            "result": "blocked"
+          }
+        ],
+        "import": {
+          "broadcastUntilUnixSeconds": 1790466900,
+          "bundleDigestHex": "060042290e515f7bfdad6d9d82b45ded2fb18e26d8aa8c6d0afddce9be2bb59c",
+          "definitionSequence": 1,
+          "eventIdHex": "996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94",
+          "registrarHex": "0xdf6986bbadd189309d52d437851c10e47ca02e20",
+          "result": "imported"
+        }
+      },
+      "handoff": "full-schedule",
+      "importRegistry": "fullSchedule",
+      "name": "full-schedule-serving-timeline"
+    },
+    {
+      "bundle": "full-schedule",
+      "evaluations": [
+        {
+          "clock": 1790294401,
+          "registry": "outage"
+        },
+        {
+          "clock": 1790294401,
+          "registry": "phase1"
+        },
+        {
+          "clock": 1790294401,
+          "registry": "fullSchedule"
+        }
+      ],
+      "expected": {
+        "evaluations": [
+          {
+            "reason": "registryUnavailable",
+            "recheckAtUnixSeconds": null,
+            "result": "blocked"
+          },
+          {
+            "reason": "staleDefinition",
+            "recheckAtUnixSeconds": null,
+            "result": "blocked"
+          },
+          {
+            "containerBytes": 238,
+            "containerSha256": "6d17c5c98c0d0bf43a1d2002237634c43a5af33b647011055c2772e1ae29809e",
+            "currentEnin": 5967648,
+            "displayName": "Levarac Sepolia fresh occurrence 48h",
+            "eventIdHex": "996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94",
+            "payloadDigestHex": "14fc2894337fb5728e14ca043dd23d3ff9aab4c9a1215a9d7af7ab9ee6bf2740",
+            "relayHopCount": 0,
+            "result": "permitted",
+            "startAtUnixSeconds": 1790294400,
+            "stopAtUnixSeconds": 1790294700,
+            "verificationScope": "currentLeaseOnly"
+          }
+        ],
+        "import": {
+          "broadcastUntilUnixSeconds": 1790466900,
+          "bundleDigestHex": "060042290e515f7bfdad6d9d82b45ded2fb18e26d8aa8c6d0afddce9be2bb59c",
+          "definitionSequence": 1,
+          "eventIdHex": "996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94",
+          "registrarHex": "0xdf6986bbadd189309d52d437851c10e47ca02e20",
+          "result": "imported"
+        }
+      },
+      "handoff": "full-schedule",
+      "importRegistry": "fullSchedule",
+      "name": "full-schedule-reverification-changes"
+    }
+  ]
+}
