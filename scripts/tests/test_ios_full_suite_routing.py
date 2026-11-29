@@ -141,7 +141,10 @@ def sharded_plan(workflow, event, directory):
     # Run the classifier and both planning shell steps exactly as the workflow supplies them.
     jobs = workflow["jobs"]
     ctx = {"github.repository": "levarac/beid", "github.event.pull_request.head.repo.full_name": "levarac/beid",
-           "inputs.ui_shards": event.ui_shards}
+           "inputs.ui_shards": event.ui_shards,
+           "github.event.pull_request.base.ref": event.branch if event.name == "pull_request" else "",
+           "github.event.merge_group.base_ref": "refs/heads/" + event.branch if event.name == "merge_group" else ""}
+    ctx["env.FULL_UI_SET"] = value(workflow["env"]["FULL_UI_SET"], event, ctx)
     changes = jobs["changes"]
     active = value(changes["if"], event, ctx)
     (directory / "beid-changed-files.json").write_text(json.dumps({"files": event.files, "ios_force_run": event.unsafe}))
@@ -167,10 +170,10 @@ def sharded_plan(workflow, event, directory):
         matrix = steps["plan"]
         if matrix["env"]["CHANGES_JSON"] != "${{ toJSON(needs.changes) }}":
             raise AssertionError("Matrix must receive the classifier result and outputs")
-        planned = outputs(matrix, directory, IOS_UI_SHARDS=str(value(workflow["env"]["IOS_UI_SHARDS"], event, ctx)),
+        planned = outputs(matrix, directory, TEST_MODE=ctx["steps.test-mode.outputs.mode"], FULL_UI_SET=ctx["env.FULL_UI_SET"], IOS_UI_SHARDS=str(value(workflow["env"]["IOS_UI_SHARDS"], event, ctx)),
                          EVENT_NAME=value(matrix["env"]["EVENT_NAME"], event, ctx),
                          PREVIOUS=value(matrix["env"]["PREVIOUS"], event, ctx),
-                         CHANGES_JSON=json.dumps({"result": ctx["needs.changes.result"], "outputs": fields}))
+                         CHANGES_JSON=json.dumps({"result": ctx["needs.changes.result"], "outputs": {key: ctx[f"needs.changes.outputs.{key}"] for key in ("error", "ios", "ios_full")}}))
         ctx.update({f"steps.plan.outputs.{key}": val for key, val in planned.items()})
         for key in ("mode", "run", "matrix"):
             ctx[f"needs.plan.outputs.{key}"] = value(plan["outputs"][key], event, ctx)
@@ -219,7 +222,10 @@ def full_executions(workflows, event, *, nightly_run=None):
             if "scripts.ios_ui_smoke lane-arguments" in step["run"]:
                 if job["strategy"]["matrix"] != "${{ fromJSON(needs.plan.outputs.matrix) }}":
                     raise AssertionError("Full test execution must use the planner's matrix")
-                expected = ["unit", *(f"ui-{i}" for i in range(1, int(event.ui_shards or "4") + 1))]
+                release_gate = (event.name in ("pull_request", "merge_group") and event.branch == "release/1.1.0"
+                                and "ci:full-ui" not in event.labels)
+                count = 2 if release_gate else int(event.ui_shards or "4")
+                expected = ["unit", *(f"ui-{i}" for i in range(1, count + 1))]
                 if json.loads(ctx["needs.plan.outputs.matrix"]) != {"lane": expected}:
                     raise AssertionError(f"The full matrix must execute each lane once: {expected}")
                 yield path  # The build and all of this matrix's lanes make one full execution.
@@ -243,6 +249,37 @@ class FullSuiteRoutingTests(unittest.TestCase):
             (Path(folder) / IOS).write_text(yaml.safe_dump(workflow))
             observed = full_executions(census(Path(folder)), Event("workflow_dispatch"))
         self.assertCountEqual(observed, [(IOS, "tests"), (IOS, "second-full-matrix")])
+
+    def test_full_ui_set_is_bound_to_the_event_base(self):
+        workflow = self.workflows[IOS][0]
+        for event, expected in (
+            (Event("pull_request", branch="release/1.1.0"), "release-gate"),
+            (Event("merge_group", branch="release/1.1.0"), "release-gate"),
+            (Event("pull_request", branch="release/1.1.0", labels=("ci:full-ui",)), "all"),
+            (Event("merge_group", branch="main"), "all"),
+            (Event("schedule", branch="release/1.1.0"), "all"),
+            (Event("workflow_dispatch", branch="release/1.1.0"), "all"),
+        ):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as folder:
+                context = sharded_plan(workflow, event, Path(folder))
+                self.assertEqual(context["env.FULL_UI_SET"], expected)
+
+    def test_release_ui_label_selects_gate_even_on_independent_paths(self):
+        workflow = self.workflows[IOS][0]
+        for paths, labels, expected in (
+            ((VIEW,), ("ci:gate-ui",), 2), ((DOC,), ("ci:gate-ui",), 2),
+            ((VIEW,), ("ci:gate-ui", "ci:full-ui"), 4), ((CORE,), (), 2),
+        ):
+            action = "labeled" if labels else "synchronize"
+            event = Event("pull_request", paths, branch="release/1.1.0", action=action,
+                          added_label=labels[0] if labels else "", labels=labels)
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as folder:
+                ctx = sharded_plan(workflow, event, Path(folder))
+                self.assertEqual(ctx["needs.plan.outputs.mode"], "full")
+                self.assertEqual(ctx["needs.plan.outputs.run"], "true")
+                self.assertEqual(json.loads(ctx["needs.plan.outputs.matrix"])["lane"],
+                                 ["unit"] + [f"ui-{i + 1}" for i in range(expected)])
+                self.assertEqual(ctx["steps.plan.outputs.ui_shards"], str(expected))
 
     def test_manual_dispatch_with_each_shard_count(self):
         workflow = self.workflows[IOS][0]
@@ -271,9 +308,10 @@ class FullSuiteRoutingTests(unittest.TestCase):
             ("UI update with existing full label and prior receipt", pr(VIEW, labels=("ci:full-ui",), receipt=True), 1),
             ("unrelated label", pr(CORE, action="labeled", added_label="triage", labels=("triage",)), 0),
             ("closed PR", pr(CORE, action="closed"), 0),
-            ("ready with full receipt", pr(CORE, action="ready_for_review", receipt=True), 0),
+            ("release gate requires fresh evidence on ready", pr(CORE, action="ready_for_review", receipt=True), 1),
             ("ready without receipt", pr(CORE, action="ready_for_review"), 1),
-            ("eligible synchronize receipt", pr(CORE, DOC, receipt=True), 0),
+            ("release gate requires fresh evidence on synchronize", pr(CORE, DOC, receipt=True), 1),
+            ("main full receipt remains eligible", pr(CORE, DOC, branch="main", receipt=True), 0),
             ("queue on docs", Event("merge_group", (DOC,), action="checks_requested"), 1),
             ("main fresh push", Event("push", (CORE,)), 1), ("main push with queue receipt", Event("push", (CORE,), receipt=True), 0),
             ("main push rerun", Event("push", (CORE,), receipt=True, attempt=2), 1),
