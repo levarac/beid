@@ -222,8 +222,8 @@ final class NowNavigationUITests: XCTestCase {
   private func openSavedDemoRecords() {
     launchSealedDemoRecord()
     app.buttons["Done"].tap()
-    app.buttons["View records"].assertHittable()
-    app.buttons["View records"].tap()
+    app.staticTexts["home.stopped.title"].assertExists()
+    app.buttons["home.saved.view-record"].assertExists()
     app.tabButton("Records").tap()
   }
 
@@ -494,8 +494,8 @@ final class NowNavigationUITests: XCTestCase {
     app.alerts.buttons["Stop sensing"].tap()
     app.buttons["Done"].assertHittable()
     app.buttons["Done"].tap()
-    app.buttons["View records"].assertHittable()
-    app.buttons["View records"].tap()
+    app.staticTexts["home.stopped.title"].assertExists()
+    app.buttons["home.saved.view-record"].assertExists()
     app.tabButton("Records").assertHittable()
     app.tabButton("Records").tap()
     XCTAssertTrue(app.scrollViews["records.grid"].exists)

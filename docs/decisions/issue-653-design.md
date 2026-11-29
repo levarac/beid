@@ -297,6 +297,10 @@ backup exclusion is what keeps it on the device.
 
 ## 6. UI (question G)
 
+> **2026-11-26 · [beid#898](https://github.com/levarac/beid/issues/898).**
+> The table below records the original Figma measurements. Frame 07 and its
+> 290 pt Sigil were retired. Frame 06 retains the 300 pt sealed Sigil.
+
 `RecordSigilSlot` had six call sites at `62531fe`. Frame numbers are taken
 from the views themselves. A seventh, frame 12's session-proof row, arrived
 with #701 when `design/flat-2b` was merged in (`d9190b5`). It is the last row
