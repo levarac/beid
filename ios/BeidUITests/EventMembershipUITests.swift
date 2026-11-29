@@ -203,67 +203,6 @@ final class EventMembershipUITests: XCTestCase {
     app.staticTexts["beid couldn't join that event. Check the code and try again."].assertExists()
   }
 
-  func testNativeBackDuringPendingCodeEntryIgnoresLateCompletion() {
-    launchCodeProgressFixture(extraArguments: ["-beid-clock-preflight-fixture"])
-    for (index, completion) in ["fixture.code.succeed", "fixture.code.fail"].enumerated() {
-      app.buttons["home.demo.join"].assertHittable()
-      app.buttons["home.demo.join"].tap()
-      app.buttons["scan.manual-entry"].assertHittable()
-      app.buttons["scan.manual-entry"].tap()
-      app.textFields["Event code"].assertHittable()
-      app.textFields["Event code"].tap()
-      app.textFields["Event code"].typeText("ABANDONED\n")
-      assertCodeLookupPending()
-      assertCodeReceipt("submissions=\(index + 1) resumed=\(index)")
-      tapNativeBackFromCodeEntry()
-      app.textFields["Event code"].assertDisappears()
-
-      // Finish the fresh route's field-focus handshake before resolving the
-      // completion control's position; the iPad keyboard moves the footer.
-      openScanCodeEntryFromScan()
-      assertFreshCodeEntry()
-      let complete = app.buttons[completion]
-      complete.assertHittable()
-      complete.tap()
-      assertCodeReceipt("submissions=\(index + 1) resumed=\(index + 1)")
-      assertFreshCodeEntry()
-      tapNativeBackFromCodeEntry()
-      app.textFields["Event code"].assertDisappears()
-      app.navigationBars.buttons.firstMatch.tap()
-      app.tabButton("Now").assertHittable()
-    }
-  }
-
-  /// Leave code entry with the native Back button. On the hosted runner a
-  /// slow Back tap registered as a long press and opened Back's history menu
-  /// instead of popping (beid#955). Only when that menu is open, dismiss it
-  /// away from its items and tap Back once more. The caller still asserts
-  /// that code entry disappeared.
-  private func tapNativeBackFromCodeEntry() {
-    let back = app.navigationBars.buttons["BackButton"]
-    back.assertHittable()
-    let field = app.textFields["Event code"]
-    // The history menu lists the previous screen under Back's own label.
-    let historyMenu = app.collectionViews.buttons[back.label]
-    back.tap()
-
-    let settled = XCTNSPredicateExpectation(
-      predicate: NSPredicate { _, _ in !field.exists || historyMenu.exists },
-      object: nil
-    )
-    _ = XCTWaiter.wait(for: [settled], timeout: UITestWait.timeout)
-    guard field.exists, historyMenu.exists else { return }
-
-    XCTContext.runActivity(named: "Back opened its history menu (beid#955); dismiss it and tap Back once") { _ in
-      // The menu hangs from Back at the top leading edge; the window centre
-      // is inert content on code entry.
-      app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-      historyMenu.assertDisappears()
-      back.assertHittable()
-      back.tap()
-    }
-  }
-
   func testEmptyCodeValidationDoesNotStartPendingLookup() {
     launchCodeProgressFixture()
     openAccountCodeEntry()
@@ -277,6 +216,10 @@ final class EventMembershipUITests: XCTestCase {
     assertCodeReceipt("submissions=0 resumed=0")
   }
 
+  // Removed testNativeBackDuringPendingCodeEntryIgnoresLateCompletion (beid#993).
+  // A late lookup after Back on the scan route is covered by
+  // EventCodeLookupJoinIntegrationTests.testScanCodeEntryPopIntentInvalidatesLookupBeforeDisappearance
+  // and testNativeBackLeavesBothScanCodeEntryRoutesUsable below.
   // Removed flaky hosted gesture tests. Forwarding address: beid#828.
   // testLeadingEdgeSwipeLeavesBothScanCodeEntryRoutesUsable
   // testLeadingEdgeSwipePopsProofDetailBackToCollection
