@@ -54,10 +54,51 @@ extension XCUIElement {
     )
   }
 
+  /// The element's frame, or nil when its query does not resolve right now.
+  /// `snapshot()` reports an unresolvable query by throwing; reading `frame`
+  /// instead records a test failure.
+  var resolvedFrame: CGRect? { (try? snapshot())?.frame }
+
+  /// What the query resolves to now, for failure messages: whether the
+  /// element exists, its snapshot frame or the error `snapshot()` threw, and
+  /// the app window's snapshot. Each read is timed, because on a stalled
+  /// host a single accessibility query can take tens of seconds (beid#993).
+  var resolutionDescription: String {
+    func timed(_ read: () -> String) -> String {
+      let start = Date()
+      let value = read()
+      return "\(value) (\(String(format: "%.1f", Date().timeIntervalSince(start)))s)"
+    }
+    func snapshotFrame(of element: XCUIElement) -> String {
+      do { return String(describing: try element.snapshot().frame) } catch { return "snapshot threw: \(error)" }
+    }
+    let present = timed { String(exists) }
+    let element = timed { snapshotFrame(of: self) }
+    let window = timed { snapshotFrame(of: XCUIApplication().windows.firstMatch) }
+    return "exists=\(present), frame=\(element), window=\(window)"
+  }
+
+  /// `isHittable` for an element that may be in transition (beid#993).
+  /// XCTest's `isHittable` records "Failed to determine hittability" itself,
+  /// which fails the test at once, when the element has no valid activation
+  /// point: its frame is empty or entirely outside the screen, as while a
+  /// keyboard or sheet animation moves it. Read it only for an element whose
+  /// frame is non-empty, intersects the app window and is the same in two
+  /// consecutive snapshots. Anything else reads as "not hittable yet", so a
+  /// wait keeps polling and fails only at its own timeout.
+  var isHittableOnceSettled: Bool {
+    guard exists,
+          let frame = resolvedFrame, !frame.isEmpty,
+          let window = XCUIApplication().windows.firstMatch.resolvedFrame,
+          frame.intersects(window),
+          resolvedFrame == frame else { return false }
+    return isHittable
+  }
+
   func assertHittable(
     file: StaticString = #filePath, line: UInt = #line, failureContext: @autoclosure () -> String = ""
   ) {
-    let (state, passed, target) = waitForState { $0 && self.isHittable }
+    let (state, passed, target) = waitForState { $0 && self.isHittableOnceSettled }
     XCTAssertTrue(
       passed,
       "Element did not become hittable within \(UITestWait.timeout)s; " +
@@ -78,7 +119,14 @@ extension XCUIElement {
   private func waitForState(
     _ condition: @escaping (Bool) -> Bool
   ) -> (state: (exists: Bool, satisfied: Bool), passed: Bool, target: String) {
+    var evaluations = 0
+    var slowest: TimeInterval = 0
     func capture() -> (exists: Bool, satisfied: Bool) {
+      let start = Date()
+      defer {
+        evaluations += 1
+        slowest = max(slowest, Date().timeIntervalSince(start))
+      }
       let present = exists
       return (present, condition(present))
     }
@@ -91,6 +139,7 @@ extension XCUIElement {
       },
       object: nil
     )
+    let started = Date()
     let outcome = XCTWaiter.wait(for: [expectation], timeout: UITestWait.timeout)
     if outcome == .timedOut {
       state = capture()
@@ -98,7 +147,12 @@ extension XCUIElement {
     let passed = state.satisfied && (outcome == .completed || outcome == .timedOut)
     // Preserve the last evaluation and read the query only for a failure.
     // Resolving identifier while views transition can fail on duplicate matches.
-    let target = passed ? "" : String(debugDescription.suffix(2048))
+    // Few evaluations with a slow one mean the app stopped answering
+    // accessibility queries, not that the element stayed in its old state.
+    let target = passed ? "" :
+      "waited \(String(format: "%.1f", Date().timeIntervalSince(started)))s, " +
+      "evaluations=\(evaluations), slowest=\(String(format: "%.1f", slowest))s; " +
+      "\(resolutionDescription)\n\(String(debugDescription.suffix(2048)))"
     return (state, passed, target)
   }
 
@@ -154,9 +208,10 @@ extension XCUIElement {
     }
 
     let (state, passed, target) = waitForState {
-      $0 && scrollView.exists && app.visibleScrollFrame(
-        for: scrollView.frame, ignoringBackgroundTabBar: ignoringBackgroundTabBar
-      ).contains(self.frame) && self.isHittable
+      guard $0, let frame = self.resolvedFrame, let scrollFrame = scrollView.resolvedFrame else { return false }
+      return app.visibleScrollFrame(
+        for: scrollFrame, ignoringBackgroundTabBar: ignoringBackgroundTabBar
+      ).contains(frame) && self.isHittableOnceSettled
     }
     XCTAssertTrue(
       passed,

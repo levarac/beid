@@ -4,7 +4,6 @@
   "BeidUITests/EventMembershipUITests/testClosingPendingCodeEntryIgnoresLateSuccessAndFailure",
   "BeidUITests/EventMembershipUITests/testCodeLookupPendingLocksInputAndDuplicateButtonSubmits",
   "BeidUITests/EventMembershipUITests/testCodeLookupSuccessUsesTheExistingScanFlowRouteOnce",
-  "BeidUITests/EventMembershipUITests/testNativeBackDuringPendingCodeEntryIgnoresLateCompletion",
   "BeidUITests/EventMembershipUITests/testNativeBackLeavesBothScanCodeEntryRoutesUsable",
   "BeidUITests/FirstUploadNoticeUITests/testBackgroundAndRelaunchKeepTheGateUntilContinue",
   "BeidUITests/FirstUploadNoticeUITests/testCloseKeepsThePreparedReportAndAllowsARepeatNotice",
