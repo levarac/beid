@@ -1345,38 +1345,62 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     return (counts.reduce(0) { $0 + $1.posts }, counts.reduce(0) { $0 + $1.gets }, counts)
   }
 
+  /// Signed Observations seeded by `seedPendingRecords`, keyed by every input
+  /// that goes into them. Signing goes through the shared module's
+  /// `signWithCompactSignatureHex`, which verifies the signature with the
+  /// shared secp256k1 code before it returns; that verification is the
+  /// setup's whole cost, and its result for the same inputs never changes.
+  /// The seeded records are setup, not the subject: every test still drives
+  /// the runtime, the operator and receipt verification for real.
+  private static var seededObservations: [String: (signedHex: String, digestHex: String)] = [:]
+
   private func seedPendingRecords(count: Int, endpoint: URL, fileURL: URL, creationOffset: Int = 0) throws -> [ReportSubmissionRecord] {
     let cryptography = TestSensingCryptography()
     let configuration = try makeConfiguration(endpoint: endpoint)
     let records = try (0..<count).map { index in
-      let id = UUID()
+      // Distinct for every (index, creationOffset) a test seeds, and stable
+      // across tests so the signed bytes can be reused.
+      let id = try XCTUnwrap(UUID(uuidString: String(format: "5EED0000-0000-4000-8000-%06X%06X", creationOffset, index)))
       let eventCode = "device-wide-outage"
-      let evidence = try XCTUnwrap(
-        ExportedKotlinPackages.org.levarac.parallax.observation.createMutualSensingWindowEvidence(
-          idHex: id.hexString, eventIdHex: eventIdHex, eventDefinitionDigestHex: definitionDigestHex,
-          observerHex: try cryptography.eventSigningPublicKey(eventCode: eventCode).hexString,
-          finalizedAt: 1_791_324_000 + Double(index),
-          reporterRpidHex: "01" + String(repeating: "aa", count: 16),
-          enin: Int64(index + 1), observedRpidHexes: ["01" + String(repeating: "bb", count: 16)],
-          rpidClaimHex: nil, participantCommitmentHex: nil, legacyPeerCount: nil
+      let observerHex = try cryptography.eventSigningPublicKey(eventCode: eventCode).hexString
+      let key = [id.uuidString, eventCode, eventIdHex, definitionDigestHex, observerHex, String(index)].joined(separator: "|")
+      let observation: (signedHex: String, digestHex: String)
+      if let cached = Self.seededObservations[key] {
+        observation = cached
+      } else {
+        let evidence = try XCTUnwrap(
+          ExportedKotlinPackages.org.levarac.parallax.observation.createMutualSensingWindowEvidence(
+            idHex: id.hexString, eventIdHex: eventIdHex, eventDefinitionDigestHex: definitionDigestHex,
+            observerHex: observerHex,
+            finalizedAt: 1_791_324_000 + Double(index),
+            reporterRpidHex: "01" + String(repeating: "aa", count: 16),
+            enin: Int64(index + 1), observedRpidHexes: ["01" + String(repeating: "bb", count: 16)],
+            rpidClaimHex: nil, participantCommitmentHex: nil, legacyPeerCount: nil
+          )
         )
-      )
-      let eligible = try XCTUnwrap(
-        ExportedKotlinPackages.org.levarac.parallax.observation.prepareMutualSensingObservation(evidence: evidence)
-          as? ExportedKotlinPackages.org.levarac.parallax.observation.ObservationPreparationResult.Eligible
-      )
-      let signature = try cryptography.signWindowReport(
-        eventCode: eventCode,
-        bytes: Data(bytesFromKotlinByteArray: eligible.prepared.signatureStructure.toByteArray())
-      )
-      let stored = ExportedKotlinPackages.org.levarac.parallax.submission.storeSignedObservation(
-        signed: eligible.prepared.signWithCompactSignatureHex(rHex: signature.r.hexString, sHex: signature.s.hexString)
-      )
+        let eligible = try XCTUnwrap(
+          ExportedKotlinPackages.org.levarac.parallax.observation.prepareMutualSensingObservation(evidence: evidence)
+            as? ExportedKotlinPackages.org.levarac.parallax.observation.ObservationPreparationResult.Eligible
+        )
+        let signature = try cryptography.signWindowReport(
+          eventCode: eventCode,
+          bytes: Data(bytesFromKotlinByteArray: eligible.prepared.signatureStructure.toByteArray())
+        )
+        let stored = ExportedKotlinPackages.org.levarac.parallax.submission.storeSignedObservation(
+          signed: eligible.prepared.signWithCompactSignatureHex(rHex: signature.r.hexString, sHex: signature.s.hexString)
+        )
+        let seeded = (
+          signedHex: Data(bytesFromKotlinByteArray: stored.signedBytes.toByteArray()).hexString,
+          digestHex: Data(bytesFromKotlinByteArray: stored.observationDigest.toByteArray()).hexString
+        )
+        Self.seededObservations[key] = seeded
+        observation = seeded
+      }
       return ReportSubmissionRecord(
         id: id, eventCode: eventCode, endpoint: endpoint.absoluteString, receiptPublicKeyHex: receiptKeyHex,
         eventIdHex: eventIdHex, eventDefinitionDigestHex: definitionDigestHex, validFrom: nil, validUntil: nil,
-        signedObservationHex: Data(bytesFromKotlinByteArray: stored.signedBytes.toByteArray()).hexString,
-        observationDigestHex: Data(bytesFromKotlinByteArray: stored.observationDigest.toByteArray()).hexString,
+        signedObservationHex: observation.signedHex,
+        observationDigestHex: observation.digestHex,
         operatorIdHex: Data(bytesFromKotlinByteArray: configuration.operatorId.toByteArray()).hexString,
         createdAt: Date(timeIntervalSince1970: 1_791_324_000 + Double(index + creationOffset))
       )
