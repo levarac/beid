@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts.tests.test_ios_ui_smoke import ONE, TWO, tree
 
@@ -148,6 +149,27 @@ class AggregateContractTest(unittest.TestCase):
 
     def test_happy_path(self):
         self.verify()
+
+    def test_gate_coverage_must_match_the_checked_in_list_and_the_event(self):
+        extra = "BeidUITests/FlowTests/testNightly"
+        self.manifest.update(ui_scope="release-gate", ui=[ONE, TWO, extra])
+        with tempfile.TemporaryDirectory() as directory:
+            gate = Path(directory) / "gate.json"
+            gate.write_text(json.dumps([ONE, TWO]))
+            with mock.patch.object(self.tool, "RELEASE_GATE", gate):
+                def verify_gate():
+                    return self.tool.validate_aggregate("merge_group", self.needs, self.manifest,
+                                                        self.evidence, "a" * 40, full_ui_set="release-gate")
+                self.assertIn("2 UI tests", verify_gate())
+                with self.assertRaisesRegex(ValueError, "coverage"):
+                    self.verify()
+                gate.write_text(json.dumps([ONE, extra]))
+                with self.assertRaisesRegex(ValueError, "shard union"):
+                    verify_gate()
+                for invalid in ([ONE, ONE], [ONE, "BeidUITests/FlowTests/testMissing"], []):
+                    gate.write_text(json.dumps(invalid))
+                    with self.assertRaises(ValueError):
+                        verify_gate()
 
     def add_ui_shards(self, total_count):
         for index in range(3, total_count + 1):
