@@ -33,7 +33,8 @@ class ShardWorkflowTest(unittest.TestCase):
         self.assertEqual(sizes["options"][0], "4")
         self.assertEqual(set(sizes["options"]), {"4", "5"})
         self.assertIn("os.environ['IOS_UI_SHARDS']", job_block(IOS, "plan"))
-        self.assertIn('--count "$IOS_UI_SHARDS"', build)
+        self.assertIn('--count "$PLANNED_UI_SHARDS"', build)
+        self.assertIn("PLANNED_UI_SHARDS: ${{ needs.plan.outputs.ui_shards }}", build)
         self.assertIn("build-for-testing", build)
         self.assertNotIn("build-for-testing", tests)
 
