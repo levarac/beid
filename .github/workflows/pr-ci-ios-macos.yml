@@ -53,6 +53,12 @@ permissions:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  # Explicit full-suite requests, main, schedules and manual runs use every UI test.
+  FULL_UI_SET: >-
+    ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'release/1.1.0' &&
+        !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') ||
+        github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') &&
+        'release-gate' || 'all' }}
   # Four UI jobs plus the unit job fit within five available macOS slots.
   IOS_UI_SHARDS: ${{ inputs.ui_shards || '4' }}
 
@@ -173,6 +179,7 @@ jobs:
     outputs:
       run: ${{ steps.plan.outputs.run }}
       mode: ${{ steps.test-mode.outputs.mode }}
+      full_ui_set: ${{ steps.plan.outputs.full_ui_set }}
       matrix: ${{ steps.plan.outputs.matrix }}
       previous: ${{ steps.previous.outputs.previous }}
     steps:
@@ -199,7 +206,7 @@ jobs:
       - name: Check for directly executed iOS evidence
         id: previous
         if: >-
-          ${{ github.run_attempt == 1 &&
+          ${{ github.run_attempt == 1 && !(env.FULL_UI_SET == 'release-gate' && steps.test-mode.outputs.mode == 'full') &&
               ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
                (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
                 (github.event.action == 'ready_for_review' || github.event.action == 'synchronize' && !contains(github.event.pull_request.labels.*.name, 'ci:full-ui')) &&
@@ -214,7 +221,7 @@ jobs:
 
       # This step name records immutable event inputs on the source attempt.
       - name: iOS plan v2 PR ${{ github.event.number }} base ${{ github.event.pull_request.base.sha }} head ${{ github.event.pull_request.head.sha }} mode ${{ steps.test-mode.outputs.mode }} merge ${{ github.sha }}
-        if: ${{ github.event_name == 'pull_request' && !steps.previous.outputs.previous && needs.changes.outputs.ios == 'true' && needs.changes.outputs.error == 'false' }}
+        if: ${{ github.event_name == 'pull_request' && !(env.FULL_UI_SET == 'release-gate' && steps.test-mode.outputs.mode == 'full') && !steps.previous.outputs.previous && needs.changes.outputs.ios == 'true' && needs.changes.outputs.error == 'false' }}
         run: echo "Planning a fresh iOS execution"
 
       - name: Use prior iOS execution
@@ -238,6 +245,7 @@ jobs:
               raise SystemExit('IOS_UI_SHARDS must be 4 or 5')
           skip = classifier_skip(os.environ['EVENT_NAME'], {'changes': json.loads(os.environ['CHANGES_JSON'])})
           print(f'run={str(not skip and not os.environ.get("PREVIOUS")).lower()}')
+          print('full_ui_set=' + os.environ.get('FULL_UI_SET', 'all'))
           print('matrix=' + json.dumps({'lane': ['unit'] + [f'ui-{i + 1}' for i in range(count)]}))
           PY
 
@@ -481,7 +489,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -enumerate-tests -test-enumeration-style hierarchical -test-enumeration-format json \
             -test-enumeration-output-path "$CI_OUTPUT_ROOT/enumerated-tests.json"
-          python3 -m scripts.ios_ui_smoke shards --mode "$TEST_MODE" \
+          python3 -m scripts.ios_ui_smoke shards --mode "$TEST_MODE" --full-ui-set "$FULL_UI_SET" \
             --enumeration "$CI_OUTPUT_ROOT/enumerated-tests.json" --count "$IOS_UI_SHARDS" \
             --sha "$EXPECTED_SHA" --output "$CI_OUTPUT_ROOT/manifest.json"
 
@@ -913,7 +921,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ios-evidence"
           printf '%s\n' "$NEEDS_JSON" > "$RUNNER_TEMP/ios-needs.json"
-          python3 -m scripts.ios_ui_smoke aggregate --event-name "$EVENT_NAME" \
+          python3 -m scripts.ios_ui_smoke aggregate --event-name "$EVENT_NAME" --full-ui-set "$FULL_UI_SET" \
             --needs-json "$RUNNER_TEMP/ios-needs.json" --evidence-root "$RUNNER_TEMP/ios-evidence" \
             --attempt "$GITHUB_RUN_ATTEMPT" --sha "$EXPECTED_SHA" --summary "$GITHUB_STEP_SUMMARY"
 
@@ -921,7 +929,7 @@ jobs:
     name: Compare proposed UI test selection
     # Independent of the required iOS check and all test invocations.
     needs: [changes, plan, build, tests]
-    if: ${{ always() && needs.plan.outputs.mode == 'full' && needs.build.result == 'success' }}
+    if: ${{ always() && needs.plan.outputs.mode == 'full' && needs.build.result == 'success' && needs.plan.outputs.full_ui_set == 'all' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:

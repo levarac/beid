@@ -141,7 +141,10 @@ def sharded_plan(workflow, event, directory):
     # Run the classifier and both planning shell steps exactly as the workflow supplies them.
     jobs = workflow["jobs"]
     ctx = {"github.repository": "levarac/beid", "github.event.pull_request.head.repo.full_name": "levarac/beid",
-           "inputs.ui_shards": event.ui_shards}
+           "inputs.ui_shards": event.ui_shards,
+           "github.event.pull_request.base.ref": event.branch if event.name == "pull_request" else "",
+           "github.event.merge_group.base_ref": "refs/heads/" + event.branch if event.name == "merge_group" else ""}
+    ctx["env.FULL_UI_SET"] = value(workflow["env"]["FULL_UI_SET"], event, ctx)
     changes = jobs["changes"]
     active = value(changes["if"], event, ctx)
     (directory / "beid-changed-files.json").write_text(json.dumps({"files": event.files, "ios_force_run": event.unsafe}))
@@ -167,7 +170,7 @@ def sharded_plan(workflow, event, directory):
         matrix = steps["plan"]
         if matrix["env"]["CHANGES_JSON"] != "${{ toJSON(needs.changes) }}":
             raise AssertionError("Matrix must receive the classifier result and outputs")
-        planned = outputs(matrix, directory, IOS_UI_SHARDS=str(value(workflow["env"]["IOS_UI_SHARDS"], event, ctx)),
+        planned = outputs(matrix, directory, FULL_UI_SET=ctx["env.FULL_UI_SET"], IOS_UI_SHARDS=str(value(workflow["env"]["IOS_UI_SHARDS"], event, ctx)),
                          EVENT_NAME=value(matrix["env"]["EVENT_NAME"], event, ctx),
                          PREVIOUS=value(matrix["env"]["PREVIOUS"], event, ctx),
                          CHANGES_JSON=json.dumps({"result": ctx["needs.changes.result"], "outputs": fields}))
@@ -244,6 +247,20 @@ class FullSuiteRoutingTests(unittest.TestCase):
             observed = full_executions(census(Path(folder)), Event("workflow_dispatch"))
         self.assertCountEqual(observed, [(IOS, "tests"), (IOS, "second-full-matrix")])
 
+    def test_full_ui_set_is_bound_to_the_event_base(self):
+        workflow = self.workflows[IOS][0]
+        for event, expected in (
+            (Event("pull_request", branch="release/1.1.0"), "release-gate"),
+            (Event("merge_group", branch="release/1.1.0"), "release-gate"),
+            (Event("pull_request", branch="release/1.1.0", labels=("ci:full-ui",)), "all"),
+            (Event("merge_group", branch="main"), "all"),
+            (Event("schedule", branch="release/1.1.0"), "all"),
+            (Event("workflow_dispatch", branch="release/1.1.0"), "all"),
+        ):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as folder:
+                context = sharded_plan(workflow, event, Path(folder))
+                self.assertEqual(context["env.FULL_UI_SET"], expected)
+
     def test_manual_dispatch_with_each_shard_count(self):
         workflow = self.workflows[IOS][0]
         choices = workflow["on"]["workflow_dispatch"]["inputs"]["ui_shards"]["options"]
@@ -271,9 +288,10 @@ class FullSuiteRoutingTests(unittest.TestCase):
             ("UI update with existing full label and prior receipt", pr(VIEW, labels=("ci:full-ui",), receipt=True), 1),
             ("unrelated label", pr(CORE, action="labeled", added_label="triage", labels=("triage",)), 0),
             ("closed PR", pr(CORE, action="closed"), 0),
-            ("ready with full receipt", pr(CORE, action="ready_for_review", receipt=True), 0),
+            ("release gate requires fresh evidence on ready", pr(CORE, action="ready_for_review", receipt=True), 1),
             ("ready without receipt", pr(CORE, action="ready_for_review"), 1),
-            ("eligible synchronize receipt", pr(CORE, DOC, receipt=True), 0),
+            ("release gate requires fresh evidence on synchronize", pr(CORE, DOC, receipt=True), 1),
+            ("main full receipt remains eligible", pr(CORE, DOC, branch="main", receipt=True), 0),
             ("queue on docs", Event("merge_group", (DOC,), action="checks_requested"), 1),
             ("main fresh push", Event("push", (CORE,)), 1), ("main push with queue receipt", Event("push", (CORE,), receipt=True), 0),
             ("main push rerun", Event("push", (CORE,), receipt=True, attempt=2), 1),

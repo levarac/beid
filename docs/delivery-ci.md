@@ -175,10 +175,15 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     tested and deleted, even on failure. Build-for-testing keeps Swift in
     Debug with `SWIFT_OPTIMIZATION_LEVEL=-O` and selects Release Kotlin/Native
     with `BEID_KMP_BUILD_TYPE=Release` for the Beid target's Gradle invocation.
-    Smoke runs the checked-in UI list and `BeidTests` minus the three deferred suites in `scripts/ios_ui_smoke.py`; full runs both complete bundles.
+    Smoke runs the checked-in UI list and `BeidTests` minus the three deferred suites in `scripts/ios_ui_smoke.py`; full runs all unit tests and the selected UI inventory.
     Deferred coverage paths, uncertain classifications, and the `ci:full-ui` label
     select full mode. Merge groups, main pushes, nightly and manual events
-    also select full mode. On `merge_group`, the optional
+    also select full mode. On release/1.1.0 pull requests in full mode and its
+    merge groups, the UI shards run the methods in
+    `ios/ci/release-ui-gate.json`. All unit tests run. The full compiled UI
+    inventory stays in the manifest and the aggregate verifies exact shard
+    membership against the checked-in gate. An explicit `ci:full-ui` label,
+    main queue, nightly or manual full run covers the complete UI inventory. On `merge_group`, the optional
     classifier is skipped and the required iOS job always executes, including
     documentation-only changes. This reuses the existing non-PR condition and
     guarantees full-suite evidence for the merge result. The existing run-name
