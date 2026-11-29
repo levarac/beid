@@ -85,6 +85,10 @@ def ps_output(*rows, cut=False):
     return text[:-5] if cut else text
 
 
+def window(fields):
+    return fields["top_s"], fields["top"]
+
+
 class IOSLaneProcessTests(unittest.TestCase):
     def test_parsing_keeps_base_names_with_spaces_and_drops_a_cut_last_line(self):
         output = ps_output((1, "0:01.50", 2048, "/sbin/launchd"),
@@ -106,34 +110,72 @@ class IOSLaneProcessTests(unittest.TestCase):
         # pid 12 disappears, pid 13 is reused by another program, pid 14 is new.
         second = ps_output((10, "0:14.00", 1024, "/a/XCTRunner"), (11, "0:20.50", 3072, "/b/Simulator"),
                            (13, "0:01.00", 256, "/d/new"), (14, "0:02.00", 10240, "/e/xcodebuild"))
-        self.assertEqual(tracker.update(second, 105.0), (5, [
-            ["XCTRunner", 80, 1], ["xcodebuild", 40, 10], ["new", 20, 0], ["Simulator", 10, 3]]))
+        self.assertEqual(tracker.update(second, 105.0), {
+            "top_s": 5, "top": [["XCTRunner", 80, 1], ["xcodebuild", 40, 10], ["new", 20, 0], ["Simulator", 10, 3]],
+            "other_pct": 0, "gone": 2, "gone_top": [["gone", 1], ["old", 1]]})
 
     def test_an_unrecorded_list_is_folded_into_the_next_window(self):
         tracker = ios_lane_load.ProcessTracker(cpus=1)
         tracker.update(ps_output((5, "0:00.00", 0, "a")), 0.0)
-        self.assertEqual(tracker.update(ps_output((5, "0:01.00", 0, "a")), 5.0), (5, [["a", 20, 0]]))
+        self.assertEqual(window(tracker.update(ps_output((5, "0:01.00", 0, "a")), 5.0)), (5, [["a", 20, 0]]))
         # Not committed: the next window still starts at 0 s.
-        self.assertEqual(tracker.update(ps_output((5, "0:04.00", 0, "a")), 10.0), (10, [["a", 40, 0]]))
+        self.assertEqual(window(tracker.update(ps_output((5, "0:04.00", 0, "a")), 10.0)), (10, [["a", 40, 0]]))
         tracker.commit()
-        self.assertEqual(tracker.update(ps_output((5, "0:09.00", 0, "a")), 15.0), (5, [["a", 100, 0]]))
+        self.assertEqual(window(tracker.update(ps_output((5, "0:09.00", 0, "a")), 15.0)), (5, [["a", 100, 0]]))
 
     def test_top_keeps_five_and_caps_at_all_cpus(self):
         tracker = ios_lane_load.ProcessTracker(cpus=2)
         rows = [(pid, "0:00.00", 0, f"p{pid}") for pid in range(1, 9)]
         tracker.update(ps_output(*rows), 0.0)
         later = [(pid, f"0:{pid:02d}.00", 0, f"p{pid}") for pid in range(1, 8)] + [(8, "9:00.00", 0, "p8")]
-        _, top = tracker.update(ps_output(*later), 10.0)
-        self.assertEqual([entry[:2] for entry in top], [["p8", 200], ["p7", 70], ["p6", 60], ["p5", 50], ["p4", 40]])
+        fields = tracker.update(ps_output(*later), 10.0)
+        self.assertEqual([entry[:2] for entry in fields["top"]],
+                         [["p8", 200], ["p7", 70], ["p6", 60], ["p5", 50], ["p4", 40]])
+        # p1..p3 used 6 s; the window can hold 20 s, of which p8 alone was capped at 20 s.
+        self.assertEqual(fields["other_pct"], 0)
 
     def test_failing_probe_leaves_the_field_absent_and_keeps_the_last_snapshot(self):
         tracker = ios_lane_load.ProcessTracker(cpus=1)
         tracker.update(ps_output((5, "0:00.00", 0, "a")), 0.0)
         self.assertIsNone(tracker.update("", 5.0))
         self.assertIsNone(tracker.update("garbage\n", 5.0))
-        self.assertEqual(tracker.update(ps_output((5, "0:05.00", 0, "a")), 10.0), (10, [["a", 50, 0]]))
+        self.assertEqual(tracker.update(ps_output((5, "0:05.00", 0, "a")), 10.0),
+                         {"top_s": 10, "top": [["a", 50, 0]], "other_pct": 0, "gone": 0})
         with tempfile.TemporaryDirectory() as root, patch.object(ios_lane_load, "probe", return_value=""):
-            self.assertNotIn("top", ios_lane_load.sample(Path(root), tracker))
+            sample = ios_lane_load.sample(Path(root), tracker)
+        for key in ios_lane_load.PROCESS_FIELDS:
+            self.assertNotIn(key, sample)
+
+    def test_top_plus_other_is_all_visible_cpu(self):
+        tracker = ios_lane_load.ProcessTracker(cpus=8)
+        rows = [(pid, "0:00.00", 0, f"p{pid}") for pid in range(1, 10)]
+        tracker.update(ps_output(*rows), 0.0)
+        # Nine survivors use 1..9 s and a process born inside the window used 0.5 s.
+        later = [(pid, f"0:{pid:02d}.00", 0, f"p{pid}") for pid in range(1, 10)] + [(99, "0:00.50", 0, "born")]
+        fields = tracker.update(ps_output(*later), 10.0)
+        self.assertEqual([entry[:2] for entry in fields["top"]], [["p9", 90], ["p8", 80], ["p7", 70], ["p6", 60], ["p5", 50]])
+        self.assertEqual(fields["other_pct"], 105)  # 1 + 2 + 3 + 4 + 0.5 s over 10 s
+        self.assertEqual(sum(entry[1] for entry in fields["top"]) + fields["other_pct"], 455)
+        self.assertEqual(fields["gone"], 0)
+        self.assertNotIn("gone_top", fields)
+
+    def test_exited_app_and_reused_pids_are_counted_as_gone(self):
+        tracker = ios_lane_load.ProcessTracker(cpus=3)
+        first = ps_output((10, "0:10.00", 0, "/a/Beid"), (11, "0:01.00", 0, "/b/Beid"), (12, "0:01.00", 0, "/c/Beid"),
+                          (20, "0:02.00", 0, "/d/xctest"), (21, "0:03.00", 0, "/e/old tool"),
+                          (22, "0:00.10", 0, "/f/ps"), (23, "0:00.10", 0, "/g/caf\u00e9"), (30, "0:50.00", 0, "/h/diagnosticd"))
+        tracker.update(first, 0.0)
+        # All three Beid instances and xctest exit; pid 21 is reused by another program; pid 23's name is private.
+        second = ps_output((21, "0:00.20", 0, "/x/new tool"), (30, "0:55.00", 0, "/h/diagnosticd"),
+                           (40, "0:00.30", 0, "/a/Beid"))
+        fields = tracker.update(second, 5.0)
+        self.assertEqual(fields["gone"], 7)
+        self.assertEqual(fields["gone_top"], [["Beid", 3], ["?", 1], ["old tool", 1]])
+        self.assertEqual(fields["top"], [["diagnosticd", 100, 0], ["Beid", 6, 0], ["new tool", 4, 0]])
+        self.assertEqual(fields["other_pct"], 0)
+        # Nothing left to say about an idle window: it folds into the next one.
+        tracker.commit()
+        self.assertIsNone(tracker.update(second, 10.0))
 
     def test_names_that_could_forge_log_lines_become_the_placeholder(self):
         for name in ("Simulator", "Google Chrome Helper (GPU)", "com.apple.CoreSimulator.CoreSimulatorService"[:32]):
@@ -156,9 +198,31 @@ class IOSLaneProcessTests(unittest.TestCase):
                                       'BEID_UI_LOAD {"utc_ms":4}', 'BEID_UI_LOAD {"utc_ms":5}'])
         self.assertTrue(all(line.startswith("BEID_UI_LOAD {") for line in lines))
 
+    def test_public_log_revalidates_other_and_gone(self):
+        top = {"top_s": 5, "top": [["ok", 5, 2]]}
+        rows = [dict(top, utc_ms=1, other_pct=210, gone=4, gone_top=[["Beid", 3], ["bad\n::error::", 1]]),
+                dict(top, utc_ms=2, other_pct=-1, gone=2**31, gone_top=[["a", 1]] * 4),
+                dict(top, utc_ms=3, other_pct=1.5, gone="3", gone_top=[["a", "1"]]),
+                dict(top, utc_ms=4, top_s=5.0, other_pct=7, gone=1, gone_top=[["a", 1]]),
+                {"utc_ms": 5, "other_pct": 7, "gone": 1, "gone_top": [["a", 1]]},
+                dict(utc_ms=6, top_s=5, top=[], other_pct=40, gone=0)]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "ui-load.live").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            lines = recorded(root).splitlines()
+        self.assertEqual(lines[1:7], [
+            'BEID_UI_LOAD {"utc_ms":1,"top_s":5,"top":[["ok",5,2]],"other_pct":210,"gone":4,'
+            '"gone_top":[["Beid",3],["?",1]]}',
+            'BEID_UI_LOAD {"utc_ms":2,"top_s":5,"top":[["ok",5,2]]}',
+            'BEID_UI_LOAD {"utc_ms":3,"top_s":5,"top":[["ok",5,2]]}',
+            'BEID_UI_LOAD {"utc_ms":4}', 'BEID_UI_LOAD {"utc_ms":5}',
+            'BEID_UI_LOAD {"utc_ms":6,"top_s":5,"top":[],"other_pct":40,"gone":0}'])
+
     def test_all_samples_fit_with_worst_case_processes(self):
         top = [["x" * 32, ios_lane_load.MAX_INT, ios_lane_load.MAX_INT]] * ios_lane_load.TOP_N
-        top_s = ios_lane_load.MAX_INT
+        processes = {"top_s": ios_lane_load.MAX_INT, "top": top, "other_pct": ios_lane_load.MAX_INT,
+                     "gone": ios_lane_load.MAX_INT,
+                     "gone_top": [["x" * 32, ios_lane_load.MAX_INT]] * ios_lane_load.GONE_N}
         for disks in (1, 2, 4):
             base = {"utc_ms": 1764400000000, "monotonic_s": 1234567.123, "io_elapsed_s": 7.002,
                     "cpu_user_pct": 100, "cpu_system_pct": 100, "cpu_idle_pct": 100, "pressure_level": 4,
@@ -168,7 +232,7 @@ class IOSLaneProcessTests(unittest.TestCase):
                 base.update({f"disk{10 + d}_tps": 99999, f"disk{10 + d}_MB_s": 9999.99})
             with self.subTest(disks=disks):
                 plain, plain_rows = self.collected(base)
-                stored, with_top = self.collected(dict(base, top_s=top_s, top=top))
+                stored, with_top = self.collected(dict(base, **processes))
                 self.assertLessEqual(len(stored.encode()), ios_lane_load.MAX_BYTES)
                 # Processes never cost a base sample, whatever the number of disks.
                 self.assertEqual(with_top.splitlines()[-1], plain_rows.splitlines()[-1])
@@ -177,7 +241,10 @@ class IOSLaneProcessTests(unittest.TestCase):
                 if disks <= 2:
                     self.assertEqual(with_top.splitlines()[-1],
                                      'BEID_UI_LOAD {"samples":%d}' % ios_lane_load.MAX_SAMPLES)
-                    self.assertGreater(stored.count('"top"'), 0)
+                    self.assertGreater(stored.count('"gone_top"'), 0)
+                    # Each public row with processes carries all of them, validated.
+                    public = [json.loads(line[len(ios_lane_load.LOG_PREFIX):]) for line in with_top.splitlines()]
+                    self.assertTrue(all(row.keys() >= set(processes) for row in public if "top" in row))
                 else:  # Four disks at their widest already exceed the row budget without processes.
                     self.assertGreater(len(json.dumps(base, separators=(",", ":"))), ios_lane_load.ROW_BUDGET)
                     self.assertEqual(stored.count('"top"'), 0)
