@@ -236,6 +236,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     absolute DerivedData/checkout references in `.xctestrun` are relocated.
     The matrix starts only after build finishes, has `fail-fast: false` and
     `max-parallel: 6`, and the iOS macOS jobs use the `xcode-27` label.
+    Both macOS jobs (build and test lanes) turn off Spotlight indexing with
+    `sudo -n mdutil -a -i off` as their first step and print `mdutil -a -s`;
+    the step takes no pull request input and only warns if it cannot run.
     The default `env.IOS_UI_SHARDS` value of `4` requests four UI jobs
     and one unit job after the build. They can start together when five
     macOS runners are free. A manual run of this workflow can choose 4 or 5
