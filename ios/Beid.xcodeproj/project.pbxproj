@@ -185,6 +185,7 @@
 		74A66D42D8B3D3B3D03A7496 /* RegistryDependencies.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0412932757042A17306C358 /* RegistryDependencies.swift */; };
 		75ACB23D1A96F82FA97C2D09 /* SupportDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B0EEF4ACE92D8024686B9D0 /* SupportDiagnostics.swift */; };
 		75D96359F6F721997E61406D /* BluetoothOffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80A94378B0116CC976961AC /* BluetoothOffView.swift */; };
+		75E6C729D6F92CE87EC4D18C /* ReportSubmissionRetryParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13EDF184DC5680F7552B4676 /* ReportSubmissionRetryParityTests.swift */; };
 		7751E6264525D31A67AB8F79 /* UnsentWindowLedgerStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99B4FA5BD564665A2C992A91 /* UnsentWindowLedgerStoreTests.swift */; };
 		7842FFE756FA4B6D2AC0F5AA /* EventJoinRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80C88CDD0300DFD1CEBD0F9 /* EventJoinRegistry.swift */; };
 		792F14967D9F9041A16821BD /* RegistryDependencies.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0412932757042A17306C358 /* RegistryDependencies.swift */; };
@@ -381,6 +382,7 @@
 		ECFE0899ADC197408155481D /* GoldenFixtureSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C282254A117F5D16FA271B71 /* GoldenFixtureSupport.swift */; };
 		ED2C196D7B759444827F2079 /* ProofStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9068D6CA13763655D1A148A9 /* ProofStoreTests.swift */; };
 		ED3FB185C17EC78A0FAA32A1 /* FakeEventJoinRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29505FEC31838C7138BC1AC3 /* FakeEventJoinRegistry.swift */; };
+		ED43107DA9BC0D27962420D6 /* LegacyReportSubmissionRetryControllerOracle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80AEEDCA73D1640B02346C16 /* LegacyReportSubmissionRetryControllerOracle.swift */; };
 		ED4C9157F292A203458751D3 /* BluetoothDeniedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B0104638BEAF63737710AD8 /* BluetoothDeniedView.swift */; };
 		ED71C78A29D58367396185F1 /* DeviceSecretKeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C15F072B5B7557F123F0433 /* DeviceSecretKeychainStore.swift */; };
 		EE10C8AFE088668EDA0F9E20 /* LabControlBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31CBE775AF8E377BFF519F8E /* LabControlBootstrap.swift */; };
@@ -486,6 +488,7 @@
 		12109C41E85D4A1207C28BD1 /* ReportProofLinkTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportProofLinkTestSupport.swift; sourceTree = "<group>"; };
 		13AA21AD1DA667D20C77BD26 /* EventIdHash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventIdHash.swift; sourceTree = "<group>"; };
 		13B01383C582BD797CC2808F /* BeidConfigThresholdTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeidConfigThresholdTests.swift; sourceTree = "<group>"; };
+		13EDF184DC5680F7552B4676 /* ReportSubmissionRetryParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportSubmissionRetryParityTests.swift; sourceTree = "<group>"; };
 		185FBB42606BCEC9392EA753 /* DemoWalletConnector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoWalletConnector.swift; sourceTree = "<group>"; };
 		1C959252AD2159B71CCCEC02 /* BluetoothPermissionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothPermissionView.swift; sourceTree = "<group>"; };
 		1D764CF34303FF0E427BB098 /* VenuePublicArtifactStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenuePublicArtifactStore.swift; sourceTree = "<group>"; };
@@ -594,6 +597,7 @@
 		7B21B483493CBB0273AB74DC /* ProofSignatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProofSignatureTests.swift; sourceTree = "<group>"; };
 		7FAD458D67D1864749F00726 /* SensingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensingCoordinator.swift; sourceTree = "<group>"; };
 		80A5B8C4B06C06990493D8FA /* MetaMaskSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetaMaskSupport.swift; sourceTree = "<group>"; };
+		80AEEDCA73D1640B02346C16 /* LegacyReportSubmissionRetryControllerOracle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyReportSubmissionRetryControllerOracle.swift; sourceTree = "<group>"; };
 		82026A01F786700EA024C27A /* ReportSubmissionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportSubmissionStore.swift; sourceTree = "<group>"; };
 		831658C5506647E4B2DBFB48 /* FakeVenueDeviceBroadcasting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeVenueDeviceBroadcasting.swift; sourceTree = "<group>"; };
 		83457A9E61EE0684ED06F529 /* mixed-valid-tampered.venue-handoff.cbor */ = {isa = PBXFileReference; path = "mixed-valid-tampered.venue-handoff.cbor"; sourceTree = "<group>"; };
@@ -1153,6 +1157,7 @@
 				91CED3EB33E0D12093B49881 /* GoldenSignedMessagesTests.swift */,
 				CA1893295A6A5B0FCF91814D /* GoldenVenueVerificationVerdictsTests.swift */,
 				F14C437EB4C56B4323A2A5BB /* HomeStandbyStateTests.swift */,
+				80AEEDCA73D1640B02346C16 /* LegacyReportSubmissionRetryControllerOracle.swift */,
 				C637EA719C58481853B15B91 /* LocalizationContractTests.swift */,
 				F2C36A01B04BAF65B7C4D00A /* LoopbackJSONRPCServer.swift */,
 				8ABA042646511204A60C7584 /* NodeSignalStrengthTests.swift */,
@@ -1183,6 +1188,7 @@
 				6CFBFBD7CE9617C9EDF9C366 /* ReportProofLinkWiringTests.swift */,
 				8DA490755BC3B306FAD46598 /* ReportSubmissionGoldenBytesTests.swift */,
 				227F031B1D42A852CC6278C8 /* ReportSubmissionOperatorIntegrationTests.swift */,
+				13EDF184DC5680F7552B4676 /* ReportSubmissionRetryParityTests.swift */,
 				A8D8A4D0AA5745D9AAC65FBF /* ReportSubmissionStateQueryTests.swift */,
 				8F2E357058CCA15BA3DCAE5E /* ReportSubmissionStoreTests.swift */,
 				779C1DBA70189E14E9D1D5AE /* ReportSubmissionWiringTests.swift */,
@@ -1732,6 +1738,7 @@
 				4ABEFE99210A14014E0C6AF1 /* GoldenVenueVerificationVerdictsTests.swift in Sources */,
 				6616A61C04DDC28430BDC1FA /* HomeStandbyStateTests.swift in Sources */,
 				060D23EEAF2355B775CECB69 /* InMemoryDeviceSecretKeychain.swift in Sources */,
+				ED43107DA9BC0D27962420D6 /* LegacyReportSubmissionRetryControllerOracle.swift in Sources */,
 				388685E3B16428D9AAE11A8D /* LocalizationContractTests.swift in Sources */,
 				8B3B3F83857DAA67A038DEAD /* LoopbackJSONRPCServer.swift in Sources */,
 				BA6224645944D27AE1B9EBAD /* NodeSignalStrengthTests.swift in Sources */,
@@ -1764,6 +1771,7 @@
 				B543510392B958C5BA0FA2DC /* ReportSubmissionGoldenBytesTests.swift in Sources */,
 				737AD87C8947B5348871BBC6 /* ReportSubmissionOperatorIntegrationTests.swift in Sources */,
 				EBD256C61D27D63932238E81 /* ReportSubmissionOperatorTestSupport.swift in Sources */,
+				75E6C729D6F92CE87EC4D18C /* ReportSubmissionRetryParityTests.swift in Sources */,
 				F5A2C42AA783E9F15EAE309B /* ReportSubmissionStateQueryTests.swift in Sources */,
 				2B231C75AA6AECD2C9DF9766 /* ReportSubmissionStoreTests.swift in Sources */,
 				EFAADC6CDAC67683A1ACD51A /* ReportSubmissionWiringTests.swift in Sources */,

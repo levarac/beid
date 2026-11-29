@@ -190,12 +190,15 @@ func submissionOperatorOrigin(_ endpoint: String) -> String? {
   return "\(scheme)://\(host):\(port)"
 }
 
+/// The timer half of the report retry policy. What may start, when a failed
+/// origin may try again and which deadline is next are decided by shared
+/// `SubmissionRetryBudget` (beid#999); this class owns only the native effects:
+/// arming one wakeup for the earliest deadline, its cancellation token, and
+/// the callback. `ReportSubmissionRetryParityTests` holds it to the pre-move
+/// controller's exact transition traces.
 @MainActor
 final class ReportSubmissionRetryController {
-  // One retry budget per origin, irrespective of that operator's queue size.
-  // Saturate only the exponent: durable records remain retryable indefinitely.
-  private static let maximumBackoffAttempt = 9
-  private static let maximumDelay: TimeInterval = 300
+  private typealias Budget = ExportedKotlinPackages.org.levarac.beid.shared.report.SubmissionRetryBudget
 
   private struct ScheduledRetry {
     let token: UUID
@@ -206,15 +209,10 @@ final class ReportSubmissionRetryController {
   private let scheduler: any ReportSubmissionRetryScheduler
   private let now: () -> TimeInterval
   private let jitter: () -> Double
-  private struct OperatorRetry {
-    var attempt = 0
-    var deadline: TimeInterval?
-  }
-
-  private var operators: [String: OperatorRetry] = [:]
+  private let budget = Budget()
   private var retryAction: (@MainActor () -> Void)?
   private var scheduled: ScheduledRetry?
-  private(set) var isStopped = false
+  var isStopped: Bool { budget.isStopped }
 
   init(
     scheduler: any ReportSubmissionRetryScheduler,
@@ -227,42 +225,40 @@ final class ReportSubmissionRetryController {
   }
 
   func beginAttempt(operatorOrigin: String = "default", allowEarlyProbe: Bool = false) -> Bool {
-    guard canBeginAttempt(operatorOrigin: operatorOrigin, allowEarlyProbe: allowEarlyProbe) else { return false }
-    var state = operators[operatorOrigin] ?? OperatorRetry()
+    let nowSeconds = now()
+    guard budget.canBeginAttempt(
+      operatorOrigin: operatorOrigin, nowSeconds: nowSeconds, allowEarlyProbe: allowEarlyProbe
+    ) else { return false }
     // The runtime owns the single device-wide slot. Suspend the wakeup while
     // that slot is occupied, without erasing another operator's deadline.
     cancelScheduledRetry()
-    state.deadline = nil
-    state.attempt = min(state.attempt + 1, Self.maximumBackoffAttempt)
-    operators[operatorOrigin] = state
-    return true
+    return budget.beginAttempt(operatorOrigin: operatorOrigin, nowSeconds: nowSeconds, allowEarlyProbe: allowEarlyProbe)
   }
 
   func canBeginAttempt(operatorOrigin: String, allowEarlyProbe: Bool = false) -> Bool {
-    guard !isStopped else { return false }
-    guard let deadline = operators[operatorOrigin]?.deadline else { return true }
-    return allowEarlyProbe || now() >= deadline
+    budget.canBeginAttempt(operatorOrigin: operatorOrigin, nowSeconds: now(), allowEarlyProbe: allowEarlyProbe)
   }
 
   func retry(operatorOrigin: String = "default", action: @escaping @MainActor () -> Void) {
-    guard !isStopped, var state = operators[operatorOrigin], state.attempt > 0 else { return }
-    let backoff = min(2 * pow(2, Double(state.attempt - 1)), Self.maximumDelay)
-    // Equal jitter keeps a non-zero minimum wait and spreads device retries.
-    let delay = backoff * (0.5 + 0.5 * jitter())
-    state.deadline = now() + delay
-    operators[operatorOrigin] = state
+    // Sample jitter only for an origin the budget will charge, so a stray
+    // retry consumes no sample (the pre-move guard order).
+    guard budget.attemptCount(operatorOrigin: operatorOrigin) > 0 else { return }
+    let jitterSample = jitter()
+    guard budget.recordRetryableFailure(
+      operatorOrigin: operatorOrigin, nowSeconds: now(), jitter: jitterSample
+    ) != nil else { return }
     retryAction = action
     schedulePendingRetry()
   }
 
   func finish(operatorOrigin: String = "default") {
-    operators.removeValue(forKey: operatorOrigin)
+    budget.finish(operatorOrigin: operatorOrigin)
     schedulePendingRetry()
   }
 
   func schedulePendingRetry() {
     guard !isStopped else { return }
-    guard let deadline = operators.values.compactMap(\.deadline).min(), let action = retryAction else {
+    guard let deadline = budget.earliestDeadlineSeconds(), let action = retryAction else {
       cancelScheduledRetry()
       return
     }
@@ -270,9 +266,8 @@ final class ReportSubmissionRetryController {
   }
 
   func stop() {
-    isStopped = true
+    budget.stop()
     cancelScheduledRetry()
-    operators.removeAll()
     retryAction = nil
   }
 
@@ -303,6 +298,40 @@ final class ReportSubmissionRetryController {
 
   isolated deinit {
     stop()
+  }
+}
+
+/// The runtime's four outcomes for one operator result. The decision is
+/// shared `decideSubmissionResult` (beid#999); this enum only lets the runtime
+/// switch exhaustively. Swift Export renders the Kotlin enum as a class, so the
+/// mapping needs a fallback: it keeps the record (`retryLater`) rather than
+/// dropping it, and `ReportSubmissionRetryParityTests` fails if Kotlin adds a
+/// case this table does not name.
+enum ReportSubmissionResultDecision: CaseIterable, Hashable {
+  case persistReceipt, postAfterMissingReceipt, retryLater, stopTerminal
+
+  init(_ shared: ExportedKotlinPackages.org.levarac.beid.shared.report.SubmissionResultDecision) {
+    switch shared {
+    case .PERSIST_RECEIPT: self = .persistReceipt
+    case .POST_AFTER_MISSING_RECEIPT: self = .postAfterMissingReceipt
+    case .RETRY_LATER: self = .retryLater
+    case .STOP_TERMINAL: self = .stopTerminal
+    default: self = .retryLater
+    }
+  }
+
+  init(
+    _ result: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionResult,
+    phase: ExportedKotlinPackages.org.levarac.beid.shared.report.SubmissionAttemptPhase
+  ) {
+    self.init(ExportedKotlinPackages.org.levarac.beid.shared.report.decideSubmissionResult(
+      phase: phase,
+      isSuccess: result.isSuccess,
+      hasReceipt: result.receipt != nil,
+      statusCode: result.statusCode,
+      isRetryable: result.isRetryable,
+      errorCode: result.errorCode
+    ))
   }
 }
 
@@ -936,14 +965,19 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     client.lookupReceipt(observation: stored, configuration: configuration) { [weak self] result in
       Task { @MainActor [weak self] in
         guard let self, !self.retryController.isStopped else { return }
-        if result.isSuccess, let receipt = result.receipt {
+        let decision = ReportSubmissionResultDecision(result, phase: .RECEIPT_LOOKUP)
+        switch decision {
+        case .persistReceipt:
+          guard let receipt = result.receipt else {
+            return self.finishFailedSubmission(result, decision: .retryLater, for: record)
+          }
           self.persistAcceptedReceipt(receipt, for: record)
-        } else if result.errorCode == "receipt_not_found" {
+        case .postAfterMissingReceipt:
           // A durable SUBMITTING state means a POST may have reached the
           // operator. Only an explicit missing receipt permits the POST.
           self.post(for: record, stored: stored, configuration: configuration)
-        } else {
-          self.finishFailedSubmission(result, for: record)
+        case .retryLater, .stopTerminal:
+          self.finishFailedSubmission(result, decision: decision, for: record)
         }
       }
     }
@@ -970,8 +1004,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         observePostStage?(.mainActorCallback)
         #endif
         guard let self, !self.retryController.isStopped else { return }
-        guard result.isSuccess, let receipt = result.receipt else {
-          self.finishFailedSubmission(result, for: record)
+        let decision = ReportSubmissionResultDecision(result, phase: .POST)
+        guard decision == .persistReceipt, let receipt = result.receipt else {
+          // A POST result is never a missing-receipt answer; if one ever were,
+          // keep the record rather than guess.
+          let failure: ReportSubmissionResultDecision = decision == .stopTerminal ? .stopTerminal : .retryLater
+          self.finishFailedSubmission(result, decision: failure, for: record)
           return
         }
         #if DEBUG
@@ -1010,8 +1048,11 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     }
   }
 
+  /// Applies a `retryLater` or `stopTerminal` decision; any other decision is
+  /// treated as `retryLater` so the record is kept.
   private func finishFailedSubmission(
     _ result: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionResult,
+    decision: ReportSubmissionResultDecision,
     for record: ReportSubmissionRecord
   ) {
     var shouldDrain = false
@@ -1019,8 +1060,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       inFlight.remove(record.id)
       if shouldDrain { submitPending() }
     }
-    let isNoResponseTransportFailure = result.statusCode == 0 && result.errorCode == "http_error"
-    if result.isRetryable || isNoResponseTransportFailure {
+    if decision != .stopTerminal {
       do {
         try store.markRetryableSendFailure(for: record.id)
       } catch {
@@ -1035,7 +1075,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     do {
       _ = try store.markTerminalFailure(
         for: record.id,
-        code: result.errorCode ?? "submission_failed"
+        code: ExportedKotlinPackages.org.levarac.beid.shared.report.terminalSubmissionErrorCode(errorCode: result.errorCode)
       )
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
       shouldDrain = true
