@@ -183,8 +183,29 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     `ios/ci/release-ui-gate.json`. All unit tests run. The full compiled UI
     inventory stays in the manifest and the aggregate verifies exact shard
     membership against the checked-in gate. Add `ci:gate-ui` to a release PR
-    to request the 18 UI tests and all unit tests even on smoke or independent
+    to request the 17 UI tests and all unit tests even on smoke or independent
     paths. Gate runs use two UI shards and one unit job after the build.
+    On the first workflow attempt of a release/1.1.0 pull request running
+    the 18-test gate, a Class A failure can repeat its original lane once on a
+    new simulator in the same job. Class A means an app launch or termination
+    failure reported by the runner, a simulator boot failure with an explicit
+    boot diagnostic, or a test host stall reported before any test body
+    starts. Before the retry, the job uploads the original summary, test tree,
+    boot log and classification as `ios-original-<attempt>-<lane>`, writes an
+    `Original XCTest failure` warning and lists the first failures in the job
+    summary. The retry step accepts only a lane whose every failure is Class A;
+    the retry must pass with no failure diagnostics. The aggregate rechecks the
+    original classification, the new simulator, the run, the head and both
+    case inventories, and names recovered lanes in its message. A recovery
+    still counts as a first failure.
+
+    Assertion failures (`XCTAssert*`, `XCTUnwrap`, `XCTFail`), expectation
+    waits, test or step timeouts, hangs, Class B XCTest diagnostics, unknown
+    diagnostics and incomplete evidence never retry and fail the gate. Merge
+    groups, explicit full runs, main, nightly, manual and pre-TestFlight runs,
+    and every later workflow attempt fail on the first failure. There is no
+    Class B retry and no quarantine list.
+
     An explicit `ci:full-ui` label (including when both labels are present),
     main queue, nightly or manual full run covers the complete UI inventory. On `merge_group`, the optional
     classifier is skipped and the required iOS job always executes, including
@@ -293,10 +314,10 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     successful queue attempt's job list must show a passing build-for-testing,
     unit lane, every UI shard and the aggregate's execution-ledger check.
     When GitHub re-runs failed jobs, it lists retained successes with new job
-    IDs and the new attempt number. The push can credit those earlier successes
-    together with the re-run jobs because the queue accepted their combined
-    full-suite evidence for the same workflow run and commit. The push aggregate
-    links to that attempt and the push starts no macOS jobs. An unsuccessful
+    IDs and the new attempt number. The queue aggregate never combines those
+    retained lanes with re-run lanes, so such an attempt does not pass and the
+    push executes the suite itself. The push aggregate links to the successful
+    queue attempt and the push starts no macOS jobs. An unsuccessful
     queue run, a different SHA, an older serial workflow, incomplete evidence
     or an unavailable API causes fresh execution. **Re-run all jobs** on the
     push also executes the suite. This takes effect on main after the release
@@ -335,7 +356,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     KMP script start/end, and the observed Swift compile window. That window
     includes overlapping/link work; `-showBuildTimingSummary` in `build.log`
     gives actual task durations. Job timeouts are 50 minutes for build/smoke and
-    55 per full test job, including diagnostic upload and cleanup. Step timeouts are 35 minutes for build (the Release Kotlin
+    55 per full test job, including diagnostic upload and cleanup. A release gate pull request's first attempt allows 115 minutes as containment for one Class A retry; the boot step has a 10-minute limit and structured result collection 5 minutes, so a stalled boot or collection ends early. Its p90 is not yet measured. Step timeouts are 35 minutes for build (the Release Kotlin
     framework alone takes about 12 minutes on `xcode-27`), 10 for smoke tests,
     and 40 for the full-mode unit lane. PR #967's four UI shards each planned
     about 28 minutes of test-case time. The 45-minute UI step limit is timeout
@@ -354,31 +375,15 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     test paths. Open the original result's activity log to identify the last
     started operation and record the query or screen in the issue.
 
-    For a release PR, the CI owner may retry a failed UI lane once on the
-    original full run. Before retrying, check that the run is complete at
-    attempt 1 on the current PR head. The build, unit lane and all other UI
-    lanes must be successful. Check that the failed lane has complete
-    structured results, its failed cases are outside the PR's changed code
-    paths, and every failure has the exact query-timeout message above.
-    Assertion failures, launch or termination errors, and missing or mixed
-    evidence follow the normal failure investigation.
-
-    Retain the first failing job link, manifest, structured result and raw
-    `.xcresult` under their original attempt-1 names. Save a copy of the first
-    failure artifacts with their SHA-256 digests before retrying, and confirm
-    the build products and successful lane evidence remain available in Actions.
-    Use **Re-run job** on the failed UI lane. To use the CLI, run
-    `gh run view RUN_ID --repo levarac/beid --attempt 1 --json jobs` and find
-    the failed lane's `databaseId` by its `name`. Pass that ID to
-    `gh run rerun RUN_ID --job FAILED_JOB_ID --repo levarac/beid`.
-    GitHub reuses the build's products and reruns the dependent checks. The
-    lane runs its full manifest on a fresh simulator with the existing limits.
-
-    Record the two job links, the first failed test IDs and both outcomes.
-    Require the retried lane and the normal aggregate check to pass. Keep a
-    passing retry visible as a recovery in #949 and leave it out of the
-    consecutive clean-run count. If the second attempt fails or is incomplete,
-    leave the run red and investigate the retained evidence.
+    The aggregate accepts evidence from exactly one workflow attempt. Every
+    lane, including the build, must come from the attempt being checked, so
+    **Re-run job** or **Re-run failed jobs** on one UI lane leaves the check
+    red. Before running the workflow again, retain the first failing job link,
+    manifest, structured result and raw `.xcresult` and save a copy with their
+    SHA-256 digests. Then select **Re-run all jobs**. Record a query timeout
+    that passes on the next attempt as a recovery in #949 and leave it out of
+    the consecutive clean-run count. Assertion failures, launch or termination
+    errors, and missing evidence follow the normal failure investigation.
 
     On pushes to `release/1.1.0`, `ios-release-cache-seed.yml` populates the
     Gradle distribution, KMP dependencies and SwiftPM checkouts with the same

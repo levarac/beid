@@ -19,7 +19,15 @@ DIAGNOSTICS = (
 )
 
 
+# Test-authored failures: assertions, XCTUnwrap, XCTFail (reported as
+# "failed - <message>"), expectation waits and execution-time limits.
+ASSERTION = re.compile(r"\b(?:XCTAssert\w*|XCTUnwrap|XCTFail|Asynchronous wait failed"
+                       r"|Test Case .* exceeded execution time allowance)\b|\A\s*failed\b")
+
+
 def classify(message, phase="test"):
+    if ASSERTION.search(message):
+        return "unknown", "unclassified"
     first = message.strip().splitlines()[0] if message.strip() else ""
     if phase == "simulator-boot" and re.match(r"(?:Unable to boot (?:the )?(?:Simulator|device)|Failed to boot (?:the )?(?:Simulator|device))\b", first, re.I):
         return "A", "simulator-boot"
@@ -34,6 +42,14 @@ def classify(message, phase="test"):
     return "unknown", "unclassified"
 
 
+def classify_boot(log):
+    if (any(classify(line, "simulator-boot")[0] == "A" for line in log.splitlines())
+            or re.search(r"uncaught exception|terminating process due to|CoreSimulator.*exception", log, re.I)
+            and re.search(r"devicePair", log, re.I)):
+        return "A", "simulator-boot"
+    return "unknown", "unclassified"
+
+
 def summarize(summary):
     failures = summary.get("testFailures")
     if not failures or not isinstance(failures, list):
@@ -43,7 +59,10 @@ def summarize(summary):
         if not isinstance(failure, dict):
             failure = {}
         msg = failure.get("failureText")
-        category, signature = classify(msg if isinstance(msg, str) else "")
+        before_body = (summary.get("totalTestCount") == 0 and not failure.get("testIdentifierString")
+                       and not failure.get("testName"))
+        category, signature = classify(msg if isinstance(msg, str) else "",
+                                       "before-test-body" if before_body else "test")
         records.append({"class": category, "signature": signature,
                         "test": failure.get("testIdentifierString") or failure.get("testName")})
     return records
@@ -55,6 +74,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--job-summary", type=Path)
     parser.add_argument("--boot-outcome", default="")
+    parser.add_argument("--boot-log", type=Path)
     parser.add_argument("--execution-outcome", default="")
     args = parser.parse_args()
     try:
@@ -64,7 +84,9 @@ def main():
     except (OSError, ValueError):
         summary = {}
     if args.boot_outcome == "failure" and args.execution_outcome == "skipped":
-        failures = [{"class": "A", "signature": "simulator-boot", "test": None}]
+        log = args.boot_log.read_text(errors="replace") if args.boot_log and args.boot_log.is_file() else ""
+        category, signature = classify_boot(log)
+        failures = [{"class": category, "signature": signature, "test": None}]
     else:
         failures = summarize(summary)
     args.output.write_text(json.dumps({"schema": 1, "first_failures": failures}, indent=2) + "\n")
@@ -74,6 +96,7 @@ def main():
             for record in failures:
                 # Retain the full case identifier in JSON, never render a test-supplied message.
                 case = re.sub(r"[^A-Za-z0-9_/().-]", "?", str(record["test"] or "unavailable"))
+                print(f'::warning title=Original XCTest failure::{record["class"]} / {record["signature"]} / {case}')
                 print(f'- {record["class"]} / {record["signature"]} / `{case}`', file=output)
 
 
