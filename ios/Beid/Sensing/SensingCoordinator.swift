@@ -4974,7 +4974,7 @@ final class SensingCoordinator: ObservableObject {
       observationReference = persisted.id.uuidString.lowercased()
       currentWindowObservationReference = observationReference
     } else {
-      let payload = windowReportPayload(
+      let payload = Self.windowReportPayload(
         eventCode: eventCode,
         enin: enin,
         peerRpids: closingPeerRpids,
@@ -5071,7 +5071,9 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  private func windowReportPayload(eventCode: String, enin: Int, peerRpids: Set<String>, commit: Data) -> Data {
+  // Static and internal only so the golden signed-message fixture rebuilds these
+  // exact bytes (GoldenSignedMessagesTests, beid#999). Pure; no state.
+  nonisolated static func windowReportPayload(eventCode: String, enin: Int, peerRpids: Set<String>, commit: Data) -> Data {
     var payload = Data(eventCode.utf8)
     payload.append(contentsOf: withUnsafeBytes(of: Int64(enin).bigEndian) { Array($0) })
     payload.append(commit)
