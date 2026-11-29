@@ -733,8 +733,11 @@ jobs:
     needs: [plan, build]
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.mode == 'full' }}
     runs-on: xcode-27
-    # Step limit plus setup, evidence and cleanup; see the test step below.
-    timeout-minutes: 55
+    # Step limits plus setup, evidence and cleanup; see the test step below.
+    # 115 minutes is containment: the ceiling for one Class A retry of the
+    # original lane, only where that retry is allowed. Every step that can
+    # hang has its own limit, so a stalled boot or collection ends early.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}
     strategy:
       fail-fast: false
       # The default starts one unit job and four UI jobs after the build.
@@ -742,6 +745,9 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       TEST_LANE: ${{ matrix.lane }}
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      # One Class A retry: the 18-test release gate on a pull request, first attempt only.
+      RECOVERABLE: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
     steps:
       - name: Turn off Spotlight indexing
         # First step, before checkout, build or simulator work: the indexer
@@ -811,20 +817,26 @@ jobs:
 
       - name: Boot shard-owned simulator
         id: boot
+        timeout-minutes: 10
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
-          xcrun simctl boot "$SIMULATOR_UDID"
-          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          if { xcrun simctl boot "$SIMULATOR_UDID" && xcrun simctl bootstatus "$SIMULATOR_UDID" -b; } > "$CI_OUTPUT_ROOT/test-boot.log" 2>&1; then
+            exit 0
+          fi
+          cat "$CI_OUTPUT_ROOT/test-boot.log"
+          echo 'failed=yes' >> "$GITHUB_OUTPUT"
+          [[ "$RECOVERABLE" == true ]]
 
       - name: Execute full-mode test lane
         id: run_tests
+        if: steps.boot.outputs.failed != 'yes'
         # PR #967 planned about 28 minutes of test-case time per UI shard.
         # On 2026-11-27, #965 ui-3 and #967 ui-4 hit 40 minutes on hosted xcode-27.
-        # The 45-minute UI limit is timeout containment. The 55-minute job budget
-        # also covers setup, evidence collection and simulator cleanup.
+        # A Class A retry keeps the same step limit; the job limit leaves
+        # room for it only where a retry is allowed.
         timeout-minutes: ${{ matrix.lane == 'unit' && 40 || 45 }}
         shell: bash
         env:
@@ -843,11 +855,16 @@ jobs:
             -derivedDataPath "$CI_OUTPUT_ROOT/DerivedData" \
             -resultBundlePath "$CI_OUTPUT_ROOT/Tests.xcresult" \
             -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
-            "${test_args[@]}"
+            "${test_args[@]}" || {
+              code=$?
+              echo 'failed=yes' >> "$GITHUB_OUTPUT"
+              [[ "$code" == 65 && "$RECOVERABLE" == true ]] || exit "$code"
+            }
 
       - name: Collect shard structured results
         id: structured
-        if: always()
+        if: ${{ always() && steps.boot.outputs.failed != 'yes' }}
+        timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail
@@ -857,25 +874,37 @@ jobs:
             > "$CI_OUTPUT_ROOT/test-tree-schema.json"
           xcrun xcresulttool get test-results tests --path "$CI_OUTPUT_ROOT/Tests.xcresult" \
             --compact > "$CI_OUTPUT_ROOT/test-tree.json"
+          if [[ "${{ steps.run_tests.outputs.failed }}" == yes && "$RECOVERABLE" == true ]]; then
+            # The retry step and the aggregate validate both result sets.
+            exit 0
+          fi
           python3 -m scripts.ios_ui_smoke verify-lane --lane "$TEST_LANE" \
             --manifest "$CI_OUTPUT_ROOT/manifest.json" --tests-json "$CI_OUTPUT_ROOT/test-tree.json" \
             --summary-json "$CI_OUTPUT_ROOT/test-summary.json" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Report original test failures
-        if: ${{ always() && (steps.boot.outcome == 'failure' || steps.run_tests.outcome == 'failure' || steps.structured.outcome == 'failure') }}
+        id: first_failure
+        if: ${{ always() && (steps.boot.outputs.failed == 'yes' || steps.run_tests.outputs.failed == 'yes' || steps.boot.outcome == 'failure' || steps.run_tests.outcome == 'failure' || steps.structured.outcome == 'failure') }}
+        timeout-minutes: 2
         run: |
           python3 -m scripts.ios_first_failure --summary "$CI_OUTPUT_ROOT/test-summary.json" \
-            --boot-outcome "${{ steps.boot.outcome }}" --execution-outcome "${{ steps.run_tests.outcome }}" \
+            --boot-log "$CI_OUTPUT_ROOT/test-boot.log" --boot-outcome "${{ steps.boot.outputs.failed == 'yes' && 'failure' || steps.boot.outcome }}" --execution-outcome "${{ steps.run_tests.outcome }}" \
             --output "$CI_OUTPUT_ROOT/test-first-failures.json" --job-summary "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload shard test evidence
-        if: always()
+      # Kept apart from ios-evidence-*, which the aggregate reads, and uploaded
+      # before any retry decision.
+      - name: Publish original failure evidence
+        id: original
+        if: ${{ always() && steps.first_failure.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 4
         with:
-          name: ios-evidence-${{ github.run_attempt }}-${{ matrix.lane }}
+          name: ios-original-${{ github.run_attempt }}-${{ matrix.lane }}
           path: |
-            ${{ env.CI_OUTPUT_ROOT }}/test-*.json
-            ${{ env.CI_OUTPUT_ROOT }}/manifest.json
+            ${{ env.CI_OUTPUT_ROOT }}/test-first-failures.json
+            ${{ env.CI_OUTPUT_ROOT }}/test-summary.json
+            ${{ env.CI_OUTPUT_ROOT }}/test-tree.json
+            ${{ env.CI_OUTPUT_ROOT }}/test-boot.log
           if-no-files-found: error
           retention-days: 14
 
@@ -883,7 +912,7 @@ jobs:
       # A job terminated by the runner cannot execute any remaining steps.
       - name: Archive failed UI test result
         id: archive
-        if: ${{ always() && startsWith(matrix.lane, 'ui-') && steps.run_tests.outcome != 'skipped' && (steps.run_tests.outcome != 'success' || steps.structured.outcome == 'failure') }}
+        if: ${{ always() && startsWith(matrix.lane, 'ui-') && steps.run_tests.outcome != 'skipped' && (steps.run_tests.outcome != 'success' || steps.run_tests.outputs.failed == 'yes' || steps.structured.outcome == 'failure') }}
         timeout-minutes: 3
         env:
           MAX_ARCHIVE_BYTES: '262144000'
@@ -912,6 +941,40 @@ jobs:
           retention-days: 7
           compression-level: 0
           if-no-files-found: error
+
+      # Runs only after the original evidence is published. The script rejects
+      # anything except a Class A diagnostic and leaves the job red.
+      - name: Execute one isolated retry
+        id: retry
+        if: ${{ success() && env.RECOVERABLE == 'true' && (steps.boot.outputs.failed == 'yes' || steps.run_tests.outputs.failed == 'yes') }}
+        timeout-minutes: ${{ matrix.lane == 'unit' && 40 || 45 }}
+        env:
+          ORIGIN: ${{ steps.boot.outputs.failed == 'yes' && 'boot' || 'tests' }}
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          XCTESTRUN: ${{ steps.products.outputs.xctestrun }}
+        run: python3 -m scripts.ios_recovery retry
+
+      - name: Delete retry simulator
+        if: ${{ always() && steps.retry.outputs.udid != '' }}
+        timeout-minutes: 3
+        env:
+          RETRY_UDID: ${{ steps.retry.outputs.udid }}
+        run: |
+          xcrun simctl shutdown "$RETRY_UDID" 2>/dev/null || true
+          xcrun simctl delete "$RETRY_UDID"
+
+      - name: Upload shard test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 4
+        with:
+          name: ios-evidence-${{ github.run_attempt }}-${{ matrix.lane }}
+          path: |
+            ${{ env.CI_OUTPUT_ROOT }}/test-*.json
+            ${{ env.CI_OUTPUT_ROOT }}/manifest.json
+            ${{ env.CI_OUTPUT_ROOT }}/test-boot.log
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Delete shard-owned simulator
         if: ${{ always() && steps.simulator.outputs.udid != '' }}

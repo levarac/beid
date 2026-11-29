@@ -130,7 +130,10 @@ class ShardWorkflowTest(unittest.TestCase):
 
     def test_full_mode_execute_timeout_for_each_lane(self):
         workflow = workflow_data(IOS.read_text())
-        self.assertEqual(int(workflow["jobs"]["tests"]["timeout-minutes"]), 55)
+        job_limit = workflow["jobs"]["tests"]["timeout-minutes"]
+        self.assertEqual(job_limit, "${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}")
+        self.assertEqual(named_step(workflow, "tests", "Execute one isolated retry")["timeout-minutes"],
+                         named_step(workflow, "tests", "Execute full-mode test lane")["timeout-minutes"])
         step = named_step(workflow, "tests", "Execute full-mode test lane")
         default = {"unit": 40, "ui-1": 45, "ui-2": 45, "ui-3": 45, "ui-4": 45}
         for event, ref, lanes in (

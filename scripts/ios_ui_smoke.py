@@ -202,7 +202,8 @@ def latest_evidence(root, current_attempt):
     return latest
 
 
-def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_ui_set="all"):
+def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_ui_set="all", recoveries=None,
+                       attempt=None, run_id=None):
     if needs.get("plan", {}).get("result") != "success":
         raise ValueError("test plan did not succeed")
     plan = needs["plan"].get("outputs", {})
@@ -273,12 +274,25 @@ def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_
     if evidence.keys() != lanes.keys():
         raise ValueError(f"missing or extra lane artifacts: expected={sorted(lanes)}, actual={sorted(evidence)}")
     all_cases = []
+    recoveries = recoveries or {}
+    # Only the first attempt of a pull request's 18-test release gate may
+    # recover; merge queues, full, nightly and delivery runs fail first time.
+    if recoveries and (scope != "release-gate" or event != "pull_request" or attempt != 1
+                       or not recoveries.keys() <= lanes.keys()):
+        raise ValueError("unexpected retry outside the first attempt of a release gate pull request")
     for lane, expected in lanes.items():
-        all_cases.extend(validate_lane(expected, evidence[lane], skips + unit_skips))
+        if lane in recoveries:
+            from scripts.ios_recovery import verified_folder
+            all_cases.extend(verified_folder(recoveries[lane], expected, skips + unit_skips,
+                                             run_id=run_id, sha=sha))
+        else:
+            all_cases.extend(validate_lane(expected, evidence[lane], skips + unit_skips))
     executed = [identifier for identifier, result, _ in all_cases if result == "Passed"]
     if mode == "full" and set(executed) - set(unit) != set(ui) - set(skips):
         raise ValueError("executed iPhone UI union mismatch")
     coverage = f" (release gate, {len(ui)} UI tests)" if scope == "release-gate" else ""
+    if recoveries:
+        coverage += f" (first failures retained, recovered lanes: {', '.join(sorted(recoveries))})"
     return (f"{mode}{coverage}: all {len(all_cases)} cases accounted for; "
             f"BeidTests: {len(unit) - len(unit_skips)} passed, {len(unit_skips)} skipped.")
 
@@ -539,14 +553,19 @@ def main() -> int:
                     raise ValueError("missing or invalid build attempt")
                 if "build" not in latest or latest["build"][0] != build_attempt:
                     raise ValueError(f"missing evidence for build attempt {build_attempt}")
+                if build_attempt != args.attempt:
+                    raise ValueError(f"build evidence is from attempt {build_attempt}, not attempt {args.attempt}; "
+                                     "select Re-run all jobs")
 
             # Select folders before reading results so missing or failed evidence
             # from the latest attempt cannot be replaced by an older success.
-            evidence, manifest = {}, None
+            # One verdict uses one attempt: lanes retained from an earlier
+            # attempt are never combined with lanes executed in this one.
+            evidence, manifest, recoveries = {}, None, {}
             for lane, (attempt, folder) in latest.items():
-                # Rerunning the build also reruns all jobs that depend on it.
-                if attempt < build_attempt:
-                    raise ValueError(f"evidence for {lane} predates build attempt {build_attempt}")
+                if attempt != args.attempt:
+                    raise ValueError(f"evidence for {lane} is from attempt {attempt}, not attempt {args.attempt}; "
+                                     "select Re-run all jobs")
                 if lane == "build":
                     manifest = json.loads((folder / "manifest.json").read_text())
                     # Old build artifacts lack the scope field. New artifacts
@@ -556,10 +575,20 @@ def main() -> int:
                         if (compiled["BeidTests"] != unique_tests(manifest["unit"], "BeidTests")
                                 or compiled["BeidUITests"] != unique_tests(manifest["ui"], "BeidUITests")):
                             raise ValueError("manifest differs from the compiled test inventory")
+                if (folder / "test-recovery.json").exists():
+                    # Recovery exists only within the first attempt of a run.
+                    if args.attempt != 1 or not (folder / "test-first-failures.json").is_file():
+                        raise ValueError("missing first failure or recovery on a later attempt")
+                    recoveries[lane] = folder
+                    evidence[lane] = None
+                elif (folder / "test-first-failures.json").exists():
+                    raise ValueError("first failure has no validated recovery")
                 if (folder / "test-tree.json").exists():
                     evidence[lane] = json.loads((folder / "test-tree.json").read_text())
             message = validate_aggregate(args.event_name, needs, manifest, evidence, args.sha,
-                                         ref=os.environ.get("GITHUB_REF"), full_ui_set=args.full_ui_set or "all")
+                                         ref=os.environ.get("GITHUB_REF"), full_ui_set=args.full_ui_set or "all",
+                                         recoveries=recoveries, attempt=args.attempt,
+                                         run_id=os.environ.get("GITHUB_RUN_ID"))
             print(message)
             with args.summary.open("a", encoding="utf-8") as output:
                 output.write(f"\n### iOS simulator aggregate\n\n{message}\n")
