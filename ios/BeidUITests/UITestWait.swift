@@ -54,10 +54,32 @@ extension XCUIElement {
     )
   }
 
+  /// The element's frame, or nil when its query does not resolve right now.
+  /// `snapshot()` reports an unresolvable query by throwing; reading `frame`
+  /// instead records a test failure.
+  var resolvedFrame: CGRect? { (try? snapshot())?.frame }
+
+  /// `isHittable` for an element that may be in transition (beid#993).
+  /// XCTest's `isHittable` records "Failed to determine hittability" itself,
+  /// which fails the test at once, when the element has no valid activation
+  /// point: its frame is empty or entirely outside the screen, as while a
+  /// keyboard or sheet animation moves it. Read it only for an element whose
+  /// frame is non-empty, intersects the app window and is the same in two
+  /// consecutive snapshots. Anything else reads as "not hittable yet", so a
+  /// wait keeps polling and fails only at its own timeout.
+  var isHittableOnceSettled: Bool {
+    guard exists,
+          let frame = resolvedFrame, !frame.isEmpty,
+          let window = XCUIApplication().windows.firstMatch.resolvedFrame,
+          frame.intersects(window),
+          resolvedFrame == frame else { return false }
+    return isHittable
+  }
+
   func assertHittable(
     file: StaticString = #filePath, line: UInt = #line, failureContext: @autoclosure () -> String = ""
   ) {
-    let (state, passed, target) = waitForState { $0 && self.isHittable }
+    let (state, passed, target) = waitForState { $0 && self.isHittableOnceSettled }
     XCTAssertTrue(
       passed,
       "Element did not become hittable within \(UITestWait.timeout)s; " +
@@ -154,9 +176,10 @@ extension XCUIElement {
     }
 
     let (state, passed, target) = waitForState {
-      $0 && scrollView.exists && app.visibleScrollFrame(
-        for: scrollView.frame, ignoringBackgroundTabBar: ignoringBackgroundTabBar
-      ).contains(self.frame) && self.isHittable
+      guard $0, let frame = self.resolvedFrame, let scrollFrame = scrollView.resolvedFrame else { return false }
+      return app.visibleScrollFrame(
+        for: scrollFrame, ignoringBackgroundTabBar: ignoringBackgroundTabBar
+      ).contains(frame) && self.isHittableOnceSettled
     }
     XCTAssertTrue(
       passed,
