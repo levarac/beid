@@ -185,6 +185,27 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     membership against the checked-in gate. Add `ci:gate-ui` to a release PR
     to request the 18 UI tests and all unit tests even on smoke or independent
     paths. Gate runs use two UI shards and one unit job after the build.
+    On the first workflow attempt of a release/1.1.0 pull request running
+    the 18-test gate, a Class A failure can repeat its original lane once on a
+    new simulator in the same job. Class A means an app launch or termination
+    failure reported by the runner, a simulator boot failure with an explicit
+    boot diagnostic, or a test host stall reported before any test body
+    starts. Before the retry, the job uploads the original summary, test tree,
+    boot log and classification as `ios-original-<attempt>-<lane>`, writes an
+    `Original XCTest failure` warning and lists the first failures in the job
+    summary. The retry step accepts only a lane whose every failure is Class A;
+    the retry must pass with no failure diagnostics. The aggregate rechecks the
+    original classification, the new simulator, the run, the head and both
+    case inventories, and names recovered lanes in its message. A recovery
+    still counts as a first failure.
+
+    Assertion failures (`XCTAssert*`, `XCTUnwrap`, `XCTFail`), expectation
+    waits, test or step timeouts, hangs, Class B XCTest diagnostics, unknown
+    diagnostics and incomplete evidence never retry and fail the gate. Merge
+    groups, explicit full runs, main, nightly, manual and pre-TestFlight runs,
+    and every later workflow attempt fail on the first failure. There is no
+    Class B retry and no quarantine list.
+
     An explicit `ci:full-ui` label (including when both labels are present),
     main queue, nightly or manual full run covers the complete UI inventory. On `merge_group`, the optional
     classifier is skipped and the required iOS job always executes, including
@@ -332,7 +353,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     KMP script start/end, and the observed Swift compile window. That window
     includes overlapping/link work; `-showBuildTimingSummary` in `build.log`
     gives actual task durations. Job timeouts are 50 minutes for build/smoke and
-    55 per full test job, including diagnostic upload and cleanup. Step timeouts are 35 minutes for build (the Release Kotlin
+    55 per full test job, including diagnostic upload and cleanup. A release gate pull request's first attempt allows 115 minutes as containment for one Class A retry; the boot step has a 10-minute limit and structured result collection 5 minutes, so a stalled boot or collection ends early. Its p90 is not yet measured. Step timeouts are 35 minutes for build (the Release Kotlin
     framework alone takes about 12 minutes on `xcode-27`), 10 for smoke tests,
     and 40 for the full-mode unit lane. PR #967's four UI shards each planned
     about 28 minutes of test-case time. The 45-minute UI step limit is timeout

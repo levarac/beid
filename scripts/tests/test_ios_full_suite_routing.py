@@ -177,6 +177,8 @@ def sharded_plan(workflow, event, directory):
         ctx.update({f"steps.plan.outputs.{key}": val for key, val in planned.items()})
         for key in ("mode", "run", "matrix"):
             ctx[f"needs.plan.outputs.{key}"] = value(plan["outputs"][key], event, ctx)
+    # The routing census follows the normal first execution with a booted simulator.
+    ctx["steps.boot.outputs.failed"] = ""
     ctx["needs.build.result"] = "success" if value(jobs["build"]["if"], event, ctx) else "skipped"
     return ctx
 
