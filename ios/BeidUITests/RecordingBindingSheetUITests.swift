@@ -61,9 +61,12 @@ final class RecordingBindingSheetUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts[SensingVisualOracle.savedCaption].waitForExistence(timeout: 5))
     SensingVisualOracle.assertSavedCaption(in: app, test: self, name: "saved-live")
     app.buttons["Done"].tap()
-    XCTAssertTrue(app.buttons["View records"].waitForExistence(timeout: 5))
-    app.buttons["View records"].tap()
+    XCTAssertTrue(app.staticTexts["Sensing stopped"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["View records"].exists)
+    XCTAssertFalse(app.descendants(matching: .any)["scan.sealed"].exists)
+    app.tabButton("Records").tap()
     XCTAssertTrue(app.scrollViews["records.grid"].waitForExistence(timeout: 5))
+    XCTAssertEqual(recordTiles.count, 1)
     app.tabButton("Now").tap()
     XCTAssertTrue(app.staticTexts["Sensing stopped"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["Your Record is saved in Records on this device. You can close the app."].exists)
@@ -74,6 +77,31 @@ final class RecordingBindingSheetUITests: XCTestCase {
     shot.name = "N3-saved-record"
     shot.lifetime = .keepAlways
     add(shot)
+  }
+
+  func testSealedCardScrollsAndDoneIsReachableAtLargestTextSize() {
+    let device = XCUIDevice.shared
+    let initialOrientation = device.orientation
+    defer { device.orientation = initialOrientation }
+    if UITestLayoutLimits.appCanBecomeWiderThanTall { device.orientation = .landscapeLeft }
+    reachRecording(extraArguments: [
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ])
+    if UITestLayoutLimits.appCanBecomeWiderThanTall {
+      let viewport = app.windows.firstMatch.frame
+      XCTAssertGreaterThan(viewport.width, viewport.height)
+    }
+    confirmStop()
+
+    let done = app.buttons["Done"]
+    done.assertHittable()
+    app.staticTexts["scan.sealed.explainer"].scrollToHittable(in: app)
+    app.staticTexts[SensingVisualOracle.savedCaption].assertExists()
+    done.assertHittable()
+    done.tap()
+    app.staticTexts["home.stopped.title"].assertExists()
+    XCTAssertFalse(app.buttons["View records"].exists)
+    app.descendants(matching: .any)["scan.sealed"].assertDisappears()
   }
 
   // S47: a failed save needs an outcome, while a durable unsigned Record
@@ -264,8 +292,8 @@ final class RecordingBindingSheetUITests: XCTestCase {
     SensingVisualOracle.assertPostScrollGuidance(in: app, test: self, name: "recording-live")
   }
 
-  private func reachRecording() {
-    app.launchArguments = ["-beid-ui-test", "-beid-threshold-override", "1"]
+  private func reachRecording(extraArguments: [String] = []) {
+    app.launchArguments = ["-beid-ui-test", "-beid-threshold-override", "1"] + extraArguments
     app.launch()
     app.buttons["Continue"].tap()
     XCTAssertTrue(app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5))

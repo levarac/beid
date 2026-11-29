@@ -4,8 +4,8 @@
 import BeidSharedKit
 import SwiftUI
 
-/// The steady `.recording` phase. Frame 07 is reached only after a successful
-/// stop and the sealed frame 06, so recording never claims collection is done.
+/// The steady `.recording` phase. The sealed frame 06 is shown after a
+/// successful stop.
 struct RecordingView: View {
   @ObservedObject var sensing: SensingCoordinator
   let event: EventSession
