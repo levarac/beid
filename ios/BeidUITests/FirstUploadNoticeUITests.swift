@@ -16,8 +16,14 @@ final class FirstUploadNoticeUITests: XCTestCase {
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "even at small events")).firstMatch.assertExists()
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Backups may retain a copy"))
       .firstMatch.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
-    app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "does not delete observations you already sent"))
-      .firstMatch.assertExists()
+    let retention = app.staticTexts.containing(
+      NSPredicate(format: "label CONTAINS %@", "does not delete observations you already sent")
+    ).firstMatch
+    retention.assertExists()
+    XCTAssertTrue(retention.label.contains(
+      "For events that use the Levarac observation operator, there is currently no automatic deletion period."
+    ))
+    XCTAssertTrue(retention.label.contains("Other operators set their own retention and may also keep observations indefinitely."))
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "hi@levarac.org")).firstMatch.assertExists()
     policyLink(in: app).scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
     attach("first-upload-notice")

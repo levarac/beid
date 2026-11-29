@@ -89,7 +89,7 @@ private struct FirstUploadNoticeView: View {
           Text("The event operator receives signed observations that participating devices make of one another with their sensors. Raw observations are available through a public verification API. Others can use them to reconstruct a graph of pseudonymous devices within the event.")
           Text("Device counts and observed relationships are public even at small events. These records show what nearby devices observed about one another. They do not establish that a person attended.")
           Text("Records stay on your device until you delete the local data or delete the app. Backups may retain a copy, depending on your settings.")
-          Text("Deleting a Record on your device or deleting the app does not delete observations you already sent. The event operator has no automatic deletion period. We cannot guarantee removal of sent records, third-party copies, or records on public chains.")
+          Text("Deleting a Record on your device or deleting the app does not delete observations you already sent. For events that use the Levarac observation operator, there is currently no automatic deletion period. Other operators set their own retention and may also keep observations indefinitely. We cannot guarantee removal of sent records, third-party copies, or records on public chains.")
           Text("For access or deletion requests, contact hi@levarac.org.")
           // The design-system text control (mono uppercase with a trailing
           // arrow and a 44 pt hit region), so the link no longer reads as body
