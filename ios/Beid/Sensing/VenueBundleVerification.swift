@@ -285,18 +285,15 @@ enum VenueBundleVerificationLogic {
     VenueServingBlock(rawValue: code)
   }
 
-  /// `EventJoinMode` is a `shared/` enum with two cases today; B005 encodes
-  /// join mode as a single byte, 0 or 1. A future third case must fail
-  /// closed (`nil`) rather than silently guess a byte for it.
+  /// B005 encodes join mode as a single byte. The table is `shared/`'s
+  /// `venueB005JoinModeByte` (beid#999), whose exhaustive `when` makes a third
+  /// `EventJoinMode` fail the Kotlin build. A byte outside 0...255 cannot come
+  /// back from it; if one did, this fails closed (`nil`).
   static func barnardJoinMode(
     _ mode: ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode?
   ) -> UInt8? {
-    switch mode {
-    case .OPEN: return 0
-    case .GATED: return 1
-    case nil: return nil
-    @unknown default: return nil
-    }
+    ExportedKotlinPackages.org.levarac.parallax.venue.venueB005JoinModeByte(mode: mode)
+      .flatMap { UInt8(exactly: $0) }
   }
 
   /// The native mirror of `shared/`'s `VenueDefinitionClassification`.
@@ -305,8 +302,8 @@ enum VenueBundleVerificationLogic {
   /// what a join declaration means is a protocol fact both platforms must
   /// answer identically, and `AGENTS.md` puts common error and recovery
   /// categories on the shared side. This type exists only so the rest of this
-  /// file switches over a native enum, in the same shape as `barnardJoinMode`
-  /// and `servingBlock(forCode:)` -- a mapping, never a second opinion.
+  /// file switches over a native enum, in the same shape as
+  /// `servingBlock(forCode:)` -- a mapping, never a second opinion.
   ///
   /// It is deliberately NOT named for what this build supports. `shared/`'s
   /// case names record the input ("gated requires a hash from outside the
@@ -353,25 +350,13 @@ enum VenueBundleVerificationLogic {
   /// entries are static properties (see `BeidSharedKit.swift`), so the
   /// compiler cannot prove this switch exhaustive.
   ///
-  /// `@unknown` is rejected HERE specifically because this switch's subject is
-  /// that class, and `@unknown` has to attach to an enum. It is not a rule
-  /// about exported types in general: `barnardJoinMode` above switches over
-  /// `EventJoinMode?`, and an Optional IS a Swift enum, so `@unknown` has
-  /// something to attach to there and compiles.
-  ///
-  /// It does not follow that it does anything. `EventJoinMode` is itself an
-  /// exported class, not an enum (`BeidSharedKit.swift:2880`), so nothing
-  /// enumerates its cases and that `@unknown default` cannot warn when one is
-  /// added — despite the annotation, that switch still draws `warning: switch
-  /// must be exhaustive` with `note: add missing case: '.some(_)'`, which is
-  /// the compiler saying it can see Optional's structure and not the wrapped
-  /// class's cases. Both arms are fail-closed catch-alls and nothing more.
-  /// Leave it in place, but do not credit it with warning anyone.
+  /// `@unknown` cannot help here: it has to attach to an enum, and this
+  /// switch's subject is that class.
   ///
   /// A third `EventJoinMode` case is caught on the Kotlin side instead:
-  /// `classifyVenueDefinition`'s `when` covers `GATED`, `OPEN` and `null`
-  /// with no `else` arm, so a third case fails that build before anything
-  /// reaches Swift. That is the stronger guard and it is the one to preserve.
+  /// `classifyVenueDefinition`'s and `venueB005JoinModeByte`'s `when`s cover
+  /// `GATED`, `OPEN` and `null` with no `else` arm, so a third case fails that
+  /// build before anything reaches Swift. That is the stronger guard and it is the one to preserve.
   ///
   /// So a case added in `shared/` will NOT break this build the way
   /// `VenueServingBlock`'s native enums do; it lands on `.unusable` silently.

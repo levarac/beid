@@ -96,3 +96,17 @@ private fun String.isEventCodeHash(): Boolean = try {
 }
 
 private const val EVENT_CODE_HASH_BYTES: Int = 8
+
+/**
+ * The B005 envelope's join-mode byte for a definition's join mode: 0 for
+ * OPEN, 1 for GATED, null when the definition declares none.
+ *
+ * A protocol fact both apps must encode identically, so it lives here
+ * (beid#999; it was a Swift-only table). The `when` has no `else` arm, so a
+ * third [EventJoinMode] fails this build instead of guessing a byte.
+ */
+public fun venueB005JoinModeByte(mode: EventJoinMode?): Int? = when (mode) {
+    EventJoinMode.OPEN -> 0
+    EventJoinMode.GATED -> 1
+    null -> null
+}
