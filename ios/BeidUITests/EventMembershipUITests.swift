@@ -63,33 +63,23 @@ final class EventMembershipUITests: XCTestCase {
 
     // A successful join from the Account sheet closes the code sheet and the
     // Account sheet, selects the Now tab and presents the sensing screen,
-    // which carries STOP SENSING once an event is joined.
-    // On a stalled host the accessibility snapshot can keep the dismissed
-    // sheets after the screen already shows sensing, with the field moved
-    // below the screen (beid#993). Code entry is gone once the field no
-    // longer exists or its frame no longer meets the app window; a field
-    // that stays on screen still fails here.
-    let codeEntryLeftScreen = XCTNSPredicateExpectation(
-      predicate: NSPredicate { _, _ in self.hasLeftScreen(codeField) },
-      object: nil
-    )
-    XCTAssertEqual(
-      XCTWaiter.wait(for: [codeEntryLeftScreen], timeout: 15), .completed,
-      "joining from the Account sheet must dismiss code entry; field frame=" +
-        "\(codeField.resolvedFrame.map { String(describing: $0) } ?? "<absent>")"
-    )
+    // which carries STOP SENSING once an event is joined. Check what the user
+    // gets: Stop sensing can be tapped, and code entry cannot. A control
+    // under a presented sheet does not read as hittable in this app, so a
+    // hittable Stop sensing also means both sheets are gone.
+    // Waiting for the field to stop existing failed on a hosted runner whose
+    // app answered accessibility queries slowly for about 50 s after the
+    // join: one existence check took 14 s and one snapshot 37 s, so a 15 s
+    // wait got a single evaluation (beid#993). The shared wait evaluates once more after
+    // its timeout, so a stall that ends late passes and a screen that never
+    // shows sensing still fails.
     app.buttons["scan.stop-sensing"].assertHittable(
       failureContext: "\njoining from the Account sheet must start sensing and show the sensing screen"
     )
-  }
-
-  /// True when the element no longer exists or its whole frame lies outside
-  /// the app window. An element whose frame cannot be read counts as still
-  /// on screen.
-  private func hasLeftScreen(_ element: XCUIElement) -> Bool {
-    guard element.exists else { return true }
-    guard let frame = element.resolvedFrame, let window = app.windows.firstMatch.resolvedFrame else { return false }
-    return !frame.intersects(window)
+    XCTAssertFalse(
+      codeField.isHittableOnceSettled,
+      "joining from the Account sheet must dismiss code entry; \(codeField.resolutionDescription)"
+    )
   }
 
   func testCodeLookupPendingLocksInputAndDuplicateButtonSubmits() {
