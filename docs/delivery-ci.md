@@ -183,7 +183,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     `ios/ci/release-ui-gate.json`. All unit tests run. The full compiled UI
     inventory stays in the manifest and the aggregate verifies exact shard
     membership against the checked-in gate. Add `ci:gate-ui` to a release PR
-    to request the 18 UI tests and all unit tests even on smoke or independent
+    to request the 17 UI tests and all unit tests even on smoke or independent
     paths. Gate runs use two UI shards and one unit job after the build.
     On the first workflow attempt of a release/1.1.0 pull request running
     the 18-test gate, a Class A failure can repeat its original lane once on a

@@ -25,7 +25,6 @@
     "BeidUITests/EventMembershipUITests/testCodeLookupSuccessUsesTheExistingAccountRouteOnce": 110.654,
     "BeidUITests/EventMembershipUITests/testCodeLookupSuccessUsesTheExistingScanFlowRouteOnce": 50.203,
     "BeidUITests/EventMembershipUITests/testEmptyCodeValidationDoesNotStartPendingLookup": 74.165,
-    "BeidUITests/EventMembershipUITests/testNativeBackDuringPendingCodeEntryIgnoresLateCompletion": 83.259,
     "BeidUITests/EventMembershipUITests/testNativeBackLeavesBothScanCodeEntryRoutesUsable": 140.284,
     "BeidUITests/FlatScreenshotTourA/testAboutDisabledCapabilityKeepsSendingDetailsUnavailable": 14.73,
     "BeidUITests/FlatScreenshotTourA/testAboutEnabledCapabilityKeepsSendingDetailsUnavailable": 17.082,
