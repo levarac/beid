@@ -11,6 +11,7 @@
 		00D7E40DAFDCE053CF9BF79B /* ReportDetailPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77A724040AAA2FFF7A5F6C0C /* ReportDetailPresentationTests.swift */; };
 		00E73AEE3E5E0157C5F22567 /* VenuePublicArtifactStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D764CF34303FF0E427BB098 /* VenuePublicArtifactStore.swift */; };
 		04348FFAAEB9C9CDC881D668 /* VenueArtifactAcquisition.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3561B972C4187D3C2F5410B /* VenueArtifactAcquisition.swift */; };
+		04D32064786E7EC2DDD96A14 /* golden in Resources */ = {isa = PBXBuildFile; fileRef = 6C998C3450A25776C985BBFC /* golden */; };
 		04FAF61220EF2EDF7B54F01F /* ScanFlowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03ED09B8873C1E4E83EF0F85 /* ScanFlowView.swift */; };
 		0539921BF96B4A87706974FB /* EventIdentityVerificationSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = C906FD35459E7A26F40FEB22 /* EventIdentityVerificationSource.swift */; };
 		05FF89CD532B46703B2E9C8D /* Illustrations.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FB4E6C2E50AC9B640357744A /* Illustrations.xcassets */; };
@@ -113,6 +114,7 @@
 		45DB2C8AAC2D70D97C8D4B53 /* SelfProofStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA4E3BC04874E00A36445CB8 /* SelfProofStore.swift */; };
 		46634FAB871EF62D86BBA93E /* BeidKeychainKeyStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EF2389970BED4997DBC2826 /* BeidKeychainKeyStorage.swift */; };
 		46CF65FACDABE9817ED8CC1C /* EventRejoinTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66AC8F313C43F47575480DE /* EventRejoinTests.swift */; };
+		4735693E9D95B69E41B8312A /* GoldenSignedMessagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91CED3EB33E0D12093B49881 /* GoldenSignedMessagesTests.swift */; };
 		47BCEFE10EE240054D041233 /* AdaptiveLayoutUITestHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35115E4B62367ABDDD9B11DB /* AdaptiveLayoutUITestHost.swift */; };
 		48805AF863EF6409D14E5B2E /* BeidIPadLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B0F719CDD2DE7CBBEDB7F5 /* BeidIPadLayoutTests.swift */; };
 		48D008BEAAB29665E8C35588 /* overlapping-envelope.venue-handoff.cbor in Resources */ = {isa = PBXBuildFile; fileRef = CE977592DD650B8BB42CBB8C /* overlapping-envelope.venue-handoff.cbor */; };
@@ -120,6 +122,7 @@
 		490405CF5FE60573566176DF /* EventBindingState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5CC905CF81F08471CF0F471 /* EventBindingState.swift */; };
 		4A72C7558566E489D5A8DA65 /* CorruptStoreQuarantine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F32BB88D92DB86709083B1E /* CorruptStoreQuarantine.swift */; };
 		4AB017A303671343C07ED507 /* SensingCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA3CE2FB164C46CBBFC4478E /* SensingCoordinatorTests.swift */; };
+		4ABEFE99210A14014E0C6AF1 /* GoldenVenueVerificationVerdictsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1893295A6A5B0FCF91814D /* GoldenVenueVerificationVerdictsTests.swift */; };
 		4BA0F813E24189EB57139B67 /* DMMono-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9C0FD08F4D9A91A2BE29EE64 /* DMMono-Medium.ttf */; };
 		4E6E29C5306F587703AD9FE4 /* SessionAggregateSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 709FBACC800E9850372F64D7 /* SessionAggregateSnapshotStore.swift */; };
 		4ED315B65A3F1A27F4AA4E71 /* SensingWindowTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2EFC5498EDCE27EFC65DE27 /* SensingWindowTimeline.swift */; };
@@ -375,6 +378,7 @@
 		EC72A30AFB5E74B8245D7505 /* PastEventsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05E3EC74423D098E4990BF12 /* PastEventsView.swift */; };
 		ECD429DD4E52BAAED0CB39A2 /* FakeVenueDeviceBroadcasting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 831658C5506647E4B2DBFB48 /* FakeVenueDeviceBroadcasting.swift */; };
 		ECF5A8E31AA8EB027346ED93 /* SigilView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCCD629A370893E26EFAC785 /* SigilView.swift */; };
+		ECFE0899ADC197408155481D /* GoldenFixtureSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C282254A117F5D16FA271B71 /* GoldenFixtureSupport.swift */; };
 		ED2C196D7B759444827F2079 /* ProofStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9068D6CA13763655D1A148A9 /* ProofStoreTests.swift */; };
 		ED3FB185C17EC78A0FAA32A1 /* FakeEventJoinRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29505FEC31838C7138BC1AC3 /* FakeEventJoinRegistry.swift */; };
 		ED4C9157F292A203458751D3 /* BluetoothDeniedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B0104638BEAF63737710AD8 /* BluetoothDeniedView.swift */; };
@@ -564,6 +568,7 @@
 		6ABE91EEC79381F7778A6872 /* venue-bundle-conformance */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "venue-bundle-conformance"; path = "BeidTests/Fixtures/venue-bundle-conformance"; sourceTree = SOURCE_ROOT; };
 		6B0EEF4ACE92D8024686B9D0 /* SupportDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportDiagnostics.swift; sourceTree = "<group>"; };
 		6B26B23A64184D96C012A5B6 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
+		6C998C3450A25776C985BBFC /* golden */ = {isa = PBXFileReference; lastKnownFileType = folder; name = golden; path = ../shared/src/commonTest/fixtures/golden; sourceTree = SOURCE_ROOT; };
 		6CFBFBD7CE9617C9EDF9C366 /* ReportProofLinkWiringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportProofLinkWiringTests.swift; sourceTree = "<group>"; };
 		6D2D84FE7BCBF4F102CD3D7E /* full-schedule.venue-handoff.hex */ = {isa = PBXFileReference; path = "full-schedule.venue-handoff.hex"; sourceTree = "<group>"; };
 		6D5351B7C5A9BC1BD4D690FC /* VenueLinkSupplyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenueLinkSupplyTests.swift; sourceTree = "<group>"; };
@@ -614,6 +619,7 @@
 		915D8034E148F3C903BCAABB /* EventCodeLookupJoinIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventCodeLookupJoinIntegrationTests.swift; sourceTree = "<group>"; };
 		919973A9C0109AE49487AC11 /* SelfProofCheckpointRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfProofCheckpointRecoveryTests.swift; sourceTree = "<group>"; };
 		91A0AA995A6582F00DAC75EB /* SingleAppearanceDeclarationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleAppearanceDeclarationTests.swift; sourceTree = "<group>"; };
+		91CED3EB33E0D12093B49881 /* GoldenSignedMessagesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoldenSignedMessagesTests.swift; sourceTree = "<group>"; };
 		947190410BDDDD3DB0C6F24D /* DemoScenarioInvariantTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoScenarioInvariantTests.swift; sourceTree = "<group>"; };
 		957B35015FE66EA57458D691 /* WalletConnector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletConnector.swift; sourceTree = "<group>"; };
 		9677040DE83B91AEB1601F3F /* DeviceSecretKeychainStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSecretKeychainStoreTests.swift; sourceTree = "<group>"; };
@@ -677,6 +683,7 @@
 		C0C91E675853F276A345E319 /* RecordSigilPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordSigilPresentationTests.swift; sourceTree = "<group>"; };
 		C199A4E7880D919E1D6F5B72 /* ParticipationSummaryDataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParticipationSummaryDataTests.swift; sourceTree = "<group>"; };
 		C238EFE3D2172FCAC370F5F0 /* EventJoinControlling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventJoinControlling.swift; sourceTree = "<group>"; };
+		C282254A117F5D16FA271B71 /* GoldenFixtureSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoldenFixtureSupport.swift; sourceTree = "<group>"; };
 		C307E6ACEDA06F3CE4546F10 /* SharedRuntimeProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedRuntimeProbe.swift; sourceTree = "<group>"; };
 		C36142DE0D664DC8FE35FFE1 /* OrganizerToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrganizerToolsView.swift; sourceTree = "<group>"; };
 		C3884063F022A5DF1260FEE5 /* EventCodeJoinError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventCodeJoinError.swift; sourceTree = "<group>"; };
@@ -689,6 +696,7 @@
 		C906FD35459E7A26F40FEB22 /* EventIdentityVerificationSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventIdentityVerificationSource.swift; sourceTree = "<group>"; };
 		C91E549BC973FCF8B0F1B275 /* MetaMaskConnector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetaMaskConnector.swift; sourceTree = "<group>"; };
 		C9CC1DEFB5D4FD2E3CE89648 /* ParticipantRelayIsolationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParticipantRelayIsolationTests.swift; sourceTree = "<group>"; };
+		CA1893295A6A5B0FCF91814D /* GoldenVenueVerificationVerdictsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoldenVenueVerificationVerdictsTests.swift; sourceTree = "<group>"; };
 		CA1CC0C132C9AE42C8C050B2 /* OwnerKeyRegenerationDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnerKeyRegenerationDetector.swift; sourceTree = "<group>"; };
 		CA4E3BC04874E00A36445CB8 /* SelfProofStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfProofStore.swift; sourceTree = "<group>"; };
 		CADBE5E0B665DA97DF1CF7B6 /* RecordingBindingSheetUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingBindingSheetUITests.swift; sourceTree = "<group>"; };
@@ -822,6 +830,7 @@
 			isa = PBXGroup;
 			children = (
 				4608CE86B394B0C7CE5728D8 /* Beid */,
+				6C998C3450A25776C985BBFC /* golden */,
 				6ABE91EEC79381F7778A6872 /* venue-bundle-conformance */,
 				A8B68A7A5D14742390F795EC /* Beid */,
 				CB30DC35F92C60B4287A0A32 /* BeidMetaMaskSupport */,
@@ -1140,6 +1149,9 @@
 				24484D87C1409892A5EE1045 /* EventJoinGateTests.swift */,
 				A66AC8F313C43F47575480DE /* EventRejoinTests.swift */,
 				29505FEC31838C7138BC1AC3 /* FakeEventJoinRegistry.swift */,
+				C282254A117F5D16FA271B71 /* GoldenFixtureSupport.swift */,
+				91CED3EB33E0D12093B49881 /* GoldenSignedMessagesTests.swift */,
+				CA1893295A6A5B0FCF91814D /* GoldenVenueVerificationVerdictsTests.swift */,
 				F14C437EB4C56B4323A2A5BB /* HomeStandbyStateTests.swift */,
 				C637EA719C58481853B15B91 /* LocalizationContractTests.swift */,
 				F2C36A01B04BAF65B7C4D00A /* LoopbackJSONRPCServer.swift */,
@@ -1449,6 +1461,7 @@
 				4F62239BDDCCB72322D98DA6 /* foreign-event-id.venue-handoff.cbor in Resources */,
 				AF3AAF47C6A898FC58D53455 /* full-schedule.venue-bundle.hex in Resources */,
 				31CE600EA10E59FFD728B074 /* full-schedule.venue-handoff.hex in Resources */,
+				04D32064786E7EC2DDD96A14 /* golden in Resources */,
 				330A9E521CACD5011A12C491 /* manifest.json in Resources */,
 				E7137A3684D5288199EAE586 /* mixed-valid-tampered.venue-bundle.cbor in Resources */,
 				9830B5A7CFC5625EC669E278 /* mixed-valid-tampered.venue-handoff.cbor in Resources */,
@@ -1714,6 +1727,9 @@
 				46CF65FACDABE9817ED8CC1C /* EventRejoinTests.swift in Sources */,
 				ED3FB185C17EC78A0FAA32A1 /* FakeEventJoinRegistry.swift in Sources */,
 				ECD429DD4E52BAAED0CB39A2 /* FakeVenueDeviceBroadcasting.swift in Sources */,
+				ECFE0899ADC197408155481D /* GoldenFixtureSupport.swift in Sources */,
+				4735693E9D95B69E41B8312A /* GoldenSignedMessagesTests.swift in Sources */,
+				4ABEFE99210A14014E0C6AF1 /* GoldenVenueVerificationVerdictsTests.swift in Sources */,
 				6616A61C04DDC28430BDC1FA /* HomeStandbyStateTests.swift in Sources */,
 				060D23EEAF2355B775CECB69 /* InMemoryDeviceSecretKeychain.swift in Sources */,
 				388685E3B16428D9AAE11A8D /* LocalizationContractTests.swift in Sources */,

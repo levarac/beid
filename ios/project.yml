@@ -304,6 +304,10 @@ targets:
       - path: BeidTests/Fixtures/venue-bundle-conformance
         type: folder
         buildPhase: resources
+      # Golden fixtures shared with the Kotlin port and the Android check (beid#999).
+      - path: ../shared/src/commonTest/fixtures/golden
+        type: folder
+        buildPhase: resources
       # The app's source tree, copied into the test bundle as a folder
       # reference. `ParticipantRelayIsolationTests` reads app source to assert
       # that certain names appear nowhere in it, and a test bundle cannot
