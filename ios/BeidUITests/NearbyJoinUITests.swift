@@ -533,7 +533,7 @@ final class NowNavigationUITests: XCTestCase {
     card.assertExists()
     XCTAssertTrue(card.label.contains("Sample gathering"))
     XCTAssertTrue(app.staticTexts["ALSO NEARBY"].exists)
-    let second = app.buttons["home.nearby.additional.ffffffffffffffff"]
+    let second = app.buttons["home.nearby.additional.eba7269617297b3b"]
     XCTAssertTrue(second.exists)
     XCTAssertEqual(second.label, "Join Second sample event")
     XCTAssertLessThan(card.frame.minY, second.frame.minY, "The first candidate must remain first")
@@ -551,7 +551,7 @@ final class NowNavigationUITests: XCTestCase {
     launchHome(["-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture"])
     let receipt = app.staticTexts["fixture.nearby-join.receipt"]
     XCTAssertEqual(receipt.label, "joins=0 event=none")
-    let second = app.buttons["home.nearby.additional.ffffffffffffffff"]
+    let second = app.buttons["home.nearby.additional.eba7269617297b3b"]
     second.scrollToHittable(in: app)
     XCTAssertTrue(second.isEnabled)
     XCTAssertFalse((second.value as? String ?? "").isEmpty, "The event's date window must remain accessible")
@@ -559,7 +559,7 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertEqual(receipt.label, "joins=0 event=none")
     second.tap()
     let joined = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "label == %@", "joins=1 event=" + String(repeating: "22", count: 32)),
+      predicate: NSPredicate(format: "label == %@", "joins=1 event=" + String(repeating: "23", count: 32)),
       object: receipt
     )
     XCTAssertEqual(XCTWaiter.wait(for: [joined], timeout: 5), .completed)
