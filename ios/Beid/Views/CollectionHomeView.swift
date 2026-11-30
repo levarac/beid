@@ -253,9 +253,9 @@ private struct NowHomeView: View {
             instructionTile(title: "At the venue with a code? Enter it here.", body: "Otherwise, head to the venue and keep the app open.")
             codeEntryButton
           } else if hasJoinable {
-            instructionTile(title: "Choose your event to join.", body: "beid listens for nearby events over Bluetooth. Tap your event’s card or row to join.")
+            Text("Choose your event to join.").beidTextStyle(DS.Font.Library.title19)
           } else {
-            instructionTile(title: "Keep the app open and head to the venue.", body: "beid listens for nearby events over Bluetooth. Tap your event’s card or row to join.")
+            instructionTile(title: "Keep the app open and head to the venue.", body: "beid listens for nearby events over Bluetooth. Tap Join when your event appears.")
           }
           if let first = nearby.cards.first {
             candidateCard(first)
@@ -295,7 +295,7 @@ private struct NowHomeView: View {
     return HStack(spacing: DS.Space.s) {
       Image(systemName: offersCode ? "magnifyingglass" : "dot.radiowaves.left.and.right")
         .accessibilityHidden(true)
-      Text(offersCode ? "NOT FOUND YET" : "LISTENING FOR EVENTS NEARBY")
+      Text(offersCode ? "STILL LISTENING" : "LISTENING FOR EVENTS NEARBY")
         .beidTextStyle(DS.Font.Library.labelMono10)
         .accessibilityIdentifier("home.listening")
       Spacer(minLength: 0)
@@ -339,74 +339,49 @@ private struct NowHomeView: View {
     .padding(.vertical, DS.Space.m)
   }
 
-  private func candidateCard(_ card: NearbyEventCard) -> some View {
+  private func candidateCard(_ card: NearbyEventCard, isAdditional: Bool = false) -> some View {
     let period = coordinator.homeRegistration(for: card).map(registrationPeriod)
-    return Button {
-      BeidDesign.haptic()
-      coordinator.joinNearbyEventFromHome(card)
-    } label: {
-      VStack(alignment: .leading, spacing: DS.Space.s) {
-        Text("FOUND NEARBY")
-          .beidTextStyle(DS.Font.Library.labelMono10)
+    let canJoin = card.joinActionEventCodeHashHex != nil
+    let identifier = isAdditional ? "home.nearby.additional.\(card.eventCodeHashHex)" : "home.nearby.join.\(card.eventCodeHashHex)"
+    return VStack(alignment: .leading, spacing: DS.Space.m) {
+      Text(verbatim: candidateName(card))
+        .beidTextStyle(DS.Font.Library.title19)
+        .fixedSize(horizontal: false, vertical: true)
+      if let period {
+        Text(verbatim: period)
+          .beidTextStyle(DS.Font.Library.body13)
           .foregroundStyle(DS.Color.textSecondary)
-        Text("NAME ANNOUNCED NEARBY")
-          .beidTextStyle(DS.Font.Library.labelMono10)
-          .foregroundStyle(DS.Color.textSecondary)
-        Text(verbatim: candidateName(card))
-          .beidTextStyle(DS.Font.Library.title19)
-        Text(candidateRegistrationStatus(card))
-          .beidTextStyle(DS.Font.Library.labelMono10)
-          .foregroundStyle(DS.Color.textSecondary)
-        if let period {
-          Text(verbatim: period)
-            .beidTextStyle(DS.Font.Library.body13)
-            .foregroundStyle(DS.Color.textSecondary)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-        }
-        if card.joinActionEventCodeHashHex != nil {
-          Text("JOIN →").beidTextStyle(DS.Font.Library.labelMono11)
-        }
+          .fixedSize(horizontal: false, vertical: true)
       }
-      .foregroundStyle(DS.Color.textPrimary)
-      .padding(DS.Space.l)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.textPrimary, lineWidth: 2) }
-      .contentShape(Rectangle())
+      if !canJoin {
+        Text(candidateRegistrationStatus(card))
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textSecondary)
+      }
+      BeidPrimaryButton("Join") {
+        coordinator.joinNearbyEventFromHome(card)
+      }
+      .disabled(!canJoin)
+      .opacity(canJoin ? 1 : 0.5)
+      .accessibilityLabel(candidateAccessibilityLabel(card))
+      .accessibilityValue(Text(verbatim: period ?? ""))
+      .accessibilityIdentifier(identifier)
     }
-    .buttonStyle(.plain)
-    .disabled(card.joinActionEventCodeHashHex == nil)
-    .accessibilityLabel(candidateAccessibilityLabel(card))
-    .accessibilityValue(Text(verbatim: period ?? ""))
-    .accessibilityIdentifier("home.nearby.join.\(card.eventCodeHashHex)")
+    .foregroundStyle(DS.Color.textPrimary)
+    .padding(DS.Space.l)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.textPrimary, lineWidth: 2) }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("home.nearby.card.\(card.eventCodeHashHex)")
   }
 
   private var additionalCandidates: some View {
-    VStack(alignment: .leading, spacing: 0) {
+    VStack(alignment: .leading, spacing: DS.Space.m) {
       Text("ALSO NEARBY")
         .beidTextStyle(DS.Font.Library.labelMono10)
         .foregroundStyle(DS.Color.textSecondary)
       ForEach(Array(nearby.cards.dropFirst())) { card in
-        Button {
-          coordinator.joinNearbyEventFromHome(card)
-        } label: {
-          HStack(spacing: DS.Space.s) {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-              Text(verbatim: candidateName(card)).beidTextStyle(DS.Font.Library.title17)
-              Text(candidateRegistrationStatus(card))
-                .beidTextStyle(DS.Font.Library.labelMono10)
-                .foregroundStyle(DS.Color.textSecondary)
-            }
-            Spacer(minLength: 0)
-            Text("JOIN →").beidTextStyle(DS.Font.Library.labelMono11)
-          }
-          .frame(minHeight: DS.Size.listRowMinHeight)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(card.joinActionEventCodeHashHex == nil)
-        .accessibilityLabel(candidateAccessibilityLabel(card))
-        .accessibilityIdentifier("home.nearby.additional.\(card.eventCodeHashHex)")
-        Divider()
+        candidateCard(card, isAdditional: true)
       }
     }
   }
@@ -520,7 +495,7 @@ private struct NowHomeView: View {
       if case .signalLost = sensing.phase {
         Text("Move closer, then open sensing details to try again.")
           .beidTextStyle(DS.Font.Library.title19)
-        BeidPrimaryButton("Sensing details") { coordinator.scanPresented = true }
+        BeidPrimaryButton("Open details to try again") { coordinator.scanPresented = true }
           .accessibilityIdentifier("home.open-details")
       } else if case .eventFound = sensing.phase {
         instructionTile(title: "Stay where you are.", body: "beid is starting sensing for the event you chose.")
@@ -702,27 +677,24 @@ private struct NowHomeView: View {
 
   private func candidateAccessibilityLabel(_ card: NearbyEventCard) -> String {
     let format = String(
-      localized: "now.nearby.event.accessibilityLabel",
-      defaultValue: "%1$@, name announced nearby %2$@, %3$@",
-      comment: "VoiceOver label for a nearby event. %1$@ is the localized join action and comes first, %2$@ is the name announced by Bluetooth, and %3$@ is the registration status."
+      localized: "now.nearby.join.accessibilityLabel",
+      defaultValue: "Join %@",
+      comment: "VoiceOver label for the Join button for a nearby event. %@ is the event name."
     )
-    let action = String(localized: "now.join.action", defaultValue: "JOIN")
-    let status = String(localized: candidateRegistrationStatus(card))
-    return String(format: format, locale: Locale.current, arguments: [action, candidateName(card), status])
+    return String(format: format, locale: Locale.current, arguments: [candidateName(card)])
   }
 
   private func candidateRegistrationStatus(_ card: NearbyEventCard) -> LocalizedStringResource {
-    if card.joinActionEventCodeHashHex != nil { return "EVENT REGISTRATION CHECKED" }
     let candidates = sensing.nearbyEventCandidates
     for index in 0..<candidates.candidateCount {
       guard let candidate = candidates.candidateAt(index: index),
         candidate.eventCodeHashHex == card.eventCodeHashHex,
         let validUntil = candidate.definitionValidUntilEpochSeconds else { continue }
       if validUntil < Int64(Date().timeIntervalSince1970.rounded(.down)) {
-        return "EVENT REGISTRATION EXPIRED"
+        return "This event is no longer available."
       }
     }
-    return "Checking event registration…"
+    return "Checking event availability…"
   }
 
   private func candidateName(_ card: NearbyEventCard) -> String {

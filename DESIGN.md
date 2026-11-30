@@ -3317,8 +3317,8 @@ Existing event selection, additional candidate ordering, Record navigation,
 and post-stop discovery hold remain in place. A missing or unsigned Record
 never receives the green sealed state in production. The opt-in UI-test
 capture fixture seeds a presentation-only saved Record and does not exercise
-signing or stop. Candidate data stays in its existing
-separate selectable card, and the demo keeps its explicit Join action.
+signing or stop. Candidate data stays in a separate card, and the demo keeps
+its explicit Join action.
 Recording shows the count of timestamped identified devices heard in the
 last five minutes when that source is available, alongside the shared
 cumulative device count. Signal loss shows the frozen phase count instead of
@@ -3336,3 +3336,9 @@ loss metric labels use white on ink for small-text contrast, and their numeric
 values share the same style. The normal navigation title remains: removing it
 would require changing the existing large-to-inline navigation identity and
 accessibility checks, beyond the small Now-only adjustment requested here.
+
+The v3 event cards show the event name, available registration dates and a
+separate full-width Join button for each candidate. Card content does not join;
+unavailable candidates keep a disabled action and a plain-language status.
+Internal registry labels are omitted. Signal loss names the destination and
+retry on its details button; the 30-second fallback says it is still listening.

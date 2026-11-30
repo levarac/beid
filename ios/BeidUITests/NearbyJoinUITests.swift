@@ -61,7 +61,7 @@ final class NearbyJoinUITests: XCTestCase {
     add(screenshot)
   }
 
-  func testNearbyCardTapJoinsItsVerifiedEventExactlyOnce() {
+  func testOnlyJoinButtonJoinsItsVerifiedEventExactlyOnce() {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture"]
@@ -78,10 +78,12 @@ final class NearbyJoinUITests: XCTestCase {
     XCTAssertTrue(card.isEnabled)
     XCTAssertTrue(card.isHittable)
     XCTAssertGreaterThan(card.frame.width, 180, "The button must span the card, including the trailing padding")
-    XCTAssertTrue(card.label.hasPrefix("JOIN"))
-    XCTAssertTrue(card.label.contains("name announced nearby"))
-    XCTAssertTrue(card.label.contains("Sample gathering"))
-    XCTAssertTrue(card.label.contains("EVENT REGISTRATION CHECKED"))
+    XCTAssertEqual(card.label, "Join Sample gathering")
+    XCTAssertFalse(app.staticTexts["FOUND NEARBY"].exists)
+    XCTAssertFalse(app.staticTexts["NAME ANNOUNCED NEARBY"].exists)
+    XCTAssertFalse(app.staticTexts["EVENT REGISTRATION CHECKED"].exists)
+    app.staticTexts["Sample gathering"].tap()
+    XCTAssertEqual(receipt.label, "joins=0 event=none", "The card body must not join")
     card.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.30)).tap()
 
     // This value changes only when the native engine seam receives a capability.
@@ -109,7 +111,8 @@ final class NearbyJoinUITests: XCTestCase {
     card.assertHittable()
     XCTAssertTrue(card.label.contains("Sample gathering"))
     XCTAssertFalse(card.isEnabled)
-    XCTAssertTrue(card.label.contains("Checking event registration…"))
+    XCTAssertEqual(card.label, "Join Sample gathering")
+    XCTAssertTrue(app.staticTexts["Checking event availability…"].exists)
 
     let receipt = app.staticTexts["fixture.nearby-join.receipt"]
     receipt.assertExists()
@@ -455,7 +458,7 @@ final class NowNavigationUITests: XCTestCase {
     ]
     app.launch()
     XCTAssertTrue(app.staticTexts["Not found yet."].waitForExistence(timeout: 5))
-    XCTAssertEqual(app.staticTexts["home.listening"].label, "NOT FOUND YET")
+    XCTAssertEqual(app.staticTexts["home.listening"].label, "STILL LISTENING")
     let code = app.buttons["home.enter-code"]
     code.scrollToHittable(in: app)
     XCTAssertGreaterThanOrEqual(code.frame.height, 48)
@@ -470,6 +473,7 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Move closer, then open sensing details to try again."].exists)
     let details = app.buttons["home.open-details"]
     details.scrollToHittable(in: app)
+    XCTAssertEqual(details.label, "Open details to try again")
     XCTAssertGreaterThanOrEqual(details.frame.height, 48)
     XCTAssertFalse(app.staticTexts["LAST 5 MINUTES"].exists)
     details.tap()
@@ -522,20 +526,41 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Event found."].exists)
     XCTAssertFalse(app.staticTexts["home.listening"].exists)
     XCTAssertFalse(app.buttons["home.aboutSensing"].exists)
-    app.staticTexts["beid listens for nearby events over Bluetooth. Tap your event’s card or row to join."].assertExists()
+    app.staticTexts["Choose your event to join."].assertExists()
     let receipt = app.staticTexts["fixture.nearby-join.receipt"]
     XCTAssertEqual(receipt.label, "joins=0 event=none")
     let card = app.buttons["home.nearby.join.9adc61d60dda843e"]
     card.assertExists()
     XCTAssertTrue(card.label.contains("Sample gathering"))
     XCTAssertTrue(app.staticTexts["ALSO NEARBY"].exists)
-    XCTAssertTrue(app.buttons["home.nearby.additional.ffffffffffffffff"].exists)
+    let second = app.buttons["home.nearby.additional.ffffffffffffffff"]
+    XCTAssertTrue(second.exists)
+    XCTAssertEqual(second.label, "Join Second sample event")
+    XCTAssertLessThan(card.frame.minY, second.frame.minY, "The first candidate must remain first")
     XCTAssertTrue(card.isEnabled)
     XCTAssertFalse(app.otherElements["home.active-event"].exists)
     capture("now-candidates")
     card.tap()
     let joined = XCTNSPredicateExpectation(
       predicate: NSPredicate(format: "label BEGINSWITH %@", "joins=1 event="), object: receipt
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [joined], timeout: 5), .completed)
+  }
+
+  func testAdditionalCandidateJoinTargetsThatEvent() {
+    launchHome(["-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture"])
+    let receipt = app.staticTexts["fixture.nearby-join.receipt"]
+    XCTAssertEqual(receipt.label, "joins=0 event=none")
+    let second = app.buttons["home.nearby.additional.ffffffffffffffff"]
+    second.scrollToHittable(in: app)
+    XCTAssertTrue(second.isEnabled)
+    XCTAssertFalse((second.value as? String ?? "").isEmpty, "The event's date window must remain accessible")
+    app.staticTexts["Second sample event"].tap()
+    XCTAssertEqual(receipt.label, "joins=0 event=none")
+    second.tap()
+    let joined = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label == %@", "joins=1 event=" + String(repeating: "22", count: 32)),
+      object: receipt
     )
     XCTAssertEqual(XCTWaiter.wait(for: [joined], timeout: 5), .completed)
   }

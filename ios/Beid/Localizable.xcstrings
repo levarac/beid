@@ -4169,12 +4169,12 @@
       }
     },
     "sensing.explainer.chooseEvent.detail": {
-      "comment": "Explains discovery followed by the participant tapping a nearby event card or row to join.",
+      "comment": "Explains discovery followed by the participant tapping Join for a nearby event.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "beid looks for nearby events. Tap your event’s card or row to join."
+            "value": "beid looks for nearby events. Tap Join for your event."
           }
         }
       }
