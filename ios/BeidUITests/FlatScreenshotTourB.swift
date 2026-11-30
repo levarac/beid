@@ -185,7 +185,7 @@ final class FlatScreenshotTourB: XCTestCase {
           launchHome(arguments: fixture + extra + size)
           let heading = app.staticTexts[extra.isEmpty ? "Listening." : "Sensing."]
           XCTAssertTrue(heading.waitForExistence(timeout: 5))
-          let warning = app.otherElements["home.bluetooth.warning"]
+          let warning = app.staticTexts["home.bluetooth.warning"]
           XCTAssertEqual(warning.exists, off)
           if off {
             XCTAssertGreaterThanOrEqual(warning.frame.minY, heading.frame.maxY)

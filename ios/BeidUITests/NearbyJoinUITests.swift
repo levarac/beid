@@ -568,7 +568,7 @@ final class NowNavigationUITests: XCTestCase {
   func testBluetoothOffPausesStandbyAndShowsStatusRow() {
     launchHome(["-beid-now-bluetooth-off-fixture"])
     XCTAssertTrue(app.staticTexts["Listening."].exists)
-    let warning = app.otherElements["home.bluetooth.warning"]
+    let warning = app.staticTexts["home.bluetooth.warning"]
     XCTAssertTrue(warning.waitForExistence(timeout: 5))
     XCTAssertTrue(warning.label.contains("Bluetooth is off"))
     XCTAssertTrue(warning.label.contains("Turn on Bluetooth in Settings > Bluetooth to continue."))
