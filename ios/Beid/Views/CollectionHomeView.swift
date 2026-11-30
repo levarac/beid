@@ -38,11 +38,13 @@ private struct HomeAccountToolbar: ViewModifier {
   @EnvironmentObject private var coordinator: AppCoordinator
   let title: LocalizedStringKey
   let iconColor: Color
+  var hidesTitle = false
 
   func body(content: Content) -> some View {
     content
       .navigationTitle(title)
-      .navigationBarTitleDisplayMode(.large)
+      .navigationBarTitleDisplayMode(hidesTitle ? .inline : .large)
+      .modifier(NowToolbarTitleVisibility(hidesTitle: hidesTitle))
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button("home.account.title", systemImage: "person.crop.circle") {
@@ -52,6 +54,22 @@ private struct HomeAccountToolbar: ViewModifier {
           .accessibilityIdentifier("home.account")
         }
       }
+  }
+}
+
+private struct NowToolbarTitleVisibility: ViewModifier {
+  let hidesTitle: Bool
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if hidesTitle {
+      if #available(iOS 18.0, *) {
+        content.toolbar(removing: .title)
+      } else {
+        content.navigationTitle("")
+      }
+    } else {
+      content
+    }
   }
 }
 
@@ -109,9 +127,7 @@ private struct NowHomeView: View {
                   .accessibilityIdentifier("home.pending-fixture.accept")
               }
               #endif
-              if !isIdle && coordinator.homeBluetoothIsOff {
-                bluetoothOff
-              } else if let event = activeEvent {
+              if let event = activeEvent {
                 activeSummary(event: event, now: context.date)
               } else if isIdle, let saved = coordinator.sealedSnapshot,
                         let recordID = saved.recordID, coordinator.proofStore.proof(withId: recordID) != nil {
@@ -140,7 +156,7 @@ private struct NowHomeView: View {
         .background(DS.Color.surfaceCanvas, ignoresSafeAreaEdges: .bottom)
       }
       .beidScreenBackground(DS.Color.surfaceCanvas)
-      .modifier(HomeAccountToolbar(title: "home.now.title", iconColor: DS.Color.textPrimary))
+      .modifier(HomeAccountToolbar(title: "home.now.title", iconColor: DS.Color.textPrimary, hidesTitle: true))
       .toolbarBackground(DS.Color.surfaceCanvas, for: .tabBar)
       // The ink panel scrolls under the bar; the bar keeps a light ground.
       .toolbarBackground(DS.Color.surfaceCanvas, for: .navigationBar)
@@ -235,40 +251,42 @@ private struct NowHomeView: View {
         clockInstructionsForNetwork = stateKey != "overTolerance"
         showsClockInstructions = true
       }
+      let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
+      let hasJoinable = nearby.cards.contains { $0.joinActionEventCodeHashHex != nil }
+      stateHeading(offersCode ? "Not found yet." : (hasJoinable ? "Event found." : "Listening."))
       if coordinator.homeBluetoothIsOff {
-        bluetoothOff
+        bluetoothWarning
+      } else if !hasJoinable {
+        listeningStrip
+      }
+      if coordinator.homeHasDemoCandidate {
+        instructionTile(
+          title: "Try sensing with a demo event.",
+          body: "Tap JOIN to start the demo."
+        )
+        demoCandidate
       } else {
-        let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
-        let hasJoinable = nearby.cards.contains { $0.joinActionEventCodeHashHex != nil }
-        stateHeading(offersCode ? "Not found yet." : (hasJoinable ? "Event found." : "Listening."))
-        if !hasJoinable { listeningStrip }
-        if coordinator.homeHasDemoCandidate {
-          instructionTile(
-            title: "Try sensing with a demo event.",
-            body: "Tap JOIN to start the demo."
-          )
-          demoCandidate
+        if offersCode {
+          instructionTile(title: "At the venue with a code? Enter it here.", body: "Otherwise, head to the venue and keep the app open.")
+          codeEntryButton
+        } else if hasJoinable {
+          Text("Choose your event to join.").beidTextStyle(DS.Font.Library.title19)
+        } else if coordinator.homeBluetoothIsOff {
+          Text("Keep the app open and head to the venue.").beidTextStyle(DS.Font.Library.title19)
         } else {
-          if offersCode {
-            instructionTile(title: "At the venue with a code? Enter it here.", body: "Otherwise, head to the venue and keep the app open.")
-            codeEntryButton
-          } else if hasJoinable {
-            Text("Choose your event to join.").beidTextStyle(DS.Font.Library.title19)
-          } else {
-            instructionTile(title: "Keep the app open and head to the venue.", body: "beid listens for nearby events over Bluetooth. Tap Join when your event appears.")
-          }
-          if let first = nearby.cards.first {
-            candidateCard(first)
-            if nearby.cards.count > 1 { additionalCandidates }
-          }
+          instructionTile(title: "Keep the app open and head to the venue.", body: "beid listens for nearby events over Bluetooth. Tap Join when your event appears.")
         }
-        if nearby.hasOmittedEvents {
-          Text("Some nearby events are not shown.")
-            .beidTextStyle(DS.Font.Library.body13)
-            .foregroundStyle(DS.Color.textSecondary)
+        if let first = nearby.cards.first {
+          candidateCard(first)
+          if nearby.cards.count > 1 { additionalCandidates }
         }
       }
-      if !coordinator.homeBluetoothIsOff && !coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
+      if nearby.hasOmittedEvents {
+        Text("Some nearby events are not shown.")
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textSecondary)
+      }
+      if !coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
         && !nearby.cards.contains(where: { $0.joinActionEventCodeHashHex != nil }) {
         BeidTextControl("HOW SENSING WORKS", glyph: .trailing("→", announcing: "How sensing works"),
                       labelColor: DS.Color.textSecondary) { showAboutSensing = true }
@@ -312,31 +330,23 @@ private struct NowHomeView: View {
     }
   }
 
-  private var bluetoothOff: some View {
-    VStack(alignment: .leading, spacing: DS.Space.l) {
-      stateHeading("Bluetooth is off.")
-      HStack(spacing: DS.Space.s) {
-        Image(systemName: "slash.circle")
-          .foregroundStyle(DS.Color.statusOff)
-          .accessibilityHidden(true)
-        Text("BLUETOOTH OFF · SENSING PAUSED")
-          .beidTextStyle(DS.Font.Library.labelMono11)
-          .foregroundStyle(foreground)
+  private var bluetoothWarning: some View {
+    HStack(alignment: .top, spacing: DS.Space.s) {
+      Image(systemName: "exclamationmark.triangle.fill")
+        .foregroundStyle(DS.Color.statusPending)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: DS.Space.xs) {
+        Text("Bluetooth is off").beidTextStyle(DS.Font.Library.title16)
+        Text("Turn on Bluetooth in Settings > Bluetooth to continue.")
+          .beidTextStyle(DS.Font.Library.body13)
+          .fixedSize(horizontal: false, vertical: true)
       }
-      .padding(DS.Space.m)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.statusOff, lineWidth: 2) }
-      instructionTile(
-        title: "Turn Bluetooth back on.",
-        body: "Turn on Bluetooth in Settings to continue."
-      )
-      .foregroundStyle(foreground)
-      BeidPrimaryButton("Open Settings") {
-        UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
-      }
-      .accessibilityIdentifier("home.bluetooth.open-settings")
     }
-    .padding(.vertical, DS.Space.m)
+    .padding(DS.Space.m)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.statusPending, lineWidth: 2) }
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("home.bluetooth.warning")
   }
 
   private func candidateCard(_ card: NearbyEventCard, isAdditional: Bool = false) -> some View {
@@ -407,6 +417,7 @@ private struct NowHomeView: View {
   private var continuingSummary: some View {
     VStack(alignment: .leading, spacing: DS.Space.l) {
       stateHeading("Sensing.")
+      if coordinator.homeBluetoothIsOff { bluetoothWarning }
       BeidLiveSessionPanel {
         VStack(alignment: .leading, spacing: DS.Space.m) {
           Text("Sensing continues")
@@ -445,6 +456,12 @@ private struct NowHomeView: View {
   private func activeSummary(event: EventSession, now: Date) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.l) {
       stateHeading(activeHeadline)
+      if coordinator.homeBluetoothIsOff {
+        switch sensing.phase {
+        case .idle: EmptyView()
+        case .sensing, .eventFound, .recording, .signalLost: bluetoothWarning
+        }
+      }
       if case .eventFound = sensing.phase {
         outlinedJoiningCard {
           VStack(alignment: .leading, spacing: DS.Space.m) {

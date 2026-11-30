@@ -565,15 +565,16 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for: [joined], timeout: 5), .completed)
   }
 
-  func testBluetoothOffPausesStandbyAndOffersItsExistingRoute() {
+  func testBluetoothOffPausesStandbyAndShowsStatusRow() {
     launchHome(["-beid-now-bluetooth-off-fixture"])
-    XCTAssertTrue(app.staticTexts["Bluetooth is off."].exists)
-    XCTAssertGreaterThanOrEqual(app.buttons["home.bluetooth.open-settings"].frame.height, 48)
-    XCTAssertTrue(app.staticTexts["BLUETOOTH OFF · SENSING PAUSED"].exists)
+    XCTAssertTrue(app.staticTexts["Listening."].exists)
+    let warning = app.otherElements["home.bluetooth.warning"]
+    XCTAssertTrue(warning.waitForExistence(timeout: 5))
+    XCTAssertTrue(warning.label.contains("Bluetooth is off"))
+    XCTAssertTrue(warning.label.contains("Turn on Bluetooth in Settings > Bluetooth to continue."))
     XCTAssertFalse(app.staticTexts["home.listening"].exists)
     XCTAssertFalse(app.buttons["home.enter-code"].exists)
-    XCTAssertTrue(app.buttons["home.bluetooth.open-settings"].isHittable)
-    XCTAssertFalse(app.buttons["home.bluetooth.fix"].exists)
+    XCTAssertFalse(app.buttons["home.bluetooth.open-settings"].exists)
     capture("now-bluetooth-off")
   }
 

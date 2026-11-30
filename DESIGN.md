@@ -3342,3 +3342,6 @@ separate full-width Join button for each candidate. Card content does not join;
 unavailable candidates keep a disabled action and a plain-language status.
 Internal registry labels are omitted. Signal loss names the destination and
 retry on its details button; the 30-second fallback says it is still listening.
+
+- 2026-12-01 Now v4: hide the Now navigation-bar title while retaining the account control and a consistent inline bar; Ken’s v3 review found the title duplicated each state headline.
+- 2026-12-01 Now v4: show a buttonless Bluetooth-off row directly below Bluetooth-dependent state headlines; Ken’s v3 review and the existing launch screen favor retaining context without duplicating recovery UI.
