@@ -571,7 +571,7 @@ final class NowNavigationUITests: XCTestCase {
     let warning = app.staticTexts["home.bluetooth.warning"]
     XCTAssertTrue(warning.waitForExistence(timeout: 5))
     XCTAssertTrue(warning.label.contains("Bluetooth is off"))
-    XCTAssertTrue(warning.label.contains("Turn on Bluetooth in Settings > Bluetooth to continue."))
+    XCTAssertTrue(warning.label.contains("Turn it on in Settings > Bluetooth."))
     XCTAssertFalse(app.staticTexts["home.listening"].exists)
     XCTAssertFalse(app.buttons["home.enter-code"].exists)
     XCTAssertFalse(app.buttons["home.bluetooth.open-settings"].exists)

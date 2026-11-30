@@ -191,11 +191,15 @@ final class FlatScreenshotTourB: XCTestCase {
             XCTAssertGreaterThanOrEqual(warning.frame.minY, heading.frame.maxY)
             XCTAssertLessThanOrEqual(warning.frame.maxX, app.windows.firstMatch.frame.maxX)
             XCTAssertTrue(warning.label.contains("Bluetooth is off"))
-            XCTAssertTrue(warning.label.contains("Turn on Bluetooth in Settings > Bluetooth to continue."))
+            XCTAssertTrue(warning.label.contains("Turn it on in Settings > Bluetooth."))
             XCTAssertFalse(app.staticTexts["Bluetooth is off."].exists)
           }
           if extra.isEmpty { XCTAssertEqual(app.staticTexts["home.listening"].exists, !off) }
-          if !extra.isEmpty { XCTAssertTrue(app.otherElements["home.live-panel"].exists) }
+          if !extra.isEmpty {
+            XCTAssertTrue(app.otherElements["home.live-panel"].exists)
+            XCTAssertEqual(app.staticTexts["SENSING PAUSED"].exists, off)
+            XCTAssertEqual(app.staticTexts["Stay nearby. Keep the app open."].exists, !off)
+          }
           let account = app.buttons["home.account"]
           XCTAssertTrue(account.isHittable)
           XCTAssertFalse(account.frame.intersects(heading.frame))

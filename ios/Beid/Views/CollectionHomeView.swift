@@ -337,13 +337,14 @@ private struct NowHomeView: View {
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: DS.Space.xs) {
         Text("Bluetooth is off").beidTextStyle(DS.Font.Library.title16)
-        Text("Turn on Bluetooth in Settings > Bluetooth to continue.")
+        Text("Turn it on in Settings > Bluetooth.")
           .beidTextStyle(DS.Font.Library.body13)
           .fixedSize(horizontal: false, vertical: true)
       }
     }
     .padding(DS.Space.m)
     .frame(maxWidth: .infinity, alignment: .leading)
+    .background(DS.Color.statusPending.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
     .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.statusPending, lineWidth: 2) }
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier("home.bluetooth.warning")
@@ -420,15 +421,27 @@ private struct NowHomeView: View {
       if coordinator.homeBluetoothIsOff { bluetoothWarning }
       BeidLiveSessionPanel {
         VStack(alignment: .leading, spacing: DS.Space.m) {
-          Text("Sensing continues")
-            .beidTextStyle(DS.Font.Library.title19)
-            .accessibilityAddTraits(.isHeader)
+          if coordinator.homeBluetoothIsOff {
+            HStack {
+              Image(systemName: "circle.fill")
+                .foregroundStyle(DS.Color.textSecondaryOnInk)
+                .accessibilityHidden(true)
+              Text("SENSING PAUSED").beidTextStyle(DS.Font.Library.labelMono11)
+            }
             .accessibilityIdentifier("collection.continuous-sensing")
+          } else {
+            Text("Sensing continues")
+              .beidTextStyle(DS.Font.Library.title19)
+              .accessibilityAddTraits(.isHeader)
+              .accessibilityIdentifier("collection.continuous-sensing")
+          }
           openDetails
         }
       }
       .accessibilityIdentifier("home.live-panel")
-      instructionTile(title: "now.keep-open.title", body: "Nearby devices can keep observing each other.")
+      if !coordinator.homeBluetoothIsOff {
+        instructionTile(title: "now.keep-open.title", body: "Nearby devices can keep observing each other.")
+      }
     }
     .foregroundStyle(foreground)
   }
@@ -476,7 +489,9 @@ private struct NowHomeView: View {
         BeidLiveSessionPanel {
         VStack(alignment: .leading, spacing: DS.Space.m) {
           HStack {
-            Image(systemName: activeStatusSymbol).accessibilityHidden(true)
+            Image(systemName: activeStatusSymbol)
+              .foregroundStyle(isRecordingPaused ? DS.Color.textSecondaryOnInk : DS.Color.labelOnActionPrimary)
+              .accessibilityHidden(true)
             Text(activeStatusTitle).beidTextStyle(DS.Font.Library.labelMono11)
           }
           .foregroundStyle(DS.Color.labelOnActionPrimary)
@@ -516,7 +531,7 @@ private struct NowHomeView: View {
           .accessibilityIdentifier("home.open-details")
       } else if case .eventFound = sensing.phase {
         instructionTile(title: "Stay where you are.", body: "beid is starting sensing for the event you chose.")
-      } else {
+      } else if !isRecordingPaused {
         instructionTile(title: "Stay nearby. Keep the app open.", body: "Keeping beid open helps nearby devices observe each other and keep signed records.")
       }
     }
@@ -613,7 +628,13 @@ private struct NowHomeView: View {
     }
   }
 
+  private var isRecordingPaused: Bool {
+    if case .recording = sensing.phase { return coordinator.homeBluetoothIsOff }
+    return false
+  }
+
   private var activeStatusTitle: LocalizedStringKey {
+    if isRecordingPaused { return "SENSING PAUSED" }
     if case .signalLost = sensing.phase { return "Signal lost" }
     if case .eventFound = sensing.phase { return "Joining" }
     return "Sensing"
