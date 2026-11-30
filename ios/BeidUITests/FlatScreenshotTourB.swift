@@ -163,7 +163,7 @@ final class FlatScreenshotTourB: XCTestCase {
       "-beid-home-frame-04", "-beid-long-japanese-event-name-fixture",
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
     ])
-    let heard = app.staticTexts["DEVICES HEARD"]
+    let heard = app.staticTexts["TOTAL DEVICES HEARD"]
     let elapsed = app.staticTexts["ELAPSED"]
     heard.scrollToHittable(in: app)
     XCTAssertGreaterThanOrEqual(elapsed.frame.minY, heard.frame.maxY, "Home metrics should stack at accessibility text sizes")
@@ -196,7 +196,7 @@ final class FlatScreenshotTourB: XCTestCase {
       app.tabButton("Now").assertHittable()
       app.staticTexts["Turn Bluetooth back on."].scrollToHittable(in: app)
       XCTAssertTrue(app.staticTexts[
-        "Your records are safe. Sensing resumes when Bluetooth is back."
+        "Turn on Bluetooth in Settings to continue."
       ].exists)
       app.buttons["home.bluetooth.open-settings"].scrollToHittable(in: app)
       XCTAssertTrue(app.staticTexts["BLUETOOTH OFF · SENSING PAUSED"].exists)

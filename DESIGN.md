@@ -3291,3 +3291,35 @@ literals in Views (§2, §6); raw `Dp`/`sp` padding literals outside
 `ui/theme/` (§2 rule 3); `Color(hue = ...)` math outside a designated
 artwork generator — moot today since no such generator exists on Android
 (§5).]**
+
+### Now guidance exception (iOS, #930)
+
+The Now guidance uses the lead-approved mixed E4-F/E4-W palette: the
+listening card has a dashed gray outline; verified candidates and joining
+use an ink outline; recording uses ink fill; signal loss uses ink fill with
+an amber border; the 30-second code fallback uses an amber outline; and
+Bluetooth off uses a red outline. A successfully sealed, still-stored Record
+uses green fill. This is a narrow exception to §5's indicator-only use of
+semantic colors: green may fill this saved state and amber/red may outline
+these Now cards. Ink #0B0B0F on green #30D158 measures 9.72:1 contrast
+(WCAG relative luminance); ink on white and white on ink exceed AA. Text
+stays ink on the white warning cards. Status symbols and words accompany
+color; these small SF Symbols are a narrow Now exception to §12's no-icons
+rule, and are hidden from accessibility in favor of the adjacent text.
+
+The state headline is separate from the navigation title. Sensing keeps the
+name inside its card so all states use a consistent state headline. Unlike
+the Figma examples, signal loss is the actual resumable native phase; no
+mutual count, threshold, fabricated fraction, progress bar, or sealed-phone
+instruction is shown. Code entry appears after the existing 30-second
+visible, uninterrupted no-joinable-candidate interval, not 20 seconds.
+Existing event selection, additional candidate ordering, Record navigation,
+and post-stop discovery hold remain in place. A missing or unsigned Record
+never receives the green sealed state in production. The opt-in UI-test
+capture fixture seeds a presentation-only saved Record and does not exercise
+signing or stop. Candidate data stays in its existing
+separate selectable card, and the demo keeps its explicit Join action.
+Recording shows the count of timestamped identified devices heard in the
+last five minutes when that source is available, alongside the shared
+cumulative device count. Signal loss shows the frozen phase count instead of
+letting a live five-minute count decay while the phase is paused.
