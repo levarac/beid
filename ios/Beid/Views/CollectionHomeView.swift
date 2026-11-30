@@ -66,6 +66,9 @@ private struct NowHomeView: View {
   @State private var showWhatWeSend = false
   @State private var showsClockInstructions = false
   @State private var clockInstructionsForNetwork = false
+  #if DEBUG
+  @State private var didAdvanceNowCaptureClock = false
+  #endif
 
   private var activeEvent: EventSession? {
     switch sensing.phase {
@@ -158,9 +161,6 @@ private struct NowHomeView: View {
       .onAppear {
         isRootVisible = true
         refreshStandby()
-        #if DEBUG
-        if isNowCaptureFixture { coordinator.advanceHomeStandbyFixture(by: 30) }
-        #endif
       }
       .onDisappear { isRootVisible = false; refreshStandby() }
       .task { await coordinator.checkClockOnHome() }
@@ -214,6 +214,12 @@ private struct NowHomeView: View {
 
   private func refreshStandby() {
     coordinator.updateHomeStandby(isVisible: isRootVisible, isSceneActive: scenePhase == .active)
+    #if DEBUG
+    if isNowCaptureFixture && !didAdvanceNowCaptureClock && coordinator.homeStandby.listeningStartedAt != nil {
+      didAdvanceNowCaptureClock = true
+      coordinator.advanceHomeStandbyFixture(by: 30)
+    }
+    #endif
   }
 
   private var nearby: NearbyEventCardListPresentation {
@@ -678,6 +684,7 @@ private struct NowHomeView: View {
       .padding(DS.Space.l)
       .frame(maxWidth: .infinity, alignment: .leading)
       .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.textPrimary, lineWidth: 2) }
+      .accessibilityElement(children: .contain)
   }
 
   private func instructionTile(title: LocalizedStringKey, body: LocalizedStringKey) -> some View {

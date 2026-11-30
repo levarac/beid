@@ -125,6 +125,8 @@ final class FlatScreenshotTourC: XCTestCase {
       app.buttons["home.open-details"].assertHittable()
       app.buttons["home.open-details"].tap()
       app.descendants(matching: .any)["scan.sensing-session"].assertExists()
+      app.staticTexts["ETH Tokyo 2026"].assertExists()
+      if code == "05a3" { app.buttons["scan.first-time.about"].assertExists() }
       XCTAssertFalse(app.descendants(matching: .any)["scan.sealed"].exists)
       app.terminate()
     }
