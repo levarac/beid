@@ -200,6 +200,8 @@ final class FlatScreenshotTourB: XCTestCase {
       ].exists)
       app.buttons["home.bluetooth.open-settings"].scrollToHittable(in: app)
       XCTAssertTrue(app.staticTexts["BLUETOOTH OFF · SENSING PAUSED"].exists)
+      XCTAssertFalse(app.buttons["home.bluetooth.fix"].exists)
+      XCTAssertFalse(app.buttons["home.open-details"].exists)
       app.terminate()
     }
   }

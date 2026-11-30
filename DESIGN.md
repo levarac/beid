@@ -3323,3 +3323,16 @@ Recording shows the count of timestamped identified devices heard in the
 last five minutes when that source is available, alongside the shared
 cumulative device count. Signal loss shows the frozen phase count instead of
 letting a live five-minute count decay while the phase is paused.
+
+The v2 Now review keeps one filled green card for a saved Record, with the
+event name and a small stopped status; the next sentence and two equal-height
+actions follow it. The unsigned or missing-Record stop presentation remains
+separate. Bluetooth-off guidance has one Settings action. A joinable event
+uses its existing candidate card without a second listening strip; the fallback
+uses a search symbol and its own status text. Signal loss uses a four-point
+amber border and directs the person through Sensing details to Try again;
+the phase does not resume merely because a signal returns. Sensing and signal
+loss metric labels use white on ink for small-text contrast, and their numeric
+values share the same style. The normal navigation title remains: removing it
+would require changing the existing large-to-inline navigation identity and
+accessibility checks, beyond the small Now-only adjustment requested here.

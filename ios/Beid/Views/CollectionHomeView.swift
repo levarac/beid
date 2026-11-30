@@ -241,7 +241,7 @@ private struct NowHomeView: View {
         let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
         let hasJoinable = nearby.cards.contains { $0.joinActionEventCodeHashHex != nil }
         stateHeading(offersCode ? "Not found yet." : (hasJoinable ? "Event found." : "Listening."))
-        listeningStrip
+        if !hasJoinable { listeningStrip }
         if coordinator.homeHasDemoCandidate {
           instructionTile(
             title: "Try sensing with a demo event.",
@@ -292,11 +292,10 @@ private struct NowHomeView: View {
 
   private var listeningStrip: some View {
     let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
-    let hasJoinable = nearby.cards.contains { $0.joinActionEventCodeHashHex != nil }
     return HStack(spacing: DS.Space.s) {
-      Image(systemName: offersCode ? "exclamationmark.triangle" : (hasJoinable ? "diamond.fill" : "dot.radiowaves.left.and.right"))
+      Image(systemName: offersCode ? "magnifyingglass" : "dot.radiowaves.left.and.right")
         .accessibilityHidden(true)
-      Text(hasJoinable ? "EVENT FOUND" : "LISTENING FOR EVENTS NEARBY")
+      Text(offersCode ? "NOT FOUND YET" : "LISTENING FOR EVENTS NEARBY")
         .beidTextStyle(DS.Font.Library.labelMono10)
         .accessibilityIdentifier("home.listening")
       Spacer(minLength: 0)
@@ -308,8 +307,8 @@ private struct NowHomeView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .overlay {
       RoundedRectangle(cornerRadius: DS.Radius.nowCard)
-        .stroke(offersCode ? DS.Color.statusPending : (hasJoinable ? DS.Color.textPrimary : DS.Color.strokeEmptyState),
-                style: StrokeStyle(lineWidth: 2, dash: offersCode || hasJoinable ? [] : [5, 4]))
+        .stroke(offersCode ? DS.Color.statusPending : DS.Color.strokeEmptyState,
+                style: StrokeStyle(lineWidth: 2, dash: offersCode ? [] : [5, 4]))
     }
   }
 
@@ -336,11 +335,6 @@ private struct NowHomeView: View {
         UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
       }
       .accessibilityIdentifier("home.bluetooth.open-settings")
-      BeidTextControl("FIX", glyph: .trailing("→", announcing: "Turn on Bluetooth")) {
-        coordinator.screen = .bluetoothOff
-      }
-      .accessibilityIdentifier("home.bluetooth.fix")
-      if !isIdle { detailsButton(onInk: false) }
     }
     .padding(.vertical, DS.Space.m)
   }
@@ -507,17 +501,13 @@ private struct NowHomeView: View {
               metric(value: "\(recent)", label: "LAST 5 MINUTES")
             }
             if let total = activeTotalCount {
-              VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text("\(total)").beidTextStyle(DS.Font.Library.title19)
-                Text("TOTAL DEVICES HEARD").beidTextStyle(DS.Font.Library.labelMono10)
-                  .foregroundStyle(DS.Color.textSecondaryOnInk)
-              }
+              metric(value: "\(total)", label: "TOTAL DEVICES HEARD")
             }
             metric(value: elapsedString(sensing.firstSightingAt.map {
               sensing.sensingPresentationNow(now).timeIntervalSince($0)
             } ?? 0), label: "ELAPSED")
           }
-          openDetails
+          if case .recording = sensing.phase { openDetails }
         }
       }
       .overlay {
@@ -528,7 +518,10 @@ private struct NowHomeView: View {
       .accessibilityIdentifier("home.live-panel")
       }
       if case .signalLost = sensing.phase {
-        instructionTile(title: "Move closer to the event.", body: "Open sensing details to resume.")
+        Text("Move closer, then open sensing details to try again.")
+          .beidTextStyle(DS.Font.Library.title19)
+        BeidPrimaryButton("Sensing details") { coordinator.scanPresented = true }
+          .accessibilityIdentifier("home.open-details")
       } else if case .eventFound = sensing.phase {
         instructionTile(title: "Stay where you are.", body: "beid is starting sensing for the event you chose.")
       } else {
@@ -582,35 +575,38 @@ private struct NowHomeView: View {
   private func savedSummary(_ snapshot: SensingSealedSnapshot) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.l) {
       stateHeading("You're done.")
-      HStack {
-        Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
-        Text("RECORD SAVED").beidTextStyle(DS.Font.Library.labelMono11)
-        Spacer(minLength: 0)
+      VStack(alignment: .leading, spacing: DS.Space.m) {
+        HStack {
+          Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+          Text("RECORD SAVED").beidTextStyle(DS.Font.Library.labelMono11)
+        }
+        Text(verbatim: snapshot.event.name)
+          .beidTextStyle(DS.Font.Library.title19)
+          .fixedSize(horizontal: false, vertical: true)
+        Text("home.stopped.title", comment: "Now after an explicit Stop: the session has ended and nothing is being recorded.")
+          .beidTextStyle(DS.Font.Library.labelMono11)
+          .accessibilityIdentifier("home.stopped.title")
       }
-      .padding(DS.Space.m)
+      .padding(DS.Space.l)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(DS.Color.statusOn, in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
-      Text(verbatim: snapshot.event.name)
-        .beidTextStyle(DS.Font.Library.labelMono11)
-        .foregroundStyle(secondary)
-      Text("home.stopped.title", comment: "Now after an explicit Stop: the session has ended and nothing is being recorded.")
-        .beidTextStyle(DS.Font.Library.display46)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("home.stopped.title")
-      Text("home.stopped.body.record", comment: "Now after Stop when a Record was saved. A Record is kept in the Records tab on this device.")
-        .beidTextStyle(DS.Font.Library.body15)
-        .foregroundStyle(secondary)
+      Text("You can close the app.").beidTextStyle(DS.Font.Library.title19)
       if let recordID = snapshot.recordID, let record = coordinator.proofStore.proof(withId: recordID) {
-        BeidSecondaryButton(title: "View record") {
+        BeidPrimaryButton("View record") {
           coordinator.openProof(record)
         }
         .accessibilityIdentifier("home.saved.view-record")
       }
+      BeidPrimaryButton("home.look-for-events.title", tone: .inverse) {
+        coordinator.lookForEvents()
+        refreshStandby()
+      }
+      .overlay { Capsule().stroke(DS.Color.textPrimary, lineWidth: 1) }
+      .accessibilityIdentifier("home.look-for-events")
       BeidTextControl("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send")) {
         showWhatWeSend = true
       }
       .accessibilityIdentifier("home.saved.what-was-sent")
-      lookForEventsButton
     }
     .foregroundStyle(foreground)
     .accessibilityElement(children: .contain)
@@ -620,7 +616,8 @@ private struct NowHomeView: View {
   private func metric(value: String, label: LocalizedStringKey) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.xs) {
       Text(verbatim: value).beidTextStyle(DS.Font.Library.displayNumber40)
-      Text(label).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(DS.Color.textSecondaryOnInk)
+      Text(label).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(DS.Color.labelOnActionPrimary)
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 
