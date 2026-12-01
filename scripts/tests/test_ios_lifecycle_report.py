@@ -198,7 +198,7 @@ class LifecycleReportTests(unittest.TestCase):
                 path.write_text(json.dumps({**receipt, **replacement}))
                 self.assertEqual(self.report()["disposition"], "ordinary_failure")
 
-    def test_release_gate_is_out_of_scope(self):
+    def test_partial_ui_inventory_is_out_of_scope(self):
         self.manifest["ui_scope"] = "release-gate"
         self.save([TERMINATE])
         self.assertEqual(self.report()["disposition"], "ordinary_failure")
