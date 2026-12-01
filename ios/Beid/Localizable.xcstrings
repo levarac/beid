@@ -1223,6 +1223,7 @@
     "Bluetooth is off": {},
     "Turn it on in Settings > Bluetooth.": {},
     "SENSING PAUSED": {},
+    "Sensing paused.": {},
     "Cancel": {
       "comment": "Dismisses the Home event-code entry sheet without joining an event. Also used for other cancellation actions.",
       "localizations": {

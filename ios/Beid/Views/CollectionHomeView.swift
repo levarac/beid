@@ -339,6 +339,7 @@ private struct NowHomeView: View {
         Text("Bluetooth is off").beidTextStyle(DS.Font.Library.title16)
         Text("Turn it on in Settings > Bluetooth.")
           .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textPrimary)
           .fixedSize(horizontal: false, vertical: true)
       }
     }
@@ -417,7 +418,7 @@ private struct NowHomeView: View {
 
   private var continuingSummary: some View {
     VStack(alignment: .leading, spacing: DS.Space.l) {
-      stateHeading("Sensing.")
+      stateHeading(coordinator.homeBluetoothIsOff ? "Sensing paused." : "Sensing.")
       if coordinator.homeBluetoothIsOff { bluetoothWarning }
       BeidLiveSessionPanel {
         VStack(alignment: .leading, spacing: DS.Space.m) {
@@ -503,7 +504,7 @@ private struct NowHomeView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.l))
             : AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.xl))
           metricLayout {
-            if case .recording = sensing.phase,
+            if case .recording = sensing.phase, !isRecordingPaused,
                let recent = sensing.recentlyDetectedDeviceCount(at: sensing.sensingPresentationNow(now)) {
               metric(value: "\(recent)", label: "LAST 5 MINUTES")
             }
@@ -654,6 +655,7 @@ private struct NowHomeView: View {
   }
 
   private var activeHeadline: LocalizedStringKey {
+    if isRecordingPaused { return "Sensing paused." }
     if case .signalLost = sensing.phase { return "Signal lost." }
     if case .eventFound = sensing.phase { return "Joining." }
     return "Sensing."

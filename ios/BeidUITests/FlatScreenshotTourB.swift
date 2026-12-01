@@ -178,12 +178,12 @@ final class FlatScreenshotTourB: XCTestCase {
   }
 
   func testNowBluetoothWarningInListeningAndSensingAtAccessibilitySizes() {
-    for extra in [[], ["-beid-home-frame-04"]] as [[String]] {
+    for extra in [[], ["-beid-home-frame-04", "-beid-now-capture-recent"]] as [[String]] {
       for off in [false, true] {
         for size in [[], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]] {
           let fixture = off ? ["-beid-now-bluetooth-off-fixture"] : []
           launchHome(arguments: fixture + extra + size)
-          let heading = app.staticTexts[extra.isEmpty ? "Listening." : "Sensing."]
+          let heading = app.staticTexts[extra.isEmpty ? "Listening." : (off ? "Sensing paused." : "Sensing.")]
           XCTAssertTrue(heading.waitForExistence(timeout: 5))
           let warning = app.staticTexts["home.bluetooth.warning"]
           XCTAssertEqual(warning.exists, off)
@@ -198,6 +198,9 @@ final class FlatScreenshotTourB: XCTestCase {
           if !extra.isEmpty {
             XCTAssertTrue(app.otherElements["home.live-panel"].exists)
             XCTAssertEqual(app.staticTexts["SENSING PAUSED"].exists, off)
+            XCTAssertEqual(app.staticTexts["LAST 5 MINUTES"].exists, !off)
+            XCTAssertTrue(app.staticTexts["TOTAL DEVICES HEARD"].exists)
+            XCTAssertTrue(app.staticTexts["ELAPSED"].exists)
             XCTAssertEqual(app.staticTexts["Stay nearby. Keep the app open."].exists, !off)
           }
           let account = app.buttons["home.account"]
