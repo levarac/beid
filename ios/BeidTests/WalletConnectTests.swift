@@ -336,10 +336,17 @@ final class WalletConnectTests: XCTestCase {
     await connector.connect()
     transport.suspendPersonalSign = true
 
-    let signTask = Task { await connector.requestPersonalSign(messageHex: "0xMESSAGE") }
+    let signFinished = expectation(description: "Cancelled request finishes before its wallet response")
+    let signTask = Task {
+      let result = await connector.requestPersonalSign(messageHex: "0xMESSAGE")
+      signFinished.fulfill()
+      return result
+    }
     await transport.waitUntilPersonalSignStarts(messageHex: "0xMESSAGE")
 
     connector.cancelPendingOperation()
+    await fulfillment(of: [signFinished], timeout: 2)
+    // Release the suspended wallet response even if the expectation fails.
     transport.completePersonalSign(messageHex: "0xMESSAGE", with: .success("0xLATE_SIGNATURE"))
 
     let result = await signTask.value
