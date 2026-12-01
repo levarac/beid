@@ -625,7 +625,8 @@ final class EventBindingTests: XCTestCase {
       for: self,
       sensingCryptography: BarnardBackedBindingCryptography()
     )
-    coordinator.startSensing(demoEvent: .demoSample)
+    let scenario = DemoScenario.appReviewGolden.withoutPauses
+    coordinator.startSensing(demoEvent: .demoSample, demoScenario: scenario)
     await coordinator.waitForDemoSequenceToFinish()
     guard coordinator.beginBinding(walletAddress: realWalletAddress, chainId: testChainId) != nil else {
       XCTFail("expected beginBinding to succeed")
@@ -649,7 +650,7 @@ final class EventBindingTests: XCTestCase {
 
     XCTAssertEqual(coordinator.bindingState, .none)
 
-    coordinator.startSensing(demoEvent: .demoSample)
+    coordinator.startSensing(demoEvent: .demoSample, demoScenario: scenario)
     await coordinator.waitForDemoSequenceToFinish()
 
     XCTAssertEqual(coordinator.bindingState, .pendingConnect(.demoSample))
@@ -697,7 +698,8 @@ final class EventBindingTests: XCTestCase {
       for: self,
       sensingCryptography: BarnardBackedBindingCryptography()
     )
-    coordinator.startSensing(demoEvent: .demoSample)
+    let scenario = DemoScenario.appReviewGolden.withoutPauses
+    coordinator.startSensing(demoEvent: .demoSample, demoScenario: scenario)
     await coordinator.waitForDemoSequenceToFinish()
     guard let messageHex = coordinator.beginBinding(walletAddress: realWalletAddress, chainId: testChainId) else {
       XCTFail("expected beginBinding to succeed")
@@ -712,7 +714,7 @@ final class EventBindingTests: XCTestCase {
     }
     XCTAssertNotNil(coordinator.reset())
 
-    coordinator.startSensing(demoEvent: .demoSample)
+    coordinator.startSensing(demoEvent: .demoSample, demoScenario: scenario)
     await coordinator.waitForDemoSequenceToFinish()
 
     XCTAssertEqual(coordinator.bindingState, .pendingConnect(.demoSample))

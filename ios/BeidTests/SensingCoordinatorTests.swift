@@ -7,6 +7,13 @@ import Combine
 import XCTest
 @testable import Beid
 
+extension DemoScenario {
+  /// Keeps each sensing transition while omitting the pauses for UI pacing.
+  var withoutPauses: DemoScenario {
+    DemoScenario(identifier: identifier, event: event, steps: steps.filter { $0 != .pause })
+  }
+}
+
 @MainActor
 func makeIsolatedSensingCoordinator(
   for testCase: XCTestCase,
@@ -546,8 +553,9 @@ final class SensingCoordinatorTests: XCTestCase {
     // (`aggregationRuntime`, `activeCommit`, `activeProofId`, ...) must not
     // leak from the first session into the second.
     let coordinator = makeIsolatedSensingCoordinator(for: self)
+    let scenario = DemoScenario.appReviewGolden.withoutPauses
 
-    coordinator.startSensing(demoEvent: .demoSample)
+    coordinator.startSensing(demoEvent: .demoSample, demoScenario: scenario)
     await coordinator.waitForDemoSequenceToFinish()
     guard case .recording = coordinator.phase else {
       XCTFail("first session: expected .recording, got \(coordinator.phase)")
@@ -557,7 +565,7 @@ final class SensingCoordinatorTests: XCTestCase {
     coordinator.reset()
     XCTAssertEqual(coordinator.phase, .idle)
 
-    coordinator.startSensing(demoEvent: .demoSample)
+    coordinator.startSensing(demoEvent: .demoSample, demoScenario: scenario)
     await coordinator.waitForDemoSequenceToFinish()
     guard case .recording = coordinator.phase else {
       XCTFail("second session: expected .recording, got \(coordinator.phase)")

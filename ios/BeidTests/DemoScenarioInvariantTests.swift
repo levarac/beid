@@ -528,7 +528,7 @@ final class DemoScenarioInvariantTests: XCTestCase {
     )
     coordinator.useDemoEventMode = true
 
-    coordinator.startSensing(demoScenario: .crowdSurge)
+    coordinator.startSensing(demoScenario: DemoScenario.crowdSurge.withoutPauses)
     await coordinator.waitForDemoSequenceToFinish()
 
     guard case .recording(let event, let peersVerified) = coordinator.phase else {
