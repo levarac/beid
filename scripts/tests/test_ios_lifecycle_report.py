@@ -19,6 +19,7 @@ LAUNCH_TIMEOUT = ("Failed to launch <XCUIApplicationImpl: 0xab12 org.levarac.bei
 LAUNCH_NO_PID = "Application 'org.levarac.beid' does not have a process ID"
 TERMINATE = "Failed to terminate org.levarac.beid:123: Failed to terminate org.levarac.beid:0"
 SNAPSHOT = "Failed to get matching snapshots: Timed out while evaluating UI query."
+RETRY_COORDINATION_STEPS = ("Validate merge group retry eligibility", "Reserve the merge group retry")
 DEVICE = {
     "deviceId": "AE7CAAD1-07EC-4C5C-95E1-A6C41174DA12",
     "deviceName": "ci-beid-10-2-tests-ui-1-fixture",
@@ -134,11 +135,18 @@ class LifecycleReportTests(unittest.TestCase):
 
     def assert_candidate(self, signature):
         report = self.report()
-        self.assertEqual(report["disposition"], "comparison_candidate")
+        self.assertEqual(report["disposition"], "comparison_candidate", report.get("reason"))
         self.assertEqual(report["signature"], signature)
         self.assertEqual(report["original_verdict"], "failure")
         self.assertEqual(report["failed_cases"], [self.cases[0]])
         self.assertEqual(report["xcresult_artifact"]["id"], 124)
+
+    def add_retry_coordination_steps(self, conclusion):
+        steps = self.job["steps"]
+        upload = next(i for i, step in enumerate(steps) if step["name"] == "Upload failed UI test result")
+        steps[upload + 1:upload + 1] = [
+            {"name": name, "conclusion": conclusion} for name in RETRY_COORDINATION_STEPS
+        ]
 
     def test_launch_timeout(self):
         self.save([LAUNCH_TIMEOUT])
@@ -172,6 +180,56 @@ class LifecycleReportTests(unittest.TestCase):
         self.assertEqual(report["original_verdict"], "success")
         self.assertEqual(report["counts"], {"passed": 2, "failed": 0, "skipped": 1})
         self.assertNotIn("xcresult_artifact", report)
+
+    def test_clean_shard_accepts_recorded_job_steps(self):
+        # Only the step names and conclusions come from the saved job.
+        test_step = next(step for step in self.job["steps"] if step["name"] == "Execute full-mode test lane")
+        for include_retry_steps in (False, True):
+            with self.subTest(include_retry_steps=include_retry_steps):
+                self.job["steps"] = read_json(FIXTURES / "successful-job-steps.json")
+                recorded_test_step = next(step for step in self.job["steps"] if step["name"] == test_step["name"])
+                recorded_test_step.update({key: test_step[key] for key in ("started_at", "completed_at")})
+                if include_retry_steps:
+                    self.add_retry_coordination_steps("skipped")
+                self.save()
+                report = self.report()
+                self.assertEqual(report["disposition"], "clean_shard", report.get("reason"))
+                self.assertEqual(report["original_verdict"], "success")
+                self.assertEqual(report["counts"], {"passed": 2, "failed": 0, "skipped": 1})
+
+    def test_failed_shard_accepts_skipped_retry_coordination(self):
+        self.add_retry_coordination_steps("skipped")
+        self.save([TERMINATE])
+        self.assert_candidate("terminate")
+
+    def test_failed_shard_accepts_successful_retry_coordination(self):
+        self.add_retry_coordination_steps("success")
+        self.save([TERMINATE])
+        self.assert_candidate("terminate")
+
+    def test_retry_coordination_requires_success_if_it_runs(self):
+        for name in RETRY_COORDINATION_STEPS:
+            for conclusion in ("failure", "cancelled"):
+                with self.subTest(name=name, conclusion=conclusion):
+                    self.job["steps"].append({"name": name, "conclusion": conclusion})
+                    self.save([TERMINATE])
+                    report = self.report()
+                    self.assertEqual(report["disposition"], "ordinary_failure")
+                    self.assertEqual(report["original_verdict"], "failure")
+                    self.assertEqual(report["reason"], "unexpected step outcomes")
+                    self.job["steps"].pop()
+
+    def test_unknown_skipped_step_and_executed_retry_are_rejected(self):
+        for unexpected in ({"name": "Unexpected step", "conclusion": "skipped"},
+                           {"name": "Execute one isolated retry", "conclusion": "success"}):
+            with self.subTest(step=unexpected):
+                self.job = read_json(FIXTURES / "job.json")
+                self.job["steps"] = [step for step in self.job["steps"] if step["name"] != unexpected["name"]]
+                self.job["steps"].append(unexpected)
+                self.save([TERMINATE])
+                report = self.report()
+                self.assertEqual(report["disposition"], "ordinary_failure")
+                self.assertEqual(report["reason"], "unexpected step outcomes")
 
     def test_job_log_digest_disagrees(self):
         self.save([TERMINATE])

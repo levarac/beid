@@ -22,6 +22,7 @@ TEST_STEP = "Execute full-mode test lane"
 VERIFY_STEP = "Collect shard structured results"
 ARCHIVE_STEPS = {"Archive failed UI test result", "Upload failed UI test result"}
 FAILURE_REPORT_STEPS = {"Report original test failures", "Publish original failure evidence"}
+RETRY_COORDINATION_STEPS = {"Validate merge group retry eligibility", "Reserve the merge group retry"}
 RETRY_STEPS = {"Execute one isolated retry", "Delete retry simulator"}
 REQUIRED_STEPS = {
     "Validate and restore test products", "Create shard-owned simulator", "Boot shard-owned simulator",
@@ -47,13 +48,14 @@ def inspect_job(job, log, report):
     failed = job["conclusion"] == "failure"
     steps = {step["name"]: step for step in job["steps"]}
     require(len(steps) == len(job["steps"]), "duplicate job step")
-    expected = dict.fromkeys(REQUIRED_STEPS, "success")
-    expected.update(dict.fromkeys((TEST_STEP, VERIFY_STEP), job["conclusion"]))
-    expected.update(dict.fromkeys(ARCHIVE_STEPS, "success" if failed else "skipped"))
-    expected.update(dict.fromkeys(steps.keys() & FAILURE_REPORT_STEPS, "success" if failed else "skipped"))
-    expected.update(dict.fromkeys(steps.keys() & RETRY_STEPS, "skipped"))
+    failure_evidence_outcome = ("success",) if failed else ("skipped",)
+    expected = dict.fromkeys(REQUIRED_STEPS, ("success",))
+    expected.update(dict.fromkeys((TEST_STEP, VERIFY_STEP), (job["conclusion"],)))
+    expected.update(dict.fromkeys(ARCHIVE_STEPS | (steps.keys() & FAILURE_REPORT_STEPS), failure_evidence_outcome))
+    expected.update(dict.fromkeys(steps.keys() & RETRY_COORDINATION_STEPS, ("success", "skipped")))
+    expected.update(dict.fromkeys(steps.keys() & RETRY_STEPS, ("skipped",)))
     require(expected.keys() <= steps.keys() and all(
-        step["conclusion"] == expected.get(name, "success") for name, step in steps.items()),
+        step["conclusion"] in expected.get(name, ("success",)) for name, step in steps.items()),
         "unexpected step outcomes")
 
     job_start, job_end = [datetime.fromisoformat(job[key]) for key in ("started_at", "completed_at")]
