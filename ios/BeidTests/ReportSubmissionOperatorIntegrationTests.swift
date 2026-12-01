@@ -1330,19 +1330,46 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
       retryScheduler: scheduler, now: { scheduler.now }, retryJitter: { 0 }
     ))
     defer { runtime.stop() }
-    runtime.submitPending()
     let diagnostics = { servers.map(\.timeoutDiagnostics).joined(separator: "; ") }
-    try await waitUntil(diagnostics: diagnostics) { runtime.activeSubmissionCountForTesting == 0 && !scheduler.entries.isEmpty }
+    try await waitForOutageRetry(runtime: runtime, scheduler: scheduler, diagnostics: diagnostics) {
+      runtime.submitPending()
+    }
     while let next = scheduler.entries.filter({ !$0.cancelled }).map(\.deadline).min(), next <= 3_600 {
-      let scheduledCount = scheduler.entries.count
-      scheduler.advance(by: next - scheduler.now)
-      try await waitUntil(diagnostics: diagnostics) {
-        runtime.activeSubmissionCountForTesting == 0 && scheduler.entries.count > scheduledCount
+      try await waitForOutageRetry(runtime: runtime, scheduler: scheduler, diagnostics: diagnostics) {
+        scheduler.advance(by: next - scheduler.now)
       }
     }
     XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).pendingRecords.count, recordCount * operatorCount)
     let counts = servers.map { (posts: $0.postCount, gets: $0.getCount) }
     return (counts.reduce(0) { $0 + $1.posts }, counts.reduce(0) { $0 + $1.gets }, counts)
+  }
+
+  private func waitForOutageRetry(
+    runtime: ReportSubmissionRuntime,
+    scheduler: ManualReportSubmissionRetryScheduler,
+    diagnostics: () -> String,
+    trigger: () -> Void
+  ) async throws {
+    let settled = XCTestExpectation(description: "Outage submissions settle and rearm the retry")
+    var waitingForRetry = true
+    scheduler.onSchedule = {
+      // The runtime arms the retry before clearing its flight and may then
+      // start another origin. Check for idle after that main-actor turn.
+      Task { @MainActor in
+        guard waitingForRetry, runtime.activeSubmissionCountForTesting == 0 else { return }
+        waitingForRetry = false
+        settled.fulfill()
+      }
+    }
+    defer {
+      waitingForRetry = false
+      scheduler.onSchedule = nil
+    }
+
+    trigger()
+    guard await XCTWaiter.fulfillment(of: [settled], timeout: SubmissionTestWait.timeout) == .completed else {
+      throw StubOperatorError.submissionStateTimedOut(expected: "durable/idle", diagnostics: diagnostics())
+    }
   }
 
   /// Signed Observations seeded by `seedPendingRecords`, keyed by every input
