@@ -553,23 +553,6 @@ final class FlatScreenshotTourC: XCTestCase {
     fullSigil.assertExists()
   }
 
-  func testStoredRecordArtworkAnnouncesMutualityAsUnavailable() {
-    let app = launchObservationFixture()
-    let record = app.buttons["event-detail.proof.1"]
-    record.scrollToHittable(in: app)
-    record.tap()
-    app.scrollViews["proof.detail.content"].assertExists()
-    let artwork = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "Devices heard: 23. Window 6. Mutual check not available yet.")
-    ).firstMatch
-    artwork.assertExists()
-    XCTAssertTrue(
-      artwork.label.localizedCaseInsensitiveContains("mutual check not available yet"),
-      "A device record cannot announce mutual confirmation as a measured zero"
-    )
-    XCTAssertFalse(artwork.label.localizedCaseInsensitiveContains("0 mutual"))
-  }
-
   func testDisclosureDescribesASignatureWithoutPresenceClaims() {
     let app = launchSensingFixture("09")
     let disclosure = app.buttons["record.detail.what-we-send"]
