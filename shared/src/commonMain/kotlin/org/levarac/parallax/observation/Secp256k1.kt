@@ -14,6 +14,7 @@ internal object Secp256k1 {
         z = U256.ONE,
         infinity = false,
     )
+    private val generatorMultiples: List<Point> by lazy { windowMultiples(generator) }
     private val fieldSquareRootExponent = hex("3FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFBFFFFF0C")
     private val fieldInverseExponent = hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2D")
     private val orderInverseExponent = hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD036413F")
@@ -50,7 +51,7 @@ internal object Secp256k1 {
         val w = modPow(s, orderInverseExponent, groupOrder)
         val u1 = modMultiply(z, w, groupOrder)
         val u2 = modMultiply(r, w, groupOrder)
-        val point = add(scalarMultiply(generator, u1), scalarMultiply(key, u2))
+        val point = simultaneousMultiply(u1, key, u2)
         if (point.infinity) return false
         val affine = toAffine(point) ?: return false
         val x = if (affine.x >= groupOrder) affine.x - groupOrder else affine.x
@@ -72,13 +73,29 @@ internal object Secp256k1 {
         return Point(x, y, U256.ONE, infinity = false)
     }
 
-    private fun scalarMultiply(point: Point, scalar: U256): Point {
+    // Evaluating both scalars in the same 4-bit windows shares the doublings.
+    // Each window contributes one precomputed multiple per nonzero digit.
+    private fun simultaneousMultiply(u1: U256, key: Point, u2: U256): Point {
+        val fixedMultiples = generatorMultiples
+        val keyMultiples = windowMultiples(key)
         var result = Point.INFINITY
-        for (bit in 255 downTo 0) {
-            result = double(result)
-            if (scalar.bitAt(bit)) result = add(result, point)
+        for (window in WINDOW_COUNT - 1 downTo 0) {
+            repeat(WINDOW_BITS) { result = double(result) }
+            val fixedDigit = u1.windowDigit(window)
+            val keyDigit = u2.windowDigit(window)
+            if (fixedDigit != 0) result = add(result, fixedMultiples[fixedDigit])
+            if (keyDigit != 0) result = add(result, keyMultiples[keyDigit])
         }
         return result
+    }
+
+    private fun windowMultiples(point: Point): List<Point> = buildList(WINDOW_SIZE) {
+        add(Point.INFINITY)
+        add(point)
+        add(double(point))
+        for (digit in 3 until WINDOW_SIZE) {
+            add(Secp256k1.add(this[digit - 1], point))
+        }
     }
 
     private fun double(point: Point): Point {
@@ -338,6 +355,12 @@ internal object Secp256k1 {
         fun bitAt(index: Int): Boolean =
             ((limbs[index / LIMB_BITS] ushr (index % LIMB_BITS)) and 1) != 0
 
+        // The 4-bit digits fit within the 16-bit limbs.
+        fun windowDigit(window: Int): Int {
+            val bit = window * WINDOW_BITS
+            return (limbs[bit / LIMB_BITS] ushr (bit % LIMB_BITS)) and (WINDOW_SIZE - 1)
+        }
+
         fun isZero(): Boolean = limbs.all { it == 0 }
 
         fun isOdd(): Boolean = (limbs[0] and 1) != 0
@@ -430,4 +453,7 @@ internal object Secp256k1 {
     private const val LIMB_BITS: Int = 16
     private const val LIMB_BASE: Int = 1 shl LIMB_BITS
     private const val LIMB_MASK: Int = LIMB_BASE - 1
+    private const val WINDOW_BITS = 4
+    private const val WINDOW_SIZE = 1 shl WINDOW_BITS
+    private const val WINDOW_COUNT = LIMB_COUNT * LIMB_BITS / WINDOW_BITS
 }

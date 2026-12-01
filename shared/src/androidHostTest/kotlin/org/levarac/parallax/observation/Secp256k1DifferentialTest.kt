@@ -136,6 +136,38 @@ class Secp256k1DifferentialTest {
         println("Secp256k1DifferentialTest edges: seed=${SEED + 1} rounds=$EDGE_ROUNDS accepted=$accepted rejected=$rejected")
     }
 
+    @Test
+    fun verifyAgreesWithBouncyCastleAcrossScalarWindowBoundaries() {
+        val random = Random(SEED + 2)
+        val largest = n.subtract(BigInteger.ONE)
+        val scalars = listOf(
+            0L to 1L,
+            1L to 15L,
+            15L to 16L,
+            16L to 17L,
+            255L to 256L,
+            65_535L to 65_536L,
+            65_536L to 65_535L,
+        ).map { (u1, u2) -> BigInteger.valueOf(u1) to BigInteger.valueOf(u2) } + (largest to largest)
+        for ((u1, u2) in scalars) {
+            val u2Inverse = u2.modInverse(n)
+            var point: ECPoint
+            var r: BigInteger
+            var s: BigInteger
+            // Choose R until r = R.x mod n gives a nonzero, low s = r / u2.
+            do {
+                point = params.g.multiply(randomScalar(random)).normalize()
+                r = point.affineXCoord.toBigInteger().mod(n)
+                s = r.multiply(u2Inverse).mod(n)
+            } while (s.signum() == 0 || s > halfN)
+
+            // z = u1 * s and Q = (sR - zG) / r force the intended scalars.
+            val digest = u1.multiply(s).mod(n).toFixed32()
+            val key = keyFor(point, r, s, digest)
+            expectDecision(Case(digest, r, s, key), true, "u1 = $u1, u2 = $u2")
+        }
+    }
+
     private fun expectDecision(case: Case, expected: Boolean, label: String) {
         assertEquals(expected, reference(case), "reference: $label")
         assertEquals(
