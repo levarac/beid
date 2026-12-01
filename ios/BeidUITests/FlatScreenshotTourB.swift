@@ -170,13 +170,17 @@ final class FlatScreenshotTourB: XCTestCase {
   }
 
   func testShot_04b_Empty() {
-    launchHome(arguments: ["-beid-now-standby-fixture"])
+    // The fixed frame keeps a live clock notice from shifting the standby
+    // controls while the test advances the fixture clock.
+    launchHome(arguments: ["-beid-now-standby-fixture", "-beid-home-frame-04b"])
     XCTAssertTrue(app.staticTexts["home.listening"].waitForExistence(timeout: 5))
     app.buttons["fixture.now.advance29"].tap()
     XCTAssertFalse(app.buttons["home.enter-code"].exists)
     app.buttons["fixture.now.advance1"].tap()
+    let enterCode = app.buttons["home.enter-code"]
+    enterCode.assertHittable()
     capture("04b")
-    app.buttons["home.enter-code"].tap()
+    enterCode.tap()
     XCTAssertTrue(app.staticTexts["eventCode.title"].waitForExistence(timeout: 5))
     app.buttons["Cancel"].tap()
   }
