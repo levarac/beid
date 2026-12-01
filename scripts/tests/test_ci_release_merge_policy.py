@@ -1,12 +1,18 @@
 """Exercise the release policy with the receipts its reusable workflows return."""
 
+import contextlib
 import copy
+import io
 import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from scripts.ci_release_merge_policy import validate_policy
+from scripts.ci_release_merge_policy import main, validate_policy
 from scripts.tests.test_pr_ci_lane_skip import WORKFLOWS
-from scripts.tests.workflow_yaml import workflow_data
+from scripts.tests.workflow_yaml import named_step, workflow_data
 
 
 RELEASE = "release/1.1.0"
@@ -72,6 +78,25 @@ class ReleaseMergePolicyTest(unittest.TestCase):
         summary = self.verify("merge_group", self.receipts("merge_group"))
         for value in (BASE, EVENT_SHA, "release-gate"):
             self.assertIn(value, summary)
+
+    def test_cancelled_policy_job_fails_even_when_required_calls_succeeded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory) / "event.json"
+            summary_path = Path(directory) / "summary.md"
+            for name, sha in (("pull_request", PR_HEAD), ("merge_group", EVENT_SHA)):
+                event_path.write_text(json.dumps(self.event(name)), encoding="utf-8")
+                with self.subTest(event=name), patch.dict(os.environ, {
+                    "GITHUB_EVENT_PATH": str(event_path),
+                    "GITHUB_EVENT_NAME": name,
+                    "GITHUB_SHA": EVENT_SHA,
+                    "GITHUB_STEP_SUMMARY": str(summary_path),
+                    "POLICY_CHECKOUT_SHA": sha,
+                    "POLICY_JOB_STATUS": "cancelled",
+                    "NEEDS_JSON": json.dumps(self.receipts(name)),
+                }, clear=True), contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaisesRegex(SystemExit, "policy job status: 'cancelled'"):
+                        main()
+                    self.assertFalse(summary_path.exists())
 
     def test_missing_failed_cancelled_and_skipped_group_calls_fail(self):
         for call in ("checks", "lab", "ios"):
@@ -164,8 +189,15 @@ class ReleaseMergePolicyTest(unittest.TestCase):
         verdict = caller["jobs"]["merge-policy"]
         self.assertEqual(verdict["name"], "merge-policy")
         self.assertEqual(verdict["needs"], ["checks", "lab", "ios"])
-        self.assertEqual(verdict["if"], "${{ always() }}")
         self.assertEqual(caller["jobs"]["ios"]["if"], "${{ github.event_name == 'merge_group' }}")
         for call, target in (("checks", "pr-ci.yml"), ("lab", "pr-ci-lab-cli.yml"), ("ios", "pr-ci-ios-macos.yml")):
             self.assertEqual(caller["jobs"][call]["uses"], f"./.github/workflows/{target}")
             self.assertIn("evidence", workflows[target]["on"]["workflow_call"]["outputs"])
+
+    def test_policy_job_can_be_cancelled_while_preserving_failed_receipt_evaluation(self):
+        caller = workflow_data((WORKFLOWS / "release-merge-policy.yml").read_text())
+        self.assertEqual(caller["jobs"]["merge-policy"]["if"], "${{ !cancelled() "
+                         "|| needs.checks.result != 'success' || needs.lab.result != 'success' "
+                         "|| (github.event_name == 'merge_group' && needs.ios.result != 'success') }}")
+        verify = named_step(caller, "merge-policy", "Verify release check results")
+        self.assertEqual(verify["env"]["POLICY_JOB_STATUS"], "${{ job.status }}")

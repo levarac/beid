@@ -105,6 +105,9 @@ def validate_policy(name, event, event_sha, checkout_sha, needs):
 
 def main():
     try:
+        job_status = os.environ["POLICY_JOB_STATUS"]
+        if job_status != "success":
+            raise ValueError(f"policy job status: {job_status!r}")
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         summary = validate_policy(os.environ["GITHUB_EVENT_NAME"], event, os.environ["GITHUB_SHA"],
                                   os.environ["POLICY_CHECKOUT_SHA"], json.loads(os.environ["NEEDS_JSON"]))
