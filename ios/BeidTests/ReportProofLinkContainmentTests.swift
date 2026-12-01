@@ -126,7 +126,7 @@ final class ReportProofLinkContainmentTests: XCTestCase {
       signingPublicKey: try XCTUnwrap(goldenData(fromHex: receiptKeyHex))
     )
     defer { server.stop() }
-    let endpoint = try await server.start(timeout: SubmissionTestWait.timeout)
+    let endpoint = try await server.start()
     let submissionFileURL = directory.appendingPathComponent("report-submissions.json")
     let linkFileURL = directory.appendingPathComponent("report-proof-links.json")
     let cryptography = SignatureInputRecordingCryptography(wrapping: TestSensingCryptography())
