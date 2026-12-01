@@ -372,19 +372,16 @@ the same name shadows them.
   it even under those paths; a failed classification also runs it. It checks out the PR head explicitly and
   builds both bundles on a clean owned simulator. Smoke runs `ios/ci/ui-smoke-tests.txt`
   and `BeidTests` minus the three deferred suites in `scripts/ios_ui_smoke.py`.
-  PRs keep smoke only when every iOS-affecting changed path is a UI or CI-selection
-  path defined by `scripts/ci_change_filter.py`. Other iOS-affecting paths or failed
-  classification select full mode. A `ci:full-ui` label in the event payload
-  selects the full UI suite. Merge groups, main pushes, nightly runs and manual
-  dispatches select full mode. On release/1.1.0 full-mode PRs and merge groups,
-  the UI gate is the checked-in list in `ios/ci/release-ui-gate.json`. All
-  unit tests run. The release-only `ci:gate-ui` label requests the gate with
-  two UI shards even on smoke paths. An explicit `ci:full-ui` label, nightly runs, and manual
-  runs retain the complete UI inventory. A main push can credit a completed full merge-queue
-  run on the identical commit. On a retry, the queue's aggregate can accept
-  jobs that passed on an earlier attempt of the same run together with jobs
-  that passed on retry. The main push can credit that combined result, as
-  described in `docs/delivery-ci.md`. With the main merge
+  On PRs outside `release/1.1.0`, deferred-coverage paths and failed
+  classification select full mode. Release PRs default to smoke whenever
+  iOS runs. The release-only `ci:gate-ui` label requests all unit tests and
+  the 17 UI cases in `ios/ci/release-ui-gate.json` across two UI shards.
+  The release merge group requires that execution on its own SHA. A payload
+  label `ci:full-ui` requests the complete UI inventory. Main merge groups,
+  main pushes, nightly runs and manual dispatches also select the complete
+  inventory. A main push can credit a completed full merge-queue run on the
+  identical commit. The iOS aggregate requires the build and all tests from
+  one workflow attempt. With the main merge
   queue (active), the merge step is to add the PR to the queue; the queue's
   completed full-mode `iOS simulator` pass on the exact merge result satisfies
   the merge requirement. The queue lane never skips for paths. For a full run
@@ -449,9 +446,15 @@ See [docs/delivery-ci.md](docs/delivery-ci.md) for the detailed PR CI and delive
 
 ### PR CI
 
-All three PR build workflows also trigger on `merge_group` with
-`types: [checks_requested]`, without workflow-level path filters. Required
-checks therefore report on the queue's merge result as well as on PR heads.
+The three PR build workflows trigger directly on `merge_group` with
+`types: [checks_requested]` outside `release/1.1.0`. The release branch uses
+`.github/workflows/release-merge-policy.yml`. It calls the repository and lab
+CLI checks for release PRs and groups, and the iOS workflow only for groups.
+Its `merge-policy` job checks required results and checked-out commits.
+Release PR iOS smoke runs independently. Release merge groups require a fresh
+full release UI gate and all unit tests on the group SHA. The first group
+attempt allows one Class A retry across all shards, with a 115-minute job limit.
+The operator manages the release ruleset separately.
 The PR workflow is `.github/workflows/pr-ci.yml`. Its changed-path classifier
 job and three named gates are:
 
@@ -531,9 +534,9 @@ runs; merge groups always run the lane in full mode.
 `.github/workflows/pr-ci-lab-cli.yml` runs **beid-lab-cli build and test**:
 `swift build -c release` and `swift test`. Both report on every PR head,
 including drafts, with `opened`, `synchronize`, `reopened`, and
-`ready_for_review`; iOS also receives `labeled` and `closed`. Only adding
-`ci:full-ui` requests tests. Closing or merging the PR cancels its outstanding iOS run. Neither has
-a PR workflow path filter, so the required contexts are always created.
+`ready_for_review`; iOS also receives `labeled` and `closed`. Adding `ci:full-ui`
+or the release-only `ci:gate-ui` label requests iOS tests. Closing or merging
+the PR cancels its outstanding iOS run. Both workflows avoid PR path filters.
 Each workflow has its own small classification
 job (**Classify paths for iOS lane**, **Classify paths for lab CLI lane**) that
 runs the same collection step and `scripts/ci_change_filter.py` as Determine

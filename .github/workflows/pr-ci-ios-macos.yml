@@ -9,6 +9,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
   merge_group:
     types: [checks_requested]
+    branches-ignore: [release/1.1.0]
   push:
     # Report on matching main pushes. The planner can credit a directly executed
     # full main merge-queue run on the identical commit.
@@ -47,6 +48,11 @@ on:
   # the default branch. Its separate group cannot cancel a main push.
   schedule:
     - cron: "23 3 * * *"
+  workflow_call:
+    outputs:
+      evidence:
+        description: iOS result and verified execution scope and commit
+        value: ${{ toJSON(jobs.ios-simulator) }}
 
 permissions:
   contents: read
@@ -200,7 +206,12 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          ALLOW_SMOKE: ${{ needs.changes.result == 'success' && needs.changes.outputs.error == 'false' && needs.changes.outputs.ios_full == 'false' }}
+          ALLOW_SMOKE: >-
+            ${{ github.event_name == 'pull_request' &&
+                (github.event.pull_request.base.ref == 'release/1.1.0' &&
+                 !contains(github.event.pull_request.labels.*.name, 'ci:gate-ui') ||
+                 needs.changes.result == 'success' && needs.changes.outputs.error == 'false' &&
+                 needs.changes.outputs.ios_full == 'false') }}
         run: |
           set -euo pipefail
           if [[ "$ALLOW_SMOKE" != true ]]; then
@@ -277,6 +288,7 @@ jobs:
     # 50 minutes is containment for build/smoke, not a performance target.
     timeout-minutes: 50
     outputs:
+      tested_sha: ${{ steps.checkout.outputs.commit }}
       # Retried shards may depend on a build from an earlier run attempt.
       products_artifact_name: ${{ steps.package.outputs.artifact_name }}
       evidence_attempt: ${{ steps.initialize.outputs.attempt }}
@@ -314,6 +326,7 @@ jobs:
           printf 'SPM_SOURCE_ROOT=%s\n' "$RUNNER_TEMP/beid-spm/SourcePackages" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        id: checkout
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -1029,12 +1042,19 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
+    outputs:
+      tested_sha: ${{ needs.build.outputs.tested_sha }}
+      checkout_sha: ${{ steps.checkout.outputs.commit }}
+      mode: ${{ needs.plan.outputs.mode }}
+      full_ui_set: ${{ needs.plan.outputs.full_ui_set }}
+      direct: ${{ steps.ledger.outcome == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.previous == '' }}
     steps:
       - name: Record inactive PR event
         if: ${{ matrix.context == 'iOS simulator (inactive)' }}
         run: echo 'This PR event requests no iOS tests.' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        id: checkout
         if: ${{ matrix.context == 'iOS simulator' }}
         with:
           ref: ${{ needs.plan.outputs.previous && github.event.pull_request.base.sha || github.event.pull_request.head.sha || github.sha }}
@@ -1049,6 +1069,7 @@ jobs:
           path: ${{ runner.temp }}/ios-evidence
 
       - name: Verify all job results and execution ledger
+        id: ledger
         if: ${{ always() && matrix.context == 'iOS simulator' }}
         shell: bash
         env:
