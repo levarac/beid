@@ -239,6 +239,25 @@ final class FlatScreenshotTourA: XCTestCase {
     }
   }
 
+  func testWelcomeExplanationReportsUnavailableSendingDetails() {
+    launch()
+    app.buttons["welcome.howItWorks"].tap()
+    let scroll = app.scrollViews["aboutSensing.scroll"]
+    XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+    let capability = app.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS %@", "Sending is on.")
+    ).firstMatch
+    for _ in 0..<5 where !capability.isHittable { scroll.swipeUp() }
+    XCTAssertTrue(capability.isHittable, "About must describe the actual enabled sending capability")
+    assertContainsText(
+      "Sending details are not available here.",
+      message: "About must make unavailable sending details explicit"
+    )
+    assertExactText("SENDING STATUS")
+    XCTAssertFalse(app.staticTexts["SENDING STATUS · ALL SAVED OBSERVATIONS"].exists)
+    XCTAssertFalse(app.staticTexts["Up to date"].exists)
+  }
+
   func testAboutEnabledCapabilityKeepsSendingDetailsUnavailable() {
     assertSendingCapability(setting: "on", expected: "Sending is on.")
   }
