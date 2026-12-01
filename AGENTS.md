@@ -452,8 +452,8 @@ The three PR build workflows trigger directly on `merge_group` with
 CLI checks for release PRs and groups, and the iOS workflow only for groups.
 Its `merge-policy` job checks required results and checked-out commits.
 Release PR iOS smoke runs independently. Release merge groups require a fresh
-full release UI gate and all unit tests on the group SHA. The first group
-attempt allows one Class A retry across all shards, with a 115-minute job limit.
+run of the 17 release UI tests and all unit tests on the group SHA. The first
+group attempt allows one Class A retry across all shards, with a 115-minute job limit.
 The operator manages the release ruleset separately.
 The PR workflow is `.github/workflows/pr-ci.yml`. Its changed-path classifier
 job and three named gates are:
@@ -498,7 +498,10 @@ row exists only for an active event.
 **Plan iOS test jobs**
 selects mode once from the event. **Build iOS test bundles** runs
 `build-for-testing` once, enumerates both compiled bundles, and in smoke mode
-runs the checked-in UI list and `BeidTests` minus the three deferred suites in that macOS job. Deferred coverage and uncertain changed paths select full mode.
+runs the checked-in UI list and `BeidTests` minus the three deferred suites in that macOS job.
+PRs targeting `release/1.1.0` default to smoke when iOS runs. Either `ci:gate-ui`
+or `ci:full-ui` requests full mode. On other PRs, deferred coverage
+and uncertain changed paths also select full mode.
 In full mode it uploads a tar of `Build/Products` (including `.xctestrun`), then
 **iOS full tests (${{ matrix.lane }})** runs a unit lane and duration-balanced UI
 lanes via `test-without-building`, each with fresh simulator/DerivedData/results.

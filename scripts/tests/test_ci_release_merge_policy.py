@@ -68,7 +68,7 @@ class ReleaseMergePolicyTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify("pull_request", receipts)
 
-    def test_release_group_passes_with_the_full_gate_on_the_group_sha(self):
+    def test_release_group_passes_with_full_ios_results_on_the_group_sha(self):
         summary = self.verify("merge_group", self.receipts("merge_group"))
         for value in (BASE, EVENT_SHA, "release-gate"):
             self.assertIn(value, summary)

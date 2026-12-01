@@ -282,7 +282,7 @@ def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_
     recoveries = recoveries or {}
     if recoveries and (scope != "release-gate" or not recoveries.keys() <= lanes.keys()
                        or not release_gate_recovery_allowed(event, merge_group_base_ref, attempt)):
-        raise ValueError("unexpected retry outside the first attempt of the release UI gate")
+        raise ValueError("unexpected retry outside the first attempt for the release UI selection")
     if event == "merge_group" and len(recoveries) > 1:
         raise ValueError("merge group has evidence of more than one retry")
     for lane, expected in lanes.items():

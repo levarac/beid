@@ -293,7 +293,7 @@ class FullSuiteRoutingTests(unittest.TestCase):
                 self.assertEqual(ctx["needs.plan.outputs.mode"], "smoke")
                 self.assertEqual(ctx["needs.plan.outputs.run"], "true")
 
-    def test_release_group_runs_one_full_gate_through_the_policy(self):
+    def test_release_group_runs_full_ios_once_through_the_policy(self):
         event = Event("merge_group", (DOC,), branch="release/1.1.0", action="checks_requested")
         self.assertEqual(full_executions(self.workflows, event), [(RELEASE_POLICY, "ios", IOS, "tests")])
 
@@ -324,10 +324,11 @@ class FullSuiteRoutingTests(unittest.TestCase):
             ("UI update with existing full label and prior receipt", pr(VIEW, labels=("ci:full-ui",), receipt=True), 1),
             ("unrelated label", pr(CORE, action="labeled", added_label="triage", labels=("triage",)), 0),
             ("closed PR", pr(CORE, action="closed"), 0),
-            ("release gate label requires fresh evidence on ready",
+            ("release UI selection label requires fresh evidence on ready",
              pr(CORE, action="ready_for_review", labels=("ci:gate-ui",), receipt=True), 1),
             ("ready without receipt", pr(CORE, action="ready_for_review"), 0),
-            ("release gate label requires fresh evidence on synchronize", pr(CORE, DOC, labels=("ci:gate-ui",), receipt=True), 1),
+            ("release UI selection label requires fresh evidence on synchronize",
+             pr(CORE, DOC, labels=("ci:gate-ui",), receipt=True), 1),
             ("main full receipt remains eligible", pr(CORE, DOC, branch="main", receipt=True), 0),
             ("queue on docs", Event("merge_group", (DOC,), action="checks_requested"), 1),
             ("main fresh push", Event("push", (CORE,)), 1), ("main push with queue receipt", Event("push", (CORE,), receipt=True), 0),

@@ -143,7 +143,7 @@ def main():
     event = os.environ["GITHUB_EVENT_NAME"]
     attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
     if not release_gate_recovery_allowed(event, os.environ.get("MERGE_GROUP_BASE_REF"), attempt) or manifest["sha"] != sha:
-        raise ValueError("recovery requires the exact release UI gate head and original workflow attempt")
+        raise ValueError("recovery requires the exact tested SHA and the first release workflow attempt")
     origin = os.environ["ORIGIN"]
     plan = original_plan(folder, expected, skips, origin)
     if args.action == "plan":

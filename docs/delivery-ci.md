@@ -102,8 +102,8 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     `reopened`, `ready_for_review`, `labeled`, and `closed`, with no
     path filter or draft guard.
     Adding `ci:full-ui` requests full coverage. On a release PR, adding
-    `ci:gate-ui` requests the release UI gate. Other label additions run only
-    an Ubuntu summary step in an isolated group, even when the PR already has
+    `ci:gate-ui` requests the 17-test release UI selection. Other label additions
+    run only an Ubuntu summary step in an isolated group, even when the PR already has
     `ci:full-ui`. Closing or merging a PR cancels its outstanding iOS run by
     entering the same PR-number concurrency group. Both inactive event types
     expand a single matrix row named `iOS simulator (inactive)`. Only active
@@ -184,10 +184,10 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     select full mode. Release groups and release PRs with `ci:gate-ui` run the methods in
     `ios/ci/release-ui-gate.json`. All unit tests run. The full compiled UI
     inventory stays in the manifest and the aggregate verifies exact shard
-    membership against the checked-in gate. Add `ci:gate-ui` to a release PR
+    membership against the checked-in list. Add `ci:gate-ui` to a release PR
     to request the 17 UI tests and all unit tests even on smoke or independent
-    paths. Gate runs use two UI shards and one unit job after the build.
-    On the first workflow attempt of the 17-test release UI gate, a Class A
+    paths. The release selection uses two UI shards and one unit job after the build.
+    On the first workflow attempt for the release UI selection, a Class A
     failure can repeat its original test job once on a new simulator. A
     release/1.1.0 merge group permits one retry across all test jobs. Class A
     means an app launch or termination
@@ -204,7 +204,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
 
     Assertion failures (`XCTAssert*`, `XCTUnwrap`, `XCTFail`), expectation
     waits, test or step timeouts, hangs, Class B XCTest diagnostics, unknown
-    diagnostics and incomplete evidence never retry and fail the gate. The main
+    diagnostics and incomplete evidence fail the check without a retry. The main
     merge queue, explicit full runs, nightly, manual and pre-TestFlight runs,
     and every later workflow attempt fail on the first failure. There is no
     Class B retry and no quarantine list.
@@ -213,7 +213,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     main queue, nightly or manual full run covers the complete UI inventory. On `merge_group`, the optional
     classifier is skipped and the required iOS job always executes, including
     documentation-only changes. The main queue runs the complete inventory.
-    The release policy requires the 17-test UI gate and all unit tests.
+    The release policy requires the 17 release UI tests and all unit tests.
     Mode is selected once from the event and its SHA-pinned changed paths.
     The summary records the selected mode, per-bundle counts and
     summed xcresult Test Case durations (numeric `durationInSeconds` or the
@@ -359,8 +359,8 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     includes overlapping/link work; `-showBuildTimingSummary` in `build.log`
     gives actual task durations. Job timeouts are 50 minutes for build/smoke and
     55 per full test job, including diagnostic upload and cleanup. The first
-    release UI gate attempt allows 115 minutes per test job for Class A
-    recovery. The boot step has a 10-minute limit and structured result
+    attempt for the release UI selection allows 115 minutes per test job for
+    Class A recovery. The boot step has a 10-minute limit and structured result
     collection 5 minutes. Step timeouts are 35 minutes for build (the Release Kotlin
     framework alone takes about 12 minutes on `xcode-27`), 10 for smoke tests,
     and 40 for the full-mode unit lane. PR #967's four UI shards each planned
@@ -483,9 +483,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   **Release merge queue.** `release-merge-policy.yml` publishes the
   `merge-policy` context for `release/1.1.0`. PRs require the four repository
   checks and the lab CLI check at the PR head. iOS smoke reports separately.
-  Merge groups require those same checks plus the iOS aggregate's verified
-  full release UI gate on `merge_group.head_sha`. The policy checks it against
-  `github.sha` and the observed checked-out commits. It accepts only explicit
+  Merge groups require those same checks plus verified results for all unit tests
+  and the 17 release UI tests on `merge_group.head_sha`. The policy checks it
+  against `github.sha` and the observed checked-out commits. It accepts only explicit
   path skips backed by successful classification and requires the lab CLI
   and iOS checks to run for every group. Configure the ruleset separately
   with GitHub Actions as the check source and code-owner approval for CI changes.

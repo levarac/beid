@@ -759,7 +759,7 @@ jobs:
     env:
       TEST_LANE: ${{ matrix.lane }}
       EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      # The 17-test release UI gate can retry a Class A failure on the first attempt.
+      # The 17-test release UI selection allows a Class A retry on the first attempt.
       RECOVERABLE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
       MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
     steps:

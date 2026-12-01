@@ -97,7 +97,7 @@ def validate_policy(name, event, event_sha, checkout_sha, needs):
         if (ios.get("mode"), ios.get("full_ui_set"), ios.get("direct"), ios.get("checkout_sha")) != (
             "full", "release-gate", "true", tested_sha,
         ):
-            raise ValueError("missing direct, full release UI gate evidence on the group SHA")
+            raise ValueError("missing direct full iOS results for the release selection on the group SHA")
         mode += " and full iOS (release-gate)"
     return (f"{name}: {mode} passed. Base `{base_ref}` at `{base_sha}`. "
             f"Workflow SHA `{event_sha}`. Tested SHA `{tested_sha}`.")

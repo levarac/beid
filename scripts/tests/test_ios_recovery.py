@@ -274,7 +274,7 @@ class WorkflowLimitTests(unittest.TestCase):
                       bindings={"needs.plan.outputs.full_ui_set": scope, "matrix.lane": "ui-1",
                                 "github.event.merge_group.base_ref": base_ref})
 
-    def test_retry_and_longer_job_limit_only_on_the_release_gates_first_attempt(self):
+    def test_retry_and_longer_job_limit_only_on_the_first_attempt_for_the_release_ui_selection(self):
         recoverable = self.tests["env"]["RECOVERABLE"]
         limit = self.tests["timeout-minutes"]
         release = "refs/heads/release/1.1.0"
