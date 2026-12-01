@@ -34,11 +34,11 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
-def xcresult_tar():
+def xcresult_tar(*, root_hash="fixture"):
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as archive:
         for name, contents in {
-            "Info.plist": plistlib.dumps({"rootId": {"hash": "fixture"}}),
+            "Info.plist": plistlib.dumps({"rootId": {"hash": root_hash}}),
             "Data/data.fixture": b"root",
             "Data/refs.fixture": b"refs",
         }.items():
@@ -75,7 +75,7 @@ class LifecycleReportTests(unittest.TestCase):
                 f"2026-11-29T09:00:10.1000000Z Artifact {name} has been successfully uploaded! "
                 f"Final size is {len(data)} bytes. Artifact ID is {artifact_id}\n")
 
-    def save(self, failures=(), *, summary_message=None):
+    def save(self, failures=(), *, summary_message=None, summary_updates=None, bundle_tar=None):
         clean = not failures
         verdict = "Passed" if clean else "Failed"
         log = (FIXTURES / "job.log").read_text()
@@ -90,7 +90,7 @@ class LifecycleReportTests(unittest.TestCase):
         else:
             log += "2026-11-29T09:00:08.2000000Z ##[error]Process completed with exit code 65.\n"
             log += self.artifact("bundle", "ios-xcresult-2-ui-1", 124,
-                                 {"Tests.xcresult.tar.gz": xcresult_tar()})
+                                 {"Tests.xcresult.tar.gz": xcresult_tar() if bundle_tar is None else bundle_tar})
 
         config = {"configurationId": "1", "configurationName": "Test Scheme Action"}
         nodes, rows = [], []
@@ -115,6 +115,7 @@ class LifecycleReportTests(unittest.TestCase):
         summary = {**totals, "result": verdict, "totalTestCount": len(nodes), "testFailures": rows,
                    "startTime": epoch + 3, "finishTime": epoch + 7,
                    "devicesAndConfigurations": [{**totals, "device": DEVICE, "testPlanConfiguration": config}]}
+        summary.update(summary_updates or {})
         suite = {"nodeType": "Test Suite", "name": "RecordsTests", "result": verdict, "children": nodes}
         bundle = {"nodeType": "UI test bundle", "name": "BeidUITests", "result": verdict, "children": [suite]}
         tree = {"devices": [DEVICE], "testPlanConfigurations": [config], "testNodes": [
@@ -140,6 +141,13 @@ class LifecycleReportTests(unittest.TestCase):
         self.assertEqual(report["original_verdict"], "failure")
         self.assertEqual(report["failed_cases"], [self.cases[0]])
         self.assertEqual(report["xcresult_artifact"]["id"], 124)
+
+    def assert_ordinary_failure(self, reason):
+        report = self.report()
+        self.assertEqual(report["disposition"], "ordinary_failure")
+        self.assertEqual(report["original_verdict"], "failure")
+        self.assertEqual(report["reason"], reason)
+        self.assertNotIn("signature", report)
 
     def add_retry_coordination_steps(self, conclusion):
         steps = self.job["steps"]
@@ -260,6 +268,28 @@ class LifecycleReportTests(unittest.TestCase):
         self.manifest["ui_scope"] = "release-gate"
         self.save([TERMINATE])
         self.assertEqual(self.report()["disposition"], "ordinary_failure")
+
+    def test_duplicate_shard_inventory_is_rejected(self):
+        self.manifest["shards"][1].append(self.cases[0])
+        self.save([TERMINATE])
+        self.assert_ordinary_failure("manifest partition incomplete or duplicated")
+
+    def test_invalid_xcresult_archive_is_rejected(self):
+        self.save([TERMINATE], bundle_tar=b"invalid compressed archive")
+        self.assert_ordinary_failure("not a gzip file")
+
+    def test_missing_xcresult_root_is_rejected(self):
+        self.save([TERMINATE], bundle_tar=xcresult_tar(root_hash="missing"))
+        self.assert_ordinary_failure("xcresult root object missing")
+
+    def test_summary_count_mismatch_is_rejected(self):
+        self.save([TERMINATE], summary_updates={"totalTestCount": len(self.cases) + 1})
+        self.assert_ordinary_failure("XCTest verdict or summary counts disagree with the result tree")
+
+    def test_xcresult_time_outside_test_step_is_rejected(self):
+        job_end = datetime.fromisoformat(self.job["completed_at"]).timestamp()
+        self.save([TERMINATE], summary_updates={"finishTime": job_end + 1})
+        self.assert_ordinary_failure("xcresult times outside the test step")
 
     def test_snapshot_assertion_and_mixed_failures(self):
         for failures in ([SNAPSHOT], [TERMINATE + "\nXCTFail"], [TERMINATE, LAUNCH_TIMEOUT],
