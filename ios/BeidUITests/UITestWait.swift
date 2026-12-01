@@ -141,7 +141,7 @@ fileprivate extension UITestWait {
       }
       guard let target = observation.frames.last, !target.isEmpty, observation.window != nil,
             let frames = scrollFrames(), Date() < deadline else { return }
-      if target.maxY <= frames.visible.minY, drags < 3 {
+      if target.minY < frames.visible.minY, drags < 3 {
         dragDown(frames)
         drags += 1
       } else if target.maxY > frames.visible.maxY, swipes < 5 {
@@ -531,6 +531,14 @@ final class ScrollHittabilityTests: XCTestCase {
     assertRecovery(at: -20, expected: [.swipeUp, .dragDown])
   }
 
+  func testDragsBackWhenTargetSettlesPartlyAboveViewport() {
+    assertRecovery(at: 6, expected: [.swipeUp, .dragDown])
+  }
+
+  func testWaitsWhenTargetSettlesInsideViewportButIsNotHittable() {
+    assertRecovery(at: 10, expected: [.swipeUp])
+  }
+
   func testDoesNotScrollOnFinalObservation() {
     assertRecovery(at: 110, deadline: nil, expected: [.swipeUp])
   }
@@ -561,7 +569,8 @@ final class ScrollHittabilityTests: XCTestCase {
     let window = CGRect(x: 0, y: 0, width: 100, height: 100)
     let viewport = CGRect(x: 0, y: 10, width: 100, height: 80)
     let settledFrame = CGRect(x: 20, y: y, width: 20, height: 6)
-    let settled = SettleObservation(outcome: .offWindow, frames: [settledFrame, settledFrame], window: window)
+    let outcome: SettleObservation.Outcome = settledFrame.intersects(window) ? .notHittable : .offWindow
+    let settled = SettleObservation(outcome: outcome, frames: [settledFrame, settledFrame], window: window)
     let moving = SettleObservation(
       outcome: .moving, frames: [settledFrame.offsetBy(dx: 0, dy: 1), settledFrame], window: window
     )
