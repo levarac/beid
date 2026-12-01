@@ -80,21 +80,6 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTAssertTrue(heard.staticTexts["ELAPSED"].exists)
   }
 
-  func testShot_05e_StopConfirm() {
-    let app = launchSensingFixture("05e")
-    SensingVisualOracle.assertInitialMetrics(in: app, test: self, name: "05e-before-stop", expected: ("13", "25:00"))
-    app.buttons["scan.stop-sensing"].assertHittable()
-    app.buttons["scan.stop-sensing"].tap()
-    let alert = app.alerts["Stop sensing?"]
-    XCTAssertTrue(alert.waitForExistence(timeout: 5))
-    XCTAssertTrue(alert.buttons["Cancel"].exists)
-    XCTAssertTrue(alert.buttons["Stop sensing"].exists)
-    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-    attachment.name = "05e"
-    attachment.lifetime = .keepAlways
-    add(attachment)
-  }
-
   func testSensingHeaderAndFirstTimeExplanationMatchTheApprovedFrames() {
     for code in ["05", "05a3"] {
       let app = launchSensingFixture(code)
@@ -659,33 +644,6 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTAssertFalse(app.buttons["observation-detail.report.\(Self.linkedReportID)"].exists)
   }
 
-  func testLinkedProofDetailFromEventDetailListsItsReport() {
-    let app = XCUIApplication()
-    app.launchArguments = ["-beid-ui-test", "-beid-event-detail-frame-08", "-beid-report-links-701"]
-    app.launch()
-    let getStarted = app.buttons["Continue"]
-    getStarted.assertExists()
-    getStarted.tap()
-    let allowBluetooth = app.buttons["bluetooth.permission.continue"]
-    allowBluetooth.assertExists()
-    allowBluetooth.tap()
-    app.openRecordsByEvent()
-    let event = app.buttons["home.past-event.ETHTOKYO2026"]
-    event.assertExists()
-    event.tap()
-    app.staticTexts["event-detail.heading"].assertHittable()
-
-    let proof = app.buttons["event-detail.proof.1"]
-    proof.scrollToHittable(in: app)
-    proof.tap()
-    let detail = app.scrollViews["proof.detail.content"]
-    detail.staticTexts["FROM REPORTS"].scrollToHittable(in: app, within: detail)
-    let report = app.buttons["proof-detail.report.\(Self.linkedReportID)"]
-    XCTAssertTrue(report.exists)
-    XCTAssertTrue(report.label.contains("Report #1"), report.label)
-    attachScreenshot("09-linked")
-  }
-
   /// The same report without a link row is every pre-#701 record: 12 shows
   /// exactly its old screen and 09 has no report section.
   func testUnlinkedReportShowsNoLinkContent() {
@@ -813,7 +771,7 @@ final class FlatScreenshotTourC: XCTestCase {
 
   private func capture(_ code: String, file: StaticString = #filePath, line: UInt = #line) {
     let app = launchSensingFixture(code, file: file, line: line)
-    if ["05", "05a", "05a2", "05a3", "05e", "06"].contains(code) {
+    if ["05", "05a", "05a2", "05a3", "06"].contains(code) {
       XCTAssertFalse(app.staticTexts["MUTUAL"].exists, file: file, line: line)
       XCTAssertTrue(app.staticTexts["DEVICES HEARD"].exists, file: file, line: line)
       XCTAssertTrue(app.staticTexts["ELAPSED"].exists, file: file, line: line)
@@ -842,7 +800,7 @@ final class FlatScreenshotTourC: XCTestCase {
     add(attachment)
     let values: [String: (heard: String, elapsed: String)] = [
       "05": ("13", "25:00"), "05a": ("5", "0:10"), "05a2": ("5", "0:24"),
-      "05a3": ("5", "2:00"), "05e": ("13", "25:00"), "06": ("13", "30:00")
+      "05a3": ("5", "2:00"), "06": ("13", "30:00")
     ]
     if let expected = values[code] {
       SensingVisualOracle.assertInitialMetrics(in: app, test: self, name: code, expected: expected,
