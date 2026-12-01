@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #if DEBUG
+import BeidSharedKit
 import Foundation
 import XCTest
 @testable import Beid
@@ -12,19 +13,27 @@ import XCTest
 @MainActor
 final class VenueServingPortContractTests: XCTestCase {
   func testServingContextRejectsEveryInvalidReasonAndInstantPairing() {
+    let pairings: [(instant: Int64?, notStarted: Bool, other: Bool)] = [
+      (nil, false, true),
+      (-1, false, false),
+      (0, true, false),
+      (1_800_000_300, true, false),
+    ]
     for reason in VenueServingBlock.allCases {
-      let absent = VenueServingRejection(reason: reason)
-      let present = VenueServingRejection(reason: reason, recheckAtUnixSeconds: 1_800_000_300)
-      let negative = VenueServingRejection(reason: reason, recheckAtUnixSeconds: -1)
-      if reason == .notStarted {
-        XCTAssertNil(absent)
-        XCTAssertNotNil(present)
-        XCTAssertNotNil(VenueServingRejection(reason: reason, recheckAtUnixSeconds: 0))
-      } else {
-        XCTAssertNotNil(absent)
-        XCTAssertNil(present)
+      for pairing in pairings {
+        let allowed = reason == .notStarted ? pairing.notStarted : pairing.other
+        let context = "\(reason.rawValue) with \(String(describing: pairing.instant))"
+        XCTAssertEqual(
+          ExportedKotlinPackages.org.levarac.parallax.venue.venueServingRejectionIsValid(
+            reason: reason.rawValue, recheckAtUnixSeconds: pairing.instant
+          ),
+          allowed,
+          context
+        )
+        let rejection = VenueServingRejection(reason: reason, recheckAtUnixSeconds: pairing.instant)
+        XCTAssertEqual(rejection?.reason, allowed ? reason : nil, context)
+        XCTAssertEqual(rejection?.recheckAtUnixSeconds, allowed ? pairing.instant : nil, context)
       }
-      XCTAssertNil(negative)
     }
   }
 

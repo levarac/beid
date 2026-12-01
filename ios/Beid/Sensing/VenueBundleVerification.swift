@@ -24,17 +24,11 @@ enum VenueImportFailure: String, CaseIterable, Hashable {
   case registrySourceMismatch
   case anchoredRecordMissing
   case definitionRejected
-  /// The anchored definition gates entry on a code, and serving gated events
-  /// is not supported. NATIVE-ONLY: `shared/` emits no identity code for
-  /// this, so `importFailure(forIdentityCode:)` never produces it and stays a
-  /// closed table over `shared/`'s six codes. `malformedOrOutOfBounds` is the
-  /// existing precedent for a case this host decides on its own.
-  ///
-  /// Decided at import rather than at serving: the operator should learn when
-  /// they load the pack, not by watching it quietly fail to serve. A gated
-  /// definition reaching `evaluate` therefore means the registry changed the
-  /// definition after a successful import, which is what `staleDefinition`
-  /// already means.
+  /// The anchored definition requires an external event-code hash.
+  /// The shared import rule flags this declaration and the native adapter
+  /// exposes it as a dedicated outcome outside the identity-code table.
+  /// A gated definition encountered after a successful import follows the
+  /// stale-definition path.
   case gatedEventUnsupported
 }
 
@@ -72,13 +66,9 @@ struct VenueServingRejection: Equatable {
   let recheckAtUnixSeconds: Int64?
 
   init?(reason: VenueServingBlock, recheckAtUnixSeconds: Int64? = nil) {
-    switch reason {
-    case .notStarted:
-      guard let recheckAtUnixSeconds, recheckAtUnixSeconds >= 0 else { return nil }
-    case .clockUnavailable, .expired, .noCurrentEnvelope, .envelopeRejected,
-         .staleDefinition, .registryUnavailable:
-      guard recheckAtUnixSeconds == nil else { return nil }
-    }
+    guard ExportedKotlinPackages.org.levarac.parallax.venue.venueServingRejectionIsValid(
+      reason: reason.rawValue, recheckAtUnixSeconds: recheckAtUnixSeconds
+    ) else { return nil }
     self.reason = reason
     self.recheckAtUnixSeconds = recheckAtUnixSeconds
   }
@@ -285,34 +275,15 @@ enum VenueBundleVerificationLogic {
     VenueServingBlock(rawValue: code)
   }
 
-  /// `EventJoinMode` is a `shared/` enum with two cases today; B005 encodes
-  /// join mode as a single byte, 0 or 1. A future third case must fail
-  /// closed (`nil`) rather than silently guess a byte for it.
+  /// Adapts the shared join-mode byte to the Barnard SDK type.
   static func barnardJoinMode(
     _ mode: ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode?
   ) -> UInt8? {
-    switch mode {
-    case .OPEN: return 0
-    case .GATED: return 1
-    case nil: return nil
-    @unknown default: return nil
-    }
+    ExportedKotlinPackages.org.levarac.parallax.venue.venueBarnardJoinMode(mode: mode)
+      .flatMap { UInt8(exactly: $0) }
   }
 
-  /// The native mirror of `shared/`'s `VenueDefinitionClassification`.
-  ///
-  /// The DECISION lives in `shared/` (`classifyVenueDefinition`), not here:
-  /// what a join declaration means is a protocol fact both platforms must
-  /// answer identically, and `AGENTS.md` puts common error and recovery
-  /// categories on the shared side. This type exists only so the rest of this
-  /// file switches over a native enum, in the same shape as `barnardJoinMode`
-  /// and `servingBlock(forCode:)` -- a mapping, never a second opinion.
-  ///
-  /// It is deliberately NOT named for what this build supports. `shared/`'s
-  /// case names record the input ("gated requires a hash from outside the
-  /// definition"), which stays true when gated support lands; the native
-  /// names below record what THIS path can currently do with that input,
-  /// which is a host concern and may change.
+  /// Native serving vocabulary for the shared definition classification.
   enum DefinitionProjection: Hashable {
     /// An open event, carrying the well-formed 8-byte hash B005 compares
     /// against.
@@ -327,65 +298,20 @@ enum VenueBundleVerificationLogic {
     case unusable
   }
 
-  /// The import-time verdict for a projection. `nil` means import may
-  /// proceed.
-  ///
-  /// Only the gated case is decided here, deliberately. Import is clock-free
-  /// and identity-only, and a definition that fails to project for any OTHER
-  /// reason -- no join mode at all, or an open definition whose hash is
-  /// missing or malformed -- keeps the path it has always had, where the
-  /// serving decision is what refuses it. Widening this to `.unusable` would
-  /// relocate an existing refusal, which is not what this change is for.
-  static func importFailure(forProjection projection: DefinitionProjection) -> VenueImportFailure? {
-    switch projection {
-    case .gatedUnsupported:
-      return .gatedEventUnsupported
-    case .open, .unusable:
-      return nil
-    }
+  /// Projects the shared import verdict onto the native failure.
+  static func importFailure(
+    forProjection classification: ExportedKotlinPackages.org.levarac.parallax.venue.VenueDefinitionClassification
+  ) -> VenueImportFailure? {
+    let refused = ExportedKotlinPackages.org.levarac.parallax.venue.venueRejectsImport(classification: classification)
+    return refused ? .gatedEventUnsupported : nil
   }
 
-  /// Maps `shared/`'s verdict onto this file's vocabulary. A case `shared/`
-  /// adds later fails closed to `.unusable` rather than being guessed at.
+  /// Projects the shared classification into the native serving vocabulary.
   ///
-  /// The `default` is a plain one, not `@unknown default`. Swift Export does
-  /// not render a Kotlin enum as a Swift enum: it becomes a final class whose
-  /// entries are static properties (see `BeidSharedKit.swift`), so the
-  /// compiler cannot prove this switch exhaustive.
-  ///
-  /// `@unknown` is rejected HERE specifically because this switch's subject is
-  /// that class, and `@unknown` has to attach to an enum. It is not a rule
-  /// about exported types in general: `barnardJoinMode` above switches over
-  /// `EventJoinMode?`, and an Optional IS a Swift enum, so `@unknown` has
-  /// something to attach to there and compiles.
-  ///
-  /// It does not follow that it does anything. `EventJoinMode` is itself an
-  /// exported class, not an enum (`BeidSharedKit.swift:2880`), so nothing
-  /// enumerates its cases and that `@unknown default` cannot warn when one is
-  /// added — despite the annotation, that switch still draws `warning: switch
-  /// must be exhaustive` with `note: add missing case: '.some(_)'`, which is
-  /// the compiler saying it can see Optional's structure and not the wrapped
-  /// class's cases. Both arms are fail-closed catch-alls and nothing more.
-  /// Leave it in place, but do not credit it with warning anyone.
-  ///
-  /// A third `EventJoinMode` case is caught on the Kotlin side instead:
-  /// `classifyVenueDefinition`'s `when` covers `GATED`, `OPEN` and `null`
-  /// with no `else` arm, so a third case fails that build before anything
-  /// reaches Swift. That is the stronger guard and it is the one to preserve.
-  ///
-  /// So a case added in `shared/` will NOT break this build the way
-  /// `VenueServingBlock`'s native enums do; it lands on `.unusable` silently.
-  /// That is the safe direction, but silence is not enough here: binding a
-  /// future Android consumer to the SAME decision is the whole reason this
-  /// classification lives in `shared/`, and a divergence nobody is told about
-  /// costs exactly that guarantee.
-  ///
-  /// What catches it is `testEverySharedVerdictMapsToItsOwnNativeCase`, which
-  /// compares `VenueDefinitionClassification.allCases.count` against its
-  /// mapping table — the generated class conforms to `CaseIterable`, so the
-  /// count comes from the type rather than from anything hand-written here.
-  /// A new `shared/` case turns that test red naming the shortfall. Keep that
-  /// assertion: without it nothing at all would notice.
+  /// Swift Export exposes Kotlin enum entries as static properties on a class.
+  /// An added case falls back to `.unusable` until it has a native mapping.
+  /// `testEverySharedVerdictMapsToItsOwnNativeCase` uses the generated
+  /// `allCases` count to require a mapping for each entry.
   static func definitionProjection(
     for classification: ExportedKotlinPackages.org.levarac.parallax.venue.VenueDefinitionClassification
   ) -> DefinitionProjection {
@@ -597,12 +523,15 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
       // Identity is sound, but this host serves open events only. Refusing
       // here rather than at serving time is what makes the outcome legible:
       // the operator is told when they load the pack.
-      if let failure = VenueBundleVerificationLogic.importFailure(
-        forProjection: Self.definitionProjection(of: identity.definition)
-      ) {
+      let classification = ExportedKotlinPackages.org.levarac.parallax.venue.classifyVenueDefinition(
+        definition: identity.definition
+      )
+      if let failure = VenueBundleVerificationLogic.importFailure(forProjection: classification) {
         return .rejected(failure)
       }
-      guard case .usable(let barnardDefinition) = Self.barnardDefinition(from: identity.definition),
+      guard case .usable(let barnardDefinition) = Self.barnardDefinition(
+        from: identity.definition, projection: VenueBundleVerificationLogic.definitionProjection(for: classification)
+      ),
             let schedule = Self.importSchedule(
               bundle: bundle, definition: barnardDefinition, nameValidator: nameValidator
       ).schedule
@@ -787,7 +716,9 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
     now: Int64
   ) async -> VenueServingDecision {
     let barnardDefinition: BarnardEventDefinitionV1
-    switch Self.barnardDefinition(from: identity.definition) {
+    switch Self.barnardDefinition(
+      from: identity.definition, projection: Self.definitionProjection(of: identity.definition)
+    ) {
     case .usable(let definition):
       barnardDefinition = definition
     case .gatedUnsupported:
@@ -907,9 +838,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
     case unusable
   }
 
-  /// The one place a `shared/` `EventDefinition` is read into the classifier,
-  /// so `importBundle` and `evaluate` cannot drift apart on what "gated"
-  /// means.
+  /// Projects the shared classification of the current definition for lease evaluation.
   private static func definitionProjection(
     of definition: ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinition
   ) -> VenueBundleVerificationLogic.DefinitionProjection {
@@ -919,9 +848,10 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
   }
 
   private static func barnardDefinition(
-    from definition: ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinition
+    from definition: ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinition,
+    projection: VenueBundleVerificationLogic.DefinitionProjection
   ) -> DefinitionOutcome {
-    switch Self.definitionProjection(of: definition) {
+    switch projection {
     case .gatedUnsupported:
       return .gatedUnsupported
     case .unusable:

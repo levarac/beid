@@ -10,7 +10,7 @@ import XCTest
 /// the later Kotlin port read: `shared/src/commonTest/fixtures/golden/venue-verification-verdicts-v1.json`.
 ///
 /// Every input comes from that file. This test recomputes each case with the
-/// current Swift code (the production `ProductionVenueBundleVerifier` over the
+/// current iOS verification path (the production `ProductionVenueBundleVerifier` over the
 /// production registry client and a loopback JSON-RPC server for the verifier
 /// cases, and `VenueBundleVerificationLogic` for the pure cases) and requires
 /// the recomputed outcome to equal the recorded one exactly. Refs beid#999.
@@ -223,10 +223,10 @@ final class GoldenVenueVerificationVerdictsTests: XCTestCase {
       let code = try XCTUnwrap(item["code"] as? String)
       return GoldenFixture.value(Logic.servingBlock(forCode: code)?.rawValue)
     case "definitionClassification":
-      let projection = Logic.definitionProjection(for: try classification(item["classification"] as? String))
+      let verdict = try classification(item["classification"] as? String)
       return [
-        "projection": Self.name(projection),
-        "importFailure": GoldenFixture.value(Logic.importFailure(forProjection: projection)?.rawValue)
+        "projection": Self.name(Logic.definitionProjection(for: verdict)),
+        "importFailure": GoldenFixture.value(Logic.importFailure(forProjection: verdict)?.rawValue)
       ]
     case "barnardJoinMode":
       let mode: ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode?
@@ -273,14 +273,14 @@ final class GoldenVenueVerificationVerdictsTests: XCTestCase {
         coverageIntervals: intervals
       ).rawValue
     case "importFailureForProjection":
-      let projection: Logic.DefinitionProjection
+      let verdict: ExportedKotlinPackages.org.levarac.parallax.venue.VenueDefinitionClassification
       switch item["projection"] as? String {
-      case "open": projection = .open
-      case "gatedUnsupported": projection = .gatedUnsupported
-      case "unusable": projection = .unusable
+      case "open": verdict = .OPEN_WITH_EVENT_CODE_HASH
+      case "gatedUnsupported": verdict = .GATED_REQUIRES_EXTERNAL_HASH
+      case "unusable": verdict = .NO_USABLE_JOIN_DECLARATION
       case let other: throw GoldenCaseError.unknownInput(String(describing: other))
       }
-      return GoldenFixture.value(Logic.importFailure(forProjection: projection)?.rawValue)
+      return GoldenFixture.value(Logic.importFailure(forProjection: verdict)?.rawValue)
     case "servingRejectionPairing":
       let reason = try XCTUnwrap(VenueServingBlock(rawValue: try XCTUnwrap(item["reason"] as? String)))
       return VenueServingRejection(

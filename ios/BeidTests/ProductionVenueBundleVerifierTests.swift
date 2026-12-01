@@ -13,17 +13,9 @@ import XCTest
 /// Coverage for `ProductionVenueBundleVerifier` (beid#432) and the pure
 /// `VenueBundleVerificationLogic` helpers it is built from.
 ///
-/// The identity chain (`verifyVenueBundleIdentity` via `RegistryClient`)
-/// cannot be exercised offline: `RegistryResolution`/`VenueBundleIdentity`
-/// have Kotlin-`internal` constructors, so Swift can construct neither a
-/// fake registry answer nor a fake identity, and `RegistryClient` itself has
-/// no test-injectable transport reachable from Swift. Every existing
-/// production registry consumer in `ios/Beid` (`RegistryEventIdentityVerificationSource`,
-/// `RegistryEventJoinRegistry`) has the same limit. What IS tested here,
-/// without a network, is real: the B005 signature/window/agreement logic
-/// (using barnard's own real-signed producer fixture), every pure mapping
-/// and arithmetic helper, and the two wiring paths that are genuinely
-/// reachable offline (malformed bytes, unconfigured registry client).
+/// Identity tests run the production registry client against recorded JSON-RPC
+/// responses on loopback. The suite also exercises real B005 fixture bytes,
+/// the shared verification rules, and their native adapters.
 @MainActor
 final class ProductionVenueBundleVerifierTests: XCTestCase {
 
@@ -338,13 +330,19 @@ final class ProductionVenueBundleVerifierTests: XCTestCase {
   func testEverySharedVerdictMapsToItsOwnNativeCase() {
     typealias Classification =
       ExportedKotlinPackages.org.levarac.parallax.venue.VenueDefinitionClassification
-    let table: [(Classification, VenueBundleVerificationLogic.DefinitionProjection)] = [
-      (.OPEN_WITH_EVENT_CODE_HASH, .open),
-      (.GATED_REQUIRES_EXTERNAL_HASH, .gatedUnsupported),
-      (.NO_USABLE_JOIN_DECLARATION, .unusable),
+    typealias Projection = VenueBundleVerificationLogic.DefinitionProjection
+    let table: [(Classification, Projection, VenueImportFailure?)] = [
+      (.OPEN_WITH_EVENT_CODE_HASH, .open, nil),
+      (.GATED_REQUIRES_EXTERNAL_HASH, .gatedUnsupported, .gatedEventUnsupported),
+      (.NO_USABLE_JOIN_DECLARATION, .unusable, nil),
     ]
-    for (verdict, expected) in table {
-      XCTAssertEqual(VenueBundleVerificationLogic.definitionProjection(for: verdict), expected)
+    for (verdict, projection, failure) in table {
+      XCTAssertEqual(VenueBundleVerificationLogic.definitionProjection(for: verdict), projection)
+      XCTAssertEqual(VenueBundleVerificationLogic.importFailure(forProjection: verdict), failure)
+      XCTAssertEqual(
+        ExportedKotlinPackages.org.levarac.parallax.venue.venueRejectsImport(classification: verdict),
+        failure != nil
+      )
     }
     XCTAssertEqual(Set(table.map(\.1)).count, table.count, "two shared verdicts must not share one native case")
     // The table above is hand-written, so on its own it can only check the
@@ -376,7 +374,7 @@ final class ProductionVenueBundleVerifierTests: XCTestCase {
   /// output.
   func testImportRefusesAGatedDefinitionWithItsOwnOutcome() {
     XCTAssertEqual(
-      VenueBundleVerificationLogic.importFailure(forProjection: .gatedUnsupported),
+      VenueBundleVerificationLogic.importFailure(forProjection: .GATED_REQUIRES_EXTERNAL_HASH),
       .gatedEventUnsupported
     )
   }
@@ -385,8 +383,8 @@ final class ProductionVenueBundleVerifierTests: XCTestCase {
   /// definition that will not project for some other reason keeps the path it
   /// has always had -- refused at serving time, not relocated to import.
   func testImportDecidesOnlyTheGatedCaseAndRelocatesNoOtherRefusal() {
-    XCTAssertNil(VenueBundleVerificationLogic.importFailure(forProjection: .open))
-    XCTAssertNil(VenueBundleVerificationLogic.importFailure(forProjection: .unusable))
+    XCTAssertNil(VenueBundleVerificationLogic.importFailure(forProjection: .OPEN_WITH_EVENT_CODE_HASH))
+    XCTAssertNil(VenueBundleVerificationLogic.importFailure(forProjection: .NO_USABLE_JOIN_DECLARATION))
   }
 
   // MARK: - VenueBundleVerificationLogic: ENIN window arithmetic
