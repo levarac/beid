@@ -45,6 +45,19 @@ enum ControlledDemoPhase: String {
   case sensing, eventFound, recording
 }
 
+private final class AccessibilityReadTimings: CustomStringConvertible {
+  private var entries: [String] = []
+
+  func read<T>(_ name: String, _ value: () -> T) -> T {
+    let start = Date()
+    let result = value()
+    entries.append("\(name) \(String(format: "%.1fs", Date().timeIntervalSince(start)))")
+    return result
+  }
+
+  var description: String { entries.joined(separator: ", ") }
+}
+
 /// One evaluation of `isHittableOnceSettled`: the check that decided it, the
 /// frames it saw, and how long each accessibility read took. On a stalled
 /// host one read can take tens of seconds (beid#993), so a failure message
@@ -157,7 +170,7 @@ extension XCUIElement {
   func assertHittable(
     file: StaticString = #filePath, line: UInt = #line, failureContext: @autoclosure () -> String = ""
   ) {
-    let (state, passed, target) = waitForState { present in
+    let (state, passed, target) = waitForState { present, _ in
       guard present else { return (false, "absent") }
       let observation = self.observeSettling(knownToExist: true)
       return (observation.outcome == .hittable, observation.description)
@@ -171,7 +184,7 @@ extension XCUIElement {
   }
 
   func assertDisappears(file: StaticString = #filePath, line: UInt = #line) {
-    let (state, passed, target) = waitForState { (!$0, $0 ? "present" : "absent") }
+    let (state, passed, target) = waitForState { present, _ in (!present, present ? "present" : "absent") }
     XCTAssertTrue(
       passed,
       "Element remained present after \(UITestWait.timeout)s; exists=\(state.exists)\n\(target)",
@@ -179,10 +192,10 @@ extension XCUIElement {
     )
   }
 
-  /// `condition` gets whether the element exists and returns whether the wait
-  /// is satisfied plus a description of what it saw, for the failure message.
+  /// `condition` gets whether the element exists and can record the reads it
+  /// makes before settling. It returns the result and its failure description.
   private func waitForState(
-    _ condition: @escaping (Bool) -> (satisfied: Bool, observed: String)
+    _ condition: @escaping (Bool, AccessibilityReadTimings) -> (satisfied: Bool, observed: String)
   ) -> (state: (exists: Bool, satisfied: Bool), passed: Bool, target: String) {
     func seconds(_ value: TimeInterval) -> String { String(format: "%.1fs", value) }
     let started = Date()
@@ -192,13 +205,15 @@ extension XCUIElement {
     var last = "none"
     func capture() -> (exists: Bool, satisfied: Bool) {
       let start = Date()
-      let present = exists
+      let timings = AccessibilityReadTimings()
+      let present = timings.read("exists") { exists }
       if present, firstSeen == nil { firstSeen = Date().timeIntervalSince(started) }
-      let (satisfied, observed) = condition(present)
+      let (satisfied, observed) = condition(present, timings)
       let duration = Date().timeIntervalSince(start)
       evaluations += 1
       slowest = max(slowest, duration)
-      last = "at \(seconds(start.timeIntervalSince(started))) took \(seconds(duration)): \(observed)"
+      last = "at \(seconds(start.timeIntervalSince(started))) took \(seconds(duration)): \(observed); " +
+        "initial reads: \(timings)"
       return (present, satisfied)
     }
 
@@ -293,12 +308,15 @@ extension XCUIElement {
       drags += 1
     }
 
-    let (state, passed, target) = waitForState {
-      guard $0 else { return (false, "absent") }
-      guard let frame = self.resolvedFrame, let scrollFrame = scrollView.resolvedFrame else {
+    let (state, passed, target) = waitForState { present, timings in
+      guard present else { return (false, "absent") }
+      guard let frame = timings.read("target frame", { self.resolvedFrame }),
+            let scrollFrame = timings.read("scroll view frame", { scrollView.resolvedFrame }) else {
         return (false, "element or scroll view did not resolve")
       }
-      let viewport = app.visibleScrollFrame(for: scrollFrame, ignoringBackgroundTabBar: ignoringBackgroundTabBar)
+      let viewport = app.visibleScrollFrame(
+        for: scrollFrame, ignoringBackgroundTabBar: ignoringBackgroundTabBar, timings: timings
+      )
       guard viewport.contains(frame) else { return (false, "frame \(frame) outside viewport \(viewport)") }
       let observation = self.observeSettling(knownToExist: true)
       return (observation.outcome == .hittable, observation.description)
@@ -324,14 +342,27 @@ extension XCUIElement {
 
 extension XCUIApplication {
   func visibleScrollFrame(for scrollFrame: CGRect, ignoringBackgroundTabBar: Bool = false) -> CGRect {
+    visibleScrollFrame(for: scrollFrame, ignoringBackgroundTabBar: ignoringBackgroundTabBar, timings: nil)
+  }
+
+  fileprivate func visibleScrollFrame(
+    for scrollFrame: CGRect, ignoringBackgroundTabBar: Bool, timings: AccessibilityReadTimings?
+  ) -> CGRect {
+    func read<T>(_ name: String, _ value: () -> T) -> T {
+      guard let timings else { return value() }
+      return timings.read(name, value)
+    }
+
     let window = windows.firstMatch
-    let viewport = scrollFrame.intersection(window.frame)
+    let viewport = scrollFrame.intersection(read("viewport window frame") { window.frame })
     guard !viewport.isEmpty else { return .null }
     let navigationBar = window.navigationBars.firstMatch
     let tabBar = window.tabBars.firstMatch
-    let navigationFrame = navigationBar.exists ? navigationBar.frame : .null
+    let navigationFrame = read("viewport navigation bar exists", { navigationBar.exists })
+      ? read("viewport navigation bar frame", { navigationBar.frame }) : .null
     // The presenting screen can keep its tab bar in the accessibility tree behind a sheet.
-    let tabFrame = !ignoringBackgroundTabBar && tabBar.exists ? tabBar.frame : .null
+    let tabFrame = !ignoringBackgroundTabBar && read("viewport tab bar exists", { tabBar.exists })
+      ? read("viewport tab bar frame", { tabBar.frame }) : .null
 
     // Only bars on the corresponding edge can cover the central drag path.
     let top = navigationFrame.intersects(viewport) && navigationFrame.midY < viewport.midY &&
