@@ -178,6 +178,7 @@ enum TestSecp256k1 {
 /// a valid COSE AcceptanceReceipt from that body, so the normal test runs the
 /// same URLSession/shared-client/runtime/store path as production.
 final class StubOperatorServer {
+  private static let loopbackHost = "127.0.0.1"
   private let listener: NWListener
   private let queue = DispatchQueue(label: "beid.tests.stub-operator")
   private let lock = NSLock()
@@ -412,7 +413,10 @@ final class StubOperatorServer {
     self.terminalPostFailures = terminalPostFailures
     self.terminalStatus = terminalStatus
     self.holdResponses = holdResponses
-    listener = try NWListener(using: .tcp, on: port)
+    let parameters = NWParameters.tcp
+    // Bind the loopback address advertised to the client, including when a test reuses a port.
+    parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(Self.loopbackHost), port: port)
+    listener = try NWListener(using: parameters)
   }
 
   func start() async throws -> URL {
@@ -454,7 +458,7 @@ final class StubOperatorServer {
     guard ready, let port = listener.port else {
       throw StubOperatorError.startTimedOut(diagnostics: "listener did not settle; \(diagnostics)")
     }
-    let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port.rawValue)"))
+    let url = try XCTUnwrap(URL(string: "http://\(Self.loopbackHost):\(port.rawValue)"))
     lock.withLock { returnedURL = url }
     return url
   }
