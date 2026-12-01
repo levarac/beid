@@ -767,9 +767,13 @@ final class SensingCoordinatorTests: XCTestCase {
     try await waitForNearbyJoinToSettle(coordinator, engine: engine)
     var stoppedCallbackReceived = false
     let observation = coordinator.$isScanning.dropFirst().prefix(1).sink { _ in stoppedCallbackReceived = true }
+    // The same state handler publishes advertising after scanning, even if scanning was omitted.
+    var stateCallbackHandled = false
+    let stateObservation = coordinator.$isAdvertising.dropFirst().prefix(1).sink { _ in stateCallbackHandled = true }
     engine.emitState(isScanning: false)
-    let received = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) { stoppedCallbackReceived }
-    XCTAssertTrue(received, "A stopped-state callback reaches the admitted session")
+    let handled = try await SubmissionTestWait.until(timeout: 1) { stateCallbackHandled }
+    XCTAssertTrue(handled && stoppedCallbackReceived, "A stopped-state callback reaches the admitted session")
+    stateObservation.cancel()
     observation.cancel()
     XCTAssertEqual(coordinator.phase, .sensing)
     XCTAssertEqual(engine.startDiscoveryScanCallCount, 1, "An admitted session must not resume home discovery")
@@ -1194,7 +1198,7 @@ final class SensingCoordinatorTests: XCTestCase {
       expiryPublications += 1
     }
     nowEpochMillis += 100
-    let updated = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) { expiryPublications > 0 }
+    let updated = try await SubmissionTestWait.until(timeout: 1) { expiryPublications > 0 }
     XCTAssertTrue(updated, "definition expiry republishes nearby projection")
     XCTAssertEqual(expiryPublications, 1)
     publication.cancel()
