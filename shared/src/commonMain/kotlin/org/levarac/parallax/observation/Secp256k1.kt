@@ -65,7 +65,7 @@ internal object Secp256k1 {
         if (x >= fieldPrime) return null
         val xSquared = modMultiply(x, x, fieldPrime)
         val xCubed = modMultiply(xSquared, x, fieldPrime)
-        val alpha = modAdd(xCubed, U256.fromLong(7), fieldPrime)
+        val alpha = fieldAdd(xCubed, U256.fromLong(7))
         var y = modPow(alpha, fieldSquareRootExponent, fieldPrime)
         if (modMultiply(y, y, fieldPrime) != alpha) return null
         if (y.isOdd() != (prefix == 3)) y = fieldPrime - y
@@ -86,18 +86,16 @@ internal object Secp256k1 {
         val a = modMultiply(point.x, point.x, fieldPrime)
         val b = modMultiply(point.y, point.y, fieldPrime)
         val c = modMultiply(b, b, fieldPrime)
-        val xPlusB = modAdd(point.x, b, fieldPrime)
-        var d = modSubtract(modSubtract(modMultiply(xPlusB, xPlusB, fieldPrime), a, fieldPrime), c, fieldPrime)
-        d = modAdd(d, d, fieldPrime)
-        val e = modAdd(modAdd(a, a, fieldPrime), a, fieldPrime)
+        val xPlusB = fieldAdd(point.x, b)
+        val d = fieldDouble(fieldSubtract(fieldSubtract(modMultiply(xPlusB, xPlusB, fieldPrime), a), c))
+        val e = fieldAdd(fieldDouble(a), a)
         val f = modMultiply(e, e, fieldPrime)
-        val x = modSubtract(f, modAdd(d, d, fieldPrime), fieldPrime)
-        val y = modSubtract(
-            modMultiply(e, modSubtract(d, x, fieldPrime), fieldPrime),
-            multiplyBySmall(c, 8, fieldPrime),
-            fieldPrime,
+        val x = fieldSubtract(f, fieldDouble(d))
+        val y = fieldSubtract(
+            modMultiply(e, fieldSubtract(d, x), fieldPrime),
+            fieldDouble(fieldDouble(fieldDouble(c))),
         )
-        val z = multiplyBySmall(modMultiply(point.y, point.z, fieldPrime), 2, fieldPrime)
+        val z = fieldDouble(modMultiply(point.y, point.z, fieldPrime))
         return Point(x, y, z, infinity = false)
     }
 
@@ -110,34 +108,26 @@ internal object Secp256k1 {
         val u2 = modMultiply(second.x, z1Squared, fieldPrime)
         val s1 = modMultiply(first.y, modMultiply(second.z, z2Squared, fieldPrime), fieldPrime)
         val s2 = modMultiply(second.y, modMultiply(first.z, z1Squared, fieldPrime), fieldPrime)
-        val h = modSubtract(u2, u1, fieldPrime)
-        val r = modSubtract(s2, s1, fieldPrime)
+        val h = fieldSubtract(u2, u1)
+        val r = fieldSubtract(s2, s1)
         if (h.isZero()) return if (r.isZero()) double(first) else Point.INFINITY
 
-        val i = modMultiply(multiplyBySmall(h, 2, fieldPrime), multiplyBySmall(h, 2, fieldPrime), fieldPrime)
+        val twiceH = fieldDouble(h)
+        val i = modMultiply(twiceH, twiceH, fieldPrime)
         val j = modMultiply(h, i, fieldPrime)
-        val doubledR = multiplyBySmall(r, 2, fieldPrime)
+        val doubledR = fieldDouble(r)
         val v = modMultiply(u1, i, fieldPrime)
-        val x = modSubtract(
-            modSubtract(modMultiply(doubledR, doubledR, fieldPrime), j, fieldPrime),
-            multiplyBySmall(v, 2, fieldPrime),
-            fieldPrime,
+        val x = fieldSubtract(
+            fieldSubtract(modMultiply(doubledR, doubledR, fieldPrime), j),
+            fieldDouble(v),
         )
-        val y = modSubtract(
-            modMultiply(doubledR, modSubtract(v, x, fieldPrime), fieldPrime),
-            multiplyBySmall(modMultiply(s1, j, fieldPrime), 2, fieldPrime),
-            fieldPrime,
+        val y = fieldSubtract(
+            modMultiply(doubledR, fieldSubtract(v, x), fieldPrime),
+            fieldDouble(modMultiply(s1, j, fieldPrime)),
         )
+        val zSum = fieldAdd(first.z, second.z)
         val z = modMultiply(
-            modSubtract(
-                modSubtract(
-                    modMultiply(modAdd(first.z, second.z, fieldPrime), modAdd(first.z, second.z, fieldPrime), fieldPrime),
-                    z1Squared,
-                    fieldPrime,
-                ),
-                z2Squared,
-                fieldPrime,
-            ),
+            fieldSubtract(fieldSubtract(modMultiply(zSum, zSum, fieldPrime), z1Squared), z2Squared),
             h,
             fieldPrime,
         )
@@ -291,22 +281,11 @@ internal object Secp256k1 {
         }
     }
 
-    private fun multiplyBySmall(value: U256, factor: Int, modulus: U256): U256 {
-        var result = U256.ZERO
-        repeat(factor) { result = modAdd(result, value, modulus) }
-        return result
-    }
+    private fun fieldDouble(value: U256): U256 = fieldAdd(value, value)
 
-    private fun modAdd(left: U256, right: U256, modulus: U256): U256 {
-        require(left < modulus && right < modulus)
-        val threshold = modulus - right
-        return if (left >= threshold) left - threshold else left.addWithoutOverflow(right)
-    }
+    private fun fieldAdd(left: U256, right: U256): U256 = left.modAdd(right, fieldPrime)
 
-    private fun modSubtract(left: U256, right: U256, modulus: U256): U256 {
-        require(left < modulus && right < modulus)
-        return if (left >= right) left - right else modulus - (right - left)
-    }
+    private fun fieldSubtract(left: U256, right: U256): U256 = left.modSubtract(right, fieldPrime)
 
     private data class Point(
         val x: U256,
@@ -330,29 +309,29 @@ internal object Secp256k1 {
         operator fun minus(other: U256): U256 {
             require(this >= other)
             val result = IntArray(LIMB_COUNT)
-            var borrow = 0
-            for (index in 0 until LIMB_COUNT) {
-                var difference = limbs[index] - other.limbs[index] - borrow
-                if (difference < 0) {
-                    difference += LIMB_BASE
-                    borrow = 1
-                } else {
-                    borrow = 0
-                }
-                result[index] = difference
-            }
+            subtractLimbs(result, limbs, other.limbs)
             return U256(result)
         }
 
-        fun addWithoutOverflow(other: U256): U256 {
-            val result = IntArray(LIMB_COUNT)
-            var carry = 0L
-            for (index in 0 until LIMB_COUNT) {
-                val sum = limbs[index].toLong() + other.limbs[index].toLong() + carry
-                result[index] = (sum and LIMB_MASK.toLong()).toInt()
-                carry = sum ushr LIMB_BITS
+        fun modAdd(other: U256, modulus: U256): U256 {
+            require(this < modulus && other < modulus)
+            val result = U256(IntArray(LIMB_COUNT))
+            val carry = addLimbs(result.limbs, limbs, other.limbs)
+            // The full sum is below 2 * modulus. When it carries, the
+            // subtraction wraps in the same 256 bits and cancels the carry.
+            if (carry != 0 || result >= modulus) {
+                subtractLimbs(result.limbs, result.limbs, modulus.limbs)
             }
-            require(carry == 0L)
+            return result
+        }
+
+        fun modSubtract(other: U256, modulus: U256): U256 {
+            require(this < modulus && other < modulus)
+            val result = IntArray(LIMB_COUNT)
+            if (subtractLimbs(result, limbs, other.limbs) != 0) {
+                // Add the modulus to the wrapped difference and drop the carry.
+                addLimbs(result, result, modulus.limbs)
+            }
             return U256(result)
         }
 
@@ -370,6 +349,27 @@ internal object Secp256k1 {
 
         companion object {
             val ZERO = U256(IntArray(LIMB_COUNT))
+
+            // The result may alias an input. Each limb is read before it is written.
+            private fun addLimbs(result: IntArray, left: IntArray, right: IntArray): Int {
+                var carry = 0
+                for (index in 0 until LIMB_COUNT) {
+                    val sum = left[index] + right[index] + carry
+                    result[index] = sum and LIMB_MASK
+                    carry = sum ushr LIMB_BITS
+                }
+                return carry
+            }
+
+            private fun subtractLimbs(result: IntArray, left: IntArray, right: IntArray): Int {
+                var borrow = 0
+                for (index in 0 until LIMB_COUNT) {
+                    val difference = left[index] - right[index] + borrow
+                    result[index] = difference and LIMB_MASK
+                    borrow = difference shr LIMB_BITS
+                }
+                return borrow
+            }
 
             fun ofLimbs(limbs: IntArray): U256 {
                 require(limbs.size == LIMB_COUNT && limbs.all { it in 0 until LIMB_BASE })
