@@ -128,7 +128,9 @@ extension XCUIElement {
   /// accessibility tree, which costs seconds on a saturated host, so a wait
   /// that already read `exists` passes `knownToExist` and skips that read;
   /// the same deadline then holds more evaluations.
-  func observeSettling(knownToExist: Bool = false) -> SettleObservation {
+  private func observeSettling(
+    knownToExist: Bool = false, checkingOffWindowMotion: Bool = false
+  ) -> SettleObservation {
     var observation = SettleObservation()
     func timed<T>(_ name: String, _ read: () -> T) -> T {
       let start = Date()
@@ -150,7 +152,12 @@ extension XCUIElement {
     }
     let window = timed("window", { XCUIApplication().windows.firstMatch.resolvedFrame })
     observation.window = window
-    guard let window, frame.intersects(window) else {
+    guard let window else {
+      observation.outcome = .offWindow
+      return observation
+    }
+    let onWindow = frame.intersects(window)
+    guard onWindow || checkingOffWindowMotion else {
       observation.outcome = .offWindow
       return observation
     }
@@ -163,6 +170,10 @@ extension XCUIElement {
       observation.outcome = .moving
       return observation
     }
+    guard onWindow else {
+      observation.outcome = .offWindow
+      return observation
+    }
     observation.outcome = timed("isHittable", { isHittable }) ? .hittable : .notHittable
     return observation
   }
@@ -170,10 +181,22 @@ extension XCUIElement {
   func assertHittable(
     file: StaticString = #filePath, line: UInt = #line, failureContext: @autoclosure () -> String = ""
   ) {
-    let (state, passed, target) = waitForState { present, _ in
-      guard present else { return (false, "absent") }
-      let observation = self.observeSettling(knownToExist: true)
-      return (observation.outcome == .hittable, observation.description)
+    assertHittable(file: file, line: line, failureContext: failureContext, resumeScroll: nil)
+  }
+
+  private func assertHittable(
+    file: StaticString, line: UInt, failureContext: () -> String,
+    resumeScroll: ((SettleObservation, Date) -> Void)?
+  ) {
+    let (state, passed, target) = waitForState { present, _, deadline in
+      let observation = present ? self.observeSettling(
+        knownToExist: true, checkingOffWindowMotion: resumeScroll != nil && deadline != nil
+      ) : SettleObservation()
+      let outcome = observation.outcome
+      if let resumeScroll, let deadline, Date() < deadline, outcome != .hittable, outcome != .moving {
+        resumeScroll(observation, deadline)
+      }
+      return (outcome == .hittable, present ? observation.description : "absent")
     }
     XCTAssertTrue(
       passed,
@@ -184,7 +207,7 @@ extension XCUIElement {
   }
 
   func assertDisappears(file: StaticString = #filePath, line: UInt = #line) {
-    let (state, passed, target) = waitForState { present, _ in (!present, present ? "present" : "absent") }
+    let (state, passed, target) = waitForState { present, _, _ in (!present, present ? "present" : "absent") }
     XCTAssertTrue(
       passed,
       "Element remained present after \(UITestWait.timeout)s; exists=\(state.exists)\n\(target)",
@@ -193,22 +216,23 @@ extension XCUIElement {
   }
 
   /// `condition` gets whether the element exists and can record the reads it
-  /// makes before settling. It returns the result and its failure description.
+  /// makes before settling. The deadline is nil for the final observation.
   private func waitForState(
-    _ condition: @escaping (Bool, AccessibilityReadTimings) -> (satisfied: Bool, observed: String)
+    _ condition: @escaping (Bool, AccessibilityReadTimings, Date?) -> (satisfied: Bool, observed: String)
   ) -> (state: (exists: Bool, satisfied: Bool), passed: Bool, target: String) {
     func seconds(_ value: TimeInterval) -> String { String(format: "%.1fs", value) }
     let started = Date()
+    let deadline = started.addingTimeInterval(UITestWait.timeout)
     var evaluations = 0
     var slowest: TimeInterval = 0
     var firstSeen: TimeInterval?
     var last = "none"
-    func capture() -> (exists: Bool, satisfied: Bool) {
+    func capture(deadline: Date?) -> (exists: Bool, satisfied: Bool) {
       let start = Date()
       let timings = AccessibilityReadTimings()
       let present = timings.read("exists") { exists }
       if present, firstSeen == nil { firstSeen = Date().timeIntervalSince(started) }
-      let (satisfied, observed) = condition(present, timings)
+      let (satisfied, observed) = condition(present, timings, deadline)
       let duration = Date().timeIntervalSince(start)
       evaluations += 1
       slowest = max(slowest, duration)
@@ -220,7 +244,7 @@ extension XCUIElement {
     var state = (exists: false, satisfied: false)
     let expectation = XCTNSPredicateExpectation(
       predicate: NSPredicate { _, _ in
-        state = capture()
+        state = capture(deadline: deadline)
         return state.satisfied
       },
       object: nil
@@ -229,7 +253,7 @@ extension XCUIElement {
     let inDeadline = (evaluations: evaluations, last: last)
     var afterDeadline = "not run"
     if outcome == .timedOut {
-      state = capture()
+      state = capture(deadline: nil)
       afterDeadline = last
     }
     let passed = state.satisfied && (outcome == .completed || outcome == .timedOut)
@@ -252,16 +276,28 @@ extension XCUIElement {
   func scrollToHittable(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
     let scrollView = app.scrollViews.firstMatch
     scrollView.assertHittable(file: file, line: line)
-    // A swipe leaves the content decelerating. A moving target is already on
-    // screen: look again instead of swiping past it, and leave one that is
-    // still moving after five looks to the final assertHittable wait.
     var swipes = 0
     var rechecks = 0
+    var drags = 0
+    var resumeAfterSettling = false
+
+    func scrollFrames() -> (visible: CGRect, scroll: CGRect)? {
+      let scrollFrame = scrollView.frame
+      let visible = app.visibleScrollFrame(for: scrollFrame)
+      return visible.isEmpty ? nil : (visible, scrollFrame)
+    }
+
+    // A swipe can leave the content decelerating. Look again before making
+    // another gesture. Once the immediate rechecks are used up, let the
+    // existing assertion wait resume the search from a settled position.
     while swipes < 5 {
       let observation = observeSettling()
-      if observation.outcome == .hittable { break }
+      if observation.outcome == .hittable { return }
       if observation.outcome == .moving {
-        guard rechecks < 5 else { break }
+        guard rechecks < 5 else {
+          resumeAfterSettling = true
+          break
+        }
         rechecks += 1
         continue
       }
@@ -270,21 +306,47 @@ extension XCUIElement {
     }
 
     // A swipe can leave an existing row above the visible scroll area.
-    var drags = 0
-    for _ in 0..<3 {
-      guard exists, observeSettling(knownToExist: true).outcome != .hittable else { break }
-      let scrollFrame = scrollView.frame
-      let visible = app.visibleScrollFrame(for: scrollFrame)
-      let target = frame
-      guard !visible.isEmpty, !target.isEmpty, target.maxY <= visible.minY else { break }
-
-      scrollView.drag(in: visible, scrollFrame: scrollFrame, upward: false)
+    while !resumeAfterSettling, drags < 3 {
+      let observation = observeSettling()
+      if observation.outcome == .hittable { return }
+      if observation.outcome == .moving {
+        resumeAfterSettling = true
+        break
+      }
+      guard let target = observation.frames.last, !target.isEmpty,
+            let frames = scrollFrames(), target.maxY <= frames.visible.minY else { break }
+      scrollView.drag(in: frames.visible, scrollFrame: frames.scroll, upward: false)
       drags += 1
     }
+
+    func resumeScroll(from observation: SettleObservation, deadline: Date) {
+      guard swipes < 5 || drags < 3 else { return }
+      // Lazy rows can disappear from the tree. Keep searching forward while
+      // no row is present, or choose the gesture from its settled frame.
+      if observation.outcome == .absent {
+        guard swipes < 5, Date() < deadline else { return }
+        scrollView.swipeUp()
+        swipes += 1
+        return
+      }
+      guard let target = observation.frames.last, !target.isEmpty, observation.window != nil,
+            let frames = scrollFrames(), Date() < deadline else { return }
+      if target.maxY <= frames.visible.minY, drags < 3 {
+        scrollView.drag(in: frames.visible, scrollFrame: frames.scroll, upward: false)
+        drags += 1
+      } else if target.maxY > frames.visible.maxY, swipes < 5 {
+        scrollView.swipeUp()
+        swipes += 1
+      }
+    }
+
     assertHittable(
       file: file, line: line,
-      failureContext: "\nScroll gestures: swipes=\(swipes) rechecks=\(rechecks) drags=\(drags) " +
-        "lastFrame=\(exists ? String(describing: frame) : "<absent>")"
+      failureContext: {
+        "\nScroll gestures: swipes=\(swipes) rechecks=\(rechecks) drags=\(drags) " +
+          "lastFrame=\(exists ? String(describing: frame) : "<absent>")"
+      },
+      resumeScroll: resumeAfterSettling ? resumeScroll : nil
     )
   }
 
@@ -308,7 +370,7 @@ extension XCUIElement {
       drags += 1
     }
 
-    let (state, passed, target) = waitForState { present, timings in
+    let (state, passed, target) = waitForState { present, timings, _ in
       guard present else { return (false, "absent") }
       guard let frame = timings.read("target frame", { self.resolvedFrame }),
             let scrollFrame = timings.read("scroll view frame", { scrollView.resolvedFrame }) else {
