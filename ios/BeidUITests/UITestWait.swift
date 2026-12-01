@@ -80,6 +80,82 @@ struct SettleObservation: CustomStringConvertible {
   }
 }
 
+fileprivate extension UITestWait {
+  typealias ScrollFrames = (visible: CGRect, scroll: CGRect)
+  typealias ResumeScroll = (SettleObservation, Date?) -> Void
+
+  static func searchForHittable(
+    observe: () -> SettleObservation,
+    scrollFrames: @escaping () -> ScrollFrames?,
+    swipeUp: @escaping () -> Void,
+    dragDown: @escaping (ScrollFrames) -> Void,
+    wait: (_ resume: ResumeScroll?, _ gestureCounts: () -> String) -> Void
+  ) {
+    var swipes = 0
+    var rechecks = 0
+    var drags = 0
+    var resumeAfterSettling = false
+
+    // A swipe can leave the content decelerating. Look again before making
+    // another gesture. Once the immediate rechecks are used up, let the
+    // existing assertion wait resume the search from a settled position.
+    while swipes < 5 {
+      let observation = observe()
+      if observation.outcome == .hittable { return }
+      if observation.outcome == .moving {
+        guard rechecks < 5 else {
+          resumeAfterSettling = true
+          break
+        }
+        rechecks += 1
+        continue
+      }
+      swipeUp()
+      swipes += 1
+    }
+
+    // A swipe can leave an existing row above the visible scroll area.
+    while !resumeAfterSettling, drags < 3 {
+      let observation = observe()
+      if observation.outcome == .hittable { return }
+      if observation.outcome == .moving {
+        resumeAfterSettling = true
+        break
+      }
+      guard let target = observation.frames.last, !target.isEmpty,
+            let frames = scrollFrames(), target.maxY <= frames.visible.minY else { break }
+      dragDown(frames)
+      drags += 1
+    }
+
+    func resumeScroll(from observation: SettleObservation, deadline: Date?) {
+      guard let deadline, Date() < deadline, observation.outcome != .moving,
+            observation.outcome != .hittable, swipes < 5 || drags < 3 else { return }
+      // Lazy rows can disappear from the tree. Keep searching forward while
+      // no row is present, or choose the gesture from its settled frame.
+      if observation.outcome == .absent {
+        guard swipes < 5, Date() < deadline else { return }
+        swipeUp()
+        swipes += 1
+        return
+      }
+      guard let target = observation.frames.last, !target.isEmpty, observation.window != nil,
+            let frames = scrollFrames(), Date() < deadline else { return }
+      if target.maxY <= frames.visible.minY, drags < 3 {
+        dragDown(frames)
+        drags += 1
+      } else if target.maxY > frames.visible.maxY, swipes < 5 {
+        swipeUp()
+        swipes += 1
+      }
+    }
+
+    wait(resumeAfterSettling ? resumeScroll : nil) {
+      "swipes=\(swipes) rechecks=\(rechecks) drags=\(drags)"
+    }
+  }
+}
+
 extension XCUIElement {
   func assertExists(file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertTrue(
@@ -186,16 +262,14 @@ extension XCUIElement {
 
   private func assertHittable(
     file: StaticString, line: UInt, failureContext: () -> String,
-    resumeScroll: ((SettleObservation, Date) -> Void)?
+    resumeScroll: UITestWait.ResumeScroll?
   ) {
     let (state, passed, target) = waitForState { present, _, deadline in
       let observation = present ? self.observeSettling(
         knownToExist: true, checkingOffWindowMotion: resumeScroll != nil && deadline != nil
       ) : SettleObservation()
       let outcome = observation.outcome
-      if let resumeScroll, let deadline, Date() < deadline, outcome != .hittable, outcome != .moving {
-        resumeScroll(observation, deadline)
-      }
+      resumeScroll?(observation, deadline)
       return (outcome == .hittable, present ? observation.description : "absent")
     }
     XCTAssertTrue(
@@ -276,78 +350,26 @@ extension XCUIElement {
   func scrollToHittable(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
     let scrollView = app.scrollViews.firstMatch
     scrollView.assertHittable(file: file, line: line)
-    var swipes = 0
-    var rechecks = 0
-    var drags = 0
-    var resumeAfterSettling = false
-
-    func scrollFrames() -> (visible: CGRect, scroll: CGRect)? {
-      let scrollFrame = scrollView.frame
-      let visible = app.visibleScrollFrame(for: scrollFrame)
-      return visible.isEmpty ? nil : (visible, scrollFrame)
-    }
-
-    // A swipe can leave the content decelerating. Look again before making
-    // another gesture. Once the immediate rechecks are used up, let the
-    // existing assertion wait resume the search from a settled position.
-    while swipes < 5 {
-      let observation = observeSettling()
-      if observation.outcome == .hittable { return }
-      if observation.outcome == .moving {
-        guard rechecks < 5 else {
-          resumeAfterSettling = true
-          break
-        }
-        rechecks += 1
-        continue
-      }
-      scrollView.swipeUp()
-      swipes += 1
-    }
-
-    // A swipe can leave an existing row above the visible scroll area.
-    while !resumeAfterSettling, drags < 3 {
-      let observation = observeSettling()
-      if observation.outcome == .hittable { return }
-      if observation.outcome == .moving {
-        resumeAfterSettling = true
-        break
-      }
-      guard let target = observation.frames.last, !target.isEmpty,
-            let frames = scrollFrames(), target.maxY <= frames.visible.minY else { break }
-      scrollView.drag(in: frames.visible, scrollFrame: frames.scroll, upward: false)
-      drags += 1
-    }
-
-    func resumeScroll(from observation: SettleObservation, deadline: Date) {
-      guard swipes < 5 || drags < 3 else { return }
-      // Lazy rows can disappear from the tree. Keep searching forward while
-      // no row is present, or choose the gesture from its settled frame.
-      if observation.outcome == .absent {
-        guard swipes < 5, Date() < deadline else { return }
-        scrollView.swipeUp()
-        swipes += 1
-        return
-      }
-      guard let target = observation.frames.last, !target.isEmpty, observation.window != nil,
-            let frames = scrollFrames(), Date() < deadline else { return }
-      if target.maxY <= frames.visible.minY, drags < 3 {
-        scrollView.drag(in: frames.visible, scrollFrame: frames.scroll, upward: false)
-        drags += 1
-      } else if target.maxY > frames.visible.maxY, swipes < 5 {
-        scrollView.swipeUp()
-        swipes += 1
-      }
-    }
-
-    assertHittable(
-      file: file, line: line,
-      failureContext: {
-        "\nScroll gestures: swipes=\(swipes) rechecks=\(rechecks) drags=\(drags) " +
-          "lastFrame=\(exists ? String(describing: frame) : "<absent>")"
+    UITestWait.searchForHittable(
+      observe: { observeSettling() },
+      scrollFrames: {
+        let scrollFrame = scrollView.frame
+        let visible = app.visibleScrollFrame(for: scrollFrame)
+        return visible.isEmpty ? nil : (visible, scrollFrame)
       },
-      resumeScroll: resumeAfterSettling ? resumeScroll : nil
-    )
+      swipeUp: { scrollView.swipeUp() },
+      dragDown: { frames in
+        scrollView.drag(in: frames.visible, scrollFrame: frames.scroll, upward: false)
+      }
+    ) { resumeScroll, gestureCounts in
+      assertHittable(
+        file: file, line: line,
+        failureContext: {
+          "\nScroll gestures: \(gestureCounts()) lastFrame=\(exists ? String(describing: frame) : "<absent>")"
+        },
+        resumeScroll: resumeScroll
+      )
+    }
   }
 
   /// Scroll an existing target into a specific screen's usable content area.
@@ -495,5 +517,80 @@ extension XCUIApplication {
     item.assertHittable(file: file, line: line)
     item.tap()
     item.assertDisappears(file: file, line: line)
+  }
+}
+
+final class ScrollHittabilityTests: XCTestCase {
+  private enum Gesture { case swipeUp, dragDown }
+
+  func testResumesSwipingWhenTargetSettlesBelowViewport() {
+    assertRecovery(at: 110, expected: [.swipeUp, .swipeUp])
+  }
+
+  func testDragsBackWhenTargetSettlesAboveViewport() {
+    assertRecovery(at: -20, expected: [.swipeUp, .dragDown])
+  }
+
+  func testDoesNotScrollOnFinalObservation() {
+    assertRecovery(at: 110, deadline: nil, expected: [.swipeUp])
+  }
+
+  func testHittableTargetReturnsOnFirstObservation() {
+    var observations = 0
+    UITestWait.searchForHittable(
+      observe: {
+        observations += 1
+        return SettleObservation(outcome: .hittable)
+      },
+      scrollFrames: {
+        XCTFail("A hittable target needs no viewport read")
+        return nil
+      },
+      swipeUp: { XCTFail("A hittable target needs no swipe") },
+      dragDown: { _ in XCTFail("A hittable target needs no drag") }
+    ) { _, _ in
+      XCTFail("A hittable target needs no further wait")
+    }
+    XCTAssertEqual(observations, 1)
+  }
+
+  private func assertRecovery(
+    at y: CGFloat, deadline: Date? = .distantFuture, expected: [Gesture],
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let window = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let viewport = CGRect(x: 0, y: 10, width: 100, height: 80)
+    let settledFrame = CGRect(x: 20, y: y, width: 20, height: 6)
+    let settled = SettleObservation(outcome: .offWindow, frames: [settledFrame, settledFrame], window: window)
+    let moving = SettleObservation(
+      outcome: .moving, frames: [settledFrame.offsetBy(dx: 0, dy: 1), settledFrame], window: window
+    )
+    var gestures: [Gesture] = []
+    var observations = 0
+    var enteredWait = false
+
+    UITestWait.searchForHittable(
+      observe: {
+        observations += 1
+        return observations == 1 ? SettleObservation() : moving
+      },
+      scrollFrames: { (visible: viewport, scroll: viewport) },
+      swipeUp: { gestures.append(.swipeUp) },
+      dragDown: { _ in gestures.append(.dragDown) }
+    ) { resume, _ in
+      enteredWait = true
+      XCTAssertEqual(observations, 7, file: file, line: line)
+      guard let resume else {
+        XCTFail("Expected recovery after five immediate rechecks", file: file, line: line)
+        return
+      }
+      resume(moving, .distantFuture)
+      resume(settled, .distantPast)
+      XCTAssertEqual(gestures, [.swipeUp], file: file, line: line)
+      resume(settled, deadline)
+    }
+
+    XCTAssertTrue(enteredWait, file: file, line: line)
+    XCTAssertEqual(gestures, expected, file: file, line: line)
   }
 }
