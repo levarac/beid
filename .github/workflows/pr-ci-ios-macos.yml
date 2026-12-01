@@ -737,7 +737,7 @@ jobs:
     # 115 minutes is containment: the ceiling for one Class A retry of the
     # original lane, only where that retry is allowed. Every step that can
     # hang has its own limit, so a stalled boot or collection ends early.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}
     strategy:
       fail-fast: false
       # The default starts one unit job and four UI jobs after the build.
@@ -746,8 +746,9 @@ jobs:
     env:
       TEST_LANE: ${{ matrix.lane }}
       EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      # One Class A retry: the 18-test release gate on a pull request, first attempt only.
-      RECOVERABLE: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
+      # The 17-test release UI gate can retry a Class A failure on the first attempt.
+      RECOVERABLE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
+      MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
     steps:
       - name: Turn off Spotlight indexing
         # First step, before checkout, build or simulator work: the indexer
@@ -942,11 +943,33 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+      - name: Validate merge group retry eligibility
+        id: retry_plan
+        if: ${{ success() && github.event_name == 'merge_group' && env.RECOVERABLE == 'true' && steps.original.outcome == 'success' && (steps.boot.outputs.failed == 'yes' || steps.run_tests.outputs.failed == 'yes') }}
+        timeout-minutes: 1
+        env:
+          ORIGIN: ${{ steps.boot.outputs.failed == 'yes' && 'boot' || 'tests' }}
+        run: python3 -m scripts.ios_recovery plan
+
+      # An artifact name is unique within a run. The first eligible shard
+      # reserves the retry and a second reservation fails the other job.
+      - name: Reserve the merge group retry
+        id: retry_claim
+        if: ${{ success() && steps.retry_plan.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 4
+        with:
+          name: ios-merge-group-retry
+          path: ${{ env.CI_OUTPUT_ROOT }}/test-retry-candidate.json
+          overwrite: false
+          if-no-files-found: error
+          retention-days: 14
+
       # Runs only after the original evidence is published. The script rejects
       # anything except a Class A diagnostic and leaves the job red.
       - name: Execute one isolated retry
         id: retry
-        if: ${{ success() && env.RECOVERABLE == 'true' && (steps.boot.outputs.failed == 'yes' || steps.run_tests.outputs.failed == 'yes') }}
+        if: ${{ success() && env.RECOVERABLE == 'true' && steps.original.outcome == 'success' && (steps.boot.outputs.failed == 'yes' || steps.run_tests.outputs.failed == 'yes') && (github.event_name == 'pull_request' || steps.retry_claim.outputs.artifact-id != '') }}
         timeout-minutes: ${{ matrix.lane == 'unit' && 40 || 45 }}
         env:
           ORIGIN: ${{ steps.boot.outputs.failed == 'yes' && 'boot' || 'tests' }}
@@ -1031,6 +1054,7 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
@@ -1038,7 +1062,8 @@ jobs:
           printf '%s\n' "$NEEDS_JSON" > "$RUNNER_TEMP/ios-needs.json"
           python3 -m scripts.ios_ui_smoke aggregate --event-name "$EVENT_NAME" --full-ui-set "$FULL_UI_SET" \
             --needs-json "$RUNNER_TEMP/ios-needs.json" --evidence-root "$RUNNER_TEMP/ios-evidence" \
-            --attempt "$GITHUB_RUN_ATTEMPT" --sha "$EXPECTED_SHA" --summary "$GITHUB_STEP_SUMMARY"
+            --attempt "$GITHUB_RUN_ATTEMPT" --sha "$EXPECTED_SHA" --summary "$GITHUB_STEP_SUMMARY" \
+            --merge-group-base-ref "$MERGE_GROUP_BASE_REF"
 
   selection-shadow:
     name: Compare proposed UI test selection

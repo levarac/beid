@@ -15,7 +15,7 @@ from pathlib import Path
 import uuid
 
 from scripts.ios_first_failure import classify, classify_boot, summarize
-from scripts.ios_ui_smoke import result_cases, ui_shard_lanes, validate_lane
+from scripts.ios_ui_smoke import release_gate_recovery_allowed, result_cases, ui_shard_lanes, validate_lane
 from scripts.run_local_tests import parse_xcresult_tests, validate_xcresult_summary
 
 BOOT_SECONDS = 600
@@ -132,19 +132,24 @@ def main():
     from scripts.ci_simulator import create_simulator
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("retry",))
-    parser.parse_args()
+    parser.add_argument("action", choices=("plan", "retry"))
+    args = parser.parse_args()
     folder = Path(os.environ["CI_OUTPUT_ROOT"])
     lane = os.environ["TEST_LANE"]
     run_id = os.environ["GITHUB_RUN_ID"]
     sha = os.environ["EXPECTED_SHA"]
     manifest = read_json(folder / "manifest.json")
     expected, skips = lane_inventory(manifest, lane)
-    if (os.environ["GITHUB_EVENT_NAME"] != "pull_request" or os.environ["GITHUB_RUN_ATTEMPT"] != "1"
-            or manifest["sha"] != sha):
-        raise ValueError("recovery requires the exact pull request head and original workflow attempt")
+    event = os.environ["GITHUB_EVENT_NAME"]
+    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+    if not release_gate_recovery_allowed(event, os.environ.get("MERGE_GROUP_BASE_REF"), attempt) or manifest["sha"] != sha:
+        raise ValueError("recovery requires the exact release UI gate head and original workflow attempt")
     origin = os.environ["ORIGIN"]
     plan = original_plan(folder, expected, skips, origin)
+    if args.action == "plan":
+        candidate = {"shard": lane, "run_id": run_id, "sha": sha, "plan": plan}
+        (folder / "test-retry-candidate.json").write_text(json.dumps(candidate) + "\n")
+        return
 
     # Fresh result path and simulator; never offer more than one invocation.
     bundle = folder / "Retry.xcresult"
