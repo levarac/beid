@@ -544,13 +544,12 @@ final class AppCoordinator: ObservableObject {
     return userDefaults.bool(forKey: Self.hasCompletedOnboardingKey)
   }
 
-  /// Same launch-argument gate as `hasCompletedOnboardingPersisted` above,
-  /// applied to the default `ProofStore` instead of the onboarding flag —
-  /// beid#244. `#if DEBUG` means Release builds (which never receive
-  /// `-beid-ui-test`) cannot reach this regardless of the argument check.
+  /// Reset the default store for independent UI-test launches (beid#244).
+  /// Use `-beid-keep-store` on a relaunch to skip the reset and fixture seeding.
   private var shouldResetProofStoreForUITesting: Bool {
     #if DEBUG
-    return ProcessInfo.processInfo.arguments.contains("-beid-ui-test")
+    let arguments = ProcessInfo.processInfo.arguments
+    return arguments.contains("-beid-ui-test") && !arguments.contains("-beid-keep-store")
     #else
     return false
     #endif
