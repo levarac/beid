@@ -58,11 +58,6 @@ private final class RecordingRegistryLookup {
   }
 }
 
-private enum SubmissionTestWaitBudget {
-  // One real receipt verification can exceed ten seconds on hosted runners.
-  static let recordCompletion: TimeInterval = 30
-}
-
 @MainActor
 final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
   func testSavedReportDoesNotBeginSubmissionBeforeFirstUploadNotice() async throws {
@@ -104,10 +99,10 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
 
     runtime.continueAfterFirstUploadNotice()
     XCTAssertTrue(defaults.bool(forKey: key))
-    try await server.waitFor(postCount: 1)
+    try await server.waitFor(postCount: 1, whileSubmitting: runtime)
     XCTAssertEqual(server.postBodies.first, Data(hexEncoded: record.signedObservationHex))
     server.releaseResponses()
-    try await waitForSubmissionState(.accepted, at: fileURL, server: server)
+    try await waitForSettledSubmissionState(.accepted, at: fileURL, runtime: runtime, server: server)
     runtime.stop()
 
     let next = try seedPendingRecords(count: 1, endpoint: endpoint, fileURL: fileURL, creationOffset: 1)[0]
@@ -119,7 +114,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     ))
     defer { relaunched.stop() }
     relaunched.submitPending()
-    try await server.waitFor(postCount: 2)
+    try await server.waitFor(postCount: 2, whileSubmitting: relaunched)
     XCTAssertEqual(server.postBodies.last, Data(hexEncoded: next.signedObservationHex))
     XCTAssertEqual(notices, 1)
   }
@@ -150,10 +145,10 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertEqual(server.postCount, 0)
     XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).records.first?.submissionState, .submitting)
     runtime.continueAfterFirstUploadNotice()
-    try await server.waitFor(postCount: 0, getCount: 1)
+    try await server.waitFor(postCount: 0, getCount: 1, whileSubmitting: runtime)
     XCTAssertEqual(server.postCount, 0)
     server.releaseResponses()
-    try await server.waitFor(postCount: 1, getCount: 1)
+    try await server.waitFor(postCount: 1, getCount: 1, whileSubmitting: runtime)
     XCTAssertEqual(server.postBodies.first, Data(hexEncoded: record.signedObservationHex))
   }
 
@@ -203,14 +198,14 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
       }
       runtime.submitPending()
       if boundary != "submitting" {
-        try await other.waitFor(postCount: 1)
+        try await other.waitFor(postCount: 1, whileSubmitting: runtime)
         try blockWrites()
         blocked = true
         other.releaseResponses()
       }
-      try await waitUntil(diagnostics: { "\(failing.timeoutDiagnostics); \(other.timeoutDiagnostics)" }) {
-        blocked && runtime.activeSubmissionCountForTesting == 0
-      }
+      let diagnostics = { "\(boundary): \(failing.timeoutDiagnostics); \(other.timeoutDiagnostics)" }
+      try await waitForSubmissionIdle(runtime, diagnostics: diagnostics)
+      XCTAssertTrue(blocked, diagnostics())
       scheduler.onSchedule = nil
       XCTAssertEqual(scheduler.entries.filter { !$0.cancelled }.count, 1,
                      "\(boundary) write failure must preserve the other origin's wakeup")
@@ -218,9 +213,12 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
       try FileManager.default.removeItem(at: fileURL)
       try FileManager.default.moveItem(at: backupURL, to: fileURL)
       scheduler.advance(by: 2)
-      try await waitUntil(diagnostics: { "\(boundary): \(failing.timeoutDiagnostics); \(other.timeoutDiagnostics)" }) {
-        let record = ReportSubmissionStore(fileURL: fileURL).records.first { $0.id == next.id }
-        return boundary == "terminal" ? record?.terminalErrorCode == "http_error" : record?.submissionState == .accepted
+      try await waitForSubmissionIdle(runtime, diagnostics: diagnostics)
+      let record = ReportSubmissionStore(fileURL: fileURL).records.first { $0.id == next.id }
+      if boundary == "terminal" {
+        XCTAssertEqual(record?.terminalErrorCode, "http_error", diagnostics())
+      } else {
+        XCTAssertEqual(record?.submissionState, .accepted, diagnostics())
       }
       XCTAssertEqual(failing.postCount, 2, "the other origin retried without an external trigger")
       XCTAssertEqual(other.postCount, boundary == "terminal" ? 2 : 1,
@@ -255,10 +253,10 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     ))
     defer { runtime.stop() }
     runtime.submitPending()
-    try await waitUntil(diagnostics: { "failing: \(failing.timeoutDiagnostics); healthy: \(healthy.timeoutDiagnostics)" }) {
-      ReportSubmissionStore(fileURL: fileURL).records.first(where: { $0.id == newer.id })?.submissionState == .accepted
-    }
+    let diagnostics = { "failing: \(failing.timeoutDiagnostics); healthy: \(healthy.timeoutDiagnostics)" }
+    try await waitForSubmissionIdle(runtime, diagnostics: diagnostics)
     let store = ReportSubmissionStore(fileURL: fileURL)
+    XCTAssertEqual(store.records.first(where: { $0.id == newer.id })?.submissionState, .accepted, diagnostics())
     XCTAssertEqual(store.pendingRecords.map(\.id), [oldest.id])
     XCTAssertNil(store.pendingRecords.first?.terminalErrorCode)
     XCTAssertEqual(failing.postCount, 1)
@@ -308,7 +306,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     ))
     defer { runtime.stop() }
     runtime.submitPending()
-    try await waitUntil(diagnostics: { reservation.timeoutDiagnostics }) { runtime.activeSubmissionCountForTesting == 0 }
+    try await waitForSubmissionIdle(runtime, diagnostics: { reservation.timeoutDiagnostics })
     let offline = ReportSubmissionStore(fileURL: fileURL)
     XCTAssertEqual(offline.pendingRecords.count, 2, "offline must not terminally drain the queue")
     XCTAssertTrue(offline.records.allSatisfy { $0.terminalErrorCode == nil })
@@ -328,9 +326,9 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     let recoveredEndpoint = try await server.start()
     XCTAssertEqual(recoveredEndpoint, endpoint)
     scheduler.advance(by: 2)
-    try await waitUntil(timeout: SubmissionTestWaitBudget.recordCompletion * Double(records.count), diagnostics: { server.timeoutDiagnostics }) {
-      ReportSubmissionStore(fileURL: fileURL).records.allSatisfy { $0.submissionState == .accepted }
-    }
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    let savedRecords = ReportSubmissionStore(fileURL: fileURL).records
+    XCTAssertEqual(savedRecords.map(\.submissionState), [.accepted, .accepted], server.diagnostics)
     XCTAssertEqual(server.postCount, 2)
     XCTAssertEqual(server.getCount, 1, "check the oldest uncertain POST before reposting")
     XCTAssertEqual(server.maximumInFlight, 1)
@@ -366,10 +364,10 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     ))
     defer { runtime.stop() }
     runtime.submitPending()
-    try await waitUntil(timeout: SubmissionTestWaitBudget.recordCompletion * Double(records.count), diagnostics: { server.timeoutDiagnostics }) {
-      ReportSubmissionStore(fileURL: fileURL).records.first(where: { $0.id == records[1].id })?.submissionState == .accepted
-    }
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
     let store = ReportSubmissionStore(fileURL: fileURL)
+    XCTAssertEqual(store.records.first(where: { $0.id == records[1].id })?.submissionState, .accepted,
+                   server.diagnostics)
     XCTAssertEqual(store.records.first(where: { $0.id == records[0].id })?.terminalErrorCode, errorCode)
     XCTAssertEqual(store.records.first(where: { $0.id == records[1].id })?.terminalErrorCode, nil)
     XCTAssertEqual(server.postCount, 2)
@@ -400,16 +398,20 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     let coordinator = makeSubmissionCoordinator(cryptography: TestSensingCryptography(), runtime: runtime)
     defer { withExtendedLifetime(coordinator) {} }
     runtime.submitPending()
-    try await waitUntil(diagnostics: { server.timeoutDiagnostics }) { runtime.activeSubmissionCountForTesting == 0 && scheduler.entries.count == 1 }
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    XCTAssertEqual(scheduler.entries.count, 1, server.diagnostics)
     XCTAssertEqual(scheduler.now, 0)
     server.holdNewResponses()
     coordinator.retryPendingSubmissionsOnForeground()
     coordinator.retryPendingSubmissionsOnForeground()
     XCTAssertEqual(runtime.activeSubmissionCountForTesting, 1, "foreground may probe before the deadline")
-    XCTAssertTrue(scheduler.entries[0].cancelled)
-    try await server.waitFor(postCount: 1, getCount: 1)
+    let firstRetry = try XCTUnwrap(scheduler.entries.first)
+    XCTAssertTrue(firstRetry.cancelled)
+    try await server.waitFor(postCount: 1, getCount: 1, whileSubmitting: runtime)
     server.releaseResponses()
-    try await waitUntil(diagnostics: { server.timeoutDiagnostics }) { runtime.activeSubmissionCountForTesting == 0 && scheduler.entries.count == 2 }
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    XCTAssertEqual(scheduler.entries.count, 2, server.diagnostics)
+    let secondRetry = try XCTUnwrap(scheduler.entries.dropFirst().first)
     server.holdNewResponses()
     runtime.captureAndQueueWindow(
       id: UUID(), eventCode: "device-wide-outage", eventIdHex: eventIdHex, enin: 13,
@@ -419,23 +421,27 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     )
     runtime.submitPending()
     XCTAssertEqual(runtime.activeSubmissionCountForTesting, 1, "next capture may probe the oldest record once")
-    XCTAssertTrue(scheduler.entries[1].cancelled)
+    XCTAssertTrue(secondRetry.cancelled)
     // Release on the server queue before yielding to the new capture's
     // signing work; holding a real HTTP reply during that work can create
     // the client's intentional four-second transport timeout.
     server.releaseResponses()
-    try await server.waitFor(postCount: 2, getCount: 2)
-    try await waitUntil(diagnostics: { server.timeoutDiagnostics }) { runtime.activeSubmissionCountForTesting == 0 && scheduler.entries.count == 3
-        && ReportSubmissionStore(fileURL: fileURL).pendingRecords.count == 2
+    // Preparing the new capture is independent of the older in-flight probe.
+    let captureQueued = try await SubmissionTestWait.until {
+      ReportSubmissionStore(fileURL: fileURL).pendingRecords.count == 2
     }
+    XCTAssertTrue(captureQueued, server.timeoutDiagnostics)
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    try await server.waitFor(postCount: 2, getCount: 2, timeout: 0)
+    XCTAssertEqual(scheduler.entries.count, 3, server.diagnostics)
     XCTAssertEqual(server.postCount, 3)
     XCTAssertEqual(server.getCount, 2)
     XCTAssertEqual(server.maximumInFlight, 1)
     XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).pendingRecords.count, 2)
     XCTAssertEqual(scheduler.entries.last?.deadline, 8, "natural probes advance rather than reset the shared backoff")
     scheduler.now = 4
-    scheduler.entries[0].action()
-    scheduler.entries[1].action()
+    firstRetry.action()
+    secondRetry.action()
     XCTAssertEqual(runtime.activeSubmissionCountForTesting, 0, "cancelled callbacks cannot launch duplicate probes")
   }
 
@@ -481,19 +487,17 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertEqual(runtime.activeSubmissionCountForTesting, 1)
     runtime.submitPending()
     XCTAssertEqual(runtime.activeSubmissionCountForTesting, 1, "natural calls must not open another flight")
-    try await server.waitFor(postCount: 1)
+    try await server.waitFor(postCount: 1, whileSubmitting: runtime)
     XCTAssertEqual(server.postBodies.first, Data(hexEncoded: records[0].signedObservationHex))
     server.releaseResponses()
-    try await waitUntil(diagnostics: { server.timeoutDiagnostics }) { runtime.activeSubmissionCountForTesting == 0 && !scheduler.entries.isEmpty }
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    XCTAssertFalse(scheduler.entries.isEmpty, server.diagnostics)
     scheduler.advance(by: 2)
     // Three real signature verifications drain serially; their total
     // duration is independent of the retry deadline and HTTP timeout.
-    try await waitUntil(timeout: SubmissionTestWaitBudget.recordCompletion * Double(records.count), diagnostics: {
-      let states = ReportSubmissionStore(fileURL: fileURL).records.map { $0.submissionState.rawValue }
-      return "\(server.timeoutDiagnostics), states=\(states), flights=\(runtime.activeSubmissionCountForTesting)"
-    }) {
-      ReportSubmissionStore(fileURL: fileURL).records.allSatisfy { $0.submissionState == .accepted }
-    }
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    let states = ReportSubmissionStore(fileURL: fileURL).records.map(\.submissionState)
+    XCTAssertTrue(states.allSatisfy { $0 == .accepted }, "\(server.diagnostics), states=\(states)")
     XCTAssertEqual(server.maximumInFlight, 1)
     XCTAssertEqual(server.postCount, 4)
     let expected = try ([records[0]] + records).map { try XCTUnwrap(Data(hexEncoded: $0.signedObservationHex)) }
@@ -526,8 +530,6 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("report-submissions.json")
     let scheduler = ManualReportSubmissionRetryScheduler()
-    let scheduled = expectation(description: "retryable HTTP 503 schedules an automatic retry")
-    scheduler.onSchedule = { scheduled.fulfill() }
     let cryptography = TestSensingCryptography()
     let runtime = try XCTUnwrap(makeRuntime(
       endpoint: endpoint,
@@ -541,8 +543,8 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     let coordinator = makeSubmissionCoordinator(cryptography: cryptography, runtime: runtime)
     try await driveOneRealWindow(coordinator: coordinator)
     try await server.waitFor(postCount: 1)
-    await fulfillment(of: [scheduled], timeout: 5)
-    scheduler.onSchedule = nil
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    XCTAssertEqual(scheduler.entries.count, 1, "retryable HTTP 503 schedules an automatic retry; \(server.diagnostics)")
     let entry = try XCTUnwrap(scheduler.entries.first)
 
     XCTAssertEqual(entry.deadline, 2)
@@ -558,8 +560,8 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     runtime.submitPending()
     runtime.submitPending()
     entry.action()
-    try await server.waitFor(postCount: 2, getCount: 1)
-    try await waitForSubmissionState(.accepted, at: fileURL, server: server)
+    try await waitForSettledSubmissionState(.accepted, at: fileURL, runtime: runtime, server: server)
+    try await server.waitFor(postCount: 2, getCount: 1, timeout: 0)
     XCTAssertEqual(server.postCount, 2, server.diagnostics)
     XCTAssertEqual(server.getCount, 1, server.diagnostics)
     XCTAssertEqual(server.postBodies[0], server.postBodies[1], "retry must reuse the exact signed bytes")
@@ -579,9 +581,6 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     let fileURL = directory.appendingPathComponent("report-submissions.json")
     let provider = DeferredEventDefinitionContextProvider(configuration: try makeConfiguration(endpoint: endpoint))
     let scheduler = ManualReportSubmissionRetryScheduler()
-    let scheduled = expectation(description: "retry remains scheduled after delayed preparation")
-    scheduler.onSchedule = { scheduled.fulfill() }
-    defer { scheduler.onSchedule = nil }
     let cryptography = TestSensingCryptography()
     let runtime = try XCTUnwrap(makeRuntime(
       endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
@@ -612,15 +611,15 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
       XCTFail("delayed preparation: \(error); \(server.timeoutDiagnostics)")
       throw error
     }
-    await fulfillment(of: [scheduled], timeout: 5)
-    scheduler.onSchedule = nil
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    XCTAssertEqual(scheduler.entries.count, 1, "retry remains scheduled after delayed preparation; \(server.diagnostics)")
     let retry = try XCTUnwrap(scheduler.entries.last)
     XCTAssertEqual(retry.deadline - scheduler.now, 2, "backoff starts after delayed preparation and the failed POST")
     // Deliver the callback long after its deadline as well: late scheduling
     // must still drain, look up the receipt, and reuse the original bytes.
     scheduler.advance(by: 200)
-    try await server.waitFor(postCount: 2, getCount: 1)
-    try await waitForSubmissionState(.accepted, at: fileURL, server: server)
+    try await waitForSettledSubmissionState(.accepted, at: fileURL, runtime: runtime, server: server)
+    try await server.waitFor(postCount: 2, getCount: 1, timeout: 0)
     XCTAssertEqual(server.postBodies[0], server.postBodies[1])
     XCTAssertEqual(server.postCount, 2)
     XCTAssertEqual(server.getCount, 1)
@@ -655,23 +654,23 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     defer { runtime.stop() }
     let coordinator = makeSubmissionCoordinator(cryptography: cryptography, runtime: runtime)
     for (index, delay) in [0.0, 2.0, 4.0, 8.0, 16.0, 32.0].enumerated() {
-      let scheduled = expectation(description: "retry remains scheduled after failure \(index + 1)")
-      scheduler.onSchedule = { scheduled.fulfill() }
+      let scheduledCount = scheduler.entries.count
       if index == 0 {
         try await driveOneRealWindow(coordinator: coordinator)
+        try await server.waitFor(postCount: 1)
       } else {
         scheduler.advance(by: delay)
       }
-      try await server.waitFor(postCount: index + 1)
-      await fulfillment(of: [scheduled], timeout: 5)
+      try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+      try await server.waitFor(postCount: index + 1, timeout: 0)
+      XCTAssertEqual(scheduler.entries.count, scheduledCount + 1,
+                     "retry remains scheduled after failure \(index + 1); \(server.diagnostics)")
     }
-    scheduler.onSchedule = nil
     let pending = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).pendingRecords.first)
     XCTAssertEqual(pending.submissionState, .submitting)
     XCTAssertNil(pending.terminalErrorCode)
     scheduler.advance(by: 64)
-    try await server.waitFor(postCount: 7, getCount: 6)
-    try await waitForSubmissionState(.accepted, at: fileURL, server: server)
+    try await waitForSettledSubmissionState(.accepted, at: fileURL, runtime: runtime, server: server)
     let accepted = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first)
     XCTAssertEqual(accepted.signedObservationHex, pending.signedObservationHex)
     XCTAssertTrue(server.postBodies.allSatisfy { $0 == server.postBodies.first })
@@ -694,8 +693,6 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("report-submissions.json")
     let scheduler = ManualReportSubmissionRetryScheduler()
-    let scheduled = expectation(description: "retry pending before coordinator release")
-    scheduler.onSchedule = { scheduled.fulfill() }
     let cryptography = TestSensingCryptography()
     let runtime = try XCTUnwrap(makeRuntime(
       endpoint: endpoint,
@@ -709,8 +706,8 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     var coordinator: SensingCoordinator? = makeSubmissionCoordinator(cryptography: cryptography, runtime: runtime)
     try await driveOneRealWindow(coordinator: XCTUnwrap(coordinator))
     try await server.waitFor(postCount: 1)
-    await fulfillment(of: [scheduled], timeout: 5)
-    scheduler.onSchedule = nil
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    XCTAssertEqual(scheduler.entries.count, 1, "retry pending before coordinator release; \(server.diagnostics)")
     let entry = try XCTUnwrap(scheduler.entries.first)
     weak var releasedCoordinator = coordinator
     coordinator = nil
@@ -740,8 +737,6 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("report-submissions.json")
     let scheduler = ManualReportSubmissionRetryScheduler()
-    let scheduled = expectation(description: "retry is pending before runtime stop")
-    scheduler.onSchedule = { scheduled.fulfill() }
     let cryptography = TestSensingCryptography()
     let runtime = try XCTUnwrap(makeRuntime(
       endpoint: endpoint,
@@ -755,8 +750,8 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     let coordinator = makeSubmissionCoordinator(cryptography: cryptography, runtime: runtime)
     try await driveOneRealWindow(coordinator: coordinator)
     try await server.waitFor(postCount: 1)
-    await fulfillment(of: [scheduled], timeout: 5)
-    scheduler.onSchedule = nil
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    XCTAssertEqual(scheduler.entries.count, 1, "retry is pending before runtime stop; \(server.diagnostics)")
     let entry = try XCTUnwrap(scheduler.entries.first)
 
     runtime.stop()
@@ -797,7 +792,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     try await driveOneRealWindow(coordinator: coordinator)
 
     try await server.waitFor(postCount: 1)
-    try await waitForSubmissionState(.accepted, at: fileURL, server: server)
+    try await waitForSettledSubmissionState(.accepted, at: fileURL, runtime: runtime, server: server)
     let record = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first)
     let postedBody = try XCTUnwrap(server.postBodies.first)
     XCTAssertEqual(record.submissionState, .accepted)
@@ -905,7 +900,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
 
     relaunchedProvider.resolveAll()
     try await server.waitFor(postCount: 1)
-    try await waitForSubmissionState(.accepted, at: fileURL, server: server)
+    try await waitForSettledSubmissionState(.accepted, at: fileURL, runtime: relaunchedRuntime, server: server)
     XCTAssertTrue(ReportSubmissionStore(fileURL: fileURL).pendingCaptures.isEmpty)
   }
 
@@ -991,7 +986,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
 
     // Quiesce the first process at the crash boundary before opening a
     // second store/client over the same durable queue.
-    try await waitUntil(diagnostics: { server.timeoutDiagnostics }) { firstRuntime.activeSubmissionCountForTesting == 0 }
+    try await waitForSubmissionIdle(firstRuntime, diagnostics: { server.timeoutDiagnostics })
     firstRuntime.stop()
     let crashedRecord = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first)
     let postedBody = try XCTUnwrap(server.postBodies.first)
@@ -1015,8 +1010,8 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     await relaunchedCoordinator.waitForLedgerLoadToFinish()
 
     XCTAssertEqual(relaunchedCoordinator.phase, .idle)
-    try await server.waitFor(postCount: 1, getCount: 1)
-    try await waitForSubmissionState(.accepted, at: fileURL, server: server)
+    try await waitForSettledSubmissionState(.accepted, at: fileURL, runtime: relaunchedRuntime, server: server)
+    try await server.waitFor(postCount: 1, getCount: 1, timeout: 0)
     let restored = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first)
     XCTAssertEqual(restored.submissionState, .accepted)
     XCTAssertNotNil(restored.acceptanceReceiptHex)
@@ -1056,11 +1051,11 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     )
     try await driveOneRealWindow(coordinator: coordinator)
     try await server.waitFor(postCount: 1)
-    try await waitForTerminalFailure(at: fileURL, server: server)
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
 
     let record = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first)
     XCTAssertNil(record.acceptanceReceiptHex)
-    XCTAssertEqual(record.terminalErrorCode, "protocol_error")
+    XCTAssertEqual(record.terminalErrorCode, "protocol_error", server.diagnostics)
     XCTAssertNotEqual(record.submissionState, .accepted)
   }
 
@@ -1228,11 +1223,10 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
       )
     }
     let expectedEventId = eventIdHex ?? self.eventIdHex
-    for _ in 0..<1_000 {
-      if coordinator.relayGateJoinedEventIdHexForTesting == expectedEventId { break }
-      try await Task.sleep(nanoseconds: 10_000_000)
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      coordinator.relayGateJoinedEventIdHexForTesting != nil || coordinator.phase == .idle
     }
-    guard coordinator.relayGateJoinedEventIdHexForTesting == expectedEventId else {
+    guard settled, coordinator.relayGateJoinedEventIdHexForTesting == expectedEventId else {
       throw StubOperatorError.joinedStateTimedOut(
         expected: expectedEventId,
         actual: coordinator.relayGateJoinedEventIdHexForTesting,
@@ -1332,13 +1326,13 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     defer { runtime.stop() }
     runtime.submitPending()
     let diagnostics = { servers.map(\.timeoutDiagnostics).joined(separator: "; ") }
-    try await waitUntil(diagnostics: diagnostics) { runtime.activeSubmissionCountForTesting == 0 && !scheduler.entries.isEmpty }
+    try await waitForSubmissionIdle(runtime, diagnostics: diagnostics)
+    _ = try XCTUnwrap(scheduler.entries.first, diagnostics())
     while let next = scheduler.entries.filter({ !$0.cancelled }).map(\.deadline).min(), next <= 3_600 {
       let scheduledCount = scheduler.entries.count
       scheduler.advance(by: next - scheduler.now)
-      try await waitUntil(diagnostics: diagnostics) {
-        runtime.activeSubmissionCountForTesting == 0 && scheduler.entries.count > scheduledCount
-      }
+      try await waitForSubmissionIdle(runtime, diagnostics: diagnostics)
+      _ = try XCTUnwrap(scheduler.entries.dropFirst(scheduledCount).first, diagnostics())
     }
     XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).pendingRecords.count, recordCount * operatorCount)
     let counts = servers.map { (posts: $0.postCount, gets: $0.getCount) }
@@ -1411,43 +1405,16 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     return records
   }
 
-  private func waitUntil(
-    timeout: TimeInterval = SubmissionTestWaitBudget.recordCompletion,
-    diagnostics: () -> String,
-    _ predicate: () -> Bool
+  private func waitForSubmissionIdle(
+    _ runtime: ReportSubmissionRuntime,
+    diagnostics: () -> String
   ) async throws {
-    for _ in 0..<Int(timeout / 0.01) {
-      if predicate() { return }
-      try await Task.sleep(nanoseconds: 10_000_000)
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      runtime.activeSubmissionCountForTesting == 0
     }
+    if settled { return }
     XCTFail("runtime did not reach the expected durable/idle state: \(diagnostics())")
     throw StubOperatorError.submissionStateTimedOut(expected: "durable/idle", diagnostics: diagnostics())
-  }
-
-  private func waitForSubmissionState(
-    _ expected: ReportSubmissionState,
-    at fileURL: URL,
-    server: StubOperatorServer
-  ) async throws {
-    // Receipt verification uses real KMP cryptography after HTTP completes.
-    // Hosted runners may finish that computation after ten seconds.
-    for _ in 0..<Int(SubmissionTestWaitBudget.recordCompletion / 0.01) {
-      if ReportSubmissionStore(fileURL: fileURL).records.first?.submissionState == expected {
-        return
-      }
-      try await Task.sleep(nanoseconds: 10_000_000)
-    }
-    throw StubOperatorError.submissionStateTimedOut(expected: expected.rawValue, diagnostics: server.timeoutDiagnostics)
-  }
-
-  private func waitForTerminalFailure(at fileURL: URL, server: StubOperatorServer) async throws {
-    for _ in 0..<Int(SubmissionTestWaitBudget.recordCompletion / 0.01) {
-      if ReportSubmissionStore(fileURL: fileURL).records.first?.terminalErrorCode != nil {
-        return
-      }
-      try await Task.sleep(nanoseconds: 10_000_000)
-    }
-    throw StubOperatorError.submissionStateTimedOut(expected: "terminal failure", diagnostics: server.timeoutDiagnostics)
   }
 
   private func requiredEnvironment(
