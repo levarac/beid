@@ -61,7 +61,7 @@ final class NearbyJoinUITests: XCTestCase {
     add(screenshot)
   }
 
-  func testNearbyCardTapJoinsItsVerifiedEventExactlyOnce() {
+  func testOnlyJoinButtonJoinsItsVerifiedEventExactlyOnce() {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture"]
@@ -78,10 +78,12 @@ final class NearbyJoinUITests: XCTestCase {
     XCTAssertTrue(card.isEnabled)
     XCTAssertTrue(card.isHittable)
     XCTAssertGreaterThan(card.frame.width, 180, "The button must span the card, including the trailing padding")
-    XCTAssertTrue(card.label.hasPrefix("JOIN"))
-    XCTAssertTrue(card.label.contains("name announced nearby"))
-    XCTAssertTrue(card.label.contains("Sample gathering"))
-    XCTAssertTrue(card.label.contains("EVENT REGISTRATION CHECKED"))
+    XCTAssertEqual(card.label, "Join Sample gathering")
+    XCTAssertFalse(app.staticTexts["FOUND NEARBY"].exists)
+    XCTAssertFalse(app.staticTexts["NAME ANNOUNCED NEARBY"].exists)
+    XCTAssertFalse(app.staticTexts["EVENT REGISTRATION CHECKED"].exists)
+    app.staticTexts["Sample gathering"].tap()
+    XCTAssertEqual(receipt.label, "joins=0 event=none", "The card body must not join")
     card.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.30)).tap()
 
     // This value changes only when the native engine seam receives a capability.
@@ -109,7 +111,8 @@ final class NearbyJoinUITests: XCTestCase {
     card.assertHittable()
     XCTAssertTrue(card.label.contains("Sample gathering"))
     XCTAssertFalse(card.isEnabled)
-    XCTAssertTrue(card.label.contains("Checking event registration…"))
+    XCTAssertEqual(card.label, "Join Sample gathering")
+    XCTAssertTrue(app.staticTexts["Checking event availability…"].exists)
 
     let receipt = app.staticTexts["fixture.nearby-join.receipt"]
     receipt.assertExists()
@@ -408,11 +411,14 @@ final class NowNavigationUITests: XCTestCase {
   func testCodeFallbackAppearsAtThirtySecondsAndResetsAfterCandidates() {
     launchHome(["-beid-now-standby-fixture"])
     let fallback = app.buttons["home.enter-code"]
+    XCTAssertTrue(app.staticTexts["Listening."].exists)
     XCTAssertFalse(fallback.exists)
     app.buttons["fixture.now.advance29"].tap()
     XCTAssertFalse(fallback.exists, "29 seconds is below the fallback boundary")
     app.buttons["fixture.now.advance1"].tap()
     XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Not found yet."].exists)
+    XCTAssertGreaterThanOrEqual(fallback.frame.height, 48)
     app.buttons["fixture.now.add-candidate"].tap()
     XCTAssertTrue(app.buttons["home.demo.join"].waitForExistence(timeout: 5))
     XCTAssertFalse(fallback.exists, "a candidate cancels the empty-discovery interval")
@@ -445,16 +451,92 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertTrue(fallback.waitForExistence(timeout: 5))
   }
 
+  func testCaptureNotFoundShowsCodeActionWithoutFixtureControls() {
+    app.launchArguments = [
+      "-beid-ui-test", "-beid-now-capture", "-beid-now-standby-fixture", "-beid-now-capture-not-found",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+    ]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Not found yet."].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.staticTexts["home.listening"].label, "STILL LISTENING")
+    let code = app.buttons["home.enter-code"]
+    code.scrollToHittable(in: app)
+    XCTAssertGreaterThanOrEqual(code.frame.height, 48)
+    XCTAssertFalse(app.buttons["fixture.now.advance29"].exists)
+    code.tap()
+    XCTAssertTrue(app.staticTexts["eventCode.title"].waitForExistence(timeout: 5))
+  }
+
+  func testCaptureSignalLossShowsResumeGuidance() {
+    launchHome(["-beid-home-frame-04", "-beid-now-capture-signal-lost"])
+    XCTAssertTrue(app.staticTexts["Signal lost."].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Move closer, then open sensing details to try again."].exists)
+    let details = app.buttons["home.open-details"]
+    details.scrollToHittable(in: app)
+    XCTAssertEqual(details.label, "Open details to try again")
+    XCTAssertGreaterThanOrEqual(details.frame.height, 48)
+    XCTAssertFalse(app.staticTexts["LAST 5 MINUTES"].exists)
+    details.tap()
+    app.staticTexts["ETH Tokyo 2026"].assertExists()
+    let retry = app.buttons["Try again"]
+    retry.scrollToHittable(in: app)
+    retry.tap()
+    app.staticTexts["ETH Tokyo 2026"].assertExists()
+    retry.assertDisappears()
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Sensing."].waitForExistence(timeout: 5))
+  }
+
+  func testRecordingFixtureDoesNotInventRecentCount() {
+    launchHome(["-beid-home-frame-04"])
+    XCTAssertTrue(app.staticTexts["TOTAL DEVICES HEARD"].exists)
+    XCTAssertFalse(app.staticTexts["LAST 5 MINUTES"].exists)
+  }
+
+  func testRecordingCaptureDisplaysTimestampedRecentCount() {
+    launchHome(["-beid-home-frame-04", "-beid-now-capture-recent"])
+    XCTAssertTrue(app.staticTexts["LAST 5 MINUTES"].exists)
+    XCTAssertTrue(app.staticTexts["TOTAL DEVICES HEARD"].exists)
+  }
+
+  func testCaptureSealedUsesSavedRecordAndKeepsDiscoveryQuiet() {
+    launchHome(["-beid-home-frame-04", "-beid-now-capture-sealed"])
+    XCTAssertTrue(app.staticTexts["You're done."].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["You can close the app."].exists)
+    XCTAssertTrue(app.buttons["home.saved.view-record"].exists)
+    let view = app.buttons["home.saved.view-record"]
+    let look = app.buttons["home.look-for-events"]
+    let what = app.buttons["home.saved.what-was-sent"]
+    XCTAssertEqual(view.frame.height, look.frame.height, accuracy: 1)
+    XCTAssertLessThan(view.frame.maxY, look.frame.minY)
+    XCTAssertLessThan(look.frame.maxY, what.frame.minY)
+    XCTAssertFalse(app.staticTexts["home.listening"].exists)
+    view.scrollToHittable(in: app)
+    view.tap()
+    app.scrollViews["proof.detail.content"].assertExists()
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertFalse(app.staticTexts["home.listening"].exists)
+    look.scrollToHittable(in: app)
+    look.tap()
+    XCTAssertTrue(app.staticTexts["home.listening"].waitForExistence(timeout: 5))
+  }
+
   func testNearbyJoinIsExplicitAndAdditionalCandidatesKeepTheirOrder() {
     launchHome(["-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture"])
-    app.staticTexts["beid listens for nearby events over Bluetooth. Tap your event’s card or row to join."].assertExists()
+    XCTAssertTrue(app.staticTexts["Event found."].exists)
+    XCTAssertFalse(app.staticTexts["home.listening"].exists)
+    XCTAssertFalse(app.buttons["home.aboutSensing"].exists)
+    app.staticTexts["Choose your event to join."].assertExists()
     let receipt = app.staticTexts["fixture.nearby-join.receipt"]
     XCTAssertEqual(receipt.label, "joins=0 event=none")
     let card = app.buttons["home.nearby.join.9adc61d60dda843e"]
     card.assertExists()
     XCTAssertTrue(card.label.contains("Sample gathering"))
     XCTAssertTrue(app.staticTexts["ALSO NEARBY"].exists)
-    XCTAssertTrue(app.buttons["home.nearby.additional.ffffffffffffffff"].exists)
+    let second = app.buttons["home.nearby.additional.eba7269617297b3b"]
+    XCTAssertTrue(second.exists)
+    XCTAssertEqual(second.label, "Join Second sample event")
+    XCTAssertLessThan(card.frame.minY, second.frame.minY, "The first candidate must remain first")
     XCTAssertTrue(card.isEnabled)
     XCTAssertFalse(app.otherElements["home.active-event"].exists)
     capture("now-candidates")
@@ -465,13 +547,34 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for: [joined], timeout: 5), .completed)
   }
 
-  func testBluetoothOffPausesStandbyAndOffersItsExistingRoute() {
+  func testAdditionalCandidateJoinTargetsThatEvent() {
+    launchHome(["-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture"])
+    let receipt = app.staticTexts["fixture.nearby-join.receipt"]
+    XCTAssertEqual(receipt.label, "joins=0 event=none")
+    let second = app.buttons["home.nearby.additional.eba7269617297b3b"]
+    second.scrollToHittable(in: app)
+    XCTAssertTrue(second.isEnabled)
+    XCTAssertFalse((second.value as? String ?? "").isEmpty, "The event's date window must remain accessible")
+    app.staticTexts["Second sample event"].tap()
+    XCTAssertEqual(receipt.label, "joins=0 event=none")
+    second.tap()
+    let joined = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label == %@", "joins=1 event=" + String(repeating: "23", count: 32)),
+      object: receipt
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [joined], timeout: 5), .completed)
+  }
+
+  func testBluetoothOffPausesStandbyAndShowsStatusRow() {
     launchHome(["-beid-now-bluetooth-off-fixture"])
-    XCTAssertTrue(app.staticTexts["BLUETOOTH OFF · SENSING PAUSED"].exists)
+    XCTAssertTrue(app.staticTexts["Listening."].exists)
+    let warning = app.staticTexts["home.bluetooth.warning"]
+    XCTAssertTrue(warning.waitForExistence(timeout: 5))
+    XCTAssertTrue(warning.label.contains("Bluetooth is off"))
+    XCTAssertTrue(warning.label.contains("Turn it on in Settings > Bluetooth."))
     XCTAssertFalse(app.staticTexts["home.listening"].exists)
     XCTAssertFalse(app.buttons["home.enter-code"].exists)
-    app.buttons["home.bluetooth.fix"].tap()
-    XCTAssertTrue(app.buttons["bluetooth.off.check-again"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["home.bluetooth.open-settings"].exists)
     capture("now-bluetooth-off")
   }
 

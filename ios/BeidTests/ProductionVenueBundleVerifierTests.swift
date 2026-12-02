@@ -296,17 +296,16 @@ final class ProductionVenueBundleVerifierTests: XCTestCase {
 
   // MARK: - VenueBundleVerificationLogic: join mode
 
-  func testBarnardJoinModeMapsOpenAndGatedAndFailsClosedOnNil() {
-    XCTAssertEqual(
-      VenueBundleVerificationLogic.barnardJoinMode(
-        ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode.OPEN
-      ), 0
-    )
-    XCTAssertEqual(
-      VenueBundleVerificationLogic.barnardJoinMode(
-        ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode.GATED
-      ), 1
-    )
+  func testEveryExportedJoinModeHasAnExplicitBarnardMapping() throws {
+    typealias JoinMode = ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode
+    let expected: [(mode: JoinMode, byte: UInt8)] = [(.OPEN, 0), (.GATED, 1)]
+
+    // Swift Export exposes Kotlin enum entries as static properties of a class.
+    XCTAssertEqual(JoinMode.allCases.count, expected.count)
+    for mode in JoinMode.allCases {
+      let byte = try XCTUnwrap(expected.first { $0.mode == mode }?.byte, "Missing mapping for \(mode)")
+      XCTAssertEqual(VenueBundleVerificationLogic.barnardJoinMode(mode), byte)
+    }
     XCTAssertNil(VenueBundleVerificationLogic.barnardJoinMode(nil))
   }
 

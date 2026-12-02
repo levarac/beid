@@ -68,25 +68,9 @@ enum WalletConnectorError: Error, Equatable {
   case rejected
   case timedOut
   case relayFailure(String)
-  /// An in-flight operation that did not complete while the SDK session was
-  /// deliberately left intact. Both `cancelPendingOperation()` and a newer
-  /// connection attempt superseding an older one produce this result. The
-  /// active gate MUST resolve its `CheckedContinuation` with some value
-  /// before dropping the reference — an unresumed continuation traps on
-  /// deallocation, so the awaiting caller either crashes (debug) or hangs
-  /// forever (release). Of the other three existing cases, none is a
-  /// truthful value to resolve it with: `.rejected` means MetaMask error
-  /// 4001, a wallet-side decline, which never happened; `.notConnected` is
-  /// the literal string the removed binding sheet shows a user ("Wallet not
-  /// connected"), which overclaims — it reads as "your wallet link is
-  /// broken, reconnect from zero," when the SDK session is deliberately
-  /// left intact; `.timedOut` claims a response timer lapsed, which also
-  /// never happened. `.cancelled` is the only honest value available — this
-  /// justifies the case's existence on its own, independent of whether any
-  /// UI path reaches it today. For direct user cancellation, it also
-  /// describes what happened: the user stopped this specific operation from
-  /// beid's own UI (Cancel, Try again, Start Over) before it reached — or
-  /// heard back from — the wallet.
+  /// The caller cancelled an in-flight operation, or a newer connection or
+  /// signing attempt superseded it. The SDK session stays intact. Resolve the
+  /// pending continuation before releasing the gate so the caller can resume.
   case cancelled
 }
 
