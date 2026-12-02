@@ -47,8 +47,8 @@ enum NearbyJoinUITestFixture {
       )
     }
     if arguments.contains("-beid-nearby-multiple-fixture") {
-      let otherHash = "ffffffffffffffff"
-      let otherId = String(repeating: "22", count: 32)
+      let otherHash = "eba7269617297b3b"
+      let otherId = String(repeating: "23", count: 32)
       _ = ExportedKotlinPackages.org.levarac.parallax.discovery.recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
         store: store, peripheralId: "second-sample", eventDisplayName: "Second sample event",
         eventCodeHashHex: otherHash, rawContainerHex: "03000004", agreesWithRegistry: false,

@@ -520,6 +520,12 @@ final class AppCoordinator: ObservableObject {
     if hasCompletedOnboardingPersisted {
       restoreAfterOnboarding()
     }
+    #if DEBUG
+    let captureArguments = ProcessInfo.processInfo.arguments
+    if captureArguments.contains("-beid-ui-test"), captureArguments.contains("-beid-now-capture") {
+      screen = .home
+    }
+    #endif
   }
 
   deinit {
@@ -592,7 +598,20 @@ final class AppCoordinator: ObservableObject {
       peersVerified: 4, eventCode: "ACTIVE-EVENT"
     ))
     if isEvents {
-      sensingCoordinator.injectHomeRecordingForUITesting()
+      if arguments.contains("-beid-now-capture-sealed"),
+         let record = proofStore.proofs.first(where: { $0.eventCode == "ACTIVE-EVENT" }) {
+        // Presentation-only sample: this does not exercise signing or STOP.
+        homeDiscoveryHeldAfterStop = true
+        stoppedSessionRecordID = record.id
+        sealedSnapshot = SensingSealedSnapshot(
+          recordID: record.id,
+          event: EventSession(id: "ACTIVE-EVENT", name: record.eventName, venue: nil),
+          aggregate: nil, detectedDeviceCount: record.peersVerified,
+          firstSightingAt: nil, sealedAt: record.date, isDemo: true
+        )
+      } else {
+        sensingCoordinator.injectHomeRecordingForUITesting()
+      }
     }
     #endif
   }
