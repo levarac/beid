@@ -130,8 +130,30 @@ final class NearbyJoinUITests: XCTestCase {
 final class NowNavigationUITests: XCTestCase {
   private let app = XCUIApplication()
 
+  private struct NowAuditFinding {
+    let type: XCUIAccessibilityAuditType
+    let elementIsMissing: Bool
+    var fields: [String: String]
+
+    var matchesAnonymousTabDiagnostic: Bool {
+      type == .dynamicType
+        && elementIsMissing
+        && fields["description"] == "Dynamic Type font sizes are partially unsupported"
+        && fields["detail"] == "User will not be able to change the font size of this UILabel"
+    }
+  }
+
   @MainActor
   func testNowAccessibilityAuditAcrossStatesAndTextSizes() throws {
+    var failures = try runNowAccessibilityAudit(contentOnly: false)
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      failures += try runNowAccessibilityAudit(contentOnly: true)
+    }
+    XCTAssertTrue(failures.isEmpty, failures.joined(separator: "\n"))
+  }
+
+  @MainActor
+  private func runNowAccessibilityAudit(contentOnly: Bool) throws -> [String] {
     let states: [(name: String, args: [String], heading: String, marker: XCUIElement)] = [
       (
         "candidate", ["-beid-home-frame-04b", "-beid-nearby-join-fixture"], "Event found.",
@@ -168,11 +190,15 @@ final class NowNavigationUITests: XCTestCase {
     var failures: [String] = []
     for (size, category) in sizes {
       for state in states {
-        let name = "now-audit-\(state.name)-\(size)"
+        let mode = contentOnly ? "now-audit-content-only" : "now-audit"
+        let name = "\(mode)-\(state.name)-\(size)"
         try XCTContext.runActivity(named: name) { activity in
           app.launchArguments = ["-beid-ui-test", "-beid-now-capture"] + state.args + [
             "-UIPreferredContentSizeCategoryName", category
           ]
+          if contentOnly {
+            app.launchArguments.append("-beid-now-audit-without-tabs")
+          }
           app.launch()
           defer { app.terminate() }
 
@@ -182,39 +208,31 @@ final class NowNavigationUITests: XCTestCase {
             return
           }
 
+          if contentOnly, app.tabButton("Now").exists || app.tabButton("Records").exists {
+            failures.append("\(name) — the content-only fixture must omit the tab controls")
+          }
+
           let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
           screenshot.name = "\(name)-screen"
           screenshot.lifetime = .keepAlways
           activity.add(screenshot)
 
           let isWideIPad = UIDevice.current.userInterfaceIdiom == .pad && app.hasRegularWidthLayout
-          var findings: [[String: String]] = []
+          var findings: [NowAuditFinding] = []
           var auditError: String?
           do {
             try app.performAccessibilityAudit(for: .all) { issue in
               let element = issue.element
-              let identifier = element?.identifier ?? ""
-              let label = element?.label ?? ""
-              var finding = [
+              findings.append(NowAuditFinding(type: issue.auditType, elementIsMissing: element == nil, fields: [
                 "type": auditTypes.first { $0.0 == issue.auditType }?.1 ?? "raw \(issue.auditType.rawValue)",
-                "identifier": identifier,
-                "label": label,
+                "identifier": element?.identifier ?? "",
+                "label": element?.label ?? "",
                 "elementType": element.map { String(describing: $0.elementType) } ?? "",
+                "elementIsMissing": String(element == nil),
                 "description": issue.compactDescription,
                 "detail": issue.detailedDescription
-              ]
-              finding["allowlistReason"] = Self.nowAuditException(
-                issue.auditType, state: state.name, size: size,
-                identifier: identifier, label: label
-              )
-              if isWideIPad, finding["allowlistReason"] == nil {
-                finding["allowlistReason"] = Self.nowWideIPadAuditException(
-                  issue.auditType, state: state.name, size: size,
-                  identifier: identifier, label: label
-                )
-              }
-              findings.append(finding)
-              // Record all issues before reporting failures so every state is captured.
+              ]))
+              // Collect the entire condition before evaluating each finding.
               return true
             }
           } catch {
@@ -222,11 +240,52 @@ final class NowNavigationUITests: XCTestCase {
             failures.append("Audit did not run for \(name): \(error)")
           }
 
+          let tabLabels = isWideIPad && !contentOnly ? nowNativeTabLabels() : []
+          let tabCandidates = findings.indices.filter { findings[$0].matchesAnonymousTabDiagnostic }
+          let allowsTabPair = isWideIPad && !contentOnly && tabCandidates.count == 2
+            && tabLabels.sorted() == ["Now", "Records"]
+          let missingElementCount = findings.filter(\.elementIsMissing).count
+          if contentOnly, missingElementCount != 0 {
+            failures.append("\(name) — the paired content-only audit requires zero element-less findings")
+          } else if !contentOnly, !tabCandidates.isEmpty, !allowsTabPair {
+            failures.append(
+              "\(name) — the anonymous UIKit Dynamic Type exception requires a regular-width iPad with "
+                + "exactly the Now and Records tab buttons and a pair of matching findings (0 also valid). "
+                + "Observed regular-width iPad=\(isWideIPad), tabs=\(tabLabels), findings=\(tabCandidates.count)."
+            )
+          }
+
+          for index in findings.indices {
+            let finding = findings[index]
+            let identifier = finding.fields["identifier"] ?? ""
+            let label = finding.fields["label"] ?? ""
+            var reason = Self.nowAuditException(
+              finding.type, state: state.name, size: size,
+              identifier: identifier, label: label, elementIsMissing: finding.elementIsMissing
+            )
+            if isWideIPad, !finding.elementIsMissing, reason == nil {
+              reason = Self.nowWideIPadAuditException(
+                finding.type, state: state.name, size: size, identifier: identifier, label: label
+              )
+            }
+            if allowsTabPair, tabCandidates.contains(index) {
+              reason = "Measured on iPadOS 27.0 (iPad Pro 13-inch M5 simulator): top tab titles stay near the default "
+                + "size at Accessibility XXXL, and long press shows no Large Content Viewer. "
+                + "The paired content-only audit requires zero element-less findings."
+            }
+            findings[index].fields["allowlistReason"] = reason
+          }
+
           var report: [String: Any] = [
             "state": state.name,
             "size": size,
             "category": category,
-            "findings": findings
+            "contentOnly": contentOnly,
+            "tabLabels": tabLabels,
+            "missingElementCount": missingElementCount,
+            "anonymousTabCandidates": tabCandidates.count,
+            "anonymousTabPairExempted": allowsTabPair,
+            "findings": findings.map(\.fields)
           ]
           report["error"] = auditError
           if state.name == "listening" || state.name == "code-entry" {
@@ -271,7 +330,7 @@ final class NowNavigationUITests: XCTestCase {
           attachment.name = "\(name)-findings"
           attachment.lifetime = .keepAlways
           activity.add(attachment)
-          for finding in findings where finding["allowlistReason"] == nil {
+          for finding in findings.map(\.fields) where finding["allowlistReason"] == nil {
             let target = [finding["identifier"], finding["label"]].compactMap { $0 }
               .filter { !$0.isEmpty }.joined(separator: " / ")
             failures.append("\(name) — \(finding["type"] ?? "unknown") — \(target): \(finding["detail"] ?? "")")
@@ -279,12 +338,33 @@ final class NowNavigationUITests: XCTestCase {
         }
       }
     }
-    XCTAssertTrue(failures.isEmpty, failures.joined(separator: "\n"))
+    return failures
+  }
+
+  @MainActor
+  private func nowNativeTabLabels() -> [String] {
+    // The native wide iPad tab strip is an Other with a nested copy of each Button.
+    // Count its direct buttons once so extra tabs make the pair ineligible.
+    let now = "antenna.radiowaves.left.and.right"
+    let records = "square.grid.2x2"
+    let containers = app.otherElements
+      .containing(.button, identifier: now)
+      .containing(.button, identifier: records)
+      .allElementsBoundByIndex
+    let candidates = containers.compactMap { container -> [String]? in
+      let buttons = container.children(matching: .button)
+      guard buttons[now].exists, buttons[records].exists else { return nil }
+      return buttons.allElementsBoundByIndex.map(\.label)
+    }
+    guard candidates.count == 1, let labels = candidates.first else { return [] }
+    return labels
   }
 
   private static func nowAuditException(
-    _ type: XCUIAccessibilityAuditType, state: String, size: String, identifier: String, label: String
+    _ type: XCUIAccessibilityAuditType, state: String, size: String,
+    identifier: String, label: String, elementIsMissing: Bool
   ) -> String? {
+    guard !elementIsMissing else { return nil }
     if type == .dynamicType, size == "default", identifier == "home.listening",
        (state == "listening" && label == "LISTENING FOR EVENTS NEARBY"
          || state == "code-entry" && label == "STILL LISTENING") {
@@ -338,7 +418,8 @@ final class NowNavigationUITests: XCTestCase {
     switch (type, state, size, identifier, label) {
     case (.dynamicType, "listening", "accessibility-xxxl", "home.listening", "LISTENING FOR EVENTS NEARBY"),
          (.dynamicType, "code-entry", "accessibility-xxxl", "home.listening", "STILL LISTENING"):
-      return "The iPad status grows from 13.5 to 48.5 pt and remains inside the viewport without overlapping the timer."
+      return "In both states the status glyph height grows from 14 to 53 px in the 2x iPad screenshots. "
+        + "The status stays inside the viewport and clears the timer."
     case (.dynamicType, "listening", "accessibility-xxxl", "", "HOW SENSING WORKS"),
          (.dynamicType, "bluetooth-off", "accessibility-xxxl", "", "HOW SENSING WORKS"):
       return "The help title grows from 15 to 59 pixels in the 2x iPad screenshots and remains fully visible."

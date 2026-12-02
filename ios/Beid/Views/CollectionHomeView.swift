@@ -9,27 +9,51 @@ struct CollectionHomeView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
 
   var body: some View {
+    homeContent
+      .sheet(isPresented: $coordinator.accountSheetPresented, onDismiss: {
+        if !coordinator.accountSheetPresented { coordinator.accountSheetUntilDismissed = false }
+      }) {
+        AccountSheetView()
+          .environmentObject(coordinator)
+          .presentationDragIndicator(.visible)
+          .tint(DS.Color.actionPrimary)
+          .presentationBackground(DS.Color.textPrimary)
+      }
+      .sheet(isPresented: $coordinator.homeEventCodeSheetPresented, onDismiss: {
+        if !coordinator.homeEventCodeSheetPresented { coordinator.homeEventCodeSheetUntilDismissed = false }
+      }) {
+        HomeEventCodeEntrySheet().environmentObject(coordinator)
+      }
+  }
+
+  @ViewBuilder
+  private var homeContent: some View {
+    #if DEBUG
+    let arguments = ProcessInfo.processInfo.arguments
+    if UIDevice.current.userInterfaceIdiom == .pad,
+       arguments.contains("-beid-ui-test"),
+       arguments.contains("-beid-now-audit-without-tabs") {
+      nowContent
+    } else {
+      tabs
+    }
+    #else
+    tabs
+    #endif
+  }
+
+  private var nowContent: some View {
+    NowHomeView(sensing: coordinator.sensingCoordinator, bluetooth: coordinator.bluetoothMonitor)
+  }
+
+  private var tabs: some View {
     TabView(selection: $coordinator.selectedHomeTab) {
-      NowHomeView(sensing: coordinator.sensingCoordinator, bluetooth: coordinator.bluetoothMonitor)
+      nowContent
         .tabItem { Label("home.now.title", systemImage: "antenna.radiowaves.left.and.right") }
         .tag(HomeTab.now)
       RecordsHomeView(proofStore: coordinator.proofStore, sensing: coordinator.sensingCoordinator)
         .tabItem { Label("records.title", systemImage: "square.grid.2x2") }
         .tag(HomeTab.records)
-    }
-    .sheet(isPresented: $coordinator.accountSheetPresented, onDismiss: {
-      if !coordinator.accountSheetPresented { coordinator.accountSheetUntilDismissed = false }
-    }) {
-      AccountSheetView()
-        .environmentObject(coordinator)
-        .presentationDragIndicator(.visible)
-        .tint(DS.Color.actionPrimary)
-        .presentationBackground(DS.Color.textPrimary)
-    }
-    .sheet(isPresented: $coordinator.homeEventCodeSheetPresented, onDismiss: {
-      if !coordinator.homeEventCodeSheetPresented { coordinator.homeEventCodeSheetUntilDismissed = false }
-    }) {
-      HomeEventCodeEntrySheet().environmentObject(coordinator)
     }
   }
 }
