@@ -961,6 +961,10 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     let observePostStage = postStageObserverForTesting
     observePostStage?(.beforePost)
     #endif
+    // Sample the device wall clock at dispatch of each POST. A verified 201
+    // ties this attempt to new acceptance. A failed attempt, a 200 replay,
+    // or receipt recovery cannot establish the original send time.
+    let postSentAt = Date()
     client.submit(observation: stored, configuration: configuration) { [weak self] result in
       #if DEBUG
       if let observePostStage {
@@ -984,14 +988,15 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
           return
         }
         #endif
-        self.persistAcceptedReceipt(receipt, for: record)
+        self.persistAcceptedReceipt(receipt, for: record, sentAt: result.statusCode == 201 ? postSentAt : nil)
       }
     }
   }
 
   private func persistAcceptedReceipt(
     _ receipt: ExportedKotlinPackages.org.levarac.parallax.submission.AcceptanceReceipt,
-    for record: ReportSubmissionRecord
+    for record: ReportSubmissionRecord,
+    sentAt: Date? = nil
   ) {
     var shouldDrain = false
     defer {
@@ -1003,7 +1008,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         for: record.id,
         signedReceiptHex: Data(
           bytesFromKotlinByteArray: receipt.signedBytes.toByteArray()
-        ).hexString
+        ).hexString,
+        sentAt: sentAt
       )
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
       shouldDrain = true

@@ -131,6 +131,8 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
   let observationDigestHex: String
   var submissionState: ReportSubmissionState
   var acceptanceReceiptHex: String?
+  /// Device wall-clock time when the newly accepted Observation was sent.
+  fileprivate(set) var sentAt: Date?
   var terminalErrorCode: String?
   /// Presentation metadata only; never part of the signed Observation bytes.
   var hasFailedSendAttempt = false
@@ -184,6 +186,7 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
     case observationDigestHex
     case submissionState
     case acceptanceReceiptHex
+    case sentAt
     case terminalErrorCode
     case hasFailedSendAttempt
     case createdAt
@@ -213,6 +216,7 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
       forKey: .submissionState
     ) ?? .prepared
     acceptanceReceiptHex = try container.decodeIfPresent(String.self, forKey: .acceptanceReceiptHex)
+    sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
     terminalErrorCode = try container.decodeIfPresent(String.self, forKey: .terminalErrorCode)
     hasFailedSendAttempt = try container.decodeIfPresent(Bool.self, forKey: .hasFailedSendAttempt) ?? false
     createdAt = try container.decode(Date.self, forKey: .createdAt)
@@ -233,6 +237,7 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
     try container.encode(observationDigestHex, forKey: .observationDigestHex)
     try container.encode(submissionState, forKey: .submissionState)
     try container.encodeIfPresent(acceptanceReceiptHex, forKey: .acceptanceReceiptHex)
+    try container.encodeIfPresent(sentAt, forKey: .sentAt)
     try container.encodeIfPresent(terminalErrorCode, forKey: .terminalErrorCode)
     if hasFailedSendAttempt { try container.encode(true, forKey: .hasFailedSendAttempt) }
     try container.encode(createdAt, forKey: .createdAt)
@@ -518,7 +523,8 @@ final class ReportSubmissionStore: ObservableObject {
   @discardableResult
   func storeReceipt(
     for id: UUID,
-    signedReceiptHex: String
+    signedReceiptHex: String,
+    sentAt: Date? = nil
   ) throws -> ReportSubmissionRecord {
     try ensureWritable()
     guard !signedReceiptHex.isEmpty, signedReceiptHex.isEvenLengthHex else {
@@ -539,6 +545,7 @@ final class ReportSubmissionStore: ObservableObject {
 
     var updatedRecord = records[index]
     updatedRecord.acceptanceReceiptHex = signedReceiptHex
+    updatedRecord.sentAt = sentAt
     updatedRecord.submissionState = .accepted
     var updated = records
     updated[index] = updatedRecord
