@@ -786,6 +786,29 @@ final class NowNavigationUITests: XCTestCase {
     capture("records-after-demo")
   }
 
+  func testSavedRecordSurvivesAppRelaunch() {
+    openSavedDemoRecords()
+    let grid = app.scrollViews["records.grid"]
+    grid.assertExists()
+    let tiles = grid.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "records.record."))
+    let savedTiles = tiles.allElementsBoundByIndex
+    XCTAssertEqual(savedTiles.count, 1, "Expected one Record after saving the demo")
+    guard let savedTile = savedTiles.first else { return }
+    let savedRecordID = savedTile.identifier
+
+    app.terminate()
+    launchHome(["-beid-keep-store"])
+    app.tabButton("Records").assertHittable()
+    app.tabButton("Records").tap()
+    grid.assertExists()
+
+    let restoredTiles = tiles.allElementsBoundByIndex
+    XCTAssertEqual(restoredTiles.count, 1, "Expected one saved Record after relaunch")
+    guard let restoredTile = restoredTiles.first else { return }
+    XCTAssertEqual(restoredTile.identifier, savedRecordID)
+    restoredTile.assertHittable()
+  }
+
   private func launchHome(_ arguments: [String]) {
     app.launchArguments = ["-beid-ui-test"] + arguments
     app.launch()
