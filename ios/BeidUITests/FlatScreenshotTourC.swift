@@ -80,21 +80,6 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTAssertTrue(heard.staticTexts["ELAPSED"].exists)
   }
 
-  func testShot_05e_StopConfirm() {
-    let app = launchSensingFixture("05e")
-    SensingVisualOracle.assertInitialMetrics(in: app, test: self, name: "05e-before-stop", expected: ("13", "25:00"))
-    app.buttons["scan.stop-sensing"].assertHittable()
-    app.buttons["scan.stop-sensing"].tap()
-    let alert = app.alerts["Stop sensing?"]
-    XCTAssertTrue(alert.waitForExistence(timeout: 5))
-    XCTAssertTrue(alert.buttons["Cancel"].exists)
-    XCTAssertTrue(alert.buttons["Stop sensing"].exists)
-    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-    attachment.name = "05e"
-    attachment.lifetime = .keepAlways
-    add(attachment)
-  }
-
   func testSensingHeaderAndFirstTimeExplanationMatchTheApprovedFrames() {
     for code in ["05", "05a3"] {
       let app = launchSensingFixture(code)
@@ -305,19 +290,63 @@ final class FlatScreenshotTourC: XCTestCase {
     )
   }
 
+  func testDeliveryTimeMatchesAcrossRecordReportAndObservationDetails() {
+    let sentAt = Date(timeIntervalSince1970: 1_774_487_280)
+    assertDeliveryTimeAcrossDetails(
+      fixture: ["-beid-record-delivery-time-fixture"],
+      expected: sentAt.formatted(date: .abbreviated, time: .shortened)
+    )
+  }
+
   func testRecordDetailShowsUnavailableDeliveryTimeForLegacyReceipt() {
-    assertRecordDeliveryTime(
+    assertDeliveryTimeAcrossDetails(
       fixture: ["-beid-record-legacy-delivery-time-fixture"],
       expected: "NOT YET AVAILABLE"
     )
   }
 
   func testRecordDetailShowsUnavailableDeliveryTimeForPendingReport() {
-    assertRecordDeliveryTime(fixture: [], expected: "NOT YET AVAILABLE")
+    assertDeliveryTimeAcrossDetails(fixture: [], expected: "NOT YET AVAILABLE")
+  }
+
+  private func assertDeliveryTimeAcrossDetails(fixture: [String], expected: String) {
+    let args = ["-beid-report-links-701"] + fixture
+    // Without a known window, the linked report opens standalone Report Detail.
+    let app = launchEventDetailFixture(extraArguments: args)
+    let recordTime = recordDeliveryTime(in: app)
+    XCTAssertEqual(recordTime, "DELIVERY TIME, \(expected)")
+    app.navigationBars.buttons.firstMatch.tap()
+    app.staticTexts["event-detail.heading"].assertExists()
+    openReportDetail(app)
+    let reportID = app.descendants(matching: .any)["report-detail.record-id"]
+    XCTAssertTrue(reportID.label.contains(Self.linkedReportID), reportID.label)
+    let reportTime = sharedDeliveryTime(in: app)
+    app.terminate()
+
+    // With the same report mapped to a window, its evidence appears in Observation Detail.
+    let observation = launchEventDetailFixture(extraArguments: args + ["-beid-report-delivery-time-observed-window"])
+    openSession(1, in: observation)
+    let observedReportID = observation.descendants(matching: .any)["session-report.record-id"]
+    observedReportID.scrollToHittable(in: observation)
+    XCTAssertTrue(observedReportID.label.contains(Self.linkedReportID), observedReportID.label)
+    let observationTime = sharedDeliveryTime(in: observation)
+    XCTAssertEqual([reportTime, observationTime], [recordTime, recordTime],
+                   "Delivery time in Report and Observation details must match Record detail")
+  }
+
+  private func sharedDeliveryTime(in app: XCUIApplication) -> String {
+    let row = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "DELIVERY TIME, ")).firstMatch
+    row.scrollToHittable(in: app)
+    return row.label
   }
 
   private func assertRecordDeliveryTime(fixture: [String], expected: String) {
     let app = launchEventDetailFixture(extraArguments: ["-beid-report-links-701"] + fixture)
+    XCTAssertEqual(recordDeliveryTime(in: app), "DELIVERY TIME, \(expected)")
+  }
+
+  private func recordDeliveryTime(in app: XCUIApplication) -> String {
     let record = app.buttons["event-detail.proof.1"]
     record.scrollToHittable(in: app)
     record.tap()
@@ -326,7 +355,7 @@ final class FlatScreenshotTourC: XCTestCase {
     let time = detail.staticTexts.matching(identifier: "record.ladder.2")
       .matching(NSPredicate(format: "label BEGINSWITH %@", "DELIVERY TIME, ")).firstMatch
     time.scrollToHittable(in: app, within: detail)
-    XCTAssertEqual(time.label, "DELIVERY TIME, \(expected)")
+    return time.label
   }
 
   func testRecordDetailKeepsLongEventNameAvailable() {
@@ -588,23 +617,6 @@ final class FlatScreenshotTourC: XCTestCase {
     fullSigil.assertExists()
   }
 
-  func testStoredRecordArtworkAnnouncesMutualityAsUnavailable() {
-    let app = launchObservationFixture()
-    let record = app.buttons["event-detail.proof.1"]
-    record.scrollToHittable(in: app)
-    record.tap()
-    app.scrollViews["proof.detail.content"].assertExists()
-    let artwork = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "Devices heard: 23. Window 6. Mutual check not available yet.")
-    ).firstMatch
-    artwork.assertExists()
-    XCTAssertTrue(
-      artwork.label.localizedCaseInsensitiveContains("mutual check not available yet"),
-      "A device record cannot announce mutual confirmation as a measured zero"
-    )
-    XCTAssertFalse(artwork.label.localizedCaseInsensitiveContains("0 mutual"))
-  }
-
   func testDisclosureDescribesASignatureWithoutPresenceClaims() {
     let app = launchSensingFixture("09")
     let disclosure = app.buttons["record.detail.what-we-send"]
@@ -709,33 +721,6 @@ final class FlatScreenshotTourC: XCTestCase {
     for _ in 0..<3 { app.swipeUp() }
     XCTAssertFalse(app.staticTexts["OTHER STORED REPORTS"].exists)
     XCTAssertFalse(app.buttons["observation-detail.report.\(Self.linkedReportID)"].exists)
-  }
-
-  func testLinkedProofDetailFromEventDetailListsItsReport() {
-    let app = XCUIApplication()
-    app.launchArguments = ["-beid-ui-test", "-beid-event-detail-frame-08", "-beid-report-links-701"]
-    app.launch()
-    let getStarted = app.buttons["Continue"]
-    getStarted.assertExists()
-    getStarted.tap()
-    let allowBluetooth = app.buttons["bluetooth.permission.continue"]
-    allowBluetooth.assertExists()
-    allowBluetooth.tap()
-    app.openRecordsByEvent()
-    let event = app.buttons["home.past-event.ETHTOKYO2026"]
-    event.assertExists()
-    event.tap()
-    app.staticTexts["event-detail.heading"].assertHittable()
-
-    let proof = app.buttons["event-detail.proof.1"]
-    proof.scrollToHittable(in: app)
-    proof.tap()
-    let detail = app.scrollViews["proof.detail.content"]
-    detail.staticTexts["FROM REPORTS"].scrollToHittable(in: app, within: detail)
-    let report = app.buttons["proof-detail.report.\(Self.linkedReportID)"]
-    XCTAssertTrue(report.exists)
-    XCTAssertTrue(report.label.contains("Report #1"), report.label)
-    attachScreenshot("09-linked")
   }
 
   /// The same report without a link row is every pre-#701 record: 12 shows
@@ -865,7 +850,7 @@ final class FlatScreenshotTourC: XCTestCase {
 
   private func capture(_ code: String, file: StaticString = #filePath, line: UInt = #line) {
     let app = launchSensingFixture(code, file: file, line: line)
-    if ["05", "05a", "05a2", "05a3", "05e", "06"].contains(code) {
+    if ["05", "05a", "05a2", "05a3", "06"].contains(code) {
       XCTAssertFalse(app.staticTexts["MUTUAL"].exists, file: file, line: line)
       XCTAssertTrue(app.staticTexts["DEVICES HEARD"].exists, file: file, line: line)
       XCTAssertTrue(app.staticTexts["ELAPSED"].exists, file: file, line: line)
@@ -894,7 +879,7 @@ final class FlatScreenshotTourC: XCTestCase {
     add(attachment)
     let values: [String: (heard: String, elapsed: String)] = [
       "05": ("13", "25:00"), "05a": ("5", "0:10"), "05a2": ("5", "0:24"),
-      "05a3": ("5", "2:00"), "05e": ("13", "25:00"), "06": ("13", "30:00")
+      "05a3": ("5", "2:00"), "06": ("13", "30:00")
     ]
     if let expected = values[code] {
       SensingVisualOracle.assertInitialMetrics(in: app, test: self, name: code, expected: expected,

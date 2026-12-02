@@ -591,6 +591,9 @@ final class SensingCoordinator: ObservableObject {
 
   /// Display metadata for an already-linked UUID; absence is never an ENIN guess.
   func observedWindowIndex(forWindowID windowID: UUID) -> Int64? {
+    #if DEBUG
+    if let fixtureIndex = fixtureObservedWindowIndices[windowID] { return fixtureIndex }
+    #endif
     guard let reports = try? windowReportStore.persistedReportsForLedgerRecovery(),
           let report = reports.first(where: { $0.id == windowID }), report.enin >= 0
     else { return nil }
@@ -688,10 +691,14 @@ final class SensingCoordinator: ObservableObject {
   }
 
   #if DEBUG
+  private var fixtureObservedWindowIndices: [UUID: Int64] = [:]
+
   /// Uses the production shared reducer and snapshot store for screenshot
   /// fixtures. The initializer below routes these two frames to an isolated
   /// temporary snapshot file, never the participant's normal store.
-  func injectEventDetailSnapshotForUITesting(proofId: UUID, deviceCount: Int, windowIndex: Int64) {
+  func injectEventDetailSnapshotForUITesting(
+    proofId: UUID, deviceCount: Int, windowIndex: Int64, reportID: UUID? = nil
+  ) {
     let arguments = ProcessInfo.processInfo.arguments
     guard arguments.contains("-beid-ui-test"),
           arguments.contains("-beid-event-detail-frame-08") ||
@@ -710,6 +717,10 @@ final class SensingCoordinator: ObservableObject {
     )
     do {
       try sessionAggregateSnapshotStore.persist(aggregate: aggregate, proofId: proofId)
+      if let reportID {
+        // Observation Detail initially selects the last of the three fixture windows.
+        fixtureObservedWindowIndices[reportID] = windowIndex + 2
+      }
     } catch {
       assertionFailure("Unable to persist isolated Event Detail aggregate fixture: \(error)")
     }

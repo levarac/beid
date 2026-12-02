@@ -2373,6 +2373,7 @@ toolbars and Now / Records tabs (the 1.1 screen specification).**
   menu presentation and selection styling on iPhone and iPad.
 - MUST: The Now / Records tab bar uses `TabView` with system symbols and
   titles. Its labels use the system font and its appearance belongs to the OS.
+  On iPadOS 27.0 (iPad Pro 13-inch M5 simulator), the wide top-tab titles stay near default size at Accessibility XXXL and long press shows no Large Content Viewer. The iPad audit exempts only a matching anonymous Dynamic Type pair for exactly the Now and Records tabs, with zero element-less findings required in the paired content-only audit.
 - MUST: Navigation-bar and toolbar items are OS-standard items, not
   app-drawn controls. Back is the `NavigationStack` back button; close and
   done are the system `.close` and `.done` items (`Button(role: .close)` /

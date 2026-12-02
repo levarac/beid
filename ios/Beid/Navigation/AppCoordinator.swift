@@ -688,6 +688,8 @@ final class AppCoordinator: ObservableObject {
       ? "International Community Gathering and Technology Festival Tokyo 2026"
       : "ETH Tokyo 2026"
     let starts: [TimeInterval] = [1_774_486_920, 1_774_498_500, 1_774_510_200]
+    let reportID = UUID(uuidString: "00000000-0000-4000-8000-000000000639")!
+    let linkObservedWindow = hasReport && arguments.contains("-beid-report-delivery-time-observed-window")
     let deviceCounts = [23, 18, 31]
     for (index, start) in starts.enumerated() {
       let proof = Proof(
@@ -707,14 +709,15 @@ final class AppCoordinator: ObservableObject {
         )
       } else if hasReport || index < 2 {
         sensingCoordinator.injectEventDetailSnapshotForUITesting(
-          proofId: proof.id, deviceCount: deviceCounts[index], windowIndex: Int64(start / 900)
+          proofId: proof.id, deviceCount: deviceCounts[index], windowIndex: Int64(start / 900),
+          reportID: linkObservedWindow && index == 0 ? reportID : nil
         )
       }
     }
 
     if hasReport {
       let record = ReportSubmissionRecord(
-        id: UUID(uuidString: "00000000-0000-4000-8000-000000000639")!,
+        id: reportID,
         eventCode: eventCode,
         endpoint: "https://example.invalid/observations",
         receiptPublicKeyHex: String(repeating: "a", count: 64),
