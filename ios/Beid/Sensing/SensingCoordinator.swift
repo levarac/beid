@@ -363,6 +363,12 @@ final class SensingCoordinator: ObservableObject {
     })
   }
 
+  /// Nil means no timestamped identified device has been observed this session.
+  func recentlyDetectedDeviceCount(at now: Date) -> Int? {
+    guard !detectedLastHeardAt.isEmpty else { return nil }
+    return currentlyDetectedDisplayIDs(at: now).count
+  }
+
   func isDetectedDeviceDimmed(_ id: String, at now: Date) -> Bool {
     guard let lastHeard = detectedLastHeardAt[id] else { return true }
     return now.timeIntervalSince(lastHeard) >= BeidConfig.detectedNowDimAfter
@@ -3606,9 +3612,18 @@ final class SensingCoordinator: ObservableObject {
     let aggregate = fixtureAggregation.sessionAggregate
     sessionAggregate = aggregate
     devicesVerified = Int(aggregate.deviceCount)
+    if arguments.contains("-beid-now-capture-recent") {
+      let timestamp = sensingPresentationNow(Date())
+      for peer in 1...3 {
+        let id = "fixture-device-\(peer)"
+        detectedDisplayIDs.insert(id)
+        detectedLastHeardAt[id] = timestamp
+      }
+    }
     phase = .recording(event: event, peersVerified: devicesVerified)
     isScanning = true
     isAdvertising = true
+    if arguments.contains("-beid-now-capture-signal-lost") { simulateSignalLost() }
   }
 #endif
 
