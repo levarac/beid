@@ -25,6 +25,7 @@ final class FirstUploadNoticeUITestFixture {
   private let linkStore: ReportProofLinkStore
   private let runtime: ReportSubmissionRuntime
   private let record: ReportSubmissionRecord
+  private let defaults: UserDefaults
 
   static func fromLaunchEnvironment() -> FirstUploadNoticeUITestFixture? {
     let process = ProcessInfo.processInfo
@@ -105,6 +106,7 @@ final class FirstUploadNoticeUITestFixture {
     self.reportStore = reportStore
     self.linkStore = linkStore
     self.runtime = runtime
+    self.defaults = defaults
     record = ReportSubmissionRecord(
       id: id, eventCode: "BEID936-FIXTURE", endpoint: endpoint, receiptPublicKeyHex: publicKey,
       eventIdHex: eventId, eventDefinitionDigestHex: definitionDigest, validFrom: nil, validUntil: nil,
@@ -116,6 +118,11 @@ final class FirstUploadNoticeUITestFixture {
   }
 
   var recordID: UUID { record.id }
+
+  var permissionAndQueue: String {
+    let allowed = defaults.bool(forKey: "firstUploadNotice.continued.v1_1")
+    return "allowed=\(allowed), queued=\(reportStore.pendingRecords.count)"
+  }
 
   func submit() {
     do {
@@ -191,6 +198,8 @@ struct FirstUploadNoticeUITestRoot: View {
           }
           Text(verbatim: status)
             .accessibilityIdentifier("firstUpload.fixture.state")
+          Text(verbatim: fixture.permissionAndQueue)
+            .accessibilityIdentifier("firstUpload.fixture.permissionAndQueue")
           if let policyURL {
             Text(verbatim: policyURL.absoluteString)
               .accessibilityIdentifier("firstUpload.fixture.policyURL")

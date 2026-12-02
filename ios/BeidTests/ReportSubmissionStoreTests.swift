@@ -332,6 +332,41 @@ final class ReportSubmissionStoreTests: XCTestCase {
     XCTAssertTrue(ReportSubmissionStore(fileURL: fileURL).pendingRecords.isEmpty)
   }
 
+  func testLegacyAcceptedRecordAndTimedRecordCanCoexistInOneQueue() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-report-delivery-time")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let legacy = makeRecord()
+    let timed = makeRecord()
+    let store = ReportSubmissionStore(fileURL: fileURL)
+    let receiptHex = String(repeating: "ab", count: 24)
+    for record in [legacy, timed] {
+      try store.add(record)
+      try store.storeReceipt(for: record.id, signedReceiptHex: receiptHex)
+    }
+
+    var rows = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [[String: Any]]
+    )
+    rows[0].removeValue(forKey: "sentAt")
+    let sentAt = Date(timeIntervalSince1970: 1_800_000_000)
+    rows[1]["sentAt"] = sentAt.timeIntervalSinceReferenceDate
+    try JSONSerialization.data(withJSONObject: rows).write(to: fileURL)
+
+    let reopened = ReportSubmissionStore(fileURL: fileURL)
+    XCTAssertEqual(reopened.records.map(\.id), [legacy.id, timed.id])
+    XCTAssertEqual(reopened.records.map(\.submissionState), [.accepted, .accepted])
+    XCTAssertEqual(reopened.records.map(\.acceptanceReceiptHex), [receiptHex, receiptHex])
+    XCTAssertEqual(reopened.records.map(\.sentAt), [nil, sentAt])
+    // A subsequent queue write must preserve the fields of both records.
+    try reopened.add(makeRecord())
+    let savedRows = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [[String: Any]]
+    )
+    XCTAssertNil(savedRows[0]["sentAt"])
+    XCTAssertEqual(savedRows[1]["sentAt"] as? Double, sentAt.timeIntervalSinceReferenceDate)
+  }
+
   func testDuplicateWindowAndReceiptWritesAreIdempotent() throws {
     let directory = try makeIsolatedDirectory(named: "beid-report-submission-idempotent")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -342,15 +377,19 @@ final class ReportSubmissionStoreTests: XCTestCase {
     XCTAssertEqual(try store.add(record), record)
     XCTAssertEqual(try store.add(record), record)
     let receiptHex = String(repeating: "cd", count: 24)
+    let sentAt = Date(timeIntervalSince1970: 1_800_000_000)
     XCTAssertEqual(
-      try store.storeReceipt(for: record.id, signedReceiptHex: receiptHex).acceptanceReceiptHex,
+      try store.storeReceipt(for: record.id, signedReceiptHex: receiptHex, sentAt: sentAt).acceptanceReceiptHex,
       receiptHex
     )
     XCTAssertEqual(
-      try store.storeReceipt(for: record.id, signedReceiptHex: receiptHex).acceptanceReceiptHex,
+      try store.storeReceipt(
+        for: record.id, signedReceiptHex: receiptHex, sentAt: sentAt.addingTimeInterval(60)
+      ).acceptanceReceiptHex,
       receiptHex
     )
     XCTAssertEqual(store.records.count, 1)
+    XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).record(id: record.id)?.sentAt, sentAt)
   }
 
   func testDifferentObservationBytesForOneWindowAreRejected() throws {

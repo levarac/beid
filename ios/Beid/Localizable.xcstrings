@@ -1,12 +1,52 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "Before your first upload": {
+    "Before beid sends observations": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Before your first upload"
+            "value": "Before beid sends observations"
+          }
+        }
+      }
+    },
+    "Allow sending to send your saved observations, and future ones, to the event operator. Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. Observations sent after the event ends may not be accepted.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow sending to send your saved observations, and future ones, to the event operator. Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. Observations sent after the event ends may not be accepted."
+          }
+        }
+      }
+    },
+    "This permission applies across events. beid can send each event's observations to its operator without asking again on this device.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This permission applies across events. beid can send each event's observations to its operator without asking again on this device."
+          }
+        }
+      }
+    },
+    "Allow sending": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow sending"
+          }
+        }
+      }
+    },
+    "Not now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
           }
         }
       }
@@ -208,24 +248,24 @@
         }
       }
     },
-    "record.sentToOrganizer": {
+    "record.deliveredToOperator": {
+      "comment": "Record delivery stage heading. The placeholder is the operator's URL origin.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "SENT TO %@"
+            "value": "DELIVERED TO %@"
           }
         }
       }
     },
-    "SENT TO ORGANIZER": {
-      "extractionState": "manual",
+    "DELIVERY TO EVENT OPERATOR": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "SENT TO ORGANIZER"
+            "value": "DELIVERY TO EVENT OPERATOR"
           }
         }
       }
@@ -342,12 +382,52 @@
         }
       }
     },
-    "Kept on this device": {
+    "Signed and kept on this device": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kept on this device"
+            "value": "Signed and kept on this device"
+          }
+        }
+      }
+    },
+    "Kept on this device, not signed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept on this device, not signed"
+          }
+        }
+      }
+    },
+    "Kept on this device. Signing didn't complete.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept on this device. Signing didn't complete."
+          }
+        }
+      }
+    },
+    "Waiting for permission to send": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for permission to send"
+          }
+        }
+      }
+    },
+    "No receipt yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No receipt yet"
           }
         }
       }
@@ -682,22 +762,12 @@
         }
       }
     },
-    "SEALED ON THIS DEVICE": {
+    "ON THIS DEVICE": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "SEALED ON THIS DEVICE"
-          }
-        }
-      }
-    },
-    "RECORDED ON THIS DEVICE": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "RECORDED ON THIS DEVICE"
+            "value": "ON THIS DEVICE"
           }
         }
       }
@@ -712,12 +782,12 @@
         }
       }
     },
-    "ACCEPTED": {
+    "OPERATOR RECEIPT": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "ACCEPTED"
+            "value": "OPERATOR RECEIPT"
           }
         }
       }
@@ -1221,6 +1291,9 @@
       }
     },
     "Bluetooth is off": {},
+    "Turn it on in Settings > Bluetooth.": {},
+    "SENSING PAUSED": {},
+    "Sensing paused.": {},
     "Cancel": {
       "comment": "Dismisses the Home event-code entry sheet without joining an event. Also used for other cancellation actions.",
       "localizations": {
@@ -2472,7 +2545,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Earlier record discarded"
+            "value": "Earlier session not fully signed"
           }
         }
       }
@@ -2482,7 +2555,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A record from an earlier session could not be saved because this device's signing key changed. It was discarded."
+            "value": "This device's signing key changed, so part of an earlier session couldn't be signed. Unsigned observations won't be sent. Any Record from that session stays in Records on this device."
           }
         }
       }
@@ -2492,7 +2565,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A record from an earlier session could not be checked and was discarded."
+            "value": "Part of an earlier session couldn't be checked against this device's signing key, so it won't be signed or sent. Any Record from that session stays in Records on this device."
           }
         }
       }
@@ -4169,12 +4242,12 @@
       }
     },
     "sensing.explainer.chooseEvent.detail": {
-      "comment": "Explains discovery followed by the participant tapping a nearby event card or row to join.",
+      "comment": "Explains discovery followed by the participant tapping Join for a nearby event.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "beid looks for nearby events. Tap your event’s card or row to join."
+            "value": "beid looks for nearby events. Tap Join for your event."
           }
         }
       }

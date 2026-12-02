@@ -53,11 +53,9 @@ final class FlatScreenshotTourB: XCTestCase {
   func testShot_04_Events() {
     launchHome(arguments: ["-beid-home-frame-04"])
     XCTAssertTrue(app.otherElements["home.active-event"].waitForExistence(timeout: 5))
-    assertNavigationTitleDrawn("Now")
-    let title = app.navigationBars.staticTexts["Now"]
-    let activeContent = app.otherElements["home.active-event"]
-    XCTAssertEqual(activeContent.frame.minX, title.frame.minX, accuracy: 1.0,
-                   "The active content should align with the navigation title")
+    let title = app.staticTexts["Sensing."]
+    XCTAssertTrue(title.isHittable)
+    XCTAssertFalse(app.navigationBars.staticTexts["Now"].exists)
     XCTAssertFalse(
       app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ETH Tokyo 2026")).firstMatch.exists,
       "The active Proof must not also appear as a PAST row"
@@ -78,29 +76,18 @@ final class FlatScreenshotTourB: XCTestCase {
     ])
     let activeContent = app.otherElements["home.active-event"]
     activeContent.assertExists()
-    assertNavigationTitleDrawn("Now")
-    let navigationBar = app.navigationBars["Now"]
-    let expandedBarHeight = navigationBar.frame.height
-    let title = app.navigationBars.staticTexts["Now"]
-    let expandedTitleHeight = title.frame.height
+    XCTAssertTrue(app.staticTexts["Sensing."].isHittable)
+    XCTAssertFalse(app.navigationBars.staticTexts["Now"].exists)
     let now = app.scrollViews["home.now"]
     now.swipeUp()
     let account = app.navigationBars.buttons["home.account"]
     account.assertHittable()
-    XCTAssertLessThan(navigationBar.frame.height, expandedBarHeight, "Scrolling must collapse the large navigation bar")
+    let nowTab = app.tabButton("Now")
+    XCTAssertTrue(nowTab.isSelected)
     if UIDevice.current.userInterfaceIdiom == .pad {
-      // iPad's native top tab bar identifies Now after the large title
-      // collapses; UIKit omits the duplicate inline title (DESIGN.md §12).
-      let nowTab = app.tabButton("Now")
-      nowTab.assertHittable()
-      XCTAssertTrue(nowTab.isSelected, "The visible top tab must identify the current screen")
       XCTAssertTrue(app.windows.firstMatch.frame.contains(nowTab.frame))
-      XCTAssertFalse(nowTab.frame.intersects(account.frame), "The screen identity and Account must not overlap")
+      XCTAssertFalse(nowTab.frame.intersects(account.frame))
       assertNavigationForegroundDrawn(nowTab, name: "Selected Now tab")
-    } else {
-      XCTAssertLessThan(title.frame.height, expandedTitleHeight, "Now should collapse to an inline title")
-      XCTAssertEqual(title.frame.midY, account.frame.midY, accuracy: 4, "The title and Account should share the inline bar")
-      assertNavigationTitleDrawn("Now")
     }
     XCTAssertTrue(activeContent.exists)
     assertNavigationForegroundDrawn(account, name: "Account", insetFraction: 0.2)
@@ -163,7 +150,7 @@ final class FlatScreenshotTourB: XCTestCase {
       "-beid-home-frame-04", "-beid-long-japanese-event-name-fixture",
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
     ])
-    let heard = app.staticTexts["DEVICES HEARD"]
+    let heard = app.staticTexts["TOTAL DEVICES HEARD"]
     let elapsed = app.staticTexts["ELAPSED"]
     heard.scrollToHittable(in: app)
     XCTAssertGreaterThanOrEqual(elapsed.frame.minY, heard.frame.maxY, "Home metrics should stack at accessibility text sizes")
@@ -190,25 +177,49 @@ final class FlatScreenshotTourB: XCTestCase {
     capture("04c")
   }
 
-  func testNowBluetoothOffShowsRecoveryTileAndSettingsAction() {
-    for extra in [[], ["-beid-home-frame-04"]] as [[String]] {
-      launchHome(arguments: ["-beid-now-bluetooth-off-fixture"] + extra)
-      app.tabButton("Now").assertHittable()
-      app.staticTexts["Turn Bluetooth back on."].scrollToHittable(in: app)
-      XCTAssertTrue(app.staticTexts[
-        "Your records are safe. Sensing resumes when Bluetooth is back."
-      ].exists)
-      app.buttons["home.bluetooth.open-settings"].scrollToHittable(in: app)
-      XCTAssertTrue(app.staticTexts["BLUETOOTH OFF · SENSING PAUSED"].exists)
-      app.terminate()
+  func testNowBluetoothWarningInListeningAndSensingAtAccessibilitySizes() {
+    for extra in [[], ["-beid-home-frame-04", "-beid-now-capture-recent"]] as [[String]] {
+      for off in [false, true] {
+        for size in [[], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]] {
+          let fixture = off ? ["-beid-now-bluetooth-off-fixture"] : []
+          launchHome(arguments: fixture + extra + size)
+          let heading = app.staticTexts[extra.isEmpty ? "Listening." : (off ? "Sensing paused." : "Sensing.")]
+          XCTAssertTrue(heading.waitForExistence(timeout: 5))
+          let warning = app.staticTexts["home.bluetooth.warning"]
+          XCTAssertEqual(warning.exists, off)
+          if off {
+            XCTAssertGreaterThanOrEqual(warning.frame.minY, heading.frame.maxY)
+            XCTAssertLessThanOrEqual(warning.frame.maxX, app.windows.firstMatch.frame.maxX)
+            XCTAssertTrue(warning.label.contains("Bluetooth is off"))
+            XCTAssertTrue(warning.label.contains("Turn it on in Settings > Bluetooth."))
+            XCTAssertFalse(app.staticTexts["Bluetooth is off."].exists)
+          }
+          if extra.isEmpty { XCTAssertEqual(app.staticTexts["home.listening"].exists, !off) }
+          if !extra.isEmpty {
+            XCTAssertTrue(app.otherElements["home.live-panel"].exists)
+            XCTAssertEqual(app.staticTexts["SENSING PAUSED"].exists, off)
+            XCTAssertEqual(app.staticTexts["LAST 5 MINUTES"].exists, !off)
+            XCTAssertTrue(app.staticTexts["TOTAL DEVICES HEARD"].exists)
+            XCTAssertTrue(app.staticTexts["ELAPSED"].exists)
+            XCTAssertEqual(app.staticTexts["Stay nearby. Keep the app open."].exists, !off)
+          }
+          let account = app.buttons["home.account"]
+          XCTAssertTrue(account.isHittable)
+          XCTAssertFalse(account.frame.intersects(heading.frame))
+          app.terminate()
+        }
+      }
     }
   }
 
   func testHomeTabsUseNavigationTitles() {
     launchHome(arguments: ["-beid-home-frame-04b"])
-    XCTAssertTrue(app.navigationBars.staticTexts["Now"].waitForExistence(timeout: 5))
-    assertNavigationTitleDrawn("Now")
+    XCTAssertTrue(app.scrollViews["home.now"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.navigationBars.staticTexts["Now"].exists)
     XCTAssertTrue(app.buttons["home.account"].isHittable)
+    let listening = app.staticTexts["Listening."]
+    XCTAssertTrue(listening.waitForExistence(timeout: 5))
+    let listeningTop = listening.frame.minY
     capture("now-navigation")
     app.tabButton("Records").tap()
     XCTAssertTrue(app.navigationBars.staticTexts["Records"].waitForExistence(timeout: 5))
@@ -216,6 +227,11 @@ final class FlatScreenshotTourB: XCTestCase {
     XCTAssertTrue(app.navigationBars.buttons["records.grouping"].isHittable)
     XCTAssertTrue(app.buttons["home.account"].isHittable)
     capture("records-navigation")
+    app.terminate()
+    launchHome(arguments: ["-beid-home-frame-04"])
+    let sensing = app.staticTexts["Sensing."]
+    XCTAssertTrue(sensing.waitForExistence(timeout: 5))
+    XCTAssertEqual(sensing.frame.minY, listeningTop, accuracy: 1, "State headlines must keep the same top position")
   }
 
   func testShot_08_EventDetail() {

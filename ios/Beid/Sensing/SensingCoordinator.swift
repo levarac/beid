@@ -237,8 +237,13 @@ enum SensingScreenshotFixture: String {
 @MainActor
 final class SensingCoordinator: ObservableObject {
   @Published private(set) var firstUploadNoticeRequested = false
+  private var firstUploadNoticeDeferredForSession = false
+  var hasReportSendingPermission: Bool { reportSubmissionRuntime?.hasSendingPermission ?? true }
 
   func dismissFirstUploadNotice() {
+    if firstUploadNoticeRequested, phase != .idle {
+      firstUploadNoticeDeferredForSession = true
+    }
     firstUploadNoticeRequested = false
   }
 
@@ -246,7 +251,11 @@ final class SensingCoordinator: ObservableObject {
     firstUploadNoticeRequested = false
     reportSubmissionRuntime?.continueAfterFirstUploadNotice()
   }
-  @Published private(set) var phase: ScanPhase = .idle
+  @Published private(set) var phase: ScanPhase = .idle {
+    didSet {
+      if phase == .idle { firstUploadNoticeDeferredForSession = false }
+    }
+  }
   @Published private(set) var isScanning = false
   @Published private(set) var isAdvertising = false
   /// Latched after startup checks finish so an alert presenter can observe it
@@ -352,6 +361,12 @@ final class SensingCoordinator: ObservableObject {
       guard let lastHeard = detectedLastHeardAt[id] else { return false }
       return now.timeIntervalSince(lastHeard) < BeidConfig.detectedNowTimeout
     })
+  }
+
+  /// Nil means no timestamped identified device has been observed this session.
+  func recentlyDetectedDeviceCount(at now: Date) -> Int? {
+    guard !detectedLastHeardAt.isEmpty else { return nil }
+    return currentlyDetectedDisplayIDs(at: now).count
   }
 
   func isDetectedDeviceDimmed(_ id: String, at now: Date) -> Bool {
@@ -572,6 +587,9 @@ final class SensingCoordinator: ObservableObject {
 
   /// Display metadata for an already-linked UUID; absence is never an ENIN guess.
   func observedWindowIndex(forWindowID windowID: UUID) -> Int64? {
+    #if DEBUG
+    if let fixtureIndex = fixtureObservedWindowIndices[windowID] { return fixtureIndex }
+    #endif
     guard let reports = try? windowReportStore.persistedReportsForLedgerRecovery(),
           let report = reports.first(where: { $0.id == windowID }), report.enin >= 0
     else { return nil }
@@ -669,10 +687,14 @@ final class SensingCoordinator: ObservableObject {
   }
 
   #if DEBUG
+  private var fixtureObservedWindowIndices: [UUID: Int64] = [:]
+
   /// Uses the production shared reducer and snapshot store for screenshot
   /// fixtures. The initializer below routes these two frames to an isolated
   /// temporary snapshot file, never the participant's normal store.
-  func injectEventDetailSnapshotForUITesting(proofId: UUID, deviceCount: Int, windowIndex: Int64) {
+  func injectEventDetailSnapshotForUITesting(
+    proofId: UUID, deviceCount: Int, windowIndex: Int64, reportID: UUID? = nil
+  ) {
     let arguments = ProcessInfo.processInfo.arguments
     guard arguments.contains("-beid-ui-test"),
           arguments.contains("-beid-event-detail-frame-08") ||
@@ -691,6 +713,10 @@ final class SensingCoordinator: ObservableObject {
     )
     do {
       try sessionAggregateSnapshotStore.persist(aggregate: aggregate, proofId: proofId)
+      if let reportID {
+        // Observation Detail initially selects the last of the three fixture windows.
+        fixtureObservedWindowIndices[reportID] = windowIndex + 2
+      }
     } catch {
       assertionFailure("Unable to persist isolated Event Detail aggregate fixture: \(error)")
     }
@@ -1913,7 +1939,8 @@ final class SensingCoordinator: ObservableObject {
     }
     reconcileSigningKeyChangeAcknowledgements()
     self.reportSubmissionRuntime?.onFirstUploadNoticeRequired = { [weak self] in
-      self?.firstUploadNoticeRequested = true
+      guard let self, !self.firstUploadNoticeDeferredForSession else { return }
+      self.firstUploadNoticeRequested = true
     }
     self.reportSubmissionRuntime?.isSigningKeyChangeAcknowledged = { [weak proofStore] eventCode in
       proofStore?.isSigningKeyChangeAcknowledged(forEventCode: eventCode) == true
@@ -2828,6 +2855,7 @@ final class SensingCoordinator: ObservableObject {
     // event code — an ungated path with a built-in destination. The real path
     // below now starts nothing at all when no event has been selected, which
     // is the correct answer to "sense what?" with no answer.
+    firstUploadNoticeDeferredForSession = false
     resetSessionState()
     // Starting a session ends whatever event the previous one was joined to, so
     // the gate closes here (beid#437). Explicitly here rather than inside
@@ -3320,8 +3348,9 @@ final class SensingCoordinator: ObservableObject {
       engine.stopAutomaticOperation()
     }
     resetSessionState()
-    phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStopSensing())
+    // The final submission check still belongs to the session being stopped.
     reportSubmissionRuntime?.submitPending()
+    phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStopSensing())
     return result
   }
 
@@ -3594,9 +3623,18 @@ final class SensingCoordinator: ObservableObject {
     let aggregate = fixtureAggregation.sessionAggregate
     sessionAggregate = aggregate
     devicesVerified = Int(aggregate.deviceCount)
+    if arguments.contains("-beid-now-capture-recent") {
+      let timestamp = sensingPresentationNow(Date())
+      for peer in 1...3 {
+        let id = "fixture-device-\(peer)"
+        detectedDisplayIDs.insert(id)
+        detectedLastHeardAt[id] = timestamp
+      }
+    }
     phase = .recording(event: event, peersVerified: devicesVerified)
     isScanning = true
     isAdvertising = true
+    if arguments.contains("-beid-now-capture-signal-lost") { simulateSignalLost() }
   }
 #endif
 

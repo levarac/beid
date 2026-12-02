@@ -197,6 +197,60 @@ final class WalletConnectTests: XCTestCase {
     XCTAssertTrue(dispatched)
   }
 
+  func testNewPersonalSignCancelsPendingSignBeforeItsWalletResponse() async {
+    let transport = FakeMetaMaskTransport(isWalletInstalled: true)
+    transport.connectResult = .success(
+      MetaMaskWalletAccount(address: "0xMETAMASK", chainId: "eip155:1")
+    )
+    let connector = MetaMaskConnector(transport: transport, hintStore: makeIsolatedHintStore())
+    await connector.connect()
+    let connectedState = connector.state
+    transport.suspendPersonalSign = true
+
+    let firstFinished = expectation(description: "Superseded request finishes before its wallet response")
+    let firstTask = Task {
+      let result = await connector.requestPersonalSign(messageHex: "0xFIRST")
+      firstFinished.fulfill()
+      return result
+    }
+    await transport.waitUntilPersonalSignStarts(messageHex: "0xFIRST")
+    let currentTask = Task { await connector.requestPersonalSign(messageHex: "0xCURRENT") }
+    await transport.waitUntilPersonalSignStarts(messageHex: "0xCURRENT")
+
+    await fulfillment(of: [firstFinished], timeout: 2)
+    // Deliver the stale response even if the expectation failed, so both tasks can finish.
+    transport.completePersonalSign(messageHex: "0xFIRST", with: .success("0xSTALE_SIGNATURE"))
+    let firstResult = await firstTask.value
+    XCTAssertEqual(firstResult, .failure(.cancelled))
+
+    transport.completePersonalSign(messageHex: "0xCURRENT", with: .success("0xCURRENT_SIGNATURE"))
+    let currentResult = await currentTask.value
+    XCTAssertEqual(currentResult, .success("0xCURRENT_SIGNATURE"))
+    XCTAssertEqual(connector.state, connectedState)
+    XCTAssertEqual(connector.address, "0xMETAMASK")
+    XCTAssertEqual(transport.disconnectCount, 0)
+  }
+
+  func testDisconnectDuringPersonalSignResolvesNotConnected() async {
+    let transport = FakeMetaMaskTransport(isWalletInstalled: true)
+    transport.connectResult = .success(
+      MetaMaskWalletAccount(address: "0xMETAMASK", chainId: "eip155:1")
+    )
+    let connector = MetaMaskConnector(transport: transport, hintStore: makeIsolatedHintStore())
+    await connector.connect()
+    transport.suspendPersonalSign = true
+
+    let signTask = Task { await connector.requestPersonalSign(messageHex: "0xMESSAGE") }
+    await transport.waitUntilPersonalSignStarts(messageHex: "0xMESSAGE")
+
+    connector.disconnect()
+    transport.completePersonalSign(messageHex: "0xMESSAGE", with: .success("0xLATE_SIGNATURE"))
+    let result = await signTask.value
+    XCTAssertEqual(result, .failure(.notConnected))
+    XCTAssertEqual(connector.state, .idle)
+    XCTAssertEqual(transport.disconnectCount, 1)
+  }
+
   func testMetaMaskLateConnectResultCannotRestoreDisconnectedSession() async {
     let transport = FakeMetaMaskTransport(isWalletInstalled: true)
     transport.suspendConnect = true
@@ -282,10 +336,18 @@ final class WalletConnectTests: XCTestCase {
     await connector.connect()
     transport.suspendPersonalSign = true
 
-    let signTask = Task { await connector.requestPersonalSign(messageHex: "0xMESSAGE") }
-    await transport.waitUntilPersonalSignStarts()
+    let signFinished = expectation(description: "Cancelled request finishes before its wallet response")
+    let signTask = Task {
+      let result = await connector.requestPersonalSign(messageHex: "0xMESSAGE")
+      signFinished.fulfill()
+      return result
+    }
+    await transport.waitUntilPersonalSignStarts(messageHex: "0xMESSAGE")
 
     connector.cancelPendingOperation()
+    await fulfillment(of: [signFinished], timeout: 2)
+    // Release the suspended wallet response even if the expectation fails.
+    transport.completePersonalSign(messageHex: "0xMESSAGE", with: .success("0xLATE_SIGNATURE"))
 
     let result = await signTask.value
     XCTAssertEqual(result, .failure(.cancelled))
@@ -508,8 +570,8 @@ private final class FakeMetaMaskTransport: MetaMaskTransport {
     CheckedContinuation<Result<MetaMaskWalletAccount, MetaMaskTransportError>, Never>?
   private var connectAndSignContinuation:
     CheckedContinuation<Result<(MetaMaskWalletAccount, String), MetaMaskTransportError>, Never>?
-  private var personalSignContinuation:
-    CheckedContinuation<Result<String, MetaMaskTransportError>, Never>?
+  private var personalSignContinuations:
+    [String: CheckedContinuation<Result<String, MetaMaskTransportError>, Never>] = [:]
 
   init(isWalletInstalled: Bool) {
     self.isWalletInstalled = isWalletInstalled
@@ -543,7 +605,7 @@ private final class FakeMetaMaskTransport: MetaMaskTransport {
     requestedMessage = messageHex
     guard suspendPersonalSign else { return signatureResult }
     return await withCheckedContinuation { continuation in
-      personalSignContinuation = continuation
+      personalSignContinuations[messageHex] = continuation
     }
   }
 
@@ -583,15 +645,14 @@ private final class FakeMetaMaskTransport: MetaMaskTransport {
     connectAndSignContinuation = nil
   }
 
-  func waitUntilPersonalSignStarts() async {
-    while requestedMessage == nil {
+  func waitUntilPersonalSignStarts(messageHex: String) async {
+    while personalSignContinuations[messageHex] == nil {
       await Task.yield()
     }
   }
 
-  func completePersonalSign(with result: Result<String, MetaMaskTransportError>) {
-    personalSignContinuation?.resume(returning: result)
-    personalSignContinuation = nil
+  func completePersonalSign(messageHex: String, with result: Result<String, MetaMaskTransportError>) {
+    personalSignContinuations.removeValue(forKey: messageHex)?.resume(returning: result)
   }
 }
 

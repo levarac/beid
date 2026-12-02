@@ -345,6 +345,9 @@ B005 には v1 の未署名 `eventInfoHint` に加えて、barnard の **v2 署�
 relay の規範は barnard spec 134 を正本とする。ここでは再記述せず、以降の
 「unauthenticated hint」は v1、またはまだ検証されていない候補についての記述として読む。
 
+The [receive-state decision](../decisions/issue-392-receive-model.md#2-nearby-join-and-the-retired-fallback)
+records beid's nearby-join policy and the retired v1 fallback.
+
 ### 5.1 UI element and labeling
 
 A new, bounded list on `SensingView` (§3.1 step 3), each row showing
@@ -455,6 +458,26 @@ suggested smaller cap or synthesize an overflow row. It projects every
 candidate in the already-bounded shared snapshot, in shared order, matching
 Android; `additionalEventsOmitted` is not rendered in this slice. Overflow is
 tracked jointly for both platforms in beid#450.
+
+### 5.4 Participant relay consumer
+
+beid applies the same B005 v2 receive checks to a participant relay as to an
+organizer's direct broadcast. A relayed event appears as an ordinary candidate
+and uses the same explicit-tap join and eligibility rules. Hop count stays
+internal to relay decisions and diagnostics. Event ranking and participation
+counts exclude hop count and relay density. The relay path is independent of
+observation recording, signing, and submission.
+
+For re-broadcast, beid supplies Barnard with a verifier tied to the current
+joined event. It requires a locally `REGISTRY_VERIFIED` candidate, agreement
+on the canonical Event ID, and the same signed envelope bytes that the host
+retained after registry verification. The host rechecks agreement against its
+cached authenticated definition and refuses when that evidence is missing.
+Barnard preserves the signed envelope, updates the delivery hop, and owns
+relay selection, lease, and expiry under
+[spec 134](https://github.com/levarac/barnard/blob/v0.9.2/specs/134-b005-participant-relay/spec.md).
+See the [receive-state decision](../decisions/issue-392-receive-model.md) for
+the approval conditions and the history of the nearby-join fallback.
 
 ## 6. Serving side
 

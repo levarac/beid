@@ -16,14 +16,14 @@ final class DeviceSecretUnavailableTests: XCTestCase {
   func testChangedKeyDiscardCopyExplainsTheEstablishedCause() {
     XCTAssertEqual(
       EventSigningKeyFailure.changed.message,
-      "A record from an earlier session could not be saved because this device's signing key changed. It was discarded."
+      "This device's signing key changed, so part of an earlier session couldn't be signed. Unsigned observations won't be sent. Any Record from that session stays in Records on this device."
     )
   }
 
   func testUnverifiableDiscardCopyUsesCatalogEntry() {
     XCTAssertEqual(
-      Bundle.main.localizedString(forKey: "eventSigningKeyFailure.unverifiable", value: nil, table: nil),
-      "A record from an earlier session could not be checked and was discarded."
+      EventSigningKeyFailure.unverifiable.message,
+      "Part of an earlier session couldn't be checked against this device's signing key, so it won't be signed or sent. Any Record from that session stays in Records on this device."
     )
   }
 
@@ -44,9 +44,11 @@ final class DeviceSecretUnavailableTests: XCTestCase {
   }
 
   func testSigningKeyDiscardCopyUsesCatalogEntries() {
-    XCTAssertEqual(EventSigningKeyFailure.changed.title, "Earlier record discarded")
+    XCTAssertEqual(EventSigningKeyFailure.changed.title, "Earlier session not fully signed")
+    XCTAssertEqual(EventSigningKeyFailure.unverifiable.title, "Earlier session not fully signed")
     for (failure, key) in [
       (EventSigningKeyFailure.changed, "eventSigningKeyFailure.changed"),
+      (.unverifiable, "eventSigningKeyFailure.unverifiable"),
       (.discardFailed, "eventSigningKeyFailure.discardFailed")
     ] {
       let localized = Bundle.main.localizedString(forKey: key, value: nil, table: nil)

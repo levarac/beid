@@ -520,6 +520,12 @@ final class AppCoordinator: ObservableObject {
     if hasCompletedOnboardingPersisted {
       restoreAfterOnboarding()
     }
+    #if DEBUG
+    let captureArguments = ProcessInfo.processInfo.arguments
+    if captureArguments.contains("-beid-ui-test"), captureArguments.contains("-beid-now-capture") {
+      screen = .home
+    }
+    #endif
   }
 
   deinit {
@@ -544,13 +550,12 @@ final class AppCoordinator: ObservableObject {
     return userDefaults.bool(forKey: Self.hasCompletedOnboardingKey)
   }
 
-  /// Same launch-argument gate as `hasCompletedOnboardingPersisted` above,
-  /// applied to the default `ProofStore` instead of the onboarding flag —
-  /// beid#244. `#if DEBUG` means Release builds (which never receive
-  /// `-beid-ui-test`) cannot reach this regardless of the argument check.
+  /// Reset the default store for independent UI-test launches (beid#244).
+  /// Use `-beid-keep-store` on a relaunch to skip the reset and fixture seeding.
   private var shouldResetProofStoreForUITesting: Bool {
     #if DEBUG
-    return ProcessInfo.processInfo.arguments.contains("-beid-ui-test")
+    let arguments = ProcessInfo.processInfo.arguments
+    return arguments.contains("-beid-ui-test") && !arguments.contains("-beid-keep-store")
     #else
     return false
     #endif
@@ -592,7 +597,20 @@ final class AppCoordinator: ObservableObject {
       peersVerified: 4, eventCode: "ACTIVE-EVENT"
     ))
     if isEvents {
-      sensingCoordinator.injectHomeRecordingForUITesting()
+      if arguments.contains("-beid-now-capture-sealed"),
+         let record = proofStore.proofs.first(where: { $0.eventCode == "ACTIVE-EVENT" }) {
+        // Presentation-only sample: this does not exercise signing or STOP.
+        homeDiscoveryHeldAfterStop = true
+        stoppedSessionRecordID = record.id
+        sealedSnapshot = SensingSealedSnapshot(
+          recordID: record.id,
+          event: EventSession(id: "ACTIVE-EVENT", name: record.eventName, venue: nil),
+          aggregate: nil, detectedDeviceCount: record.peersVerified,
+          firstSightingAt: nil, sealedAt: record.date, isDemo: true
+        )
+      } else {
+        sensingCoordinator.injectHomeRecordingForUITesting()
+      }
     }
     #endif
   }
@@ -670,6 +688,8 @@ final class AppCoordinator: ObservableObject {
       ? "International Community Gathering and Technology Festival Tokyo 2026"
       : "ETH Tokyo 2026"
     let starts: [TimeInterval] = [1_774_486_920, 1_774_498_500, 1_774_510_200]
+    let reportID = UUID(uuidString: "00000000-0000-4000-8000-000000000639")!
+    let linkObservedWindow = hasReport && arguments.contains("-beid-report-delivery-time-observed-window")
     let deviceCounts = [23, 18, 31]
     for (index, start) in starts.enumerated() {
       let proof = Proof(
@@ -689,14 +709,15 @@ final class AppCoordinator: ObservableObject {
         )
       } else if hasReport || index < 2 {
         sensingCoordinator.injectEventDetailSnapshotForUITesting(
-          proofId: proof.id, deviceCount: deviceCounts[index], windowIndex: Int64(start / 900)
+          proofId: proof.id, deviceCount: deviceCounts[index], windowIndex: Int64(start / 900),
+          reportID: linkObservedWindow && index == 0 ? reportID : nil
         )
       }
     }
 
     if hasReport {
       let record = ReportSubmissionRecord(
-        id: UUID(uuidString: "00000000-0000-4000-8000-000000000639")!,
+        id: reportID,
         eventCode: eventCode,
         endpoint: "https://example.invalid/observations",
         receiptPublicKeyHex: String(repeating: "a", count: 64),
@@ -711,6 +732,15 @@ final class AppCoordinator: ObservableObject {
       )
       do {
         try reportSubmissionStore.add(record)
+        let hasDeliveryTime = arguments.contains("-beid-record-delivery-time-fixture")
+        if hasDeliveryTime ||
+            arguments.contains("-beid-record-legacy-delivery-time-fixture") {
+          try reportSubmissionStore.storeReceipt(
+            for: record.id,
+            signedReceiptHex: String(repeating: "ab", count: 24),
+            sentAt: hasDeliveryTime ? Date(timeIntervalSince1970: 1_774_487_280) : nil
+          )
+        }
       } catch {
         assertionFailure("Unable to seed isolated Event Detail submission fixture: \(error)")
       }
