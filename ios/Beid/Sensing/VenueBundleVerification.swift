@@ -118,7 +118,7 @@ enum VenueKotlinBytes {
 
 /// Public source artifacts, safe to persist. They must be imported again after
 /// restart; persistence is not a cache of verification or a serving permit.
-struct VenuePublicArtifact: Equatable {
+struct VenuePublicArtifact: Equatable, Sendable {
   let bundleBytes: Data
   let handoffBytes: Data
 }
@@ -133,7 +133,7 @@ struct VenueArtifactIdentity: Equatable {
 /// envelope, prove current eligibility, or establish event-wide coverage.
 /// EventDefinitionV1 has no display name; only an SDK-verified permit has one.
 /// No production construction path exists in the initial interface commit.
-final class VenueImportedBundle {
+final class VenueImportedBundle: Sendable {
   let identity: VenueArtifactIdentity
   let publicArtifact: VenuePublicArtifact
   /// End of the complete, signature-checked chain, not the current ENIN permit.
@@ -158,7 +158,7 @@ enum VenueVerificationScope: Equatable {
 /// choose another slice, or call this evidence of a successful radio effect.
 /// Only this file can construct a production permit; the initial interface
 /// commit intentionally contains no production verification implementation.
-final class VenueServePermit {
+final class VenueServePermit: Sendable {
   let identity: VenueArtifactIdentity
   let container: Data
   let displayName: String
@@ -198,12 +198,12 @@ final class VenueServePermit {
   }
 }
 
-enum VenueImportResult {
+enum VenueImportResult: Sendable {
   case imported(VenueImportedBundle)
   case rejected(VenueImportFailure)
 }
 
-enum VenueServingDecision {
+enum VenueServingDecision: Sendable {
   case permitted(VenueServePermit)
   case blocked(VenueServingRejection)
 }
@@ -469,7 +469,21 @@ enum VenueBundleVerificationLogic {
 @MainActor
 final class ProductionVenueBundleVerifier: VenueBundleVerifying {
   private let registryClient: ExportedKotlinPackages.org.levarac.parallax.registry.RegistryClient?
-  private let nameValidator: any BarnardB005DisplayNameNormalizing
+  private let nameValidator: any BarnardB005DisplayNameNormalizing & Sendable
+
+  private struct NativeNameValidator: BarnardB005DisplayNameNormalizing, Sendable {
+    func isNormalizedNFC(_ value: String) -> Bool {
+      BarnardB005NativeDisplayNameNormalizer().isNormalizedNFC(value)
+    }
+  }
+
+  // Swift Export omits Sendable. The resolution, registry context and read
+  // key are immutable Kotlin snapshots, and verification only reads them.
+  private struct RegistrySnapshot: @unchecked Sendable {
+    let resolution: ExportedKotlinPackages.org.levarac.parallax.registry.RegistryResolution
+  }
+
+  private typealias RegistryResolver = @MainActor @Sendable (String) async -> RegistrySnapshot?
 
   /// Owns one registry read's continuation and request handle. Cancellation
   /// is allowed to race the SDK callback, so completion is guarded here
@@ -549,37 +563,36 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
 
   init(
     registryClient: ExportedKotlinPackages.org.levarac.parallax.registry.RegistryClient?,
-    nameValidator: any BarnardB005DisplayNameNormalizing = BarnardB005NativeDisplayNameNormalizer()
+    nameValidator: any BarnardB005DisplayNameNormalizing & Sendable = NativeNameValidator()
   ) {
     self.registryClient = registryClient
     self.nameValidator = nameValidator
   }
 
   func importBundle(bundleBytes: Data, handoffBytes: Data) async -> VenueImportResult {
-    // Hex, not a constructed ByteArray: Swift Export's ByteArray constructor
-    // is a fatalError() stub in this toolchain (confirmed by reading the
-    // generated bridging source at
-    // shared/build/SwiftExport/iosSimulatorArm64/Debug/files/KotlinStdlib/KotlinStdlib.swift),
-    // so decodeVenueBundleHex/decodeVenueHandoffHex are the only working path
-    // a Swift caller has into these decoders. See their doc comments in
-    // VenueBundleCodec.kt.
-    guard
-      let bundle = ExportedKotlinPackages.org.levarac.parallax.venue.decodeVenueBundleHex(
-        hex: Self.hexString([UInt8](bundleBytes))
-      ),
-      let handoff = ExportedKotlinPackages.org.levarac.parallax.venue.decodeVenueHandoffHex(
-        hex: Self.hexString([UInt8](handoffBytes))
-      )
-    else {
-      return .rejected(.malformedOrOutOfBounds)
-    }
+    await Self.verifyImport(
+      artifact: VenuePublicArtifact(bundleBytes: bundleBytes, handoffBytes: handoffBytes),
+      nameValidator: nameValidator,
+      resolveRegistry: { await self.resolveRegistry(eventIdHex: $0) }
+    )
+  }
 
-    switch await verifyIdentity(bundle: bundle, handoff: handoff) {
+  // Stay in the caller's task so the registry request sees its cancellation.
+  @concurrent
+  private nonisolated static func verifyImport(
+    artifact: VenuePublicArtifact,
+    nameValidator: any BarnardB005DisplayNameNormalizing & Sendable,
+    resolveRegistry: RegistryResolver
+  ) async -> VenueImportResult {
+    switch await Self.verifyIdentity(artifact: artifact, resolveRegistry: resolveRegistry) {
+    case .malformed:
+      return .rejected(.malformedOrOutOfBounds)
     case .noClient:
       return .rejected(.registryUnavailable)
     case .rejected(let code):
       return .rejected(VenueBundleVerificationLogic.importFailure(forIdentityCode: code) ?? .definitionRejected)
     case .ok(let identity):
+      let bundle = identity.bundle
       // Identity is sound, but this host serves open events only. Refusing
       // here rather than at serving time is what makes the outcome legible:
       // the operator is told when they load the pack.
@@ -601,7 +614,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
           definitionSequence: bundle.definitionSequence,
           bundleDigestHex: Self.hexString(Self.swiftBytes(fromKotlin: bundle.bundleDigest.toByteArray()))
         ),
-        publicArtifact: VenuePublicArtifact(bundleBytes: bundleBytes, handoffBytes: handoffBytes),
+        publicArtifact: artifact,
         broadcastUntilUnixSeconds: schedule.requiredEndEnin * Int64(schedule.eninSeconds),
         registrarHex: identity.definition.registrarHex
       ))
@@ -609,7 +622,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
   }
 
   /// Barnard owns decoding/signatures/agreement; shared owns the complete schedule.
-  private static func importSchedule(
+  private nonisolated static func importSchedule(
     bundle: ExportedKotlinPackages.org.levarac.parallax.venue.VenueBundle,
     definition: BarnardEventDefinitionV1,
     nameValidator: any BarnardB005DisplayNameNormalizing
@@ -642,53 +655,62 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
     guard case .available(let now) = clock else {
       return .blocked(VenueServingRejection(reason: .clockUnavailable)!)
     }
-    guard
-      let bundle = ExportedKotlinPackages.org.levarac.parallax.venue.decodeVenueBundleHex(
-        hex: Self.hexString([UInt8](imported.publicArtifact.bundleBytes))
-      ),
-      let handoff = ExportedKotlinPackages.org.levarac.parallax.venue.decodeVenueHandoffHex(
-        hex: Self.hexString([UInt8](imported.publicArtifact.handoffBytes))
-      )
-    else {
-      // The receipt's own stored bytes no longer decode. This can only
-      // follow corruption after a successful import; there is no dedicated
-      // outcome for it, so it is treated as an unavailable source of truth
-      // rather than invented as a new case.
-      return .blocked(VenueServingRejection(reason: .registryUnavailable)!)
-    }
+    return await Self.verifyServing(
+      artifact: imported.publicArtifact, now: now, nameValidator: nameValidator,
+      resolveRegistry: { await self.resolveRegistry(eventIdHex: $0) }
+    )
+  }
 
-    switch await verifyIdentity(bundle: bundle, handoff: handoff) {
-    case .noClient:
+  @concurrent
+  private nonisolated static func verifyServing(
+    artifact: VenuePublicArtifact,
+    now: Int64,
+    nameValidator: any BarnardB005DisplayNameNormalizing & Sendable,
+    resolveRegistry: RegistryResolver
+  ) async -> VenueServingDecision {
+    switch await Self.verifyIdentity(artifact: artifact, resolveRegistry: resolveRegistry) {
+    case .malformed, .noClient:
       return .blocked(VenueServingRejection(reason: .registryUnavailable)!)
     case .rejected(let code):
       return .blocked(Self.reimportFailureRejection(forIdentityCode: code))
     case .ok(let identity):
-      return await evaluateCurrentLease(identity: identity, bundle: bundle, now: now)
+      return Self.evaluateCurrentLease(identity: identity, now: now, nameValidator: nameValidator)
     }
   }
 
   // MARK: - Identity
 
   private enum IdentityOutcome {
+    case malformed
     case ok(ExportedKotlinPackages.org.levarac.parallax.venue.VenueBundleIdentity)
     case rejected(String)
-    /// No registry client is configured at all (e.g. missing Info.plist
-    /// reader address). Distinct from a configured client whose read
-    /// failed, which still reaches `verifyVenueBundleIdentity` and comes
-    /// back as `.rejected("registry_unavailable")`.
+    /// No client is configured, or cancellation completed the request
+    /// before a response arrived. A failure response still goes through
+    /// `verifyVenueBundleIdentity`.
     case noClient
   }
 
-  private func verifyIdentity(
-    bundle: ExportedKotlinPackages.org.levarac.parallax.venue.VenueBundle,
-    handoff: ExportedKotlinPackages.org.levarac.parallax.venue.VenueHandoff
+  private nonisolated(nonsending) static func verifyIdentity(
+    artifact: VenuePublicArtifact,
+    resolveRegistry: RegistryResolver
   ) async -> IdentityOutcome {
+    // The hex entry points handle conversion to Kotlin ByteArray. Swift
+    // Export's ByteArray constructor is a fatalError() stub in this toolchain.
+    guard
+      let bundle = ExportedKotlinPackages.org.levarac.parallax.venue.decodeVenueBundleHex(
+        hex: Self.hexString([UInt8](artifact.bundleBytes))
+      ),
+      let handoff = ExportedKotlinPackages.org.levarac.parallax.venue.decodeVenueHandoffHex(
+        hex: Self.hexString([UInt8](artifact.handoffBytes))
+      )
+    else { return .malformed }
+
     let eventIdHex = Self.hexString(Self.swiftBytes(fromKotlin: bundle.eventId.toByteArray()))
-    guard let resolution = await resolveRegistry(eventIdHex: eventIdHex) else {
+    guard let snapshot = await resolveRegistry(eventIdHex) else {
       return .noClient
     }
     let check = ExportedKotlinPackages.org.levarac.parallax.venue.verifyVenueBundleIdentity(
-      bundle: bundle, handoff: handoff, registry: resolution
+      bundle: bundle, handoff: handoff, registry: snapshot.resolution
     )
     if let identity = check.identity { return .ok(identity) }
     return .rejected(check.failureCode ?? "unknown")
@@ -696,11 +718,11 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
 
   private func resolveRegistry(
     eventIdHex: String
-  ) async -> ExportedKotlinPackages.org.levarac.parallax.registry.RegistryResolution? {
+  ) async -> RegistrySnapshot? {
     guard let registryClient else { return nil }
     let operation = RegistryResolutionOperation()
     return await withTaskCancellationHandler(operation: {
-      await withCheckedContinuation {
+      let resolution = await withCheckedContinuation {
         (continuation: CheckedContinuation<
           ExportedKotlinPackages.org.levarac.parallax.registry.RegistryResolution?, Never
         >) in
@@ -714,6 +736,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
           operation.setRequest(BarnardVenueRegistryRequest(request))
           if Task.isCancelled { operation.cancel() }
         }
+      return resolution.map(RegistrySnapshot.init)
     }, onCancel: {
       Task { @MainActor in operation.cancel() }
     })
@@ -733,7 +756,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
   /// serving"). `registry_unavailable`/`registry_source_mismatch` are the
   /// two that can genuinely change between calls (a network flake, or a
   /// reconfigured reader address) and map to `.registryUnavailable`.
-  private static func reimportFailureRejection(forIdentityCode code: String) -> VenueServingRejection {
+  private nonisolated static func reimportFailureRejection(forIdentityCode code: String) -> VenueServingRejection {
     let reason: VenueServingBlock =
       switch code {
       case "registry_unavailable", "registry_source_mismatch": .registryUnavailable
@@ -767,11 +790,12 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
   /// signed schedule coverage. This method therefore keeps its responsibility
   /// narrow: re-verify the selected current lease through Barnard at the live
   /// clock ENIN and ask shared code which current lease is eligible.
-  private func evaluateCurrentLease(
+  private nonisolated static func evaluateCurrentLease(
     identity: ExportedKotlinPackages.org.levarac.parallax.venue.VenueBundleIdentity,
-    bundle: ExportedKotlinPackages.org.levarac.parallax.venue.VenueBundle,
-    now: Int64
-  ) async -> VenueServingDecision {
+    now: Int64,
+    nameValidator: any BarnardB005DisplayNameNormalizing
+  ) -> VenueServingDecision {
+    let bundle = identity.bundle
     let barnardDefinition: BarnardEventDefinitionV1
     switch Self.barnardDefinition(from: identity.definition) {
     case .usable(let definition):
@@ -896,7 +920,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
   /// The one place a `shared/` `EventDefinition` is read into the classifier,
   /// so `importBundle` and `evaluate` cannot drift apart on what "gated"
   /// means.
-  private static func definitionProjection(
+  private nonisolated static func definitionProjection(
     of definition: ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinition
   ) -> VenueBundleVerificationLogic.DefinitionProjection {
     VenueBundleVerificationLogic.definitionProjection(
@@ -904,7 +928,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
     )
   }
 
-  private static func barnardDefinition(
+  private nonisolated static func barnardDefinition(
     from definition: ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinition
   ) -> DefinitionOutcome {
     switch Self.definitionProjection(of: definition) {
@@ -938,15 +962,15 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
 
   // MARK: - Byte/hex conversions
 
-  private static func swiftBytes(fromKotlin bytes: ExportedKotlinPackages.kotlin.ByteArray) -> [UInt8] {
+  private nonisolated static func swiftBytes(fromKotlin bytes: ExportedKotlinPackages.kotlin.ByteArray) -> [UInt8] {
     VenueKotlinBytes.swiftBytes(bytes)
   }
 
-  private static func hexString(_ bytes: [UInt8]) -> String {
+  private nonisolated static func hexString(_ bytes: [UInt8]) -> String {
     VenueKotlinBytes.hexString(bytes)
   }
 
-  private static func bytes(fromHex hex: String) -> [UInt8]? {
+  private nonisolated static func bytes(fromHex hex: String) -> [UInt8]? {
     let clean = hex.hasPrefix("0x") || hex.hasPrefix("0X") ? String(hex.dropFirst(2)) : hex
     guard clean.count % 2 == 0 else { return nil }
     var result: [UInt8] = []
@@ -961,7 +985,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
     return result
   }
 
-  private static func sha256Hex(_ bytes: [UInt8]) -> String {
+  private nonisolated static func sha256Hex(_ bytes: [UInt8]) -> String {
     SHA256.hash(data: Data(bytes)).map { String(format: "%02x", $0) }.joined()
   }
 }
