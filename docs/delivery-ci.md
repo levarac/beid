@@ -186,7 +186,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     to request the 17 UI tests and all unit tests even on smoke or independent
     paths. Gate runs use two UI shards and one unit job after the build.
     On the first workflow attempt of a release/1.1.0 pull request running
-    the 18-test gate, a Class A failure can repeat its original lane once on a
+    the 17-test gate, a Class A failure can repeat its original lane once on a
     new simulator in the same job. Class A means an app launch or termination
     failure reported by the runner, a simulator boot failure with an explicit
     boot diagnostic, or a test host stall reported before any test body

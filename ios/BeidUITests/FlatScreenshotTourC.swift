@@ -125,6 +125,8 @@ final class FlatScreenshotTourC: XCTestCase {
       app.buttons["home.open-details"].assertHittable()
       app.buttons["home.open-details"].tap()
       app.descendants(matching: .any)["scan.sensing-session"].assertExists()
+      app.staticTexts["ETH Tokyo 2026"].assertExists()
+      if code == "05a3" { app.buttons["scan.first-time.about"].assertExists() }
       XCTAssertFalse(app.descendants(matching: .any)["scan.sealed"].exists)
       app.terminate()
     }
@@ -292,6 +294,38 @@ final class FlatScreenshotTourC: XCTestCase {
       )
       XCTAssertGreaterThanOrEqual(unavailableResults.count, 2)
     }
+  }
+
+  func testRecordDetailShowsObservedDeliveryTime() {
+    let sentAt = Date(timeIntervalSince1970: 1_774_487_280)
+    assertRecordDeliveryTime(
+      fixture: ["-beid-record-delivery-time-fixture"],
+      expected: sentAt.formatted(date: .abbreviated, time: .shortened)
+    )
+  }
+
+  func testRecordDetailShowsUnavailableDeliveryTimeForLegacyReceipt() {
+    assertRecordDeliveryTime(
+      fixture: ["-beid-record-legacy-delivery-time-fixture"],
+      expected: "NOT YET AVAILABLE"
+    )
+  }
+
+  func testRecordDetailShowsUnavailableDeliveryTimeForPendingReport() {
+    assertRecordDeliveryTime(fixture: [], expected: "NOT YET AVAILABLE")
+  }
+
+  private func assertRecordDeliveryTime(fixture: [String], expected: String) {
+    let app = launchEventDetailFixture(extraArguments: ["-beid-report-links-701"] + fixture)
+    let record = app.buttons["event-detail.proof.1"]
+    record.scrollToHittable(in: app)
+    record.tap()
+    let detail = app.scrollViews["proof.detail.content"]
+    detail.assertExists()
+    let time = detail.staticTexts.matching(identifier: "record.ladder.2")
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "DELIVERY TIME, ")).firstMatch
+    time.scrollToHittable(in: app, within: detail)
+    XCTAssertEqual(time.label, "DELIVERY TIME, \(expected)")
   }
 
   func testRecordDetailKeepsLongEventNameAvailable() {
