@@ -750,6 +750,59 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertEqual(engine.stopDiscoveryScanCallCount, 1)
   }
 
+  func testBackgroundedStandbyJoinStopsDiscoveryAfterRefusal() async throws {
+    let validUntilEpochSeconds = Int64(Date().timeIntervalSince1970)
+    var nowEpochMillis = validUntilEpochSeconds * 1_000 + 900
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .answersLate
+    let sensing = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      nearbyDiscoveryStore: makeNearbyDiscoveryStore(
+        observedAtEpochMillis: nowEpochMillis,
+        validFromEpochSeconds: validUntilEpochSeconds - 60,
+        validUntilEpochSeconds: validUntilEpochSeconds
+      ),
+      nearbyDiscoveryClock: { nowEpochMillis }
+    )
+    sensing.useDemoEventMode = false
+    let defaults = UserDefaults(suiteName: "StandbyJoinRefusalTests.\(UUID().uuidString)")!
+    let app = AppCoordinator(sensingCoordinator: sensing, registryClient: nil, userDefaults: defaults)
+    app.screen = .home
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+    XCTAssertEqual(engine.startDiscoveryScanCallCount, 1)
+    XCTAssertTrue(app.homeStandbyDiscoveryActive)
+
+    let card = try XCTUnwrap(NearbyEventCardListPresentation(
+      candidates: sensing.nearbyEventCandidates,
+      nowEpochSeconds: sensing.nearbyDiscoveryNowEpochSeconds
+    ).cards.first)
+    XCTAssertEqual(card.joinActionEventCodeHashHex, nearbyVectorHashHex)
+    app.joinNearbyEventFromHome(card)
+    XCTAssertTrue(app.scanPresented)
+    XCTAssertTrue(engine.isHoldingPermissionRequest)
+    XCTAssertEqual(sensing.phase, .sensing)
+
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+    app.updateHomeStandby(isVisible: false, isSceneActive: false)
+    XCTAssertFalse(app.homeStandbyDiscoveryActive)
+    XCTAssertEqual(engine.stopDiscoveryScanCallCount, 0, "The in-flight join still needs discovery")
+
+    // The verified registration expires before the held permission grant resumes the join.
+    nowEpochMillis += 100
+    let refused = expectation(description: "The refused join returns the session to idle")
+    let observation = sensing.$phase.first { $0 == .idle }.sink { _ in refused.fulfill() }
+    defer { observation.cancel() }
+    engine.grantHeldPermissionRequest()
+    await fulfillment(of: [refused], timeout: 1)
+
+    XCTAssertEqual(sensing.joinRefusal, .definitionNotEligible)
+    XCTAssertEqual(sensing.joinRefusalReasonKey, "event_not_active")
+    XCTAssertEqual(sensing.phase, .idle)
+    XCTAssertFalse(engine.didJoin)
+    XCTAssertEqual(engine.stopDiscoveryScanCallCount, 1, "Refusal must stop standby discovery while Now is backgrounded")
+  }
+
   func testSuccessfulNearbyJoinTransfersDiscoveryScanOwnershipToAutomaticOperation() async throws {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted
