@@ -288,8 +288,9 @@ private struct NowHomeView: View {
       }
       if !coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
         && !nearby.cards.contains(where: { $0.joinActionEventCodeHashHex != nil }) {
-        BeidTextControl("HOW SENSING WORKS", glyph: .trailing("→", announcing: "How sensing works"),
-                      labelColor: DS.Color.textSecondary) { showAboutSensing = true }
+        BeidTextControl("HOW SENSING WORKS", glyph: .trailing("→", announcing: "How sensing works")) {
+          showAboutSensing = true
+        }
         .accessibilityIdentifier("home.aboutSensing")
       }
       #if DEBUG
