@@ -201,6 +201,7 @@ final class StubOperatorServer {
   private var _postBodies: [Data] = []
   private var _requestPaths: [String] = []
   private var holdResponses: Bool
+  private let holdSuccessfulPostResponses: Bool
   private var heldResponses: [(NWConnection, Data)] = []
   private var activeRequests = 0
   private var maximumActiveRequests = 0
@@ -394,6 +395,7 @@ final class StubOperatorServer {
     signingPublicKey: Data,
     transientPostFailures: Int = 0,
     holdResponses: Bool = false,
+    holdSuccessfulPostResponses: Bool = false,
     terminalPostFailures: Int = 0,
     terminalStatus: Int = 422,
     port: NWEndpoint.Port = .any
@@ -405,6 +407,7 @@ final class StubOperatorServer {
     self.terminalPostFailures = terminalPostFailures
     self.terminalStatus = terminalStatus
     self.holdResponses = holdResponses
+    self.holdSuccessfulPostResponses = holdSuccessfulPostResponses
     listener = try NWListener(using: .tcp, on: port)
   }
 
@@ -612,7 +615,7 @@ final class StubOperatorServer {
     headers += "Content-Length: \(response.body.count)\r\nConnection: close\r\n\r\n"
     var wire = Data(headers.utf8)
     wire.append(response.body)
-    if holdResponses {
+    if holdResponses || (holdSuccessfulPostResponses && response.status == 201) {
       heldResponses.append((connection, wire))
     } else {
       send(wire, on: connection)

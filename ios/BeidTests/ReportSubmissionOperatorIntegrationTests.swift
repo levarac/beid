@@ -518,7 +518,8 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
       eventId: try XCTUnwrap(Data(hexEncoded: eventIdHex)),
       signingPrivateKey: receiptPrivateKey,
       signingPublicKey: receiptPublicKey,
-      transientPostFailures: 1
+      transientPostFailures: 1,
+      holdSuccessfulPostResponses: true
     )
     defer { server.stop() }
     let endpoint = try await server.start()
@@ -554,16 +555,25 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     runtime.submitPending()
     XCTAssertEqual(server.postCount, 1)
     XCTAssertEqual(server.getCount, 0)
+    let retryStartedAt = Date()
     scheduler.advance(by: 2)
     runtime.submitPending()
     runtime.submitPending()
     entry.action()
     try await server.waitFor(postCount: 2, getCount: 1)
+    XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).records.first?.submissionState, .submitting)
+    let responseReleasedAt = Date()
+    server.releaseResponses()
     try await waitForSubmissionState(.accepted, at: fileURL, server: server)
     XCTAssertEqual(server.postCount, 2, server.diagnostics)
     XCTAssertEqual(server.getCount, 1, server.diagnostics)
     XCTAssertEqual(server.postBodies[0], server.postBodies[1], "retry must reuse the exact signed bytes")
     XCTAssertTrue(scheduler.entries.allSatisfy(\.cancelled))
+    struct StoredDeliveryTime: Decodable { let sentAt: Date? }
+    let stored = try JSONDecoder().decode([StoredDeliveryTime].self, from: Data(contentsOf: fileURL))
+    let sentAt = try XCTUnwrap(stored.first?.sentAt, "The accepted retry has an observed send time")
+    XCTAssertGreaterThanOrEqual(sentAt, retryStartedAt, "The failed first POST must not supply the time")
+    XCTAssertLessThanOrEqual(sentAt, responseReleasedAt, "A delayed receipt must not supply the time")
   }
 
   func testDelayedPreparationStillSchedulesRetryAndStoresReceipt() async throws {
@@ -1020,6 +1030,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     let restored = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first)
     XCTAssertEqual(restored.submissionState, .accepted)
     XCTAssertNotNil(restored.acceptanceReceiptHex)
+    XCTAssertNil(restored.sentAt, "Receipt recovery cannot establish the original POST time")
     XCTAssertEqual(server.postCount, 1, "relaunch lookup must prevent a duplicate POST")
   }
   #endif
