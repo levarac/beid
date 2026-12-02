@@ -417,11 +417,7 @@ private struct RecordEvidenceLadder: View {
               value: submissionOperatorOrigin(record.endpoint) ?? String(localized: "NOT YET AVAILABLE")
             )
             evidence("DELIVERY", value: ReportDetailPresentation(record: record).delivery)
-            let sentAt = received ? record.sentAt : nil
-            evidence(
-              "DELIVERY TIME",
-              value: sentAt?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "NOT YET AVAILABLE")
-            )
+            evidence("DELIVERY TIME", value: ReportDetailPresentation.deliveryTime(for: record))
             .accessibilityElement(children: .combine)
           } else if received, let receipt = record.acceptanceReceiptHex {
             evidence("ACCEPTANCE RECEIPT", value: receipt)
