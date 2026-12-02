@@ -288,6 +288,8 @@ enum VenueBundleVerificationLogic {
   /// `EventJoinMode` is a `shared/` enum with two cases today; B005 encodes
   /// join mode as a single byte, 0 or 1. A future third case must fail
   /// closed (`nil`) rather than silently guess a byte for it.
+  /// Swift Export exposes the entries as static properties of a class.
+  /// The plain `default` covers every unmatched value of the optional.
   static func barnardJoinMode(
     _ mode: ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode?
   ) -> UInt8? {
@@ -295,7 +297,7 @@ enum VenueBundleVerificationLogic {
     case .OPEN: return 0
     case .GATED: return 1
     case nil: return nil
-    @unknown default: return nil
+    default: return nil
     }
   }
 
@@ -348,25 +350,9 @@ enum VenueBundleVerificationLogic {
   /// Maps `shared/`'s verdict onto this file's vocabulary. A case `shared/`
   /// adds later fails closed to `.unusable` rather than being guessed at.
   ///
-  /// The `default` is a plain one, not `@unknown default`. Swift Export does
-  /// not render a Kotlin enum as a Swift enum: it becomes a final class whose
-  /// entries are static properties (see `BeidSharedKit.swift`), so the
-  /// compiler cannot prove this switch exhaustive.
-  ///
-  /// `@unknown` is rejected HERE specifically because this switch's subject is
-  /// that class, and `@unknown` has to attach to an enum. It is not a rule
-  /// about exported types in general: `barnardJoinMode` above switches over
-  /// `EventJoinMode?`, and an Optional IS a Swift enum, so `@unknown` has
-  /// something to attach to there and compiles.
-  ///
-  /// It does not follow that it does anything. `EventJoinMode` is itself an
-  /// exported class, not an enum (`BeidSharedKit.swift:2880`), so nothing
-  /// enumerates its cases and that `@unknown default` cannot warn when one is
-  /// added — despite the annotation, that switch still draws `warning: switch
-  /// must be exhaustive` with `note: add missing case: '.some(_)'`, which is
-  /// the compiler saying it can see Optional's structure and not the wrapped
-  /// class's cases. Both arms are fail-closed catch-alls and nothing more.
-  /// Leave it in place, but do not credit it with warning anyone.
+  /// Like `barnardJoinMode`, this uses a plain `default`. The Kotlin enum
+  /// reaches Swift as a class with static entries, so the compiler cannot
+  /// check coverage of individual entries.
   ///
   /// A third `EventJoinMode` case is caught on the Kotlin side instead:
   /// `classifyVenueDefinition`'s `when` covers `GATED`, `OPEN` and `null`
