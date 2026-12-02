@@ -205,6 +205,9 @@ final class MetaMaskConnector: ObservableObject, WalletConnector {
       return .failure(.relayFailure("MetaMask is not installed"))
     }
 
+    // Supersession leaves the wallet session intact. Resolve the previous
+    // request now so late transport responses cannot change its outcome.
+    signGate?.finish(.failure(.cancelled))
     let attemptID = UUID()
     signAttemptID = attemptID
 
