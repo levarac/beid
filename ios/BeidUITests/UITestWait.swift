@@ -425,6 +425,12 @@ extension XCUIElement {
 }
 
 extension XCUIApplication {
+  /// Keep the app's unified log while removing the duplicate stderr stream.
+  func launchBeid() {
+    launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
+    launch()
+  }
+
   func visibleScrollFrame(for scrollFrame: CGRect, ignoringBackgroundTabBar: Bool = false) -> CGRect {
     visibleScrollFrame(for: scrollFrame, ignoringBackgroundTabBar: ignoringBackgroundTabBar, timings: nil)
   }

@@ -30,7 +30,7 @@ final class EventMembershipUITests: XCTestCase {
 
   func testAccountSheetJoinDismissesCodeEntryAndShowsSensing() {
     app.launchArguments = ["-beid-ui-test"]
-    app.launch()
+    app.launchBeid()
 
     app.buttons["Continue"].tap()
     XCTAssertTrue(app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5))
@@ -305,7 +305,7 @@ final class EventMembershipUITests: XCTestCase {
 
   private func launchCodeProgressFixture(extraArguments: [String] = []) {
     app.launchArguments = ["-beid-ui-test", "-beid-code-entry-progress-fixture"] + extraArguments
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
