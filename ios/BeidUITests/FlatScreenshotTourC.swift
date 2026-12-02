@@ -305,19 +305,63 @@ final class FlatScreenshotTourC: XCTestCase {
     )
   }
 
+  func testDeliveryTimeMatchesAcrossRecordReportAndObservationDetails() {
+    let sentAt = Date(timeIntervalSince1970: 1_774_487_280)
+    assertDeliveryTimeAcrossDetails(
+      fixture: ["-beid-record-delivery-time-fixture"],
+      expected: sentAt.formatted(date: .abbreviated, time: .shortened)
+    )
+  }
+
   func testRecordDetailShowsUnavailableDeliveryTimeForLegacyReceipt() {
-    assertRecordDeliveryTime(
+    assertDeliveryTimeAcrossDetails(
       fixture: ["-beid-record-legacy-delivery-time-fixture"],
       expected: "NOT YET AVAILABLE"
     )
   }
 
   func testRecordDetailShowsUnavailableDeliveryTimeForPendingReport() {
-    assertRecordDeliveryTime(fixture: [], expected: "NOT YET AVAILABLE")
+    assertDeliveryTimeAcrossDetails(fixture: [], expected: "NOT YET AVAILABLE")
+  }
+
+  private func assertDeliveryTimeAcrossDetails(fixture: [String], expected: String) {
+    let args = ["-beid-report-links-701"] + fixture
+    // Without a known window, the linked report opens standalone Report Detail.
+    let app = launchEventDetailFixture(extraArguments: args)
+    let recordTime = recordDeliveryTime(in: app)
+    XCTAssertEqual(recordTime, "DELIVERY TIME, \(expected)")
+    app.navigationBars.buttons.firstMatch.tap()
+    app.staticTexts["event-detail.heading"].assertExists()
+    openReportDetail(app)
+    let reportID = app.descendants(matching: .any)["report-detail.record-id"]
+    XCTAssertTrue(reportID.label.contains(Self.linkedReportID), reportID.label)
+    let reportTime = sharedDeliveryTime(in: app)
+    app.terminate()
+
+    // With the same report mapped to a window, its evidence appears in Observation Detail.
+    let observation = launchEventDetailFixture(extraArguments: args + ["-beid-report-delivery-time-observed-window"])
+    openSession(1, in: observation)
+    let observedReportID = observation.descendants(matching: .any)["session-report.record-id"]
+    observedReportID.scrollToHittable(in: observation)
+    XCTAssertTrue(observedReportID.label.contains(Self.linkedReportID), observedReportID.label)
+    let observationTime = sharedDeliveryTime(in: observation)
+    XCTAssertEqual([reportTime, observationTime], [recordTime, recordTime],
+                   "Delivery time in Report and Observation details must match Record detail")
+  }
+
+  private func sharedDeliveryTime(in app: XCUIApplication) -> String {
+    let row = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "DELIVERY TIME, ")).firstMatch
+    row.scrollToHittable(in: app)
+    return row.label
   }
 
   private func assertRecordDeliveryTime(fixture: [String], expected: String) {
     let app = launchEventDetailFixture(extraArguments: ["-beid-report-links-701"] + fixture)
+    XCTAssertEqual(recordDeliveryTime(in: app), "DELIVERY TIME, \(expected)")
+  }
+
+  private func recordDeliveryTime(in app: XCUIApplication) -> String {
     let record = app.buttons["event-detail.proof.1"]
     record.scrollToHittable(in: app)
     record.tap()
@@ -326,7 +370,7 @@ final class FlatScreenshotTourC: XCTestCase {
     let time = detail.staticTexts.matching(identifier: "record.ladder.2")
       .matching(NSPredicate(format: "label BEGINSWITH %@", "DELIVERY TIME, ")).firstMatch
     time.scrollToHittable(in: app, within: detail)
-    XCTAssertEqual(time.label, "DELIVERY TIME, \(expected)")
+    return time.label
   }
 
   func testRecordDetailKeepsLongEventNameAvailable() {
