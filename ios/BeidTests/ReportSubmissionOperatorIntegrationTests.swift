@@ -172,9 +172,10 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     let coordinator = makeSubmissionCoordinator(cryptography: cryptography, runtime: runtime)
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "verified-definition-event", eventIdHex: eventIdHex)
-    try await waitUntil(diagnostics: { "sensing did not join" }) {
+    let joined = try await SubmissionTestWait.until {
       coordinator.relayGateJoinedEventIdHexForTesting == self.eventIdHex
     }
+    guard joined else { return XCTFail("sensing did not join") }
 
     var notices = 0
     func declineIfRequested() {
