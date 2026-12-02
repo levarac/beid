@@ -157,6 +157,64 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertEqual(server.postBodies.first, Data(hexEncoded: record.signedObservationHex))
   }
 
+  func testDecliningLimitsTheNoticeToOnceAcrossWindowClosesInOneSensingSession() async throws {
+    let server = try StubOperatorServer(
+      eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+      signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey
+    )
+    defer { server.stop() }
+    let endpoint = try await server.start()
+    let directory = try makeIsolatedDirectory(named: "beid-first-upload-sensing")
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let saved = try seedPendingRecords(count: 1, endpoint: endpoint, fileURL: fileURL)[0]
+    let cryptography = TestSensingCryptography()
+    let scheduler = ManualReportSubmissionRetryScheduler()
+    let runtime = try XCTUnwrap(makeRuntime(
+      endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+      cryptography: cryptography, fileURL: fileURL, enabled: true,
+      retryScheduler: scheduler, hasViewedFirstUploadNotice: { false }
+    ))
+    let coordinator = makeSubmissionCoordinator(cryptography: cryptography, runtime: runtime)
+    coordinator.useDemoEventMode = false
+    coordinator.startSensing(eventCode: "verified-definition-event", eventIdHex: eventIdHex)
+    try await waitUntil(diagnostics: { "sensing did not join" }) {
+      coordinator.relayGateJoinedEventIdHexForTesting == self.eventIdHex
+    }
+
+    var notices = 0
+    func declineIfRequested() {
+      if coordinator.firstUploadNoticeRequested {
+        notices += 1
+        coordinator.dismissFirstUploadNotice()
+      }
+    }
+    declineIfRequested()
+    for enin in [7, 8] {
+      for index in 0..<BeidConfig.eventConfirmThreshold {
+        coordinator.handleDetection(
+          enin: enin, rpid: "01" + String(format: "%032x", index + 1),
+          detectedDisplayId: DetectionFixture.displayId(device: index),
+          reporterRpid: "01" + String(repeating: "aa", count: 16)
+        )
+      }
+      guard case .recording = coordinator.phase else { return XCTFail("Expected active recording") }
+      coordinator.checkpointOpenWindowForBackgrounding()
+      declineIfRequested()
+      coordinator.retryPendingSubmissionsOnForeground()
+      declineIfRequested()
+    }
+    XCTAssertEqual(notices, 1, "Notice presentations per sensing session")
+    XCTAssertEqual(server.postCount, 0)
+    XCTAssertEqual(server.getCount, 0)
+    XCTAssertTrue(scheduler.entries.isEmpty)
+    XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).record(id: saved.id), saved)
+
+    _ = coordinator.stopSensing()
+    XCTAssertFalse(coordinator.firstUploadNoticeRequested)
+    coordinator.retryPendingSubmissionsOnForeground()
+    XCTAssertTrue(coordinator.firstUploadNoticeRequested, "A later natural trigger may ask again")
+  }
+
   func testStoreWriteFailuresRearmAnotherOriginsPendingRetry() async throws {
     for boundary in ["submitting", "receipt", "terminal"] {
       let failing = try StubOperatorServer(

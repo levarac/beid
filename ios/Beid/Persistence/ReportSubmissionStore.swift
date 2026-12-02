@@ -240,6 +240,7 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
 
   var isReceiptStored: Bool { acceptanceReceiptHex != nil }
   var isTerminal: Bool { terminalErrorCode != nil }
+  var isPendingSubmission: Bool { !isReceiptStored && !isTerminal && submissionState != .accepted }
 
   func hasSameObservationAndConfiguration(as other: ReportSubmissionRecord) -> Bool {
     id == other.id &&
@@ -465,9 +466,7 @@ final class ReportSubmissionStore: ObservableObject {
   }
 
   var pendingRecords: [ReportSubmissionRecord] {
-    records.filter {
-      !$0.isReceiptStored && !$0.isTerminal && $0.submissionState != .accepted
-    }
+    records.filter(\.isPendingSubmission)
   }
 
   /// Preserve a retryable failure across relaunches without changing delivery state.

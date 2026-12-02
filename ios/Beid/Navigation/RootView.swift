@@ -77,13 +77,12 @@ private struct FirstUploadNoticePresenter: ViewModifier {
 
 private struct FirstUploadNoticeView: View {
   @ObservedObject var sensingCoordinator: SensingCoordinator
-  @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: DS.Space.m) {
-          Text("Before your first upload")
+          Text("Before beid sends observations")
             .font(DS.Font.sectionTitle)
             .accessibilityAddTraits(.isHeader)
           Text("The event operator receives signed observations that participating devices make of one another with their sensors. Raw observations are available through a public verification API. Others can use them to reconstruct a graph of pseudonymous devices within the event.")
@@ -98,24 +97,23 @@ private struct FirstUploadNoticeView: View {
             BeidTextControlLabel("Privacy Policy", glyph: .trailing("→", announcing: "Privacy Policy"))
           }
           .accessibilityIdentifier("firstUpload.privacyPolicy")
-          Button("Continue") {
-            sensingCoordinator.continueAfterFirstUploadNotice()
-            dismiss()
-          }
-          .buttonStyle(.borderedProminent)
-          .accessibilityIdentifier("firstUpload.continue")
+          Text("""
+            Allow sending to send your saved observations, and future ones, to the event operator. \
+            Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. \
+            Observations sent after the event ends may not be accepted.
+            """)
+          Button("Allow sending", action: sensingCoordinator.continueAfterFirstUploadNotice)
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("firstUpload.continue")
+          Button("Not now", action: sensingCoordinator.dismissFirstUploadNotice)
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("firstUpload.close")
         }
         .frame(maxWidth: 600, alignment: .leading)
         .padding()
       }
       .accessibilityIdentifier("firstUpload.notice")
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Close") { dismiss() }
-            .accessibilityIdentifier("firstUpload.close")
-        }
-      }
     }
   }
 }

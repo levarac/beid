@@ -237,8 +237,13 @@ enum SensingScreenshotFixture: String {
 @MainActor
 final class SensingCoordinator: ObservableObject {
   @Published private(set) var firstUploadNoticeRequested = false
+  private var firstUploadNoticeDeferredForSession = false
+  var hasReportSendingPermission: Bool { reportSubmissionRuntime?.hasSendingPermission ?? true }
 
   func dismissFirstUploadNotice() {
+    if firstUploadNoticeRequested, phase != .idle {
+      firstUploadNoticeDeferredForSession = true
+    }
     firstUploadNoticeRequested = false
   }
 
@@ -246,7 +251,11 @@ final class SensingCoordinator: ObservableObject {
     firstUploadNoticeRequested = false
     reportSubmissionRuntime?.continueAfterFirstUploadNotice()
   }
-  @Published private(set) var phase: ScanPhase = .idle
+  @Published private(set) var phase: ScanPhase = .idle {
+    didSet {
+      if phase == .idle { firstUploadNoticeDeferredForSession = false }
+    }
+  }
   @Published private(set) var isScanning = false
   @Published private(set) var isAdvertising = false
   /// Latched after startup checks finish so an alert presenter can observe it
@@ -1913,7 +1922,8 @@ final class SensingCoordinator: ObservableObject {
     }
     reconcileSigningKeyChangeAcknowledgements()
     self.reportSubmissionRuntime?.onFirstUploadNoticeRequired = { [weak self] in
-      self?.firstUploadNoticeRequested = true
+      guard let self, !self.firstUploadNoticeDeferredForSession else { return }
+      self.firstUploadNoticeRequested = true
     }
     self.reportSubmissionRuntime?.isSigningKeyChangeAcknowledged = { [weak proofStore] eventCode in
       proofStore?.isSigningKeyChangeAcknowledged(forEventCode: eventCode) == true
@@ -2828,6 +2838,7 @@ final class SensingCoordinator: ObservableObject {
     // event code — an ungated path with a built-in destination. The real path
     // below now starts nothing at all when no event has been selected, which
     // is the correct answer to "sense what?" with no answer.
+    firstUploadNoticeDeferredForSession = false
     resetSessionState()
     // Starting a session ends whatever event the previous one was joined to, so
     // the gate closes here (beid#437). Explicitly here rather than inside
@@ -3320,8 +3331,9 @@ final class SensingCoordinator: ObservableObject {
       engine.stopAutomaticOperation()
     }
     resetSessionState()
-    phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStopSensing())
+    // The final submission check still belongs to the session being stopped.
     reportSubmissionRuntime?.submitPending()
+    phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStopSensing())
     return result
   }
 

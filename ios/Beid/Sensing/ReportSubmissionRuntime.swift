@@ -184,7 +184,7 @@ private final class DefaultReportSubmissionRetryScheduler: ReportSubmissionRetry
 
 func submissionOperatorOrigin(_ endpoint: String) -> String? {
   guard let url = URLComponents(string: endpoint),
-        let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
+        let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty,
         scheme == "https" || scheme == "http" else { return nil }
   let port = url.port ?? (scheme == "https" ? 443 : 80)
   return "\(scheme)://\(host):\(port)"
@@ -308,6 +308,7 @@ final class ReportSubmissionRetryController {
 
 @MainActor
 protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
+  var hasSendingPermission: Bool { get }
   var onFirstUploadNoticeRequired: (() -> Void)? { get set }
   func continueAfterFirstUploadNotice()
   var onEventSigningKeyFailure: ((EventSigningKeyFailure) -> Void)? { get set }
@@ -345,6 +346,7 @@ protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
 }
 
 extension WindowReportSubmissionRuntimeProtocol {
+  var hasSendingPermission: Bool { true }
   var onFirstUploadNoticeRequired: (() -> Void)? {
     get { nil }
     set {}
@@ -396,6 +398,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   private static let firstUploadNoticeKey = "firstUploadNotice.continued.v1_1"
   private let hasViewedFirstUploadNotice: () -> Bool
   private let markFirstUploadNoticeViewed: () -> Void
+  var hasSendingPermission: Bool { hasViewedFirstUploadNotice() }
   private var firstUploadNoticeRequested = false
   var onFirstUploadNoticeRequired: (() -> Void)? {
     didSet {
@@ -871,7 +874,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         Self.log.error("Skipped a persisted submission with invalid queue metadata")
         continue
       }
-      guard hasViewedFirstUploadNotice() else {
+      guard hasSendingPermission else {
         firstUploadNoticeRequested = true
         onFirstUploadNoticeRequired?()
         return
