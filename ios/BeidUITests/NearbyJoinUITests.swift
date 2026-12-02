@@ -223,19 +223,34 @@ final class NowNavigationUITests: XCTestCase {
           report["error"] = auditError
           if state.name == "listening" || state.name == "code-entry" {
             let status = app.staticTexts["home.listening"]
-            let timer = app.scrollViews["home.now"].staticTexts.matching(
+            let now = app.scrollViews["home.now"]
+            let timer = now.staticTexts.matching(
               NSPredicate(format: "label MATCHES %@", "[0-9]+:[0-5][0-9]")
             ).firstMatch
             if status.exists, timer.exists {
               let statusFrame = status.frame
               let timerFrame = timer.frame
+              let viewport = now.frame
               report["statusFrame"] = NSCoder.string(for: statusFrame)
               report["timerFrame"] = NSCoder.string(for: timerFrame)
-              let hasSeparateRows = statusFrame.maxY <= timerFrame.minY
-              if size == "accessibility-xxxl", !hasSeparateRows {
-                failures.append("\(name) — the timer crowds the status text instead of appearing below it")
-              } else if size == "default", hasSeparateRows {
-                failures.append("\(name) — the status and timer no longer fit on the same row")
+              report["viewportFrame"] = NSCoder.string(for: viewport)
+
+              // Keep the row contract on phone-width viewports. Wider viewports can fit either layout.
+              if viewport.width < 600 {
+                let hasSeparateRows = statusFrame.maxY <= timerFrame.minY
+                if size == "accessibility-xxxl", !hasSeparateRows {
+                  failures.append("\(name) — the timer crowds the status text instead of appearing below it")
+                } else if size == "default", hasSeparateRows {
+                  failures.append("\(name) — the status and timer no longer fit on the same row")
+                }
+              } else {
+                if !statusFrame.intersection(timerFrame).isEmpty {
+                  failures.append("\(name) — the status and timer overlap")
+                }
+                if statusFrame.isEmpty || timerFrame.isEmpty
+                    || !viewport.contains(statusFrame) || !viewport.contains(timerFrame) {
+                  failures.append("\(name) — the status or timer is clipped by the Now viewport")
+                }
               }
             } else {
               failures.append("\(name) — could not locate the status and timer")
