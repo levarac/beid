@@ -1,5 +1,5 @@
 {
-  "provenance": "Seconds per method for longest-first scheduling. For each method, use the median xcresult Test Case durationInSeconds of its Passed results in hosted full runs 45758439465 (five UI jobs) and 45767147241 (four UI jobs), both attempt 1 on 2026-11-26 at 71f530b8, iPhone 18 Pro, iOS 27.0. Each of 142 methods passed in both runs. The four deliberate iPhone skips retain their previous weights. Future unmeasured methods use the scheduler's 20-second default. Unit cases, suite totals and job overhead are excluded.",
+  "provenance": "Seconds per method for longest-first scheduling. For each method, use the median xcresult Test Case durationInSeconds of its Passed results in hosted full runs 45758439465 (five UI jobs) and 45767147241 (four UI jobs), both attempt 1 on 2026-11-26 at 71f530b8, iPhone 18 Pro, iOS 27.0. Each of 142 methods passed in both runs. The four deliberate iPhone skips retain their previous weights. Three renamed Now methods use provisional case durations from the local iPhone 18 Pro / iOS 27.0 run at ec134aa1 on 2026-12-02. Future unmeasured methods use the scheduler's 20-second default. Unit cases, suite totals and job overhead are excluded.",
   "seconds": {
     "BeidUITests/AdaptiveContinuityUITests/testRecordingSurvivesTraitAndWindowChanges": 115.91,
     "BeidUITests/AdaptiveContinuityUITests/testSheetPathAndRecordDetailSurviveTraitAndWindowChanges": 171.197,
@@ -44,7 +44,7 @@
     "BeidUITests/FlatScreenshotTourB/testHomeTabsUseNavigationTitles": 26.315,
     "BeidUITests/FlatScreenshotTourB/testLongEventNameWrapsInSensingAndStopConfirmation": 49.809,
     "BeidUITests/FlatScreenshotTourB/testLongJapaneseEventNameWithAccessibilityTextSize": 28.707,
-    "BeidUITests/FlatScreenshotTourB/testNowBluetoothOffShowsRecoveryTileAndSettingsAction": 39.959,
+    "BeidUITests/FlatScreenshotTourB/testNowBluetoothWarningInListeningAndSensingAtAccessibilitySizes": 75.240,
     "BeidUITests/FlatScreenshotTourB/testRecordsByEventSeparatesRecordsFromSessionsAndReturnsToGrid": 46.051,
     "BeidUITests/FlatScreenshotTourB/testShot_04_Events": 17.096,
     "BeidUITests/FlatScreenshotTourB/testShot_04b_Empty": 20.016,
@@ -108,9 +108,9 @@
     "BeidUITests/JoinRefusalUITests/testJoinRefusalPanelIsVisibleAndClearsWhenScanCloses": 32.316,
     "BeidUITests/JoinRefusalUITests/testStorageRefusalShowsItsOwnReasonAndRetryAction": 27.285,
     "BeidUITests/NearbyJoinUITests/testExplicitStopStaysQuietUntilLookForEvents": 31.79,
-    "BeidUITests/NearbyJoinUITests/testNearbyCardTapJoinsItsVerifiedEventExactlyOnce": 14.927,
+    "BeidUITests/NearbyJoinUITests/testOnlyJoinButtonJoinsItsVerifiedEventExactlyOnce": 10.447,
     "BeidUITests/NearbyJoinUITests/testUnverifiedNearbyCardIsVisibleButCannotJoin": 16.999,
-    "BeidUITests/NowNavigationUITests/testBluetoothOffPausesStandbyAndOffersItsExistingRoute": 12.943,
+    "BeidUITests/NowNavigationUITests/testBluetoothOffPausesStandbyAndShowsStatusRow": 9.351,
     "BeidUITests/NowNavigationUITests/testCodeFallbackAppearsAtThirtySecondsAndResetsAfterCandidates": 22.424,
     "BeidUITests/NowNavigationUITests/testDemoStartsOnlyAfterJoinAndSavesARecordInRecords": 43.932,
     "BeidUITests/NowNavigationUITests/testEmptyPastEventsKeepsItsExplanation": 22.952,
