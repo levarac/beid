@@ -33,7 +33,13 @@ final class FirstUploadNoticeUITests: XCTestCase {
     let permission = app.staticTexts.matching(NSPredicate(format: "label == %@", expectedPermission)).firstMatch
     permission.assertExists()
     XCTAssertTrue(permission.isHittable)
-    XCTAssertLessThanOrEqual(permission.frame.maxY, allow.frame.minY)
+    let expectedScope = "This permission applies across events. " +
+      "beid can send each event's observations to its operator without asking again on this device."
+    let scope = app.staticTexts.matching(NSPredicate(format: "label == %@", expectedScope)).firstMatch
+    scope.assertExists()
+    XCTAssertTrue(scope.isHittable)
+    XCTAssertLessThanOrEqual(permission.frame.maxY, scope.frame.minY)
+    XCTAssertLessThanOrEqual(scope.frame.maxY, allow.frame.minY)
     XCTAssertEqual(allow.label, "Allow sending")
     attach("first-upload-notice")
     await assertQuiet(receiver)

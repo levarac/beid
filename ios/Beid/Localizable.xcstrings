@@ -21,6 +21,16 @@
         }
       }
     },
+    "This permission applies across events. beid can send each event's observations to its operator without asking again on this device.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This permission applies across events. beid can send each event's observations to its operator without asking again on this device."
+          }
+        }
+      }
+    },
     "Allow sending": {
       "localizations": {
         "en": {

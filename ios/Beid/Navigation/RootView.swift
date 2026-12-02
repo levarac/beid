@@ -102,6 +102,10 @@ private struct FirstUploadNoticeView: View {
             Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. \
             Observations sent after the event ends may not be accepted.
             """)
+          Text("""
+            This permission applies across events. \
+            beid can send each event's observations to its operator without asking again on this device.
+            """)
           Button("Allow sending", action: sensingCoordinator.continueAfterFirstUploadNotice)
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("firstUpload.continue")
