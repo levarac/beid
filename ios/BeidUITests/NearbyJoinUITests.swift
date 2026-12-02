@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Witnesses the production Button action, not a direct call to its helper.
@@ -186,6 +187,7 @@ final class NowNavigationUITests: XCTestCase {
           screenshot.lifetime = .keepAlways
           activity.add(screenshot)
 
+          let isWideIPad = UIDevice.current.userInterfaceIdiom == .pad && app.hasRegularWidthLayout
           var findings: [[String: String]] = []
           var auditError: String?
           do {
@@ -205,6 +207,12 @@ final class NowNavigationUITests: XCTestCase {
                 issue.auditType, state: state.name, size: size,
                 identifier: identifier, label: label
               )
+              if isWideIPad, finding["allowlistReason"] == nil {
+                finding["allowlistReason"] = Self.nowWideIPadAuditException(
+                  issue.auditType, state: state.name, size: size,
+                  identifier: identifier, label: label
+                )
+              }
               findings.append(finding)
               // Record all issues before reporting failures so every state is captured.
               return true
@@ -319,6 +327,32 @@ final class NowNavigationUITests: XCTestCase {
       return "The fixture name scrolls under the translucent tab bar; bg on the ink panel measures 19.64:1."
     case (.contrast, "bluetooth-off", "accessibility-xxxl", "HOW SENSING WORKS"):
       return "The help control scrolls under the translucent tab bar; its ink on bg measures 19.64:1."
+    default:
+      return nil
+    }
+  }
+
+  private static func nowWideIPadAuditException(
+    _ type: XCUIAccessibilityAuditType, state: String, size: String, identifier: String, label: String
+  ) -> String? {
+    switch (type, state, size, identifier, label) {
+    case (.dynamicType, "listening", "accessibility-xxxl", "home.listening", "LISTENING FOR EVENTS NEARBY"),
+         (.dynamicType, "code-entry", "accessibility-xxxl", "home.listening", "STILL LISTENING"):
+      return "The iPad status grows from 13.5 to 48.5 pt and remains inside the viewport without overlapping the timer."
+    case (.dynamicType, "listening", "accessibility-xxxl", "", "HOW SENSING WORKS"),
+         (.dynamicType, "bluetooth-off", "accessibility-xxxl", "", "HOW SENSING WORKS"):
+      return "The help title grows from 15 to 59 pixels in the 2x iPad screenshots and remains fully visible."
+    case (.dynamicType, "listening", "accessibility-xxxl", "", "→"),
+         (.dynamicType, "bluetooth-off", "accessibility-xxxl", "", "→"):
+      return "The arrow grows from 6 to 25 pixels in the 2x screenshots and shares the button's spoken label."
+    case (.dynamicType, "paused", "accessibility-xxxl", "", "TOTAL DEVICES HEARD"),
+         (.dynamicType, "paused", "accessibility-xxxl", "", "ELAPSED"):
+      return "Both labels grow from 14 to 54 pixels in the 2x iPad screenshots and remain fully visible."
+    case (.contrast, "listening", "default", "", "→"),
+         (.contrast, "bluetooth-off", "default", "", "→"):
+      return "The rendered arrow measures 16.04:1 against the white background in the default-size iPad screenshots."
+    case (.contrast, "paused", "default", "", "Sensing details"):
+      return "The rendered white label against the ink panel measures 19.64:1 in the default-size iPad screenshot."
     default:
       return nil
     }
