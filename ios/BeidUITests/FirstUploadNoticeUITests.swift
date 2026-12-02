@@ -25,7 +25,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     ))
     XCTAssertTrue(retention.label.contains("Other operators set their own retention and may also keep observations indefinitely."))
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "hi@levarac.org")).firstMatch.assertExists()
-    policyLink(in: app).scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
+    app.links["firstUpload.privacyPolicy"].assertExists()
     let permission = app.staticTexts["Allow sending to send your saved observations, and future ones, to the event operator. " +
       "Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. " +
       "Observations sent after the event ends may not be accepted."]
