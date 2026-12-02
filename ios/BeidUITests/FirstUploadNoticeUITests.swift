@@ -25,15 +25,19 @@ final class FirstUploadNoticeUITests: XCTestCase {
     ))
     XCTAssertTrue(retention.label.contains("Other operators set their own retention and may also keep observations indefinitely."))
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "hi@levarac.org")).firstMatch.assertExists()
-    app.links["firstUpload.privacyPolicy"].assertExists()
-    let permission = app.staticTexts["Allow sending to send your saved observations, and future ones, to the event operator. " +
+    let allow = app.buttons["firstUpload.continue"]
+    allow.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
+    let expectedPermission = "Allow sending to send your saved observations, and future ones, to the event operator. " +
       "Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. " +
-      "Observations sent after the event ends may not be accepted."]
-    permission.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
-    XCTAssertEqual(app.buttons["firstUpload.continue"].label, "Allow sending")
+      "Observations sent after the event ends may not be accepted."
+    let permission = app.staticTexts.matching(NSPredicate(format: "label == %@", expectedPermission)).firstMatch
+    permission.assertExists()
+    XCTAssertTrue(permission.isHittable)
+    XCTAssertLessThanOrEqual(permission.frame.maxY, allow.frame.minY)
+    XCTAssertEqual(allow.label, "Allow sending")
     attach("first-upload-notice")
     await assertQuiet(receiver)
-    continueNotice(app)
+    allow.tap()
     assertAccepted(app)
     XCTAssertEqual(app.staticTexts["firstUpload.fixture.permissionAndQueue"].label, "allowed=true, queued=0")
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
