@@ -204,7 +204,7 @@ final class FlatScreenshotTourC: XCTestCase {
       .matching(NSPredicate(format: "label == %@", "ETH Tokyo 2026")).firstMatch.assertExists()
     app.staticTexts["DATE"].assertExists()
     app.staticTexts["WITH"].assertExists()
-    app.staticTexts["SEALED ON THIS DEVICE"].scrollToHittable(in: app, within: detail)
+    app.staticTexts["Signed and kept on this device"].scrollToHittable(in: app, within: detail)
 
     let disclosure = app.buttons["record.detail.what-we-send"]
     disclosure.scrollToHittable(in: app, within: detail)
@@ -268,7 +268,7 @@ final class FlatScreenshotTourC: XCTestCase {
     }
     XCTContext.runActivity(named: "Check the local record and signature state") { _ in
       XCTAssertTrue(app.navigationBars["ETH Tokyo 2026"].exists)
-      XCTAssertTrue(app.staticTexts["RECORDED ON THIS DEVICE"].exists)
+      XCTAssertTrue(app.staticTexts["Kept on this device, not signed"].exists)
       XCTAssertFalse(app.staticTexts["record.incomplete.title"].exists)
       XCTAssertFalse(app.staticTexts["record.incomplete.reason"].exists)
       assertSignatureUnavailable(app)
@@ -279,7 +279,7 @@ final class FlatScreenshotTourC: XCTestCase {
     }
 
     XCTContext.runActivity(named: "Check record evidence rows") { _ in
-      let expectedTitles = ["RECORDED ON THIS DEVICE", "SENT TO ORGANIZER", "ACCEPTED", "THIRD-PARTY RESULT"]
+      let expectedTitles = ["ON THIS DEVICE", "DELIVERY TO EVENT OPERATOR", "OPERATOR RECEIPT", "THIRD-PARTY RESULT"]
       for (index, expected) in expectedTitles.enumerated() {
         // Match the exposed row identifier and title, excluding its detail text.
         let rung = app.staticTexts.matching(identifier: "record.ladder.\(index + 1)")
@@ -289,11 +289,44 @@ final class FlatScreenshotTourC: XCTestCase {
       }
     }
     XCTContext.runActivity(named: "Check unavailable external results") { _ in
-      let unavailableResults = app.staticTexts.matching(
-        NSPredicate(format: "label == %@", "NOT YET AVAILABLE")
-      )
-      XCTAssertGreaterThanOrEqual(unavailableResults.count, 2)
+      let receipt = app.staticTexts.matching(NSPredicate(format: "label == %@", "No receipt yet")).firstMatch
+      receipt.assertExists()
+      let result = app.staticTexts.matching(identifier: "record.ladder.4")
+        .matching(NSPredicate(format: "label == %@", "NOT YET AVAILABLE")).firstMatch
+      result.assertExists()
     }
+  }
+
+  func testRecordDetailShowsObservedDeliveryTime() {
+    let sentAt = Date(timeIntervalSince1970: 1_774_487_280)
+    assertRecordDeliveryTime(
+      fixture: ["-beid-record-delivery-time-fixture"],
+      expected: sentAt.formatted(date: .abbreviated, time: .shortened)
+    )
+  }
+
+  func testRecordDetailShowsUnavailableDeliveryTimeForLegacyReceipt() {
+    assertRecordDeliveryTime(
+      fixture: ["-beid-record-legacy-delivery-time-fixture"],
+      expected: "NOT YET AVAILABLE"
+    )
+  }
+
+  func testRecordDetailShowsUnavailableDeliveryTimeForPendingReport() {
+    assertRecordDeliveryTime(fixture: [], expected: "NOT YET AVAILABLE")
+  }
+
+  private func assertRecordDeliveryTime(fixture: [String], expected: String) {
+    let app = launchEventDetailFixture(extraArguments: ["-beid-report-links-701"] + fixture)
+    let record = app.buttons["event-detail.proof.1"]
+    record.scrollToHittable(in: app)
+    record.tap()
+    let detail = app.scrollViews["proof.detail.content"]
+    detail.assertExists()
+    let time = detail.staticTexts.matching(identifier: "record.ladder.2")
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "DELIVERY TIME, ")).firstMatch
+    time.scrollToHittable(in: app, within: detail)
+    XCTAssertEqual(time.label, "DELIVERY TIME, \(expected)")
   }
 
   func testRecordDetailKeepsLongEventNameAvailable() {
@@ -394,7 +427,7 @@ final class FlatScreenshotTourC: XCTestCase {
                    "This recording could not be signed because its signing key changed or could not be verified. The record is kept on this device.")
     XCTAssertTrue(app.windows.firstMatch.frame.contains(reason.frame))
     assertSignatureUnavailable(app)
-    app.staticTexts["RECORDED ON THIS DEVICE"].scrollToHittable(in: app)
+    app.staticTexts["Kept on this device. Signing didn't complete."].scrollToHittable(in: app)
     attachScreenshot(legacyBinding ? "09-incomplete-legacy-binding" : "09-incomplete-record")
     assertRecordKeepsSessionAndReportRoutes(app)
     XCTAssertEqual(reason.label,
@@ -415,7 +448,7 @@ final class FlatScreenshotTourC: XCTestCase {
     assertSignatureUnavailable(app)
     XCTAssertFalse(app.staticTexts["record.incomplete.title"].exists)
     XCTAssertFalse(app.staticTexts["record.incomplete.reason"].exists)
-    let rung = app.staticTexts["RECORDED ON THIS DEVICE"]
+    let rung = app.staticTexts["ON THIS DEVICE"]
     rung.scrollToHittable(in: app)
     if !app.hasRegularWidthLayout {
       // Reproduce a fling that leaves the rung behind the navigation bar.
@@ -429,7 +462,7 @@ final class FlatScreenshotTourC: XCTestCase {
       XCTAssertFalse(rung.isHittable)
       XCTAssertLessThan(rung.frame.maxY, navigationBar.frame.maxY, "The rung must start above the readable area.")
       rung.scrollToHittable(in: app)
-      XCTAssertEqual(rung.label, "RECORDED ON THIS DEVICE")
+      XCTAssertEqual(rung.label, "ON THIS DEVICE")
     }
     attachScreenshot("09-legacy-binding")
     assertRecordKeepsSessionAndReportRoutes(app)
@@ -442,7 +475,7 @@ final class FlatScreenshotTourC: XCTestCase {
     app.staticTexts["NOT AVAILABLE"].scrollToHittable(in: app)
     XCTAssertEqual(app.staticTexts["NOT AVAILABLE"].label, "NOT AVAILABLE")
     XCTAssertFalse(app.staticTexts["Self-signed on device"].exists)
-    XCTAssertFalse(app.staticTexts["SEALED ON THIS DEVICE"].exists)
+    XCTAssertFalse(app.staticTexts["Signed and kept on this device"].exists)
     assertNoWalletOrBindingPresentation(app)
   }
 

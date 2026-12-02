@@ -152,6 +152,65 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertEqual(server.postBodies.first, Data(hexEncoded: record.signedObservationHex))
   }
 
+  func testDecliningLimitsTheNoticeToOnceAcrossWindowClosesInOneSensingSession() async throws {
+    let server = try StubOperatorServer(
+      eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+      signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey
+    )
+    defer { server.stop() }
+    let endpoint = try await server.start()
+    let directory = try makeIsolatedDirectory(named: "beid-first-upload-sensing")
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let saved = try seedPendingRecords(count: 1, endpoint: endpoint, fileURL: fileURL)[0]
+    let cryptography = TestSensingCryptography()
+    let scheduler = ManualReportSubmissionRetryScheduler()
+    let runtime = try XCTUnwrap(makeRuntime(
+      endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+      cryptography: cryptography, fileURL: fileURL, enabled: true,
+      retryScheduler: scheduler, hasViewedFirstUploadNotice: { false }
+    ))
+    let coordinator = makeSubmissionCoordinator(cryptography: cryptography, runtime: runtime)
+    coordinator.useDemoEventMode = false
+    coordinator.startSensing(eventCode: "verified-definition-event", eventIdHex: eventIdHex)
+    let joined = try await SubmissionTestWait.until {
+      coordinator.relayGateJoinedEventIdHexForTesting == self.eventIdHex
+    }
+    guard joined else { return XCTFail("sensing did not join") }
+
+    var notices = 0
+    func declineIfRequested() {
+      if coordinator.firstUploadNoticeRequested {
+        notices += 1
+        coordinator.dismissFirstUploadNotice()
+      }
+    }
+    declineIfRequested()
+    for enin in [7, 8] {
+      for index in 0..<BeidConfig.eventConfirmThreshold {
+        coordinator.handleDetection(
+          enin: enin, rpid: "01" + String(format: "%032x", index + 1),
+          detectedDisplayId: DetectionFixture.displayId(device: index),
+          reporterRpid: "01" + String(repeating: "aa", count: 16)
+        )
+      }
+      guard case .recording = coordinator.phase else { return XCTFail("Expected active recording") }
+      coordinator.checkpointOpenWindowForBackgrounding()
+      declineIfRequested()
+      coordinator.retryPendingSubmissionsOnForeground()
+      declineIfRequested()
+    }
+    XCTAssertEqual(notices, 1, "Notice presentations per sensing session")
+    XCTAssertEqual(server.postCount, 0)
+    XCTAssertEqual(server.getCount, 0)
+    XCTAssertTrue(scheduler.entries.isEmpty)
+    XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).record(id: saved.id), saved)
+
+    _ = coordinator.stopSensing()
+    XCTAssertFalse(coordinator.firstUploadNoticeRequested)
+    coordinator.retryPendingSubmissionsOnForeground()
+    XCTAssertTrue(coordinator.firstUploadNoticeRequested, "A later natural trigger may ask again")
+  }
+
   func testStoreWriteFailuresRearmAnotherOriginsPendingRetry() async throws {
     for boundary in ["submitting", "receipt", "terminal"] {
       let failing = try StubOperatorServer(
@@ -522,7 +581,8 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
       eventId: try XCTUnwrap(Data(hexEncoded: eventIdHex)),
       signingPrivateKey: receiptPrivateKey,
       signingPublicKey: receiptPublicKey,
-      transientPostFailures: 1
+      transientPostFailures: 1,
+      holdSuccessfulPostResponses: true
     )
     defer { server.stop() }
     let endpoint = try await server.start()
@@ -556,16 +616,26 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     runtime.submitPending()
     XCTAssertEqual(server.postCount, 1)
     XCTAssertEqual(server.getCount, 0)
+    let retryStartedAt = Date()
     scheduler.advance(by: 2)
     runtime.submitPending()
     runtime.submitPending()
     entry.action()
+    try await server.waitFor(postCount: 2, getCount: 1)
+    XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).records.first?.submissionState, .submitting)
+    let responseReleasedAt = Date()
+    server.releaseResponses()
     try await waitForSettledSubmissionState(.accepted, at: fileURL, runtime: runtime, server: server)
     try await server.waitFor(postCount: 2, getCount: 1, timeout: 0)
     XCTAssertEqual(server.postCount, 2, server.diagnostics)
     XCTAssertEqual(server.getCount, 1, server.diagnostics)
     XCTAssertEqual(server.postBodies[0], server.postBodies[1], "retry must reuse the exact signed bytes")
     XCTAssertTrue(scheduler.entries.allSatisfy(\.cancelled))
+    struct StoredDeliveryTime: Decodable { let sentAt: Date? }
+    let stored = try JSONDecoder().decode([StoredDeliveryTime].self, from: Data(contentsOf: fileURL))
+    let sentAt = try XCTUnwrap(stored.first?.sentAt, "The accepted retry has an observed send time")
+    XCTAssertGreaterThanOrEqual(sentAt, retryStartedAt, "The failed first POST must not supply the time")
+    XCTAssertLessThanOrEqual(sentAt, responseReleasedAt, "A delayed receipt must not supply the time")
   }
 
   func testDelayedPreparationStillSchedulesRetryAndStoresReceipt() async throws {
@@ -1015,6 +1085,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     let restored = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first)
     XCTAssertEqual(restored.submissionState, .accepted)
     XCTAssertNotNil(restored.acceptanceReceiptHex)
+    XCTAssertNil(restored.sentAt, "Receipt recovery cannot establish the original POST time")
     XCTAssertEqual(server.postCount, 1, "relaunch lookup must prevent a duplicate POST")
   }
   #endif

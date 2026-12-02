@@ -311,16 +311,30 @@ private struct NowHomeView: View {
 
   private var listeningStrip: some View {
     let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
-    return HStack(spacing: DS.Space.s) {
-      Image(systemName: offersCode ? "magnifyingglass" : "dot.radiowaves.left.and.right")
-        .accessibilityHidden(true)
-      Text(offersCode ? "STILL LISTENING" : "LISTENING FOR EVENTS NEARBY")
-        .beidTextStyle(DS.Font.Library.labelMono10)
-        .accessibilityIdentifier("home.listening")
-      Spacer(minLength: 0)
-      Text(elapsedString(coordinator.homeStandby.elapsed(at: coordinator.homeStandbyNow)))
-        .beidTextStyle(DS.Font.Library.labelMono10)
-        .foregroundStyle(DS.Color.textSecondary)
+    let symbol = Image(systemName: offersCode ? "magnifyingglass" : "dot.radiowaves.left.and.right")
+      .accessibilityHidden(true)
+    let status = Text(offersCode ? "STILL LISTENING" : "LISTENING FOR EVENTS NEARBY")
+      .beidTextStyle(DS.Font.Library.labelMono10)
+      .accessibilityIdentifier("home.listening")
+    let elapsed = coordinator.homeStandby.elapsed(at: coordinator.homeStandbyNow)
+    let timer = Text(elapsedString(elapsed))
+      .beidTextStyle(DS.Font.Library.labelMono10)
+      .foregroundStyle(DS.Color.textSecondary)
+
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: DS.Space.s) {
+        symbol
+        status.fixedSize(horizontal: true, vertical: false)
+        Spacer(minLength: 0)
+        timer.fixedSize(horizontal: true, vertical: false)
+      }
+      HStack(alignment: .top, spacing: DS.Space.s) {
+        symbol
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+          status.fixedSize(horizontal: false, vertical: true)
+          timer
+        }
+      }
     }
     .padding(DS.Space.m)
     .frame(maxWidth: .infinity, alignment: .leading)
