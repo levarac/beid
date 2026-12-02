@@ -129,6 +129,201 @@ final class NearbyJoinUITests: XCTestCase {
 final class NowNavigationUITests: XCTestCase {
   private let app = XCUIApplication()
 
+  @MainActor
+  func testNowAccessibilityAuditAcrossStatesAndTextSizes() throws {
+    let states: [(name: String, args: [String], heading: String, marker: XCUIElement)] = [
+      (
+        "candidate", ["-beid-home-frame-04b", "-beid-nearby-join-fixture"], "Event found.",
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.nearby.join.")).firstMatch
+      ),
+      (
+        "code-entry", ["-beid-now-standby-fixture", "-beid-now-capture-not-found"], "Not found yet.",
+        app.buttons["home.enter-code"]
+      ),
+      ("listening", ["-beid-home-frame-04b"], "Listening.", app.staticTexts["home.listening"]),
+      (
+        "paused", ["-beid-home-frame-04", "-beid-now-capture-recent", "-beid-now-bluetooth-off-fixture"],
+        "Sensing paused.", app.otherElements["home.live-panel"]
+      ),
+      (
+        "bluetooth-off", ["-beid-home-frame-04b", "-beid-now-bluetooth-off-fixture"], "Listening.",
+        app.staticTexts["home.bluetooth.warning"]
+      )
+    ]
+    let sizes = [
+      ("default", "UICTContentSizeCategoryL"),
+      ("accessibility-xxxl", "UICTContentSizeCategoryAccessibilityXXXL")
+    ]
+    let auditTypes: [(XCUIAccessibilityAuditType, String)] = [
+      (.contrast, "contrast"),
+      (.elementDetection, "element detection"),
+      (.hitRegion, "hit region"),
+      (.sufficientElementDescription, "element description"),
+      (.textClipped, "clipped text"),
+      (.trait, "trait"),
+      (.dynamicType, "Dynamic Type")
+    ]
+
+    var failures: [String] = []
+    for (size, category) in sizes {
+      for state in states {
+        let name = "now-audit-\(state.name)-\(size)"
+        try XCTContext.runActivity(named: name) { activity in
+          app.launchArguments = ["-beid-ui-test", "-beid-now-capture"] + state.args + [
+            "-UIPreferredContentSizeCategoryName", category
+          ]
+          app.launch()
+          defer { app.terminate() }
+
+          let heading = app.staticTexts[state.heading]
+          guard heading.waitForExistence(timeout: 8), state.marker.exists else {
+            failures.append("Could not establish \(name)")
+            return
+          }
+
+          let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+          screenshot.name = "\(name)-screen"
+          screenshot.lifetime = .keepAlways
+          activity.add(screenshot)
+
+          var findings: [[String: String]] = []
+          var auditError: String?
+          do {
+            try app.performAccessibilityAudit(for: .all) { issue in
+              let element = issue.element
+              let identifier = element?.identifier ?? ""
+              let label = element?.label ?? ""
+              var finding = [
+                "type": auditTypes.first { $0.0 == issue.auditType }?.1 ?? "raw \(issue.auditType.rawValue)",
+                "identifier": identifier,
+                "label": label,
+                "elementType": element.map { String(describing: $0.elementType) } ?? "",
+                "description": issue.compactDescription,
+                "detail": issue.detailedDescription
+              ]
+              finding["allowlistReason"] = Self.nowAuditException(
+                issue.auditType, state: state.name, size: size,
+                identifier: identifier, label: label
+              )
+              findings.append(finding)
+              // Record all issues before reporting failures so every state is captured.
+              return true
+            }
+          } catch {
+            auditError = String(describing: error)
+            failures.append("Audit did not run for \(name): \(error)")
+          }
+
+          var report: [String: Any] = [
+            "state": state.name,
+            "size": size,
+            "category": category,
+            "findings": findings
+          ]
+          report["error"] = auditError
+          if state.name == "listening" || state.name == "code-entry" {
+            let status = app.staticTexts["home.listening"]
+            let now = app.scrollViews["home.now"]
+            let timer = now.staticTexts.matching(
+              NSPredicate(format: "label MATCHES %@", "[0-9]+:[0-5][0-9]")
+            ).firstMatch
+            if status.exists, timer.exists {
+              let statusFrame = status.frame
+              let timerFrame = timer.frame
+              let viewport = now.frame
+              report["statusFrame"] = NSCoder.string(for: statusFrame)
+              report["timerFrame"] = NSCoder.string(for: timerFrame)
+              report["viewportFrame"] = NSCoder.string(for: viewport)
+
+              // Keep the row contract on phone-width viewports. Wider viewports can fit either layout.
+              if viewport.width < 600 {
+                let hasSeparateRows = statusFrame.maxY <= timerFrame.minY
+                if size == "accessibility-xxxl", !hasSeparateRows {
+                  failures.append("\(name) — the timer crowds the status text instead of appearing below it")
+                } else if size == "default", hasSeparateRows {
+                  failures.append("\(name) — the status and timer no longer fit on the same row")
+                }
+              } else {
+                if !statusFrame.intersection(timerFrame).isEmpty {
+                  failures.append("\(name) — the status and timer overlap")
+                }
+                if statusFrame.isEmpty || timerFrame.isEmpty
+                    || !viewport.contains(statusFrame) || !viewport.contains(timerFrame) {
+                  failures.append("\(name) — the status or timer is clipped by the Now viewport")
+                }
+              }
+            } else {
+              failures.append("\(name) — could not locate the status and timer")
+            }
+          }
+          let attachment = XCTAttachment(
+            data: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+            uniformTypeIdentifier: "public.json"
+          )
+          attachment.name = "\(name)-findings"
+          attachment.lifetime = .keepAlways
+          activity.add(attachment)
+          for finding in findings where finding["allowlistReason"] == nil {
+            let target = [finding["identifier"], finding["label"]].compactMap { $0 }
+              .filter { !$0.isEmpty }.joined(separator: " / ")
+            failures.append("\(name) — \(finding["type"] ?? "unknown") — \(target): \(finding["detail"] ?? "")")
+          }
+        }
+      }
+    }
+    XCTAssertTrue(failures.isEmpty, failures.joined(separator: "\n"))
+  }
+
+  private static func nowAuditException(
+    _ type: XCUIAccessibilityAuditType, state: String, size: String, identifier: String, label: String
+  ) -> String? {
+    if type == .dynamicType, size == "default", identifier == "home.listening",
+       (state == "listening" && label == "LISTENING FOR EVENTS NEARBY"
+         || state == "code-entry" && label == "STILL LISTENING") {
+      return "Label/Mono 10 visibly grows, and the status and timer positions are checked at both sizes."
+    }
+    guard identifier.isEmpty else { return nil }
+
+    if type == .dynamicType, ["code-entry", "listening"].contains(state),
+       label.range(of: #"^[0-9]+:[0-5][0-9]$"#, options: .regularExpression) != nil {
+      return "The elapsed timer uses Label/Mono 10 and grows at the largest size; its digits change during auditing."
+    }
+
+    switch (type, state, size, label) {
+    case (.textClipped, "candidate", _, "Event found."),
+         (.textClipped, "code-entry", _, "Not found yet."),
+         (.textClipped, "paused", _, "Sensing paused."):
+      return "The Display/46 headline wraps vertically and displays every word and punctuation at both sizes."
+    case (.sufficientElementDescription, "listening", _, "Listening."),
+         (.sufficientElementDescription, "bluetooth-off", _, "Listening."):
+      return "Listening. is the plain-language state heading; it is exposed as text with the header trait."
+    case (.textClipped, "listening", "default", "HOW SENSING WORKS"),
+         (.textClipped, "bluetooth-off", "default", "HOW SENSING WORKS"):
+      return "The entire help title and arrow fit on the default-size row."
+    case (.dynamicType, "listening", "default", "HOW SENSING WORKS"),
+         (.dynamicType, "bluetooth-off", "default", "HOW SENSING WORKS"):
+      return "The shared control uses Label/Mono 11 with a relative text style; its title grows and wraps at the largest size."
+    case (.dynamicType, "listening", "default", "→"),
+         (.dynamicType, "bluetooth-off", "default", "→"):
+      return "The arrow scales with the control's Label/Mono 11 and its child label is replaced by the spoken button label."
+    case (.dynamicType, "paused", _, "SENSING PAUSED"),
+         (.dynamicType, "paused", "default", "TOTAL DEVICES HEARD"),
+         (.dynamicType, "paused", "default", "ELAPSED"):
+      return "The panel labels use the relative Label/Mono 10 or 11 style and scale with the content-size category."
+    case (.textClipped, "paused", _, "SENSING PAUSED"):
+      return "Both words are visible; the status wraps onto two complete lines at the largest size."
+    case (.contrast, "listening", "accessibility-xxxl",
+          "beid listens for nearby events over Bluetooth. Tap Join when your event appears."):
+      return "The offscreen text scrolls under the translucent tab bar; sub on bg measures 5.04:1 in DESIGN.md."
+    case (.contrast, "paused", "accessibility-xxxl", "ETH Tokyo 2026"):
+      return "The fixture name scrolls under the translucent tab bar; bg on the ink panel measures 19.64:1."
+    case (.contrast, "bluetooth-off", "accessibility-xxxl", "HOW SENSING WORKS"):
+      return "The help control scrolls under the translucent tab bar; its ink on bg measures 19.64:1."
+    default:
+      return nil
+    }
+  }
+
   func testNowShowsPendingRecordsUntilSubmissionSucceeds() {
     launchHome(["-beid-home-frame-04b", "-beid-pending-record-fixture"])
     let notice = app.otherElements["home.unsent-notice"]
