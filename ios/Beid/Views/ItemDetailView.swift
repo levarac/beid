@@ -291,22 +291,43 @@ struct RecordSendingLadderPresentation {
   }
 
   let rungs: [Rung]
+  let localStatus: String
+  let deliveryStatus: String?
 
-  init(hasSelfProof: Bool, records: [ReportSubmissionRecord]?) {
+  static var noReceiptStatus: String { String(localized: "No receipt yet") }
+
+  init(
+    hasSelfProof: Bool, records: [ReportSubmissionRecord]?,
+    signingDidNotComplete: Bool = false, hasSendingPermission: Bool = true
+  ) {
+    if signingDidNotComplete {
+      localStatus = String(localized: "Kept on this device. Signing didn't complete.")
+    } else if hasSelfProof {
+      localStatus = String(localized: "Signed and kept on this device")
+    } else {
+      localStatus = String(localized: "Kept on this device, not signed")
+    }
     let records = records ?? []
     let received = records.filter { !$0.isTerminal && $0.submissionState == .accepted && $0.isReceiptStored }
     let allReceived = !records.isEmpty && received.count == records.count
-    let origins = Set(received.compactMap { submissionOperatorOrigin($0.endpoint) })
-    let sentTitle: String
-    if allReceived, origins.count == 1, let origin = origins.first {
-      sentTitle = String(localized: "record.sentToOrganizer", defaultValue: "SENT TO \(origin)")
+    let deliveryTitle: String
+    if allReceived, let origin = received.first.flatMap({ submissionOperatorOrigin($0.endpoint) }),
+       received.allSatisfy({ submissionOperatorOrigin($0.endpoint) == origin }) {
+      deliveryTitle = String(
+        localized: "record.deliveredToOperator",
+        defaultValue: "DELIVERED TO \(origin)",
+        comment: "Record delivery stage heading. The placeholder is the operator's URL origin."
+      )
     } else {
-      sentTitle = String(localized: "SENT TO ORGANIZER")
+      deliveryTitle = String(localized: "DELIVERY TO EVENT OPERATOR")
     }
+    deliveryStatus = !hasSendingPermission && records.contains(where: \.isPendingSubmission)
+      ? String(localized: "Waiting for permission to send")
+      : nil
     rungs = [
-      Rung(number: 1, title: String(localized: hasSelfProof ? "SEALED ON THIS DEVICE" : "RECORDED ON THIS DEVICE"), reached: hasSelfProof),
-      Rung(number: 2, title: sentTitle, reached: allReceived),
-      Rung(number: 3, title: String(localized: "ACCEPTED"), reached: allReceived),
+      Rung(number: 1, title: String(localized: "ON THIS DEVICE"), reached: true),
+      Rung(number: 2, title: deliveryTitle, reached: allReceived),
+      Rung(number: 3, title: String(localized: "OPERATOR RECEIPT"), reached: allReceived),
       Rung(number: 4, title: String(localized: "THIRD-PARTY RESULT"), reached: false)
     ]
   }
@@ -330,7 +351,10 @@ private struct RecordEvidenceLadder: View {
     let reports = reports
     let presentation = RecordSendingLadderPresentation(
       hasSelfProof: hasSelfProof,
-      records: reports?.map(\.record)
+      records: reports?.map(\.record),
+      signingDidNotComplete: proofStore.proof(withId: proof.id)?.selfProofDiscardedForKeyChange
+        ?? proof.selfProofDiscardedForKeyChange,
+      hasSendingPermission: sensing.hasReportSendingPermission
     )
     VStack(alignment: .leading, spacing: DS.Space.m) {
       let ordinal = EventGrouping.sessionOrdinal(of: proof, in: proofStore.proofs) ?? 1
@@ -346,7 +370,10 @@ private struct RecordEvidenceLadder: View {
             Text(verbatim: rung.title)
               .beidTextStyle(DS.Font.Library.labelMono10)
               .accessibilityIdentifier("record.ladder.\(rung.number).title")
-            rungDetails(rung.number, reports: reports)
+            if rung.number == 2, let status = presentation.deliveryStatus {
+              Text(verbatim: status).beidTextStyle(DS.Font.Library.body13)
+            }
+            rungDetails(rung.number, localStatus: presentation.localStatus, reports: reports)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -372,9 +399,9 @@ private struct RecordEvidenceLadder: View {
     .foregroundStyle(DS.Color.textPrimary)
   }
 
-  @ViewBuilder private func rungDetails(_ number: Int, reports: [LinkedReport]?) -> some View {
+  @ViewBuilder private func rungDetails(_ number: Int, localStatus: String, reports: [LinkedReport]?) -> some View {
     if number == 1 {
-      Text("Kept on this device").beidTextStyle(DS.Font.Library.body13)
+      Text(verbatim: localStatus).beidTextStyle(DS.Font.Library.body13)
     } else if number == 4 {
       BeidEmptyState("NOT YET AVAILABLE")
     } else if let reports, !reports.isEmpty {
@@ -400,12 +427,17 @@ private struct RecordEvidenceLadder: View {
             evidence("ACCEPTANCE RECEIPT", value: receipt)
             evidence("RECEIPT TIME", value: String(localized: "NOT YET AVAILABLE"))
           } else {
-            Text(verbatim: ReportDetailPresentation(record: record).receipt)
+            let status = record.isTerminal
+              ? ReportDetailPresentation(record: record).receipt
+              : RecordSendingLadderPresentation.noReceiptStatus
+            Text(verbatim: status)
               .beidTextStyle(DS.Font.Library.body13)
           }
         }
         .accessibilityIdentifier("record.ladder.\(number).report.\(record.id.uuidString)")
       }
+    } else if number == 3, reports != nil {
+      BeidEmptyState(text: Text(verbatim: RecordSendingLadderPresentation.noReceiptStatus))
     } else {
       BeidEmptyState(
         "NOT YET AVAILABLE",
