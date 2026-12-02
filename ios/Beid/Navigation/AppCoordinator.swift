@@ -729,6 +729,15 @@ final class AppCoordinator: ObservableObject {
       )
       do {
         try reportSubmissionStore.add(record)
+        let hasDeliveryTime = arguments.contains("-beid-record-delivery-time-fixture")
+        if hasDeliveryTime ||
+            arguments.contains("-beid-record-legacy-delivery-time-fixture") {
+          try reportSubmissionStore.storeReceipt(
+            for: record.id,
+            signedReceiptHex: String(repeating: "ab", count: 24),
+            sentAt: hasDeliveryTime ? Date(timeIntervalSince1970: 1_774_487_280) : nil
+          )
+        }
       } catch {
         assertionFailure("Unable to seed isolated Event Detail submission fixture: \(error)")
       }
