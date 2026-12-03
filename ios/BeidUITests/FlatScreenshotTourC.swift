@@ -53,7 +53,7 @@ final class FlatScreenshotTourC: XCTestCase {
   func testDetectingCaptionOnlyAppearsAfterJoinBeforeAnyPhoneIsHeard() {
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture"]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -139,7 +139,7 @@ final class FlatScreenshotTourC: XCTestCase {
       if firstLaunch {
         app.launchArguments += ["-beid.sensing.firstTimeHintShown", "NO"]
       }
-      app.launch()
+      app.launchBeid()
       app.buttons["Continue"].assertHittable()
       app.buttons["Continue"].tap()
       app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -795,7 +795,7 @@ final class FlatScreenshotTourC: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = arguments
     XCTContext.runActivity(named: "Launch past-event fixture") { _ in
-      app.launch()
+      app.launchBeid()
     }
     XCTContext.runActivity(named: "Complete onboarding and reach Now") { _ in
       let getStarted = app.buttons["Continue"]
@@ -830,7 +830,7 @@ final class FlatScreenshotTourC: XCTestCase {
   ) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-sensing-shot", code] + extraArguments
-    app.launch()
+    app.launchBeid()
 
     let getStarted = app.buttons["Continue"]
     XCTAssertTrue(getStarted.waitForExistence(timeout: 10), file: file, line: line)

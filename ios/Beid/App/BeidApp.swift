@@ -3,6 +3,9 @@
 
 import SwiftUI
 import UIKit
+#if DEBUG && targetEnvironment(simulator)
+import Darwin
+#endif
 
 @main
 struct BeidApp: App {
@@ -13,6 +16,9 @@ struct BeidApp: App {
 
   init() {
     #if DEBUG && targetEnvironment(simulator)
+    if UITestStandardStreams.shouldRedirect(arguments: ProcessInfo.processInfo.arguments) {
+      UITestStandardStreams.redirectToNull()
+    }
     let fixture = FirstUploadNoticeUITestFixture.fromLaunchEnvironment()
     firstUploadFixture = fixture
     _coordinator = StateObject(wrappedValue: fixture?.coordinator ?? AppCoordinator())
@@ -55,3 +61,23 @@ struct BeidApp: App {
       }
   }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+enum UITestStandardStreams {
+  static func shouldRedirect(arguments: [String]) -> Bool {
+    arguments.contains("-beid-ui-test-quiet-streams")
+  }
+
+  static func redirectToNull() {
+    let descriptor = Darwin.open("/dev/null", O_WRONLY | O_CLOEXEC)
+    guard descriptor >= 0 else { return }
+    defer {
+      if descriptor != STDOUT_FILENO && descriptor != STDERR_FILENO {
+        _ = Darwin.close(descriptor)
+      }
+    }
+    _ = Darwin.dup2(descriptor, STDOUT_FILENO)
+    _ = Darwin.dup2(descriptor, STDERR_FILENO)
+  }
+}
+#endif

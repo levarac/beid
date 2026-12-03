@@ -30,7 +30,7 @@ final class JoinRefusalUITests: XCTestCase {
     }
 
     app.launchArguments = ["-beid-ui-test", "-beid-join-refusal-fixture", "-beid-storage-refusal-fixture"]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -58,7 +58,7 @@ final class JoinRefusalUITests: XCTestCase {
     app.launchArguments = [
       "-beid-ui-test", "-beid-nearby-join-fixture", "-beid-device-key-unavailable-fixture"
     ]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -120,7 +120,7 @@ final class JoinRefusalUITests: XCTestCase {
 
   func testJoinRefusalPanelIsVisibleAndClearsWhenScanCloses() {
     app.launchArguments = ["-beid-ui-test", "-beid-join-refusal-fixture"]
-    app.launch()
+    app.launchBeid()
 
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()

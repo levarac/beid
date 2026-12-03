@@ -244,7 +244,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
 
   private func reachStopOutcomeFixture(_ mode: String) {
     app.launchArguments = ["-beid-ui-test", "-beid-stop-outcome-fixture", mode]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -300,7 +300,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
 
   private func reachRecording(extraArguments: [String] = []) {
     app.launchArguments = ["-beid-ui-test", "-beid-threshold-override", "1"] + extraArguments
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].tap()
     XCTAssertTrue(app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5))
     app.buttons["bluetooth.permission.continue"].tap()
