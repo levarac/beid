@@ -15,6 +15,7 @@ private final class ReportSubmissionRuntimeSpy: WindowReportSubmissionRuntimePro
     let peerRpids: Set<String>
     let reporterRpid: String?
     let participantCommitment: Data?
+    let eventSigningPublicKey: Data?
   }
 
   var captures: [Capture] = []
@@ -48,7 +49,8 @@ private final class ReportSubmissionRuntimeSpy: WindowReportSubmissionRuntimePro
         enin: enin,
         peerRpids: peerRpids,
         reporterRpid: reporterRpid,
-        participantCommitment: participantCommitment
+        participantCommitment: participantCommitment,
+        eventSigningPublicKey: eventSigningPublicKey
       )
     )
   }
@@ -143,8 +145,10 @@ final class ReportSubmissionWiringTests: XCTestCase {
 
   func testWindowCloseCapturesLosslessInputsOnceAcrossForegroundAndBackgroundTriggers() {
     let runtime = ReportSubmissionRuntimeSpy()
+    let cryptography = DeterministicSensingCryptography()
     let coordinator = makeIsolatedSensingCoordinator(
       for: self,
+      sensingCryptography: cryptography,
       reportSubmissionRuntime: runtime
     )
     coordinator.useDemoEventMode = false
@@ -183,6 +187,7 @@ final class ReportSubmissionWiringTests: XCTestCase {
     XCTAssertEqual(runtime.captures.first?.enin, 7)
     XCTAssertEqual(runtime.captures.first?.peerRpids, expectedPeerRpids)
     XCTAssertEqual(runtime.captures.first?.reporterRpid, reporterRpid)
+    XCTAssertEqual(runtime.captures.first?.eventSigningPublicKey, cryptography.eventSigningPublicKeyResult)
     XCTAssertEqual(
       runtime.submitPendingCallCount,
       4,

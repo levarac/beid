@@ -9,27 +9,51 @@ struct CollectionHomeView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
 
   var body: some View {
+    homeContent
+      .sheet(isPresented: $coordinator.accountSheetPresented, onDismiss: {
+        if !coordinator.accountSheetPresented { coordinator.accountSheetUntilDismissed = false }
+      }) {
+        AccountSheetView()
+          .environmentObject(coordinator)
+          .presentationDragIndicator(.visible)
+          .tint(DS.Color.actionPrimary)
+          .presentationBackground(DS.Color.textPrimary)
+      }
+      .sheet(isPresented: $coordinator.homeEventCodeSheetPresented, onDismiss: {
+        if !coordinator.homeEventCodeSheetPresented { coordinator.homeEventCodeSheetUntilDismissed = false }
+      }) {
+        HomeEventCodeEntrySheet().environmentObject(coordinator)
+      }
+  }
+
+  @ViewBuilder
+  private var homeContent: some View {
+    #if DEBUG
+    let arguments = ProcessInfo.processInfo.arguments
+    if UIDevice.current.userInterfaceIdiom == .pad,
+       arguments.contains("-beid-ui-test"),
+       arguments.contains("-beid-now-audit-without-tabs") {
+      nowContent
+    } else {
+      tabs
+    }
+    #else
+    tabs
+    #endif
+  }
+
+  private var nowContent: some View {
+    NowHomeView(sensing: coordinator.sensingCoordinator, bluetooth: coordinator.bluetoothMonitor)
+  }
+
+  private var tabs: some View {
     TabView(selection: $coordinator.selectedHomeTab) {
-      NowHomeView(sensing: coordinator.sensingCoordinator, bluetooth: coordinator.bluetoothMonitor)
+      nowContent
         .tabItem { Label("home.now.title", systemImage: "antenna.radiowaves.left.and.right") }
         .tag(HomeTab.now)
       RecordsHomeView(proofStore: coordinator.proofStore, sensing: coordinator.sensingCoordinator)
         .tabItem { Label("records.title", systemImage: "square.grid.2x2") }
         .tag(HomeTab.records)
-    }
-    .sheet(isPresented: $coordinator.accountSheetPresented, onDismiss: {
-      if !coordinator.accountSheetPresented { coordinator.accountSheetUntilDismissed = false }
-    }) {
-      AccountSheetView()
-        .environmentObject(coordinator)
-        .presentationDragIndicator(.visible)
-        .tint(DS.Color.actionPrimary)
-        .presentationBackground(DS.Color.textPrimary)
-    }
-    .sheet(isPresented: $coordinator.homeEventCodeSheetPresented, onDismiss: {
-      if !coordinator.homeEventCodeSheetPresented { coordinator.homeEventCodeSheetUntilDismissed = false }
-    }) {
-      HomeEventCodeEntrySheet().environmentObject(coordinator)
     }
   }
 }
@@ -38,11 +62,13 @@ private struct HomeAccountToolbar: ViewModifier {
   @EnvironmentObject private var coordinator: AppCoordinator
   let title: LocalizedStringKey
   let iconColor: Color
+  var hidesTitle = false
 
   func body(content: Content) -> some View {
     content
       .navigationTitle(title)
-      .navigationBarTitleDisplayMode(.large)
+      .navigationBarTitleDisplayMode(hidesTitle ? .inline : .large)
+      .modifier(NowToolbarTitleVisibility(hidesTitle: hidesTitle))
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button("home.account.title", systemImage: "person.crop.circle") {
@@ -52,6 +78,22 @@ private struct HomeAccountToolbar: ViewModifier {
           .accessibilityIdentifier("home.account")
         }
       }
+  }
+}
+
+private struct NowToolbarTitleVisibility: ViewModifier {
+  let hidesTitle: Bool
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if hidesTitle {
+      if #available(iOS 18.0, *) {
+        content.toolbar(removing: .title)
+      } else {
+        content.navigationTitle("")
+      }
+    } else {
+      content
+    }
   }
 }
 
@@ -66,6 +108,9 @@ private struct NowHomeView: View {
   @State private var showWhatWeSend = false
   @State private var showsClockInstructions = false
   @State private var clockInstructionsForNetwork = false
+  #if DEBUG
+  @State private var didAdvanceNowCaptureClock = false
+  #endif
 
   private var activeEvent: EventSession? {
     switch sensing.phase {
@@ -106,10 +151,10 @@ private struct NowHomeView: View {
                   .accessibilityIdentifier("home.pending-fixture.accept")
               }
               #endif
-              if !isIdle && coordinator.homeBluetoothIsOff { bluetoothOff }
               if let event = activeEvent {
                 activeSummary(event: event, now: context.date)
-              } else if isIdle, let saved = coordinator.sealedSnapshot {
+              } else if isIdle, let saved = coordinator.sealedSnapshot,
+                        let recordID = saved.recordID, coordinator.proofStore.proof(withId: recordID) != nil {
                 savedSummary(saved)
               } else if isIdle && coordinator.homeDiscoveryHeldAfterStop {
                 stoppedWithoutRecordSummary
@@ -121,7 +166,7 @@ private struct NowHomeView: View {
                 standbyContent
               }
               #if DEBUG
-              if coordinator.isHomeStandbyFixture { standbyFixtureControls }
+              if coordinator.isHomeStandbyFixture && !isNowCaptureFixture { standbyFixtureControls }
               if coordinator.stopOutcomeUITestFixture != nil {
                 Button("Repeat STOP confirmation") { coordinator.confirmStopSensing() }
                   .accessibilityIdentifier("stop.fixture.repeat-confirmation")
@@ -135,7 +180,7 @@ private struct NowHomeView: View {
         .background(DS.Color.surfaceCanvas, ignoresSafeAreaEdges: .bottom)
       }
       .beidScreenBackground(DS.Color.surfaceCanvas)
-      .modifier(HomeAccountToolbar(title: "home.now.title", iconColor: DS.Color.textPrimary))
+      .modifier(HomeAccountToolbar(title: "home.now.title", iconColor: DS.Color.textPrimary, hidesTitle: true))
       .toolbarBackground(DS.Color.surfaceCanvas, for: .tabBar)
       // The ink panel scrolls under the bar; the bar keeps a light ground.
       .toolbarBackground(DS.Color.surfaceCanvas, for: .navigationBar)
@@ -153,7 +198,10 @@ private struct NowHomeView: View {
       .navigationDestination(item: $coordinator.selectedProof) { proof in
         HomeRecordDetail(proof: proof)
       }
-      .onAppear { isRootVisible = true; refreshStandby() }
+      .onAppear {
+        isRootVisible = true
+        refreshStandby()
+      }
       .onDisappear { isRootVisible = false; refreshStandby() }
       .task { await coordinator.checkClockOnHome() }
       .alert(clockInstructionsTitle, isPresented: $showsClockInstructions) {
@@ -206,6 +254,12 @@ private struct NowHomeView: View {
 
   private func refreshStandby() {
     coordinator.updateHomeStandby(isVisible: isRootVisible, isSceneActive: scenePhase == .active)
+    #if DEBUG
+    if isNowCaptureFixture && !didAdvanceNowCaptureClock && coordinator.homeStandby.listeningStartedAt != nil {
+      didAdvanceNowCaptureClock = true
+      coordinator.advanceHomeStandbyFixture(by: 30)
+    }
+    #endif
   }
 
   private var nearby: NearbyEventCardListPresentation {
@@ -221,161 +275,164 @@ private struct NowHomeView: View {
         clockInstructionsForNetwork = stateKey != "overTolerance"
         showsClockInstructions = true
       }
+      let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
+      let hasJoinable = nearby.cards.contains { $0.joinActionEventCodeHashHex != nil }
+      stateHeading(offersCode ? "Not found yet." : (hasJoinable ? "Event found." : "Listening."))
       if coordinator.homeBluetoothIsOff {
-        bluetoothOff
-      } else {
+        bluetoothWarning
+      } else if !hasJoinable {
         listeningStrip
-        if coordinator.homeHasDemoCandidate {
-          instructionTile(
-            title: "Try sensing with a demo event.",
-            body: "Tap JOIN to start the demo."
-          )
-          demoCandidate
+      }
+      if coordinator.homeHasDemoCandidate {
+        instructionTile(
+          title: "Try sensing with a demo event.",
+          body: "Tap JOIN to start the demo."
+        )
+        demoCandidate
+      } else {
+        if offersCode {
+          instructionTile(title: "At the venue with a code? Enter it here.", body: "Otherwise, head to the venue and keep the app open.")
+          codeEntryButton
+        } else if hasJoinable {
+          Text("Choose your event to join.").beidTextStyle(DS.Font.Library.title19)
+        } else if coordinator.homeBluetoothIsOff {
+          Text("Keep the app open and head to the venue.").beidTextStyle(DS.Font.Library.title19)
         } else {
-          instructionTile(
-            title: "Keep the app open and head to the venue.",
-            body: "beid listens for nearby events over Bluetooth. Tap your event’s card or row to join."
-          )
-          if let first = nearby.cards.first {
-            candidateCard(first)
-            if nearby.cards.count > 1 { additionalCandidates }
-          }
+          instructionTile(title: "Keep the app open and head to the venue.", body: "beid listens for nearby events over Bluetooth. Tap Join when your event appears.")
         }
-        if nearby.hasOmittedEvents {
-          Text("Some nearby events are not shown.")
-            .beidTextStyle(DS.Font.Library.body13)
-            .foregroundStyle(DS.Color.textSecondary)
-        }
-        if coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow) {
-          BeidTextControl("ENTER EVENT CODE", glyph: .trailing("→", announcing: "Enter event code")) {
-            coordinator.homeEventCodeSheetPresented = true
-          }
-          .accessibilityIdentifier("home.enter-code")
+        if let first = nearby.cards.first {
+          candidateCard(first)
+          if nearby.cards.count > 1 { additionalCandidates }
         }
       }
-      BeidTextControl("HOW SENSING WORKS", glyph: .trailing("→", announcing: "How sensing works"),
-                      labelColor: DS.Color.textSecondary) { showAboutSensing = true }
+      if nearby.hasOmittedEvents {
+        Text("Some nearby events are not shown.")
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textSecondary)
+      }
+      if !coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
+        && !nearby.cards.contains(where: { $0.joinActionEventCodeHashHex != nil }) {
+        BeidTextControl("HOW SENSING WORKS", glyph: .trailing("→", announcing: "How sensing works")) {
+          showAboutSensing = true
+        }
         .accessibilityIdentifier("home.aboutSensing")
+      }
       #if DEBUG
-      if NearbyJoinUITestFixture.isEnabled { NearbyJoinUITestReceipt() }
+      if NearbyJoinUITestFixture.isEnabled && !ProcessInfo.processInfo.arguments.contains("-beid-now-capture") {
+        NearbyJoinUITestReceipt()
+      }
       #endif
     }
     .foregroundStyle(DS.Color.textPrimary)
   }
 
+  private var codeEntryButton: some View {
+    BeidPrimaryButton("Enter event code") {
+      coordinator.homeEventCodeSheetPresented = true
+    }
+    .accessibilityIdentifier("home.enter-code")
+  }
+
   private var listeningStrip: some View {
-    HStack(spacing: DS.Space.s) {
-      Circle()
-        .fill(DS.Color.textPrimary)
-        .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
-        .accessibilityHidden(true)
-      Text("LISTENING FOR EVENTS NEARBY")
-        .beidTextStyle(DS.Font.Library.labelMono10)
-        .accessibilityIdentifier("home.listening")
-      Spacer(minLength: 0)
-      Text(elapsedString(coordinator.homeStandby.elapsed(at: coordinator.homeStandbyNow)))
-        .beidTextStyle(DS.Font.Library.labelMono10)
-        .foregroundStyle(DS.Color.textSecondary)
-    }
-    .padding(.vertical, DS.Space.m)
-    .overlay(alignment: .top) { Divider() }
-    .overlay(alignment: .bottom) { Divider() }
-  }
+    let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
+    let symbol = Image(systemName: offersCode ? "magnifyingglass" : "dot.radiowaves.left.and.right")
+      .accessibilityHidden(true)
+    let status = Text(offersCode ? "STILL LISTENING" : "LISTENING FOR EVENTS NEARBY")
+      .beidTextStyle(DS.Font.Library.labelMono10)
+      .accessibilityIdentifier("home.listening")
+    let elapsed = coordinator.homeStandby.elapsed(at: coordinator.homeStandbyNow)
+    let timer = Text(elapsedString(elapsed))
+      .beidTextStyle(DS.Font.Library.labelMono10)
+      .foregroundStyle(DS.Color.textSecondary)
 
-  private var bluetoothOff: some View {
-    VStack(alignment: .leading, spacing: DS.Space.s) {
+    return ViewThatFits(in: .horizontal) {
       HStack(spacing: DS.Space.s) {
-        Circle()
-          .fill(DS.Color.statusOff)
-          .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
-          .accessibilityHidden(true)
-        Text("BLUETOOTH OFF · SENSING PAUSED")
-          .beidTextStyle(DS.Font.Library.labelMono11)
-          .foregroundStyle(foreground)
+        symbol
+        status.fixedSize(horizontal: true, vertical: false)
+        Spacer(minLength: 0)
+        timer.fixedSize(horizontal: true, vertical: false)
       }
-      BeidTextControl("FIX", glyph: .trailing("→", announcing: "Turn on Bluetooth")) {
-        coordinator.screen = .bluetoothOff
-      }
-      .accessibilityIdentifier("home.bluetooth.fix")
-      instructionTile(
-        title: "Turn Bluetooth back on.",
-        body: "Your records are safe. Sensing resumes when Bluetooth is back."
-      )
-      .foregroundStyle(foreground)
-      BeidTextControl("OPEN SETTINGS", glyph: .trailing("→", announcing: "Open Settings"),
-                      labelColor: foreground) {
-        UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
-      }
-      .accessibilityIdentifier("home.bluetooth.open-settings")
-    }
-    .padding(.vertical, DS.Space.m)
-  }
-
-  private func candidateCard(_ card: NearbyEventCard) -> some View {
-    let period = coordinator.homeRegistration(for: card).map(registrationPeriod)
-    return Button {
-      BeidDesign.haptic()
-      coordinator.joinNearbyEventFromHome(card)
-    } label: {
-      VStack(alignment: .leading, spacing: DS.Space.s) {
-        Text("FOUND NEARBY")
-          .beidTextStyle(DS.Font.Library.labelMono10)
-          .foregroundStyle(DS.Color.textSecondaryOnInk)
-        Text("NAME ANNOUNCED NEARBY")
-          .beidTextStyle(DS.Font.Library.labelMono10)
-          .foregroundStyle(DS.Color.textSecondaryOnInk)
-        Text(verbatim: candidateName(card))
-          .beidTextStyle(DS.Font.Library.title19)
-        Text(candidateRegistrationStatus(card))
-          .beidTextStyle(DS.Font.Library.labelMono10)
-          .foregroundStyle(DS.Color.textSecondaryOnInk)
-        if let period {
-          Text(verbatim: period)
-            .beidTextStyle(DS.Font.Library.body13)
-            .foregroundStyle(DS.Color.textSecondaryOnInk)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+      HStack(alignment: .top, spacing: DS.Space.s) {
+        symbol
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+          status.fixedSize(horizontal: false, vertical: true)
+          timer
         }
       }
-      .foregroundStyle(DS.Color.labelOnActionPrimary)
-      .padding(DS.Space.l)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(DS.Color.textPrimary, in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
-      .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .disabled(card.joinActionEventCodeHashHex == nil)
-    .accessibilityLabel(candidateAccessibilityLabel(card))
-    .accessibilityValue(Text(verbatim: period ?? ""))
-    .accessibilityIdentifier("home.nearby.join.\(card.eventCodeHashHex)")
+    .padding(DS.Space.m)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .overlay {
+      RoundedRectangle(cornerRadius: DS.Radius.nowCard)
+        .stroke(offersCode ? DS.Color.statusPending : DS.Color.strokeEmptyState,
+                style: StrokeStyle(lineWidth: 2, dash: offersCode ? [] : [5, 4]))
+    }
+  }
+
+  private var bluetoothWarning: some View {
+    HStack(alignment: .top, spacing: DS.Space.s) {
+      Image(systemName: "exclamationmark.triangle.fill")
+        .foregroundStyle(DS.Color.statusPending)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: DS.Space.xs) {
+        Text("Bluetooth is off").beidTextStyle(DS.Font.Library.title16)
+        Text("Turn it on in Settings > Bluetooth.")
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textPrimary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .padding(DS.Space.m)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(DS.Color.statusPending.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
+    .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.statusPending, lineWidth: 2) }
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("home.bluetooth.warning")
+  }
+
+  private func candidateCard(_ card: NearbyEventCard, isAdditional: Bool = false) -> some View {
+    let period = coordinator.homeRegistration(for: card).map(registrationPeriod)
+    let canJoin = card.joinActionEventCodeHashHex != nil
+    let identifier = isAdditional ? "home.nearby.additional.\(card.eventCodeHashHex)" : "home.nearby.join.\(card.eventCodeHashHex)"
+    return VStack(alignment: .leading, spacing: DS.Space.m) {
+      Text(verbatim: candidateName(card))
+        .beidTextStyle(DS.Font.Library.title19)
+        .fixedSize(horizontal: false, vertical: true)
+      if let period {
+        Text(verbatim: period)
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      if !canJoin {
+        Text(candidateRegistrationStatus(card))
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textSecondary)
+      }
+      BeidPrimaryButton("Join") {
+        coordinator.joinNearbyEventFromHome(card)
+      }
+      .disabled(!canJoin)
+      .opacity(canJoin ? 1 : 0.5)
+      .accessibilityLabel(candidateAccessibilityLabel(card))
+      .accessibilityValue(Text(verbatim: period ?? ""))
+      .accessibilityIdentifier(identifier)
+    }
+    .foregroundStyle(DS.Color.textPrimary)
+    .padding(DS.Space.l)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.textPrimary, lineWidth: 2) }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("home.nearby.card.\(card.eventCodeHashHex)")
   }
 
   private var additionalCandidates: some View {
-    VStack(alignment: .leading, spacing: 0) {
+    VStack(alignment: .leading, spacing: DS.Space.m) {
       Text("ALSO NEARBY")
         .beidTextStyle(DS.Font.Library.labelMono10)
         .foregroundStyle(DS.Color.textSecondary)
       ForEach(Array(nearby.cards.dropFirst())) { card in
-        Button {
-          coordinator.joinNearbyEventFromHome(card)
-        } label: {
-          HStack(spacing: DS.Space.s) {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-              Text(verbatim: candidateName(card)).beidTextStyle(DS.Font.Library.title17)
-              Text(candidateRegistrationStatus(card))
-                .beidTextStyle(DS.Font.Library.labelMono10)
-                .foregroundStyle(DS.Color.textSecondary)
-            }
-            Spacer(minLength: 0)
-            Text("JOIN →").beidTextStyle(DS.Font.Library.labelMono11)
-          }
-          .frame(minHeight: DS.Size.listRowMinHeight)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(card.joinActionEventCodeHashHex == nil)
-        .accessibilityLabel(candidateAccessibilityLabel(card))
-        .accessibilityIdentifier("home.nearby.additional.\(card.eventCodeHashHex)")
-        Divider()
+        candidateCard(card, isAdditional: true)
       }
     }
   }
@@ -400,24 +457,39 @@ private struct NowHomeView: View {
 
   private var continuingSummary: some View {
     VStack(alignment: .leading, spacing: DS.Space.l) {
+      stateHeading(coordinator.homeBluetoothIsOff ? "Sensing paused." : "Sensing.")
+      if coordinator.homeBluetoothIsOff { bluetoothWarning }
       BeidLiveSessionPanel {
         VStack(alignment: .leading, spacing: DS.Space.m) {
-          Text("Sensing continues")
-            .beidTextStyle(DS.Font.Library.title19)
-            .accessibilityAddTraits(.isHeader)
+          if coordinator.homeBluetoothIsOff {
+            HStack {
+              Image(systemName: "circle.fill")
+                .foregroundStyle(DS.Color.textSecondaryOnInk)
+                .accessibilityHidden(true)
+              Text("SENSING PAUSED").beidTextStyle(DS.Font.Library.labelMono11)
+            }
             .accessibilityIdentifier("collection.continuous-sensing")
+          } else {
+            Text("Sensing continues")
+              .beidTextStyle(DS.Font.Library.title19)
+              .accessibilityAddTraits(.isHeader)
+              .accessibilityIdentifier("collection.continuous-sensing")
+          }
           openDetails
         }
       }
       .accessibilityIdentifier("home.live-panel")
-      instructionTile(title: "now.keep-open.title", body: "Nearby devices can keep observing each other.")
+      if !coordinator.homeBluetoothIsOff {
+        instructionTile(title: "now.keep-open.title", body: "Nearby devices can keep observing each other.")
+      }
     }
     .foregroundStyle(foreground)
   }
 
   private var joiningSummary: some View {
     VStack(alignment: .leading, spacing: DS.Space.l) {
-      BeidLiveSessionPanel {
+      stateHeading("Joining.")
+      outlinedJoiningCard {
         VStack(alignment: .leading, spacing: DS.Space.m) {
           if let registration = coordinator.nowEventRegistration {
             Text("JOINING").beidTextStyle(DS.Font.Library.labelMono11)
@@ -425,7 +497,7 @@ private struct NowHomeView: View {
           } else {
             Text("Joining event…").beidTextStyle(DS.Font.Library.title19)
           }
-          openDetails
+          detailsButton(onInk: false)
         }
       }
       .accessibilityIdentifier("home.live-panel")
@@ -436,11 +508,33 @@ private struct NowHomeView: View {
 
   private func activeSummary(event: EventSession, now: Date) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.l) {
-      BeidLiveSessionPanel {
+      stateHeading(activeHeadline)
+      if coordinator.homeBluetoothIsOff {
+        switch sensing.phase {
+        case .idle: EmptyView()
+        case .sensing, .eventFound, .recording, .signalLost: bluetoothWarning
+        }
+      }
+      if case .eventFound = sensing.phase {
+        outlinedJoiningCard {
+          VStack(alignment: .leading, spacing: DS.Space.m) {
+            Label("JOINING", systemImage: "diamond.fill")
+              .beidTextStyle(DS.Font.Library.labelMono11)
+            Text(verbatim: event.name).beidTextStyle(DS.Font.Library.title19)
+            detailsButton(onInk: false)
+          }
+        }
+        .accessibilityIdentifier("home.live-panel")
+      } else {
+        BeidLiveSessionPanel {
         VStack(alignment: .leading, spacing: DS.Space.m) {
-          Text(activeStatusTitle)
-            .beidTextStyle(DS.Font.Library.labelMono11)
-            .foregroundStyle(DS.Color.textSecondaryOnInk)
+          HStack {
+            Image(systemName: activeStatusSymbol)
+              .foregroundStyle(isRecordingPaused ? DS.Color.textSecondaryOnInk : DS.Color.labelOnActionPrimary)
+              .accessibilityHidden(true)
+            Text(activeStatusTitle).beidTextStyle(DS.Font.Library.labelMono11)
+          }
+          .foregroundStyle(DS.Color.labelOnActionPrimary)
           Text(verbatim: event.name)
             .beidTextStyle(DS.Font.Library.title19)
             .fixedSize(horizontal: false, vertical: true)
@@ -449,19 +543,37 @@ private struct NowHomeView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.l))
             : AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.xl))
           metricLayout {
-            metric(value: "\(sensing.devicesVerified)", label: "DEVICES HEARD")
+            if case .recording = sensing.phase, !isRecordingPaused,
+               let recent = sensing.recentlyDetectedDeviceCount(at: sensing.sensingPresentationNow(now)) {
+              metric(value: "\(recent)", label: "LAST 5 MINUTES")
+            }
+            if let total = activeTotalCount {
+              metric(value: "\(total)", label: "TOTAL DEVICES HEARD")
+            }
             metric(value: elapsedString(sensing.firstSightingAt.map {
               sensing.sensingPresentationNow(now).timeIntervalSince($0)
             } ?? 0), label: "ELAPSED")
           }
-          openDetails
+          if case .recording = sensing.phase { openDetails }
+        }
+      }
+      .overlay {
+        if case .signalLost = sensing.phase {
+          RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.statusPending, lineWidth: 4)
         }
       }
       .accessibilityIdentifier("home.live-panel")
-      instructionTile(
-        title: "Stay nearby. Keep the app open.",
-        body: "Keeping beid open helps nearby devices observe each other and keep signed records."
-      )
+      }
+      if case .signalLost = sensing.phase {
+        Text("Move closer, then open sensing details to try again.")
+          .beidTextStyle(DS.Font.Library.title19)
+        BeidPrimaryButton("Open details to try again") { coordinator.scanPresented = true }
+          .accessibilityIdentifier("home.open-details")
+      } else if case .eventFound = sensing.phase {
+        instructionTile(title: "Stay where you are.", body: "beid is starting sensing for the event you chose.")
+      } else if !isRecordingPaused {
+        instructionTile(title: "Stay nearby. Keep the app open.", body: "Keeping beid open helps nearby devices observe each other and keep signed records.")
+      }
     }
     .foregroundStyle(foreground)
     .accessibilityElement(children: .contain)
@@ -509,27 +621,39 @@ private struct NowHomeView: View {
 
   private func savedSummary(_ snapshot: SensingSealedSnapshot) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.l) {
-      Text(verbatim: snapshot.event.name)
-        .beidTextStyle(DS.Font.Library.labelMono11)
-        .foregroundStyle(secondary)
-      Text("home.stopped.title", comment: "Now after an explicit Stop: the session has ended and nothing is being recorded.")
-        .beidTextStyle(DS.Font.Library.display46)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("home.stopped.title")
-      Text("home.stopped.body.record", comment: "Now after Stop when a Record was saved. A Record is kept in the Records tab on this device.")
-        .beidTextStyle(DS.Font.Library.body15)
-        .foregroundStyle(secondary)
+      stateHeading("You're done.")
+      VStack(alignment: .leading, spacing: DS.Space.m) {
+        HStack {
+          Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+          Text("RECORD SAVED").beidTextStyle(DS.Font.Library.labelMono11)
+        }
+        Text(verbatim: snapshot.event.name)
+          .beidTextStyle(DS.Font.Library.title19)
+          .fixedSize(horizontal: false, vertical: true)
+        Text("home.stopped.title", comment: "Now after an explicit Stop: the session has ended and nothing is being recorded.")
+          .beidTextStyle(DS.Font.Library.labelMono11)
+          .accessibilityIdentifier("home.stopped.title")
+      }
+      .padding(DS.Space.l)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(DS.Color.statusOn, in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
+      Text("You can close the app.").beidTextStyle(DS.Font.Library.title19)
       if let recordID = snapshot.recordID, let record = coordinator.proofStore.proof(withId: recordID) {
-        BeidTextControl("VIEW RECORD", glyph: .trailing("→", announcing: "View record")) {
+        BeidPrimaryButton("View record") {
           coordinator.openProof(record)
         }
         .accessibilityIdentifier("home.saved.view-record")
       }
+      BeidPrimaryButton("home.look-for-events.title", tone: .inverse) {
+        coordinator.lookForEvents()
+        refreshStandby()
+      }
+      .overlay { Capsule().stroke(DS.Color.textPrimary, lineWidth: 1) }
+      .accessibilityIdentifier("home.look-for-events")
       BeidTextControl("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send")) {
         showWhatWeSend = true
       }
       .accessibilityIdentifier("home.saved.what-was-sent")
-      lookForEventsButton
     }
     .foregroundStyle(foreground)
     .accessibilityElement(children: .contain)
@@ -539,16 +663,55 @@ private struct NowHomeView: View {
   private func metric(value: String, label: LocalizedStringKey) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.xs) {
       Text(verbatim: value).beidTextStyle(DS.Font.Library.displayNumber40)
-      Text(label).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(DS.Color.textSecondaryOnInk)
+      Text(label).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(DS.Color.labelOnActionPrimary)
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 
+  private var isRecordingPaused: Bool {
+    if case .recording = sensing.phase { return coordinator.homeBluetoothIsOff }
+    return false
+  }
+
   private var activeStatusTitle: LocalizedStringKey {
+    if isRecordingPaused { return "SENSING PAUSED" }
     if case .signalLost = sensing.phase { return "Signal lost" }
+    if case .eventFound = sensing.phase { return "Joining" }
     return "Sensing"
   }
 
+  private var activeTotalCount: Int? {
+    switch sensing.phase {
+    case .signalLost(_, let count): return count
+    case .recording: return sensing.sessionAggregate == nil ? nil : sensing.devicesVerified
+    default: return nil
+    }
+  }
+
+  private var activeStatusSymbol: String {
+    if case .signalLost = sensing.phase { return "exclamationmark.triangle.fill" }
+    return "circle.fill"
+  }
+
+  private var activeHeadline: LocalizedStringKey {
+    if isRecordingPaused { return "Sensing paused." }
+    if case .signalLost = sensing.phase { return "Signal lost." }
+    if case .eventFound = sensing.phase { return "Joining." }
+    return "Sensing."
+  }
+
+  private func stateHeading(_ title: LocalizedStringKey) -> some View {
+    Text(title)
+      .beidTextStyle(DS.Font.Library.display46)
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityAddTraits(.isHeader)
+  }
+
   private var openDetails: some View {
+    detailsButton(onInk: true)
+  }
+
+  private func detailsButton(onInk: Bool) -> some View {
     Button {
       coordinator.scanPresented = true
     } label: {
@@ -563,19 +726,24 @@ private struct NowHomeView: View {
     }
     .font(DS.Font.Library.title16.font)
     .buttonStyle(.plain)
-    .foregroundStyle(DS.Color.labelOnActionPrimary)
+    .foregroundStyle(onInk ? DS.Color.labelOnActionPrimary : DS.Color.textPrimary)
     .accessibilityIdentifier("home.open-details")
+  }
+
+  private func outlinedJoiningCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    content()
+      .padding(DS.Space.l)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.textPrimary, lineWidth: 2) }
+      .accessibilityElement(children: .contain)
   }
 
   private func instructionTile(title: LocalizedStringKey, body: LocalizedStringKey) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.s) {
-      Text(title).beidTextStyle(DS.Font.Library.title17)
+      Text(title).beidTextStyle(DS.Font.Library.title19)
       Text(body).beidTextStyle(DS.Font.Library.body13).foregroundStyle(secondary)
     }
-    .padding(DS.Space.m)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(DS.Color.surfaceTile,
-                in: RoundedRectangle(cornerRadius: DS.Radius.control))
   }
 
   private func registrationPeriod(_ registration: HomeEventRegistration) -> String {
@@ -588,27 +756,24 @@ private struct NowHomeView: View {
 
   private func candidateAccessibilityLabel(_ card: NearbyEventCard) -> String {
     let format = String(
-      localized: "now.nearby.event.accessibilityLabel",
-      defaultValue: "%1$@, name announced nearby %2$@, %3$@",
-      comment: "VoiceOver label for a nearby event. %1$@ is the localized join action and comes first, %2$@ is the name announced by Bluetooth, and %3$@ is the registration status."
+      localized: "now.nearby.join.accessibilityLabel",
+      defaultValue: "Join %@",
+      comment: "VoiceOver label for the Join button for a nearby event. %@ is the event name."
     )
-    let action = String(localized: "now.join.action", defaultValue: "JOIN")
-    let status = String(localized: candidateRegistrationStatus(card))
-    return String(format: format, locale: Locale.current, arguments: [action, candidateName(card), status])
+    return String(format: format, locale: Locale.current, arguments: [candidateName(card)])
   }
 
   private func candidateRegistrationStatus(_ card: NearbyEventCard) -> LocalizedStringResource {
-    if card.joinActionEventCodeHashHex != nil { return "EVENT REGISTRATION CHECKED" }
     let candidates = sensing.nearbyEventCandidates
     for index in 0..<candidates.candidateCount {
       guard let candidate = candidates.candidateAt(index: index),
         candidate.eventCodeHashHex == card.eventCodeHashHex,
         let validUntil = candidate.definitionValidUntilEpochSeconds else { continue }
       if validUntil < Int64(Date().timeIntervalSince1970.rounded(.down)) {
-        return "EVENT REGISTRATION EXPIRED"
+        return "This event is no longer available."
       }
     }
-    return "Checking event registration…"
+    return "Checking event availability…"
   }
 
   private func candidateName(_ card: NearbyEventCard) -> String {
@@ -621,6 +786,11 @@ private struct NowHomeView: View {
   }
 
   #if DEBUG
+  private var isNowCaptureFixture: Bool {
+    let arguments = ProcessInfo.processInfo.arguments
+    return coordinator.isHomeStandbyFixture && arguments.contains("-beid-now-capture-not-found")
+  }
+
   private var standbyFixtureControls: some View {
     VStack {
       Button("Advance 29 seconds") { coordinator.advanceHomeStandbyFixture(by: 29) }

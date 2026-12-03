@@ -45,7 +45,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     defer { XCUIDevice.shared.orientation = initialOrientation }
     XCUIDevice.shared.orientation = orientation
     app.launchArguments = ["-beid-ui-test", "-beid-home-frame-04"]
-    app.launch()
+    app.launchBeid()
     // The geometry under test, not the hardware family, selects this coverage.
     // A Duo inner display can qualify; a narrow iPad window cannot.
     let viewport = app.windows.firstMatch.frame
@@ -299,8 +299,8 @@ final class BeidIPadLayoutTests: XCTestCase {
       XCTAssertFalse(app.staticTexts["record.incomplete.reason"].exists)
     }
     XCTContext.runActivity(named: "Find the local seal on Record Detail") { _ in
-      app.staticTexts["SEALED ON THIS DEVICE"].scrollToHittable(in: app)
-      XCTAssertTrue(app.staticTexts["SEALED ON THIS DEVICE"].exists)
+      app.staticTexts["Signed and kept on this device"].scrollToHittable(in: app)
+      XCTAssertTrue(app.staticTexts["Signed and kept on this device"].exists)
     }
     XCTContext.runActivity(named: "Check the local signature and external status") { _ in
       XCTAssertTrue(app.staticTexts["Self-signed on device"].exists)
@@ -315,12 +315,12 @@ final class BeidIPadLayoutTests: XCTestCase {
     navigateToCollectionWithProof()
     openFirstProof()
 
-    assertRecordDetailHidesNumericMutualCount(firstRung: "SEALED ON THIS DEVICE")
+    assertRecordDetailHidesNumericMutualCount()
   }
 
   func testRecordDetailHidesNumericMutualCountWithMeasuredSnapshot() {
     app.launchArguments = ["-beid-ui-test", "-beid-observation-frame-11"]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -339,13 +339,13 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.descendants(matching: .any).matching(NSPredicate(
       format: "label == %@", "Devices heard: 23. Window 6. Mutual check not available yet."
     )).firstMatch.assertExists()
-    assertRecordDetailHidesNumericMutualCount(firstRung: "RECORDED ON THIS DEVICE")
+    assertRecordDetailHidesNumericMutualCount()
   }
 
   private func assertRecordDetailHidesNumericMutualCount(
-    firstRung: String, file: StaticString = #filePath, line: UInt = #line
+    file: StaticString = #filePath, line: UInt = #line
   ) {
-    let titles = [firstRung, "SENT TO ORGANIZER", "ACCEPTED", "THIRD-PARTY RESULT"]
+    let titles = ["ON THIS DEVICE", "DELIVERY TO EVENT OPERATOR", "OPERATOR RECEIPT", "THIRD-PARTY RESULT"]
     let scroll = app.scrollViews["proof.detail.content"]
     scroll.assertExists(file: file, line: line)
     scroll.buttons["record.event-name.disclosure"].assertHittable(file: file, line: line)
@@ -600,7 +600,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     recordID.scrollToHittable(in: app)
     XCTAssertEqual(recordID.label.count, "Record ID ".count + 36, "VoiceOver needs the full UUID")
     assertVisibleInWindow(recordID)
-    app.staticTexts["SEALED ON THIS DEVICE"].scrollToHittable(in: app)
+    app.staticTexts["Signed and kept on this device"].scrollToHittable(in: app)
   }
 
   private func assertWelcomeLayout(named name: String) {

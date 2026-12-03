@@ -177,6 +177,41 @@ final class EventBindingTests: XCTestCase {
     XCTAssertEqual(stateRecord, record)
   }
 
+  func testCompleteBindingWaitsForDurableSaveAndCanRetryTheSameAttempt() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("binding-save-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("bindings.json")
+    let store = BindingRecordStore(fileURL: fileURL)
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, sensingCryptography: BarnardBackedBindingCryptography(), bindingRecordStore: store
+    )
+    coordinator.runDemoSequence(demoEvent: .demoSample, stepDelayNanos: 0)
+    await coordinator.waitForDemoSequenceToFinish()
+    let message = try XCTUnwrap(coordinator.beginBinding(walletAddress: realWalletAddress, chainId: testChainId))
+    coordinator.markBindingAwaitingApproval()
+    let walletSignature = TestWallet.sign(messageHex: message)
+
+    // An existing directory at the file path makes the atomic write fail.
+    try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: false)
+    let failed = coordinator.completeBinding(walletAddress: realWalletAddress, walletSignatureHex: walletSignature)
+    XCTAssertEqual(failed, .persistenceFailed, "A failed disk write must not report a bound record")
+    XCTAssertEqual(coordinator.bindingState, .awaitingApproval)
+    XCTAssertTrue(store.records.isEmpty)
+
+    try FileManager.default.removeItem(at: fileURL)
+    guard case .bound(let record) = coordinator.completeBinding(
+      walletAddress: realWalletAddress, walletSignatureHex: walletSignature
+    ) else {
+      XCTFail("The same signed attempt should succeed when storage is available")
+      return
+    }
+    XCTAssertEqual(coordinator.bindingState, .bound(record))
+    XCTAssertEqual(record.walletSignatureHex, walletSignature)
+    XCTAssertEqual(BindingRecordStore(fileURL: fileURL).records, [record])
+  }
+
   func testCompleteBindingReturnsNilForMalformedWalletSignatureHex() async {
     let coordinator = makeIsolatedSensingCoordinator(for: self)
     coordinator.runDemoSequence(demoEvent: .demoSample, stepDelayNanos: 0)

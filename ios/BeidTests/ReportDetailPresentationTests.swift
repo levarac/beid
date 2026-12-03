@@ -6,12 +6,17 @@ import XCTest
 
 final class ReportDetailPresentationTests: XCTestCase {
   func testRecordLadderAlwaysHasFourRungsAndOnlyReceiptsAdvanceDelivery() {
-    let pending = RecordSendingLadderPresentation(hasSelfProof: true, records: [record(state: .submitting)])
+    let pending = RecordSendingLadderPresentation(
+      hasSelfProof: true, records: [record(state: .submitting)], hasSendingPermission: false
+    )
     XCTAssertEqual(pending.rungs.map(\.number), [1, 2, 3, 4])
     XCTAssertEqual(pending.rungs.map(\.title), [
-      "SEALED ON THIS DEVICE", "SENT TO ORGANIZER", "ACCEPTED", "THIRD-PARTY RESULT"
+      "ON THIS DEVICE", "DELIVERY TO EVENT OPERATOR", "OPERATOR RECEIPT", "THIRD-PARTY RESULT"
     ])
     XCTAssertEqual(pending.rungs.map(\.reached), [true, false, false, false])
+    XCTAssertEqual(pending.localStatus, "Signed and kept on this device")
+    XCTAssertEqual(pending.deliveryStatus, "Waiting for permission to send")
+    XCTAssertEqual(RecordSendingLadderPresentation.noReceiptStatus, "No receipt yet")
 
     for incomplete in [
       record(state: .prepared), record(state: .accepted),
@@ -19,26 +24,61 @@ final class ReportDetailPresentationTests: XCTestCase {
     ] {
       XCTAssertEqual(
         RecordSendingLadderPresentation(hasSelfProof: false, records: [incomplete]).rungs.map(\.reached),
-        [false, false, false, false]
+        [true, false, false, false]
       )
     }
     let accepted = RecordSendingLadderPresentation(
-      hasSelfProof: true, records: [record(state: .accepted, receipt: "ab")]
+      hasSelfProof: true, records: [
+        record(state: .accepted, receipt: "ab"),
+        record(id: UUID(), endpoint: "https://example.invalid/another-path", state: .accepted, receipt: "cd")
+      ]
     )
     XCTAssertEqual(accepted.rungs.map(\.reached), [true, true, true, false])
-    XCTAssertEqual(accepted.rungs[1].title, "SENT TO https://example.invalid:443")
+    XCTAssertEqual(accepted.rungs[1].title, "DELIVERED TO https://example.invalid:443")
+    XCTAssertNil(accepted.deliveryStatus)
+  }
+
+  func testRecordLadderUsesNeutralDeliveryHeadingForMultipleOrigins() {
+    let mixedOrigins = RecordSendingLadderPresentation(hasSelfProof: false, records: [
+      record(state: .accepted, receipt: "ab"),
+      record(id: UUID(), endpoint: "https://another.invalid/observations", state: .accepted, receipt: "cd")
+    ])
+    XCTAssertEqual(mixedOrigins.rungs[1].title, "DELIVERY TO EVENT OPERATOR")
+    XCTAssertEqual(mixedOrigins.rungs.map(\.reached), [true, true, true, false])
+  }
+
+  func testRecordLadderDoesNotNameAnOriginWhenOneReceiptHasNoKnownOrigin() {
+    let unavailableOrigin = RecordSendingLadderPresentation(hasSelfProof: true, records: [
+      record(state: .accepted, receipt: "ab"),
+      record(id: UUID(), endpoint: "https://", state: .accepted, receipt: "cd")
+    ])
+    XCTAssertEqual(unavailableOrigin.rungs[1].title, "DELIVERY TO EVENT OPERATOR")
+  }
+
+  func testRecordLadderShowsLocalSigningStatusAndWaitsOnlyForEligibleReports() {
+    let waiting = record(state: .prepared)
+    let stopped = record(state: .prepared, terminalError: "local-error")
+    let unsigned = RecordSendingLadderPresentation(hasSelfProof: false, records: [waiting])
+    let incomplete = RecordSendingLadderPresentation(
+      hasSelfProof: false, records: [stopped], signingDidNotComplete: true, hasSendingPermission: false
+    )
+    XCTAssertEqual(unsigned.localStatus, "Kept on this device, not signed")
+    XCTAssertNil(unsigned.deliveryStatus)
+    XCTAssertEqual(incomplete.localStatus, "Kept on this device. Signing didn't complete.")
+    XCTAssertNil(incomplete.deliveryStatus)
   }
 
   func testRecordLadderKeepsPartialAndUnavailableDeliveryPending() {
-    let mixed = RecordSendingLadderPresentation(hasSelfProof: false, records: [
-      record(state: .accepted, receipt: "ab"), record(state: .prepared)
+    let partial = RecordSendingLadderPresentation(hasSelfProof: false, records: [
+      record(state: .accepted, receipt: "ab"), record(id: UUID(), state: .accepted)
     ])
-    XCTAssertEqual(mixed.rungs[0].title, "RECORDED ON THIS DEVICE")
-    XCTAssertEqual(mixed.rungs.map(\.reached), [false, false, false, false])
+    XCTAssertEqual(partial.rungs[0].title, "ON THIS DEVICE")
+    XCTAssertEqual(partial.rungs[1].title, "DELIVERY TO EVENT OPERATOR")
+    XCTAssertEqual(partial.rungs.map(\.reached), [true, false, false, false])
     for records in [nil, []] as [[ReportSubmissionRecord]?] {
       let missing = RecordSendingLadderPresentation(hasSelfProof: false, records: records)
       XCTAssertEqual(missing.rungs.count, 4)
-      XCTAssertEqual(missing.rungs.map(\.reached), [false, false, false, false])
+      XCTAssertEqual(missing.rungs.map(\.reached), [true, false, false, false])
     }
   }
 

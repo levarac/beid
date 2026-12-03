@@ -16,7 +16,7 @@ final class ClockPreflightUITests: XCTestCase {
 
   func testUndeterminableClockRendersItsNoticeOnTheScanScreen() {
     app.launchArguments = ["-beid-ui-test", "-beid-clock-preflight-fixture"]
-    app.launch()
+    app.launchBeid()
 
     let getStarted = app.buttons["Continue"]
     XCTAssertTrue(getStarted.waitForExistence(timeout: 10))

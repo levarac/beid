@@ -16,8 +16,8 @@ final class BindingRecordStore: ObservableObject {
 
   /// Set when the existing file could neither be read nor preserved.
   /// Saving would destroy bytes that were never captured, so this instance
-  /// stops writing and keeps its records in memory only. Readable for the
-  /// same reason `quarantinedFileURL` is: a `print` is invisible in a
+  /// stops writing. Readable for the same reason `quarantinedFileURL` is:
+  /// a `print` is invisible in a
   /// shipped build, and a store that silently stops persisting is the shape
   /// of the defect this file exists to fix.
   private(set) var persistenceSuspensionReason: Error?
@@ -42,9 +42,18 @@ final class BindingRecordStore: ObservableObject {
     return dir.appendingPathComponent("binding-records-v2.json")
   }
 
-  func add(_ record: BindingRecord) {
-    records.append(record)
-    save()
+  @discardableResult
+  func add(_ record: BindingRecord) -> Bool {
+    guard !isPersistenceSuspended else { return false }
+    let updated = records + [record]
+    do {
+      let data = try RecordSchemaEnvelope.encodeRecords(updated)
+      try data.write(to: fileURL, options: .atomic)
+    } catch {
+      return false
+    }
+    records = updated
+    return true
   }
 
   /// A `Proof` is bound at most once (wallet at most once per event,
@@ -70,11 +79,5 @@ final class BindingRecordStore: ObservableObject {
       quarantinedFileURL = outcome.quarantinedFileURL
       persistenceSuspensionReason = outcome.persistenceSuspensionReason
     }
-  }
-
-  private func save() {
-    guard !isPersistenceSuspended else { return }
-    guard let data = try? RecordSchemaEnvelope.encodeRecords(records) else { return }
-    try? data.write(to: fileURL, options: .atomic)
   }
 }

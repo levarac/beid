@@ -156,7 +156,7 @@ feature を追加または shared へ移す PR は、Android と iOS の product
 6. Swift Export module 名を `BeidSharedKit` とし、iOS arm64 と iOS Simulator arm64 を対象にする。
 7. `ios/project.yml` に Xcode build phase を定義する。生成済み `.xcodeproj` を直接編集しない。
 8. build phase は Android Gradle root から `:shared:embedSwiftExportForXcode` を実行する。
-9. `cd ios && xcodegen generate` で project を再生成する。
+9. [iOS の手順](../ios/README.md#build--run)に従って固定版 XcodeGen を準備し、リポジトリ直下で `scripts/xcodegen_generate_checked.sh` を実行する。
 10. Swift 側から walking-skeleton API を呼び、値と runtime type が `BeidSharedKit` 由来であることを test する。
 
 Swift Export の生成物は derived artifact です。手で編集せず、runtime authority として commit しません。API review 用 snapshot を置く場合も、fresh generation と一致することを CI で検査し、snapshot を実行時依存にはしません。

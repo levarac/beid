@@ -255,6 +255,35 @@ final class HomeStandbyLifecycleTests: XCTestCase {
     XCTAssertFalse(engine.didJoin)
   }
 
+  func testReturningFromScanWithoutStoppingResumesStandbyAfterScanEnds() async {
+    let engine = RecordingEventJoinControl()
+    let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: engine)
+    sensing.useDemoEventMode = false
+    let app = makeApp(sensing: sensing)
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+    await deliverScanState(true, through: engine, to: sensing)
+
+    app.scanPresented = true
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+    XCTAssertFalse(app.homeStandbyDiscoveryActive)
+    XCTAssertNil(app.homeStandby.listeningStartedAt)
+    XCTAssertEqual(engine.stopDiscoveryScanCallCount, 1)
+
+    // Returning by navigation does not set the explicit Stop hold.
+    app.scanPresented = false
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+    XCTAssertFalse(app.homeDiscoveryHeldAfterStop)
+    XCTAssertTrue(app.homeStandbyDiscoveryActive)
+    XCTAssertEqual(engine.startDiscoveryScanCallCount, 1)
+
+    await deliverScanState(false, through: engine, to: sensing)
+
+    XCTAssertEqual(engine.startDiscoveryScanCallCount, 2)
+    XCTAssertNotNil(app.homeStandby.listeningStartedAt)
+    XCTAssertEqual(sensing.phase, .idle)
+    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 0)
+  }
+
   func testAccountAndCodeEntrySuspendEmptyDiscovery() {
     let engine = RecordingEventJoinControl()
     let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: engine)
