@@ -118,7 +118,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     await assertQuiet(receiver)
 
     app.terminate()
-    app.launch()
+    app.launchBeid()
     requireNotice(app)
     await assertQuiet(receiver)
     continueNotice(app)
@@ -130,7 +130,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     app.launchEnvironment = environment.merging([
       "BEID_FIRST_UPLOAD_UI_RECORD": next.id, "BEID_FIRST_UPLOAD_UI_OBSERVATION": next.hex
     ]) { _, new in new }
-    app.launch()
+    app.launchBeid()
     assertAccepted(app)
     XCTAssertFalse(app.buttons["firstUpload.continue"].exists)
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation, next.observation])
@@ -208,7 +208,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
         "BEID_FIRST_UPLOAD_UI_RECORD": sample.id,
         "BEID_FIRST_UPLOAD_UI_OBSERVATION": sample.hex
       ]
-      app.launch()
+      app.launchBeid()
       return (app, receiver)
     } catch {
       receiver.stop()

@@ -7,7 +7,7 @@ final class NearbyJoinUITests: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture"]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -45,7 +45,7 @@ final class NearbyJoinUITests: XCTestCase {
   func testVerifiedNearbyCardContainsRegistrationPeriodWithoutAnOrganizerTile() throws {
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture"]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -66,7 +66,7 @@ final class NearbyJoinUITests: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture"]
-    app.launch()
+    app.launchBeid()
 
     app.buttons["Continue"].tap()
     XCTAssertTrue(app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5))
@@ -101,7 +101,7 @@ final class NearbyJoinUITests: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture", "-beid-nearby-unverified-fixture"]
-    app.launch()
+    app.launchBeid()
 
     app.buttons["Continue"].tap()
     let permission = app.buttons["bluetooth.permission.continue"]
@@ -199,7 +199,7 @@ final class NowNavigationUITests: XCTestCase {
           if contentOnly {
             app.launchArguments.append("-beid-now-audit-without-tabs")
           }
-          app.launch()
+          app.launchBeid()
           defer { app.terminate() }
 
           let heading = app.staticTexts[state.heading]
@@ -766,7 +766,7 @@ final class NowNavigationUITests: XCTestCase {
       "-beid-ui-test", "-beid-now-capture", "-beid-now-standby-fixture", "-beid-now-capture-not-found",
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
     ]
-    app.launch()
+    app.launchBeid()
     XCTAssertTrue(app.staticTexts["Not found yet."].waitForExistence(timeout: 5))
     XCTAssertEqual(app.staticTexts["home.listening"].label, "STILL LISTENING")
     let code = app.buttons["home.enter-code"]
@@ -941,7 +941,7 @@ final class NowNavigationUITests: XCTestCase {
 
   private func launchHome(_ arguments: [String]) {
     app.launchArguments = ["-beid-ui-test"] + arguments
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
