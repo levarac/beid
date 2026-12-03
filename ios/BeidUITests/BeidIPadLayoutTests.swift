@@ -45,7 +45,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     defer { XCUIDevice.shared.orientation = initialOrientation }
     XCUIDevice.shared.orientation = orientation
     app.launchArguments = ["-beid-ui-test", "-beid-home-frame-04"]
-    app.launch()
+    app.launchBeid()
     // The geometry under test, not the hardware family, selects this coverage.
     // A Duo inner display can qualify; a narrow iPad window cannot.
     let viewport = app.windows.firstMatch.frame
@@ -320,7 +320,7 @@ final class BeidIPadLayoutTests: XCTestCase {
 
   func testRecordDetailHidesNumericMutualCountWithMeasuredSnapshot() {
     app.launchArguments = ["-beid-ui-test", "-beid-observation-frame-11"]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
