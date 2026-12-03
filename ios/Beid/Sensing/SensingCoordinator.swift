@@ -253,7 +253,11 @@ final class SensingCoordinator: ObservableObject {
   }
   @Published private(set) var phase: ScanPhase = .idle {
     didSet {
-      if phase == .idle { firstUploadNoticeDeferredForSession = false }
+      guard phase == .idle else { return }
+      firstUploadNoticeDeferredForSession = false
+      let shouldStopHomeDiscovery = stopHomeStandbyDiscoveryOnIdle == true
+      stopHomeStandbyDiscoveryOnIdle = nil
+      if shouldStopHomeDiscovery { stopNearbyEventDiscovery() }
     }
   }
   @Published private(set) var isScanning = false
@@ -1133,6 +1137,8 @@ final class SensingCoordinator: ObservableObject {
   private var nearbyDiscoveryExpiryTask: Task<Void, Never>?
   /// Retains Home's request while a prior scan awaits its stopped callback.
   private var homeStandbyDiscoveryRequested = false
+  /// Tracks the latest standby gate decision while a join borrows its scan.
+  private var stopHomeStandbyDiscoveryOnIdle: Bool?
   /// True only while this coordinator has started a Central-only scan for
   /// the pre-join surface. Joining transfers the already-running scan to
   /// Barnard's automatic operation without stopping it; dismissing before a
@@ -3148,6 +3154,7 @@ final class SensingCoordinator: ObservableObject {
       // advertising. From this instant it is automatic-operation transport,
       // not a discovery-only scan this pre-join flow may later stop.
       homeStandbyDiscoveryRequested = false
+      stopHomeStandbyDiscoveryOnIdle = nil
       discoveryOnlyScanOwned = false
       engine.joinAndStart(context)
       // The relay gate opens here, from the capability the gate just admitted,
@@ -3638,12 +3645,24 @@ final class SensingCoordinator: ObservableObject {
   }
 #endif
 
+  /// A join can borrow a standby scan until admission finishes. Remember the
+  /// gate while it does, so returning to idle can settle the scan even when
+  /// Now is offscreen.
+  func reconcileHomeStandbyDiscoveryStop(wasActive: Bool, gateIsOpen: Bool) {
+    if phase == .idle {
+      if wasActive { stopNearbyEventDiscovery() }
+    } else if discoveryOnlyScanOwned && (wasActive || stopHomeStandbyDiscoveryOnIdle != nil) {
+      stopHomeStandbyDiscoveryOnIdle = !gateIsOpen
+    }
+  }
+
   /// Ends the pre-join discovery session and stops the Central scan only when
   /// this flow started it. Once a join transfers scanning to `startAuto()`,
   /// `discoveryOnlyScanOwned` is false and dismissing this surface cannot stop
   /// the joined session's automatic operation.
   func stopNearbyEventDiscovery() {
     homeStandbyDiscoveryRequested = false
+    stopHomeStandbyDiscoveryOnIdle = nil
     homeDemoEventAvailable = false
     let shouldStopOwnedScan = discoveryOnlyScanOwned && !isAdvertising
     discoveryOnlyScanOwned = false
