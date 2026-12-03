@@ -511,6 +511,9 @@ final class AppCoordinator: ObservableObject {
     self.sensingCoordinator.onProofCollected = { [weak self] proof in
       self?.proofStore.add(proof)
     }
+    self.sensingCoordinator.onPeersVerifiedChanged = { [weak self] proofId, peersVerified in
+      self?.proofStore.updatePeersVerified(for: proofId, to: peersVerified)
+    }
     bluetoothStateObservation = bluetoothMonitor.$state.sink { [weak self] state in
       guard let self, self.screen == .bluetoothDenied,
         state == .granted || state == .poweredOff else { return }
@@ -1306,10 +1309,11 @@ final class AppCoordinator: ObservableObject {
     if homeDiscoveryHeldAfterStop && !isIdle {
       homeDiscoveryHeldAfterStop = false
     }
-    let isEnabled = isVisible && isSceneActive && screen == .home
+    let gateIsOpen = isVisible && isSceneActive && screen == .home
       && selectedHomeTab == .now && !scanPresented && !accountSheetPresented
-      && !homeEventCodeSheetPresented && !homeBluetoothIsOff && isIdle && !sensingCoordinator.isAdvertising
+      && !homeEventCodeSheetPresented && !homeBluetoothIsOff && !sensingCoordinator.isAdvertising
       && !homeDiscoveryHeldAfterStop
+    let isEnabled = gateIsOpen && isIdle
     if isEnabled && !homeStandbyDiscoveryActive {
       homeStandbyDiscoveryActive = true
       #if DEBUG
@@ -1319,9 +1323,10 @@ final class AppCoordinator: ObservableObject {
       #else
       sensingCoordinator.startHomeStandbyDiscovery()
       #endif
-    } else if !isEnabled && homeStandbyDiscoveryActive {
-      homeStandbyDiscoveryActive = false
-      if isIdle { sensingCoordinator.stopNearbyEventDiscovery() }
+    } else if !isEnabled {
+      let wasActive = homeStandbyDiscoveryActive
+      if wasActive { homeStandbyDiscoveryActive = false }
+      sensingCoordinator.reconcileHomeStandbyDiscoveryStop(wasActive: wasActive, gateIsOpen: gateIsOpen)
     }
     // Same projection the Now tab renders: a card whose JOIN control is
     // disabled (no registration-verified event) must not stop the timer.
