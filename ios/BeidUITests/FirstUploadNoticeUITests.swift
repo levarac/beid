@@ -11,7 +11,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     let (app, receiver) = try await launch()
     defer { receiver.stop() }
     let notice = requireNotice(app)
-    app.staticTexts["Before your first upload"].assertExists()
+    app.staticTexts["Before beid sends observations"].assertExists()
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "public verification API")).firstMatch.assertExists()
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "even at small events")).firstMatch.assertExists()
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Backups may retain a copy"))
@@ -25,11 +25,27 @@ final class FirstUploadNoticeUITests: XCTestCase {
     ))
     XCTAssertTrue(retention.label.contains("Other operators set their own retention and may also keep observations indefinitely."))
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "hi@levarac.org")).firstMatch.assertExists()
-    policyLink(in: app).scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
+    let allow = app.buttons["firstUpload.continue"]
+    allow.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
+    let expectedPermission = "Allow sending to send your saved observations, and future ones, to the event operator. " +
+      "Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. " +
+      "Observations sent after the event ends may not be accepted."
+    let permission = app.staticTexts.matching(NSPredicate(format: "label == %@", expectedPermission)).firstMatch
+    permission.assertExists()
+    XCTAssertTrue(permission.isHittable)
+    let expectedScope = "This permission applies across events. " +
+      "beid can send each event's observations to its operator without asking again on this device."
+    let scope = app.staticTexts.matching(NSPredicate(format: "label == %@", expectedScope)).firstMatch
+    scope.assertExists()
+    XCTAssertTrue(scope.isHittable)
+    XCTAssertLessThanOrEqual(permission.frame.maxY, scope.frame.minY)
+    XCTAssertLessThanOrEqual(scope.frame.maxY, allow.frame.minY)
+    XCTAssertEqual(allow.label, "Allow sending")
     attach("first-upload-notice")
     await assertQuiet(receiver)
-    continueNotice(app)
+    allow.tap()
     assertAccepted(app)
+    XCTAssertEqual(app.staticTexts["firstUpload.fixture.permissionAndQueue"].label, "allowed=true, queued=0")
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
     XCTAssertEqual(receiver.gets, 0)
   }
@@ -39,14 +55,30 @@ final class FirstUploadNoticeUITests: XCTestCase {
     defer { receiver.stop() }
     requireNotice(app)
     closeNotice(app)
-    XCTAssertEqual(app.staticTexts["firstUpload.fixture.state"].label, "PREPARED")
-    await assertQuiet(receiver)
+    await assertDeferred(app, receiver: receiver)
     sendToBackgroundAndReturn(app)
     requireNotice(app)
     await assertQuiet(receiver)
     continueNotice(app)
     assertAccepted(app)
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
+  }
+
+  func testSwipeKeepsPermissionUnsetAndTheSameReportReadyToSend() async throws {
+    let (app, receiver) = try await launch()
+    defer { receiver.stop() }
+    let notice = requireNotice(app)
+    let top = notice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01))
+    let bottom = notice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+    top.press(forDuration: 0.1, thenDragTo: bottom)
+    app.buttons["firstUpload.fixture.recheck"].assertHittable()
+    XCTAssertFalse(notice.exists)
+    await assertDeferred(app, receiver: receiver)
+    app.buttons["firstUpload.fixture.recheck"].tap()
+    continueNotice(app)
+    assertAccepted(app)
+    XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
+    XCTAssertEqual(receiver.gets, 0)
   }
 
   func testPolicyLinkUsesTheApprovedURLWithoutReleasingTheQueue() async throws {
@@ -86,7 +118,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     await assertQuiet(receiver)
 
     app.terminate()
-    app.launch()
+    app.launchBeid()
     requireNotice(app)
     await assertQuiet(receiver)
     continueNotice(app)
@@ -98,7 +130,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     app.launchEnvironment = environment.merging([
       "BEID_FIRST_UPLOAD_UI_RECORD": next.id, "BEID_FIRST_UPLOAD_UI_OBSERVATION": next.hex
     ]) { _, new in new }
-    app.launch()
+    app.launchBeid()
     assertAccepted(app)
     XCTAssertFalse(app.buttons["firstUpload.continue"].exists)
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation, next.observation])
@@ -143,6 +175,11 @@ final class FirstUploadNoticeUITests: XCTestCase {
     requireNotice(app)
     closeNotice(app)
     openRecord(app)
+    let detail = app.scrollViews["proof.detail.content"]
+    for status in ["Kept on this device, not signed", "Waiting for permission to send", "No receipt yet"] {
+      let text = app.staticTexts.matching(NSPredicate(format: "label == %@", status)).firstMatch
+      text.scrollToHittable(in: app, within: detail)
+    }
     attach("first-upload-record-before")
     await assertQuiet(receiver)
     app.navigationBars.buttons.firstMatch.tap()
@@ -171,7 +208,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
         "BEID_FIRST_UPLOAD_UI_RECORD": sample.id,
         "BEID_FIRST_UPLOAD_UI_OBSERVATION": sample.hex
       ]
-      app.launch()
+      app.launchBeid()
       return (app, receiver)
     } catch {
       receiver.stop()
@@ -195,9 +232,19 @@ final class FirstUploadNoticeUITests: XCTestCase {
   }
 
   private func closeNotice(_ app: XCUIApplication) {
-    app.buttons["firstUpload.close"].assertHittable()
-    app.buttons["firstUpload.close"].tap()
+    let notice = requireNotice(app)
+    let button = app.buttons["firstUpload.close"]
+    button.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
+    XCTAssertEqual(button.label, "Not now")
+    XCTAssertGreaterThan(button.frame.midY, app.buttons["firstUpload.continue"].frame.midY)
+    button.tap()
     app.buttons["firstUpload.fixture.recheck"].assertHittable()
+  }
+
+  private func assertDeferred(_ app: XCUIApplication, receiver: FirstUploadLoopbackReceiver) async {
+    XCTAssertEqual(app.staticTexts["firstUpload.fixture.state"].label, "PREPARED")
+    XCTAssertEqual(app.staticTexts["firstUpload.fixture.permissionAndQueue"].label, "allowed=false, queued=1")
+    await assertQuiet(receiver)
   }
 
   private func policyLink(in app: XCUIApplication) -> XCUIElement {

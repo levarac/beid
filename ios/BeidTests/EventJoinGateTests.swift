@@ -506,6 +506,37 @@ final class EventJoinGateTests: XCTestCase {
     XCTAssertEqual(coordinator.phase, .idle)
   }
 
+  func testRegistryRefusalClearsWhenTheSelectedEventIsRetriedSuccessfully() async throws {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .readFails(errorCode: nil)
+    let coordinator = makeGatedCoordinator(engine: engine, registry: registry)
+    XCTAssertTrue(coordinator.joinEvent("retry-event", canonicalEventIdHex: canonicalEventIdHex))
+
+    coordinator.startSensing()
+    let refused = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      coordinator.joinRefusal == .registryReadFailed
+    }
+    XCTAssertTrue(refused)
+    XCTAssertEqual(coordinator.phase, .idle)
+    XCTAssertNotNil(coordinator.joinRefusalReasonKey)
+    XCTAssertFalse(engine.didJoin)
+
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(eventIdHex: canonicalEventIdHex))
+    coordinator.startSensing()
+    let admitted = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      engine.didJoin
+    }
+
+    XCTAssertTrue(admitted)
+    XCTAssertEqual(registry.requestedEventIdHexes, [canonicalEventIdHex, canonicalEventIdHex])
+    XCTAssertEqual(engine.joinedCodes, [String(canonicalEventIdHex.dropFirst(2))])
+    XCTAssertEqual(coordinator.phase, .sensing)
+    XCTAssertNil(coordinator.joinRefusal)
+    XCTAssertNil(coordinator.joinRefusalReasonKey)
+  }
+
   // MARK: - Answers that arrive after the user moved on
 
   /// Mirrors Android's `aVerificationThatAnswersAfterTheUserLeftStartsNothing`.

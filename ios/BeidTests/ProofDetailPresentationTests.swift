@@ -41,8 +41,8 @@ final class ProofDetailPresentationTests: XCTestCase {
         XCTAssertEqual(value.signature, "NOT AVAILABLE")
         XCTAssertFalse(value.isSealedOnDevice)
         let ladder = RecordSendingLadderPresentation(hasSelfProof: value.isSealedOnDevice, records: nil)
-        XCTAssertEqual(ladder.rungs[0].title, "RECORDED ON THIS DEVICE")
-        XCTAssertFalse(ladder.rungs[0].reached)
+        XCTAssertEqual(ladder.rungs[0].title, "ON THIS DEVICE")
+        XCTAssertTrue(ladder.rungs[0].reached)
       }
     }
   }

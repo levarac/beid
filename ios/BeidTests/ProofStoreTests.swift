@@ -1,11 +1,48 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import Combine
 import XCTest
 @testable import Beid
 
 @MainActor
 final class ProofStoreTests: XCTestCase {
+  func testRecordingPersistsTheLatestPeerCountOnTheOriginalProof() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("proof-recording-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("proofs.json")
+    let suiteName = "ProofStoreTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let sensing = makeIsolatedSensingCoordinator(for: self)
+    let coordinator = AppCoordinator(
+      proofStore: ProofStore(fileURL: fileURL),
+      sensingCoordinator: sensing,
+      reportSubmissionStore: ReportSubmissionStore(fileURL: directory.appendingPathComponent("reports.json")),
+      reportProofLinkStore: ReportProofLinkStore(fileURL: directory.appendingPathComponent("links.json")),
+      registryClient: nil,
+      userDefaults: defaults
+    )
+    var firstSavedProof: Proof?
+    let observation = coordinator.proofStore.$proofs.sink { proofs in
+      if firstSavedProof == nil { firstSavedProof = proofs.first }
+    }
+    defer { observation.cancel() }
+    let event = EventSession(id: "TEST-SAVED-PROOF", name: "Saved Proof", venue: nil)
+    sensing.runDemoSequence(demoEvent: event, stepDelayNanos: 0)
+    await sensing.waitForDemoSequenceToFinish()
+
+    let reloaded = ProofStore(fileURL: fileURL)
+    XCTAssertEqual(reloaded.proofs.count, 1)
+    let proof = try XCTUnwrap(reloaded.proofs.first)
+    XCTAssertEqual(proof.eventCode, event.id)
+    XCTAssertEqual(firstSavedProof?.peersVerified, BeidConfig.eventConfirmThreshold)
+    XCTAssertEqual(proof.id, firstSavedProof?.id)
+    XCTAssertEqual(proof.peersVerified, BeidConfig.eventConfirmThreshold + 2)
+  }
+
   func testInjectedEncodeAndWriteFailuresAreObservableAndKeepCommittedHistory() throws {
     for failEncoding in [true, false] {
       for hasExisting in [true, false] {

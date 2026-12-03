@@ -2373,6 +2373,7 @@ toolbars and Now / Records tabs (the 1.1 screen specification).**
   menu presentation and selection styling on iPhone and iPad.
 - MUST: The Now / Records tab bar uses `TabView` with system symbols and
   titles. Its labels use the system font and its appearance belongs to the OS.
+  On iPadOS 27.0 (iPad Pro 13-inch M5 simulator), the wide top-tab titles stay near default size at Accessibility XXXL and long press shows no Large Content Viewer. The iPad audit exempts only a matching anonymous Dynamic Type pair for exactly the Now and Records tabs, with zero element-less findings required in the paired content-only audit.
 - MUST: Navigation-bar and toolbar items are OS-standard items, not
   app-drawn controls. Back is the `NavigationStack` back button; close and
   done are the system `.close` and `.done` items (`Button(role: .close)` /
@@ -3291,3 +3292,59 @@ literals in Views (§2, §6); raw `Dp`/`sp` padding literals outside
 `ui/theme/` (§2 rule 3); `Color(hue = ...)` math outside a designated
 artwork generator — moot today since no such generator exists on Android
 (§5).]**
+
+### Now guidance exception (iOS, #930)
+
+The Now guidance uses the lead-approved mixed E4-F/E4-W palette: the
+listening card has a dashed gray outline; verified candidates and joining
+use an ink outline; recording uses ink fill; signal loss uses ink fill with
+an amber border; the 30-second code fallback uses an amber outline; and
+Bluetooth off uses a red outline. A successfully sealed, still-stored Record
+uses green fill. This is a narrow exception to §5's indicator-only use of
+semantic colors: green may fill this saved state and amber/red may outline
+these Now cards. Ink #0B0B0F on green #30D158 measures 9.72:1 contrast
+(WCAG relative luminance); ink on white and white on ink exceed AA. Text
+stays ink on the white warning cards. Status symbols and words accompany
+color; these small SF Symbols are a narrow Now exception to §12's no-icons
+rule, and are hidden from accessibility in favor of the adjacent text.
+
+The state headline is separate from the navigation title. Sensing keeps the
+name inside its card so all states use a consistent state headline. Unlike
+the Figma examples, signal loss is the actual resumable native phase; no
+mutual count, threshold, fabricated fraction, progress bar, or sealed-phone
+instruction is shown. Code entry appears after the existing 30-second
+visible, uninterrupted no-joinable-candidate interval, not 20 seconds.
+Existing event selection, additional candidate ordering, Record navigation,
+and post-stop discovery hold remain in place. A missing or unsigned Record
+never receives the green sealed state in production. The opt-in UI-test
+capture fixture seeds a presentation-only saved Record and does not exercise
+signing or stop. Candidate data stays in a separate card, and the demo keeps
+its explicit Join action.
+Recording shows the count of timestamped identified devices heard in the
+last five minutes when that source is available, alongside the shared
+cumulative device count. Signal loss shows the frozen phase count instead of
+letting a live five-minute count decay while the phase is paused.
+
+The v2 Now review keeps one filled green card for a saved Record, with the
+event name and a small stopped status; the next sentence and two equal-height
+actions follow it. The unsigned or missing-Record stop presentation remains
+separate. Bluetooth-off guidance has one Settings action. A joinable event
+uses its existing candidate card without a second listening strip; the fallback
+uses a search symbol and its own status text. Signal loss uses a four-point
+amber border and directs the person through Sensing details to Try again;
+the phase does not resume merely because a signal returns. Sensing and signal
+loss metric labels use white on ink for small-text contrast, and their numeric
+values share the same style. The normal navigation title remains: removing it
+would require changing the existing large-to-inline navigation identity and
+accessibility checks, beyond the small Now-only adjustment requested here.
+
+The v3 event cards show the event name, available registration dates and a
+separate full-width Join button for each candidate. Card content does not join;
+unavailable candidates keep a disabled action and a plain-language status.
+Internal registry labels are omitted. Signal loss names the destination and
+retry on its details button; the 30-second fallback says it is still listening.
+
+- 2026-12-01 Now v4: hide the Now navigation-bar title while retaining the account control and a consistent inline bar; Ken’s v3 review found the title duplicated each state headline.
+- 2026-12-01 Now v4: show a buttonless Bluetooth-off row directly below Bluetooth-dependent state headlines; Ken’s v3 review and the existing launch screen favor retaining context without duplicating recovery UI.
+- The listening and code-entry strips keep the status and elapsed time in a row when both fit.
+  When they need more room, the status wraps and the timer follows below it.

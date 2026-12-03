@@ -51,6 +51,29 @@ final class AdaptiveContinuityUITests: XCTestCase {
     try stopExactlyOnce(initial)
   }
 
+  func testSignalLossReturnsThroughNowAndResumesSameSession() throws {
+    let initial = try startRecording()
+    let loseSignal = app.buttons["Simulate Signal Lost"]
+    loseSignal.scrollToHittable(in: app)
+    loseSignal.tap()
+    try waitForReceipt { $0.phase == "signalLost" }
+    app.navigationBars.buttons.firstMatch.tap()
+    app.staticTexts["Signal lost."].assertExists()
+    let details = app.buttons["home.open-details"]
+    details.scrollToHittable(in: app)
+    details.tap()
+    let retry = app.buttons["Try again"]
+    retry.scrollToHittable(in: app)
+    retry.tap()
+    try waitForReceipt { $0.phase == "recording" }
+    let resumed = try readReceipt()
+    XCTAssertEqual(resumed.owner, initial.owner)
+    XCTAssertEqual(resumed.session, initial.session)
+    XCTAssertEqual(resumed.record, initial.record)
+    XCTAssertEqual(resumed.starts, initial.starts)
+    XCTAssertEqual(resumed.stops, initial.stops)
+  }
+
   func testStopConfirmationSurvivesTraitAndWindowChanges() throws {
     let initial = try startRecording()
     let displayedBefore = try displayedElapsedSeconds()
@@ -143,7 +166,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
   private func startRecording() throws -> Receipt {
     app.launchArguments = ["-beid-ui-test", "-beid-adaptive-continuity", "-beid.sensing.firstTimeHintShown", "NO"]
     launched = true
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()

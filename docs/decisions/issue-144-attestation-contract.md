@@ -4,16 +4,11 @@ Status: **Accepted contract; implementation incomplete**
 Date fixed: 2026-08-31  
 Scope: beid app, Barnard SDK, report server, and independent verifier
 
-> **Partially superseded 2026-09-03.** `issue-145-ui-scope-decisions.md`
-> (Q3) rules out ever publishing participant-level rows. Stage 5's "same
-> result from the same input" and the entire §5 third-party walkthrough
-> assumed a technical outsider could eventually download raw signed
-> Observations and replay Stages 3–4 themselves — that path is now
-> closed. Stages 1–2 are unaffected. See
-> [`issue-144-tier-scope-questions.md`](issue-144-tier-scope-questions.md)
-> for what changes at Stages 3–6, which questions the owner still needs to
-> decide, and which parts depend on the operator/facilitator specification
-> rather than on anything in this repository.
+> **Publication ruling, 2026-09-03.** The public verification API continues
+> to return raw signed Observations so third parties can replay Stages 3–4
+> and compare results under Stage 5. The public display omits
+> participant-level rows. See the [publication-scope decisions](issue-145-ui-scope-decisions.md)
+> and the [maintainer ruling](https://github.com/levarac/beid/issues/145#issuecomment-5523509553).
 
 ## 1. Purpose and authority
 

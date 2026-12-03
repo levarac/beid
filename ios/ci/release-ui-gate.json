@@ -9,7 +9,7 @@
   "BeidUITests/FirstUploadNoticeUITests/testCloseKeepsThePreparedReportAndAllowsARepeatNotice",
   "BeidUITests/FirstUploadNoticeUITests/testFirstNoticeExplainsUploadAndContinueSendsSavedBytes",
   "BeidUITests/FlatScreenshotTourB/testShot_04b_Empty",
-  "BeidUITests/NearbyJoinUITests/testNearbyCardTapJoinsItsVerifiedEventExactlyOnce",
+  "BeidUITests/NearbyJoinUITests/testOnlyJoinButtonJoinsItsVerifiedEventExactlyOnce",
   "BeidUITests/NearbyJoinUITests/testUnverifiedNearbyCardIsVisibleButCannotJoin",
   "BeidUITests/NowNavigationUITests/testDemoStartsOnlyAfterJoinAndSavesARecordInRecords",
   "BeidUITests/NowNavigationUITests/testRecordsGridHasOneAttendancePerEventAndKeepsSessions",

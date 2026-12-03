@@ -296,17 +296,16 @@ final class ProductionVenueBundleVerifierTests: XCTestCase {
 
   // MARK: - VenueBundleVerificationLogic: join mode
 
-  func testBarnardJoinModeMapsOpenAndGatedAndFailsClosedOnNil() {
-    XCTAssertEqual(
-      VenueBundleVerificationLogic.barnardJoinMode(
-        ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode.OPEN
-      ), 0
-    )
-    XCTAssertEqual(
-      VenueBundleVerificationLogic.barnardJoinMode(
-        ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode.GATED
-      ), 1
-    )
+  func testEveryExportedJoinModeHasAnExplicitBarnardMapping() throws {
+    typealias JoinMode = ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode
+    let expected: [(mode: JoinMode, byte: UInt8)] = [(.OPEN, 0), (.GATED, 1)]
+
+    // Swift Export exposes Kotlin enum entries as static properties of a class.
+    XCTAssertEqual(JoinMode.allCases.count, expected.count)
+    for mode in JoinMode.allCases {
+      let byte = try XCTUnwrap(expected.first { $0.mode == mode }?.byte, "Missing mapping for \(mode)")
+      XCTAssertEqual(VenueBundleVerificationLogic.barnardJoinMode(mode), byte)
+    }
     XCTAssertNil(VenueBundleVerificationLogic.barnardJoinMode(nil))
   }
 
@@ -699,6 +698,37 @@ final class ProductionVenueBundleVerifierTests: XCTestCase {
                          "the screen's end covers the verified chain, not just this ENIN")
   }
 
+  func testImportAndLeaseVerifyEnvelopesOffMainThread() async throws {
+    XCTAssertTrue(Thread.isMainThread)
+    let fixture = try VenueBundleConformanceFixture.loadFullSchedule()
+    let registry = try await makeFullScheduleRegistry()
+    defer { registry.server.stop(); registry.client.close() }
+    let nameValidator = ThreadRecordingVenueNameValidator()
+    let verifier = ProductionVenueBundleVerifier(registryClient: registry.client, nameValidator: nameValidator)
+
+    let result = await verifier.importBundle(bundleBytes: fixture.bundle, handoffBytes: fixture.handoff)
+    guard case .imported(let imported) = result else {
+      return XCTFail("Expected the full schedule to import: \(result)")
+    }
+    XCTAssertEqual(imported.identity.eventIdHex, fixture.eventId)
+    XCTAssertEqual(Set(nameValidator.takeMainThreadReadings()), [false], "Import envelope verification")
+
+    let decision = await verifier.evaluate(imported, clock: .available(unixSeconds: 1_790_294_401))
+    guard case .permitted(let permit) = decision else {
+      return XCTFail("Expected the first lease to be permitted: \(decision)")
+    }
+    XCTAssertEqual(permit.currentEnin, 5_967_648)
+    XCTAssertEqual(Set(nameValidator.takeMainThreadReadings()), [false], "Current lease envelope verification")
+
+    let malformedBytes = Data([0xff, 0x00])
+    let malformed = await verifier.importBundle(bundleBytes: malformedBytes, handoffBytes: malformedBytes)
+    guard case .rejected(let failure) = malformed else {
+      return XCTFail("Expected malformed bundle bytes to be rejected: \(malformed)")
+    }
+    XCTAssertEqual(failure, .malformedOrOutOfBounds)
+    XCTAssertTrue(nameValidator.takeMainThreadReadings().isEmpty)
+  }
+
   func testProductionClientAndVerifierRejectIncompleteFixtureAfterDelayedRegistryResponse() async throws {
     let fixture = try VenueServingContractFixture.load()
     let delay: UInt64 = 50_000_000
@@ -1078,6 +1108,24 @@ final class ProductionVenueBundleVerifierTests: XCTestCase {
     XCTAssertEqual(diagnostics.records.count, 1, "recovery adds no failure record")
   }
 
+}
+
+private final class ThreadRecordingVenueNameValidator: BarnardB005DisplayNameNormalizing, @unchecked Sendable {
+  private let lock = NSLock()
+  private var readings: [Bool] = []
+
+  func isNormalizedNFC(_ value: String) -> Bool {
+    lock.withLock { readings.append(Thread.isMainThread) }
+    return BarnardB005NativeDisplayNameNormalizer().isNormalizedNFC(value)
+  }
+
+  func takeMainThreadReadings() -> [Bool] {
+    lock.withLock {
+      let captured = readings
+      readings.removeAll()
+      return captured
+    }
+  }
 }
 
 private final class LockedVenueTestFlag: @unchecked Sendable {

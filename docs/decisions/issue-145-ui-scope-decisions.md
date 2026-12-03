@@ -1,70 +1,79 @@
 # Issue #145 — the publication-scope decisions, and what copy may say
 
-**Status:** partially decided 2026-09-03 by the repository owner, then
-corrected by the later maintainer ruling in issue comment `5523509553`
-(2026-09-03 18:3x JST) and the
-[2026-11-26 v1.1 decision](https://github.com/levarac/beid/issues/145#issuecomment-7187219210).
-Binding for
-`#291`/`dispatch#17` and `#292`/`dispatch#20` copy, and a constraint on
-`#144` and on any future publishing pipeline.
+**Status:** current publication and disclosure rules for v1.1. These rules
+apply to `#291`/`dispatch#17` and `#292`/`dispatch#20` copy, the public
+verification contract in #144, and any future publishing pipeline.
+[2026-09-03 maintainer ruling](https://github.com/levarac/beid/issues/145#issuecomment-5523509553) ·
+[2026-11-26 v1.1 decision](https://github.com/levarac/beid/issues/145#issuecomment-7187219210)
 
-**Read order:** `issue-145-privacy-schema.md` (the audit, PR #306) states
-the risks and asks 13 questions. `issue-145-ui-scope-questions.md` (PR
-#319) narrows those to the three that block describing scope to a record's
-owner. **This file answers them.** It does not define a schema and does
-not authorise a new publishing implementation.
+The [privacy audit](issue-145-privacy-schema.md) records the risks and
+original questions. The [UI scope analysis](issue-145-ui-scope-questions.md)
+records the questions that blocked publication copy. This document records
+the decisions on publication and disclosure.
 
-> **Chronology / supersession.** The original UI-scope decision below was
-> recorded before the 18:3x ruling. That ruling supersedes every inference in
-> this record that raw signed Observations are private, that public replay is
-> closed, or that verification must rest on an operator/facilitator
-> attestation. The DISPLAY decision limits participant-level rows. The
-> 2026-11-26 decision records the current public verification page's device
-> count and pseudonymous relations at every event size.
+> **Decision history.** The initial 2026-09-03 decision limited the public
+> view to a participant count and coarse time buckets and left the minimum
+> cohort undecided. It also inferred that raw signed Observations would be
+> private and that verification would depend on an operator or facilitator
+> attestation. The later 2026-09-03 ruling superseded that inference and
+> confirmed public replay. The 2026-11-26 decision superseded the initial
+> output list and settled the minimum cohort for v1.1.
+> [Initial decision](https://github.com/levarac/beid/issues/145#issuecomment-5519455693)
 
 ## The decisions
 
 | | Decision |
 | --- | --- |
-| **Q3 — graph boundary** | **No participant-level rows in the public view.** |
-| **Q8 — DISPLAY time disclosure** | **Event-relative coarse buckets for observation times.** The published event schedule may use absolute dates and times. |
+| **Q1 — verification target** | Third parties replay raw signed pairwise Observations to verify the aggregate. |
 | **Q2 — v1.1 public DISPLAY outputs** | **Recomputed device count and observed pseudonymous relations, with no minimum cohort.** Q8 still governs displayed time. |
-| **Q10 — wallet/owner-key/self-proof** | **Ratified: never published.** Was already true in code; now a rule. |
+| **Q3 — graph boundary** | Within-event pseudonymous vertices and edges may be public. The public display omits participant-level rows. |
+| **Q7 — `rpidClaim`** | The public profile requires `null`. |
+| **Q8 — DISPLAY time disclosure** | **Event-relative coarse buckets for observation times.** The published event schedule may use absolute dates and times. |
+| **Q10 — wallet/owner-key/self-proof** | Wallet material, owner keys, self-proofs, and their stable derivatives are excluded from publication. |
 
-### The later ruling: API, DISPLAY, and participant notice are separate
-
-The controlling 18:3x ruling resolves the apparent conflict as three separate
-contracts:
+### Public API, public DISPLAY, and notice before the first upload
 
 1. **Public verification API:** `GET /v1/events/:context/verification` returns
    the operator verification envelope containing the raw bytes of signed,
    pairwise Observations. The public profile retains `observer`, `subject`, and
    `observedRpids`; `rpidClaim` is required to be `null`. This is the input from
    which a third party can replay signature, sighting, mutual-edge,
-   deduplication, and aggregate checks. This record does not invent a different
-   schema or claim that the endpoint is deployed by this repository.
-2. **Public DISPLAY:** the public verification page shows the recomputed
+   deduplication, and aggregate checks.
+2. **Public DISPLAY:** the app and public verification page omit
+   participant-level rows. The public verification page shows the recomputed
    device count and observed relations between pseudonymous devices for
-   events of all sizes. There is no minimum cohort or below-threshold
-   suppression. Keep raw participant-level rows distinct from that graph.
+   events of all sizes, with no minimum cohort.
    Q8 still governs the time labels rendered by the UI.
 3. **Before the participant's first upload:** explain that the public
    verification API exposes raw signed Observations, that third parties
-   can reconstruct within-event pseudonymous edges, and that counts and
-   relations also appear at small events. A record shows one device observing
-   another over Bluetooth. A [mutual sighting](issue-144-attestation-contract.md#2-terms)
+   can reconstruct the event's pseudonymous device graph, and that counts
+   and relations also appear at small events. A record shows one device
+   observing another over Bluetooth. A [mutual sighting](issue-144-attestation-contract.md#2-terms)
    requires two independently signed, valid reciprocal records for the same
-   event and a compatible window. A record does not establish a person's presence.
-   Explain the retention, deletion and contact details in the
-   [2026-11-26 notice decision](https://github.com/levarac/beid/issues/468#issuecomment-7187223146).
-   Public copies and records anchored to a public blockchain cannot be recalled.
+   event and a compatible window. A record does not establish a person's
+   presence.
+   Explain retention, the limits of deletion, and how to request access or
+   deletion. Public copies and records anchored to a public blockchain cannot
+   be recalled.
+   [2026-11-26 notice decision](https://github.com/levarac/beid/issues/468#issuecomment-7187223146)
+
+For the publication portion of the first-upload notice, use wording such as:
+
+> The signed Bluetooth observations the operator accepts from your upload
+> become public. Anyone can download them and reconstruct which pseudonymous
+> devices observed other devices during this event. The verification page
+> shows the device count and these observed relations even at small events.
+> Each observation records one device detecting another over Bluetooth.
+> Establishing that a person attended would require separate evidence.
 
 Names, email addresses, wallet/owner-key/self-proof material, and stable
 cross-event identifiers or their stable derivatives are prohibited as inputs
-to or outputs from this public contract. Event/window RPIDs and per-event
-signing keys are deliberately different: they are permitted pseudonyms for
-public replay, not a claim of anonymity. Event-code reuse and the commitment
-profile still need decisions before cross-event unlinkability can be promised.
+to or outputs from this public contract. Rotating window RPIDs and
+event-scoped signing keys are permitted pseudonyms for public replay. The
+maintainer assigned per-occurrence event ID uniqueness to event registration.
+Evidence on event-code reuse and the commitment profile is still needed for
+any claim of cross-event unlinkability.
+[2026-09-03 follow-up](https://github.com/levarac/beid/issues/145#issuecomment-5526194194)
 
 ### Why Q3 was a choice and not a setting
 
@@ -78,12 +87,6 @@ Audit §7 states that hashing and blinding are "not aggregation" and close
 "neither roster nor graph reconstruction," because equal-value matching
 recovers the edges. So this was never a privacy dial. It was a choice
 about which property to give up.
-
-**Superseded inference (kept in chronology):** the initial decision inferred
-that beid's "verified" claim could not rest on public recomputation and would
-instead rest on an operator or facilitator attestation. The later ruling
-rejected that inference: raw signed Observations remain public precisely so a
-third party can recompute from first principles. The later v1.1 decision records the public page outputs above.
 
 **Residual privacy consequence accepted by the later ruling:** opaque values do
 not conceal topology. A downloader can match `subject` and `observedRpids`
@@ -118,12 +121,12 @@ the event, so hiding small counts on the page would suggest protection
 that the published data cannot provide. A later release may introduce a
 threshold together with a change to what its raw data exposes.
 
-### Q10 is about drift, not about today
+### Q10 and the commitment profile
 
-The exclusion is currently a property of the code (§5.1), not a rule.
-Audit §5.2 names the residual path: an unfinalized commitment salt (Q6)
-could become a wallet-adjacent link. Ratification converts a property that
-holds by accident into a constraint future work must not break.
+The initial 2026-09-03 decision ratified the exclusion observed in the
+privacy audit (§5.1) as a publication rule. Audit §5.2 identifies an open
+risk for the commitment profile (Q6). A commitment salt derived from wallet
+material could allow linkage even if the wallet material itself is excluded.
 
 ## What copy may say
 
@@ -131,7 +134,7 @@ Copy may separately and accurately say:
 
 1. **What the public DISPLAY shows** — recomputed device counts and
    observed pseudonymous relations even at small events. Apply Q8 to
-   displayed time and keep raw participant-level rows separate.
+   displayed time and omit participant-level rows.
 2. **What the public verification API returns** — raw signed Observations,
    including event/window pseudonyms and pairwise sighting data needed for
    replay.
@@ -144,10 +147,7 @@ Copy may separately and accurately say:
 
 ## What copy must NOT say
 
-Each depends on a question that remains open. These are as binding as the
-decisions above.
-
-| Forbidden claim | Depends on |
+| Forbidden claim | Reason |
 | --- | --- |
 | "You cannot be identified" | Q11 — cohort size, differencing across releases |
 | "This cannot be linked to other events you attend" | Q5 — event-instance / EventCode reuse |
@@ -166,9 +166,20 @@ policy, store filing, and pre-upload notice must each be checked separately.
 The threshold decision applies to v1.1. The operator's documented
 retention and deletion wording belongs to #468, and the first-upload screen
 belongs to dispatch#36. Their implementation and shipping-build evidence
-remain separate. The other schema questions in #145 remain open.
+remain separate.
 
-The #144 banner is owned by #392. At this checkout it still says the raw
-download/replay path is closed, contradicting the controlling ruling; #392
-must correct that banner without this document claiming the dependency is
-resolved.
+## Remaining work under issue #145
+
+The [schema audit](issue-145-privacy-schema.md#9-gate-for-a-future-public-blob-schema)
+requires field-by-field publication justifications and evidence for each
+privacy promise or a statement of residual risk. The 2026-09-03 follow-up
+assigns the trust model (Q4), commitment profile (Q6), release composition
+(Q11), and metadata rules (Q12) to v2.0. It assigns event-instance uniqueness
+(Q5) to event registration. Issue #145 also calls for checking wallet
+linkage and reconciling the public schema with the whitepaper and blinding
+analysis (Q13).
+[Issue #145](https://github.com/levarac/beid/issues/145) ·
+[2026-09-03 follow-up](https://github.com/levarac/beid/issues/145#issuecomment-5526194194)
+
+The correction to the #144 attestation contract's opening note is tracked
+in [issue #392](https://github.com/levarac/beid/issues/392).
