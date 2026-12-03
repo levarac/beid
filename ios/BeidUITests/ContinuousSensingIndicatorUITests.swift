@@ -13,7 +13,7 @@ final class ContinuousSensingIndicatorUITests: XCTestCase {
 
   func testHomeResumesContinuousSensingThroughDetails() {
     app.launchArguments = ["-beid-ui-test", "-beid-continuous-sensing-fixture"]
-    app.launch()
+    app.launchBeid()
 
     app.buttons["Continue"].tap()
     XCTAssertTrue(app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5))

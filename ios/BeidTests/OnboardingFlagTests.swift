@@ -50,6 +50,16 @@ final class OnboardingFlagTests: XCTestCase {
   }
 }
 
+#if DEBUG && targetEnvironment(simulator)
+final class UITestStandardStreamsTests: XCTestCase {
+  func testOnlyDedicatedLaunchArgumentRequestsRedirect() {
+    XCTAssertTrue(UITestStandardStreams.shouldRedirect(arguments: ["Beid", "-beid-ui-test-quiet-streams"]))
+    XCTAssertFalse(UITestStandardStreams.shouldRedirect(arguments: ["Beid"]))
+    XCTAssertFalse(UITestStandardStreams.shouldRedirect(arguments: ["Beid", "-beid-ui-test"]))
+  }
+}
+#endif
+
 final class AppVersionMetadataTests: XCTestCase {
   func testMissingShortVersionHasNoWelcomeFallback() throws {
     try withBundle(shortVersion: nil) { bundle in
