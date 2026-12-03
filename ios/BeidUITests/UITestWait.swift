@@ -425,6 +425,16 @@ extension XCUIElement {
 }
 
 extension XCUIApplication {
+  /// CoreSimulator overrides OS_ACTIVITY_DT_MODE, so the app redirects its
+  /// own standard streams in UI tests and keeps unified logging enabled.
+  func launchBeid() {
+    let quietStreams = "-beid-ui-test-quiet-streams"
+    if !launchArguments.contains(quietStreams) {
+      launchArguments.append(quietStreams)
+    }
+    launch()
+  }
+
   func visibleScrollFrame(for scrollFrame: CGRect, ignoringBackgroundTabBar: Bool = false) -> CGRect {
     visibleScrollFrame(for: scrollFrame, ignoringBackgroundTabBar: ignoringBackgroundTabBar, timings: nil)
   }
@@ -462,7 +472,7 @@ extension XCUIApplication {
   /// Opt-in only: other UI tests keep the established timed demo behavior.
   func launchControlledDemo(extraArguments: [String] = []) {
     launchArguments = ["-beid-ui-test", "-beid-controlled-demo"] + extraArguments
-    launch()
+    launchBeid()
   }
 
   /// Consume one receipt at a time, waiting for the actual interpreter to

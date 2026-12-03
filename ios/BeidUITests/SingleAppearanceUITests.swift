@@ -129,7 +129,7 @@ final class SingleAppearanceUITests: XCTestCase {
 
   private func launchHome(_ arguments: [String]) {
     app.launchArguments = ["-beid-ui-test"] + arguments
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -154,7 +154,7 @@ final class SingleAppearanceUITests: XCTestCase {
 
   private func launch() {
     app.launchArguments = ["-beid-ui-test"]
-    app.launch()
+    app.launchBeid()
   }
 
   // MARK: - Capture

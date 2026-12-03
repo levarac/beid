@@ -116,7 +116,7 @@ final class FlatScreenshotTourD: XCTestCase {
 
   func testShot_12_ReportDetail() {
     app.launchArguments = ["-beid-ui-test", "-beid-event-detail-frame-08"]
-    app.launch()
+    app.launchBeid()
     let getStarted = app.buttons["Continue"]
     XCTAssertTrue(getStarted.waitForExistence(timeout: 5))
     getStarted.tap()
@@ -323,7 +323,7 @@ final class FlatScreenshotTourD: XCTestCase {
 
   func testShot_14e_InvalidLink() {
     app.launchArguments = ["-beid-ui-test", "-beid-account-connected-fixture", "-beid-venue-frame", "14e"]
-    app.launch()
+    app.launchBeid()
     let getStarted = app.buttons["Continue"]
     getStarted.assertExists()
     getStarted.tap()
@@ -446,7 +446,7 @@ final class FlatScreenshotTourD: XCTestCase {
   private func openAccount(extraArguments: [String] = []) {
     app.launchArguments = ["-beid-ui-test", "-beid-account-connected-fixture"] + extraArguments
     XCTContext.runActivity(named: "Launch Account fixture") { _ in
-      app.launch()
+      app.launchBeid()
     }
 
     XCTContext.runActivity(named: "Complete onboarding and reach Now") { _ in

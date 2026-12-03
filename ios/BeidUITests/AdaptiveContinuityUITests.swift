@@ -166,7 +166,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
   private func startRecording() throws -> Receipt {
     app.launchArguments = ["-beid-ui-test", "-beid-adaptive-continuity", "-beid.sensing.firstTimeHintShown", "NO"]
     launched = true
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
