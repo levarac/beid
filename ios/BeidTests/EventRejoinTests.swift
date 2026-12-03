@@ -80,6 +80,36 @@ final class EventRejoinTests: XCTestCase {
     _ = coordinator.sensingCoordinator.reset()
   }
 
+  func testLeaveAfterStopClearsSelectionBeforeRejoiningAnotherEvent() {
+    let engine = RecordingEventJoinControl()
+    let coordinator = makeApp(engine: engine)
+    let sensing = coordinator.sensingCoordinator
+    let firstID = "0x" + String(repeating: "aa", count: 32)
+    let secondID = "0x" + String(repeating: "bb", count: 32)
+    coordinator.rejoinPastEvent(code: "first-event", canonicalEventIdHex: firstID)
+    XCTAssertEqual(sensing.joinedCanonicalEventIdHex, firstID)
+    coordinator.requestScanClose()
+    XCTAssertEqual(sensing.phase, .idle)
+    XCTAssertEqual(sensing.joinedEventCode, "first-event")
+
+    coordinator.leaveEvent()
+
+    XCTAssertEqual(engine.leaveJoinedEventCallCount, 1)
+    XCTAssertNil(sensing.joinedEventCode)
+    XCTAssertNil(sensing.joinedCanonicalEventIdHex)
+    XCTAssertFalse(coordinator.scanPresented)
+
+    coordinator.selectedHomeTab = .records
+    coordinator.rejoinPastEvent(code: "second-event", canonicalEventIdHex: secondID)
+
+    XCTAssertEqual(sensing.joinedEventCode, "second-event")
+    XCTAssertEqual(sensing.joinedCanonicalEventIdHex, secondID)
+    XCTAssertEqual(sensing.phase, .sensing)
+    XCTAssertEqual(coordinator.selectedHomeTab, .now)
+    XCTAssertTrue(coordinator.scanPresented)
+    XCTAssertFalse(coordinator.homeDiscoveryHeldAfterStop)
+  }
+
   func testSelectingAnEventIsUnavailableWhileASessionIsActive() {
     let coordinator = makeApp()
     XCTAssertTrue(coordinator.sensingCoordinator.canSelectEventToJoin)
@@ -165,8 +195,8 @@ final class EventRejoinTests: XCTestCase {
     XCTAssertTrue(coordinator.eventCodeEntrySheetPresented)
   }
 
-  private func makeApp() -> AppCoordinator {
-    let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
+  private func makeApp(engine: RecordingEventJoinControl = RecordingEventJoinControl()) -> AppCoordinator {
+    let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: engine)
     sensing.useDemoEventMode = false
     let defaults = UserDefaults(suiteName: "EventRejoinTests.\(UUID().uuidString)")!
     return AppCoordinator(sensingCoordinator: sensing, registryClient: nil, userDefaults: defaults)
