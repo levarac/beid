@@ -425,9 +425,13 @@ extension XCUIElement {
 }
 
 extension XCUIApplication {
-  /// Keep the app's unified log while removing the duplicate stderr stream.
+  /// CoreSimulator overrides OS_ACTIVITY_DT_MODE, so the app redirects its
+  /// own standard streams in UI tests and keeps unified logging enabled.
   func launchBeid() {
-    launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
+    let quietStreams = "-beid-ui-test-quiet-streams"
+    if !launchArguments.contains(quietStreams) {
+      launchArguments.append(quietStreams)
+    }
     launch()
   }
 
@@ -468,7 +472,7 @@ extension XCUIApplication {
   /// Opt-in only: other UI tests keep the established timed demo behavior.
   func launchControlledDemo(extraArguments: [String] = []) {
     launchArguments = ["-beid-ui-test", "-beid-controlled-demo"] + extraArguments
-    launch()
+    launchBeid()
   }
 
   /// Consume one receipt at a time, waiting for the actual interpreter to
