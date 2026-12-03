@@ -1,0 +1,17 @@
+[
+  {"name": "Set up job", "conclusion": "success"},
+  {"name": "Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262", "conclusion": "success"},
+  {"name": "Initialize isolated test paths", "conclusion": "success"},
+  {"name": "Download full-mode test products", "conclusion": "success"},
+  {"name": "Validate and restore test products", "conclusion": "success"},
+  {"name": "Create shard-owned simulator", "conclusion": "success"},
+  {"name": "Boot shard-owned simulator", "conclusion": "success"},
+  {"name": "Execute full-mode test lane", "conclusion": "success"},
+  {"name": "Collect shard structured results", "conclusion": "success"},
+  {"name": "Upload shard test evidence", "conclusion": "success"},
+  {"name": "Archive failed UI test result", "conclusion": "skipped"},
+  {"name": "Upload failed UI test result", "conclusion": "skipped"},
+  {"name": "Delete shard-owned simulator", "conclusion": "success"},
+  {"name": "Post Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262", "conclusion": "success"},
+  {"name": "Complete job", "conclusion": "success"}
+]
