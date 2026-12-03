@@ -83,6 +83,10 @@ class PublicPrWorkflowTests(unittest.TestCase):
         composite = ROOT / ".github/actions/ios-release-cache/action.yml"
         for path in [*WORKFLOWS.glob("*.yml"), composite]:
             for action in re.findall(r"(?m)^\s+(?:- )?uses: (.+)$", path.read_text()):
+                if action.startswith("./.github/workflows/"):
+                    self.assertTrue((ROOT / action).is_file(), path.name)
+                    self.assertIn("workflow_call", workflow_data((ROOT / action).read_text())["on"])
+                    continue
                 if action == "./.github/actions/ios-release-cache":
                     self.assertIn(path.name, {"pr-ci-ios-macos.yml", "ios-release-cache-seed.yml"})
                     self.assertLess(path.read_text().index("uses: actions/checkout@"), path.read_text().index(action))

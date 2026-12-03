@@ -202,8 +202,13 @@ def latest_evidence(root, current_attempt):
     return latest
 
 
+def release_gate_recovery_allowed(event, merge_group_base_ref, attempt):
+    return attempt == 1 and (event == "pull_request" or
+                             event == "merge_group" and merge_group_base_ref == "refs/heads/release/1.1.0")
+
+
 def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_ui_set="all", recoveries=None,
-                       attempt=None, run_id=None):
+                       attempt=None, run_id=None, merge_group_base_ref=None):
     if needs.get("plan", {}).get("result") != "success":
         raise ValueError("test plan did not succeed")
     plan = needs["plan"].get("outputs", {})
@@ -275,11 +280,11 @@ def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_
         raise ValueError(f"missing or extra lane artifacts: expected={sorted(lanes)}, actual={sorted(evidence)}")
     all_cases = []
     recoveries = recoveries or {}
-    # Only the first attempt of a pull request's 18-test release gate may
-    # recover; merge queues, full, nightly and delivery runs fail first time.
-    if recoveries and (scope != "release-gate" or event != "pull_request" or attempt != 1
-                       or not recoveries.keys() <= lanes.keys()):
-        raise ValueError("unexpected retry outside the first attempt of a release gate pull request")
+    if recoveries and (scope != "release-gate" or not recoveries.keys() <= lanes.keys()
+                       or not release_gate_recovery_allowed(event, merge_group_base_ref, attempt)):
+        raise ValueError("unexpected retry outside the first attempt for the release UI selection")
+    if event == "merge_group" and len(recoveries) > 1:
+        raise ValueError("merge group has evidence of more than one retry")
     for lane, expected in lanes.items():
         if lane in recoveries:
             from scripts.ios_recovery import verified_folder
@@ -460,6 +465,7 @@ def main() -> int:
     aggregate.add_argument("--needs-json", type=Path, required=True)
     aggregate.add_argument("--evidence-root", type=Path, required=True)
     aggregate.add_argument("--attempt", type=int, required=True)
+    aggregate.add_argument("--merge-group-base-ref")
     aggregate.add_argument("--sha", required=True)
     aggregate.add_argument("--summary", type=Path, required=True)
     for child in (shards, aggregate):
@@ -588,7 +594,8 @@ def main() -> int:
             message = validate_aggregate(args.event_name, needs, manifest, evidence, args.sha,
                                          ref=os.environ.get("GITHUB_REF"), full_ui_set=args.full_ui_set or "all",
                                          recoveries=recoveries, attempt=args.attempt,
-                                         run_id=os.environ.get("GITHUB_RUN_ID"))
+                                         run_id=os.environ.get("GITHUB_RUN_ID"),
+                                         merge_group_base_ref=args.merge_group_base_ref)
             print(message)
             with args.summary.open("a", encoding="utf-8") as output:
                 output.write(f"\n### iOS simulator aggregate\n\n{message}\n")

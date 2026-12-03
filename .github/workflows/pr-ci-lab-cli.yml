@@ -6,8 +6,10 @@ on:
   # path filters would leave a required context pending on unrelated changes.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    branches-ignore: [release/1.1.0]
   merge_group:
     types: [checks_requested]
+    branches-ignore: [release/1.1.0]
   push:
     branches: [main]
     paths:
@@ -18,6 +20,11 @@ on:
       - "scripts/check_observe_never_connects.py"
       - "ios/project.yml"
   workflow_dispatch:
+  workflow_call:
+    outputs:
+      evidence:
+        description: Job results, checked-out commits and path classification
+        value: ${{ toJSON(jobs) }}
 
 permissions:
   contents: read
@@ -45,11 +52,13 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      tested_sha: ${{ steps.checkout.outputs.commit }}
       labcli: ${{ steps.classify.outputs.labcli }}
       lint: ${{ steps.classify.outputs.lint }}
       error: ${{ steps.classify.outputs.error }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        id: checkout
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -130,8 +139,11 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.labcli == 'true' || needs.changes.outputs.lint == 'true' || needs.changes.outputs.error == 'true') }}
     runs-on: macos-26
     timeout-minutes: 20
+    outputs:
+      tested_sha: ${{ steps.checkout.outputs.commit }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        id: checkout
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
