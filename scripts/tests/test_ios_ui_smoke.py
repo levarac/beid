@@ -55,6 +55,25 @@ class SmokeContractTest(unittest.TestCase):
             with self.subTest(event=event, payload=payload):
                 self.assertEqual(self.tool.compute_mode(event, payload), expected)
 
+    def test_release_gate_uses_measured_upload_notice_weights(self):
+        gate = json.loads((ROOT / self.tool.RELEASE_GATE).read_text())
+        weights = json.loads((ROOT / self.tool.DEFAULT_DURATIONS).read_text())["seconds"]
+        upload_notice = "BeidUITests/FirstUploadNoticeUITests/"
+        for method in (
+            "testBackgroundAndRelaunchKeepTheGateUntilContinue",
+            "testCloseKeepsThePreparedReportAndAllowsARepeatNotice",
+            "testFirstNoticeExplainsUploadAndContinueSendsSavedBytes",
+        ):
+            with self.subTest(method=method):
+                identifier = upload_notice + method
+                self.assertIn(identifier, gate)
+                self.assertGreater(weights.get(identifier, 20.0), 20.0)
+
+        shards = self.tool.shard_tests(gate, weights, 2)
+        self.assertCountEqual([test for shard in shards for test in shard], gate)
+        first, second = (sum(weights.get(test, 20.0) for test in shard) for shard in shards)
+        self.assertLessEqual(abs(first - second), 5 * 60)
+
     def test_merge_group_checks_requested_always_selects_full(self):
         payload = {"action": "checks_requested", "merge_group": {
             "base_sha": "b" * 40, "head_sha": "a" * 40,
