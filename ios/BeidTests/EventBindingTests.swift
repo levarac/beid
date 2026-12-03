@@ -196,9 +196,7 @@ final class EventBindingTests: XCTestCase {
     // An existing directory at the file path makes the atomic write fail.
     try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: false)
     let failed = coordinator.completeBinding(walletAddress: realWalletAddress, walletSignatureHex: walletSignature)
-    if case .bound = failed {
-      XCTFail("A failed disk write must not report a bound record")
-    }
+    XCTAssertEqual(failed, .persistenceFailed, "A failed disk write must not report a bound record")
     XCTAssertEqual(coordinator.bindingState, .awaitingApproval)
     XCTAssertTrue(store.records.isEmpty)
 
