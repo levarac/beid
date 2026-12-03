@@ -4607,7 +4607,8 @@ final class SensingCoordinator: ObservableObject {
   /// an unsupported smart-contract wallet; `.smartWalletUnsupported` if the
   /// wallet signature is ERC-6492-shaped (beid#359 — this must not collapse
   /// into the same reason a corrupt signature gets, since retrying can
-  /// never succeed for this reason, unlike the others).
+  /// never succeed for this reason, unlike the others). Returns
+  /// `.persistenceFailed` if verification succeeds but saving fails.
   ///
   /// Two checks guard against a `BindingRecord` whose stored
   /// `walletAddress` disagrees with what was actually signed (beid#316):
@@ -4708,7 +4709,10 @@ final class SensingCoordinator: ObservableObject {
       walletSignatureHex: walletSignatureHex,
       deviceSignature: deviceSignature
     )
-    bindingRecordStore.add(record)
+    guard bindingRecordStore.add(record) else {
+      Self.ledgerLog.error("Unable to persist the verified wallet binding")
+      return .persistenceFailed
+    }
     bindingState = .bound(record)
     pendingBindingMessage = nil
     return .bound(record)

@@ -11,6 +11,7 @@ import XCTest
 func makeIsolatedSensingCoordinator(
   for testCase: XCTestCase,
   sensingCryptography: any SensingCryptography = DeterministicSensingCryptography(),
+  bindingRecordStore: BindingRecordStore? = nil,
   reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)? = nil,
   participantRelayControl: (any ParticipantRelayControlling)? = nil,
   eventJoinControl: (any EventJoinControlling)? = nil,
@@ -44,7 +45,7 @@ func makeIsolatedSensingCoordinator(
     selfProofCheckpointStore: SelfProofCheckpointStore(
       fileURL: directory.appendingPathComponent("self-proof-checkpoint.json")
     ),
-    bindingRecordStore: BindingRecordStore(
+    bindingRecordStore: bindingRecordStore ?? BindingRecordStore(
       fileURL: directory.appendingPathComponent("binding-records.json")
     ),
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(
@@ -969,6 +970,39 @@ final class SensingCoordinatorTests: XCTestCase {
     try await waitForNearbyJoinToSettle(coordinator, engine: engine)
 
     XCTAssertEqual(engine.joinAndStartContexts.count, 1)
+    XCTAssertEqual(engine.joinedCodes, [nearbyVectorEventIdHex])
+    XCTAssertEqual(coordinator.phase, .sensing)
+  }
+
+  func testRepeatedVerifiedCardTapWhilePermissionIsPendingRequestsOnlyOneJoin() async throws {
+    let now: Int64 = 1_800_000_000_000
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .answersLate
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      nearbyDiscoveryStore: makeNearbyDiscoveryStore(observedAtEpochMillis: now),
+      nearbyDiscoveryClock: { now }
+    )
+    coordinator.useDemoEventMode = false
+    let card = try XCTUnwrap(
+      NearbyEventCardListPresentation(
+        candidates: coordinator.nearbyEventCandidates,
+        nowEpochSeconds: now / 1_000
+      ).cards.first
+    )
+    XCTAssertEqual(card.joinActionEventCodeHashHex, nearbyVectorHashHex)
+
+    coordinator.joinNearbyEvent(card: card, clockPreflight: nil)
+    coordinator.joinNearbyEvent(card: card, clockPreflight: nil)
+
+    XCTAssertTrue(engine.isHoldingPermissionRequest)
+    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
+    XCTAssertTrue(engine.joinAndStartContexts.isEmpty)
+
+    engine.grantHeldPermissionRequest()
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+
     XCTAssertEqual(engine.joinedCodes, [nearbyVectorEventIdHex])
     XCTAssertEqual(coordinator.phase, .sensing)
   }

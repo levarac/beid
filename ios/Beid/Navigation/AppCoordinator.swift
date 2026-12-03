@@ -511,6 +511,9 @@ final class AppCoordinator: ObservableObject {
     self.sensingCoordinator.onProofCollected = { [weak self] proof in
       self?.proofStore.add(proof)
     }
+    self.sensingCoordinator.onPeersVerifiedChanged = { [weak self] proofId, peersVerified in
+      self?.proofStore.updatePeersVerified(for: proofId, to: peersVerified)
+    }
     bluetoothStateObservation = bluetoothMonitor.$state.sink { [weak self] state in
       guard let self, self.screen == .bluetoothDenied,
         state == .granted || state == .poweredOff else { return }
