@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+// Merge queue validation fixture: R1-H2.
+
 import SwiftUI
 
 /// Explains how to turn Bluetooth back on before checking its state again.
