@@ -240,14 +240,14 @@ class AggregateRecoveryTests(unittest.TestCase):
 
     def test_first_attempt_of_the_release_merge_group_accepts_one_recovered_shard(self):
         code, output, errors = self.run_aggregate({1: self.FIRST}, event="merge_group",
-                                                  base_ref="refs/heads/release/1.1.0")
+                                                  base_ref="refs/heads/ci/release-merge-queue-scratch")
         self.assertEqual(code, 0, errors)
         self.assertIn("first failures retained, recovered lanes: ui-1", output)
 
     def test_release_merge_group_rejects_more_than_one_recovery(self):
         two_recoveries = {**self.FIRST, "ui-2": "recovered"}
         code, _, errors = self.run_aggregate({1: two_recoveries}, event="merge_group",
-                                             base_ref="refs/heads/release/1.1.0")
+                                             base_ref="refs/heads/ci/release-merge-queue-scratch")
         self.assertEqual(code, 1)
         self.assertIn("more than one retry", errors)
 
@@ -277,7 +277,7 @@ class WorkflowLimitTests(unittest.TestCase):
     def test_retry_and_longer_job_limit_only_on_the_first_attempt_for_the_release_ui_selection(self):
         recoverable = self.tests["env"]["RECOVERABLE"]
         limit = self.tests["timeout-minutes"]
-        release = "refs/heads/release/1.1.0"
+        release = "refs/heads/ci/release-merge-queue-scratch"
         for event, attempt, scope, base_ref, allowed in (
             ("pull_request", 1, "release-gate", "", True),
             ("pull_request", 2, "release-gate", "", False),

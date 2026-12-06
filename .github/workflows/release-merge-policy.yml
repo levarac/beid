@@ -3,10 +3,10 @@ name: Release merge policy
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [release/1.1.0]
+    branches: [ci/release-merge-queue-scratch]
   merge_group:
     types: [checks_requested]
-    branches: [release/1.1.0]
+    branches: [ci/release-merge-queue-scratch]
 
 permissions:
   contents: read

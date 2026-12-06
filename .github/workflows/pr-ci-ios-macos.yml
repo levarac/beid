@@ -1,6 +1,6 @@
 name: PR iOS CI
 # Execution mode is selected below from the event and its changed paths.
-run-name: "iOS simulator (${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'release/1.1.0' && !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') && contains(github.event.pull_request.labels.*.name, 'ci:gate-ui') && 'gate' || github.event_name == 'pull_request' && github.event.pull_request.labels != null && !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') && 'auto' || 'full' }}) — ${{ github.event_name }} — ${{ github.ref_name }}"
+run-name: "iOS simulator (${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'ci/release-merge-queue-scratch' && !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') && contains(github.event.pull_request.labels.*.name, 'ci:gate-ui') && 'gate' || github.event_name == 'pull_request' && github.event.pull_request.labels != null && !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') && 'auto' || 'full' }}) — ${{ github.event_name }} — ${{ github.ref_name }}"
 
 on:
   # Always report a status for every PR head, including drafts. Workflow-level
@@ -9,7 +9,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
   merge_group:
     types: [checks_requested]
-    branches-ignore: [release/1.1.0]
+    branches-ignore: [ci/release-merge-queue-scratch]
   push:
     # Report on matching main pushes. The planner can credit a directly executed
     # full main merge-queue run on the identical commit.
@@ -61,9 +61,9 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   # Explicit full-suite requests, main, schedules and manual runs use every UI test.
   FULL_UI_SET: >-
-    ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'release/1.1.0' &&
+    ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'ci/release-merge-queue-scratch' &&
         !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') ||
-        github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') &&
+        github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/ci/release-merge-queue-scratch') &&
         'release-gate' || 'all' }}
   # Four UI jobs plus the unit job fit within five available macOS slots.
   IOS_UI_SHARDS: ${{ inputs.ui_shards || '4' }}
@@ -71,7 +71,7 @@ env:
 concurrency:
   # A merged PR's ref changes to its base. Keep close in the PR's group;
   # an unrelated label gets its own group so it cannot cancel active tests.
-  group: pr-ios-macos-${{ github.event_name }}-${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number) || github.ref }}${{ (github.event.action == 'labeled' && !(github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'release/1.1.0' && github.event.label.name == 'ci:gate-ui') || github.event.action == 'closed' && github.run_attempt > 1) && github.run_id || '' }}
+  group: pr-ios-macos-${{ github.event_name }}-${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number) || github.ref }}${{ (github.event.action == 'labeled' && !(github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'ci/release-merge-queue-scratch' && github.event.label.name == 'ci:gate-ui') || github.event.action == 'closed' && github.run_attempt > 1) && github.run_id || '' }}
   cancel-in-progress: ${{ github.event.action != 'ready_for_review' }}
 
 jobs:
@@ -80,7 +80,7 @@ jobs:
     # Pull requests only: merge groups, main pushes, nightly and manual runs bypass classification.
     # The name differs from pr-ci.yml's "Determine changed paths" on purpose:
     # required status contexts are keyed by job name.
-    if: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && (github.event.action != 'labeled' || (github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'release/1.1.0' && github.event.label.name == 'ci:gate-ui')) }}
+    if: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && (github.event.action != 'labeled' || (github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'ci/release-merge-queue-scratch' && github.event.label.name == 'ci:gate-ui')) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
@@ -88,11 +88,11 @@ jobs:
       pull-requests: read
     outputs:
       ios: >-
-        ${{ github.event.pull_request.base.ref == 'release/1.1.0' &&
+        ${{ github.event.pull_request.base.ref == 'ci/release-merge-queue-scratch' &&
             (contains(github.event.pull_request.labels.*.name, 'ci:gate-ui') ||
              contains(github.event.pull_request.labels.*.name, 'ci:full-ui')) && 'true' || steps.classify.outputs.ios }}
       ios_full: >-
-        ${{ github.event.pull_request.base.ref == 'release/1.1.0' &&
+        ${{ github.event.pull_request.base.ref == 'ci/release-merge-queue-scratch' &&
             (contains(github.event.pull_request.labels.*.name, 'ci:gate-ui') ||
              contains(github.event.pull_request.labels.*.name, 'ci:full-ui')) && 'true' || steps.classify.outputs.ios_full }}
       error: ${{ steps.classify.outputs.error }}
@@ -208,7 +208,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           ALLOW_SMOKE: >-
             ${{ github.event_name == 'pull_request' &&
-                (github.event.pull_request.base.ref == 'release/1.1.0' &&
+                (github.event.pull_request.base.ref == 'ci/release-merge-queue-scratch' &&
                  !contains(github.event.pull_request.labels.*.name, 'ci:gate-ui') ||
                  needs.changes.result == 'success' && needs.changes.outputs.error == 'false' &&
                  needs.changes.outputs.ios_full == 'false') }}
@@ -750,7 +750,7 @@ jobs:
     # 115 minutes is containment: the ceiling for one Class A retry of the
     # original lane, only where that retry is allowed. Every step that can
     # hang has its own limit, so a stalled boot or collection ends early.
-    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/ci/release-merge-queue-scratch') && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}
     strategy:
       fail-fast: false
       # The default starts one unit job and four UI jobs after the build.
@@ -760,7 +760,7 @@ jobs:
       TEST_LANE: ${{ matrix.lane }}
       EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       # The 17-test release UI selection allows a Class A retry on the first attempt.
-      RECOVERABLE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
+      RECOVERABLE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/ci/release-merge-queue-scratch') && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
       MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
     steps:
       - name: Turn off Spotlight indexing
@@ -1037,7 +1037,7 @@ jobs:
           - iOS simulator
           - iOS simulator (inactive)
         exclude:
-          - context: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || github.event.action == 'ready_for_review' || github.event.action == 'labeled' && (github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'release/1.1.0' && github.event.label.name == 'ci:gate-ui')) && 'iOS simulator (inactive)' || 'iOS simulator' }}
+          - context: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || github.event.action == 'ready_for_review' || github.event.action == 'labeled' && (github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'ci/release-merge-queue-scratch' && github.event.label.name == 'ci:gate-ui')) && 'iOS simulator (inactive)' || 'iOS simulator' }}
     needs: [changes, plan, build, tests]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm

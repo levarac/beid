@@ -71,12 +71,12 @@ class MergeGroupWorkflowTest(unittest.TestCase):
                 self.assertEqual(set(events), expected)
                 self.assertIn("merge_group", events)
                 self.assertEqual(events["merge_group"], {
-                    "types": ["checks_requested"], "branches-ignore": ["release/1.1.0"],
+                    "types": ["checks_requested"], "branches-ignore": ["ci/release-merge-queue-scratch"],
                 })
                 self.assertEqual(events["pull_request"], {
                     "types": ["opened", "synchronize", "reopened", "ready_for_review"] + (
                         ["labeled", "closed"] if name == "pr-ci-ios-macos.yml" else []),
-                    **({} if name == "pr-ci-ios-macos.yml" else {"branches-ignore": ["release/1.1.0"]}),
+                    **({} if name == "pr-ci-ios-macos.yml" else {"branches-ignore": ["ci/release-merge-queue-scratch"]}),
                 })
 
     def test_required_context_names_remain_available(self):

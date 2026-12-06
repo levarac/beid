@@ -21,6 +21,7 @@ class ReleaseCacheTests(unittest.TestCase):
             ("pull_request", release, set(), False),  # A head from before the cache was introduced.
             ("pull_request", release, files, True),
             ("pull_request", "main", files, False),
+            ("pull_request", "ci/release-merge-queue-scratch", files, False),
             ("push", release, files, False),
             *(("pull_request", release, files - {missing}, False) for missing in sorted(files)),
         ]

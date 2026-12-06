@@ -225,7 +225,7 @@ def full_executions(workflows, event, *, nightly_run=None):
             if "scripts.ios_ui_smoke lane-arguments" in step["run"]:
                 if job["strategy"]["matrix"] != "${{ fromJSON(needs.plan.outputs.matrix) }}":
                     raise AssertionError("Full test execution must use the planner's matrix")
-                release_gate = (event.name in ("pull_request", "merge_group") and event.branch == "release/1.1.0"
+                release_gate = (event.name in ("pull_request", "merge_group") and event.branch == "ci/release-merge-queue-scratch"
                                 and "ci:full-ui" not in event.labels)
                 count = 2 if release_gate else int(event.ui_shards or "4")
                 expected = ["unit", *(f"ui-{i}" for i in range(1, count + 1))]
@@ -256,12 +256,12 @@ class FullSuiteRoutingTests(unittest.TestCase):
     def test_full_ui_set_is_bound_to_the_event_base(self):
         workflow = self.workflows[IOS][0]
         for event, expected in (
-            (Event("pull_request", branch="release/1.1.0"), "release-gate"),
-            (Event("merge_group", branch="release/1.1.0"), "release-gate"),
-            (Event("pull_request", branch="release/1.1.0", labels=("ci:full-ui",)), "all"),
+            (Event("pull_request", branch="ci/release-merge-queue-scratch"), "release-gate"),
+            (Event("merge_group", branch="ci/release-merge-queue-scratch"), "release-gate"),
+            (Event("pull_request", branch="ci/release-merge-queue-scratch", labels=("ci:full-ui",)), "all"),
             (Event("merge_group", branch="main"), "all"),
-            (Event("schedule", branch="release/1.1.0"), "all"),
-            (Event("workflow_dispatch", branch="release/1.1.0"), "all"),
+            (Event("schedule", branch="ci/release-merge-queue-scratch"), "all"),
+            (Event("workflow_dispatch", branch="ci/release-merge-queue-scratch"), "all"),
         ):
             with self.subTest(event=event), tempfile.TemporaryDirectory() as folder:
                 context = sharded_plan(workflow, event, Path(folder))
@@ -274,7 +274,7 @@ class FullSuiteRoutingTests(unittest.TestCase):
             ((VIEW,), ("ci:gate-ui", "ci:full-ui"), 4),
         ):
             action = "labeled" if labels else "synchronize"
-            event = Event("pull_request", paths, branch="release/1.1.0", action=action,
+            event = Event("pull_request", paths, branch="ci/release-merge-queue-scratch", action=action,
                           added_label=labels[0] if labels else "", labels=labels)
             with self.subTest(event=event), tempfile.TemporaryDirectory() as folder:
                 ctx = sharded_plan(workflow, event, Path(folder))
@@ -287,14 +287,14 @@ class FullSuiteRoutingTests(unittest.TestCase):
     def test_release_pull_request_defaults_to_smoke_even_for_core_changes(self):
         workflow = self.workflows[IOS][0]
         for files in ((CORE,), (VIEW,), ()):
-            event = Event("pull_request", files, branch="release/1.1.0", action="opened")
+            event = Event("pull_request", files, branch="ci/release-merge-queue-scratch", action="opened")
             with self.subTest(files=files), tempfile.TemporaryDirectory() as folder:
                 ctx = sharded_plan(workflow, event, Path(folder))
                 self.assertEqual(ctx["needs.plan.outputs.mode"], "smoke")
                 self.assertEqual(ctx["needs.plan.outputs.run"], "true")
 
     def test_release_group_runs_full_ios_once_through_the_policy(self):
-        event = Event("merge_group", (DOC,), branch="release/1.1.0", action="checks_requested")
+        event = Event("merge_group", (DOC,), branch="ci/release-merge-queue-scratch", action="checks_requested")
         self.assertEqual(full_executions(self.workflows, event), [(RELEASE_POLICY, "ios", IOS, "tests")])
 
     def test_manual_dispatch_with_each_shard_count(self):
@@ -307,7 +307,7 @@ class FullSuiteRoutingTests(unittest.TestCase):
                 self.assertEqual(full_executions(self.workflows, event), [(IOS, "tests")])
 
     def test_event_and_change_matrix(self):
-        def pr(*paths, action="synchronize", branch="release/1.1.0", **kwargs):
+        def pr(*paths, action="synchronize", branch="ci/release-merge-queue-scratch", **kwargs):
             return Event("pull_request", paths, action=action, branch=branch, **kwargs)
 
         cases = [

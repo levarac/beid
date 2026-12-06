@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-RELEASE_BRANCH = "release/1.1.0"
+RELEASE_BRANCH = "ci/release-merge-queue-scratch"
 PR_ACTIONS = ("opened", "synchronize", "reopened", "ready_for_review")
 
 

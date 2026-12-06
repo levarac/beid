@@ -15,7 +15,7 @@ from scripts.tests.test_pr_ci_lane_skip import WORKFLOWS
 from scripts.tests.workflow_yaml import named_step, workflow_data
 
 
-RELEASE = "release/1.1.0"
+RELEASE = "ci/release-merge-queue-scratch"
 BASE = "1" * 40
 PR_HEAD = "2" * 40
 EVENT_SHA = "3" * 40
@@ -78,6 +78,12 @@ class ReleaseMergePolicyTest(unittest.TestCase):
         summary = self.verify("merge_group", self.receipts("merge_group"))
         for value in (BASE, EVENT_SHA, "release-gate"):
             self.assertIn(value, summary)
+
+    def test_scratch_pr_requires_the_actual_pr_head(self):
+        receipts = self.receipts("pull_request")
+        self.verify("pull_request", receipts)
+        with self.assertRaisesRegex(ValueError, "policy checkout differs"):
+            self.verify("pull_request", receipts, checkout_sha=EVENT_SHA)
 
     def test_cancelled_policy_job_fails_even_when_required_calls_succeeded(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -172,6 +178,16 @@ class ReleaseMergePolicyTest(unittest.TestCase):
         for change in ({"action": "unknown"}, {"merge_group": {"base_ref": "refs/heads/main"}}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.verify("merge_group", receipts, event={**self.event("merge_group"), **change})
+
+    def test_policy_rejects_release_and_scratch_prefix_matches(self):
+        for ref in ("release/1.1.0", f"{RELEASE}-other"):
+            pr = self.event("pull_request")
+            pr["pull_request"]["base"]["ref"] = ref
+            group = self.event("merge_group")
+            group["merge_group"]["base_ref"] = f"refs/heads/{ref}"
+            for kind, event in (("pull_request", pr), ("merge_group", group)):
+                with self.subTest(kind=kind, ref=ref), self.assertRaisesRegex(ValueError, "different base branch"):
+                    self.verify(kind, self.receipts(kind), event=event)
 
     def test_one_direct_job_publishes_the_release_context(self):
         workflows = {path.name: workflow_data(path.read_text())

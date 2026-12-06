@@ -3,10 +3,10 @@ name: PR CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches-ignore: [release/1.1.0]
+    branches-ignore: [ci/release-merge-queue-scratch]
   merge_group:
     types: [checks_requested]
-    branches-ignore: [release/1.1.0]
+    branches-ignore: [ci/release-merge-queue-scratch]
   push:
     branches:
       - main

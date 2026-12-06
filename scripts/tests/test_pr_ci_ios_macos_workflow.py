@@ -236,7 +236,7 @@ class PrCiIosMacosWorkflowTest(unittest.TestCase):
         self.assertIn('"$GITHUB_EVENT_PATH"', mode["run"])
         for key in ("ios", "ios_full"):
             setting = data["jobs"]["changes"]["outputs"][key]
-            self.assertIn("github.event.pull_request.base.ref == 'release/1.1.0'", setting)
+            self.assertIn("github.event.pull_request.base.ref == 'ci/release-merge-queue-scratch'", setting)
             self.assertIn("'ci:gate-ui'", setting)
             self.assertIn("'ci:full-ui'", setting)
             self.assertIn(f"&& 'true' || steps.classify.outputs.{key}", setting)

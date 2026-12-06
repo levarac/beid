@@ -204,7 +204,7 @@ def latest_evidence(root, current_attempt):
 
 def release_gate_recovery_allowed(event, merge_group_base_ref, attempt):
     return attempt == 1 and (event == "pull_request" or
-                             event == "merge_group" and merge_group_base_ref == "refs/heads/release/1.1.0")
+                             event == "merge_group" and merge_group_base_ref == "refs/heads/ci/release-merge-queue-scratch")
 
 
 def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_ui_set="all", recoveries=None,
