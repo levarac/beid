@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+// Merge queue validation fixture: r1-1207-case4-healthy.
 import SwiftUI
 
 /// Screen 01. Continue opens Bluetooth setup without a wallet step.
