@@ -2,8 +2,8 @@
 
 This directory holds one checkpoint record per feature, named for the feature
 (`event-join-card.md`, and so on). The format and the pilot's standing are
-defined in `AGENTS.md` under "Cross-platform checkpoint". **The pilot is not in
-force and a checkpoint is not a merge gate.**
+defined in `AGENTS.md` under "Cross-platform checkpoint". The trial is voluntary.
+A checkpoint is an optional review artifact.
 
 This file is not itself a checkpoint. It is the worked example the format was
 derived from, kept because the format's least obvious rule — trace backward
@@ -21,11 +21,10 @@ This record was written afterwards. It demonstrates that the field shape can
 express the defect; it does **not** claim the procedure found it, and no PR was
 gated on it.
 
-Deliberately *not* run as an author-independent dispatched review: doing that as
-a standing pre-merge operation would substantively satisfy re-enable condition 1
-of `AGENTS.md` "Review gate — SUSPENDED as of 2026-08-19", which is the owner's
-call to make first. See the pilot section in `AGENTS.md` for the choice awaiting
-the owner.
+A standing, author-independent pre-merge review would satisfy re-enable
+condition 1 of "Review gate — SUSPENDED as of 2026-08-19" in `AGENTS.md`. The
+maintainer's decision on the independent-review gate is separate from approval
+of the voluntary checkpoint trial.
 
 Recorded by `subpm-beid515`. Repository state: `origin/main` `bb8b663`.
 

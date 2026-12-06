@@ -242,23 +242,21 @@ example, a platform-only effect or an Android production flow that does not
 exist yet. Silence is not a reason. Shared tests alone also do not prove that
 either app calls the shared implementation.
 
-### Cross-platform checkpoint — PILOT, PENDING OWNER APPROVAL
+### Cross-platform checkpoint — voluntary pilot
 
-**This section is not in force.** It records a proposed pilot for owner review.
-It adds no merge condition, changes no merge authority, and does not re-enable
-the suspended independent-review gate. Until the owner rules, a checkpoint
-record is a review artifact only.
+The maintainer approved this voluntary trial. A checkpoint is an optional
+review artifact. Existing merge requirements and authority apply.
 
-Why it is proposed: on 2026-09-12 two independent reviewers each produced a
-proof that a shared decision was consumed identically by both platforms, and
-both were wrong. The divergence was downstream, in native consumption, where a
+On 2026-09-12, two independent reviewers each produced a proof that a shared
+decision was consumed identically by both platforms, and both were wrong. The
+divergence was downstream, in native consumption, where a
 shared-level proof cannot see it — the hazard the Both-OS feature rule already
 names one paragraph above. The worked example is in
 `docs/checkpoints/README.md`.
 
-For a PR the lead or sub-PM designates, add or update
-`docs/checkpoints/<feature-slug>.md` with one field per product decision the PR
-changes:
+When a PR takes part in the trial at the lead or sub-PM's invitation, add or
+update `docs/checkpoints/<feature-slug>.md` with one field per product decision
+the PR changes:
 
 **Decision route — the unit is the consumed output, not the call.** For each
 product-visible output that depends on the decision, name the field the UI
