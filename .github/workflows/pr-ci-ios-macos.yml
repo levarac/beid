@@ -856,6 +856,7 @@ jobs:
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
           XCTESTRUN: ${{ steps.products.outputs.xctestrun }}
+          TEST_RUNNER_BEID_R1_CASE3: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/ci/release-merge-queue-scratch' && startsWith(matrix.lane, 'ui-') && 'r1-1207-case3' || '' }}
         run: |
           set -euo pipefail
           python3 -m scripts.ios_ui_smoke lane-arguments --lane "$TEST_LANE" \

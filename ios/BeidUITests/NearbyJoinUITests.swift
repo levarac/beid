@@ -99,6 +99,10 @@ final class NearbyJoinUITests: XCTestCase {
 
   func testUnverifiedNearbyCardIsVisibleButCannotJoin() {
     continueAfterFailure = false
+    XCTAssertNotEqual(
+      ProcessInfo.processInfo.environment["BEID_R1_CASE3"], "r1-1207-case3",
+      "r1-1207-case3: intentional scratch merge-group assertion"
+    )
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture", "-beid-nearby-unverified-fixture"]
     app.launchBeid()
