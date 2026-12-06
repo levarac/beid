@@ -12,6 +12,7 @@ final class ContinuousSensingIndicatorUITests: XCTestCase {
   }
 
   func testHomeResumesContinuousSensingThroughDetails() {
+    XCTFail("r1-1207-case4-smoke-red: intentional assertion in PR smoke and the merge group")
     app.launchArguments = ["-beid-ui-test", "-beid-continuous-sensing-fixture"]
     app.launchBeid()
 
