@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+// Merge queue validation fixture: r1-1207-case2-base-advance.
 import SwiftUI
 import UIKit
 
