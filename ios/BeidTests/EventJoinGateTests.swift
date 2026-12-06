@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import BeidSharedKit
 import XCTest
@@ -38,23 +38,10 @@ import XCTest
 /// skipped a cancel), because asserting "nothing joined" cannot distinguish a
 /// working guard from an answer that would never have joined anyway.
 ///
-/// ## What still cannot be expressed here
-///
-/// Swift still cannot construct the successful `EventDefinitionResolution`
-/// needed to prove the *operator-lookup* evidence shape admits. That type —
-/// like `EventDefinitionContext` behind it — has an internal Kotlin
-/// constructor, which Swift Export emits with only a package initializer.
-/// `RegistryClient` also has no public fakeable initializer.
-///
-/// beid#141 closes the broader positive-control gap through the other evidence
-/// shape: focused `SensingCoordinatorTests` walk the real nearby promotion
-/// reducer, issue `fromNearbyCandidate`, and assert one capability reaches
-/// `joinAndStart`. The nearby refusal below also reaches
-/// `.definitionNotEligible` directly with an unverified candidate. The
-/// remaining unpinned claim is narrower: `RegistryEventJoinRegistry` filters
-/// a failed non-optional production resolution to nil before the
-/// operator-lookup gate sees it. That adapter still rests on inspection and
-/// Android symmetry until a constructible Swift registry result exists.
+/// Shared test factories now make both failed and successful registry
+/// resolutions constructible from Swift. The tests below therefore pin the
+/// production adapter's failed-read filter and the operator-lookup refusal
+/// for an ineligible definition directly.
 @MainActor
 final class EventJoinGateTests: XCTestCase {
   private let canonicalEventIdHex = "0x\(String(repeating: "a", count: 64))"
@@ -67,19 +54,72 @@ final class EventJoinGateTests: XCTestCase {
   private func makeGatedCoordinator(
     engine: RecordingEventJoinControl,
     registry: FakeEventJoinRegistry? = nil,
-    relay: RecordingParticipantRelayControl? = nil
+    relay: RecordingParticipantRelayControl? = nil,
+    joinDiagnosticLog: @escaping (String) -> Void = { _ in }
   ) -> SensingCoordinator {
     let coordinator = makeIsolatedSensingCoordinator(
       for: self,
       participantRelayControl: relay,
       eventJoinControl: engine,
-      eventJoinRegistry: registry
+      eventJoinRegistry: registry,
+      joinDiagnosticLog: joinDiagnosticLog
     )
     coordinator.useDemoEventMode = false
     return coordinator
   }
 
   // MARK: - Selecting is not joining
+
+  func testManualJoinLogsPendingReadAndFailureWithoutRawErrorOrCode() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .holds
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine, eventJoinRegistry: registry,
+      joinDiagnosticLog: { lines.append($0) }
+    )
+    coordinator.useDemoEventMode = false
+    coordinator.joinEvent("private-join-code", canonicalEventIdHex: canonicalEventIdHex)
+    coordinator.startSensing()
+    await settle()
+    XCTAssertEqual(lines, [diagnostic("registry_resolution", "started")])
+
+    registry.answerHeldReadAsFailure()
+    await settle()
+    XCTAssertEqual(lines, [
+      diagnostic("registry_resolution", "started"),
+      diagnostic("registry_resolution", "rejected_unknown"),
+      diagnostic("admission", "rejected_registry_read_failed", attempt: "none")
+    ])
+  }
+
+  func testSuccessfulManualRegistryReadAndAdmissionAreBothLogged() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(eventIdHex: canonicalEventIdHex))
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine, eventJoinRegistry: registry,
+      joinDiagnosticLog: { lines.append($0) }
+    )
+    coordinator.useDemoEventMode = false
+    coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
+    coordinator.startSensing()
+    await settle()
+    XCTAssertEqual(lines, [
+      diagnostic("registry_resolution", "started"),
+      diagnostic("registry_resolution", "success"),
+      diagnostic("admission", "admitted", attempt: "none")
+    ])
+  }
+
+  private func diagnostic(_ stage: String, _ outcome: String, attempt: String = "1") -> String {
+    "join_stage event_id=aaaaaaaa stage=\(stage) outcome=\(outcome) " +
+      "attempt=\(attempt) retry_at_epoch_ms=none"
+  }
 
   /// The defect this issue exists for, stated as its inverse. `joinEvent` used
   /// to call `BarnardEngine.joinEvent` on its very next line.
@@ -116,7 +156,10 @@ final class EventJoinGateTests: XCTestCase {
     engine.permissionOutcome = .granted
     let relay = RecordingParticipantRelayControl()
     // No registry at all: `makeGatedCoordinator` defaults `registry` to nil.
-    let coordinator = makeGatedCoordinator(engine: engine, relay: relay)
+    var lines: [String] = []
+    let coordinator = makeGatedCoordinator(
+      engine: engine, relay: relay, joinDiagnosticLog: { lines.append($0) }
+    )
     coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
 
     coordinator.startSensing()
@@ -129,6 +172,30 @@ final class EventJoinGateTests: XCTestCase {
     XCTAssertEqual(coordinator.joinRefusal, .noRegistryConfigured)
     XCTAssertFalse(engine.didJoin, "no registry means nothing was verified, so nothing may join")
     XCTAssertNil(relay.verifier, "a refused join must leave the relay disarmed")
+    XCTAssertEqual(lines, [
+      diagnostic("registry_resolution", "rejected_no_registry", attempt: "none"),
+      diagnostic("admission", "rejected_no_registry_configured", attempt: "none")
+    ])
+  }
+
+  func testRefusedJoinWritesAnAdmissionDiagnostic() {
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      joinDiagnosticLog: { lines.append($0) }
+    )
+
+    coordinator.applyJoinGateDecision(
+      .refuse(.noRegistryConfigured, "No registry configured; refusing to join.")
+    )
+
+    XCTAssertEqual(
+      lines,
+      [
+        "join_stage event_id=unknown stage=admission outcome=rejected_no_registry_configured " +
+          "attempt=none retry_at_epoch_ms=none"
+      ]
+    )
   }
 
   /// Mirrors Android's `joinEventStartsNeitherJoinNorSensingWhenTheRegistryLookupFails`.
@@ -136,7 +203,7 @@ final class EventJoinGateTests: XCTestCase {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted
     let registry = FakeEventJoinRegistry()
-    registry.answer = .readFails
+    registry.answer = .readFails(errorCode: nil)
     let coordinator = makeGatedCoordinator(engine: engine, registry: registry)
     coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
 
@@ -150,6 +217,34 @@ final class EventJoinGateTests: XCTestCase {
     XCTAssertFalse(engine.didJoin, "a failed read must start neither join nor sensing")
     XCTAssertEqual(coordinator.joinRefusal, .registryReadFailed)
     XCTAssertEqual(coordinator.phase, .idle, "a refusal must not leave the user on a sensing screen")
+  }
+
+  func testRegistryAdapterFiltersFailedNonNullResolutionToNil() async {
+    let failedResolution = BeidSharedKit.jointestsupport
+      .createFailedEventDefinitionResolutionForTesting(
+        errorCode: "definition_not_found",
+        errorMessage: "no definition was available"
+      )
+    let registry = RegistryEventJoinRegistry(testReader: { _, _, completion in
+      completion(failedResolution)
+      return NoopEventJoinRequest()
+    })
+    var receivedResolution: ExportedKotlinPackages.org.levarac.parallax.registry
+      .EventDefinitionResolution?
+    var receivedErrorCode: String?
+
+    registry.resolveEventDefinition(
+      eventIdHex: canonicalEventIdHex,
+      nowEpochSeconds: 1_800_000_000,
+      completion: { resolution, errorCode in
+        receivedResolution = resolution
+        receivedErrorCode = errorCode
+      }
+    )
+    await settle()
+
+    XCTAssertNil(receivedResolution)
+    XCTAssertEqual(receivedErrorCode, "definition_not_found")
   }
 
   /// Mirrors Android's `joinEventStartsNeitherJoinNorSensingWhileTheRegistryLookupIsPending`.
@@ -175,7 +270,10 @@ final class EventJoinGateTests: XCTestCase {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted
     let registry = FakeEventJoinRegistry()
-    let coordinator = makeGatedCoordinator(engine: engine, registry: registry)
+    var lines: [String] = []
+    let coordinator = makeGatedCoordinator(
+      engine: engine, registry: registry, joinDiagnosticLog: { lines.append($0) }
+    )
     coordinator.joinEvent("ethtokyo2026")
 
     coordinator.startSensing()
@@ -184,6 +282,12 @@ final class EventJoinGateTests: XCTestCase {
     XCTAssertTrue(registry.requestedEventIdHexes.isEmpty, "there is no id to ask about")
     XCTAssertFalse(engine.didJoin)
     XCTAssertEqual(coordinator.joinRefusal, .noCanonicalEventId)
+    XCTAssertEqual(lines, [
+      "join_stage event_id=unknown stage=registry_resolution outcome=rejected_no_canonical_event_id " +
+        "attempt=none retry_at_epoch_ms=none",
+      "join_stage event_id=unknown stage=admission outcome=rejected_no_canonical_event_id " +
+        "attempt=none retry_at_epoch_ms=none"
+    ])
   }
 
   /// gh#101. The event code used to fall back to the literal
@@ -255,7 +359,21 @@ final class EventJoinGateTests: XCTestCase {
       "the gate must ask the registry about the canonical id, not the typed code"
     )
     XCTAssertTrue(engine.didJoin, "a verified open event is what the gate exists to allow")
-    XCTAssertEqual(engine.joinedCodes, ["ethtokyo2026"])
+    // The **canonical Event ID**, not the typed code. `1d4bc0f` made that the
+    // engine's wire contract on purpose ("The operator code is only a
+    // lookup/UI hint"), and this assertion is what noticed: it asserted the
+    // typed code and went red on `main`, where it stayed red because every
+    // lane that runs iOS tests was down — the GitHub-hosted jobs on billing,
+    // Xcode Cloud since 2026-09-10, and the self-hosted lane only fires on
+    // `opened`/`ready_for_review` (gh#479), which a push never sends.
+    //
+    // Normalized: `fromOperatorLookup` runs `normalizedHexOrNull`, which
+    // drops the `0x`.
+    XCTAssertEqual(
+      engine.joinedCodes,
+      [String(repeating: "a", count: 64)],
+      "the engine is handed the verified definition's canonical Event ID"
+    )
     guard case .sensing = coordinator.phase else {
       return XCTFail("an admitted join must leave the session sensing, not \(coordinator.phase)")
     }
@@ -282,6 +400,7 @@ final class EventJoinGateTests: XCTestCase {
 
     XCTAssertEqual(registry.requestedEventIdHexes, [canonicalEventIdHex], "the read still happened")
     XCTAssertFalse(engine.didJoin, "a successful read is not by itself permission to join")
+    XCTAssertEqual(coordinator.joinRefusal, .definitionNotEligible)
     guard case .idle = coordinator.phase else {
       return XCTFail("a refused join must return the phase to idle, not \(coordinator.phase)")
     }
@@ -341,9 +460,9 @@ final class EventJoinGateTests: XCTestCase {
   /// Mirrors Android's `aVerificationThatAnswersAfterTheUserLeftStartsNothing`.
   ///
   /// Asserts that the stale grant never reaches the registry. Asserting only
-  /// "nothing joined" would pass whether or not the guard exists, because the
-  /// fake registry cannot answer with a success anyway — so that assertion
-  /// could not tell the guard from the limitation.
+  /// "nothing joined" would pass whether or not the guard exists, so the
+  /// registry request assertion is the evidence that the abandoned attempt
+  /// never reached the join gate.
   func testAPermissionGrantThatLandsAfterTheUserStoppedStartsNothing() async {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .answersLate
@@ -384,8 +503,8 @@ final class EventJoinGateTests: XCTestCase {
   /// The assertion with teeth is `joinRefusal`, not `didJoin`. A stale answer
   /// that got through would write `.registryReadFailed` into a session the
   /// user already ended, leaving a refusal on screen for an attempt that no
-  /// longer exists; `didJoin` would stay false either way, because the fake
-  /// cannot answer with a success (see `FakeEventJoinRegistry`).
+  /// longer exists; `didJoin` would stay false either way, so this assertion
+  /// distinguishes the stale-answer guard from the ordinary refusal path.
   func testARegistryReadThatAnswersAfterTheUserStoppedStartsNothing() async {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted
@@ -446,7 +565,7 @@ final class EventJoinGateTests: XCTestCase {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted
     let registry = FakeEventJoinRegistry()
-    registry.answer = .readFails
+    registry.answer = .readFails(errorCode: nil)
     let relay = RecordingParticipantRelayControl()
     let coordinator = makeGatedCoordinator(engine: engine, registry: registry, relay: relay)
     coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
@@ -511,4 +630,9 @@ final class EventJoinGateTests: XCTestCase {
     XCTAssertEqual(engine.leaveJoinedEventCallCount, 1)
     XCTAssertNil(coordinator.joinedEventCode)
   }
+}
+
+@MainActor
+private final class NoopEventJoinRequest: EventIdentityVerificationRequest {
+  func cancel() {}
 }

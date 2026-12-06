@@ -2,10 +2,12 @@ package org.levarac.beid.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +19,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.delay
 import org.levarac.beid.R
@@ -42,8 +49,8 @@ import org.levarac.beid.ui.theme.BeidTheme
  * Unlike iOS's `ScanFlowView` (a full-screen cover with its own
  * `NavigationStack` + toolbar), these screens are composed as a *portion*
  * of `EventJoinScreen`'s existing content — the account-entry text stays
- * visible above them so a user can still reach Account (and "Leave Event")
- * during an active session, Android's only such affordance. Because of
+ * visible above them alongside Close, so a user can still reach Account
+ * (and "Leave Event") during an active session. Because of
  * that, none of these take [org.levarac.beid.ui.designsystem.BeidScreen]/
  * `BeidStateScreen` (both call `Modifier.fillMaxSize()`, which throws when
  * measured inside `EventJoinScreen`'s existing `verticalScroll` Column,
@@ -51,23 +58,19 @@ import org.levarac.beid.ui.theme.BeidTheme
  * is a plain `Column`, the same embedded-content shape the `ScanPhaseDetail`
  * composable this replaces already used.
  *
- * **Data gap vs. iOS, stated once here for all four screens:** Android's
- * [ScanEventSession] is `data class ScanEventSession(val eventCode: String)`
- * — it carries none of iOS's richer `EventSession` (display name, identity
- * verification status). These screens show only what that model actually
- * has; they do not invent an event name or fake a verification-retry
- * affordance. [EventFoundScreen] and the steady-state [RecordingScreen]
- * accordingly show no event-identity content beyond what their design
- * calls for; [SignalLostScreen] is the one screen whose copy needs "the
- * event," and it uses the one real field, `eventCode`.
+ * [ScanEventSession] carries an optional name and canonical ID from verified
+ * join. Missing display metadata stays absent; these screens do not invent
+ * a name or expose an identity-verification retry state they do not own.
  */
 @Composable
 fun ScanFlowScreen(
     phase: ScanPhase,
     showEntranceCeremony: Boolean,
     onCeremonyFinished: () -> Unit,
+    showSimulateSignalLost: Boolean = false,
     onSimulateSignalLost: () -> Unit,
     onResumeSensing: () -> Unit,
+    onStartWalletBinding: () -> Unit = {},
 ) {
     when (phase) {
         ScanPhase.Idle, ScanPhase.Sensing -> SensingScreen()
@@ -77,7 +80,9 @@ fun ScanFlowScreen(
             peersVerified = phase.peersVerified,
             showEntranceCeremony = showEntranceCeremony,
             onCeremonyFinished = onCeremonyFinished,
+            showSimulateSignalLost = showSimulateSignalLost,
             onSimulateSignalLost = onSimulateSignalLost,
+            onStartWalletBinding = onStartWalletBinding,
         )
         is ScanPhase.SignalLost -> SignalLostScreen(
             session = phase.session,
@@ -97,7 +102,9 @@ fun ScanFlowScreen(
  */
 @Composable
 fun SensingScreen() {
+    val sensingStatus = stringResource(R.string.event_join_status_sensing)
     Column(
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(BeidSpacing.l),
     ) {
@@ -106,8 +113,20 @@ fun SensingScreen() {
             tone = BeidStatusPill.Tone.Active,
             modifier = Modifier.testTag(EventJoinScreenTestTags.PHASE_STATUS_PILL),
         )
+        Text(
+            text = stringResource(R.string.scan_sensing_heading),
+            style = MaterialTheme.typography.headlineSmall,
+            color = BeidTheme.colors.textPrimary,
+            modifier = Modifier.semantics { heading() },
+        )
+        CircularProgressIndicator(
+            color = BeidTheme.colors.actionPrimary,
+            modifier = Modifier.semantics {
+                stateDescription = sensingStatus
+            },
+        )
         BeidGlyph(
-            tint = BeidTheme.colors.signalActive,
+            tint = BeidTheme.colors.actionPrimary,
             contentSlot = { EncounterFieldPulseGlyph() },
         )
         Text(
@@ -128,19 +147,40 @@ fun SensingScreen() {
  */
 @Composable
 fun EventFoundScreen(session: ScanEventSession) {
-    BeidHeroHeader(
-        icon = Icons.Filled.AutoAwesome,
-        title = stringResource(R.string.scan_event_found_title),
-        subtitle = stringResource(R.string.scan_event_found_message),
-        tint = BeidTheme.colors.signalActive,
-    )
+    val foundMessage = stringResource(R.string.scan_event_found_message)
+    val foundStatus = stringResource(R.string.scan_event_found_status)
+    Column(
+        modifier = Modifier.fillMaxWidth().semantics {
+            stateDescription = foundMessage
+            liveRegion = LiveRegionMode.Polite
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(BeidSpacing.l),
+    ) {
+        BeidHeroHeader(
+            icon = Icons.Filled.AutoAwesome,
+            title = stringResource(R.string.scan_event_found_title),
+            subtitle = foundMessage,
+            tint = BeidTheme.colors.actionPrimary,
+        )
+        BeidStatusPill(
+            label = foundStatus,
+            tone = BeidStatusPill.Tone.Active,
+        )
+        CircularProgressIndicator(
+            color = BeidTheme.colors.actionPrimary,
+            modifier = Modifier.semantics {
+                stateDescription = foundStatus
+            },
+        )
+    }
 }
 
 /**
  * Screens 06b/06c/07 merged: the steady Recording phase — mirrors iOS's
- * `RecordingView`. Tinted [BeidTheme.colors.proofSeal] throughout (not just
- * the ceremony), matching iOS's `.tint(DS.Color.proofSeal)` on the whole
- * view.
+ * `RecordingView`. Tinted [BeidTheme.colors.actionPrimary] throughout (not
+ * just the ceremony), matching iOS's `.tint(DS.Color.actionPrimary)` on the
+ * whole view (#628: Flat 2b has one ink).
  *
  * [showEntranceCeremony] is read exactly once, at this composable's first
  * composition ([remember]'s seed-once semantics — the Compose analogue of
@@ -163,9 +203,12 @@ fun RecordingScreen(
     peersVerified: Int,
     showEntranceCeremony: Boolean,
     onCeremonyFinished: () -> Unit,
+    showSimulateSignalLost: Boolean = false,
     onSimulateSignalLost: () -> Unit,
+    onStartWalletBinding: () -> Unit = {},
     ceremonyDwellMillis: Long = 2000,
 ) {
+    val recordingStatus = stringResource(R.string.event_join_status_recording)
     var showCeremony by remember { mutableStateOf(showEntranceCeremony) }
 
     LaunchedEffect(session) {
@@ -177,31 +220,69 @@ fun RecordingScreen(
     }
 
     Column(
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(BeidSpacing.l),
     ) {
+        session.eventName?.let { eventName ->
+            Text(
+                text = eventName,
+                style = MaterialTheme.typography.titleLarge,
+                color = BeidTheme.colors.textPrimary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().semantics { heading() },
+            )
+        }
         if (showCeremony) {
             BeidHeroHeader(
                 title = stringResource(R.string.scan_recording_ceremony_title),
                 subtitle = stringResource(R.string.scan_recording_ceremony_subtitle),
-                tint = BeidTheme.colors.proofSeal,
+                tint = BeidTheme.colors.actionPrimary,
                 contentSlot = { ProofSealMarkGlyph() },
             )
         } else {
+            BeidStatusPill(
+                label = stringResource(R.string.event_join_status_pill_active),
+                tone = BeidStatusPill.Tone.Active,
+                modifier = Modifier.semantics {
+                    stateDescription = recordingStatus
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+            Text(
+                text = stringResource(R.string.scan_recording_heading),
+                style = MaterialTheme.typography.headlineSmall,
+                color = BeidTheme.colors.textPrimary,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.scan_recording_supporting),
+                style = MaterialTheme.typography.bodyLarge,
+                color = BeidTheme.colors.textSecondary,
+            )
             BeidMetricRow(
                 label = stringResource(R.string.event_join_peers_verified_label),
                 value = peersVerified.toString(),
                 modifier = Modifier.testTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW),
             )
-            // Android has no real BLE signal-loss detection yet (mirrors iOS's own
-            // demo-only manual trigger) — this is the only way to reach SignalLost
-            // until real detection lands.
+            // Debug builds only (beid#651), mirroring iOS's `#if DEBUG` gate in
+            // RecordingView.swift. The owner decided on 2026-09-22 not to build real
+            // signal-loss detection, so this is the only route to SignalLost.
+            if (showSimulateSignalLost) {
+                BeidSecondaryButton(
+                    text = stringResource(R.string.event_join_simulate_signal_lost),
+                    contentColor = BeidTheme.colors.actionPrimary,
+                    borderColor = BeidTheme.colors.actionPrimary,
+                    onClick = onSimulateSignalLost,
+                    modifier = Modifier.testTag(EventJoinScreenTestTags.SIMULATE_SIGNAL_LOST_BUTTON),
+                )
+            }
             BeidSecondaryButton(
-                text = stringResource(R.string.event_join_simulate_signal_lost),
-                contentColor = BeidTheme.colors.proofSeal,
-                borderColor = BeidTheme.colors.proofSeal,
-                onClick = onSimulateSignalLost,
-                modifier = Modifier.testTag(EventJoinScreenTestTags.SIMULATE_SIGNAL_LOST_BUTTON),
+                text = stringResource(R.string.event_join_bind_wallet),
+                contentColor = BeidTheme.colors.actionPrimary,
+                borderColor = BeidTheme.colors.actionPrimary,
+                onClick = onStartWalletBinding,
+                modifier = Modifier.testTag(EventJoinScreenTestTags.BIND_WALLET_BUTTON),
             )
         }
     }
@@ -214,20 +295,30 @@ fun RecordingScreen(
  */
 @Composable
 fun SignalLostScreen(session: ScanEventSession, peersVerified: Int, onResumeSensing: () -> Unit) {
+    val signalLostStatus = stringResource(R.string.event_join_status_signal_lost)
     Column(
+        modifier = Modifier.fillMaxWidth().semantics {
+            stateDescription = signalLostStatus
+            liveRegion = LiveRegionMode.Polite
+        },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(BeidSpacing.l),
     ) {
         BeidHeroHeader(
             icon = Icons.Filled.Warning,
             title = stringResource(R.string.scan_signal_lost_title),
-            subtitle = stringResource(R.string.scan_signal_lost_message, session.eventCode),
-            tint = BeidTheme.colors.signalWarning,
+            subtitle = stringResource(R.string.scan_signal_lost_message, session.eventName ?: session.eventCode),
+            tint = BeidTheme.colors.actionPrimary,
         )
         BeidStatusPill(
             label = stringResource(R.string.event_join_status_pill_paused),
             tone = BeidStatusPill.Tone.Paused,
             modifier = Modifier.testTag(EventJoinScreenTestTags.PHASE_STATUS_PILL),
+        )
+        Text(
+            text = stringResource(R.string.scan_signal_lost_supporting),
+            style = MaterialTheme.typography.bodyLarge,
+            color = BeidTheme.colors.textSecondary,
         )
         BeidMetricRow(
             label = stringResource(R.string.event_join_peers_verified_label),
@@ -238,8 +329,8 @@ fun SignalLostScreen(session: ScanEventSession, peersVerified: Int, onResumeSens
         // session in place — never a restart, which would discard peersVerified.
         BeidPrimaryButton(
             text = stringResource(R.string.event_join_resume_sensing),
-            containerColor = BeidTheme.colors.signalWarning,
-            contentColor = BeidTheme.colors.labelOnWarning,
+            containerColor = BeidTheme.colors.actionPrimary,
+            contentColor = BeidTheme.colors.labelOnActionPrimary,
             onClick = onResumeSensing,
             modifier = Modifier.testTag(EventJoinScreenTestTags.RESUME_BUTTON),
         )

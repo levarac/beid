@@ -1,6 +1,10 @@
 package org.levarac.beid.sensing
 
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.time.Instant
+import java.util.UUID
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
 
 /**
@@ -34,7 +38,51 @@ data class NearbyEventCard(
     val displayValidUntilEpochSeconds: Long? = null,
     /** Stable B005 candidate identity; unlike list position, it survives reordering. */
     val eventCodeHashHex: String,
+    /**
+     * Why this card is not joinable yet, for the status surface only
+     * (beid#584).
+     *
+     * Not a second joinability rule: [eventIdHex] stays the one answer to
+     * "may this be tapped", and this says only what the screen should tell
+     * the user while that answer is null. Before beid#584 there was nothing
+     * to say — a candidate whose registry read had failed and a candidate
+     * whose read had not returned yet both rendered as "Checking", so a
+     * permanent failure was indistinguishable from a slow success and the
+     * Pixel sat at "Waiting for event verification" for over an hour with no
+     * hint that anything had gone wrong.
+     */
+    val verification: NearbyEventCardVerification = NearbyEventCardVerification.CHECKING,
 )
+
+/**
+ * The status a nearby card shows while it is not joinable.
+ *
+ * [CHECKING] and [RETRYING] differ in what has already happened, not in what
+ * the app is doing next: both are waiting on a registry resolution, but
+ * [RETRYING] has at least one failed resolution behind it.
+ */
+enum class NearbyEventCardVerification {
+    /** No resolution has failed for this candidate yet. */
+    CHECKING,
+
+    /** A registry read failed; the bounded retry schedule is still running. */
+    RETRYING,
+
+    /** The operator lookup answered that this event code is not registered. */
+    NOT_REGISTERED,
+
+    /** Registry-verified and inside its validity window: the card is joinable. */
+    READY,
+}
+
+data class ScanSessionMetrics(
+    val firstSightingAt: Instant? = null,
+    val mutualDeviceCount: Int = 0,
+    val detectedDeviceCount: Int = 0,
+    val windowCount: Int = 0,
+)
+
+private val emptyScanSessionMetrics = MutableStateFlow<() -> ScanSessionMetrics>({ ScanSessionMetrics() }).asStateFlow()
 
 /**
  * The narrow surface [EventJoinViewModel][org.levarac.beid.ui.screens.EventJoinViewModel]
@@ -49,6 +97,15 @@ data class NearbyEventCard(
 interface EventJoinSession {
     val state: StateFlow<EventJoinUiState>
 
+    /** Live identity and stored presence are re-read when confirming a scan close. */
+    val currentProofId: UUID? get() = null
+    fun hasStoredProof(proofId: UUID): Boolean = false
+    /** O(1) snapshots; shared aggregation is evaluated only while 05e is visible. */
+    val scanSessionMetrics: StateFlow<() -> ScanSessionMetrics> get() = emptyScanSessionMetrics
+
+    /** The latest native permission answer used by onboarding navigation. */
+    val bluetoothPermissionState: BluetoothPermissionState
+
     /** Every nearby candidate is displayable; only cards with an Event ID are joinable. */
     val nearbyEventCards: StateFlow<List<NearbyEventCard>>
 
@@ -62,6 +119,18 @@ interface EventJoinSession {
      * only one of them means the participant is stuck.
      */
     val nearbyEventSearchOutcome: StateFlow<NearbyEventSearchOutcome>
+
+    /**
+     * Whether Barnard dropped nearby events it could not keep
+     * (`additionalEventsOmitted`; the SDK holds 32 hashes).
+     *
+     * Surfaced because **a silent absence reads as a legitimate empty case**:
+     * a participant looking at the card list concludes "that is what is
+     * nearby", and it is not. Never a count — the SDK reports that it dropped
+     * events, never how many, and an invented denominator would be the same
+     * defect one step along (beid#450).
+     */
+    val nearbyEventsOmitted: StateFlow<Boolean>
 
     /** Starts passive nearby-event discovery when the EventJoin surface becomes active. */
     fun startNearbyEventDiscovery()
@@ -90,15 +159,14 @@ interface EventJoinSession {
      * "Allow Bluetooth" CTA (`BluetoothPermissionScreen`) actually produces
      * the OS prompt its copy promises, instead of being purely cosmetic.
      *
-     * Deliberately does not branch on the resulting `BarnardPermissionResult`
-     * granted/denied content: onboarding routing after this call is
-     * radio-power-only ([BluetoothRadioMonitor.isOn]), mirroring iOS's
-     * `evaluateBluetoothState()`, which likewise never consults permission
-     * grant/denial when deciding where to route. A denied-permission
-     * onboarding state is out of scope here; `EventJoinUiState.PermissionDenied`
-     * on the join screen already covers a hard denial reached later.
+     * The callback receives the real runtime result. A failed request remains
+     * [BluetoothPermissionState.NotDetermined], so onboarding does not advance
+     * until the OS or Barnard reports a user-visible answer.
      */
-    fun requestBluetoothPermission(onComplete: () -> Unit)
+    fun requestBluetoothPermission(onResult: (BluetoothPermissionState) -> Unit)
+
+    /** Replaces the current permission UI after recreation; null releases that UI. */
+    fun bindBluetoothPermissionResult(onResult: ((BluetoothPermissionState) -> Unit)?) = Unit
 
     /**
      * Manual trigger for `RECORDING -> SIGNAL_LOST` (beid#120) — Android has

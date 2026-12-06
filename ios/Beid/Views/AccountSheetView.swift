@@ -1,161 +1,380 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import SwiftUI
 import UIKit
 
-/// Screen 09: Account sheet — wallet address, Bluetooth status, disconnect.
-/// In `.guestFirst` onboarding, the wallet may not be connected yet; this
-/// sheet is where that stubbed connection happens.
+private enum AccountSheetDetent {
+  static let compact: PresentationDetent = .medium
+}
+
+/// Destinations request the large Account sheet while they are in its stack.
+/// Separate keys let each Account route (Organizer tools, About sensing,
+/// What we send) register without coupling its navigation state to another.
+@MainActor
+final class AccountLargeDetentRequests: ObservableObject {
+  enum Destination: Hashable {
+    case organizerTools
+    case venueBroadcast
+    case aboutSensing
+    case whatWeSend
+  }
+
+  @Published private(set) var active: Set<Destination> = []
+
+  func set(_ destination: Destination, active isActive: Bool) {
+    var updated = active
+    if isActive {
+      updated.insert(destination)
+    } else {
+      updated.remove(destination)
+    }
+    if updated != active { active = updated }
+  }
+}
+
+/// Add one line to an Account destination, including a nested destination,
+/// to hold the sheet at its large detent for that view's visible lifetime.
+private struct AccountLargeDetentModifier: ViewModifier {
+  @EnvironmentObject private var requests: AccountLargeDetentRequests
+  let destination: AccountLargeDetentRequests.Destination
+
+  func body(content: Content) -> some View {
+    content
+      .onAppear { requests.set(destination, active: true) }
+      .onDisappear { requests.set(destination, active: false) }
+  }
+}
+
+extension View {
+  func accountLargeDetent(_ destination: AccountLargeDetentRequests.Destination) -> some View {
+    modifier(AccountLargeDetentModifier(destination: destination))
+  }
+}
+
+/// Flat 2b v2 screen 10 and its states 10b (no wallet), 10c (Bluetooth off),
+/// 10d (disconnect confirm) and 10e (copied). DECISIONS 2026-10-15 sets the
+/// rows (Bluetooth / Organizer tools / Disconnect wallet), keeps Share
+/// support information and the Bluetooth relay note, and moves About to the
+/// footer; DECISIONS 2026-09-23 removes Account Leave.
 struct AccountSheetView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
-  @Environment(\.dismiss) private var dismiss
+  @State private var showOrganizerTools = false
+  @State private var showAboutSensing = false
+  @State private var showDisconnectConfirmation = false
+  @State private var copied = false
+  @State private var supportShareItem: SupportShareItem?
+  @StateObject private var largeDetentRequests = AccountLargeDetentRequests()
+  @State private var selectedDetent: PresentationDetent = AccountSheetDetent.compact
 
   var body: some View {
     NavigationStack {
       List {
-        Section("Wallet") {
-          if let address = coordinator.walletAddress {
-            HStack(spacing: DS.Space.m) {
-              Label {
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                  Text(truncated(address))
-                    .font(DS.Font.ledgerMono)
-                    .foregroundStyle(DS.Color.textPrimary)
-                  Text(connectedViaText)
-                    .font(DS.Font.supporting)
-                    .foregroundStyle(DS.Color.textSecondary)
-                }
-              } icon: {
-                Image(systemName: "wallet.pass")
+        AccountSheetRow(hasDivider: !showDisconnectConfirmation) {
+          walletContent
+        }
+        if showDisconnectConfirmation {
+          AccountSheetRow(hasDivider: false) {
+            disconnectConfirmation
+          }
+        } else {
+          AccountSheetRow {
+            AccountBluetoothRow(monitor: coordinator.bluetoothMonitor, relayNote: relayNoteText)
+          }
+          AccountSheetRow {
+            Button {
+              largeDetentRequests.set(.organizerTools, active: true)
+              selectedDetent = .large
+              showOrganizerTools = true
+            } label: {
+              HStack {
+                Text("Organizer tools")
+                  .beidTextStyle(DS.Font.Library.title17)
+                Spacer()
+                Text(verbatim: "→")
+                  .beidTextStyle(DS.Font.Library.labelMono11)
+                  .accessibilityHidden(true)
               }
-              Spacer()
-              Button {
-                UIPasteboard.general.string = coordinator.walletAddress
-                BeidDesign.haptic()
+              .foregroundStyle(DS.Color.actionInverse)
+              .frame(minHeight: DS.Size.sessionRowMinHeight + DS.Space.xs)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Organizer tools")
+          }
+          if coordinator.walletAddress != nil {
+            AccountSheetRow(topGap: DS.Space.m + DS.Space.xs) {
+              Button(role: .destructive) {
+                showDisconnectConfirmation = true
               } label: {
-                Image(systemName: "doc.on.doc")
-                  .foregroundStyle(DS.Color.actionPrimary)
+                Text("Disconnect wallet")
+                  .beidTextStyle(DS.Font.Library.title17)
+                  .foregroundStyle(DS.Color.statusOff)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .frame(minHeight: DS.Size.sessionRowMinHeight + DS.Space.xs)
+                  .contentShape(Rectangle())
               }
-              .buttonStyle(.borderless)
-              .frame(minWidth: DS.Size.minHitTarget, minHeight: DS.Size.minHitTarget)
-              .accessibilityLabel(
-                Text(
-                  "Copy address",
-                  comment: "Button: copies the connected wallet address to the clipboard, not a noun."
-                )
-              )
+              .buttonStyle(.plain)
             }
           } else {
-            Button {
-              BeidDesign.haptic()
-              coordinator.connectWalletFromAccountSheet()
-            } label: {
-              Label("Connect Wallet", systemImage: "wallet.pass")
+            // 10b: the note sits 20pt under the Organizer tools hairline.
+            AccountSheetRow(minHeight: 0, hasDivider: false) {
+              Text("Proofs stay on this device until a wallet is connected.")
+                .beidTextStyle(DS.Font.Library.body13)
+                .foregroundStyle(DS.Color.textSecondaryOnInk)
+                .padding(.top, DS.Space.m + DS.Space.xs)
+                .accessibilityIdentifier("account.wallet.note")
             }
           }
-        }
+          // beid#466 and DECISIONS 2026-10-15: a user-initiated, frozen
+          // support snapshot kept below the v2 rows. A text row (no icons in
+          // content, DESIGN.md §12); its explanation sits under the action
+          // like the Bluetooth relay note.
+          AccountSheetRow(topGap: DS.Space.m + DS.Space.xs) {
+            VStack(alignment: .leading, spacing: 0) {
+              Button {
+                supportShareItem = SupportShareItem(text: coordinator.supportDiagnostics.exportJson())
+              } label: {
+                Text("Share support information")
+                  .beidTextStyle(DS.Font.Library.title17)
+                  .foregroundStyle(DS.Color.actionInverse)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .frame(minHeight: DS.Size.sessionRowMinHeight + DS.Space.xs)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityIdentifier("account.support.share")
 
-        Section {
-          HStack(spacing: DS.Space.m) {
-            Label("Bluetooth", systemImage: "dot.radiowaves.left.and.right")
-            Spacer()
-            HStack(spacing: DS.Space.xs) {
-              Circle()
-                .fill(bluetoothStatusColor)
-                .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
-                .accessibilityHidden(true)
-              Text(bluetoothStatusText)
-                .font(DS.Font.supporting)
-                .fontWeight(.semibold)
-                .foregroundStyle(bluetoothStatusColor)
+              Text("Includes app version, recent states and failure reasons from this app session. Choose who to share it with.")
+                .beidTextStyle(DS.Font.Library.body13)
+                .foregroundStyle(DS.Color.textSecondaryOnInk)
+                .padding(.bottom, DS.Space.s)
             }
-          }
-        } footer: {
-          // Relay is on whenever this phone is sensing at an event it joined
-          // (beid#367). It belongs on screen rather than hidden, because the
-          // phone is transmitting on someone else's behalf.
-          Text(relayNoteText)
-            .font(DS.Font.supporting)
-            .foregroundStyle(DS.Color.textSecondary)
-        }
-
-        Section {
-          NavigationLink {
-            VenueDeviceOrganizerView(sensingCoordinator: coordinator.sensingCoordinator)
-          } label: {
-            Label("Venue Device", systemImage: "antenna.radiowaves.left.and.right")
-          }
-        }
-
-        Section {
-          Button(role: .destructive) {
-            BeidDesign.haptic(.medium)
-            coordinator.disconnectWallet()
-          } label: {
-            Label("Disconnect Wallet", systemImage: "rectangle.portrait.and.arrow.right")
-          }
-          .disabled(coordinator.walletAddress == nil)
-        }
-
-        EventMembershipSections(sensingCoordinator: coordinator.sensingCoordinator)
-
-        // beid#491: the build position, in the same shape as Android's row.
-        // Two builds showing the same height came from the same commit, which
-        // is what lets a tester report about iOS and one about Android be
-        // matched up.
-        Section {
-          LabeledContent {
-            Text(verbatim: AppVersion.displayString())
-              .foregroundStyle(DS.Color.textSecondary)
-              .accessibilityIdentifier("account.version.value")
-          } label: {
-            Text("Version")
           }
         }
       }
+      .id(showDisconnectConfirmation)
+      .listStyle(.plain)
+      // Figma 10 places the wallet label 48pt below the sheet's top edge,
+      // with or without the Copy item. The list runs under the untitled bar
+      // so both states share that position and the item sits beside the
+      // wallet block rather than above it.
+      .contentMargins(.top, DS.Space.xxl, for: .scrollContent)
+      .ignoresSafeArea(.container, edges: .top)
       .scrollContentBackground(.hidden)
-      .background(DS.Color.surfaceCanvas)
-      .navigationTitle("Account")
+      .background(DS.Color.textPrimary)
+      .foregroundStyle(DS.Color.actionInverse)
+      // Figma 10 has no title. The bar stays for the OS-standard Copy item
+      // (DESIGN.md §12) and gives pushed destinations their back button.
       .navigationBarTitleDisplayMode(.inline)
+      .toolbarBackground(.hidden, for: .navigationBar)
       .toolbar {
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { dismiss() }
+        if let address = coordinator.walletAddress {
+          ToolbarItem(placement: .topBarTrailing) {
+            copyItem(address: address)
+              // The sheet's inherited tint is ink, which would vanish on
+              // the ink ground behind the item.
+              .tint(DS.Color.actionInverse)
+          }
         }
       }
+      .safeAreaInset(edge: .bottom) {
+        if !showDisconnectConfirmation {
+          aboutFooter
+        }
+      }
+      .overlay(alignment: .bottom) {
+        if showDisconnectConfirmation {
+          disconnectConfirmationActions
+            .padding(.horizontal, DS.Space.pageMargin)
+            .padding(.bottom, DS.Space.l)
+        }
+      }
+      .navigationDestination(isPresented: $showOrganizerTools) {
+        OrganizerToolsView()
+      }
+      .onChange(of: showOrganizerTools) { _, isShown in
+        largeDetentRequests.set(.organizerTools, active: isShown)
+      }
+      .navigationDestination(isPresented: $showAboutSensing) {
+        AboutSensingView()
+      }
+      .onChange(of: showAboutSensing) { _, isShown in
+        // 15 (and 16 pushed from it) stay at .large while 15 is in the stack.
+        largeDetentRequests.set(.aboutSensing, active: isShown)
+      }
+    }
+    .environmentObject(largeDetentRequests)
+    .presentationDetents(
+      largeDetentRequests.active.isEmpty ? [AccountSheetDetent.compact] : [.large],
+      selection: $selectedDetent
+    )
+    .onChange(of: largeDetentRequests.active) { _, active in
+      selectedDetent = active.isEmpty ? AccountSheetDetent.compact : .large
     }
     .sheet(isPresented: $coordinator.walletConnectSheetPresented) {
       WalletConnectSheetView()
+        .environmentObject(coordinator)
     }
-    // A custom `Binding`, not `$coordinator.eventCodeEntrySheetPresented`
-    // directly: swipe-to-dismiss writes `false` through whatever binding
-    // `.sheet(isPresented:)` was given, and only this `set` closure runs
-    // synchronously with that exact write. An `.onChange(of:)` observing the
-    // same property instead reacts to the write *after* SwiftUI schedules
-    // it — a stale lookup resuming on the main actor in that gap would still
-    // see the old, not-yet-cancelled generation and could join anyway
-    // (beid#258 P1-1 round-3 fix; the explicit Cancel button in
-    // `EventCodeEntrySheetView` below cancels directly in its own action
-    // closure instead, since it never writes through this binding at all).
-    .sheet(isPresented: Binding(
-      get: { coordinator.eventCodeEntrySheetPresented },
-      set: { isPresented in
-        if !isPresented {
-          coordinator.cancelPendingAccountSheetJoinAttempt()
-        }
-        coordinator.eventCodeEntrySheetPresented = isPresented
+    .sheet(item: $supportShareItem) { item in
+      SupportShareSheet(item: item)
+    }
+  }
+
+  @ViewBuilder
+  private var walletContent: some View {
+    if let address = coordinator.walletAddress {
+      VStack(alignment: .leading, spacing: DS.Space.s) {
+        Text(walletHeader)
+          .beidTextStyle(DS.Font.Library.labelMono10)
+          .foregroundStyle(DS.Color.textSecondaryOnInk)
+        // DECISIONS 2026-09-26: use Figma's Display/Address 34 typeface.
+        Text(verbatim: truncated(address))
+          .beidTextStyle(DS.Font.Library.displayAddress34)
+          .foregroundStyle(DS.Color.actionInverse)
+          .accessibilityLabel(Text(verbatim: address))
       }
-    )) {
-      EventCodeEntrySheetView()
+      .padding(.bottom, DS.Space.l)
+    } else {
+      // 10b. DECISIONS 2026-09-26: wallet is optional, so voluntary connect
+      // and reconnect stay here.
+      VStack(alignment: .leading, spacing: DS.Space.s) {
+        Text("Wallet · Not connected")
+          .beidTextStyle(DS.Font.Library.labelMono10)
+          .foregroundStyle(DS.Color.textSecondaryOnInk)
+        HStack(spacing: DS.Space.s) {
+          Text("No wallet")
+            .beidTextStyle(DS.Font.Library.displayAddress34)
+            .foregroundStyle(DS.Color.actionInverse)
+            .layoutPriority(1)
+          Spacer(minLength: 0)
+          Button {
+            BeidDesign.haptic()
+            coordinator.connectWalletFromAccountSheet()
+          } label: {
+            BeidTextControlLabel(
+              "Connect",
+              glyph: .trailing("→", announcing: "Connect Wallet"),
+              labelColor: DS.Color.actionInverse
+            )
+            .frame(minWidth: AccountSheetHitTarget.minimum, minHeight: AccountSheetHitTarget.minimum)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("account.wallet.connect")
+        }
+      }
+      .padding(.bottom, DS.Space.m)
     }
   }
 
-  private var bluetoothStatusColor: Color {
-    coordinator.bluetoothMonitor.isPoweredOff ? DS.Color.statusOff : DS.Color.statusOn
+  /// DESIGN.md §12: an OS-standard toolbar item with an SF Symbol and a
+  /// title; the OS draws its glass. 10e swaps it for the copied state.
+  @ViewBuilder
+  private func copyItem(address: String) -> some View {
+    if copied {
+      Button {
+        UIPasteboard.general.string = address
+      } label: {
+        Label("Copied", systemImage: "checkmark")
+      }
+      .accessibilityLabel("Copied address")
+      .accessibilityIdentifier("account.copy.feedback")
+    } else {
+      Button {
+        BeidDesign.haptic()
+        UIPasteboard.general.string = address
+        copied = true
+      } label: {
+        Label("Copy", systemImage: "doc.on.doc")
+      }
+      .accessibilityLabel("Copy address")
+      .accessibilityIdentifier("account.copy")
+    }
   }
 
-  private var bluetoothStatusText: LocalizedStringKey {
-    coordinator.bluetoothMonitor.isPoweredOff ? "Off" : "Active"
+  /// Figma's footer with beid as the product name (DECISIONS 2026-10-15)
+  /// and AppVersion's complete build value (#491). It opens About sensing
+  /// (15), which holds the sheet at its large detent like Organizer tools.
+  private var aboutFooter: some View {
+    Button {
+      largeDetentRequests.set(.aboutSensing, active: true)
+      selectedDetent = .large
+      showAboutSensing = true
+    } label: {
+      Text(verbatim: footerText)
+        .beidTextStyle(DS.Font.Library.labelMono9)
+        .foregroundStyle(DS.Color.textSecondaryOnInk)
+        .frame(maxWidth: .infinity, minHeight: AccountSheetHitTarget.minimum)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("About sensing")
+        .accessibilityValue(Text(verbatim: "beid \(AppVersion.displayString())"))
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("account.version.value")
+    .background(DS.Color.textPrimary)
+  }
+
+  private var footerText: String {
+    String(
+      localized: "account.footer.about",
+      defaultValue: "beid \(AppVersion.displayString()) · About →",
+      comment: "Account sheet footer: product name and build, then a link to About sensing. The argument is the app version and build."
+    )
+  }
+
+  private var walletHeader: String {
+    // DECISIONS 2026-09-26: name the actual MetaMask connector rather than
+    // Figma's WalletConnect protocol wording.
+    String(
+      localized: "account.wallet.header",
+      defaultValue: "Wallet · Connected via \(connectorDisplayName)",
+      comment: "Account sheet label naming the connected wallet provider."
+    )
+  }
+
+  private var disconnectConfirmation: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text("Disconnect wallet?")
+        .beidTextStyle(DS.Font.Library.title19)
+        .foregroundStyle(DS.Color.actionInverse)
+      Text(
+        "Your proofs stay on this device as self-proofs. Nothing is deleted. You can connect this or another wallet anytime."
+      )
+      .beidTextStyle(DS.Font.Library.body15)
+      .foregroundStyle(DS.Color.textSecondaryOnInk)
+      .padding(.top, DS.Space.s)
+    }
+    .padding(.top, DS.Space.m)
+    .accessibilityIdentifier("account.disconnect.confirmation")
+  }
+
+  private var disconnectConfirmationActions: some View {
+    VStack(spacing: DS.Space.s) {
+      Button(role: .destructive) {
+        BeidDesign.haptic(.medium)
+        coordinator.disconnectWallet()
+        showDisconnectConfirmation = false
+      } label: {
+        Text("Disconnect")
+          .beidTextStyle(DS.Font.Library.title16)
+          .foregroundStyle(DS.Color.labelOnActionInverse)
+          .frame(maxWidth: .infinity, minHeight: DS.Size.primaryButtonMinHeight)
+          .background(DS.Color.actionInverse, in: Capsule())
+          .contentShape(Capsule())
+      }
+      .buttonStyle(.plain)
+
+      AccountTextControl(
+        "Keep connected",
+        labelColor: DS.Color.actionInverse,
+        accessibilityLabel: "Keep connected"
+      ) {
+        showDisconnectConfirmation = false
+      }
+    }
+    .frame(maxWidth: .infinity)
   }
 
   private var relayNoteText: String {
@@ -166,13 +385,6 @@ struct AccountSheetView: View {
         While this phone is at an event, beid can pass the event's details on to phones \
         nearby, so people across the venue can still find it.
         """
-    )
-  }
-
-  private var connectedViaText: String {
-    String(
-      localized: "account.wallet.connectedVia",
-      defaultValue: "Connected via \(connectorDisplayName)"
     )
   }
 
@@ -199,7 +411,178 @@ struct AccountSheetView: View {
     guard address.count > 10 else { return address }
     let prefix = address.prefix(6)
     let suffix = address.suffix(4)
-    return "\(prefix)...\(suffix)"
+    return "\(prefix)…\(suffix)"
+  }
+}
+
+private enum AccountSheetHitTarget {
+  // PM build #2: 44pt source size became 42.25pt in the native sheet's
+  // XCTest frame. A 48pt label keeps its rendered button frame above 44pt.
+  static let minimum = DS.Size.minHitTarget + DS.Space.xs
+}
+
+/// Account-local BeidTextControl label/button with a larger label hit region.
+/// Keeping the minimum inside the Button label enlarges its real hit target,
+/// rather than only the outer SwiftUI layout frame.
+private struct AccountTextControl: View {
+  let title: LocalizedStringKey
+  let labelColor: Color
+  let accessibilityLabel: LocalizedStringKey
+  let action: () -> Void
+
+  init(
+    _ title: LocalizedStringKey,
+    labelColor: Color,
+    accessibilityLabel: LocalizedStringKey,
+    action: @escaping () -> Void
+  ) {
+    self.title = title
+    self.labelColor = labelColor
+    self.accessibilityLabel = accessibilityLabel
+    self.action = action
+  }
+
+  var body: some View {
+    Button {
+      BeidDesign.haptic()
+      action()
+    } label: {
+      BeidTextControlLabel(title, labelColor: labelColor, accessibilityLabel: accessibilityLabel)
+        .frame(minWidth: AccountSheetHitTarget.minimum, minHeight: AccountSheetHitTarget.minimum)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+/// Measured screen-10 row geometry: 16pt row insets plus the system sheet's
+/// 8pt side inset place content 24pt from the screen edge. Menu rows are
+/// 52pt with a hairline; this stays local to Account.
+private struct AccountSheetRow<Content: View>: View {
+  let minHeight: CGFloat
+  let topGap: CGFloat
+  let hasDivider: Bool
+  let content: Content
+
+  init(
+    minHeight: CGFloat = DS.Size.sessionRowMinHeight + DS.Space.xs,
+    topGap: CGFloat = 0,
+    hasDivider: Bool = true,
+    @ViewBuilder content: () -> Content
+  ) {
+    self.minHeight = minHeight
+    self.topGap = topGap
+    self.hasDivider = hasDivider
+    self.content = content()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if topGap > 0 {
+        DS.Color.textPrimary.frame(height: topGap)
+          .overlay(alignment: .bottom) {
+            Rectangle()
+              .fill(DS.Color.strokeHairlineOnInk)
+              .frame(height: DS.Size.hairline)
+          }
+      }
+      content
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: minHeight, alignment: .leading)
+    }
+    .background(DS.Color.textPrimary)
+    .overlay(alignment: .bottom) {
+      if hasDivider {
+        Rectangle()
+          .fill(DS.Color.strokeHairlineOnInk)
+          .frame(height: DS.Size.hairline)
+      }
+    }
+    .listRowInsets(EdgeInsets(
+      top: 0,
+      leading: DS.Space.m,
+      bottom: 0,
+      trailing: DS.Space.m
+    ))
+    .listRowBackground(DS.Color.textPrimary)
+    .listRowSeparator(.hidden)
+  }
+}
+
+/// Observes the radio independently of AppCoordinator's published state, so
+/// turning Bluetooth off while Account is open refreshes its status promptly.
+private struct AccountBluetoothRow: View {
+  @ObservedObject var monitor: BluetoothMonitor
+  let relayNote: String
+
+  private var isOff: Bool {
+    #if DEBUG
+    let arguments = ProcessInfo.processInfo.arguments
+    if arguments.contains("-beid-ui-test"),
+      arguments.contains("-beid-account-bluetooth-off-fixture")
+    {
+      return true
+    }
+    #endif
+    return monitor.isPoweredOff
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if isOff {
+        Button {
+          UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
+        } label: {
+          HStack(spacing: DS.Space.s) {
+            Text("Bluetooth")
+              .beidTextStyle(DS.Font.Library.title17)
+            Spacer()
+            Circle()
+              .fill(DS.Color.statusOff)
+              .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
+              .accessibilityHidden(true)
+            BeidTextControlLabel(
+              "Off · Fix",
+              glyph: .trailing("→", announcing: "Open Bluetooth Settings"),
+              labelColor: DS.Color.actionInverse
+            )
+          }
+          .foregroundStyle(DS.Color.actionInverse)
+          .frame(minHeight: DS.Size.sessionRowMinHeight + DS.Space.xs)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open Bluetooth Settings")
+        .accessibilityIdentifier("account.bluetooth.status")
+
+        Text("Sensing is paused until Bluetooth is on. Tap to open Settings.")
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textSecondaryOnInk)
+      } else {
+        HStack(spacing: DS.Space.s) {
+          Text("Bluetooth")
+            .beidTextStyle(DS.Font.Library.title17)
+          Spacer()
+          Circle()
+            .fill(DS.Color.statusOn)
+            .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
+            .accessibilityHidden(true)
+          Text("Active")
+            .beidTextStyle(DS.Font.Library.labelMono11)
+            .foregroundStyle(DS.Color.textSecondaryOnInk)
+            .accessibilityIdentifier("account.bluetooth.status")
+        }
+        .foregroundStyle(DS.Color.actionInverse)
+        .frame(minHeight: DS.Size.sessionRowMinHeight + DS.Space.xs)
+      }
+
+      // DECISIONS 2026-09-26 (#642 Q2 / #644): keep relay disclosure visible
+      // below Bluetooth. This adds row height and moves later rows down.
+      Text(verbatim: relayNote)
+        .beidTextStyle(DS.Font.Library.body13)
+        .foregroundStyle(DS.Color.textSecondaryOnInk)
+        .padding(.bottom, DS.Space.s)
+    }
   }
 }
 
@@ -245,125 +628,12 @@ private struct WalletConnectSheetView: View {
   }
 }
 
-/// Sheet wrapper around `EventCodeEntryView` (in `.accountSheet` mode) for
-/// the Account sheet's "Join Event" action. Unlike `EventCodeEntryView`'s
-/// onboarding usage, success here just dismisses the sheet — it does not
-/// advance `coordinator.screen`. No secondary action; Cancel in the toolbar
-/// is the escape hatch instead. No `navigationTitle`: the hero header inside
-/// `EventCodeEntryView` already states "Enter Event Code", so a nav bar
-/// title would just repeat it.
-private struct EventCodeEntrySheetView: View {
-  @EnvironmentObject private var coordinator: AppCoordinator
-
-  var body: some View {
-    NavigationStack {
-      EventCodeEntryView(mode: .accountSheet)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel", role: .cancel) {
-              // Direct property write, not through AccountSheetView's
-              // custom cancelling `Binding` — cancel synchronously here too
-              // (beid#258 P1-1 round-3 fix).
-              coordinator.cancelPendingAccountSheetJoinAttempt()
-              coordinator.eventCodeEntrySheetPresented = false
-            }
-          }
-        }
-    }
-    .tint(DS.Color.actionPrimary)
-  }
-}
-
-/// "Join Event" / "Leave Event" sections for `AccountSheetView`. `AppCoordinator`
-/// holds `sensingCoordinator` as a plain `let` and does not re-publish its
-/// `@Published` state, so `AccountSheetView` (which observes only
-/// `AppCoordinator`) never invalidates when `joinedEventCode` changes on
-/// `SensingCoordinator`. Observing `SensingCoordinator` directly here — the
-/// same pattern `VenueDeviceOrganizerView` already uses — fixes that without
-/// making `AppCoordinator` republish all of `SensingCoordinator`'s frequent
-/// sensing-state updates.
-private struct EventMembershipSections: View {
-  @EnvironmentObject private var coordinator: AppCoordinator
-  @ObservedObject var sensingCoordinator: SensingCoordinator
-
-  var body: some View {
-    Group {
-      Section {
-        Button {
-          BeidDesign.haptic()
-          coordinator.openEventCodeEntryFromAccountSheet()
-        } label: {
-          Label { Text(joinEventLabel) } icon: { Image(systemName: "number") }
-        }
-        .disabled(sensingCoordinator.joinedEventCode != nil)
-      }
-
-      Section {
-        NavigationLink {
-          PastEventsView(
-            sensingCoordinator: sensingCoordinator,
-            proofStore: coordinator.proofStore,
-            onRejoin: { code in
-              Task { @MainActor in
-                await coordinator.rejoinPastEventResolvingCanonicalId(code: code)
-              }
-            }
-          )
-        } label: {
-          Label { Text(pastEventsLabel) } icon: { Image(systemName: "clock.arrow.circlepath") }
-        }
-      }
-
-      Section {
-        Button(role: .destructive) {
-          BeidDesign.haptic(.medium)
-          coordinator.leaveEvent()
-        } label: {
-          Label("Leave Event", systemImage: "rectangle.portrait.and.arrow.right")
-        }
-        .disabled(sensingCoordinator.joinedEventCode == nil)
-      }
-    }
-  }
-
-  private var joinEventLabel: String {
-    String(
-      localized: "account.joinEvent.label",
-      defaultValue: "Join Event",
-      comment: "Menu row in the Account sheet that opens the manual event-code entry form. Distinct from that form's own submit button, which is also labeled \"Join Event\" in English but is a separate translation unit and may need different wording in other languages."
-    )
-  }
-
-  private var pastEventsLabel: String {
-    String(
-      localized: "account.pastEvents.label",
-      defaultValue: "Past Events",
-      comment: "Menu row in the Account sheet that opens the list of previously joined events (beid#230), for rejoining one without retyping its code."
-    )
-  }
-}
-
 #Preview("No wallet") {
   AccountSheetView().environmentObject(AppCoordinator())
-}
-
-#Preview("No wallet (Dark)") {
-  AccountSheetView()
-    .environmentObject(AppCoordinator())
-    .preferredColorScheme(.dark)
 }
 
 #Preview("Wallet connected") {
   let coordinator = AppCoordinator()
   coordinator.walletAddress = "0x1234567890abcdef1234567890abcdef12345678"
   return AccountSheetView().environmentObject(coordinator)
-}
-
-#Preview("Wallet connected (Dark)") {
-  let coordinator = AppCoordinator()
-  coordinator.walletAddress = "0x1234567890abcdef1234567890abcdef12345678"
-  return AccountSheetView()
-    .environmentObject(coordinator)
-    .preferredColorScheme(.dark)
 }

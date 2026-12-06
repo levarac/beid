@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import SwiftUI
 
@@ -15,7 +15,12 @@ import SwiftUI
 ///
 /// Wallet is optional (DESIGN.md §1): declining or dismissing at any point
 /// leaves `bindingState` at `.pendingConnect` and never touches `phase` —
-/// recording keeps running untouched either way.
+/// recording keeps running untouched either way. The one exception is a
+/// non-retryable failure, which stays `.failed` for the rest of the session
+/// (beid#591).
+///
+/// Narrowing of §5.6: a non-retryable failure is not re-offered for the
+/// rest of the session (beid#591).
 struct EventBindingSheetView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
   @ObservedObject var sensing: SensingCoordinator
@@ -99,8 +104,8 @@ struct EventBindingSheetView: View {
       connectContent
     case .bound(let record):
       boundContent(record: record)
-    case .failed(let reason):
-      failedContent(reason: reason)
+    case .failed(let reason, let retryable):
+      failedContent(reason: reason, retryable: retryable)
     }
   }
 
@@ -108,10 +113,8 @@ struct EventBindingSheetView: View {
   private var header: some View {
     if let event {
       BeidHeroHeader(
-        systemImage: "checkmark.seal",
         title: LocalizedStringKey(eventConfirmedTitle(event: event)),
-        subtitle: "Connect a wallet to seal your attendance to this event.",
-        tint: DS.Color.actionPrimary
+        subtitle: "Connect a wallet to seal your attendance to this event."
       )
     }
   }
@@ -129,7 +132,7 @@ struct EventBindingSheetView: View {
       // earlier binding attempt) — `liveWalletAddress` only ever holds a
       // value that came from a connector's own live session, never a
       // `CachedWalletHint` (beid#315 structural containment).
-      BeidPrimaryButton("Seal with connected wallet", systemImage: "checkmark.seal") {
+      BeidPrimaryButton("Seal with connected wallet") {
         Task { await performBinding(address: address, connector: connector) }
       }
       .tint(DS.Color.actionPrimary)
@@ -163,8 +166,7 @@ struct EventBindingSheetView: View {
         .multilineTextAlignment(.center)
 
       BeidPrimaryButton(
-        LocalizedStringKey(continueAsButtonTitle(hint: hint)),
-        systemImage: "checkmark.seal"
+        LocalizedStringKey(continueAsButtonTitle(hint: hint))
       ) {
         Task { await continueFromRestoredHint(hint) }
       }
@@ -181,36 +183,59 @@ struct EventBindingSheetView: View {
     VStack(spacing: DS.Space.l) {
       if let event {
         BeidHeroHeader(
-          systemImage: "checkmark.seal.fill",
           title: "Sealed",
-          subtitle: LocalizedStringKey(sealedSubtitle(event: event)),
-          tint: DS.Color.actionPrimary
+          subtitle: LocalizedStringKey(sealedSubtitle(event: event))
         )
       }
-      BeidPrimaryButton("Done", systemImage: "checkmark") {
+      BeidPrimaryButton("Done") {
         dismiss()
       }
       .tint(DS.Color.actionPrimary)
     }
   }
 
-  private func failedContent(reason: String) -> some View {
+  private func failedContent(reason: String, retryable: Bool) -> some View {
     VStack(spacing: DS.Space.l) {
       BeidHeroHeader(
-        systemImage: "xmark.octagon.fill",
         title: "Couldn't seal attendance",
-        subtitle: "beid couldn't finish sealing your attendance with this wallet.",
-        tint: DS.Color.actionPrimary
+        subtitle: "beid couldn't finish sealing your attendance with this wallet."
       )
       Text(verbatim: reason)
         .font(DS.Font.meta)
         .foregroundStyle(DS.Color.textSecondary)
         .multilineTextAlignment(.center)
-      BeidSecondaryButton(title: "Try Again") {
-        sensing.declineBinding()
+      if retryable {
+        BeidSecondaryButton(title: "Try Again") {
+          sensing.declineBinding()
+        }
+        .tint(DS.Color.actionPrimary)
+      } else {
+        Text(verbatim: differentWalletHint)
+          .font(DS.Font.meta)
+          .foregroundStyle(DS.Color.textSecondary)
+          .multilineTextAlignment(.center)
+        BeidSecondaryButton(title: "Close") {
+          sensing.declineBinding()
+          dismiss()
+        }
+        .tint(DS.Color.actionPrimary)
       }
-      .tint(DS.Color.actionPrimary)
     }
+  }
+
+  /// Shown only under a non-retryable failure, which is not re-offered for
+  /// the rest of the session (beid#591).
+  private var differentWalletHint: String {
+    String(
+      localized: "scan.binding.differentWalletHint",
+      defaultValue: "To use a different wallet, end this session, then disconnect in Account.",
+      comment: """
+      Shown under the unsupported-wallet failure (scan.binding.smartWalletUnsupported). Tells the participant \
+      that the only way to use a different wallet is to end the current recording session (the X on the scan \
+      screen) and then use Disconnect Wallet in the Account screen. Do not imply that retrying or reconnecting \
+      the same wallet will work.
+      """
+    )
   }
 
   // MARK: - Binding round trip
@@ -291,7 +316,8 @@ struct EventBindingSheetView: View {
   /// `sensing.completeBinding` returns a `BindingCompletionResult` that this
   /// switches over: `.bound` needs no further action here (the sheet
   /// dismisses on the resulting `bindingState` change), `.smartWalletUnsupported`
-  /// (beid#359) gets its own non-retryable reason, and `.notVerified` covers
+  /// (beid#359) gets its own non-retryable reason (also non-retryable in the
+  /// UI: Close instead of Try Again, beid#382), and `.notVerified` covers
   /// everything else — stale/malformed inputs, a wallet signature of the
   /// wrong length (beid#357), and a genuine signer mismatch the coordinator's
   /// own verification caught (beid#316). Before beid#316 only the
@@ -316,7 +342,7 @@ struct EventBindingSheetView: View {
         format (e.g. Safe, other smart accounts). beid does not support this wallet type yet. Do not imply \
         the user can fix this by trying again or reconnecting — it cannot succeed until beid adds support.
         """
-      ))
+      ), retryable: false)
     case .notVerified:
       sensing.failBinding(reason: String(
         localized: "scan.binding.verificationFailed",
@@ -328,7 +354,7 @@ struct EventBindingSheetView: View {
         (scan.binding.smartWalletUnsupported), which has its own reason. The user can try again — this case \
         covers failures that could be transient (e.g. transport corruption), unlike the smart-wallet case.
         """
-      ))
+      ), retryable: true)
     }
   }
 
@@ -339,27 +365,27 @@ struct EventBindingSheetView: View {
         localized: "scan.binding.declined",
         defaultValue: "Declined in wallet",
         comment: "Reason shown when the user's wallet app declines the binding signature request."
-      ))
+      ), retryable: true)
     case .notConnected:
       sensing.failBinding(reason: String(
         localized: "scan.binding.notConnected",
         defaultValue: "Wallet not connected",
         comment: "Reason shown when the binding signature request has no connected wallet session to use."
-      ))
+      ), retryable: true)
     case .timedOut:
       sensing.failBinding(reason: String(
         localized: "scan.binding.timedOut",
         defaultValue: "Wallet did not respond in time",
         comment: "Reason shown when the wallet app never responds to the binding signature request within the timeout."
-      ))
+      ), retryable: true)
     case .relayFailure(let message):
-      sensing.failBinding(reason: message)
+      sensing.failBinding(reason: message, retryable: true)
     case .cancelled:
       // The user stopped this from beid's own UI (Cancel/Try Again/Start
       // Over on the wallet-connect step), not a wallet-side rejection or a
-      // stuck request. failedContent's header ("Couldn't seal attendance",
-      // a red X) is unconditionally alarming regardless of the reason text
-      // below it, so routing this through failBinding(reason:) would tell
+      // stuck request. failedContent's header ("Couldn't seal attendance")
+      // is unconditionally alarming regardless of the reason text
+      // below it, so routing this through failBinding(reason:retryable:) would tell
       // a user who cancelled themselves that something went wrong.
       // declineBinding() is the same neutral "attempt not completed, no
       // error" transition this sheet's own Cancel toolbar button and
@@ -455,15 +481,6 @@ struct EventBindingSheetView: View {
     .task { await coordinator.sensingCoordinator.waitForDemoSequenceToFinish() }
 }
 
-#Preview("Connect (Dark)") {
-  let coordinator = AppCoordinator()
-  coordinator.sensingCoordinator.runDemoSequence(demoEvent: .demoSample, stepDelayNanos: 0)
-  return EventBindingSheetView(sensing: coordinator.sensingCoordinator)
-    .environmentObject(coordinator)
-    .task { await coordinator.sensingCoordinator.waitForDemoSequenceToFinish() }
-    .preferredColorScheme(.dark)
-}
-
 #if DEBUG
 #Preview("Already connected") {
   let coordinator = AppCoordinator()
@@ -478,21 +495,5 @@ struct EventBindingSheetView: View {
   return EventBindingSheetView(sensing: coordinator.sensingCoordinator)
     .environmentObject(coordinator)
     .task { await coordinator.sensingCoordinator.waitForDemoSequenceToFinish() }
-}
-
-#Preview("Already connected (Dark)") {
-  let coordinator = AppCoordinator()
-  coordinator.recordWalletConnection(
-    address: LiveWalletAddress.fromConnectorResult(
-      address: "0x1234567890abcdef1234567890abcdef12345678",
-      chainId: "eip155:1"
-    ),
-    connector: DemoWalletConnector.shared
-  )
-  coordinator.sensingCoordinator.runDemoSequence(demoEvent: .demoSample, stepDelayNanos: 0)
-  return EventBindingSheetView(sensing: coordinator.sensingCoordinator)
-    .environmentObject(coordinator)
-    .task { await coordinator.sensingCoordinator.waitForDemoSequenceToFinish() }
-    .preferredColorScheme(.dark)
 }
 #endif

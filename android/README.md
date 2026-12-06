@@ -92,10 +92,25 @@ submission path, so fixture data has no writable production input.
 
 beid consumes [levarac/barnard](https://github.com/levarac/barnard) from
 Maven Central with the exact coordinate
-`implementation("org.levarac:barnard:0.9.1")`. Both the Android application
+`implementation("org.levarac:barnard:0.9.2")`. Both the Android application
 and the SDK therefore resolve from published, reproducible artifacts; no
 submodule or Gradle composite build is required. Verified 2026-09-11 against
-`app/build.gradle.kts`.
+`app/build.gradle.kts`. The build file is the authority for the pinned
+version; this README explains that dependency.
+
+The SDK includes the signing backend work introduced in the 0.6.0 series:
+Android uses Bouncy Castle `bcprov-jdk15to18` (1.81 in the 0.9.2 artifact),
+while the Apple SDK uses the vendored libsecp256k1 backend. Both follow the
+[Barnard secp256k1 ECDSA profile](https://github.com/levarac/barnard/blob/v0.9.2/specs/158-secp256k1-ecdsa-profile/spec.md),
+including canonical low-S signatures and the specified recovery-id rules.
+Do not duplicate that cryptographic policy in the host app.
+
+Version 0.9.2 also exposes the public
+[B005 v2 envelope encoder](https://github.com/levarac/barnard/blob/v0.9.2/packages/android/barnard/src/main/kotlin/org/levarac/barnard/BarnardB005EnvelopeV2.kt):
+`BarnardB005EnvelopeV2.encodeUnsignedEnvelope` assembles and checks the supplied
+signed fields, and `encodeContainer` wraps an envelope for transmission. These
+SDK APIs do not by themselves establish that an Android venue-device UI is
+implemented.
 
 `settings.gradle.kts` provides `mavenCentral()` through
 `dependencyResolutionManagement.repositories`. To update the SDK, change the
@@ -112,14 +127,18 @@ JAVA_HOME="$(../scripts/resolve_kmp_java_home.sh)" \
 
 `ui/theme/{Color,Type,Spacing,Theme}.kt` port DESIGN.md's token values into
 Compose, mirroring iOS's `DS` namespace (`ios/Beid/DesignSystem/Tokens.swift`)
-role-for-role — `BeidTheme.colors.signalActive`, `BeidSpacing.pageMargin`,
+role-for-role — `BeidTheme.colors.actionPrimary`, `BeidSpacing.pageMargin`,
 etc. Ratification status varies by section, per DESIGN.md itself: §5 Color's
 palette *direction* and color *roles* are ratified (Ken, 2026-07-10), though
 the exact secondary hex values are still `PROPOSAL — Ken ratification
-pending`; §7 Spacing and §8 Shape are ratified; §6 Typography is explicitly
-`PROPOSAL — Ken ratification pending` in full — `Type.kt`'s sp values are
-this scaffold's own iOS-Dynamic-Type-to-Material3 mapping, not a ratified
-spec, and its kdoc says so. This is a values port, not a code port:
+pending`; §7 Spacing and §8 Shape are ratified; §6 Typography is the Flat 2b
+ramp (owner decision 2026-09-22). `Type.kt` uses the same static font files
+iOS bundles (`res/font/`, OFL texts in `assets/licenses/`), the 17
+`BeidFont.Library` styles and 8 `BeidFont` roles under iOS's names, and maps
+every Material3 slot to one of those styles, so screens reading
+`MaterialTheme.typography.*` get them. Sizes are plain `sp` and line heights
+are the spec values on every API level (DECISIONS.md 2026-11-18), not iOS's
+Dynamic Type curves. This is a values port, not a code port:
 `DesignSystem/Tokens.swift`'s Swift is not translated line-by-line, since
 Compose's token/theming idioms (`CompositionLocal`, Material3
 `ColorScheme`/`Typography`) differ structurally from SwiftUI's. Colors are
@@ -146,21 +165,29 @@ This mirrors the manual event-code-entry slice landing on iOS in parallel
 (scope note in the task brief: a stub/simple version is intentional here, not
 a placeholder for missing work). `EventJoinCoordinator`
 (`sensing/EventJoinCoordinator.kt`) is a thin wrapper, not a full port of
-iOS's `SensingCoordinator` — no BLE-off/signal-lost recovery states, no
-production persistence flow. A native
-`persistence/UnsentWindowLedgerStore.kt` exists and its JVM tests exercise the
-shared snapshot codec, but wiring it into an Android sensing lifecycle remains
-deferred to Issue #121. That wiring, plus the rest of iOS's post-join flow
-(sensing → event found → recording with a one-time proof entrance, plus
-signal-loss recovery and collection home), remains follow-up work.
+iOS's `SensingCoordinator` — no BLE-off/signal-lost recovery states. A native
+`persistence/UnsentWindowLedgerStore.kt` is wired into the sensing lifecycle:
+`WindowObservationAccumulator` opens and closes rows on it as windows are
+observed, and `WindowObservationSubmissionDrain` (beid#525) submits durably
+closed windows to the event's operator. What remains is the rest of iOS's
+post-join flow (sensing → event found → recording with a one-time proof
+entrance, plus signal-loss recovery and collection home), which stays
+follow-up work.
 
-**Why `BarnardEngine` is owned by `MainActivity`, not the composable**:
-`requestPermissions` is Activity-driven — the hosting `Activity` must forward
-`onRequestPermissionsResult` back into the *same* engine instance for the
-pending callback to ever resolve. A
-composable-scoped instance would have no way to receive that callback, so
-`MainActivity` creates one `EventJoinCoordinator` in `onCreate`, forwards
-`onRequestPermissionsResult` into it, and disposes it in `onDestroy`.
+**Session lifetime and Activity recreation:** an Activity-scoped
+`EventJoinSessionViewModel` owns one `EventJoinCoordinator` and its proof-recording
+bridge. Configuration changes retain that owner, proof identity and running radio;
+`onCleared` disposes the coordinator on a real finish. Explicit leave still ends the
+recording, and process death still uses durable checkpoint recovery (beid#742).
+The owner is constructed with the Application, never an Activity. Each new
+`MainActivity` attaches itself as Barnard's permission host and constructs its own
+wallet binding flow and Compose subscriptions. Destruction cancels that wallet flow,
+removes its coordinator callback and clears Barnard's Activity reference without
+stopping sensing. `onRequestPermissionsResult` on the new Activity is forwarded to
+the same retained engine. The permission UI callback is rebound by the new Compose
+root; a result arriving before that attachment is delivered once it reattaches.
+This is an Android lifecycle fix; iOS is intentionally
+untouched. It does not provide a foreground service or background recording guarantee.
 
 ## App shell
 
@@ -171,6 +198,42 @@ library's floor of 24) — API 26 is what adaptive `neverForLocation` BLE scan
 permission semantics assume cleanly and keeps the launcher-icon story simple
 (no legacy per-density mipmap buckets needed); revisit if a real product
 reason to support API 24–25 shows up.
+
+### Collection home
+
+After onboarding and Bluetooth checks, `Home` is the start destination.
+`HomeRoute` wraps the existing `EventJoinRoute`, preserving automatic nearby
+discovery, one-tap card joining, and the active scan flow in one renderer.
+The same edge-to-edge Material 3 scaffold keeps the Account icon in its top
+app bar and scrolls discovery followed by the collection, including at large
+font sizes. The existing no-result manual-entry rescue shortcut is preserved;
+ordinary manual entry and the complete secondary Records list remain in Account.
+
+The collection reads the existing `ProofRecordStore.recordsFlow` and calls
+shared `homeRecordGroups` for identity, newest-first ordering, tie handling,
+and active-event exclusion; see
+[`shared-event-grouping.md`](../docs/decisions/shared-event-grouping.md).
+Cards use stored verified names, falling back to the Records label, with the
+latest recording date and record count. A singleton opens the existing detail;
+a larger group opens the existing Records screen filtered by an anchor UUID.
+Destinations re-read the current store, and system Back returns through that
+list to Home. The former `event_join` route redirects to Home for restored
+navigation state; no external navigation deep links are registered today.
+
+`CollectionHomeTest` exercises the production navigation graph with a fake
+session and a real local store under Robolectric. To avoid outbound clock
+preflight requests while running the full local suites, supply an empty lookup
+origin only to the test build:
+
+```sh
+ANDROID_HOME="$HOME/Library/Android/sdk" \
+  GRADLE_OPTS="-Dorg.gradle.project.beid.eventCodeLookupUrlTemplate=" \
+  python3 scripts/run_local_tests.py android \
+  :shared:testAndroidHostTest :app:testDebugUnitTest
+```
+
+Ordinary builds retain their configured operator URL. These tests provide JVM
+UI/navigation evidence; they do not establish real-radio or device behavior.
 
 ## Localization
 

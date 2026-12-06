@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import BeidSharedKit
 import Foundation
@@ -22,21 +22,18 @@ import Foundation
 ///
 /// ## The completion is Optional, and that is the point
 ///
-/// `EventDefinitionResolution` carries an `internal` Kotlin constructor, so
-/// Swift Export gives it only a `package` initializer and no Swift code —
-/// production or test — can build one. A fake can therefore answer:
+/// The shared `jointestsupport` factory makes the resolution shape available
+/// to tests without exposing the registry constructor to production callers.
+/// A fake can therefore answer:
 ///
 /// - **nil**, the read failed or produced no definition;
 /// - **never**, the read is still outstanding;
 /// - **late**, after the caller has moved on.
 ///
-/// It cannot answer with a *successful* read, and that is a property of the
-/// shared type rather than a gap here. Android records the same limit in
-/// `FakeEventJoinRegistry` and reaches a successful join by walking the real
-/// promotion path instead. iOS has no caller for that path yet, so the
-/// positive case stays unexpressible on this host until shared test support
-/// exists (beid#391). The three refusals above are exactly the ones beid#374's
-/// acceptance criterion names.
+/// It can also answer with a successful read or a failed non-null resolution;
+/// the production adapter filters the latter to nil before the join gate sees
+/// it. Pending and late answers remain explicit cases because cancellation and
+/// stale-completion guards are separate behavior.
 /// Why a join attempt was refused, for a surface the user can see.
 ///
 /// Native rather than shared on purpose. Android reports refusals through
@@ -49,10 +46,10 @@ import Foundation
 /// exported, but its generated Swift surface offers no `name`, no
 /// `description` and no equality — only static accessors, `allCases` and
 /// `valueOf` — checked in the generated `BeidSharedKit.swift` rather than
-/// assumed. So there is no sound way to map it to a native case from Swift
-/// today. It is logged verbatim for diagnosis, and giving it a comparable or
-/// nameable Swift surface is shared-side work (beid#391), not something to
-/// fake here with identity comparisons that happen to work.
+/// assumed. The verdict is logged for diagnosis; refusal presentation uses
+/// `BeidSharedKit.event.eventJoinFailureReasonForJoinEligibility` and
+/// `BeidSharedKit.event.eventJoinFailureReasonKey` rather than enum identity
+/// comparisons.
 enum EventJoinRefusal: Equatable {
   /// No registry client is configured, so nothing can be verified.
   case noRegistryConfigured
@@ -64,12 +61,28 @@ enum EventJoinRefusal: Equatable {
   /// The read produced a definition the shared issuer refused to grant a
   /// capability for. The shared verdict is in the log.
   case definitionNotEligible
+  /// The device secret behind the event signing key could not be read
+  /// (`DeviceSecretKeychainStore`), so no Barnard engine exists to join with.
+  /// Nothing was created or replaced; the next attempt reads again.
+  case eventSigningKeyUnavailable
 }
 
 @MainActor
 protocol EventJoinRegistry: AnyObject {
   /// Reads the definition for `eventIdHex` and answers with it, or with nil
   /// when the read did not produce one.
+  ///
+  /// The second value is the registry's own `errorCode` for a read that
+  /// produced nothing, and nil for one that did. It is separate from the
+  /// resolution rather than replacing the nil filter, because "nil means no
+  /// definition" is a contract both platforms rely on — Android's
+  /// `EventJoinRegistry.kt` does `completion(resolution.takeIf { it.isSuccess })`
+  /// — and collapsing that would make `.registryReadFailed` unreachable
+  /// again, the exact regression the filter was added to fix.
+  ///
+  /// Without it a failed read can only say `UNKNOWN`. With it the same
+  /// `shared/` classifier the code-to-id lookup already uses can name the
+  /// situation (beid#472).
   ///
   /// Returns a handle so an abandoned attempt can be cancelled rather than
   /// left to answer into a session that has moved on.
@@ -78,7 +91,8 @@ protocol EventJoinRegistry: AnyObject {
     eventIdHex: String,
     nowEpochSeconds: Int64,
     completion: @escaping (
-      ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution?
+      ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution?,
+      _ failureErrorCode: String?
     ) -> Void
   ) -> any EventIdentityVerificationRequest
 }
@@ -90,10 +104,32 @@ protocol EventJoinRegistry: AnyObject {
 /// enough to join is the shared issuer's decision, not this adapter's.
 @MainActor
 final class RegistryEventJoinRegistry: EventJoinRegistry {
-  private let client: ExportedKotlinPackages.org.levarac.parallax.registry.RegistryClient
+  typealias DefinitionReader = (
+    String,
+    Int64,
+    @escaping (ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution) -> Void
+  ) -> any EventIdentityVerificationRequest
+
+  private let readDefinition: DefinitionReader
 
   init(client: ExportedKotlinPackages.org.levarac.parallax.registry.RegistryClient) {
-    self.client = client
+    self.readDefinition = { eventIdHex, nowEpochSeconds, completion in
+      let request = client.resolveEventDefinition(
+        eventIdHex: eventIdHex,
+        pin: ExportedKotlinPackages.org.levarac.parallax.registry.safeRegistryReadPin(),
+        useTimeEpochSeconds: nowEpochSeconds
+      ) { resolution in
+        completion(resolution)
+      }
+      return RegistryEventJoinRequest(request: request)
+    }
+  }
+
+  /// Test seam for the adapter itself. Production continues to use the
+  /// platform's real KMP RegistryClient above; tests can supply a non-null
+  /// failed resolution, which is the shape that client actually returns.
+  init(testReader: @escaping DefinitionReader) {
+    self.readDefinition = testReader
   }
 
   @discardableResult
@@ -101,14 +137,11 @@ final class RegistryEventJoinRegistry: EventJoinRegistry {
     eventIdHex: String,
     nowEpochSeconds: Int64,
     completion: @escaping (
-      ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution?
+      ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution?,
+      _ failureErrorCode: String?
     ) -> Void
   ) -> any EventIdentityVerificationRequest {
-    let request = client.resolveEventDefinition(
-      eventIdHex: eventIdHex,
-      pin: ExportedKotlinPackages.org.levarac.parallax.registry.safeRegistryReadPin(),
-      useTimeEpochSeconds: nowEpochSeconds
-    ) { resolution in
+    return readDefinition(eventIdHex, nowEpochSeconds) { resolution in
       Task { @MainActor in
         // Mirrors Android's `EventJoinRegistry.kt:69`
         // (`completion(resolution.takeIf { it.isSuccess })`).
@@ -121,12 +154,13 @@ final class RegistryEventJoinRegistry: EventJoinRegistry {
         // came back refused as `.definitionNotEligible`, which left the nil
         // branch — `.registryReadFailed` — dead on a real device and
         // reachable only from a fake. The two branches now mean on iOS what
-        // they mean on Android, and the fake's nil is the shape production
-        // actually produces.
-        completion(resolution.isSuccess ? resolution : nil)
+        // they mean on Android.
+        completion(
+          resolution.isSuccess ? resolution : nil,
+          resolution.isSuccess ? nil : resolution.errorCode
+        )
       }
     }
-    return RegistryEventJoinRequest(request: request)
   }
 }
 

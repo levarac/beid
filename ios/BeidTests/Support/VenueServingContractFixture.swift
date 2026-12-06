@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 #if DEBUG
 import CryptoKit
@@ -39,6 +39,10 @@ struct VenueServingContractFixture {
       displayName: Self.displayName,
       payloadDigestHex: Self.payloadDigestHex,
       currentEnin: Self.currentEnin,
+      // The fixture's own ENIN span: currentEnin 6,000,000 at 300s is
+      // [1,800,000,000, 1,800,000,300), so the start is the vector's
+      // `currentEpochSeconds` and the stop is one ENIN later.
+      startAtUnixSeconds: Self.currentUnixSeconds,
       stopAtUnixSeconds: Self.exclusiveStopUnixSeconds
     )
   }

@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import Barnard
 import BarnardCore
@@ -142,6 +142,7 @@ final class ParticipantRelayVerifier: BarnardRelayVerifier {
       validFromEnin: verified.validFromEnin,
       validThroughEnin: verified.validThroughEnin,
       currentEnin: currentEnin,
+      relayExpiresAtEnin: verified.relayExpiresAtEnin,
       agreesWithDefinition: { definition in
         BarnardB005EnvelopeV2.registryAgreement(verified, definition: definition) == .agrees
       }
@@ -163,6 +164,7 @@ func participantRelayVerification(
   validFromEnin: Int64,
   validThroughEnin: Int64,
   currentEnin: UInt32,
+  relayExpiresAtEnin: Int64,
   agreesWithDefinition: (BarnardEventDefinitionV1) -> Bool
 ) -> BarnardRelayVerification {
   let eventIdHex = eventId.relayHexString
@@ -198,28 +200,17 @@ func participantRelayVerification(
     return .rejected
   }
 
-  guard
-    let validFrom = UInt32(exactly: max(0, validFromEnin)),
-    let validThrough = UInt32(exactly: min(Int64(UInt32.max), max(0, validThroughEnin))),
-    currentEnin < UInt32.max
-  else { return .rejected }
+  guard let validity = BeidSharedKit.event.participantRelayValidity(
+    validFromEnin: validFromEnin,
+    validThroughEnin: validThroughEnin,
+    relayExpiresAtEnin: relayExpiresAtEnin
+  ) else { return .rejected }
 
   return .registryVerified(
     eventId: eventId,
-    validFromEnin: validFrom,
-    validThroughEnin: validThrough,
-    // The envelope's signed `relayExpiresAtEnin` is not exposed on
-    // `BarnardB005VerifiedEnvelope`, although Barnard enforced it a moment
-    // ago — so the honest answer is the smallest one that can never overstate
-    // it. Verification succeeded, so the current ENIN is strictly inside the
-    // signed relay window, which makes the next ENIN no later than the signed
-    // expiry. The cost is that a candidate lapses after one ENIN and needs a
-    // fresh observation, which re-verifies and so re-checks the true expiry.
-    // Nothing here can outlive what the authority signed. Tracked upstream as
-    // levarac/barnard#197: once the verified envelope exposes
-    // `relayExpiresAtEnin`, this becomes a plain echo of the signed field and
-    // the per-ENIN re-admission goes away.
-    relayExpiresAtEnin: currentEnin + 1
+    validFromEnin: UInt32(validity.validFromEnin),
+    validThroughEnin: UInt32(validity.validThroughEnin),
+    relayExpiresAtEnin: UInt32(validity.relayExpiresAtEnin)
   )
 }
 

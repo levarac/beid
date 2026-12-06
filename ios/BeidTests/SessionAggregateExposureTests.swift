@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import XCTest
 @testable import Beid
@@ -110,6 +110,31 @@ final class SessionAggregateExposureTests: XCTestCase {
     XCTAssertEqual(Int(aggregate?.windowCount ?? -1), 3)
     XCTAssertEqual(aggregate?.windowAt(index: 0)?.windowIndex, 1)
     XCTAssertEqual(aggregate?.windowAt(index: 2)?.windowIndex, 3)
+  }
+
+  func testFirstLiveObservationSuppliesWindowAndDisplayOnlySensingData() {
+    let coordinator = makeCoordinator()
+    let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+    coordinator.startSensing(eventCode: "TEST-LIVE-WINDOW")
+
+    XCTAssertNil(coordinator.firstSightingAt)
+    XCTAssertTrue(coordinator.detectedDisplayIDs.isEmpty)
+    coordinator.handleDetection(
+      enin: 6_000_000,
+      rpid: DetectionFixture.rotatingRpid(device: 0, enin: 6_000_000),
+      detectedDisplayId: DetectionFixture.displayId(device: 0),
+      observedAt: observedAt
+    )
+
+    // The first window is still open; shared already exposes its observed row.
+    XCTAssertEqual(Int(coordinator.sessionAggregate?.windowCount ?? -1), 1)
+    XCTAssertEqual(coordinator.firstSightingAt, observedAt)
+    XCTAssertEqual(coordinator.detectedDisplayIDs, Set([DetectionFixture.displayId(device: 0)]))
+
+    coordinator.reset()
+    XCTAssertNil(coordinator.firstSightingAt)
+    XCTAssertTrue(coordinator.detectedDisplayIDs.isEmpty)
+    XCTAssertNil(coordinator.sessionAggregate)
   }
 
   func testSessionAggregateResetsToNilOnSessionReset() {

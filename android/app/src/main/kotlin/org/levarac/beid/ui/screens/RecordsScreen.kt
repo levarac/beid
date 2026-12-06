@@ -1,10 +1,15 @@
 package org.levarac.beid.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -13,6 +18,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -27,7 +35,6 @@ import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.ui.designsystem.BeidMetricRow
 import org.levarac.beid.ui.designsystem.BeidPanel
 import org.levarac.beid.ui.designsystem.BeidSecondaryButton
-import org.levarac.beid.ui.designsystem.BeidScreen
 import org.levarac.beid.ui.designsystem.BeidStatusPill
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.levarac.beid.ui.theme.BeidSpacing
@@ -50,13 +57,27 @@ data class RecordListItem(
     val createdAt: Instant,
     val peersVerified: Int,
     val signatureStatus: RecordSignatureStatus,
+    /** Keep a real name intact even when its text happens to look like a hex ID. */
+    val eventName: String? = null,
 )
 
 enum class RecordSignatureStatus { NotSigned, SelfProof, Bound }
 
+private val EventCodeHexPattern = Regex("^[0-9a-fA-F]{64}$")
+
+private fun String.toRecordDisplayLabel(): String = if (matches(EventCodeHexPattern)) {
+    "Event ${take(8)}…${takeLast(6)}"
+} else {
+    this
+}
+
+internal val RecordListItem.displayLabel: String
+    get() = eventName ?: eventLabel.toRecordDisplayLabel()
+
 fun ProofRecord.toRecordListItem(): RecordListItem = RecordListItem(
     id = id,
-    eventLabel = eventCode,
+    eventLabel = eventName ?: eventCode,
+    eventName = eventName,
     createdAt = createdAt,
     peersVerified = peersVerified,
     signatureStatus = when {
@@ -77,25 +98,17 @@ fun ProofRecord.toRecordListItem(): RecordListItem = RecordListItem(
  * `PastEventsView.swift` doc comment sets for its own reduced slice):
  * - No grouping by event and no artwork/gradient. The separate Today entry
  *   added by #342 remains available without changing these read-only rows.
- * - Production rows have no event display name — Android has no session-type
- *   field to source one from yet, so [toRecordListItem] uses the raw
- *   [ProofRecord.eventCode]. Read-only scenarios may supply an intentionally
- *   long display label without creating a persistable [ProofRecord].
+ * - Production rows use the optional name retained at verified join. Older
+ *   records and joins without a name keep their event-code presentation.
  * - Production signature status is mapped from [ProofRecord.hasSelfProof]/
  *   [ProofRecord.hasBinding] record *presence*, never a ported
  *   `ProofSignatureState`/wallet-`personal_sign` mirror — that mechanism is
  *   iOS-only and explicitly provisional (`ios/Beid/Models/ProofSignature.swift`,
  *   beid#33).
  *
- * **Account-screen placement is a stated, deliberate divergence, not an
- * oversight**: on iOS, `CollectionHomeView` is the *home* screen and
- * `PastEventsView` is the secondary list reached from the Account sheet.
- * This screen is reached the way iOS's *secondary* list is reached, not the
- * way its primary one is — Android has no collection home yet
- * (`Screen.kt`'s own comment: "`EventJoin` stands in for iOS's `.home`").
- * Promoting this list to be the actual collection home is a separate
- * navigation decision belonging to the participation-surface work (#141),
- * not to this storage slice.
+ * Home presents event groups; this screen remains the secondary full list
+ * under Account (the iOS `PastEventsView` equivalent), and also renders a
+ * selected event's records with the same rows and detail navigation.
  *
  * **Empty-state note**: [org.levarac.beid.ui.designsystem.BeidStateScreen]
  * (icon + title + message) is this codebase's usual "whole-screen state"
@@ -118,11 +131,19 @@ fun RecordsScreen(
     onOpenToday: () -> Unit = {},
     onOpenDetail: (UUID) -> Unit = {},
 ) {
-    BeidScreen {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BeidTheme.colors.surfaceCanvas)
+            .padding(horizontal = BeidSpacing.pageMargin)
+            .padding(vertical = BeidSpacing.l),
+        verticalArrangement = Arrangement.spacedBy(BeidSpacing.l),
+    ) {
         Text(
             text = stringResource(R.string.records_title),
             style = MaterialTheme.typography.headlineLarge,
             color = BeidTheme.colors.textPrimary,
+            modifier = Modifier.semantics { heading() },
         )
 
         BeidSecondaryButton(
@@ -134,19 +155,28 @@ fun RecordsScreen(
         )
 
         if (records.isEmpty()) {
-            Text(
-                text = stringResource(R.string.records_empty_message),
-                style = MaterialTheme.typography.bodyLarge,
-                color = BeidTheme.colors.textSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(RecordsScreenTestTags.EMPTY_STATE),
-            )
+            BeidPanel(modifier = Modifier.testTag(RecordsScreenTestTags.EMPTY_STATE)) {
+                Text(
+                    text = stringResource(R.string.records_empty_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = BeidTheme.colors.textPrimary,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = stringResource(R.string.records_empty_message),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = BeidTheme.colors.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(BeidSpacing.s),
+                contentPadding = PaddingValues(bottom = BeidSpacing.l),
             ) {
                 items(records, key = { it.id.toString() }) { record ->
                     RecordRow(record, onClick = { onOpenDetail(record.id) })
@@ -162,15 +192,23 @@ internal val recordDateFormatter: DateTimeFormatter =
 
 @Composable
 private fun RecordRow(record: RecordListItem, onClick: () -> Unit) {
+    val displayLabel = record.displayLabel
     BeidPanel(
         modifier = Modifier
             .clickable(onClick = onClick)
             .testTag(RecordsScreenTestTags.recordRow(record.id)),
     ) {
         Text(
-            text = record.eventLabel,
+            text = displayLabel,
             style = MaterialTheme.typography.titleMedium,
             color = BeidTheme.colors.textPrimary,
+            modifier = Modifier.semantics {
+                contentDescription = if (displayLabel == record.eventLabel) {
+                    displayLabel
+                } else {
+                    "$displayLabel. ${record.eventLabel}"
+                }
+            },
         )
         Text(
             text = recordDateFormatter.format(record.createdAt),
@@ -206,11 +244,13 @@ fun RecordsRoute(
     proofRecordStore: ProofRecordStore,
     onOpenToday: () -> Unit,
     onOpenDetail: (UUID) -> Unit,
+    eventGroupAnchorId: UUID? = null,
 ) {
     val viewModel: RecordsViewModel = viewModel(factory = RecordsViewModel.Factory(proofRecordStore))
     val records by viewModel.records.collectAsState()
     RecordsScreen(
-        records = records.map(ProofRecord::toRecordListItem),
+        records = (eventGroupAnchorId?.let { proofRecordsForGroup(records, it) } ?: records)
+            .map(ProofRecord::toRecordListItem),
         onOpenToday = onOpenToday,
         onOpenDetail = onOpenDetail,
     )

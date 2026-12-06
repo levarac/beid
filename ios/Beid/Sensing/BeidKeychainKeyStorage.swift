@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import BarnardCore
 import Foundation
@@ -11,7 +11,7 @@ import Security
 protocol OwnerKeySeedResolving: BarnardCoreKeyStorage {
   func resolveSeed(
     forKey key: String,
-    randomSource: any BarnardCoreRandomSource
+    randomSource: any OwnerKeyRandomBytesGenerating
   ) throws -> [UInt8]
 }
 
@@ -38,6 +38,10 @@ struct BeidKeychainItemAttributes: Equatable {
 
 protocol BeidKeychainAccessing {
   func read(service: String, account: String) -> BeidKeychainReadResult
+  /// Creates the item and never replaces one: an existing item answers
+  /// `errSecDuplicateItem` and is left as it was.
+  func add(_ write: BeidKeychainWrite) -> OSStatus
+  /// Creates the item, or replaces the data of an existing one.
   func write(_ write: BeidKeychainWrite) -> OSStatus
   func remove(service: String, account: String) -> OSStatus
   func attributes(service: String, account: String) -> BeidKeychainItemAttributes?
@@ -61,7 +65,7 @@ struct SystemBeidKeychainAccess: BeidKeychainAccessing {
     }
   }
 
-  func write(_ write: BeidKeychainWrite) -> OSStatus {
+  func add(_ write: BeidKeychainWrite) -> OSStatus {
     let item: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: write.service,
@@ -70,7 +74,11 @@ struct SystemBeidKeychainAccess: BeidKeychainAccessing {
       kSecAttrAccessible as String: write.accessible,
       kSecAttrSynchronizable as String: write.synchronizable
     ]
-    let addStatus = SecItemAdd(item as CFDictionary, nil)
+    return SecItemAdd(item as CFDictionary, nil)
+  }
+
+  func write(_ write: BeidKeychainWrite) -> OSStatus {
+    let addStatus = add(write)
     guard addStatus == errSecDuplicateItem else { return addStatus }
 
     let updates: [String: Any] = [
@@ -178,7 +186,7 @@ final class BeidKeychainKeyStorage:
 
   func resolveSeed(
     forKey key: String,
-    randomSource: any BarnardCoreRandomSource
+    randomSource: any OwnerKeyRandomBytesGenerating
   ) throws -> [UInt8] {
     switch try readStrictSeed(forKey: key) {
     case .some(let keychainSeed):
@@ -191,9 +199,9 @@ final class BeidKeychainKeyStorage:
         return legacySeed
       }
 
-      let generated = randomSource.randomBytes(count: 32)
+      let generated = try randomSource.randomBytes(count: 32)
       guard generated.count == 32 else {
-        throw BeidKeychainKeyStorageError.invalidSeedLength(generated.count)
+        throw OwnerKeyOperationError.invalidRandomByteCount(generated.count)
       }
       try persistAndVerify(generated, forKey: key)
       return generated

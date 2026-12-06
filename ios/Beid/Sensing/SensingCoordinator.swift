@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import Barnard
 import BarnardCore
@@ -32,6 +32,40 @@ struct WindowReportRedeliveryBuffer {
   mutating func removeFirst() {
     reports.removeFirst()
   }
+}
+
+#if DEBUG
+private func diagnosticEventIdPrefix(_ value: String?) -> String {
+  guard let value else { return "unknown" }
+  let normalized = value.hasPrefix("0x") ? String(value.dropFirst(2)) : value
+  guard normalized.utf8.count == 64,
+    normalized.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+  else { return "unknown" }
+  return String(normalized.prefix(8))
+}
+#endif
+
+func joinRegistryFailureDiagnosticOutcome(_ errorCode: String?) -> String {
+  let reason = BeidSharedKit.event.eventJoinFailureReasonForRegistryErrorCode(errorCode: errorCode)
+  return "rejected_" + BeidSharedKit.event.eventJoinFailureReasonKey(reason: reason)
+}
+
+func emitJoinStageDiagnostic(
+  _ log: (String) -> Void,
+  eventIdHex: String?,
+  stage: String,
+  outcome: String,
+  attempt: String? = nil,
+  retryAtEpochMillis: Int64? = nil
+) {
+#if DEBUG
+  log(
+    "join_stage event_id=\(diagnosticEventIdPrefix(eventIdHex)) " +
+      "stage=\(stage) outcome=\(outcome) " +
+      "attempt=\(attempt ?? "none") " +
+      "retry_at_epoch_ms=\(retryAtEpochMillis.map(String.init) ?? "none")"
+  )
+#endif
 }
 
 /// The shared unsent-window ledger's operating state: whether
@@ -161,6 +195,37 @@ enum OwnerKeyRestorationNotice: String, Identifiable, Equatable {
   }
 }
 
+enum OwnerKeyOperationFailure: Identifiable, Equatable {
+  case unavailable
+  var id: String { "owner-key-unavailable" }
+  var title: String { String(localized: "ownerKeyFailure.title", defaultValue: "Proof key is unavailable") }
+  var message: String { String(localized: "ownerKeyFailure.message", defaultValue: "beid could not access the key used for proofs. Proof-key operations are paused. Try again when your device is available.") }
+}
+
+#if DEBUG
+/// Screenshot-only screen selection. Requires both launch arguments; no
+/// Release build can select one, and none is written to persistent state.
+enum SensingScreenshotFixture: String {
+  case sensing = "05"
+  case detecting = "05a"
+  case detectingLong = "05a2"
+  case detectingFirstTime = "05a3"
+  case cantJoin = "05d"
+  case stopConfirm = "05e"
+  case sealed = "06"
+  case proofCollected = "07"
+
+  static var selected: SensingScreenshotFixture? {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard arguments.contains("-beid-ui-test"),
+      let flagIndex = arguments.firstIndex(of: "-beid-sensing-shot"),
+      arguments.indices.contains(flagIndex + 1)
+    else { return nil }
+    return SensingScreenshotFixture(rawValue: arguments[flagIndex + 1])
+  }
+}
+#endif
+
 /// Wraps `BarnardEngine` (scan+advertise) and one `SensingCryptography`
 /// facade (per-event signing, owner-key signing) behind the app's `ScanPhase`
 /// state machine. The facade — not `BarnardIdentity` directly — is what this
@@ -179,6 +244,10 @@ final class SensingCoordinator: ObservableObject {
   /// even when the asynchronous load completed before that UI appeared.
   /// Cleared only by explicit user acknowledgement.
   @Published private(set) var ownerKeyRestorationNotice: OwnerKeyRestorationNotice?
+  @Published private(set) var ownerKeyOperationFailure: OwnerKeyOperationFailure?
+  /// Reports a failed device-key resolution before starting or recovering
+  /// signing work. An active session keeps its already resolved secret.
+  @Published private(set) var eventSigningKeyFailure: EventSigningKeyFailure?
   /// Wallet connect+binding lifecycle for the event currently being
   /// recorded — see `EventBindingState`. Sub-slice 2a only sets this to
   /// `.pendingConnect`; the interstitial that drives the rest is 2b.
@@ -203,26 +272,9 @@ final class SensingCoordinator: ObservableObject {
   /// `RegistryVerifiedJoinContext`. This display/session field is never itself
   /// authority for joining.
   @Published private(set) var joinedCanonicalEventIdHex: String?
-  /// Whether `RecordingView`'s one-time entrance ceremony (§5.5) has already
-  /// played for the current session. Lives here rather than as view-local
-  /// `@State` because `.recording` can be interrupted by `.signalLost` and
-  /// resumed (`resumeSensing()`), which recreates `RecordingView` — a flag
-  /// on the view itself would incorrectly replay the ceremony after every
-  /// resume. Reset alongside the rest of per-session state in
-  /// `resetSessionState()`.
-  @Published private(set) var recordingCeremonyShown = false
-  /// Whether `RecordingView`'s one-time entrance ceremony has finished
-  /// dwelling (or never needed to run at all — see
-  /// `markEntranceCeremonyFinished()`'s own doc comment) for the current
-  /// session. `ScanFlowView` (beid#222) chains the wallet-binding sheet's
-  /// auto-presentation to this rather than directly to `bindingState`
-  /// becoming `.pendingConnect`, so the ceremony and the binding prompt are
-  /// sequenced one after the other per §5.5, instead of the sheet's
-  /// presentation animation starting on top of the ceremony's — which also
-  /// closed a presentation-transaction race where a same-tick Close tap
-  /// left both the scan flow and the sheet stuck on screen. Reset alongside
-  /// the rest of per-session state in `resetSessionState()`.
-  @Published private(set) var entranceCeremonyFinished = false
+  /// The recording surface has mounted. Binding sheet auto-presentation waits
+  /// for this signal so its animation does not race the recording transition.
+  @Published private(set) var recordingSurfaceReady = false
   /// Distinct devices observed so far this session — the value carried as
   /// `peersVerified` into `.recording` and the stored `Proof`, and so the
   /// number that ends up inside a signed artifact.
@@ -265,6 +317,104 @@ final class SensingCoordinator: ObservableObject {
   /// every new observation (#109's "no subscription API, caller recomputes"
   /// contract — see `AggregationRuntime.sessionAggregate`).
   @Published private(set) var sessionAggregate: BeidSharedKit.aggregation.SessionAggregate?
+  /// First Barnard detection timestamp for this session. Presentation only:
+  /// it never enters a record, signature, or submission. A direct test/demo
+  /// detection without a timestamp leaves this nil instead of inventing one.
+  @Published private(set) var firstSightingAt: Date?
+  /// Stable display IDs actually resolved during this live session. The radar
+  /// needs the IDs even before a usable RSSI arrives; neither this set nor
+  /// signal strength is persisted. All peers remain detected-only until a
+  /// reciprocal observation source exists (DECISIONS 2026-09-26).
+  @Published private(set) var detectedDisplayIDs: Set<String> = []
+  /// Read-only linkage to the Proof created at the recording threshold.
+  /// A phase alone cannot establish that a durable Proof actually exists.
+  var currentProofID: UUID? { activeProofId }
+
+  /// Uses the live wall clock for display. A guarded screenshot fixture may
+  /// substitute a fixed instant so elapsed copy cannot race capture.
+  func sensingPresentationNow(_ liveNow: Date) -> Date {
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("-beid-ui-test"), let sensingScreenshotNow {
+      return sensingScreenshotNow
+    }
+    #endif
+    return liveNow
+  }
+
+  #if DEBUG
+  private var sensingScreenshotNow: Date?
+  private(set) var sensingScreenshotFixture: SensingScreenshotFixture?
+  private(set) var sensingScreenshotEvent: EventSession?
+
+  /// Deliberate UI-test fixture for the Figma screenshot tour. It injects
+  /// synthetic observations into the in-memory display aggregate only; no
+  /// Barnard, ledger, signature, proof store, or network path runs. Each
+  /// sample signal is display-only. Production uses Barnard timestamps and
+  /// actual RSSI and never calls this method.
+  @discardableResult
+  func injectSensingScreenshotFixture() -> Bool {
+    guard let fixture = SensingScreenshotFixture.selected else { return false }
+    resetSessionState()
+    sensingScreenshotFixture = fixture
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    let start = calendar.date(from: DateComponents(
+      year: 2026, month: 9, day: 26, hour: 10, minute: 0
+    )) ?? Date(timeIntervalSince1970: 1_800_000_000)
+    let elapsedSeconds: TimeInterval
+    switch fixture {
+    case .sensing, .stopConfirm: elapsedSeconds = 25 * 60
+    case .detecting: elapsedSeconds = 10
+    case .detectingFirstTime: elapsedSeconds = 2 * 60
+    case .detectingLong: elapsedSeconds = 24
+    case .cantJoin: elapsedSeconds = 0
+    case .sealed, .proofCollected: elapsedSeconds = 30 * 60
+    }
+    firstSightingAt = fixture == .cantJoin || fixture == .proofCollected ? nil : start
+    sensingScreenshotNow = start.addingTimeInterval(elapsedSeconds)
+
+    if fixture != .cantJoin && fixture != .proofCollected {
+      let peerCounts = fixture == .sensing || fixture == .stopConfirm || fixture == .sealed
+        ? [1, 4, 6, 9, 8, 13]
+        : [5]
+      for (window, peerCount) in peerCounts.enumerated() {
+        for peer in 0..<peerCount {
+          let displayID = String(format: "%08x", peer + 1)
+          _ = recordDeviceIdentity(
+            enin: 6_000_000 + window,
+            rpid: "tour-rpid-\(window)-\(peer)",
+            detectedDisplayId: displayID
+          )
+          // Screen capture has no radio; these illustrative negative
+          // values only place fixture nodes across the field. They cannot
+          // enter a record and are never used by the production path.
+          nodeSignalStrengths[displayID] = .measured(dBm: Double(-45 - peer * 3))
+        }
+      }
+    }
+
+    let event = EventSession(
+      id: "ETH-TOKYO-26",
+      name: "ETH Tokyo 2026",
+      venue: "Tokyo Big Sight",
+      identityVerification: fixture == .cantJoin ? .verified : .notChecked
+    )
+    sensingScreenshotEvent = event
+    switch fixture {
+    case .sensing, .stopConfirm, .sealed:
+      recordingSurfaceReady = true
+      phase = .recording(event: event, peersVerified: devicesVerified)
+    case .proofCollected:
+      phase = .idle
+    case .detecting, .detectingLong, .detectingFirstTime:
+      phase = .eventFound(event)
+    case .cantJoin:
+      phase = .sensing
+    }
+    return true
+  }
+  #endif
   /// Distinct proximity identifiers observed this session that never arrived
   /// with a `detectedDisplayId`, and so could not be attributed to a device.
   ///
@@ -297,6 +447,39 @@ final class SensingCoordinator: ObservableObject {
   /// so the difference is visible at the call site rather than discovered by
   /// whoever first wires #109 to iOS.
   @Published private(set) var unidentifiedRpidCount = 0
+
+  // MARK: - Radar node signal strength (beid#652, display only)
+
+  /// Sensing-time signal strength per node, keyed by normalized display id —
+  /// the same id the drawing's angle uses, so a node's radius and its angle
+  /// cannot end up describing two different devices.
+  ///
+  /// **Display only. No record, signing, or submission path reads this**, and
+  /// that is structural rather than promised: its only writer,
+  /// `handleSignalStrength`, is a sibling of `handleDetection` and not
+  /// reachable from it, so no RSSI value is ever in lexical scope inside the
+  /// recording call tree. See `NodeSignalStrength`.
+  ///
+  /// Republished at most once per `BeidConfig.nodeSignalRedrawMinimumInterval`
+  /// (see `handleSignalStrength`), so this is a *coalesced view* of
+  /// `smoothedNodeSignalDbm` below rather than its live value. Read it through
+  /// `signalStrength(forNodeId:)`, which is the one place that turns "no entry"
+  /// and "not measured yet" into a single answer.
+  ///
+  /// A node never appears here as `.unmeasured`: an entry exists only once a
+  /// usable sample has been smoothed into it. `.unmeasured` is what
+  /// `signalStrength(forNodeId:)` says about a key that is absent.
+  @Published private(set) var nodeSignalStrengths: [String: NodeSignalStrength] = [:]
+  /// Live smoothed dBm per node — updated on **every** usable sample, unlike
+  /// `nodeSignalStrengths`, which only republishes on the coalescing schedule.
+  /// Keeping the two apart is what lets the smoother stay accurate while the
+  /// redraw stays cheap; `nodeSignalStrengths` is a total projection of this
+  /// dictionary, so the two cannot drift.
+  private var smoothedNodeSignalDbm: [String: Double] = [:]
+  /// Event timestamp of the most recent `nodeSignalStrengths` republish, or
+  /// `nil` if none has happened this session. Sourced from the caller's
+  /// timestamp, never `Date()` — see `handleSignalStrength`.
+  private var lastNodeSignalPublishAt: Date?
 
   /// Fired once, the instant `.recording` begins and a `Proof` is created.
   var onProofCollected: ((Proof) -> Void)?
@@ -342,10 +525,24 @@ final class SensingCoordinator: ObservableObject {
     reportSubmissionRuntime?.submissionState(forEventCode: eventCode)
   }
 
+  /// The existing foreground observer permits one early recovery probe,
+  /// subject to the runtime's device-wide single-flight guard.
+  func retryPendingSubmissionsOnForeground() {
+    reportSubmissionRuntime?.submitPendingOnNaturalTrigger()
+  }
+
   /// Count-only windows durably marked as ineligible for canonical report
   /// submission. A disabled runtime remains an honest unavailable value.
   func excludedWindowCount(forEventCode eventCode: String) -> Int? {
     reportSubmissionRuntime?.excludedWindowCount(forEventCode: eventCode)
+  }
+
+  /// Read-only Lab projection of durable submission metadata. No network call or write.
+  func labRecordProjection() -> Result<[LabRecordMetadata], ReportSubmissionStore.LabRecordProjectionError> {
+    if let runtime = reportSubmissionRuntime {
+      return runtime.labRecordProjection()
+    }
+    return ReportSubmissionStore().labRecordProjection()
   }
 
   /// beid#143's Participation summary screen entry point. Forwards to the
@@ -361,13 +558,118 @@ final class SensingCoordinator: ObservableObject {
     sessionAggregateSnapshotStore.snapshot(proofId: proofId)
   }
 
+  /// beid#653: the stored Sigil input for `proofId`, or `nil`, which every
+  /// caller draws as the neutral ring (no row, an unreadable row, or a
+  /// session that could not be encoded). See `SigilPresenceStore`.
+  func sigilInput(forProofId proofId: UUID) -> BeidSharedKit.sigil.SigilInput? {
+    sigilPresenceStore.sigilInput(proofId: proofId)
+  }
+
+  /// beid#653: the in-progress record's Sigil (frame 04's active card), built
+  /// live from this session's observations by the same shared builder that
+  /// writes the stored row at session end, so the live and the sealed Sigil
+  /// cannot disagree. `nil` until the recording threshold creates a Proof,
+  /// and whenever shared cannot build one (for example more than 1,024 peers).
+  var liveSigilInput: BeidSharedKit.sigil.SigilInput? {
+    guard activeProofId != nil else { return nil }
+    let built = BeidSharedKit.sigil.buildSigilPresenceInput(
+      session: sigilPresenceSession,
+      observations: aggregationRuntime.observations
+    )
+    guard built.isSuccess else { return nil }
+    return built.input
+  }
+
+  /// Test-only: clears stored presence together with
+  /// `ProofStore.resetForUITesting()` (`AppCoordinator`).
+  func resetSigilPresenceForUITesting() {
+    sigilPresenceStore.resetForUITesting()
+  }
+
+  /// Read-only presentation lookups. The stores remain the sole owners of
+  /// these durable artifacts; neither a Proof signature state nor a connected
+  /// wallet substitutes for a matching record.
+  func selfProofRecord(forProofId proofId: UUID) -> SelfProofRecord? {
+    selfProofStore.record(forProofId: proofId)
+  }
+
+  func bindingRecord(forProofId proofId: UUID) -> BindingRecord? {
+    bindingRecordStore.record(forProofId: proofId)
+  }
+
+  #if DEBUG
+  /// Uses the production shared reducer and snapshot store for screenshot
+  /// fixtures. The initializer below routes these two frames to an isolated
+  /// temporary snapshot file, never the participant's normal store.
+  func injectEventDetailSnapshotForUITesting(proofId: UUID, deviceCount: Int, windowIndex: Int64) {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard arguments.contains("-beid-ui-test"),
+          arguments.contains("-beid-event-detail-frame-08") ||
+          arguments.contains("-beid-event-detail-frame-08c") ||
+          arguments.contains("-beid-observation-frame-11") else { return }
+    let input = BeidSharedKit.aggregation.createAggregationObservationInput()
+    for index in 0..<deviceCount {
+      _ = BeidSharedKit.aggregation.addAggregationObservation(
+        input: input, windowIndex: windowIndex + Int64(index % 3),
+        peerKey: "fixture-peer-\(proofId)-\(index)",
+        displayId: "fixture-device-\(index)", mutual: false
+      )
+    }
+    let aggregate = BeidSharedKit.aggregation.aggregateObservationsForSession(
+      input: input, windowsPerBand: 4
+    )
+    do {
+      try sessionAggregateSnapshotStore.persist(aggregate: aggregate, proofId: proofId)
+    } catch {
+      assertionFailure("Unable to persist isolated Event Detail aggregate fixture: \(error)")
+    }
+  }
+
+  /// Six observed rows, with one unobserved ENIN gap, for frame 11. The
+  /// isolated screenshot snapshot store is the only output; this never
+  /// enters Barnard, ProofStore, signing, or report submission.
+  func injectObservationDetailSnapshotForUITesting(
+    proofId: UUID,
+    firstWindowIndex: Int64
+  ) {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard arguments.contains("-beid-ui-test"),
+          arguments.contains("-beid-observation-frame-11") else { return }
+    let input = BeidSharedKit.aggregation.createAggregationObservationInput()
+    let offsets: [Int64] = [0, 1, 2, 4, 5, 6]
+    let peersByWindow: [[Int]] = [
+      Array(0..<4), Array(4..<12), Array(12..<23),
+      Array(0..<19), Array(0..<16), Array(0..<13)
+    ]
+    for (position, peers) in peersByWindow.enumerated() {
+      for peer in peers {
+        _ = BeidSharedKit.aggregation.addAggregationObservation(
+          input: input,
+          windowIndex: firstWindowIndex + offsets[position],
+          peerKey: "fixture-rpid-\(proofId)-\(position)-\(peer)",
+          displayId: "fixture-device-\(peer)",
+          mutual: false
+        )
+      }
+    }
+    let aggregate = BeidSharedKit.aggregation.aggregateObservationsForSession(
+      input: input, windowsPerBand: 1
+    )
+    do {
+      try sessionAggregateSnapshotStore.persist(aggregate: aggregate, proofId: proofId)
+    } catch {
+      assertionFailure("Unable to persist isolated Observation Detail aggregate fixture: \(error)")
+    }
+  }
+  #endif
+
   /// Field diagnostics for the counting split (beid#154). `os.Logger` rather
   /// than `print` on purpose: these lines have to be readable from a real
   /// device during a field run — Console.app, or a sysdiagnose collected after
   /// the fact — and `print` reaches neither. Every interpolation is
   /// `.public` because none of it is personal data: they are small integers,
   /// and no identifier is ever logged.
-  private static let log = Logger(subsystem: "org.levarac.beid", category: "sensing")
+  private static let log = Logger(subsystem: "BeidRuntimeDiagnostics", category: "sensing")
   /// Ledger/window-report/redelivery failure diagnostics (beid#131). A
   /// separate category (`"ledger"`, not `"sensing"`) so this failure family
   /// filters on its own in Console.app/sysdiagnose, apart from `Self.log`'s
@@ -379,6 +681,12 @@ final class SensingCoordinator: ObservableObject {
   /// populate.
   private static let ledgerLog = Logger(subsystem: "org.levarac.beid", category: "ledger")
 
+  static func defaultJoinDiagnosticLog(_ message: String) {
+#if DEBUG
+    log.debug("\(message, privacy: .public)")
+#endif
+  }
+
   /// The Barnard participation operations this coordinator drives (beid#410).
   ///
   /// Deliberately `any EventJoinControlling` rather than a `BarnardEngine`.
@@ -388,6 +696,7 @@ final class SensingCoordinator: ObservableObject {
   /// there is no method to call. Holding the concrete engine here is what
   /// previously left both doors open.
   private let engine: any EventJoinControlling
+  private let keychainEngine: KeychainSensingEngine?
 
   /// The Barnard relay operations this coordinator drives. Defaults to the
   /// same Barnard engine `engine` forwards to; injected in tests, which
@@ -448,6 +757,10 @@ final class SensingCoordinator: ObservableObject {
   private(set) var lastRelayDecision: ParticipantRelayDecision?
   private let sensingCryptography: any SensingCryptography
   private let reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)?
+  /// beid#701: which Proof each closed window belongs to, for display only.
+  /// Written in `closeWindow` and never handed to `reportSubmissionRuntime`.
+  /// `nil` writes no links (previews and tests that do not inject one).
+  private let reportProofLinkStore: ReportProofLinkStore?
   private let eventIdentityVerificationSource: (any EventIdentityVerificationSource)?
   private let ownerKeyRestorationAcknowledgementDefaults: UserDefaults
   private var ownerKeyRestorationIdentityFingerprint: Data?
@@ -496,6 +809,16 @@ final class SensingCoordinator: ObservableObject {
   /// stake in `docs/specs/ledger-async-io.md` §4's startup-latency problem
   /// and needs no placeholder/background-load treatment.
   private let sessionAggregateSnapshotStore: SessionAggregateSnapshotStore
+  /// beid#653: per-record Sigil presence, on this device only and excluded
+  /// from backup. Written once at session end
+  /// (`persistSigilPresenceIfNeeded()`), beside the aggregate snapshot.
+  /// Nothing on the recording, signing or submission path reads it.
+  private let sigilPresenceStore: SigilPresenceStore
+  /// beid#653: this session's in-memory display id -> token map. Never
+  /// persisted, never logged; replaced in `resetSessionState()`.
+  private var sigilPresenceSession = BeidSharedKit.sigil.createSigilPresenceSession()
+  /// beid#653: the CSPRNG port that supplies Sigil presence tokens.
+  private let sigilPresenceTokenSource: any SigilPresenceTokenSource
   /// gh#156 Signal A (`docs/specs/owner-key-seed-read-failure.md` §8):
   /// non-nil once the owner key resolution behind `sensingCryptography` has
   /// quarantined an unreadable stored seed this session. `nil` both when
@@ -522,8 +845,9 @@ final class SensingCoordinator: ObservableObject {
   /// alike, for a signal only meant to be checked once at startup by
   /// whoever wires that check (an `AppCoordinator`-level concern, per §8).
   var ownerPublicKeyMismatchDetected: Bool {
-    OwnerKeyRegenerationDetector.ownerPublicKeyMismatchDetected(
-      activeOwnerPublicKey: sensingCryptography.ownerPublicKey(),
+    guard let activeOwnerPublicKey = resolvedOwnerPublicKey() else { return false }
+    return OwnerKeyRegenerationDetector.ownerPublicKeyMismatchDetected(
+      activeOwnerPublicKey: activeOwnerPublicKey,
       selfProofRecords: selfProofStore.records,
       bindingRecords: bindingRecordStore.records
     )
@@ -535,7 +859,18 @@ final class SensingCoordinator: ObservableObject {
   /// why the whole raw detection is queued rather than only its
   /// store-touching calls.
   private var queuedDetectionsWhileLoading:
-    [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?)] = []
+    [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?)] = []
+  /// Signal-strength samples `handleSignalStrength` deferred while
+  /// `isLedgerLoading` was `true`. A separate queue on purpose (beid#652):
+  /// RSSI never joins the detection tuple above or reaches `handleDetection`.
+  /// `afterQueuedDetections` is how many detections were already queued when
+  /// the sample arrived, so the drain replays each sample right after the
+  /// detection it followed, as live delivery does. Publishing it at once
+  /// instead let the replayed detection's `beginEventFoundSessionState` wipe
+  /// it, leaving the node unmeasured (PR #716 review). Display state only:
+  /// nothing here is recorded, signed, or sent.
+  private var queuedSignalStrengthWhileLoading:
+    [(afterQueuedDetections: Int, rssi: Int, detectedDisplayId: String?, timestamp: Date)] = []
   /// Decision 1's background load/reconcile task (`beginLedgerLoad(...)`).
   /// Held so tests can deterministically await it
   /// (`waitForLedgerLoadToFinish()`), mirroring `demoTask`/
@@ -576,6 +911,7 @@ final class SensingCoordinator: ObservableObject {
   /// real event session is established. It is an untrusted routing hint and is
   /// never derived from event code.
   private var pendingCanonicalEventIdHex: String?
+  private var pendingEventName: String?
   /// Identifies the current join attempt so a completion that lands after the
   /// user moved on cannot act (beid#410).
   ///
@@ -664,6 +1000,7 @@ final class SensingCoordinator: ObservableObject {
   private let eventJoinRegistry: (any EventJoinRegistry)?
   private var nearbyRegistryRequests:
     [ExportedKotlinPackages.org.levarac.parallax.registry.RegistryRequest] = []
+  private var nearbyEventDefinitionRequests: [any EventIdentityVerificationRequest] = []
   /// Invalidates registry callbacks already queued on MainActor when a
   /// discovery session ends; cancelling the underlying request cannot recall
   /// a completion that was delivered before cancellation.
@@ -679,8 +1016,24 @@ final class SensingCoordinator: ObservableObject {
 
   /// The definition this host's own authenticated registry read returned,
   /// kept so an envelope arriving *after* a hash's single registry resolution
-  /// completed still has something to be compared against.
+  /// completed still has something to be compared against. Shared owns its
+  /// retention lifetime, including source eviction followed by re-observation.
   private var nearbyVerifiedDefinitions: [String: BarnardEventDefinitionV1] = [:]
+
+  /// Canonical Event IDs carried by Barnard's radio-self-verified B005 v2
+  /// envelopes, keyed by the same hash as the discovery reducer.
+  private var nearbyVerifiedEventIds: [String: String] = [:]
+
+  /// Opaque selectors for Lab control. The Lab host may choose one of these
+  /// values, but never derives an event ID or registry result itself.
+  func labJoinableEventCodeHashHexes() -> [String] {
+    (0..<nearbyEventCandidates.candidateCount).compactMap { index in
+      guard let candidate = nearbyEventCandidates.candidateAt(index: index) else { return nil }
+      let hash = candidate.eventCodeHashHex
+      guard nearbyVerifiedDefinitions[hash] != nil || nearbyVerifiedEventIds[hash] != nil else { return nil }
+      return hash
+    }
+  }
 
   // MARK: - Per-session protocol state
   //
@@ -809,10 +1162,31 @@ final class SensingCoordinator: ObservableObject {
   /// two steps).
   private var pendingBindingMessage: BindingMessage?
 
+  /// The registry error code from the code-to-id lookup that produced (or
+  /// failed to produce) `joinedCanonicalEventIdHex`.
+  private var joinedLookupErrorCode: String?
+
+  /// Test-replaceable sink for the Debug-only join path diagnostics.
+  private let joinDiagnosticLog: (String) -> Void
+
+  /// Why the last join attempt was refused, as
+  /// `BeidSharedKit.event.eventJoinFailureReasonKey`'s value, or nil when
+  /// nothing has been refused.
+  ///
+  /// `joinRefusal` already existed and no view ever read it, so a refusal was
+  /// visible only in the log: "nothing is happening" looked identical whether
+  /// the radio had never started or was simply alone in the room. That is the
+  /// state the owner spent a field session in on 2026-09-10 (beid#472).
+  ///
+  /// A key rather than the shared enum, because Swift Export gives a Kotlin
+  /// enum no name, no description and no equality — see
+  /// `eventJoinFailureReasonKey`'s own doc for the other half of that.
+  @Published private(set) var joinRefusalReasonKey: String?
+
   private var demoStepDelayNanos: UInt64 {
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("-beid-ui-test") {
-      return 2_000_000_000
+      return 6_000_000_000
     }
     #endif
     return 700_000_000
@@ -843,7 +1217,10 @@ final class SensingCoordinator: ObservableObject {
 
   convenience init(
     registryClient: ExportedKotlinPackages.org.levarac.parallax.registry.RegistryClient? =
-      RegistryDependencies.createClient()
+      RegistryDependencies.createClient(),
+    reportSubmissionStore: ReportSubmissionStore? = nil,
+    reportProofLinkStore: ReportProofLinkStore? = nil,
+    joinDiagnosticLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinDiagnosticLog
   ) {
     let sensingCryptography = BarnardSensingCryptography()
     let allowInsecureLoopbackForTests: Bool
@@ -854,15 +1231,35 @@ final class SensingCoordinator: ObservableObject {
     #else
     allowInsecureLoopbackForTests = false
     #endif
+    let isEventDetailFixture: Bool
+    #if DEBUG
+    let arguments = ProcessInfo.processInfo.arguments
+    isEventDetailFixture = arguments.contains("-beid-ui-test") &&
+      (arguments.contains("-beid-event-detail-frame-08") ||
+        arguments.contains("-beid-event-detail-frame-08c") ||
+        arguments.contains("-beid-observation-frame-11"))
+    #else
+    isEventDetailFixture = false
+    #endif
+    let eventDetailSnapshotFileURL = isEventDetailFixture
+      ? FileManager.default.temporaryDirectory.appendingPathComponent(
+        "beid-event-detail-snapshots-\(UUID().uuidString).json"
+      ) : nil
+    let eventDetailSigilPresenceFileURL = isEventDetailFixture
+      ? FileManager.default.temporaryDirectory
+        .appendingPathComponent("beid-event-detail-sigil-presence-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("sigil-presence.json")
+      : nil
     self.init(
       windowReportFileURL: nil,
       selfProofFileURL: nil,
       selfProofCheckpointFileURL: nil,
       bindingRecordFileURL: nil,
-      sessionAggregateSnapshotFileURL: nil,
+      sessionAggregateSnapshotFileURL: eventDetailSnapshotFileURL,
+      sigilPresenceFileURL: eventDetailSigilPresenceFileURL,
       unsentWindowLedgerFileURL: nil,
       sensingCryptography: sensingCryptography,
-      reportSubmissionRuntime: ReportSubmissionRuntime.makeIfEnabled(
+      reportSubmissionRuntime: isEventDetailFixture ? nil : ReportSubmissionRuntime.makeIfEnabled(
         eventSigningCryptography: sensingCryptography,
         definitionProvider: registryClient.map {
           RegistryEventDefinitionContextProvider(
@@ -870,12 +1267,15 @@ final class SensingCoordinator: ObservableObject {
             allowInsecureLoopbackForTests: allowInsecureLoopbackForTests
           )
         },
+        store: reportSubmissionStore,
         allowInsecureLoopbackForTests: allowInsecureLoopbackForTests
       ),
+      reportProofLinkStore: reportProofLinkStore,
       eventIdentityVerificationSource: registryClient.map {
         RegistryEventIdentityVerificationSource(client: $0)
       },
-      nearbyRegistryClient: registryClient
+      nearbyRegistryClient: registryClient,
+      joinDiagnosticLog: joinDiagnosticLog
     )
   }
 
@@ -894,6 +1294,7 @@ final class SensingCoordinator: ObservableObject {
     loadingFromDirectory directory: URL,
     sensingCryptography: any SensingCryptography,
     reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)? = nil,
+    reportProofLinkStore: ReportProofLinkStore? = nil,
     eventIdentityVerificationSource: (any EventIdentityVerificationSource)? = nil,
     eventJoinControl: (any EventJoinControlling)? = nil,
     ownerKeyRestorationAcknowledgementDefaults: UserDefaults = .standard
@@ -904,9 +1305,11 @@ final class SensingCoordinator: ObservableObject {
       selfProofCheckpointFileURL: directory.appendingPathComponent("self-proof-checkpoint.json"),
       bindingRecordFileURL: directory.appendingPathComponent("binding-records.json"),
       sessionAggregateSnapshotFileURL: directory.appendingPathComponent("session-aggregate-snapshots.json"),
+      sigilPresenceFileURL: directory.appendingPathComponent("sigil-presence.json"),
       unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
       sensingCryptography: sensingCryptography,
       reportSubmissionRuntime: reportSubmissionRuntime,
+      reportProofLinkStore: reportProofLinkStore,
       eventIdentityVerificationSource: eventIdentityVerificationSource,
       eventJoinControl: eventJoinControl,
       ownerKeyRestorationAcknowledgementDefaults: ownerKeyRestorationAcknowledgementDefaults
@@ -936,14 +1339,17 @@ final class SensingCoordinator: ObservableObject {
     selfProofCheckpointFileURL: URL?,
     bindingRecordFileURL: URL?,
     sessionAggregateSnapshotFileURL: URL?,
+    sigilPresenceFileURL: URL?,
     unsentWindowLedgerFileURL: URL?,
     sensingCryptography: any SensingCryptography,
     reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)?,
+    reportProofLinkStore: ReportProofLinkStore?,
     eventIdentityVerificationSource: (any EventIdentityVerificationSource)?,
     eventJoinControl: (any EventJoinControlling)? = nil,
     ownerKeyRestorationAcknowledgementDefaults: UserDefaults = .standard,
     nearbyRegistryClient:
-      ExportedKotlinPackages.org.levarac.parallax.registry.RegistryClient? = nil
+      ExportedKotlinPackages.org.levarac.parallax.registry.RegistryClient? = nil,
+    joinDiagnosticLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinDiagnosticLog
   ) {
     self.init(
       windowReportStore: WindowReportStore(fileURL: Self.unloadedPlaceholderFileURL()),
@@ -951,14 +1357,17 @@ final class SensingCoordinator: ObservableObject {
       selfProofCheckpointStore: SelfProofCheckpointStore(fileURL: Self.unloadedPlaceholderFileURL()),
       bindingRecordStore: BindingRecordStore(fileURL: bindingRecordFileURL),
       sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: sessionAggregateSnapshotFileURL),
+      sigilPresenceStore: SigilPresenceStore(fileURL: sigilPresenceFileURL),
       unsentWindowLedgerRuntime: nil,
       sensingCryptography: sensingCryptography,
       reportSubmissionRuntime: reportSubmissionRuntime,
+      reportProofLinkStore: reportProofLinkStore,
       eventIdentityVerificationSource: eventIdentityVerificationSource,
       ownerKeyRestorationAcknowledgementDefaults: ownerKeyRestorationAcknowledgementDefaults,
       initialLedgerFailure: nil,
       nearbyRegistryClient: nearbyRegistryClient,
-      eventJoinControl: eventJoinControl
+      eventJoinControl: eventJoinControl,
+      joinDiagnosticLog: joinDiagnosticLog
     )
     // Only this initializer chain is actually loading — see
     // `isLedgerLoading`'s doc comment for why the default is `false`.
@@ -1070,7 +1479,7 @@ final class SensingCoordinator: ObservableObject {
     // Resolve the owner key before reading Signal A. Quarantine happens
     // during that resolution, so reading `quarantinedOwnerKeySeedKey` first
     // can miss the event that this very startup check triggers.
-    let activeOwnerPublicKey = sensingCryptography.ownerPublicKey()
+    guard let activeOwnerPublicKey = resolvedOwnerPublicKey() else { return }
     let mismatchDetected = OwnerKeyRegenerationDetector.ownerPublicKeyMismatchDetected(
       activeOwnerPublicKey: activeOwnerPublicKey,
       selfProofRecords: selfProofStore.records,
@@ -1097,6 +1506,23 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
+  private func resolvedOwnerPublicKey() -> Data? {
+    do {
+      let key = try sensingCryptography.ownerPublicKey()
+      ownerKeyOperationFailure = nil
+      return key
+    } catch {
+      ownerKeyOperationFailure = .unavailable
+      Self.ledgerLog.error("Owner key operation failed: \(String(describing: error), privacy: .public)")
+      return nil
+    }
+  }
+
+  func retryOwnerKeyOperation() {
+    guard resolvedOwnerPublicKey() != nil else { return }
+    logOwnerKeyRegenerationSignalsIfNeeded()
+  }
+
   func acknowledgeOwnerKeyRestorationNotice() {
     if let ownerKeyRestorationIdentityFingerprint {
       // This is a public key, not secret key material. Using it as the
@@ -1121,9 +1547,12 @@ final class SensingCoordinator: ObservableObject {
     selfProofCheckpointStore: SelfProofCheckpointStore,
     bindingRecordStore: BindingRecordStore,
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore,
+    sigilPresenceStore: SigilPresenceStore? = nil,
+    sigilPresenceTokenSource: (any SigilPresenceTokenSource)? = nil,
     unsentWindowLedgerFileURL: URL,
     sensingCryptography: any SensingCryptography,
     reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)? = nil,
+    reportProofLinkStore: ReportProofLinkStore? = nil,
     eventIdentityVerificationSource: (any EventIdentityVerificationSource)? = nil,
     eventJoinControl: (any EventJoinControlling)? = nil,
     eventJoinRegistry: (any EventJoinRegistry)? = nil,
@@ -1132,8 +1561,10 @@ final class SensingCoordinator: ObservableObject {
     nearbyDiscoveryClock: @escaping () -> Int64 = {
       Int64((Date().timeIntervalSince1970 * 1_000).rounded())
     },
+    joinDiagnosticLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinDiagnosticLog,
     participantRelayControl: (any ParticipantRelayControlling)? = nil,
-    relayCadenceNanoseconds: UInt64 = SensingCoordinator.relayDecisionBoundaryNanoseconds
+    relayCadenceNanoseconds: UInt64 = SensingCoordinator.relayDecisionBoundaryNanoseconds,
+    deviceSecretStore: DeviceSecretKeychainStore = .shared
   ) {
     guard
       let store = try? UnsentWindowLedgerStore(fileURL: unsentWindowLedgerFileURL),
@@ -1147,16 +1578,21 @@ final class SensingCoordinator: ObservableObject {
       selfProofCheckpointStore: selfProofCheckpointStore,
       bindingRecordStore: bindingRecordStore,
       sessionAggregateSnapshotStore: sessionAggregateSnapshotStore,
+      sigilPresenceStore: sigilPresenceStore,
+      sigilPresenceTokenSource: sigilPresenceTokenSource,
       unsentWindowLedgerRuntime: runtime,
       sensingCryptography: sensingCryptography,
       reportSubmissionRuntime: reportSubmissionRuntime,
+      reportProofLinkStore: reportProofLinkStore,
       eventIdentityVerificationSource: eventIdentityVerificationSource,
       nearbyDiscoveryClock: nearbyDiscoveryClock,
       eventJoinControl: eventJoinControl,
       eventJoinRegistry: eventJoinRegistry,
       nearbyDiscoveryStore: nearbyDiscoveryStore,
+      joinDiagnosticLog: joinDiagnosticLog,
       participantRelayControl: participantRelayControl,
-      relayCadenceNanoseconds: relayCadenceNanoseconds
+      relayCadenceNanoseconds: relayCadenceNanoseconds,
+      deviceSecretStore: deviceSecretStore
     )
   }
 
@@ -1166,9 +1602,12 @@ final class SensingCoordinator: ObservableObject {
     selfProofCheckpointStore: SelfProofCheckpointStore,
     bindingRecordStore: BindingRecordStore,
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore,
+    sigilPresenceStore: SigilPresenceStore? = nil,
+    sigilPresenceTokenSource: (any SigilPresenceTokenSource)? = nil,
     unsentWindowLedgerRuntime: (any UnsentWindowLedgerRuntimeProtocol)?,
     sensingCryptography: any SensingCryptography,
     reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)? = nil,
+    reportProofLinkStore: ReportProofLinkStore? = nil,
     eventIdentityVerificationSource: (any EventIdentityVerificationSource)? = nil,
     ownerKeyRestorationAcknowledgementDefaults: UserDefaults = .standard,
     initialLedgerFailure: Error? = nil,
@@ -1181,8 +1620,10 @@ final class SensingCoordinator: ObservableObject {
     eventJoinRegistry: (any EventJoinRegistry)? = nil,
     nearbyDiscoveryStore injectedNearbyDiscoveryStore:
       ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventDiscoveryStore? = nil,
+    joinDiagnosticLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinDiagnosticLog,
     participantRelayControl: (any ParticipantRelayControlling)? = nil,
-    relayCadenceNanoseconds: UInt64 = SensingCoordinator.relayDecisionBoundaryNanoseconds
+    relayCadenceNanoseconds: UInt64 = SensingCoordinator.relayDecisionBoundaryNanoseconds,
+    deviceSecretStore: DeviceSecretKeychainStore = .shared
   ) {
     var recoveredRuntime = unsentWindowLedgerRuntime
     var ledgerFailure = initialLedgerFailure
@@ -1210,13 +1651,24 @@ final class SensingCoordinator: ObservableObject {
     self.selfProofCheckpointStore = selfProofCheckpointStore
     self.bindingRecordStore = bindingRecordStore
     self.sessionAggregateSnapshotStore = sessionAggregateSnapshotStore
+    // Production always passes its store (the private convenience init
+    // above). A caller that omits it — tests that do not look at presence —
+    // gets an isolated temporary file, never the device's real store.
+    self.sigilPresenceStore = sigilPresenceStore ?? SigilPresenceStore(
+      fileURL: FileManager.default.temporaryDirectory
+        .appendingPathComponent("beid-sigil-presence-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("sigil-presence.json")
+    )
+    self.sigilPresenceTokenSource = sigilPresenceTokenSource ?? SystemSigilPresenceTokenSource()
     self.unsentWindowLedgerRuntime = recoveredRuntime
     self.sensingCryptography = sensingCryptography
     self.reportSubmissionRuntime = reportSubmissionRuntime
+    self.reportProofLinkStore = reportProofLinkStore
     self.eventIdentityVerificationSource = eventIdentityVerificationSource
     self.ownerKeyRestorationAcknowledgementDefaults = ownerKeyRestorationAcknowledgementDefaults
     self.nearbyDiscoveryClock = nearbyDiscoveryClock
     self.nearbyRegistryClient = nearbyRegistryClient
+    self.joinDiagnosticLog = joinDiagnosticLog
     self.eventJoinRegistry = eventJoinRegistry
       ?? nearbyRegistryClient.map { RegistryEventJoinRegistry(client: $0) }
     let nearbyDiscoveryStore = injectedNearbyDiscoveryStore
@@ -1234,7 +1686,8 @@ final class SensingCoordinator: ObservableObject {
     // single instance it has always had. Either seam can be injected on its
     // own; a test that injects only one still gets the real engine behind the
     // other, exactly as before.
-    let barnardEngine = BarnardEngine()
+    let barnardEngine = KeychainSensingEngine(store: deviceSecretStore)
+    self.keychainEngine = eventJoinControl == nil ? barnardEngine : nil
     self.engine = eventJoinControl ?? barnardEngine
     self.relayControl = participantRelayControl ?? barnardEngine
     self.relayCadenceNanoseconds = relayCadenceNanoseconds
@@ -1245,10 +1698,16 @@ final class SensingCoordinator: ObservableObject {
       guard let self else { return }
       Task { @MainActor in self.handle(event) }
     }
+    self.reportSubmissionRuntime?.onEventSigningKeyFailure = { [weak self] failure in
+      self?.eventSigningKeyFailure = failure
+    }
     reconcileSelfProofCheckpointIfNeeded()
   }
 
-  deinit {
+  isolated deinit {
+    // Stop on the owning actor before releasing the coordinator. Enqueueing
+    // this stop in the cleanup task lets an already queued retry run first.
+    reportSubmissionRuntime?.stop()
     let request = eventIdentityVerificationRequest
     let expiryTask = nearbyDiscoveryExpiryTask
     let eventJoinControl = engine
@@ -1281,29 +1740,30 @@ final class SensingCoordinator: ObservableObject {
         enin: detection.enin,
         rpid: detection.rpid,
         detectedDisplayId: detection.detectedDisplayId,
-        reporterRpid: detection.reporterRpid
+        reporterRpid: detection.reporterRpid,
+        observedAt: detection.timestamp
+      )
+      // A SIBLING call, deliberately — not an extra argument to
+      // `handleDetection` above (beid#652). A detection carries an `rssi`
+      // this app used to drop here; routing it through its own function
+      // instead of into the recording call tree is what keeps signal
+      // strength out of lexical scope everywhere a record is built. Note it
+      // is not given `detection.enin`: the window index is record
+      // vocabulary. See `NodeSignalStrength`.
+      //
+      // Called AFTER `handleDetection`, and that order is load-bearing: a
+      // detection arriving in `.sensing` runs `beginEventFoundSessionState`
+      // synchronously, which calls `resetSessionState()` and clears the
+      // signal-strength state with the rest of the session. Applying this
+      // sample first would throw it away at the very transition where the
+      // radar most needs a radius for the device that caused it.
+      handleSignalStrength(
+        rssi: detection.rssi,
+        detectedDisplayId: detection.detectedDisplayId,
+        at: detection.timestamp
       )
     case .eventInfoEnvelopeV2(let envelopeEvent):
-      guard let envelope = envelopeEvent.verifiedEnvelope else {
-        // An unverified receipt carries no parsed identity: barnard's
-        // `verify` returns nothing for both a malformed container and a bad
-        // signature, so there is no event-code hash to key a candidate on.
-        // Counting it keeps the drop observable rather than silent.
-        Self.log.debug(
-          "b005 v2 envelope failed verification, container bytes: \(envelopeEvent.rawContainer.count, privacy: .public)"
-        )
-        handleUnverifiedEventInfoEnvelopeV2()
-        break
-      }
-      handleEventInfoEnvelopeV2(
-        peripheralId: envelopeEvent.peripheralId.uuidString,
-        eventDisplayName: envelope.eventDisplayName,
-        eventCodeHash: Data(envelope.eventCodeHash),
-        rawContainer: envelopeEvent.rawContainer,
-        registryAgreement: { definition in
-          BarnardB005EnvelopeV2.registryAgreement(envelope, definition: definition) == .agrees
-        }
-      )
+      handleObservedEventInfoEnvelopeV2(envelopeEvent)
     case .relayDecision(let relay):
       handleRelayDecision(
         decision: relay.decision,
@@ -1320,8 +1780,39 @@ final class SensingCoordinator: ObservableObject {
         additionalNamesOmitted: hint.additionalNamesOmitted,
         additionalEventsOmitted: hint.additionalEventsOmitted
       )
-    default:
+    // The remaining cases are deliberately ignored, and they are named rather
+    // than swept up by `default:` so that this switch is exhaustive over
+    // `BarnardEvent`. Exhaustiveness is the point: with a `default:` here,
+    // deleting any one of the handled cases above compiles and silently stops
+    // handling that event, which is how beid#571's contract test could stay
+    // green with the `.eventInfoEnvelopeV2` case removed. Barnard is an SPM
+    // source dependency without library evolution, so the compiler treats this
+    // enum as frozen and needs no `@unknown default`.
+    //
+    // The cost, accepted on purpose: a barnard version that adds a case breaks
+    // this build. That is the intended prompt to decide what the new event
+    // means here, instead of dropping it without anyone noticing.
+    //
+    // Why each is ignored today: `.constraint` and `.error` are barnard's own
+    // diagnostics, which this app surfaces through its sensing state rather
+    // than by reacting per event, and reacting to them one at a time would
+    // duplicate that state machine.
+    //
+    // `.rssiUpdate` used to be in this list. It no longer is (beid#652): it
+    // is handled below, and it is handled by the same sibling function the
+    // `.detection` case calls, because it is the same kind of value — signal
+    // strength, used for display only, never for any decision. What has not
+    // changed is the part that mattered: no beid *decision* reads it. Being
+    // handled is not the same as being trusted, and nothing that records,
+    // signs, or submits may start reading it now that it has a home.
+    case .constraint, .error:
       break
+    case .rssiUpdate(let update):
+      handleSignalStrength(
+        rssi: update.rssi,
+        detectedDisplayId: update.detectedDisplayId,
+        at: update.timestamp
+      )
     }
   }
 
@@ -1341,7 +1832,8 @@ final class SensingCoordinator: ObservableObject {
     enin: Int,
     rpid: String,
     detectedDisplayId: String?,
-    reporterRpid: String? = nil
+    reporterRpid: String? = nil,
+    observedAt: Date? = nil
   ) {
     // beid#134 Decision 1: while the background load is still recovering
     // stores, queue the whole raw detection instead of processing it —
@@ -1356,17 +1848,29 @@ final class SensingCoordinator: ObservableObject {
           enin: enin,
           rpid: rpid,
           detectedDisplayId: detectedDisplayId,
-          reporterRpid: reporterRpid
+          reporterRpid: reporterRpid,
+          observedAt: observedAt
         )
       )
       return
     }
+    #if DEBUG
+    let phaseTag: String
+    switch phase {
+    case .sensing: phaseTag = "sensing"
+    case .eventFound: phaseTag = "event_found"
+    case .recording: phaseTag = "recording"
+    case .signalLost: phaseTag = "signal_lost"
+    case .idle: phaseTag = "idle"
+    }
+    Self.log.debug("peer_detection phase=\(phaseTag, privacy: .public)")
+    #endif
     switch phase {
     case .sensing:
       let eventCode = pendingEventCode ?? engine.currentJoinedEventCode() ?? "Unknown Event"
       let session = EventSession(
         id: eventCode,
-        name: eventCode,
+        name: pendingEventName ?? eventCode,
         venue: nil,
         canonicalEventIdHex: pendingCanonicalEventIdHex
       )
@@ -1378,6 +1882,7 @@ final class SensingCoordinator: ObservableObject {
         reporterRpid: reporterRpid,
         for: session
       )
+      rememberFirstSighting(at: observedAt)
     case .eventFound(let session):
       observe(
         enin: enin,
@@ -1386,6 +1891,7 @@ final class SensingCoordinator: ObservableObject {
         reporterRpid: reporterRpid,
         for: session
       )
+      rememberFirstSighting(at: observedAt)
     case .recording(let session, _):
       observe(
         enin: enin,
@@ -1394,6 +1900,7 @@ final class SensingCoordinator: ObservableObject {
         reporterRpid: reporterRpid,
         for: session
       )
+      rememberFirstSighting(at: observedAt)
     case .idle, .signalLost:
       // `.signalLost` is frozen — real signal-loss *detection* doesn't
       // exist yet (only the demo-only manual trigger does), so this branch
@@ -1405,6 +1912,11 @@ final class SensingCoordinator: ObservableObject {
       // two phases as "ignored") is not duplicated here.
       break
     }
+  }
+
+  private func rememberFirstSighting(at timestamp: Date?) {
+    guard firstSightingAt == nil, let timestamp else { return }
+    firstSightingAt = timestamp
   }
 
   /// Records the detection against the running device count and window, then
@@ -1729,6 +2241,10 @@ final class SensingCoordinator: ObservableObject {
     // `.lowercased()` check owned here.
     let displayId = BeidSharedKit.sensing.normalizedDisplayIdOrNull(detectedDisplayId: detectedDisplayId)
 
+    if let displayId, !detectedDisplayIDs.contains(displayId) {
+      detectedDisplayIDs.insert(displayId)
+    }
+
     if displayId == nil {
       if rpidsAwaitingDisplayId.insert(rpid).inserted {
         unidentifiedRpidCount = rpidsAwaitingDisplayId.count
@@ -1745,12 +2261,167 @@ final class SensingCoordinator: ObservableObject {
     }
 
     aggregationRuntime.recordObservation(windowIndex: enin, peerKey: rpid, displayId: displayId)
+    topUpSigilPresenceTokens()
     let aggregate = aggregationRuntime.sessionAggregate
     sessionAggregate = aggregate
     let updatedDeviceCount = Int(aggregate.deviceCount)
     guard updatedDeviceCount != devicesVerified else { return false }
     devicesVerified = updatedDeviceCount
     return true
+  }
+
+  // MARK: - Radar node signal strength (beid#652, display only)
+
+  /// The signal strength to draw for `nodeId`. **Always answers; never
+  /// returns `nil`.**
+  ///
+  /// This is THE decision point for "no signal yet". A node with no entry in
+  /// `nodeSignalStrengths` and a node explicitly not measured are the same
+  /// thing to every caller, and collapsing them here is the whole reason this
+  /// function exists: without it there would be two ways to say "no signal"
+  /// — an absent key and `.unmeasured` — and each consumer would have to know
+  /// which one it was looking at. One named function, one answer.
+  ///
+  /// `nodeId` must already be normalized
+  /// (`BeidSharedKit.sensing.normalizedDisplayIdOrNull`), like every other id
+  /// in this dictionary; an unknown id is not an error, it is `.unmeasured`.
+  func signalStrength(forNodeId nodeId: String) -> NodeSignalStrength {
+    nodeSignalStrengths[nodeId] ?? .unmeasured
+  }
+
+  /// Folds one RSSI sample into the display-only per-node signal strength.
+  ///
+  /// **A sibling of `handleDetection`, never a step inside it.** Both the
+  /// `.detection` and `.rssiUpdate` Barnard events route here, and nothing on
+  /// the recording path calls this or is called by it. That separation — not
+  /// this comment — is what guarantees signal strength never reaches a
+  /// record, a signature, or a submission. Do not add an `rssi` parameter to
+  /// `handleDetection`, `observe`, or `recordDeviceIdentity` to "simplify"
+  /// this away; the guarantee is the shape.
+  ///
+  /// **Takes no `enin`, deliberately.** The window index is record
+  /// vocabulary, and a display path that cannot name the window it belongs to
+  /// cannot be folded into a per-window record even by accident. Do not add
+  /// it back for symmetry with `handleDetection`.
+  ///
+  /// Not `private` for the same reason `handleDetection` is not: Barnard's
+  /// event structs have no public initializer, so `BeidTests` drives this
+  /// path by calling it with plain arguments.
+  ///
+  /// **Gated to the sensing phases**, mirroring `handleDetection`'s own
+  /// `.idle, .signalLost` branch rather than inventing a second shape. The
+  /// reason a reader will not reconstruct is `.signalLost`: that phase is a
+  /// *frozen* count, resumed only by an explicit `resumeSensing()`, and
+  /// `simulateSignalLost()` does not call `resetSessionState()`. Without this
+  /// gate the radar would keep its nodes moving while the count printed
+  /// beside them was frozen — one screen telling the user two different
+  /// things about whether anything is still happening. `.idle` is the same
+  /// argument with less at stake: nothing is drawn, so folding samples in is
+  /// at best wasted work and at worst state for the next session to inherit
+  /// if a reset is ever missed. It is also what makes the acceptance
+  /// criterion's "**sensing-time** signal strength" literally true rather
+  /// than approximately true.
+  ///
+  /// **This gate runs in the opposite direction to the one DESIGN.md §2
+  /// forbids, and must not be "fixed" by deleting it.** The Non-Negotiable is
+  /// that signal strength may not influence a decision. Here the *phase*
+  /// decides whether the *display* updates; signal strength still decides
+  /// nothing, and nothing downstream of it decides anything. Information
+  /// flows phase → display, never display → phase.
+  ///
+  /// Three things happen here, in order, and only the third is gated:
+  ///
+  /// 1. **Usability.** A sample is a measurement only if it is below
+  ///    `BeidConfig.nodeSignalUsableUpperBoundDbm`. `0` (Barnard's proven
+  ///    `discoveredRssi[id] ?? 0` sentinel), any positive value, and `127`
+  ///    (CoreBluetooth's unavailable marker) are not measurements: the node
+  ///    stays `.unmeasured` and the smoother never sees them. A rejected
+  ///    sample creates no entry at all, so it cannot later be mistaken for a
+  ///    measured one.
+  /// 2. **Smoothing**, on every usable sample. An exponential moving average,
+  ///    `new = previous + alpha * (sample - previous)`. The first usable
+  ///    sample seeds the value *directly* rather than ramping from zero — a
+  ///    ramp from 0 dBm would walk a node inward from the radar's centre,
+  ///    which is `NodeSignalStrength.unmeasured`'s failure mode in motion.
+  /// 3. **Republishing**, at most once per
+  ///    `BeidConfig.nodeSignalRedrawMinimumInterval`, decided purely from the
+  ///    `timestamp` the caller passes — not `Date()`, not a `Timer`, not a
+  ///    `Task`. No clock seam, no async, so the whole path is deterministic
+  ///    under test. A node's first transition out of `.unmeasured` always
+  ///    publishes immediately regardless of the interval: a node appearing is
+  ///    not jitter, and delaying it would leave a device visible in
+  ///    `devicesVerified` but missing a radius. That forced publish *does*
+  ///    rearm the interval, so a burst of arrivals can push an established
+  ///    node's next update back by up to one interval per new node. Chosen
+  ///    deliberately, not overlooked: a burst of arrivals is exactly when an
+  ///    extra redraw costs most, and the established nodes are meanwhile
+  ///    sitting at a radius that is at most one EMA step stale.
+  ///
+  /// The accepted trade-off of coalescing without a timer: **the last sample
+  /// before a node goes quiet may never be published.** That is deliberate. A
+  /// single sample moves an EMA by only `alpha`, and a node that stops
+  /// advertising expires shortly afterwards anyway, so the cost is a
+  /// marginally stale radius on a node that is already leaving — paid to
+  /// avoid a timer, and with it a second clock this path would have to stay
+  /// correct against.
+  func handleSignalStrength(rssi: Int, detectedDisplayId: String?, at timestamp: Date) {
+    // Deferred with, and replayed after, the detection it arrived beside; see
+    // `queuedSignalStrengthWhileLoading`.
+    guard !isLedgerLoading else {
+      queuedSignalStrengthWhileLoading.append(
+        (
+          afterQueuedDetections: queuedDetectionsWhileLoading.count,
+          rssi: rssi,
+          detectedDisplayId: detectedDisplayId,
+          timestamp: timestamp
+        )
+      )
+      return
+    }
+    switch phase {
+    case .sensing, .eventFound, .recording:
+      break
+    case .idle, .signalLost:
+      // See this function's doc comment: `.signalLost` is a frozen count, and
+      // a radar that kept moving underneath it would contradict the number
+      // next to it. The phase gates the display; the display gates nothing.
+      return
+    }
+
+    // Same `shared/` canonicalization `recordDeviceIdentity` uses (beid#231),
+    // so the radius and the angle key on one identity rather than two. A null
+    // display id (Barnard B003 unavailable) is not a node: it cannot be
+    // attributed to a device, so there is nothing to draw it on.
+    guard let nodeId = BeidSharedKit.sensing.normalizedDisplayIdOrNull(
+      detectedDisplayId: detectedDisplayId
+    ) else { return }
+    guard rssi < BeidConfig.nodeSignalUsableUpperBoundDbm else { return }
+
+    let sample = Double(rssi)
+    let isFirstMeasurement = smoothedNodeSignalDbm[nodeId] == nil
+    let smoothed: Double
+    if let previous = smoothedNodeSignalDbm[nodeId] {
+      smoothed = previous + BeidConfig.nodeSignalSmoothingFactor * (sample - previous)
+    } else {
+      smoothed = sample
+    }
+    smoothedNodeSignalDbm[nodeId] = smoothed
+
+    guard isFirstMeasurement || shouldRepublishNodeSignalStrengths(at: timestamp) else { return }
+    lastNodeSignalPublishAt = timestamp
+    nodeSignalStrengths = smoothedNodeSignalDbm.mapValues { NodeSignalStrength.measured(dBm: $0) }
+  }
+
+  /// Whether enough event time has passed since the last republish. Compares
+  /// the caller's event timestamps only, so it holds no clock of its own.
+  ///
+  /// A timestamp at or before the last publish — which a reordered or
+  /// replayed Barnard event can produce — yields a non-positive elapsed value
+  /// and so does not republish. That is the safe direction: it withholds a
+  /// redraw rather than admitting an out-of-order one.
+  private func shouldRepublishNodeSignalStrengths(at timestamp: Date) -> Bool {
+    guard let last = lastNodeSignalPublishAt else { return true }
+    return timestamp.timeIntervalSince(last) >= BeidConfig.nodeSignalRedrawMinimumInterval
   }
 
   /// Whether the co-presence arm is why an event just confirmed — used only
@@ -1797,10 +2468,20 @@ final class SensingCoordinator: ObservableObject {
   /// means the selection was recorded and a join will be *attempted*, under
   /// the gate, when sensing starts.
   @discardableResult
-  func joinEvent(_ code: String, canonicalEventIdHex: String? = nil) -> Bool {
+  func joinEvent(
+    _ code: String,
+    canonicalEventIdHex: String? = nil,
+    lookupErrorCode: String? = nil
+  ) -> Bool {
     guard !code.isEmpty else { return false }
     joinedEventCode = code
     joinedCanonicalEventIdHex = canonicalEventIdHex
+    // Kept so a later refusal can say *why* there is no canonical id. The
+    // registry's own error code is the only thing that separates "you are
+    // offline" from "no event is registered for that code", and selecting a
+    // code is where that answer arrived — the gate refuses much later, with
+    // no access to it (beid#472).
+    joinedLookupErrorCode = lookupErrorCode
     // Selecting deliberately does not open the relay gate, and does not join:
     // it records the choice and nothing else. The id above came from a
     // code-to-id lookup, whereas both joining and relaying require the
@@ -1894,6 +2575,7 @@ final class SensingCoordinator: ObservableObject {
       }
       runDemoScenario(selectedScenario, stepDelayNanos: demoStepDelayNanos)
     } else {
+      guard prepareDeviceSecret() else { return }
       engine.requestJoinPermissions { [weak self] canScan, canAdvertise in
         guard let self else { return }
         Task { @MainActor in
@@ -1963,12 +2645,20 @@ final class SensingCoordinator: ObservableObject {
   ) {
     switch joinGatePreflight(canonicalEventIdHex: canonicalEventIdHex) {
     case .refuse(let refusal, let message):
+      emitJoinStageDiagnostic(
+        joinDiagnosticLog, eventIdHex: canonicalEventIdHex, stage: "registry_resolution",
+        outcome: refusal == .noRegistryConfigured ? "rejected_no_registry" : "rejected_no_canonical_event_id"
+      )
       applyJoinGateDecision(.refuse(refusal, message))
     case .read(let registry, let eventIdHex):
+      emitJoinStageDiagnostic(
+        joinDiagnosticLog, eventIdHex: eventIdHex,
+        stage: "registry_resolution", outcome: "started", attempt: "1"
+      )
       joinRegistryRequest = registry.resolveEventDefinition(
         eventIdHex: eventIdHex,
         nowEpochSeconds: nearbyDiscoveryClock() / 1000
-      ) { [weak self] resolution in
+      ) { [weak self] resolution, failureErrorCode in
         // Hopped to the main actor the same way `EventIdentityVerificationSource`
         // does for the identical read, rather than annotating the completion.
         Task { @MainActor in
@@ -1978,10 +2668,16 @@ final class SensingCoordinator: ObservableObject {
           // and either can outlive the attempt that started it.
           guard self.isCurrentJoinAttempt(generation) else { return }
           self.joinRegistryRequest = nil
+          emitJoinStageDiagnostic(
+            self.joinDiagnosticLog, eventIdHex: eventIdHex, stage: "registry_resolution",
+            outcome: resolution != nil ? "success" : joinRegistryFailureDiagnosticOutcome(failureErrorCode),
+            attempt: "1"
+          )
           self.applyJoinGateDecision(
             self.joinGateDecision(
               joinCode: joinCode,
               resolution: resolution,
+              readFailureErrorCode: failureErrorCode,
               nowEpochSeconds: self.nearbyDiscoveryClock() / 1000
             )
           )
@@ -2011,7 +2707,16 @@ final class SensingCoordinator: ObservableObject {
   /// admit branch at all therefore requires handing the decision in.
   enum JoinGateDecision {
     case admit(ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext)
-    case refuse(EventJoinRefusal, String)
+    /// The third value is `shared/`'s reason key when the decision site knew
+    /// more than the refusal case alone can carry, and nil when it did not.
+    ///
+    /// `definitionNotEligible` is the case that needs it: the gate already
+    /// asked `operatorLookupJoinEligibility` *why*, and that verdict
+    /// separates "that event isn't open to join right now" from "beid
+    /// couldn't verify that event" — a distinction a participant can act on.
+    /// Carrying the verdict itself is not an option, because Swift Export
+    /// gives it no equality and `EventJoinRefusal` is `Equatable`.
+    case refuse(EventJoinRefusal, String, String? = nil)
   }
 
   /// What the gate can settle before spending a registry read.
@@ -2038,10 +2743,25 @@ final class SensingCoordinator: ObservableObject {
   private func joinGateDecision(
     joinCode: String,
     resolution: ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution?,
+    readFailureErrorCode: String? = nil,
     nowEpochSeconds: Int64
   ) -> JoinGateDecision {
     guard let resolution else {
-      return .refuse(.registryReadFailed, "Registry read produced no definition; starting nothing.")
+      // The read's own error code, classified by the same `shared/` function
+      // the code-to-id lookup uses. Without it this branch could only say
+      // `UNKNOWN`, which tells a participant nothing they can act on
+      // (beid#472).
+      let reason = readFailureErrorCode == nil
+        ? ExportedKotlinPackages.org.levarac.beid.shared.event
+          .EventJoinFailureReason.UNKNOWN
+        : BeidSharedKit.event.eventJoinFailureReasonForRegistryErrorCode(
+          errorCode: readFailureErrorCode
+        )
+      return .refuse(
+        .registryReadFailed,
+        "Registry read produced no definition (\(readFailureErrorCode ?? "no error code")); starting nothing.",
+        BeidSharedKit.event.eventJoinFailureReasonKey(reason: reason)
+      )
     }
     // Issued from the live resolution, and re-checked against the clock now
     // rather than when the read was requested.
@@ -2069,7 +2789,12 @@ final class SensingCoordinator: ObservableObject {
         )
       return .refuse(
         .definitionNotEligible,
-        "Registry did not verify the selected event (\(String(describing: verdict))); starting nothing."
+        "Registry did not verify the selected event (\(String(describing: verdict))); starting nothing.",
+        BeidSharedKit.event.eventJoinFailureReasonKey(
+          reason: BeidSharedKit.event.eventJoinFailureReasonForJoinEligibility(
+            eligibility: verdict
+          )
+        )
       )
     }
     return .admit(context)
@@ -2082,7 +2807,16 @@ final class SensingCoordinator: ObservableObject {
   func applyJoinGateDecision(_ decision: JoinGateDecision) {
     switch decision {
     case .admit(let context):
+      // The attempt prepared the engine and signer before requesting
+      // permissions. Keep that resolved storage across both join waits.
       joinRefusal = nil
+      pendingEventName = context.eventName
+      emitJoinStageDiagnostic(
+        joinDiagnosticLog,
+        eventIdHex: context.eventIdHex,
+        stage: "admission",
+        outcome: "admitted"
+      )
       // `startAuto()` keeps an already-running Central scan alive and adds
       // advertising. From this instant it is automatic-operation transport,
       // not a discovery-only scan this pre-join flow may later stop.
@@ -2097,8 +2831,8 @@ final class SensingCoordinator: ObservableObject {
       // would otherwise close the gate that was just opened.
       relayGateEventIdHex = context.eventIdHex
       startParticipantRelay()
-    case .refuse(let refusal, let message):
-      refuseJoin(refusal, message)
+    case .refuse(let refusal, let message, let reasonKey):
+      refuseJoin(refusal, message, reasonKey: reasonKey)
     }
   }
 
@@ -2119,9 +2853,83 @@ final class SensingCoordinator: ObservableObject {
   /// Returning to `.idle` is the point: `phase` was set to `.sensing` before
   /// the permission request and, before this, was never moved back — so every
   /// refusal left the user on a sensing screen with the radio off, forever.
-  private func refuseJoin(_ refusal: EventJoinRefusal, _ message: String) {
+  /// Maps a native refusal onto the reason vocabulary `shared/` already owns
+  /// and Android already renders, so one situation does not get two
+  /// explanations across the two apps.
+  ///
+  /// Only `definitionNotEligible` has a verdict of its own; the rest are
+  /// classified from what was available when the read was attempted.
+  ///
+  /// `registryReadFailed` is `UNKNOWN` rather than `NETWORK_REQUIRED`, which
+  /// is the tempting answer: the definition read only runs once the
+  /// code-to-id lookup already succeeded, so a device that cannot reach the
+  /// network fails earlier and arrives here as `noCanonicalEventId` carrying
+  /// the lookup's own error code. Reaching this branch means an answer came
+  /// back carrying no definition. Carrying the *definition* read's error code
+  /// through as well would let it say more; the adapter currently collapses a
+  /// failed read to nil, and changing that is its own change.
+  private static func sharedReason(
+    for refusal: EventJoinRefusal,
+    lookupErrorCode: String?
+  ) -> ExportedKotlinPackages.org.levarac.beid.shared.event.EventJoinFailureReason {
+    switch refusal {
+    case .noRegistryConfigured:
+      // Broken for everyone on this build, and not fixed by finding Wi-Fi.
+      return ExportedKotlinPackages.org.levarac.beid.shared.event
+        .EventJoinFailureReason.VERIFICATION_FAILED
+    case .noCanonicalEventId:
+      guard let lookupErrorCode else {
+        return ExportedKotlinPackages.org.levarac.beid.shared.event
+          .EventJoinFailureReason.VERIFICATION_FAILED
+      }
+      return BeidSharedKit.event.eventJoinFailureReasonForRegistryErrorCode(
+        errorCode: lookupErrorCode
+      )
+    case .registryReadFailed:
+      return ExportedKotlinPackages.org.levarac.beid.shared.event
+        .EventJoinFailureReason.UNKNOWN
+    case .definitionNotEligible:
+      // Reached only if a caller refused for ineligibility without passing
+      // the verdict's own key, which the gate always does.
+      return ExportedKotlinPackages.org.levarac.beid.shared.event
+        .EventJoinFailureReason.VERIFICATION_FAILED
+    case .eventSigningKeyUnavailable:
+      // Shared event reasons do not describe device-key availability.
+      // Native presentation uses the device-key failure's copy.
+      return ExportedKotlinPackages.org.levarac.beid.shared.event
+        .EventJoinFailureReason.UNKNOWN
+    }
+  }
+
+  private func refuseJoin(
+    _ refusal: EventJoinRefusal,
+    _ message: String,
+    reasonKey: String? = nil
+  ) {
     Self.log.error("\(message, privacy: .public)")
+    let outcome: String
+    switch refusal {
+    case .noRegistryConfigured:
+      outcome = "no_registry_configured"
+    case .noCanonicalEventId:
+      outcome = "no_canonical_event_id"
+    case .registryReadFailed:
+      outcome = "registry_read_failed"
+    case .definitionNotEligible:
+      outcome = "definition_not_eligible"
+    case .eventSigningKeyUnavailable:
+      outcome = "event_signing_key_unavailable"
+    }
+    emitJoinStageDiagnostic(
+      joinDiagnosticLog,
+      eventIdHex: pendingCanonicalEventIdHex ?? joinedCanonicalEventIdHex,
+      stage: "admission",
+      outcome: "rejected_\(outcome)"
+    )
     joinRefusal = refusal
+    joinRefusalReasonKey = reasonKey ?? BeidSharedKit.event.eventJoinFailureReasonKey(
+      reason: Self.sharedReason(for: refusal, lookupErrorCode: joinedLookupErrorCode)
+    )
     joinRegistryRequest = nil
     stopParticipantRelay()
     phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStopSensing())
@@ -2129,7 +2937,14 @@ final class SensingCoordinator: ObservableObject {
 
   @discardableResult
   func stopSensing() -> SelfProofRecord? {
-    endSensing(stopEngine: true)
+    let selfProof = endSensing(stopEngine: true)
+#if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("-beid-continuous-sensing-fixture") {
+      isScanning = false
+      isAdvertising = false
+    }
+#endif
+    return selfProof
   }
 
   /// Manual trigger so the Signal Lost screen is reachable from the demo
@@ -2166,23 +2981,9 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  /// Marks the one-time entrance ceremony consumed so it never replays —
-  /// called once by `RecordingView` the first time it appears for this
-  /// session (including across a `resumeSensing()` cycle, since this flag
-  /// outlives the view instance).
-  func markRecordingCeremonyShown() {
-    recordingCeremonyShown = true
-  }
-
-  /// Marks the entrance ceremony's on-screen dwell as over — called by
-  /// `RecordingView` either once its 2-second "Proof Collected" dwell
-  /// timer completes, or immediately if there was no ceremony to show at
-  /// all this time (`recordingCeremonyShown` already `true`, e.g. after a
-  /// `resumeSensing()` cycle). Both paths converge here because
-  /// `ScanFlowView` only cares whether the ceremony is done occupying the
-  /// screen, not which of the two reasons made that true right now.
-  func markEntranceCeremonyFinished() {
-    entranceCeremonyFinished = true
+  /// Called by RecordingView after its first render in this session.
+  func markRecordingSurfaceReady() {
+    recordingSurfaceReady = true
   }
 
   @discardableResult
@@ -2193,6 +2994,7 @@ final class SensingCoordinator: ObservableObject {
   private func endSensing(stopEngine: Bool) -> SelfProofRecord? {
     let selfProof = finalizeSelfProofIfNeeded()
     persistSessionAggregateSnapshotIfNeeded()
+    persistSigilPresenceIfNeeded()
     closeFinalWindowIfNeeded()
     demoTask?.cancel()
     demoTask = nil
@@ -2202,6 +3004,7 @@ final class SensingCoordinator: ObservableObject {
     stopParticipantRelay()
     clearNearbyEventDiscovery()
     if stopEngine {
+      discoveryOnlyScanOwned = false
       engine.stopAutomaticOperation()
     }
     resetSessionState()
@@ -2213,11 +3016,29 @@ final class SensingCoordinator: ObservableObject {
   private func resetSessionState() {
     invalidateEventIdentityVerification()
     aggregationRuntime = AggregationRuntime()
+    sigilPresenceSession = BeidSharedKit.sigil.createSigilPresenceSession()
     sessionAggregate = nil
+    firstSightingAt = nil
+    detectedDisplayIDs = []
+    #if DEBUG
+    sensingScreenshotNow = nil
+    sensingScreenshotFixture = nil
+    sensingScreenshotEvent = nil
+    #endif
     demoDeviceSequence = 0
     rpidsAwaitingDisplayId = []
     devicesVerified = 0
     unidentifiedRpidCount = 0
+    // beid#652: display-only, but still per-session. A radius measured at
+    // last night's event must not be on screen at this morning's, and a
+    // stale `lastNodeSignalPublishAt` must not suppress the first redraw of
+    // the new session. All three fields are the same state and are cleared
+    // together; keeping the published projection and its source in step is
+    // what makes `nodeSignalStrengths` a total projection of
+    // `smoothedNodeSignalDbm` rather than a cache that can drift.
+    nodeSignalStrengths = [:]
+    smoothedNodeSignalDbm = [:]
+    lastNodeSignalPublishAt = nil
     currentWindowEnin = nil
     currentWindowId = nil
     currentWindowObservationReference = nil
@@ -2230,6 +3051,7 @@ final class SensingCoordinator: ObservableObject {
     currentWindowReporterRpid = nil
     currentWindowLedgerOpened = false
     pendingCanonicalEventIdHex = nil
+    pendingEventName = nil
     // Cleared with its sibling. `startSensing` resets first and assigns both
     // afterwards, so a new session never inherits the previous one's name.
     pendingEventCode = nil
@@ -2240,12 +3062,51 @@ final class SensingCoordinator: ObservableObject {
     joinRegistryRequest?.cancel()
     joinRegistryRequest = nil
     joinRefusal = nil
+    joinRefusalReasonKey = nil
     activeCommit = nil
     activeProofId = nil
     pendingBindingMessage = nil
     bindingState = .none
-    recordingCeremonyShown = false
-    entranceCeremonyFinished = false
+    recordingSurfaceReady = false
+  }
+
+  private func prepareDeviceSecret(prepareEngine: Bool = true) -> Bool {
+    do {
+      if let cryptography = sensingCryptography as? BarnardSensingCryptography {
+        let storage = try cryptography.prepareSession()
+        if prepareEngine { keychainEngine?.prepare(storage: storage) }
+      } else if prepareEngine {
+        try keychainEngine?.prepare()
+      }
+      eventSigningKeyFailure = nil
+      // Complete any existing launch checkpoint with the resolved secret
+      // before a new session can replace that checkpoint.
+      reconcileSelfProofCheckpointIfNeeded()
+      return true
+    } catch {
+      eventSigningKeyFailure = .unavailable
+      discoveryOnlyScanOwned = false
+      engine.stopAutomaticOperation()
+      refuseJoin(
+        .eventSigningKeyUnavailable,
+        "The device signing key is unavailable.",
+        reasonKey: "device_key_unavailable"
+      )
+      return false
+    }
+  }
+
+  private func resolvedEventSigningPublicKey(eventCode: String) -> Data? {
+    do {
+      return try sensingCryptography.eventSigningPublicKey(eventCode: eventCode)
+    } catch {
+      eventSigningKeyFailure = .unavailable
+      return nil
+    }
+  }
+
+  func dismissEventSigningKeyFailure() {
+    eventSigningKeyFailure = nil
   }
 
   // MARK: - Nearby event discovery (B005 pre-join hints, gh#100 Stage 1)
@@ -2266,9 +3127,72 @@ final class SensingCoordinator: ObservableObject {
       return
     }
     guard !discoveryOnlyScanOwned, !isScanning, !isAdvertising else { return }
+    guard prepareDeviceSecret() else { return }
     discoveryOnlyScanOwned = true
     engine.startDiscoveryScan()
   }
+
+#if DEBUG
+  /// Seeds the real pre-join surface with a representative gate refusal for
+  /// UI-test runtime verification. This is deliberately an app-side fixture:
+  /// it does not call Barnard, the registry, or any production join path.
+  func injectJoinRefusalForUITesting() {
+    guard ProcessInfo.processInfo.arguments.contains("-beid-join-refusal-fixture") else {
+      return
+    }
+    joinRefusal = .registryReadFailed
+    // Classified through the real `shared/` function rather than by writing a
+    // key here, so the fixture cannot drift from what production would say
+    // about the same failure. A transport code is used because that is the
+    // case a participant actually hits, and the one whose wrong answer
+    // ("check the code") sent the owner looking at a correct code for an hour
+    // (beid#472).
+    joinRefusalReasonKey = BeidSharedKit.event.eventJoinFailureReasonKey(
+      reason: BeidSharedKit.event.eventJoinFailureReasonForRegistryErrorCode(
+        errorCode: "timeout"
+      )
+    )
+    phase = .idle
+  }
+
+  /// Seeds the transport state used by the home-surface runtime acceptance.
+  /// Production state still comes only from Barnard `.state` callbacks.
+  func injectContinuousSensingForUITesting() {
+    guard ProcessInfo.processInfo.arguments.contains("-beid-continuous-sensing-fixture") else {
+      return
+    }
+    isScanning = true
+    isAdvertising = true
+  }
+
+  /// Makes the Home frame fixture exercise the same phase and transport
+  /// properties that a real recording publishes. It never starts Barnard or
+  /// creates a Proof; AppCoordinator seeds the latter separately to verify
+  /// that the active group's stored Proof does not also appear under PAST.
+  func injectHomeRecordingForUITesting() {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard arguments.contains("-beid-ui-test"),
+      arguments.contains("-beid-home-frame-04")
+    else { return }
+    let event = EventSession(id: "ACTIVE-EVENT", name: "ETH Tokyo 2026", venue: nil)
+    let fixtureAggregation = AggregationRuntime()
+    for window in 1...6 {
+      for peer in 1...7 {
+        fixtureAggregation.recordObservation(
+          windowIndex: window,
+          peerKey: "fixture-rpid-\(window)-\(peer)",
+          displayId: "fixture-device-\(peer)"
+        )
+      }
+    }
+    let aggregate = fixtureAggregation.sessionAggregate
+    sessionAggregate = aggregate
+    devicesVerified = Int(aggregate.deviceCount)
+    phase = .recording(event: event, peersVerified: devicesVerified)
+    isScanning = true
+    isAdvertising = true
+  }
+#endif
 
   /// Ends the pre-join discovery session and stops the Central scan only when
   /// this flow started it. Once a join transfers scanning to `startAuto()`,
@@ -2283,9 +3207,9 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  /// Applies the shared TTL refresh immediately. Production's scheduled
-  /// expiry task and race tests use the same entry so the published snapshot
-  /// is always the current join authority.
+  /// Applies the shared time-based refresh immediately. Production's scheduled
+  /// wake-up and race tests use the same entry so expired sources and due
+  /// registry retries are reflected in the current join authority together.
   func refreshNearbyEventDiscovery() {
     let refreshedAt = nearbyDiscoveryClock()
     let update = ExportedKotlinPackages.org.levarac.parallax.discovery
@@ -2294,6 +3218,7 @@ final class SensingCoordinator: ObservableObject {
         nowEpochMillis: refreshedAt
       )
     publishNearbyEventDiscovery(update.snapshot, asOf: refreshedAt)
+    resolveNearbyCandidates(update.snapshot)
   }
 
   /// One-tap nearby join (beid#141). The action carries only the stable B005
@@ -2303,6 +3228,7 @@ final class SensingCoordinator: ObservableObject {
   /// display-only validity window is never join authority.
   func joinNearbyEvent(eventCodeHashHex: String) {
     guard case .idle = phase else { return }
+    guard prepareDeviceSecret() else { return }
     resetSessionState()
     let generation = joinAttemptGeneration
     reportSubmissionRuntime?.submitPending()
@@ -2381,6 +3307,12 @@ final class SensingCoordinator: ObservableObject {
     additionalEventsOmitted: Bool,
     observedAtEpochMillis: Int64? = nil
   ) {
+    emitJoinStageDiagnostic(
+      joinDiagnosticLog,
+      eventIdHex: nil,
+      stage: "detection",
+      outcome: "detected"
+    )
     // One time value drives both the record and the expiry schedule below.
     // Reading the clock a second time for scheduling would let a caller-
     // supplied `observedAtEpochMillis` disagree with "now", which collapses
@@ -2400,14 +3332,51 @@ final class SensingCoordinator: ObservableObject {
     resolveNearbyCandidates(update.snapshot)
   }
 
+  /// Handles one B005 v2 envelope receipt: the whole of what `handle(_:)`'s
+  /// `.eventInfoEnvelopeV2` case used to do inline.
+  ///
+  /// Not `private`, and taking `ObservedEventInfoEnvelopeV2` rather than
+  /// barnard's `BarnardEventInfoEnvelopeV2Event`, because that event type has
+  /// no public initializer: with the case written inline, no test could enter
+  /// it, and the contract test had to start at
+  /// `handleEventInfoEnvelopeV2(peripheralId:...)` with its own copy of the
+  /// agreement closure below — so a regression in that closure stayed green
+  /// (beid#571). Everything the case decided now lives here, where a test
+  /// drives it with barnard's own verified envelope; what remains above is a
+  /// single forwarding line the compiler checks against the conformance.
+  /// Production still only ever reaches this from `handle(_:)`, already
+  /// MainActor-isolated by `engine.onEvent`'s `Task { @MainActor in }`.
+  func handleObservedEventInfoEnvelopeV2(_ event: some ObservedEventInfoEnvelopeV2) {
+    guard let envelope = event.verifiedEnvelope else {
+      // An unverified receipt carries no parsed identity: barnard's
+      // `verify` returns nothing for both a malformed container and a bad
+      // signature, so there is no event-code hash to key a candidate on.
+      // Counting it keeps the drop observable rather than silent.
+      handleUnverifiedEventInfoEnvelopeV2()
+      return
+    }
+    handleEventInfoEnvelopeV2(
+      peripheralId: event.peripheralId.uuidString,
+      eventDisplayName: envelope.eventDisplayName,
+      eventCodeHash: Data(envelope.eventCodeHash),
+      rawContainer: event.rawContainer,
+      verifiedEventIdHex: "0x" + Data(envelope.eventId).lowercaseHexString,
+      registryAgreement: { definition in
+        BarnardB005EnvelopeV2.registryAgreement(envelope, definition: definition) == .agrees
+      }
+    )
+  }
+
   /// Records a B005 v2 envelope barnard reported as `RADIO_SELF_VERIFIED`.
   ///
   /// Not `private`, and taking plain fields plus an agreement closure rather
-  /// than barnard's event type, for the same reason
-  /// `handleEventInfoHint(peripheralId:...)` does: `BarnardB005VerifiedEnvelope`
-  /// has no public initializer, so `BeidTests` could otherwise not drive this
-  /// path at all. Production code only ever reaches it from `handle(_:)`,
-  /// already MainActor-isolated by `engine.onEvent`'s `Task { @MainActor in }`.
+  /// than barnard's event type, for the reason
+  /// `handleEventInfoHint(peripheralId:...)` records. Production reaches it
+  /// only from `handleObservedEventInfoEnvelopeV2(_:)` just above, which is
+  /// where the mapping from the event's fields and the agreement closure now
+  /// live; tests that only need a hash and a container still call this
+  /// directly. Both entries are MainActor-isolated by `engine.onEvent`'s
+  /// `Task { @MainActor in }`.
   ///
   /// This records an observation and raises the hash's receiver tier. It never
   /// joins, never touches session state, and never assigns REGISTRY_VERIFIED
@@ -2418,9 +3387,13 @@ final class SensingCoordinator: ObservableObject {
     eventDisplayName: String,
     eventCodeHash: Data,
     rawContainer: Data,
+    verifiedEventIdHex: String? = nil,
     registryAgreement: @escaping (BarnardEventDefinitionV1) -> Bool,
     observedAtEpochMillis: Int64? = nil
   ) {
+    emitJoinStageDiagnostic(
+      joinDiagnosticLog, eventIdHex: verifiedEventIdHex, stage: "detection", outcome: "detected"
+    )
     let observedAt = observedAtEpochMillis ?? nearbyDiscoveryClock()
     let hash = eventCodeHash.lowercaseHexString
     // Asked before recording, because the reducer needs this envelope's own
@@ -2440,6 +3413,15 @@ final class SensingCoordinator: ObservableObject {
         observedAtEpochMillis: observedAt
       )
     guard update.acceptedHint else { return }
+    emitJoinStageDiagnostic(
+      joinDiagnosticLog,
+      eventIdHex: verifiedEventIdHex,
+      stage: "envelope_verification",
+      outcome: "success"
+    )
+    if let verifiedEventIdHex {
+      nearbyVerifiedEventIds[hash] = verifiedEventIdHex
+    }
     nearbyEnvelopeAgreements[hash] = registryAgreement
     // No second call for the late-arrival order: the record above already
     // acted on `agrees`, under the same guard the standalone agreement entry
@@ -2454,6 +3436,15 @@ final class SensingCoordinator: ObservableObject {
   /// identity at all -- so this tally is the only trace the drop leaves.
   /// Not `private`, for the same test-seam reason as the two handlers above.
   func handleUnverifiedEventInfoEnvelopeV2() {
+    emitJoinStageDiagnostic(
+      joinDiagnosticLog, eventIdHex: nil, stage: "detection", outcome: "detected"
+    )
+    emitJoinStageDiagnostic(
+      joinDiagnosticLog,
+      eventIdHex: nil,
+      stage: "envelope_verification",
+      outcome: "rejected_unverified"
+    )
     // Publishes the snapshot so the tally is observable, and stops there.
     // Deliberately not `publishNearbyEventDiscovery`: no candidate, source or
     // expiry time moved, so rebuilding from it and re-arming the expiry
@@ -2464,19 +3455,19 @@ final class SensingCoordinator: ObservableObject {
       .snapshot
   }
 
-  /// Publishes one snapshot and rearms the single expiry wake-up for the
-  /// earlier of source TTL or the first millisecond after a retained
-  /// definition's inclusive validity window. The latter mirrors Android's
-  /// native scheduling effect: shared remains the authority on joinability,
-  /// while native wakes SwiftUI when that time-dependent answer can change.
+  /// Publishes one snapshot and rearms the single wake-up for the earliest of
+  /// source TTL, a registry retry, or the first millisecond after a retained
+  /// definition's inclusive validity window. This mirrors Android's native
+  /// scheduling effect: shared remains the authority on joinability, while
+  /// native wakes SwiftUI when that time-dependent answer can change.
   private func publishNearbyEventDiscovery(
     _ snapshot: ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventCandidates,
     asOf now: Int64
   ) {
     nearbyEventCandidates = snapshot
-    // Mirrors the Android session's prune: a hash whose sources have expired
-    // keeps neither its cached agreement nor its cached definition, so neither
-    // map grows without bound across a long discovery session.
+    // Agreements and radio identities follow visible sources. Definitions
+    // follow shared registry evidence, which survives source eviction and
+    // prevents re-resolution when an evicted hash reappears (beid#523).
     var liveHashes = Set<String>()
     for index in 0..<snapshot.candidateCount {
       if let candidate = snapshot.candidateAt(index: index) {
@@ -2484,12 +3475,15 @@ final class SensingCoordinator: ObservableObject {
       }
     }
     nearbyEnvelopeAgreements = nearbyEnvelopeAgreements.filter { liveHashes.contains($0.key) }
-    nearbyVerifiedDefinitions = nearbyVerifiedDefinitions.filter { liveHashes.contains($0.key) }
+    nearbyVerifiedDefinitions = nearbyVerifiedDefinitions.filter {
+      nearbyDiscoveryStore.retainsVerifiedRegistryDefinitionForHashHex(hashHex: $0.key)
+    }
+    nearbyVerifiedEventIds = nearbyVerifiedEventIds.filter { liveHashes.contains($0.key) }
     republishRelayGateState()
     nearbyDiscoveryExpiryTask?.cancel()
     nearbyDiscoveryExpiryTask = nil
 
-    var nextExpiryAtEpochMillis = snapshot.nextExpiryAtEpochMillis
+    var nextWakeAtEpochMillis = snapshot.nextExpiryAtEpochMillis
     let nowEpochSeconds = now / 1_000
     for index in 0..<snapshot.candidateCount {
       guard
@@ -2498,10 +3492,13 @@ final class SensingCoordinator: ObservableObject {
         validUntilEpochSeconds >= nowEpochSeconds
       else { continue }
       let definitionExpiryAt = Self.firstEpochMillisAfter(validUntilEpochSeconds)
-      nextExpiryAtEpochMillis = min(nextExpiryAtEpochMillis ?? definitionExpiryAt, definitionExpiryAt)
+      nextWakeAtEpochMillis = min(nextWakeAtEpochMillis ?? definitionExpiryAt, definitionExpiryAt)
     }
-    guard let nextExpiryAtEpochMillis else { return }
-    let delayMillis = nextExpiryAtEpochMillis <= now ? 0 : nextExpiryAtEpochMillis - now
+    if let registryRetryAt = snapshot.nextRegistryRetryAtEpochMillis {
+      nextWakeAtEpochMillis = min(nextWakeAtEpochMillis ?? registryRetryAt, registryRetryAt)
+    }
+    guard let nextWakeAtEpochMillis else { return }
+    let delayMillis = nextWakeAtEpochMillis <= now ? 0 : nextWakeAtEpochMillis - now
     // `expiryAt` saturates at `Long.MAX_VALUE` in shared, so the nanosecond
     // conversion is done saturating rather than trapping.
     let delayNanos = UInt64(clamping: delayMillis).multipliedReportingOverflow(by: 1_000_000)
@@ -2662,8 +3659,11 @@ final class SensingCoordinator: ObservableObject {
     nearbyDiscoveryCallbackGeneration &+= 1
     nearbyRegistryRequests.forEach { $0.cancel() }
     nearbyRegistryRequests.removeAll()
+    nearbyEventDefinitionRequests.forEach { $0.cancel() }
+    nearbyEventDefinitionRequests.removeAll()
     nearbyEnvelopeAgreements.removeAll()
     nearbyVerifiedDefinitions.removeAll()
+    nearbyVerifiedEventIds.removeAll()
     nearbyDiscoveryExpiryTask?.cancel()
     nearbyDiscoveryExpiryTask = nil
     nearbyEventCandidates = ExportedKotlinPackages.org.levarac.parallax.discovery
@@ -2675,99 +3675,208 @@ final class SensingCoordinator: ObservableObject {
   private func resolveNearbyCandidates(
     _ snapshot: ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventCandidates
   ) {
-    guard let client = nearbyRegistryClient else { return }
     for index in 0..<snapshot.candidateCount {
       guard let candidate = snapshot.candidateAt(index: index) else { continue }
       let hash = candidate.eventCodeHashHex
+      let verifiedEventId = nearbyVerifiedEventIds[hash]
+      let canResolveCandidate = verifiedEventId != nil
+        ? eventJoinRegistry != nil
+        : nearbyRegistryClient != nil
+      guard canResolveCandidate else {
+        emitJoinStageDiagnostic(
+          joinDiagnosticLog,
+          eventIdHex: verifiedEventId,
+          stage: "registry_resolution",
+          outcome: "rejected_no_registry",
+          attempt: "none"
+        )
+        continue
+      }
       guard let attempt = ExportedKotlinPackages.org.levarac.parallax.discovery
         .beginNearbyEventRegistryResolutionFromHex(store: nearbyDiscoveryStore, eventCodeHashHex: hash)
       else { continue }
+      let attemptNumber = candidate.registryResolutionFailureCount + 1
+      emitJoinStageDiagnostic(
+        joinDiagnosticLog,
+        eventIdHex: nearbyVerifiedEventIds[hash],
+        stage: "registry_resolution",
+        outcome: "started",
+        attempt: String(describing: attemptNumber)
+      )
       let generation = nearbyDiscoveryCallbackGeneration
-      let lookup = client.resolveEventIdByCodeHash(hashHex: hash) { [weak self] resolution in
-        Task { @MainActor in
-          guard let self else { return }
-          guard generation == self.nearbyDiscoveryCallbackGeneration else { return }
-          guard ExportedKotlinPackages.org.levarac.parallax.discovery
-            .isNearbyEventRegistryResolutionAttemptActive(
-              store: self.nearbyDiscoveryStore,
-              attempt: attempt
-            )
-          else { return }
-          guard resolution.isSuccess, let eventID = resolution.eventIdHex else {
-            let result: ExportedKotlinPackages.org.levarac.parallax.discovery
-              .NearbyEventRegistryResolutionResult = resolution.errorCode == "event_code_lookup_not_found"
-              ? .NOT_REGISTERED : .LOOKUP_UNAVAILABLE
-            let update = ExportedKotlinPackages.org.levarac.parallax.discovery
-              .completeNearbyEventRegistryResolutionFromHex(
-                store: self.nearbyDiscoveryStore, attempt: attempt,
-                result: result, resolvedEventIdHex: nil,
-                verifiedDefinitionJoinMode: nil,
-                verifiedDefinitionEventIdHex: nil,
-                verifiedDefinitionEventCodeHashHex: nil,
-                envelopeAgreesWithRegistry: false,
-                // A lookup that did not route establishes no definition, so
-                // there is no digest and no block to retain (beid#374).
-                verifiedDefinitionHashHex: nil,
-                registryBlockHashHex: nil,
-                verifiedDefinitionValidFromEpochSeconds: nil,
-                verifiedDefinitionValidUntilEpochSeconds: nil
+      if let verifiedEventId {
+        // B005 v2 already carried Barnard's verified canonical Event ID.
+        // Route it directly to the definition read; the legacy operator hash
+        // lookup remains the v1 hint path below.
+        resolveNearbyEventDefinition(
+          eventIdHex: verifiedEventId,
+          hash: hash,
+          attempt: attempt,
+          attemptNumber: attemptNumber,
+          generation: generation
+        )
+      } else {
+        guard let client = nearbyRegistryClient else { continue }
+        let lookup = client.resolveEventIdByCodeHash(hashHex: hash) { [weak self] resolution in
+          Task { @MainActor in
+            guard let self else { return }
+            guard generation == self.nearbyDiscoveryCallbackGeneration else { return }
+            guard ExportedKotlinPackages.org.levarac.parallax.discovery
+              .isNearbyEventRegistryResolutionAttemptActive(
+                store: self.nearbyDiscoveryStore,
+                attempt: attempt
               )
-            self.publishNearbyEventDiscovery(update.snapshot, asOf: self.nearbyDiscoveryClock())
-            return
-          }
-          let verification = client.resolveEventDefinition(
-            eventIdHex: eventID,
-            pin: ExportedKotlinPackages.org.levarac.parallax.registry.safeRegistryReadPin(),
-            useTimeEpochSeconds: self.nearbyDiscoveryClock() / 1000
-          ) { [weak self] verified in
-            Task { @MainActor in
-              guard let self else { return }
-              guard generation == self.nearbyDiscoveryCallbackGeneration else { return }
-              guard ExportedKotlinPackages.org.levarac.parallax.discovery
-                .isNearbyEventRegistryResolutionAttemptActive(
-                  store: self.nearbyDiscoveryStore,
-                  attempt: attempt
-                )
-              else { return }
+            else { return }
+            guard resolution.isSuccess, let eventID = resolution.eventIdHex else {
               let result: ExportedKotlinPackages.org.levarac.parallax.discovery
-                .NearbyEventRegistryResolutionResult = verified.isSuccess
-                ? .VERIFIED : .VERIFICATION_UNAVAILABLE
-              let definition = verified.context.flatMap(Self.barnardDefinition(from:))
-              if result == .VERIFIED, let definition {
-                self.nearbyVerifiedDefinitions[hash] = definition
-              } else {
-                self.nearbyVerifiedDefinitions.removeValue(forKey: hash)
-              }
-              // Barnard owns the comparison. This decides only that it is
-              // asked with a definition this host read itself.
-              let agrees = definition.map { self.nearbyEnvelopeAgreements[hash]?($0) ?? false } ?? false
-              let update = ExportedKotlinPackages.org.levarac.parallax.discovery
+                .NearbyEventRegistryResolutionResult = resolution.errorCode == "event_code_lookup_not_found"
+                ? .NOT_REGISTERED : .LOOKUP_UNAVAILABLE
+              _ = ExportedKotlinPackages.org.levarac.parallax.discovery
                 .completeNearbyEventRegistryResolutionFromHex(
                   store: self.nearbyDiscoveryStore, attempt: attempt,
-                  result: result, resolvedEventIdHex: eventID,
-                  verifiedDefinitionJoinMode: verified.context?.joinMode,
-                  verifiedDefinitionEventIdHex: verified.context?.eventIdHex,
-                  verifiedDefinitionEventCodeHashHex: verified.context?.eventCodeHashHex,
-                  envelopeAgreesWithRegistry: agrees,
-                  // Retained so a later join can prove it is joining the
-                  // definition that promoted this candidate, not merely the
-                  // same event id (beid#374). Passed explicitly rather than
-                  // relying on the Kotlin default, because Swift Export's
-                  // handling of Kotlin default arguments is not something to
-                  // depend on unverified.
-                  verifiedDefinitionHashHex: verified.definitionHashHex,
-                  registryBlockHashHex: verified.blockHashHex,
-                  verifiedDefinitionValidFromEpochSeconds: verified.context?.validFrom.value,
-                  verifiedDefinitionValidUntilEpochSeconds: verified.context?.validUntil.value
+                  result: result, resolvedEventIdHex: nil,
+                  verifiedDefinitionJoinMode: nil,
+                  verifiedDefinitionEventIdHex: nil,
+                  verifiedDefinitionEventCodeHashHex: nil,
+                  envelopeAgreesWithRegistry: false,
+                  verifiedDefinitionHashHex: nil,
+                  registryBlockHashHex: nil,
+                  verifiedDefinitionValidFromEpochSeconds: nil,
+                  verifiedDefinitionValidUntilEpochSeconds: nil
                 )
-              self.publishNearbyEventDiscovery(update.snapshot, asOf: self.nearbyDiscoveryClock())
+              let completedAt = self.nearbyDiscoveryClock()
+              let armed = ExportedKotlinPackages.org.levarac.parallax.discovery
+                .refreshNearbyEventDiscovery(
+                  store: self.nearbyDiscoveryStore,
+                  nowEpochMillis: completedAt
+                )
+              self.publishNearbyEventDiscovery(armed.snapshot, asOf: completedAt)
+              self.logNearbyRegistryOutcome(
+                snapshot: armed.snapshot,
+                hash: hash,
+                eventIdHex: nil,
+                outcome: self.nearbyRegistryOutcome(result),
+                attempt: String(describing: attemptNumber)
+              )
+              self.resolveNearbyCandidates(armed.snapshot)
+              return
             }
+            self.resolveNearbyEventDefinition(
+              eventIdHex: eventID,
+              hash: hash,
+              attempt: attempt,
+              attemptNumber: attemptNumber,
+              generation: generation
+            )
           }
-          self.nearbyRegistryRequests.append(verification)
         }
+        nearbyRegistryRequests.append(lookup)
       }
-      nearbyRegistryRequests.append(lookup)
     }
+  }
+
+  private func resolveNearbyEventDefinition(
+    eventIdHex: String,
+    hash: String,
+    attempt: ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventRegistryResolutionAttempt,
+    attemptNumber: Int32,
+    generation: UInt64
+  ) {
+    guard let eventJoinRegistry else { return }
+    let verification = eventJoinRegistry.resolveEventDefinition(
+      eventIdHex: eventIdHex,
+      nowEpochSeconds: nearbyDiscoveryClock() / 1000
+    ) { [weak self] verified, _ in
+      Task { @MainActor in
+        guard let self else { return }
+        guard generation == self.nearbyDiscoveryCallbackGeneration else { return }
+        guard ExportedKotlinPackages.org.levarac.parallax.discovery
+          .isNearbyEventRegistryResolutionAttemptActive(
+            store: self.nearbyDiscoveryStore,
+            attempt: attempt
+          )
+        else { return }
+        let result: ExportedKotlinPackages.org.levarac.parallax.discovery
+          .NearbyEventRegistryResolutionResult = verified?.isSuccess == true
+          ? .VERIFIED : .VERIFICATION_UNAVAILABLE
+        let definition = verified?.context.flatMap(Self.barnardDefinition(from:))
+        if result == .VERIFIED, let definition {
+          self.nearbyVerifiedDefinitions[hash] = definition
+        } else {
+          self.nearbyVerifiedDefinitions.removeValue(forKey: hash)
+        }
+        let agrees = definition.map { self.nearbyEnvelopeAgreements[hash]?($0) ?? false } ?? false
+        _ = ExportedKotlinPackages.org.levarac.parallax.discovery
+          .completeNearbyEventRegistryResolutionFromHex(
+            store: self.nearbyDiscoveryStore, attempt: attempt,
+            result: result, resolvedEventIdHex: eventIdHex,
+            verifiedDefinitionJoinMode: verified?.context?.joinMode,
+            verifiedDefinitionEventIdHex: verified?.context?.eventIdHex,
+            verifiedDefinitionEventCodeHashHex: verified?.context?.eventCodeHashHex,
+            envelopeAgreesWithRegistry: agrees,
+            verifiedDefinitionHashHex: verified?.definitionHashHex,
+            registryBlockHashHex: verified?.blockHashHex,
+            verifiedDefinitionValidFromEpochSeconds: verified?.context?.validFrom.value,
+            verifiedDefinitionValidUntilEpochSeconds: verified?.context?.validUntil.value
+          )
+        let completedAt = self.nearbyDiscoveryClock()
+        let armed = ExportedKotlinPackages.org.levarac.parallax.discovery
+          .refreshNearbyEventDiscovery(
+            store: self.nearbyDiscoveryStore,
+            nowEpochMillis: completedAt
+          )
+        self.publishNearbyEventDiscovery(armed.snapshot, asOf: completedAt)
+        self.logNearbyRegistryOutcome(
+          snapshot: armed.snapshot,
+          hash: hash,
+          eventIdHex: eventIdHex,
+          outcome: self.nearbyRegistryOutcome(result),
+          attempt: String(describing: attemptNumber)
+        )
+        self.resolveNearbyCandidates(armed.snapshot)
+      }
+    }
+    nearbyEventDefinitionRequests.append(verification)
+  }
+
+  private func nearbyRegistryOutcome(
+    _ result: ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventRegistryResolutionResult
+  ) -> String {
+    switch result {
+    case .VERIFIED:
+      return "success"
+    case .LOOKUP_UNAVAILABLE:
+      return "rejected_lookup_unavailable"
+    case .NOT_REGISTERED:
+      return "rejected_not_registered"
+    case .VERIFICATION_UNAVAILABLE:
+      return "rejected_verification_unavailable"
+    default:
+      return "rejected_unknown"
+    }
+  }
+
+  private func logNearbyRegistryOutcome(
+    snapshot: ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventCandidates,
+    hash: String,
+    eventIdHex: String?,
+    outcome: String,
+    attempt: String
+  ) {
+    var retryAtEpochMillis: Int64?
+    for index in 0..<snapshot.candidateCount {
+      guard let candidate = snapshot.candidateAt(index: index), candidate.eventCodeHashHex == hash else { continue }
+      retryAtEpochMillis = candidate.registryRetryAtEpochMillis
+      break
+    }
+    emitJoinStageDiagnostic(
+      joinDiagnosticLog,
+      eventIdHex: eventIdHex,
+      stage: "registry_resolution",
+      outcome: outcome,
+      attempt: attempt,
+      retryAtEpochMillis: retryAtEpochMillis
+    )
   }
 
   /// Builds barnard's `BarnardEventDefinitionV1` from a verified registry read.
@@ -2844,8 +3953,8 @@ final class SensingCoordinator: ObservableObject {
   /// `applyPhaseDecision`).
   private func beginEventFoundSessionState(_ session: EventSession) {
     resetSessionState()
-    let eventSigningKey = sensingCryptography.eventSigningPublicKey(eventCode: session.id)
-    let ownerKey = sensingCryptography.ownerPublicKey()
+    guard let eventSigningKey = resolvedEventSigningPublicKey(eventCode: session.id) else { return }
+    guard let ownerKey = resolvedOwnerPublicKey() else { return }
     let salt = Data(randomSource.randomBytes(count: 16))
     activeCommit = EventCommitment.compute(eventSigningKey: eventSigningKey, ownerKey: ownerKey, salt: salt)
   }
@@ -2948,9 +4057,10 @@ final class SensingCoordinator: ObservableObject {
       else {
         return nil
       }
+      guard let ownerPublicKey = resolvedOwnerPublicKey() else { return nil }
       message = BindingMessage(
         walletAddress: walletAddressBytes,
-        ownerPublicKey: sensingCryptography.ownerPublicKey(),
+        ownerPublicKey: ownerPublicKey,
         chainId: numericChainId,
         nonce: Data(randomSource.randomBytes(count: 16)),
         issuedAt: BindingMessage.canonicalIssuedAt(Date())
@@ -3039,12 +4149,17 @@ final class SensingCoordinator: ObservableObject {
       break
     }
 
-    guard
-      let ackSignature = sensingCryptography.signWalletAcknowledgement(
+    let acknowledgement: SensingRecoverableSignature?
+    do {
+      acknowledgement = try sensingCryptography.signWalletAcknowledgement(
         walletAddress: message.walletAddress,
         walletSignature: walletSignatureBytes
       )
-    else {
+    } catch {
+      ownerKeyOperationFailure = .unavailable
+      return .notVerified
+    }
+    guard let ackSignature = acknowledgement else {
       return .notVerified
     }
 
@@ -3073,11 +4188,14 @@ final class SensingCoordinator: ObservableObject {
       break
     }
 
+    guard let eventSigningKey = resolvedEventSigningPublicKey(eventCode: event.id) else {
+      return .notVerified
+    }
     let record = BindingRecord(
       proofId: proofId,
       eventCode: event.id,
       walletAddress: walletAddress,
-      eventSigningPublicKey: sensingCryptography.eventSigningPublicKey(eventCode: event.id),
+      eventSigningPublicKey: eventSigningKey,
       ownerPublicKey: message.ownerPublicKey,
       chainId: message.chainId,
       nonce: message.nonce,
@@ -3105,21 +4223,42 @@ final class SensingCoordinator: ObservableObject {
     pendingBindingMessage = nil
   }
 
-  /// The wallet declined, or a transport/timeout error occurred. Distinct
+  /// The binding attempt failed: the wallet declined, a transport/timeout
+  /// error occurred, or the returned signature did not verify. Distinct
   /// from `declineBinding()`: this is the round trip failing, not the user
-  /// dismissing the sheet before starting one.
-  func failBinding(reason: String) {
+  /// dismissing the sheet before starting one. `retryable` is `false` only
+  /// when retrying cannot succeed (the ERC-6492 smart-wallet result,
+  /// beid#382), so the sheet offers Close instead of Try Again.
+  func failBinding(reason: String, retryable: Bool) {
     pendingBindingMessage = nil
-    bindingState = .failed(reason: reason)
+    bindingState = .failed(reason: reason, retryable: retryable)
   }
 
   /// The user closed the sheet without completing a binding (decline,
   /// swipe-dismiss, or backing out of a failure) — wallet is optional
-  /// (DESIGN.md §1), so this only resets `bindingState`, never `phase`;
+  /// (DESIGN.md §1), so this only touches `bindingState`, never `phase`;
   /// recording keeps running untouched. Re-offered next foreground per
   /// §5.6, never re-shown mid-session on its own.
+  ///
+  /// Narrowing of §5.6: a non-retryable failure is not re-offered for the
+  /// rest of the session (beid#591).
+  ///
+  /// Backing out of a non-retryable failure (beid#382's Close, the Cancel
+  /// toolbar button, or the sheet's `onDisappear`; beid#591) leaves
+  /// `bindingState` as is. `ScanFlowView` only re-presents the sheet from
+  /// `.pendingConnect`, so the sheet is not re-offered for the rest of the
+  /// session; `resetSessionState()` clears it at session end. A retryable
+  /// failure still goes straight to `.pendingConnect`, never through
+  /// `.none`. Idempotent, so Close followed by the sheet's `onDisappear`
+  /// lands on the same state as a single call.
+  ///
+  /// `pendingBindingMessage` is always discarded first, even when
+  /// `bindingState` is left as is (beid#316).
   func declineBinding() {
     pendingBindingMessage = nil
+    if case .failed(_, retryable: false) = bindingState {
+      return
+    }
     if let event = currentBindingEvent {
       bindingState = .pendingConnect(event)
     } else {
@@ -3356,6 +4495,19 @@ final class SensingCoordinator: ObservableObject {
     // submission runtime is independent of the legacy WindowReport bytes.
     let closingPeerRpids = currentWindowRpids
     let closingReporterRpid = currentWindowReporterRpid
+    // beid#701: link the window to this session's Proof before the capture
+    // exists, so a capture finalised after a relaunch is already linked. A
+    // window can only reach here after `.recording`, and `activeProofId` is
+    // cleared together with that state, so the Proof is this session's. No
+    // runtime means no report to join, so no link. A failed link write
+    // leaves the report unlinked for good and never holds up the capture.
+    if reportSubmissionRuntime != nil, let proofId = activeProofId, let reportProofLinkStore {
+      do {
+        try reportProofLinkStore.add(windowId: currentWindowId, proofId: proofId)
+      } catch {
+        Self.ledgerLog.error("Unable to persist a report-to-proof link; the report stays unlinked")
+      }
+    }
     reportSubmissionRuntime?.captureAndQueueWindow(
       id: currentWindowId,
       eventCode: eventCode,
@@ -3379,7 +4531,13 @@ final class SensingCoordinator: ObservableObject {
         peerRpids: closingPeerRpids,
         commit: commit
       )
-      let signature = sensingCryptography.signWindowReport(eventCode: eventCode, bytes: payload)
+      let signature: SensingRecoverableSignature
+      do {
+        signature = try sensingCryptography.signWindowReport(eventCode: eventCode, bytes: payload)
+      } catch {
+        eventSigningKeyFailure = .unavailable
+        return
+      }
       let report = WindowReport(
         id: currentWindowId,
         eventCode: eventCode,
@@ -3401,6 +4559,9 @@ final class SensingCoordinator: ObservableObject {
         observationReference = try windowReportStore.add(report)
         currentWindowObservationReference = observationReference
       } catch {
+        #if DEBUG
+        Self.ledgerLog.debug("window_close outcome=failure_report_persist")
+        #endif
         if let dropped = windowReportRedeliveryBuffer.enqueue(report) {
           Self.ledgerLog.error("Dropped the newest pending window report after reaching redelivery capacity: \(dropped.id, privacy: .public)")
         } else {
@@ -3419,10 +4580,16 @@ final class SensingCoordinator: ObservableObject {
           persistedObservationReference: observationReference
         )
       } catch {
+        #if DEBUG
+        Self.ledgerLog.debug("window_close outcome=failure_ledger_persist")
+        #endif
         Self.ledgerLog.error("Unable to persist a closed shared-ledger window: \(error, privacy: .public)")
         recordLedgerDegradation(error)
       }
     }
+    #if DEBUG
+    Self.ledgerLog.debug("window_close outcome=report_saved peer_count=\(closingPeerRpids.count, privacy: .public)")
+    #endif
     clearCurrentWindowState()
   }
 
@@ -3489,18 +4656,26 @@ final class SensingCoordinator: ObservableObject {
     eninEnd: UInt64
   ) -> SelfProofRecord? {
     let eventIdHash = EventIdHash.compute(eventCode: eventCode)
-    let eventSigningPublicKey = sensingCryptography.eventSigningPublicKey(eventCode: eventCode)
-    let ownerPublicKey = sensingCryptography.ownerPublicKey()
-    guard
-      let signature = sensingCryptography.signSelfProof(
+    guard let eventSigningPublicKey = resolvedEventSigningPublicKey(eventCode: eventCode) else { return nil }
+    guard let ownerPublicKey = resolvedOwnerPublicKey() else { return nil }
+    let signature: SensingRecoverableSignature?
+    do {
+      signature = try sensingCryptography.signSelfProof(
         eventIdHash: eventIdHash,
         eventSigningPublicKey: eventSigningPublicKey,
         eninStart: eninStart,
         eninEnd: eninEnd
-      )
-    else {
+        )
+      } catch {
+      ownerKeyOperationFailure = .unavailable
       return nil
     }
+    guard let signature else {
+      return nil
+    }
+    #if DEBUG
+    Self.ledgerLog.debug("self_proof outcome=signature_created")
+    #endif
 
     return SelfProofRecord(
       proofId: proofId,
@@ -3594,6 +4769,57 @@ final class SensingCoordinator: ObservableObject {
       try sessionAggregateSnapshotStore.persist(aggregate: aggregate, proofId: proofId)
     } catch {
       Self.ledgerLog.error("Unable to persist the session aggregate snapshot: \(error, privacy: .public)")
+    }
+  }
+
+  // MARK: - Sigil presence (beid#653)
+
+  /// Supplies one CSPRNG token per display id first seen since the last call.
+  /// Shared decides which display ids need one and assigns them; this only
+  /// draws the bytes. A failed draw assigns nothing: the next observation
+  /// tries again, and a record left with an untokened peer is never written
+  /// (never a zero token).
+  ///
+  /// Reads nothing but the aggregation rows it shares with the counts, and
+  /// writes nothing but the in-memory session, so it adds no input to any
+  /// window report, ledger entry, signature or submission.
+  private func topUpSigilPresenceTokens() {
+    let observations = aggregationRuntime.observations
+    let needed = Int(
+      BeidSharedKit.sigil.sigilPresenceTokensNeeded(
+        session: sigilPresenceSession,
+        observations: observations
+      )
+    )
+    for _ in 0..<needed {
+      guard let token = sigilPresenceTokenSource.nextToken() else { return }
+      _ = BeidSharedKit.sigil.addSigilPresenceToken(
+        session: sigilPresenceSession,
+        observations: observations,
+        token: token
+      )
+    }
+  }
+
+  /// Stores this session's Sigil presence for its Proof, with the same gate
+  /// and the same best-effort failure handling as
+  /// `persistSessionAggregateSnapshotIfNeeded()`, and in the same position:
+  /// before `resetSessionState()` drops the session. The log line carries
+  /// only `SigilPresenceStoreError`, which has no payload by design.
+  private func persistSigilPresenceIfNeeded() {
+    guard let proofId = activeProofId, sessionAggregate != nil else { return }
+    do {
+      try sigilPresenceStore.persist(
+        session: sigilPresenceSession,
+        observations: aggregationRuntime.observations,
+        proofId: proofId
+      )
+    } catch let error as SigilPresenceStoreError {
+      Self.ledgerLog.error("Unable to persist the Sigil presence: \(String(describing: error), privacy: .public)")
+    } catch {
+      // A file-system error from the atomic write: logged by type only, so
+      // no path or payload reaches the log.
+      Self.ledgerLog.error("Unable to write the Sigil presence file: \(String(describing: type(of: error)), privacy: .public)")
     }
   }
 
@@ -3733,6 +4959,7 @@ final class SensingCoordinator: ObservableObject {
     stopRoute: ScanFlowContent.Route?
   ) {
     demoTask?.cancel()
+    guard prepareDeviceSecret(prepareEngine: false) else { return }
     let session = EventSession(
       id: scenario.event.id,
       name: scenario.event.name,
@@ -3994,14 +5221,26 @@ final class SensingCoordinator: ObservableObject {
   /// store-touching calls.
   private func drainQueuedDetectionsAfterLoad() {
     let queued = queuedDetectionsWhileLoading
+    var signalSamples = queuedSignalStrengthWhileLoading[...]
     queuedDetectionsWhileLoading = []
-    for detection in queued {
+    queuedSignalStrengthWhileLoading = []
+    for (index, detection) in queued.enumerated() {
+      // Samples that arrived before this detection, in arrival order. RSSI
+      // goes only to its sibling handler, never into `handleDetection`.
+      while let sample = signalSamples.first, sample.afterQueuedDetections <= index {
+        signalSamples.removeFirst()
+        handleSignalStrength(rssi: sample.rssi, detectedDisplayId: sample.detectedDisplayId, at: sample.timestamp)
+      }
       handleDetection(
         enin: detection.enin,
         rpid: detection.rpid,
         detectedDisplayId: detection.detectedDisplayId,
-        reporterRpid: detection.reporterRpid
+        reporterRpid: detection.reporterRpid,
+        observedAt: detection.observedAt
       )
+    }
+    for sample in signalSamples {
+      handleSignalStrength(rssi: sample.rssi, detectedDisplayId: sample.detectedDisplayId, at: sample.timestamp)
     }
   }
 

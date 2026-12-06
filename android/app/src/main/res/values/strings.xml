@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">beid</string>
-
     <!-- Screen 01: Welcome (mirrors iOS's WelcomeView). -->
     <string name="welcome_title">beid</string>
     <string name="welcome_subtitle">Prove you were there. Automatically.</string>
@@ -27,18 +26,45 @@
     <string name="bluetooth_off_open_settings_button">Open Settings</string>
     <string name="bluetooth_off_turned_on_button">I\'ve turned it on</string>
 
+    <!-- Screen 04: Bluetooth permission denied recovery. -->
+    <string name="bluetooth_denied_title">Bluetooth permission required</string>
+    <string name="bluetooth_denied_message">This feature requires Bluetooth permission.</string>
+    <string name="bluetooth_denied_open_settings_button">Open Settings</string>
+    <string name="bluetooth_denied_check_again_button">I\'ve granted it</string>
+
+    <string name="home_title">Home</string>
+    <string name="home_collection_title">Your collection</string>
+    <string name="home_collection_empty">Recorded events appear here. Join a nearby event above to start collecting.</string>
+    <plurals name="home_record_count">
+        <item quantity="one">%d record</item>
+        <item quantity="other">%d records</item>
+    </plurals>
     <string name="event_join_title">Join an event</string>
+    <string name="event_join_account_action">Open account</string>
+    <string name="event_join_discovery_heading">Find an event nearby</string>
+    <string name="event_join_discovery_supporting">beid looks for a verified event automatically while you are nearby.</string>
     <string name="event_join_code_label">Event code</string>
+    <string name="event_join_code_helper">Paste the code from the organizer if discovery is unavailable.</string>
+    <string name="event_join_back_action">Back</string>
     <string name="event_join_button">Join event</string>
+    <string name="event_join_bind_wallet">Bind MetaMask wallet</string>
     <string name="event_join_status_idle">Enter the event code shared by the organizer.</string>
     <string name="event_join_status_requesting_permission">Requesting Bluetooth permission…</string>
     <string name="event_join_status_verifying_registry">Checking the event registration…</string>
     <string name="event_join_status_sensing">Sensing for nearby peers…</string>
     <string name="event_join_status_permission_denied">beid needs Bluetooth permission to sense nearby peers. Open Settings to grant it.</string>
+    <!-- beid#464 device-clock preflight. Same copy as iOS clock.preflight.* keys. -->
+    <string name="clock_preflight_over_title">This device\'s clock is off</string>
+    <string name="clock_preflight_over_body">beid can\'t trust event times while the clock is wrong. Turn on automatic date and time in Settings, then check again.</string>
+    <string name="clock_preflight_undeterminable_title">Couldn\'t check this device\'s clock</string>
+    <string name="clock_preflight_undeterminable_body">beid couldn\'t compare the clock with the network, so event times can\'t be trusted yet. Check your connection, then try again.</string>
+    <string name="clock_preflight_retry">Check again</string>
     <string name="event_join_open_settings">Open Settings</string>
     <string name="event_join_error_empty_code">Enter an event code to continue. Ask the event organizer for it.</string>
     <string name="event_join_error_join_failed">beid couldn\'t join that event. Check the code and try again.</string>
+    <string name="event_join_nearby_events_omitted">Some nearby events are not shown.</string>
     <string name="event_join_searching_nearby">Searching for nearby events…</string>
+    <string name="event_join_no_nearby_title">No joinable event found nearby</string>
     <!-- Shown under "Searching…" from the start. Reworded in beid#463: it used to send the participant to Account, which was the only place the code field lived. It is no longer the best route once the search gives up — a button appears here — so this no longer names a destination. -->
     <string name="event_join_rescue_guidance">If no event appears, you can enter its code instead.</string>
     <!-- beid#463 rescue route. Shown once the radio search has run its course without finding an event this device can join. Address the participant, not the device: they have been staring at a spinner and do not know whether the problem is the venue, their phone, or them. -->
@@ -62,9 +88,19 @@
     <string name="event_join_validity_period">Valid from %1$d to %2$d</string>
     <string name="event_join_not_joinable_yet">Waiting for event verification</string>
     <string name="event_join_selected">Selected</string>
+    <string name="event_join_candidate_verified">Ready to join</string>
+    <string name="event_join_candidate_unverified">Checking</string>
+    <!-- Card status pill: a registry read for this beacon failed and the app is still trying. Kept as short as the other pill labels because it shares their one-line row. -->
+    <string name="event_join_candidate_retrying">Retrying</string>
+    <!-- Card status pill: the operator lookup answered that this beacon's event code is not registered. Not a network problem. -->
+    <string name="event_join_candidate_not_registered">Not registered</string>
+    <!-- Card body line, shown under a card that failed verification at least once. Says the app keeps trying so the user does not restart the scan. -->
+    <string name="event_join_verification_retrying">Could not verify this event yet. Still trying.</string>
+    <!-- Card body line: the lookup succeeded and answered that this event is unknown to the registry. The app keeps checking in case it is registered while the beacon is still nearby. -->
+    <string name="event_join_verification_not_registered">This event is not registered. Still checking.</string>
+    <string name="event_join_join_affordance">Join this event</string>
 
     <!-- Peer first detected but not yet confirmed as a real event (below the confirm threshold). -->
-    <string name="event_join_status_event_found">Event found — waiting to confirm…</string>
     <string name="event_join_status_recording">Recording</string>
     <!-- "Signal lost" here is our own manual/simulated trigger, not a real Bluetooth radio outage. -->
     <string name="event_join_status_signal_lost">Signal lost — recording paused</string>
@@ -75,25 +111,45 @@
     <string name="event_join_status_pill_paused">Sensing paused</string>
     <!-- Verb: resumes a paused recording session in place, does not restart it. -->
     <string name="event_join_resume_sensing">Resume</string>
-    <!-- Manual affordance standing in for real signal-loss detection, which does not exist yet on Android. -->
+    <!-- Debug builds only (beid#651): manual trigger that pauses recording as if the event signal were lost. -->
     <string name="event_join_simulate_signal_lost">Simulate signal lost</string>
 
     <!-- Scan flow (beid#336): Sensing/Event Found/Recording/Signal Lost full-screen bodies shown inside EventJoinScreen once a session reaches EventJoinUiState.Sensing — mirrors iOS's ScanFlowView (screens 05-07/06d). -->
     <string name="scan_sensing_message">Walk into an event — it will show up here automatically.</string>
+    <string name="scan_sensing_heading">Looking for a nearby event</string>
+    <string name="scan_close">Close</string>
+    <string name="scan_stop_heading">Stop sensing?</string>
+    <string name="scan_stop_message">Stop sensing to seal and keep what you\'ve recorded on this phone. You can sense this event again later.</string>
+    <string name="scan_stop_so_far">SO FAR</string>
+    <string name="scan_stop_mutual">MUTUAL</string>
+    <string name="scan_stop_detected">DETECTED</string>
+    <string name="scan_stop_windows">WINDOWS</string>
+    <string name="scan_stop_confirm">Stop and keep record</string>
+    <string name="scan_stop_keep_sensing">Keep sensing</string>
+    <string name="scan_stop_since">since %1$s</string>
     <string name="scan_event_found_title">Event Found</string>
     <string name="scan_event_found_message">Verification starts automatically — stay nearby</string>
+    <string name="scan_event_found_status">Checking event details</string>
     <!-- One-time entrance-ceremony header shown the instant Recording begins, mirrors iOS's retired ProofCollectedView copy. -->
     <string name="scan_recording_ceremony_title">Proof Collected</string>
     <string name="scan_recording_ceremony_subtitle">Added to your collection.</string>
+    <string name="scan_recording_heading">Recording your participation</string>
+    <string name="scan_recording_supporting">Keep beid open nearby while it collects proof from other devices.</string>
     <string name="scan_signal_lost_title">Signal Lost</string>
     <!-- %1$s is the event code — Android's ScanEventSession has no event display name yet (see beid#336's data-gap note), unlike iOS's richer EventSession.name. -->
     <string name="scan_signal_lost_message">beid lost the connection to %1$s. Move closer and we\'ll pick it back up automatically.</string>
+    <string name="scan_signal_lost_supporting">Your progress is saved. Move closer, then resume this session.</string>
 
     <!-- Reused for both the nav entry-point label on EventJoinScreen (tap target that opens the Account screen) and the Account screen's own title, so both say the same word. -->
     <string name="account_title">Account</string>
     <string name="account_manual_event_code_button">Enter event code</string>
 
-    <!-- Screen 09-equivalent: Account (mirrors iOS's AccountSheetView, minus wallet/Venue Device/Past Events — see beid#126). -->
+    <!-- Screen 09-equivalent: Account. Wallet address text remains reference-only; connection starts from Recording. -->
+    <string name="account_wallet_reference_title">Last connected wallet (reference only)</string>
+    <string name="account_wallet_optional">No wallet connected. Wallet connection is optional.</string>
+    <string name="account_wallet_reference_value">%1$s · Chain %2$d</string>
+    <string name="account_wallet_restored_reference_note">Restored from this device. Approve in MetaMask before it can be used.</string>
+    <string name="account_wallet_live_reference_note">Reported by the live MetaMask session. Binding is still verified from the signature.</string>
     <string name="account_bluetooth_label">Bluetooth</string>
     <!-- Bluetooth status badge text: the phone's Bluetooth radio is powered on. Not "in use" or "connected to a device" — just radio power state. -->
     <string name="account_bluetooth_status_on">Active</string>
@@ -105,12 +161,14 @@
     <string name="account_leave_event_button">Leave Event</string>
     <!-- Nav row on the Account screen (mirrors iOS's AccountSheetView "Past Events" row) that opens the Records screen. -->
     <string name="account_records_button">Records</string>
+    <string name="account_venue_broadcast_button">Venue broadcast</string>
     <!-- %1$s is the build version, e.g. "1.0.0 (1234+1000000091)". Not copy: do not translate the value. -->
     <string name="account_version_label">Version %1$s</string>
 
     <!-- Records screen (beid#121): flat, reverse-chronological list of collected proofs, reached from Account. Reduced scope — no event grouping, no tap-to-detail; see RecordsScreen.kt's kdoc. -->
     <string name="records_title">Records</string>
     <!-- Empty state, shown when this device has never recorded a proof. -->
+    <string name="records_empty_title">Nothing collected yet</string>
     <string name="records_empty_message">Proofs you collect will appear here.</string>
     <!-- Signature status pill — no self-proof or binding evidence recorded yet for this proof. -->
     <string name="records_signature_status_not_signed">Not yet signed</string>
@@ -128,9 +186,22 @@
     </plurals>
     <string name="today_summary_empty_title">No proofs yet today</string>
     <string name="today_summary_empty_message">Proofs you collect today will show up here.</string>
-    <string name="today_summary_submission_title">Submission</string>
-    <string name="today_summary_submission_enabled">Not sent yet.</string>
-    <string name="today_summary_submission_disabled">Sending isn\'t turned on for this build.</string>
+    <string name="today_summary_submission_title">Sending status · All saved observations</string>
+    <string name="today_summary_submission_unavailable">Sending status is unavailable.</string>
+    <string name="today_summary_submission_empty">No reports waiting to be sent.</string>
+    <string name="today_summary_submission_empty_label">Up to date</string>
+    <string name="today_summary_submission_queued">Waiting to send: %1$d</string>
+    <string name="today_summary_submission_queued_label">Queued</string>
+    <string name="today_summary_submission_sending">Awaiting confirmation: %1$d</string>
+    <string name="today_summary_submission_sending_label">Sending</string>
+    <string name="today_summary_submission_retrying">Waiting to retry: %1$d</string>
+    <string name="today_summary_submission_retrying_label">Retrying</string>
+    <string name="today_summary_submission_stopped">Sending stopped: %1$d</string>
+    <string name="today_summary_submission_stopped_label">Stopped</string>
+    <string name="today_summary_submission_recovery">Saved observations are kept on this device. Check with the event organizer before trying again.</string>
+    <string name="today_summary_submission_recovery_label">Saved on device</string>
+    <string name="today_summary_submission_accepted">Received by the operator: %1$d</string>
+    <string name="today_summary_submission_accepted_label">Accepted</string>
 
     <!-- Record detail screen (beid#122), reached by tapping a Records row. Own per-row vocabulary — never reuses records_signature_status_* (the list's derived-pill vocabulary) and never claims "Verified" (beid#144 is unowned; beid#240). -->
     <!-- Metric row label paired with a device count. "Devices", not people: distinct nearby devices sensed during the event, each counted once however long it stayed. Does not imply mutual/reciprocal confirmation. Matches iOS's "detail.devicesSensed.label" wording on its own Proof Detail screen. -->
@@ -147,4 +218,49 @@
     <string name="record_detail_recorded">Recorded</string>
     <!-- Trailing value for an independent row above with nothing to show yet — either the capability doesn\'t exist in the product yet, or it exists but hasn\'t happened for this proof yet. Means there is nothing to report, not that an attempt was made and failed; never an error/warning/declined state. -->
     <string name="record_detail_not_yet_available">Not yet available</string>
+    <string name="event_join_owner_key_unavailable">Your identity key could not be opened. Your existing identity has been preserved. Try joining again after unlocking this device. If this continues, keep the app and its data and contact support.</string>
+    <string name="account_support_share">Share support information</string>
+    <string name="account_support_description">Includes app version, recent states and failure reasons from this app session. Choose who to share it with.</string>
+    <string name="account_support_unavailable">Sharing is unavailable. Try again later.</string>
+
+    <!-- Venue pack and link input (Android side of beid#597). -->
+    <string name="venue_title">Venue broadcast</string>
+    <string name="venue_current_pack">Current pack</string>
+    <string name="venue_no_pack">No pack yet. Paste the link the organiser gave you, or scan its QR code.</string>
+    <string name="venue_link_label">Venue link</string>
+    <string name="venue_use_link">Use this link</string>
+    <string name="venue_scan">Scan QR code</string>
+    <string name="venue_scanning">Reading QR code…</string>
+    <string name="venue_scan_unavailable">QR scanning is not available in this build. Paste the link instead.</string>
+    <string name="venue_start">Start broadcasting</string>
+    <string name="venue_refresh">Refresh pack</string>
+    <string name="venue_stop">Stop</string>
+    <string name="venue_ready">Ready</string>
+    <string name="venue_requested">Asked to broadcast</string>
+    <string name="venue_requested_until">Requested until %1$s</string>
+    <string name="venue_radio_unconfirmed">The system has not confirmed it is on air.</string>
+    <string name="venue_valid">Valid %1$s – %2$s</string>
+    <string name="venue_pending_pack">New pack checked. Refresh to use it.</string>
+    <string name="venue_link_event">Link event: %1$s</string>
+    <string name="venue_getting">Getting the pack.</string>
+    <string name="venue_checking">Checking the pack.</string>
+    <string name="venue_waiting_bluetooth">Waiting for Bluetooth permission.</string>
+    <string name="venue_checked">Pack checked. Start broadcasting when ready.</string>
+    <string name="venue_link_unreadable">That is not a venue link. Paste the whole link, including everything after the #.</string>
+    <string name="venue_address_missing">This link names an event but does not say where to get its pack.</string>
+    <string name="venue_address_unsupported">The pack must use a secure HTTPS address.</string>
+    <string name="venue_fetch_failed">The pack could not be downloaded. Try again.</string>
+    <string name="venue_link_pack_mismatch">The link and the pack do not agree. Ask the organiser for a current link.</string>
+    <string name="venue_verification_failed">The pack could not be verified.</string>
+    <string name="venue_not_started">This event has not started yet.</string>
+    <string name="venue_expired">This pack’s current period has ended. Refresh it.</string>
+    <string name="venue_no_current_period">This pack covers no part of right now.</string>
+    <string name="venue_period_rejected">The part of this pack covering right now did not check out.</string>
+    <string name="venue_event_updated">This event has been updated. Ask the organiser for a current link.</string>
+    <string name="venue_clock_unavailable">This device’s clock is unavailable, so broadcasting cannot be scheduled.</string>
+    <string name="venue_record_unavailable">The event record could not be reached, so permission to broadcast could not be checked.</string>
+    <string name="venue_cannot_broadcast">This pack cannot broadcast now. Ask the organiser for a current link.</string>
+    <string name="venue_bluetooth_permission">Bluetooth permission is needed to broadcast.</string>
+    <string name="venue_radio_failed">The radio could not start.</string>
+    <string name="venue_stopped">Broadcast stopped.</string>
 </resources>

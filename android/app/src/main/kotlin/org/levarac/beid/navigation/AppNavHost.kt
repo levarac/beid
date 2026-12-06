@@ -1,10 +1,18 @@
 package org.levarac.beid.navigation
 
 import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.widget.Toast
 import android.provider.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -14,24 +22,32 @@ import androidx.navigation.navArgument
 import java.util.UUID
 import org.levarac.beid.onboarding.OnboardingPreferences
 import org.levarac.beid.persistence.ProofRecordStore
+import org.levarac.beid.persistence.SessionAggregateSnapshotStore
+import org.levarac.beid.sensing.BluetoothPermissionState
 import org.levarac.beid.sensing.BluetoothRadioMonitor
 import org.levarac.beid.sensing.EventJoinSession
+import org.levarac.beid.sensing.WalletConnectorState
 import org.levarac.beid.ui.screens.AccountRoute
+import org.levarac.beid.ui.screens.BluetoothDeniedScreen
 import org.levarac.beid.ui.screens.BluetoothOffScreen
 import org.levarac.beid.ui.screens.BluetoothPermissionScreen
-import org.levarac.beid.ui.screens.EventJoinRoute
+import org.levarac.beid.ui.screens.HomeRoute
 import org.levarac.beid.ui.screens.ManualEventCodeRoute
 import org.levarac.beid.ui.screens.RecordDetailRoute
 import org.levarac.beid.ui.screens.RecordsRoute
 import org.levarac.beid.ui.screens.TodaySummaryRoute
 import org.levarac.beid.ui.screens.WelcomeScreen
+import org.levarac.beid.venue.VenueActivity
+import org.levarac.beid.R
+import org.levarac.beid.support.SupportDiagnostics
+import org.levarac.beid.support.supportShareIntent
 
 /**
  * Root navigation scaffold — the Compose-Navigation equivalent of iOS's
  * `RootView` + `AppCoordinator`. Onboarding (Welcome → BluetoothPermission →
- * Home/BluetoothOff) mirrors `AppCoordinator`'s guestFirst path
+ * Home/BluetoothOff/BluetoothDenied) mirrors `AppCoordinator`'s guestFirst path
  * (`beginOnboarding()` → `requestBluetoothPermission()` →
- * `evaluateBluetoothState()`); [Screen.EventJoin] stands in for "Home".
+ * `evaluateBluetoothState()`). [Screen.Home] retains automatic nearby discovery.
  *
  * Start-destination resolution mirrors iOS's #194 restore fix
  * (`AppCoordinator.restoreAfterOnboarding()`): a user who already completed
@@ -39,18 +55,50 @@ import org.levarac.beid.ui.screens.WelcomeScreen
  * not be dropped on Home with a dead radio.
  */
 @Composable
-fun AppNavHost(session: EventJoinSession, proofRecordStore: ProofRecordStore) {
+fun AppNavHost(
+    session: EventJoinSession,
+    proofRecordStore: ProofRecordStore,
+    sessionAggregateSnapshotStore: SessionAggregateSnapshotStore? = null,
+    walletState: WalletConnectorState = WalletConnectorState.Idle,
+    onStartWalletBinding: () -> Unit = {},
+) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val onboardingPreferences = remember { OnboardingPreferences(context) }
     val radioMonitor = remember { BluetoothRadioMonitor(context) }
+    val supportDiagnostics: SupportDiagnostics = viewModel()
+    LaunchedEffect(session) {
+        session.state.collect { supportDiagnostics.accept(it) }
+    }
 
     val startDestination = remember {
         when {
             !onboardingPreferences.hasCompletedOnboarding -> Screen.Welcome.route
+            session.bluetoothPermissionState == BluetoothPermissionState.Denied -> Screen.BluetoothDenied.route
             !radioMonitor.isOn -> Screen.BluetoothOff.route
-            else -> Screen.EventJoin.route
+            else -> Screen.Home.route
         }
+    }
+
+    val handleBluetoothPermissionResult: (BluetoothPermissionState) -> Unit = { permissionState ->
+        when (permissionState) {
+            BluetoothPermissionState.Denied -> {
+                onboardingPreferences.hasCompletedOnboarding = true
+                navigateClearingOnboarding(navController, Screen.BluetoothDenied.route)
+            }
+            BluetoothPermissionState.NotDetermined -> Unit
+            BluetoothPermissionState.Granted -> {
+                onboardingPreferences.hasCompletedOnboarding = true
+                val next = if (radioMonitor.isOn) Screen.Home.route else Screen.BluetoothOff.route
+                navigateClearingOnboarding(navController, next)
+            }
+        }
+    }
+
+    val currentPermissionResultHandler by rememberUpdatedState(handleBluetoothPermissionResult)
+    DisposableEffect(session) {
+        session.bindBluetoothPermissionResult { currentPermissionResultHandler(it) }
+        onDispose { session.bindBluetoothPermissionResult(null) }
     }
 
     NavHost(navController = navController, startDestination = startDestination) {
@@ -63,11 +111,16 @@ fun AppNavHost(session: EventJoinSession, proofRecordStore: ProofRecordStore) {
         composable(Screen.BluetoothPermission.route) {
             BluetoothPermissionScreen(
                 onAllowBluetooth = {
-                    session.requestBluetoothPermission {
-                        onboardingPreferences.hasCompletedOnboarding = true
-                        val next = if (radioMonitor.isOn) Screen.EventJoin.route else Screen.BluetoothOff.route
-                        navigateClearingOnboarding(navController, next)
-                    }
+                    session.requestBluetoothPermission(handleBluetoothPermissionResult)
+                },
+            )
+        }
+
+        composable(Screen.BluetoothDenied.route) {
+            BluetoothDeniedScreen(
+                onOpenSettings = { session.openAppSettings() },
+                onCheckAgain = {
+                    session.requestBluetoothPermission(handleBluetoothPermissionResult)
                 },
             )
         }
@@ -79,7 +132,7 @@ fun AppNavHost(session: EventJoinSession, proofRecordStore: ProofRecordStore) {
                 },
                 onTurnedOn = {
                     if (radioMonitor.isOn) {
-                        navigateClearingOnboarding(navController, Screen.EventJoin.route)
+                        navigateClearingOnboarding(navController, Screen.Home.route)
                     }
                     // Still off: no-op, stay on this screen — matches iOS, which
                     // doesn't message failure either.
@@ -88,26 +141,54 @@ fun AppNavHost(session: EventJoinSession, proofRecordStore: ProofRecordStore) {
         }
 
         composable(Screen.EventJoin.route) {
-            EventJoinRoute(
+            LaunchedEffect(Unit) {
+                navController.navigate(Screen.Home.route) {
+                    popUpTo(Screen.EventJoin.route) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        }
+
+        composable(Screen.Home.route) {
+            HomeRoute(
                 session,
+                proofRecordStore,
                 onOpenAccount = { navController.navigate(Screen.Account.route) },
+                onStartWalletBinding = onStartWalletBinding,
                 // beid#463. The same destination Account reaches, now also
                 // reachable from the surface where a participant discovers the
                 // radio found nothing — which is where they actually are when
                 // they need it.
                 onOpenManualEventCode = { navController.navigate(Screen.ManualEventCode.route) },
+                onOpenRecord = { navController.navigate(Screen.RecordDetail.route(it)) },
+                onOpenEventRecords = { navController.navigate(Screen.EventRecords.route(it)) },
             )
         }
 
         composable(Screen.Account.route) {
+            val supportShareTitle = stringResource(R.string.account_support_share)
             AccountRoute(
                 session,
                 onOpenRecords = { navController.navigate(Screen.Records.route) },
                 onOpenManualEventCode = { navController.navigate(Screen.ManualEventCode.route) },
+                walletState = walletState,
+                onOpenVenue = { context.startActivity(VenueActivity.createIntent(context)) },
+                onShareSupport = {
+                    try {
+                        context.startActivity(supportShareIntent(
+                            supportDiagnostics.exportJson(),
+                            supportShareTitle,
+                        ))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, R.string.account_support_unavailable, Toast.LENGTH_LONG).show()
+                    }
+                },
             )
         }
 
-        composable(Screen.ManualEventCode.route) { ManualEventCodeRoute(session) }
+        composable(Screen.ManualEventCode.route) {
+            ManualEventCodeRoute(session, onBack = { navController.popBackStack() })
+        }
 
         composable(Screen.Records.route) {
             RecordsRoute(
@@ -122,6 +203,19 @@ fun AppNavHost(session: EventJoinSession, proofRecordStore: ProofRecordStore) {
         }
 
         composable(
+            route = Screen.EventRecords.route,
+            arguments = listOf(navArgument(Screen.EventRecords.ANCHOR_ID_ARG) { type = NavType.StringType }),
+        ) { entry ->
+            val anchorId = UUID.fromString(requireNotNull(entry.arguments?.getString(Screen.EventRecords.ANCHOR_ID_ARG)))
+            RecordsRoute(
+                proofRecordStore,
+                onOpenToday = { navController.navigate(Screen.TodaySummary.route) },
+                onOpenDetail = { navController.navigate(Screen.RecordDetail.route(it)) },
+                eventGroupAnchorId = anchorId,
+            )
+        }
+
+        composable(
             route = Screen.RecordDetail.route,
             arguments = listOf(navArgument(Screen.RecordDetail.RECORD_ID_ARG) { type = NavType.StringType }),
         ) { backStackEntry ->
@@ -130,6 +224,7 @@ fun AppNavHost(session: EventJoinSession, proofRecordStore: ProofRecordStore) {
             )
             RecordDetailRoute(
                 proofRecordStore,
+                sessionAggregateSnapshotStore,
                 recordId = UUID.fromString(recordIdArg),
                 onRecordNotFound = { navController.popBackStack() },
             )
@@ -146,10 +241,10 @@ fun AppNavHost(session: EventJoinSession, proofRecordStore: ProofRecordStore) {
  *
  * Pops the whole graph (`navController.graph.id`), not just up to
  * `Screen.Welcome.route`: this function fires on more than one hop (e.g.
- * BluetoothPermission → BluetoothOff → EventJoin), and by the second hop
+ * BluetoothPermission → BluetoothOff → Home), and by the second hop
  * `Welcome` is no longer on the back stack at all, so a `popUpTo(Welcome)`
  * would silently no-op there and leave `BluetoothOff` stranded underneath
- * `EventJoin`.
+ * `Home`.
  */
 private fun navigateClearingOnboarding(navController: NavHostController, route: String) {
     navController.navigate(route) {

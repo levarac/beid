@@ -1,5 +1,6 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+#if DEBUG
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import XCTest
 @testable import Beid
@@ -384,3 +385,4 @@ final class WindowReportFinalizationTests: XCTestCase {
     XCTAssertEqual(store.reports.first?.peerCount, 1)
   }
 }
+#endif

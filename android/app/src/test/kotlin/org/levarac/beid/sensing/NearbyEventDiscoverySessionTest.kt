@@ -5,10 +5,12 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.advanceTimeBy
 import org.levarac.parallax.registry.EventJoinMode
+import org.levarac.parallax.discovery.NearbyEventRegistryStatus
 import org.levarac.parallax.registry.eventCodeHashForOpenEventV1
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertNotNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NearbyEventDiscoverySessionTest {
@@ -57,7 +59,32 @@ class NearbyEventDiscoverySessionTest {
     }
 
     @Test
-    fun gatedDefinitionRemainsNonJoinable() = runTest {
+    fun verifiedV2EnvelopeUsesItsEventIdWithoutHumanCodeHashLookup() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry, baseEpochMillis = 150_000L)
+
+        session.recordRadioSelfVerifiedEnvelope(
+            "peripheral",
+            "Beacon announcement",
+            EVENT_HASH,
+            CONTAINER,
+            verifiedEventIdHex = EVENT_ID_HEX,
+        ) { true }
+        runCurrent()
+
+        assertEquals(0, registry.lookupRequests)
+        assertEquals(listOf(EVENT_ID_HEX), registry.definitionEventIds)
+        registry.completeDefinition(eligibleDefinition())
+        runCurrent()
+
+        val card = session.cards.value.single()
+        assertEquals(EVENT_ID_HEX, card.eventIdHex)
+        assertEquals(100L, card.displayValidFromEpochSeconds)
+        assertEquals(200L, card.displayValidUntilEpochSeconds)
+    }
+
+    @Test
+    fun gatedDefinitionDoesNotEstablishAnOperatorLookupRegistration() = runTest {
         val registry = FakeNearbyEventRegistry()
         val session = session(registry)
         session.recordHint("peripheral", "Beacon announcement", EVENT_HASH, null, false, false)
@@ -76,14 +103,25 @@ class NearbyEventDiscoverySessionTest {
         )
         runCurrent()
 
+        // Assert the admission rule at the registration boundary. A null card
+        // alone also holds for every hint-only candidate, even with a broken gate.
+        assertEquals(listOf(EVENT_ID_HEX), registry.definitionEventIds)
+        assertEquals(
+            NearbyEventRegistryStatus.LOOKUP_UNAVAILABLE,
+            assertNotNull(session.candidates.value.candidateAt(0)).registryStatus,
+        )
         assertNull(session.cards.value.single().eventIdHex)
     }
 
     @Test
-    fun verifiedDefinitionWithDifferentEventIdRemainsNonJoinable() = runTest {
+    fun verifiedDefinitionWithDifferentEventIdDoesNotEstablishAnOperatorLookupRegistration() = runTest {
         val registry = FakeNearbyEventRegistry()
         val session = session(registry)
-        session.recordHint("peripheral", "Beacon announcement", EVENT_HASH, null, false, false)
+        // The returned definition is internally consistent, including its hash.
+        // Only its disagreement with the lookup's Event ID should reject it.
+        val otherEventId = ByteArray(32) { 0xff.toByte() }
+        val otherHash = eventCodeHashForOpenEventV1(otherEventId)
+        session.recordHint("peripheral", "Beacon announcement", otherHash, null, false, false)
 
         registry.completeLookup(NearbyEventIdLookup(true, EVENT_ID_HEX, null))
         runCurrent()
@@ -92,13 +130,18 @@ class NearbyEventDiscoverySessionTest {
                 true,
                 EventJoinMode.OPEN,
                 "0x" + "ff".repeat(32),
-                EVENT_HASH.toHex(),
+                otherHash.toHex(),
                 100L,
                 200L,
             ),
         )
         runCurrent()
 
+        assertEquals(listOf(EVENT_ID_HEX), registry.definitionEventIds)
+        assertEquals(
+            NearbyEventRegistryStatus.LOOKUP_UNAVAILABLE,
+            assertNotNull(session.candidates.value.candidateAt(0)).registryStatus,
+        )
         assertNull(session.cards.value.single().eventIdHex)
     }
 
@@ -135,24 +178,337 @@ class NearbyEventDiscoverySessionTest {
         assertNull(session.cards.value.single().eventIdHex)
     }
 
+    /**
+     * beid#584: a candidate whose registry read has not returned yet and one
+     * whose read failed both rendered as "Checking", so the Pixel's permanent
+     * failure was indistinguishable from a slow success.
+     */
+    @Test
+    fun aCandidateWithNoFailedResolutionYetReportsChecking() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry)
+
+        session.recordHint("peripheral", "Beacon announcement", EVENT_HASH, null, false, false)
+
+        assertEquals(
+            NearbyEventCardVerification.CHECKING,
+            session.cards.value.single().verification,
+        )
+    }
+
+    @Test
+    fun aLookupThatCouldNotBeCompletedReportsRetrying() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry)
+        session.recordHint("peripheral", "Beacon announcement", EVENT_HASH, null, false, false)
+
+        registry.completeLookup(NearbyEventIdLookup(false, null, "protocol_error"))
+        runCurrent()
+
+        assertEquals(
+            NearbyEventCardVerification.RETRYING,
+            session.cards.value.single().verification,
+        )
+    }
+
+    /**
+     * The definition read is the leg that beid#584's unconfigured URL
+     * template failed on, and it reaches the card through the same status.
+     */
+    @Test
+    fun aDefinitionReadThatFailedReportsRetrying() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry, baseEpochMillis = 150_000L)
+        session.recordHint("peripheral", "Beacon announcement", EVENT_HASH, null, false, false)
+
+        registry.completeLookup(NearbyEventIdLookup(true, EVENT_ID_HEX, null))
+        runCurrent()
+        registry.completeDefinition(
+            NearbyEventDefinitionVerification(false, null, null, null, null, null),
+        )
+        runCurrent()
+
+        assertEquals(
+            NearbyEventCardVerification.RETRYING,
+            session.cards.value.single().verification,
+        )
+    }
+
+    @Test
+    fun anUnregisteredEventCodeIsReportedApartFromATransportFailure() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry)
+        session.recordHint("peripheral", "Beacon announcement", EVENT_HASH, null, false, false)
+
+        registry.completeLookup(NearbyEventIdLookup(false, null, "event_code_lookup_not_found"))
+        runCurrent()
+
+        assertEquals(
+            NearbyEventCardVerification.NOT_REGISTERED,
+            session.cards.value.single().verification,
+        )
+    }
+
+    @Test
+    fun aJoinableCandidateReportsReady() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry, baseEpochMillis = 150_000L)
+        session.recordRadioSelfVerifiedEnvelope(
+            "peripheral",
+            "Beacon announcement",
+            EVENT_HASH,
+            CONTAINER,
+        ) { true }
+
+        registry.completeLookup(NearbyEventIdLookup(true, EVENT_ID_HEX, null))
+        runCurrent()
+        registry.completeDefinition(eligibleDefinition())
+        runCurrent()
+
+        assertEquals(
+            NearbyEventCardVerification.READY,
+            session.cards.value.single().verification,
+        )
+    }
+
+    /**
+     * beid#584's second defect: a resolution that failed was never tried
+     * again. NOT_REGISTERED was terminal for the whole discovery TTL, and
+     * LOOKUP_UNAVAILABLE was retried only when a beacon happened to be
+     * re-observed. Nothing woke the session on its own.
+     */
+    @Test
+    fun aFailedResolutionIsRetriedOnItsOwnTimerUntilItSucceeds() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry, baseEpochMillis = 150_000L)
+        session.recordRadioSelfVerifiedEnvelope(
+            "peripheral",
+            "Beacon announcement",
+            EVENT_HASH,
+            CONTAINER,
+        ) { true }
+        assertEquals(1, registry.lookupRequests)
+
+        registry.completeLookup(NearbyEventIdLookup(false, null, "protocol_error"))
+        runCurrent()
+        assertEquals(1, registry.lookupRequests)
+
+        advanceTimeBy(FIRST_RETRY_DELAY_MILLIS)
+        runCurrent()
+        assertEquals(2, registry.lookupRequests)
+
+        registry.completeLookup(NearbyEventIdLookup(false, null, "event_code_lookup_not_found"))
+        runCurrent()
+        advanceTimeBy(SECOND_RETRY_DELAY_MILLIS)
+        runCurrent()
+        assertEquals(3, registry.lookupRequests)
+
+        registry.completeLookup(NearbyEventIdLookup(true, EVENT_ID_HEX, null))
+        runCurrent()
+        registry.completeDefinition(eligibleDefinition())
+        runCurrent()
+
+        val card = session.cards.value.single()
+        assertEquals(EVENT_ID_HEX, card.eventIdHex)
+        assertEquals(NearbyEventCardVerification.READY, card.verification)
+    }
+
+    /**
+     * A session with no registry client never resolves, so it never fails,
+     * so it must never schedule a retry either. This is the constructor's
+     * default and the state before one is configured; the reducer-side
+     * guarantee that an armed retry leaves no deadline behind for the timer
+     * to wake on again is asserted in the shared
+     * `NearbyEventRegistryRetryTest`, which can reach the failed record this
+     * session cannot produce.
+     */
+    @Test
+    fun aSessionWithNoRegistryClientSchedulesNoRetry() = runTest {
+        val session = NearbyEventDiscoverySession(
+            nowEpochMillis = { testScheduler.currentTime },
+            coroutineScope = backgroundScope,
+        )
+
+        session.recordHint("peripheral", "Beacon announcement", EVENT_HASH, null, false, false)
+        advanceTimeBy(FIRST_RETRY_DELAY_MILLIS * 4)
+        runCurrent()
+
+        assertEquals(1, session.cards.value.size)
+        assertNull(session.candidates.value.nextRegistryRetryAtEpochMillis)
+    }
+
+    /**
+     * PR 595 review, P1. The retry deadline used to be measured from the
+     * candidate's most recent observation, which stops advancing as soon as
+     * the beacon goes quiet. Once the backoff grew past the age of that
+     * observation the deadline was already in the past, the session's wake-up
+     * delay computed to zero, and the candidate went to back-to-back operator
+     * requests until the TTL evicted it -- worst exactly when connectivity is
+     * down, which is when the failures happen in the first place.
+     *
+     * No hint is recorded after the first, so nothing moves the observation
+     * time. The assertion is that the fourth failure buys real time like the
+     * three before it: no further request without the clock advancing.
+     */
+    @Test
+    fun aSilentBeaconStillGetsARealWaitBetweenRetries() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry)
+        session.recordHint("peripheral", "Beacon announcement", EVENT_HASH, null, false, false)
+        assertEquals(1, registry.lookupRequests)
+
+        listOf(FIRST_RETRY_DELAY_MILLIS, SECOND_RETRY_DELAY_MILLIS, STEADY_RETRY_INTERVAL_MILLIS)
+            .forEachIndexed { index, delay ->
+                registry.completeLookup(NearbyEventIdLookup(false, null, "protocol_error"))
+                runCurrent()
+                assertEquals(index + 1, registry.lookupRequests)
+                advanceTimeBy(delay)
+                runCurrent()
+                assertEquals(index + 2, registry.lookupRequests)
+            }
+
+        // The fourth failure. Its backoff (120 s) is by now far longer than
+        // the age of the single observation, which is what used to collapse.
+        registry.completeLookup(NearbyEventIdLookup(false, null, "protocol_error"))
+        runCurrent()
+
+        assertEquals(4, registry.lookupRequests)
+        advanceTimeBy(STEADY_RETRY_INTERVAL_MILLIS - 1L)
+        runCurrent()
+        assertEquals(4, registry.lookupRequests)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(5, registry.lookupRequests)
+    }
+
+    @Test
+    fun everyResolutionAttemptAndOutcomeReachesTheLog() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val lines = mutableListOf<String>()
+        val session = session(registry, baseEpochMillis = 150_000L, log = lines::add)
+        session.recordHint("peripheral", "Beacon announcement", EVENT_HASH, null, false, false)
+
+        registry.completeLookup(NearbyEventIdLookup(false, null, "protocol_error"))
+        runCurrent()
+        advanceTimeBy(FIRST_RETRY_DELAY_MILLIS)
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                "join_stage event_id=unknown stage=detection outcome=detected attempt=none retry_at_epoch_ms=none",
+                "join_stage event_id=unknown stage=registry_resolution outcome=started attempt=1 retry_at_epoch_ms=none",
+                "join_stage event_id=unknown stage=registry_resolution outcome=rejected_lookup_unavailable " +
+                    "attempt=1 retry_at_epoch_ms=155000",
+                "join_stage event_id=unknown stage=registry_resolution outcome=started attempt=2 retry_at_epoch_ms=none",
+            ),
+            lines,
+        )
+    }
+
+    @Test
+    fun aSuccessfulResolutionSaysSoInTheLogAndSchedulesNoRetry() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val lines = mutableListOf<String>()
+        val session = session(registry, baseEpochMillis = 150_000L, log = lines::add)
+        session.recordRadioSelfVerifiedEnvelope(
+            "peripheral",
+            "Beacon announcement",
+            EVENT_HASH,
+            CONTAINER,
+        ) { true }
+
+        registry.completeLookup(NearbyEventIdLookup(true, EVENT_ID_HEX, null))
+        runCurrent()
+        registry.completeDefinition(eligibleDefinition())
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                "join_stage event_id=unknown stage=detection outcome=detected attempt=none retry_at_epoch_ms=none",
+                "join_stage event_id=unknown stage=envelope_verification outcome=success attempt=none retry_at_epoch_ms=none",
+                "join_stage event_id=unknown stage=registry_resolution outcome=started attempt=1 retry_at_epoch_ms=none",
+                "join_stage event_id=01020304 stage=registry_resolution outcome=success attempt=1 retry_at_epoch_ms=none",
+            ),
+            lines,
+        )
+    }
+
+    @Test
+    fun anUnverifiedEnvelopeIsLoggedAsARejectionWithoutAnIdentifier() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val lines = mutableListOf<String>()
+        val session = session(registry, log = lines::add)
+
+        session.recordUnverifiedEnvelope()
+
+        assertEquals(
+            listOf(
+                "join_stage event_id=unknown stage=detection outcome=detected attempt=none retry_at_epoch_ms=none",
+                "join_stage event_id=unknown stage=envelope_verification " +
+                    "outcome=rejected_unverified attempt=none retry_at_epoch_ms=none",
+            ),
+            lines,
+        )
+    }
+
+    @Test
+    fun missingRegistryLogsEveryV2ReceiptWithoutLeakingPayloads() = runTest {
+        val lines = mutableListOf<String>()
+        val session = NearbyEventDiscoverySession(
+            nowEpochMillis = { 150_000L }, coroutineScope = backgroundScope,
+            registry = null, log = lines::add,
+        )
+        repeat(2) {
+            session.recordRadioSelfVerifiedEnvelope(
+                "private-peripheral-rpid", "private-name", EVENT_HASH,
+                "private-container".toByteArray(), verifiedEventIdHex = EVENT_ID_HEX,
+            ) { true }
+        }
+        assertEquals(
+            List(2) {
+                listOf(
+                    "join_stage event_id=01020304 stage=detection outcome=detected attempt=none retry_at_epoch_ms=none",
+                    "join_stage event_id=01020304 stage=envelope_verification outcome=success attempt=none retry_at_epoch_ms=none",
+                    "join_stage event_id=01020304 stage=registry_resolution outcome=rejected_no_registry attempt=none retry_at_epoch_ms=none",
+                )
+            }.flatten(), lines,
+        )
+    }
+
+    @Test
+    fun malformedEventIdentifiersNeverEnterTheDiagnosticLine() {
+        val lines = mutableListOf<String>()
+        listOf(null, "private-rpid", "ab".repeat(31), "ab".repeat(32) + "\nforged", "ａ".repeat(64))
+            .forEach { id -> emitJoinStageDiagnostic(lines::add, id, "detection", "detected") }
+        assertEquals(
+            List(5) { "join_stage event_id=unknown stage=detection outcome=detected attempt=none retry_at_epoch_ms=none" },
+            lines,
+        )
+    }
+
     private fun kotlinx.coroutines.test.TestScope.session(
         registry: NearbyEventRegistry,
         baseEpochMillis: Long = 0L,
+        log: (String) -> Unit = {},
     ): NearbyEventDiscoverySession =
         NearbyEventDiscoverySession(
             nowEpochMillis = { baseEpochMillis + testScheduler.currentTime },
             coroutineScope = backgroundScope,
             registry = registry,
+            log = log,
         )
 
     private class FakeNearbyEventRegistry : NearbyEventRegistry {
         private lateinit var lookupCompletion: (NearbyEventIdLookup) -> Unit
         private lateinit var definitionCompletion: (NearbyEventDefinitionVerification) -> Unit
+        var lookupRequests = 0
+        val definitionEventIds = mutableListOf<String>()
 
         override fun resolveEventIdByCodeHash(
             hashHex: String,
             completion: (NearbyEventIdLookup) -> Unit,
         ): NearbyEventRegistryRequest {
+            lookupRequests += 1
             lookupCompletion = completion
             return NearbyEventRegistryRequest {}
         }
@@ -162,6 +518,7 @@ class NearbyEventDiscoverySessionTest {
             useTimeEpochSeconds: Long,
             completion: (NearbyEventDefinitionVerification) -> Unit,
         ): NearbyEventRegistryRequest {
+            definitionEventIds += eventIdHex
             definitionCompletion = completion
             return NearbyEventRegistryRequest {}
         }
@@ -195,6 +552,11 @@ class NearbyEventDiscoverySessionTest {
         val CONTAINER = byteArrayOf(3, 0, 1, 2)
         val EVENT_HASH = eventCodeHashForOpenEventV1(EVENT_ID_BYTES)
         val EVENT_ID_HEX = "0x" + EVENT_ID_BYTES.toHex()
+
+        /** Mirrors the shared backoff schedule; see `NearbyEventDiscovery.kt`. */
+        const val FIRST_RETRY_DELAY_MILLIS = 5_000L
+        const val SECOND_RETRY_DELAY_MILLIS = 30_000L
+        const val STEADY_RETRY_INTERVAL_MILLIS = 120_000L
 
         fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }

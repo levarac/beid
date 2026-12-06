@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import Barnard
 import Foundation
@@ -10,6 +10,7 @@ enum VenueDeviceValidationError: Equatable {
   /// empty) — a venue-device assignment has no eventCode to bind to, and
   /// Barnard's own B005 payload requires one (`BarnardEventInfoCodec.
   /// payloadIfServing` returns `nil` without it).
+  case deviceKeyUnavailable
   case noJoinedEvent
   case missingLabel
   case invalidLabel
@@ -89,6 +90,11 @@ final class VenueDeviceOrganizerViewModel: ObservableObject {
 
     do {
       try broadcasting.startBroadcasting(eventCode: eventCode, label: trimmedLabel)
+    } catch is DeviceSecretError {
+      broadcasting.stopBroadcasting()
+      isBroadcasting = false
+      validationError = .deviceKeyUnavailable
+      return
     } catch {
       validationError = .invalidLabel
       return

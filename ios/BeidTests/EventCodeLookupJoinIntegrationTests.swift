@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import BeidSharedKit
 import Foundation
@@ -44,6 +44,81 @@ import XCTest
 /// exists specifically to get the ordering right instead.
 @MainActor
 final class EventCodeLookupJoinIntegrationTests: XCTestCase {
+  func testMissingRegistryDefersTheSingleRefusalDiagnosticToJoinPreflight() async {
+    var lines: [String] = []
+    let coordinator = AppCoordinator(registryClient: nil, joinDiagnosticLog: { lines.append($0) })
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let sensing = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine, joinDiagnosticLog: { lines.append($0) }
+    )
+    sensing.useDemoEventMode = false
+
+    let result = await coordinator.lookUpCanonicalEventId(forCode: "private-code")
+
+    XCTAssertNil(result.eventIdHex)
+    XCTAssertNil(result.errorCode)
+    XCTAssertTrue(lines.isEmpty, "selection is not a join refusal; preflight owns that diagnostic")
+    XCTAssertTrue(sensing.joinEvent("private-code", canonicalEventIdHex: result.eventIdHex))
+    sensing.startSensing()
+    let deadline = Date().addingTimeInterval(5)
+    while sensing.joinRefusal == nil && Date() < deadline {
+      try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    XCTAssertEqual(sensing.joinRefusal, .noRegistryConfigured)
+    XCTAssertFalse(engine.didJoin)
+    XCTAssertEqual(lines, [
+      "join_stage event_id=unknown stage=registry_resolution outcome=rejected_no_registry " +
+        "attempt=none retry_at_epoch_ms=none",
+      "join_stage event_id=unknown stage=admission outcome=rejected_no_registry_configured " +
+        "attempt=none retry_at_epoch_ms=none"
+    ])
+  }
+
+  func testInvalidCodeLogsPreflightRefusalWithoutStartingLookup() async throws {
+    var lines: [String] = []
+    let coordinator = try makeCoordinator(
+      eventCodeLookupUrlTemplate: "https://operator.example/v1/events/by-code/{code}",
+      joinDiagnosticLog: { lines.append($0) }
+    )
+
+    let result = await coordinator.lookUpCanonicalEventId(forCode: "   ")
+
+    XCTAssertNotNil(coordinator.registryClient)
+    XCTAssertNil(result.eventIdHex)
+    XCTAssertNil(result.errorCode)
+    XCTAssertEqual(lines, [
+      "join_stage event_id=unknown stage=registry_resolution outcome=rejected_invalid_code " +
+        "attempt=none retry_at_epoch_ms=none"
+    ])
+  }
+
+  func testManualLookupDiagnosticsBracketTheAwaitAndBoundEveryField() async {
+    var lines: [String] = []
+    let coordinator = AppCoordinator(registryClient: nil, joinDiagnosticLog: { lines.append($0) })
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      XCTAssertEqual(lines, [
+        "join_stage event_id=unknown stage=registry_lookup outcome=started attempt=1 retry_at_epoch_ms=none"
+      ])
+      return .init(eventIdHex: "0x" + String(repeating: "ab", count: 32), errorCode: nil)
+    }
+    _ = await coordinator.joinEventResolvingCanonicalId(code: "private-code")
+    XCTAssertEqual(lines, [
+      "join_stage event_id=unknown stage=registry_lookup outcome=started attempt=1 retry_at_epoch_ms=none",
+      "join_stage event_id=abababab stage=registry_lookup outcome=success attempt=1 retry_at_epoch_ms=none"
+    ])
+
+    lines.removeAll()
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      .init(eventIdHex: nil, errorCode: "private-rpid-error\nforged_line")
+    }
+    _ = await coordinator.joinEventResolvingCanonicalId(code: "private-code")
+    XCTAssertEqual(lines, [
+      "join_stage event_id=unknown stage=registry_lookup outcome=started attempt=1 retry_at_epoch_ms=none",
+      "join_stage event_id=unknown stage=registry_lookup outcome=rejected_unknown attempt=1 retry_at_epoch_ms=none"
+    ])
+  }
+
   /// Selecting a code with no registry client configured is not a *code
   /// entry* error, so this surface shows nothing. It is also not a join:
   /// `SensingCoordinator.joinEvent` records the code and tells Barnard
@@ -139,7 +214,9 @@ final class EventCodeLookupJoinIntegrationTests: XCTestCase {
     let coordinator = AppCoordinator(registryClient: nil)
     let relay = ContinuationRelay()
     coordinator.resolveCanonicalEventIdHexOverride = { code in
-      code == "first" ? await relay.suspend() : nil
+      code == "first"
+        ? .init(eventIdHex: await relay.suspend(), errorCode: nil)
+        : .noAnswer
     }
 
     async let firstOutcome = coordinator.joinEventResolvingCanonicalId(code: "first")
@@ -161,7 +238,9 @@ final class EventCodeLookupJoinIntegrationTests: XCTestCase {
   func testReturnToWalletConnectWhileSuspendedSupersedesTheInFlightOnboardingAttempt() async throws {
     let coordinator = AppCoordinator(registryClient: nil)
     let relay = ContinuationRelay()
-    coordinator.resolveCanonicalEventIdHexOverride = { _ in await relay.suspend() }
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      .init(eventIdHex: await relay.suspend(), errorCode: nil)
+    }
 
     async let outcome = coordinator.joinEventResolvingCanonicalId(code: "abandoned")
     await relay.waitUntilSuspended()
@@ -186,7 +265,9 @@ final class EventCodeLookupJoinIntegrationTests: XCTestCase {
   func testCancelPendingAccountSheetJoinAttemptWhileSuspendedSupersedesTheInFlightAttempt() async throws {
     let coordinator = AppCoordinator(registryClient: nil)
     let relay = ContinuationRelay()
-    coordinator.resolveCanonicalEventIdHexOverride = { _ in await relay.suspend() }
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      .init(eventIdHex: await relay.suspend(), errorCode: nil)
+    }
 
     async let outcome = coordinator.joinEventFromAccountSheetResolvingCanonicalId(code: "abandoned")
     await relay.waitUntilSuspended()
@@ -198,7 +279,53 @@ final class EventCodeLookupJoinIntegrationTests: XCTestCase {
     XCTAssertNil(coordinator.sensingCoordinator.joinedCanonicalEventIdHex)
   }
 
-  private func makeCoordinator(eventCodeLookupUrlTemplate: String?) throws -> AppCoordinator {
+  /// PR #716 review (Codex, P2): Home's 04b sheet presents through
+  /// `$coordinator.homeEventCodeSheetPresented`, so swipe-to-dismiss writes
+  /// `false` to that property and runs no other code. This test performs
+  /// exactly that write -- not the toolbar Cancel button's explicit
+  /// `cancelPendingAccountSheetJoinAttempt()` -- so it stays RED for as long
+  /// as dismissing the sheet leaves a suspended lookup free to join.
+  func testDismissingHomeEventCodeSheetWhileSuspendedSupersedesTheInFlightAttempt() async throws {
+    let coordinator = AppCoordinator(registryClient: nil)
+    let relay = ContinuationRelay()
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      .init(eventIdHex: await relay.suspend(), errorCode: nil)
+    }
+    coordinator.homeEventCodeSheetPresented = true
+
+    async let outcome = coordinator.joinEventFromHomeResolvingCanonicalId(code: "abandoned")
+    await relay.waitUntilSuspended()
+    coordinator.homeEventCodeSheetPresented = false
+    await relay.resume(returning: "0x" + String(repeating: "aa", count: 32))
+
+    let resolvedOutcome = await outcome
+    XCTAssertEqual(resolvedOutcome, .superseded)
+    XCTAssertNil(coordinator.sensingCoordinator.joinedCanonicalEventIdHex)
+  }
+
+  /// Vacuity guard for the test above: with the sheet left open, the same
+  /// suspended Home attempt runs to completion, so `.superseded` there is
+  /// caused by the dismissal and not by this setup.
+  func testHomeEventCodeSheetAttemptCompletesWhenTheSheetStaysOpen() async throws {
+    let coordinator = AppCoordinator(registryClient: nil)
+    let relay = ContinuationRelay()
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      .init(eventIdHex: await relay.suspend(), errorCode: nil)
+    }
+    coordinator.homeEventCodeSheetPresented = true
+
+    async let outcome = coordinator.joinEventFromHomeResolvingCanonicalId(code: "kept")
+    await relay.waitUntilSuspended()
+    await relay.resume(returning: "0x" + String(repeating: "aa", count: 32))
+
+    let resolvedOutcome = await outcome
+    XCTAssertNotEqual(resolvedOutcome, .superseded)
+  }
+
+  private func makeCoordinator(
+    eventCodeLookupUrlTemplate: String?,
+    joinDiagnosticLog: @escaping (String) -> Void = { _ in }
+  ) throws -> AppCoordinator {
     let registryClient = try XCTUnwrap(
       ExportedKotlinPackages.org.levarac.parallax.registry.createSepoliaRegistryClient(
         readerAddressHex: "0x" + String(repeating: "11", count: 20),
@@ -209,7 +336,7 @@ final class EventCodeLookupJoinIntegrationTests: XCTestCase {
         eventCodeHashLookupUrlTemplate: nil
       )
     )
-    return AppCoordinator(registryClient: registryClient)
+    return AppCoordinator(registryClient: registryClient, joinDiagnosticLog: joinDiagnosticLog)
   }
 }
 
@@ -240,5 +367,226 @@ private actor ContinuationRelay {
   func resume(returning value: String?) {
     pending?.resume(returning: value)
     pending = nil
+  }
+}
+
+/// beid#472 — what a participant is told when the join gate refuses.
+///
+/// Before this, `SensingCoordinator` held the refusal in `joinRefusal` and no
+/// view read it. "Nothing is happening" looked identical whether the radio had
+/// never started or was simply alone in the room — the state the owner spent a
+/// field session in on 2026-09-10.
+///
+/// These assert the reason key the coordinator publishes, not the copy: the
+/// classification is `shared/`'s decision and is worth pinning, while the
+/// sentences are this host's and belong to the view.
+///
+/// The refusal is deliberately **not** raised when the code is merely
+/// selected. Selecting is not joining (`SensingCoordinator.joinEvent`, and the
+/// two `testSelectingAnEventCodeIsNotAnError...` tests above), and an earlier
+/// attempt at this feature that refused at selection broke both of them — the
+/// gate is where the answer exists.
+@MainActor
+final class JoinGateRefusalReasonTests: XCTestCase {
+  private let canonicalEventIdHex = "0x" + String(repeating: "a", count: 64)
+
+  /// Waits until `condition` holds, or fails with `description`.
+  ///
+  /// **Not a fixed number of `Task.yield()` calls, and not a fixed sleep.** A
+  /// refusal travels through the registry completion and a
+  /// `Task { @MainActor }` hop, so how many turns it needs is a property of
+  /// the machine, not of the code. The first version of these tests yielded
+  /// eight times: it passed on the development machine and failed on the
+  /// self-hosted runner, where four of them reported a nil reason key because
+  /// the work simply had not happened yet. That is the lane earning its
+  /// keep — and a reason not to take a local pass as the whole answer.
+  private func waitUntil(
+    _ description: String,
+    timeout: TimeInterval = 5,
+    _ condition: @MainActor () -> Bool
+  ) async {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if condition() { return }
+      try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    XCTFail("timed out waiting for \(description)")
+  }
+
+  private func refusalReasonKey(
+    lookupErrorCode: String?,
+    canonicalEventIdHex: String?
+  ) async -> String? {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      eventJoinRegistry: registry
+    )
+    coordinator.useDemoEventMode = false
+    XCTAssertTrue(
+      coordinator.joinEvent(
+        "ethtokyo2026",
+        canonicalEventIdHex: canonicalEventIdHex,
+        lookupErrorCode: lookupErrorCode
+      )
+    )
+    coordinator.startSensing()
+    await waitUntil("a refusal to be published") { coordinator.joinRefusalReasonKey != nil }
+    return coordinator.joinRefusalReasonKey
+  }
+
+  func testATransportFailureDuringLookupIsReportedAsNeedingANetwork() async {
+    let key = await refusalReasonKey(lookupErrorCode: "timeout", canonicalEventIdHex: nil)
+    XCTAssertEqual(
+      key,
+      "network_required",
+      "a lookup that never arrived must not be reported as a bad code"
+    )
+  }
+
+  func testAnUnregisteredCodeIsReportedAsNoSuchEvent() async {
+    let key = await refusalReasonKey(
+      lookupErrorCode: "event_code_lookup_not_found",
+      canonicalEventIdHex: nil
+    )
+    XCTAssertEqual(
+      key,
+      "event_not_found",
+      "the endpoint answered and no event is registered — that is the participant's answer"
+    )
+  }
+
+  func testAMisconfiguredDeploymentIsNotBlamedOnTheNetwork() async {
+    let key = await refusalReasonKey(
+      lookupErrorCode: "event_code_lookup_not_configured",
+      canonicalEventIdHex: nil
+    )
+    XCTAssertEqual(
+      key,
+      "verification_failed",
+      "a deployment with no lookup endpoint is broken for everyone and is not fixed by finding Wi-Fi"
+    )
+  }
+
+  /// No canonical id and no error code either: nothing was asked.
+  func testNoLookupAnswerAtAllIsStillExplained() async {
+    let key = await refusalReasonKey(lookupErrorCode: nil, canonicalEventIdHex: nil)
+    XCTAssertEqual(key, "verification_failed")
+  }
+
+  /// The gate's own verdict, for a read that succeeded. A definition outside
+  /// its validity window is `EVENT_NOT_ACTIVE`, not a verification failure —
+  /// the distinction a participant can act on, and the reason the gate's
+  /// verdict is carried rather than flattened.
+  func testAnExpiredDefinitionIsReportedAsNotOpenRightNow() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    let expiredWindowNow = Int64(Date().timeIntervalSince1970) - 10 * 86_400
+    registry.answer = .resolves(
+      FakeEventJoinRegistry.admittingResolution(
+        eventIdHex: canonicalEventIdHex,
+        nowEpochSeconds: expiredWindowNow
+      )
+    )
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      eventJoinRegistry: registry
+    )
+    coordinator.useDemoEventMode = false
+    XCTAssertTrue(
+      coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
+    )
+    coordinator.startSensing()
+    await waitUntil("a refusal to be published") { coordinator.joinRefusalReasonKey != nil }
+
+    XCTAssertFalse(engine.didJoin, "an expired definition must not start a radio")
+    XCTAssertEqual(
+      coordinator.joinRefusalReasonKey,
+      "event_not_active",
+      "an expired event is not the same situation as one beid could not verify"
+    )
+  }
+
+  /// A definition read that answered with nothing, carrying a transport error
+  /// code. Before beid#472's follow-up this branch could only say `UNKNOWN`,
+  /// because the adapter collapsed a failed read to nil and dropped the code
+  /// with it.
+  func testADefinitionReadThatFailedOnTransportSaysSo() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .readFails(errorCode: "timeout")
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      eventJoinRegistry: registry
+    )
+    coordinator.useDemoEventMode = false
+    XCTAssertTrue(
+      coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
+    )
+    coordinator.startSensing()
+    await waitUntil("a refusal to be published") { coordinator.joinRefusalReasonKey != nil }
+
+    XCTAssertEqual(registry.requestedEventIdHexes, [canonicalEventIdHex], "the read happened")
+    XCTAssertFalse(engine.didJoin)
+    XCTAssertEqual(
+      coordinator.joinRefusalReasonKey,
+      "network_required",
+      "a read that never arrived is a connection problem, not an unverifiable event"
+    )
+  }
+
+  /// The same read failing with no error code at all. Nothing to classify, so
+  /// it must not pretend to know.
+  func testADefinitionReadFailureWithNoCodeStaysUnknown() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .readFails(errorCode: nil)
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      eventJoinRegistry: registry
+    )
+    coordinator.useDemoEventMode = false
+    XCTAssertTrue(
+      coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
+    )
+    coordinator.startSensing()
+    await waitUntil("a refusal to be published") { coordinator.joinRefusalReasonKey != nil }
+
+    XCTAssertEqual(coordinator.joinRefusalReasonKey, "unknown")
+  }
+
+  /// An admitted join leaves nothing to explain.
+  func testAnAdmittedJoinPublishesNoRefusal() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .resolves(
+      FakeEventJoinRegistry.admittingResolution(eventIdHex: canonicalEventIdHex)
+    )
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      eventJoinRegistry: registry
+    )
+    coordinator.useDemoEventMode = false
+    XCTAssertTrue(
+      coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
+    )
+    coordinator.startSensing()
+    await waitUntil("the gate to admit and start the radio") { engine.didJoin }
+
+    XCTAssertNil(
+      coordinator.joinRefusalReasonKey,
+      "an admitted join leaves nothing to explain"
+    )
   }
 }

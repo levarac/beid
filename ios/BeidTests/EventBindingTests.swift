@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import BarnardCore
 import XCTest
@@ -121,7 +121,7 @@ final class EventBindingTests: XCTestCase {
     XCTAssertEqual(coordinator.bindingState, .awaitingApproval)
   }
 
-  func testCompleteBindingWithNoInFlightAttemptReturnsNil() {
+  func testCompleteBindingWithNoInFlightAttemptReturnsNotVerified() {
     let coordinator = makeIsolatedSensingCoordinator(for: self)
     XCTAssertEqual(
       coordinator.completeBinding(walletAddress: "0xABC", walletSignatureHex: "0xSIG"),
@@ -292,6 +292,50 @@ final class EventBindingTests: XCTestCase {
 
   // MARK: - beid#357: signature-length boundary check
 
+  func testCompleteBindingDoesNotAskOwnerToSign64ByteSignature() async throws {
+    try await assertOwnerAcknowledgementCalls(walletSignature: Data(repeating: 0xab, count: 64))
+  }
+
+  func testCompleteBindingDoesNotAskOwnerToSign66ByteSignature() async throws {
+    try await assertOwnerAcknowledgementCalls(walletSignature: Data(repeating: 0xab, count: 66))
+  }
+
+  func testCompleteBindingDoesNotAskOwnerToSignSmartWalletSignature() async throws {
+    let signature = Data(repeating: 0xcd, count: 32) + Data(Array(repeating: [UInt8(0x64), 0x92], count: 16).joined())
+    try await assertOwnerAcknowledgementCalls(walletSignature: signature, expectedResult: .smartWalletUnsupported)
+  }
+
+  /// Positive control: the same setup must reach the signer for an EOA-shaped
+  /// input. The double returns nil, so no real owner key signs wallet bytes.
+  func testCompleteBindingAsksOwnerToSign65ByteSignature() async throws {
+    try await assertOwnerAcknowledgementCalls(walletSignature: Data(repeating: 0xab, count: 65), expectedCalls: 1)
+  }
+
+  private func assertOwnerAcknowledgementCalls(
+    walletSignature: Data,
+    expectedResult: BindingCompletionResult = .notVerified,
+    expectedCalls: Int = 0,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) async throws {
+    let cryptography = DeterministicSensingCryptography(walletAcknowledgementSignature: nil)
+    let coordinator = makeIsolatedSensingCoordinator(for: self, sensingCryptography: cryptography)
+    coordinator.runDemoSequence(demoEvent: .demoSample, stepDelayNanos: 0)
+    await coordinator.waitForDemoSequenceToFinish()
+    _ = try XCTUnwrap(coordinator.beginBinding(walletAddress: testWalletAddress, chainId: testChainId))
+
+    let result = coordinator.completeBinding(
+      walletAddress: testWalletAddress,
+      walletSignatureHex: "0x" + walletSignature.map { String(format: "%02x", $0) }.joined()
+    )
+    let acknowledgementCalls = cryptography.calls.filter {
+      if case .signWalletAcknowledgement = $0 { return true }
+      return false
+    }.count
+    XCTAssertEqual(acknowledgementCalls, expectedCalls, "classification must precede owner signing", file: file, line: line)
+    XCTAssertEqual(result, expectedResult, file: file, line: line)
+  }
+
   /// beid#357's trap: a wallet signature one byte off the required 65 bytes
   /// must be rejected before it ever reaches the owner key, and must not
   /// produce a BindingRecord. Uses a real, otherwise-valid signature with one
@@ -426,9 +470,9 @@ final class EventBindingTests: XCTestCase {
     await coordinator.waitForDemoSequenceToFinish()
     _ = coordinator.beginBinding(walletAddress: testWalletAddress, chainId: testChainId)
 
-    coordinator.failBinding(reason: "Declined in wallet")
+    coordinator.failBinding(reason: "Declined in wallet", retryable: true)
 
-    XCTAssertEqual(coordinator.bindingState, .failed(reason: "Declined in wallet"))
+    XCTAssertEqual(coordinator.bindingState, .failed(reason: "Declined in wallet", retryable: true))
     XCTAssertEqual(
       coordinator.completeBinding(walletAddress: "0xLATE", walletSignatureHex: "0xLATE"),
       .notVerified,
@@ -470,7 +514,7 @@ final class EventBindingTests: XCTestCase {
     coordinator.runDemoSequence(demoEvent: event, stepDelayNanos: 0)
     await coordinator.waitForDemoSequenceToFinish()
     _ = coordinator.beginBinding(walletAddress: testWalletAddress, chainId: testChainId)
-    coordinator.failBinding(reason: "boom")
+    coordinator.failBinding(reason: "boom", retryable: true)
 
     coordinator.declineBinding()
 
@@ -480,6 +524,135 @@ final class EventBindingTests: XCTestCase {
       "must land directly on .pendingConnect, never transiently on .none, or ScanFlowView's sheet would dismiss mid-retry"
     )
     XCTAssertEqual(coordinator.bindingState, .pendingConnect(event))
+  }
+
+  /// beid#382: an unsupported smart-contract wallet (ERC-6492) can never
+  /// succeed on retry, so its failure must be non-retryable. beid#591: its
+  /// Close button (`declineBinding()`, then the sheet's `onDisappear` runs
+  /// `declineBinding()` again) must leave that failure in place rather than
+  /// land on `.pendingConnect`, or `ScanFlowView` re-presents the sheet on
+  /// every return to the foreground and offers only the wallet that cannot
+  /// work. The `failBinding(reason:retryable:)` call below (with
+  /// `retryable: false`) mirrors
+  /// `EventBindingSheetView.completeBindingOrFailVerification`'s
+  /// `.smartWalletUnsupported` branch. The view's own choice of
+  /// `retryable: false` cannot be reached from a unit test (there is no
+  /// view-test harness), so this test pins the state contract the sheet
+  /// and `ScanFlowView` render from, not the view's branch.
+  func testSmartWalletFailureIsNotRetryableAndStaysFailedAfterClose() async {
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      sensingCryptography: BarnardBackedBindingCryptography()
+    )
+    let event = EventSession(id: "TEST-BINDING", name: "Test Binding Event", venue: nil)
+    coordinator.runDemoSequence(demoEvent: event, stepDelayNanos: 0)
+    await coordinator.waitForDemoSequenceToFinish()
+    guard coordinator.beginBinding(walletAddress: realWalletAddress, chainId: testChainId) != nil else {
+      XCTFail("expected beginBinding to succeed")
+      return
+    }
+
+    // erc6492Magic per BarnardCoreOwnerKey.swift: 16 repetitions of 0x64 0x92.
+    let erc6492MagicHex = String(repeating: "6492", count: 16)
+    let smartWalletSignatureHex = "0x" + String(repeating: "cd", count: 32) + erc6492MagicHex
+    XCTAssertEqual(
+      coordinator.completeBinding(walletAddress: realWalletAddress, walletSignatureHex: smartWalletSignatureHex),
+      .smartWalletUnsupported
+    )
+
+    coordinator.failBinding(reason: "Unsupported wallet", retryable: false)
+
+    XCTAssertEqual(coordinator.bindingState, .failed(reason: "Unsupported wallet", retryable: false))
+    XCTAssertNotEqual(
+      coordinator.bindingState,
+      .failed(reason: "Unsupported wallet", retryable: true),
+      "identical reason copy must still leave a non-retryable failure distinguishable from a retryable one"
+    )
+
+    // The sheet's Close button, then the sheet's own onDisappear.
+    coordinator.declineBinding()
+    coordinator.declineBinding()
+
+    XCTAssertEqual(
+      coordinator.bindingState,
+      .failed(reason: "Unsupported wallet", retryable: false),
+      "a non-retryable failure must stay in place after Close for the rest of the session"
+    )
+    XCTAssertNotEqual(
+      coordinator.bindingState,
+      .pendingConnect(event),
+      "ScanFlowView.presentBindingSheetIfNeeded() re-presents the sheet from .pendingConnect on every foreground"
+    )
+  }
+
+  /// Control for beid#591: only a non-retryable failure is sticky. Backing
+  /// out of a retryable one still lands on `.pendingConnect`, and stays
+  /// there across the Close/Cancel-then-`onDisappear` double call, so the
+  /// sheet is re-offered next foreground as §5.6 describes.
+  func testRetryableFailureStillRevertsToPendingConnectOnDecline() async {
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      sensingCryptography: BarnardBackedBindingCryptography()
+    )
+    let event = EventSession(id: "TEST-BINDING", name: "Test Binding Event", venue: nil)
+    coordinator.runDemoSequence(demoEvent: event, stepDelayNanos: 0)
+    await coordinator.waitForDemoSequenceToFinish()
+    guard coordinator.beginBinding(walletAddress: realWalletAddress, chainId: testChainId) != nil else {
+      XCTFail("expected beginBinding to succeed")
+      return
+    }
+
+    // Not 65 bytes and no ERC-6492 suffix: the generic, retryable reason.
+    let corruptSignatureHex = "0x" + String(repeating: "ef", count: 64)
+    XCTAssertEqual(
+      coordinator.completeBinding(walletAddress: realWalletAddress, walletSignatureHex: corruptSignatureHex),
+      .notVerified
+    )
+    coordinator.failBinding(reason: "Couldn't verify this wallet", retryable: true)
+    XCTAssertEqual(coordinator.bindingState, .failed(reason: "Couldn't verify this wallet", retryable: true))
+
+    coordinator.declineBinding()
+    coordinator.declineBinding()
+
+    XCTAssertEqual(coordinator.bindingState, .pendingConnect(event))
+  }
+
+  /// Control for beid#591: the sticky non-retryable failure lasts only for
+  /// the session. Ending it (`reset()`, through `resetSessionState()`)
+  /// clears it, and the next session offers the sheet again.
+  func testStickySmartWalletFailureClearsAtSessionEndAndNewSessionOffersAgain() async {
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      sensingCryptography: BarnardBackedBindingCryptography()
+    )
+    coordinator.startSensing(demoEvent: .demoSample)
+    await coordinator.waitForDemoSequenceToFinish()
+    guard coordinator.beginBinding(walletAddress: realWalletAddress, chainId: testChainId) != nil else {
+      XCTFail("expected beginBinding to succeed")
+      return
+    }
+
+    // erc6492Magic per BarnardCoreOwnerKey.swift: 16 repetitions of 0x64 0x92.
+    let erc6492MagicHex = String(repeating: "6492", count: 16)
+    let smartWalletSignatureHex = "0x" + String(repeating: "cd", count: 32) + erc6492MagicHex
+    XCTAssertEqual(
+      coordinator.completeBinding(walletAddress: realWalletAddress, walletSignatureHex: smartWalletSignatureHex),
+      .smartWalletUnsupported
+    )
+    coordinator.failBinding(reason: "Unsupported wallet", retryable: false)
+    XCTAssertEqual(coordinator.bindingState, .failed(reason: "Unsupported wallet", retryable: false))
+    // The sheet's Close button, then the sheet's own onDisappear.
+    coordinator.declineBinding()
+    coordinator.declineBinding()
+
+    coordinator.reset()
+
+    XCTAssertEqual(coordinator.bindingState, .none)
+
+    coordinator.startSensing(demoEvent: .demoSample)
+    await coordinator.waitForDemoSequenceToFinish()
+
+    XCTAssertEqual(coordinator.bindingState, .pendingConnect(.demoSample))
   }
 
   func testDeclineBindingWithoutAnAttemptIsSafe() {
@@ -817,8 +990,8 @@ private final class BarnardBackedBindingCryptography: SensingCryptography {
     fixedEventSigningPublicKey
   }
 
-  func ownerPublicKey() -> Data {
-    ownerKeyProvider.publicKeyCompressed()
+  func ownerPublicKey() throws -> Data {
+    try ownerKeyProvider.publicKeyCompressed()
   }
 
   func signWindowReport(eventCode: String, bytes: Data) -> SensingRecoverableSignature {
@@ -830,22 +1003,22 @@ private final class BarnardBackedBindingCryptography: SensingCryptography {
     eventSigningPublicKey: Data,
     eninStart: UInt64,
     eninEnd: UInt64
-  ) -> SensingRecoverableSignature? {
+  ) throws -> SensingRecoverableSignature? {
     nil
   }
 
   func signWalletAcknowledgement(
     walletAddress: Data,
     walletSignature: Data
-  ) -> SensingRecoverableSignature? {
-    ownerKeyProvider.signWalletAcknowledgement(
+  ) throws -> SensingRecoverableSignature? {
+    try ownerKeyProvider.signWalletAcknowledgement(
       walletAddress: walletAddress,
       walletSignature: walletSignature
     ).map { SensingRecoverableSignature(barnardCore: $0) }
   }
 }
 
-private struct FixedSeedBindingKeyStorage: BarnardCoreKeyStorage {
+private struct FixedSeedBindingKeyStorage: OwnerKeySeedResolving {
   let seed: Data
 
   func bytes(forKey key: String) -> [UInt8]? {
@@ -853,9 +1026,10 @@ private struct FixedSeedBindingKeyStorage: BarnardCoreKeyStorage {
   }
 
   func setBytes(_ bytes: [UInt8], forKey key: String) {}
+  func resolveSeed(forKey key: String, randomSource: any OwnerKeyRandomBytesGenerating) throws -> [UInt8] { Array(seed) }
 }
 
-private struct NeverCalledBindingRandomSource: BarnardCoreRandomSource {
+private struct NeverCalledBindingRandomSource: BarnardCoreRandomSource, OwnerKeyRandomBytesGenerating {
   func randomBytes(count: Int) -> [UInt8] {
     XCTFail("randomSource must not be used when a seed is already stored")
     return [UInt8](repeating: 0, count: count)

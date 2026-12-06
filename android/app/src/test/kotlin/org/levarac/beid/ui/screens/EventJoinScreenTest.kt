@@ -1,6 +1,9 @@
 package org.levarac.beid.ui.screens
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,6 +19,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import kotlin.test.assertNull
 import kotlin.test.assertEquals
@@ -26,10 +33,13 @@ import org.junit.runner.RunWith
 import org.levarac.beid.R
 import org.levarac.beid.scenario.AndroidDemoScenario
 import org.levarac.beid.scenario.snapshot
+import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.NearbyEventCard
+import org.levarac.beid.sensing.NearbyEventCardVerification
 import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.ScanPhase
+import org.levarac.beid.sensing.TrustedDateSource
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
 import org.levarac.beid.ui.theme.BeidAppTheme
@@ -48,6 +58,31 @@ class EventJoinScreenTest {
     val composeTestRule = createComposeRule()
 
     private val session1 = ScanEventSession(eventCode = "ABC123")
+
+    @Test
+    fun ownerKeyFailureExplainsPreservationAndKeepsExistingCardRetryEnabled() {
+        val hash = "1111111111111111"
+        var joinedHash: String? = null
+        composeTestRule.setContent {
+            BeidAppTheme {
+                EventJoinContent(
+                    state = EventJoinScreenState(
+                        sessionState = EventJoinUiState.OwnerKeyUnavailable(org.levarac.beid.sensing.OwnerKeyStorageFailure.TEMPORARILY_UNAVAILABLE),
+                        nearbyEventCards = listOf(NearbyEventCard("Verified beacon", "0x0123456789abcdef", 100L, 200L, hash)),
+                    ),
+                    onOpenAccount = {},
+                    onJoinNearbyEvent = { joinedHash = it },
+                    onOpenSettings = {},
+                    onSimulateSignalLost = {},
+                    onResumeSensing = {},
+                )
+            }
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeTestRule.onNodeWithText(context.getString(R.string.event_join_owner_key_unavailable)).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.nearbyEventCard(hash)).assertIsEnabled().performClick()
+        assertEquals(hash, joinedHash)
+    }
 
     @Test
     fun directScenarioInjectionRendersWithoutAnEventJoinCoordinator() {
@@ -122,6 +157,111 @@ class EventJoinScreenTest {
     }
 
     /**
+     * beid#584: a card that failed verification and a card whose read has not
+     * returned yet must not read the same. The Pixel held "Checking" and
+     * "Waiting for event verification" for over an hour on a candidate whose
+     * every registry read had failed, which is how a settled failure passed
+     * for a slow success.
+     */
+    @Test
+    fun eachNonJoinableVerificationStateGetsItsOwnCopy() {
+        val checkingHash = "1111111111111111"
+        val retryingHash = "2222222222222222"
+        val unregisteredHash = "3333333333333333"
+        val state = EventJoinScreenState(
+            sessionState = EventJoinUiState.Idle,
+            nearbyEventCards = listOf(
+                NearbyEventCard(
+                    beaconDisplayName = "Checking beacon",
+                    eventCodeHashHex = checkingHash,
+                    verification = NearbyEventCardVerification.CHECKING,
+                ),
+                NearbyEventCard(
+                    beaconDisplayName = "Retrying beacon",
+                    eventCodeHashHex = retryingHash,
+                    verification = NearbyEventCardVerification.RETRYING,
+                ),
+                NearbyEventCard(
+                    beaconDisplayName = "Unregistered beacon",
+                    eventCodeHashHex = unregisteredHash,
+                    verification = NearbyEventCardVerification.NOT_REGISTERED,
+                ),
+            ),
+        )
+
+        composeTestRule.setContent {
+            BeidAppTheme {
+                EventJoinContent(
+                    state = state,
+                    onOpenAccount = {},
+                    onJoinNearbyEvent = {},
+                    onOpenSettings = {},
+                    onSimulateSignalLost = {},
+                    onResumeSensing = {},
+                )
+            }
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        listOf(
+            R.string.event_join_candidate_unverified,
+            R.string.event_join_not_joinable_yet,
+            R.string.event_join_candidate_retrying,
+            R.string.event_join_verification_retrying,
+            R.string.event_join_candidate_not_registered,
+            R.string.event_join_verification_not_registered,
+        ).forEach { copy ->
+            composeTestRule.onNodeWithText(context.getString(copy))
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+
+        // None of the three is joinable, so the failure copy never arrives
+        // with an affordance that implies it is.
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.nearbyEventCard(retryingHash))
+            .assertIsNotEnabled()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.nearbyEventCard(unregisteredHash))
+            .assertIsNotEnabled()
+    }
+
+    @Test
+    fun checkingLabelRemainsHorizontalAtNarrowWidthWithLargeText() {
+        val checkingHash = "1111111111111111"
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 1.5f)) {
+                BeidAppTheme {
+                    Box(Modifier.width(320.dp)) {
+                        EventJoinContent(
+                            state = EventJoinScreenState(
+                                nearbyEventCards = listOf(
+                                    NearbyEventCard(
+                                        beaconDisplayName = "A long nearby event name",
+                                        eventCodeHashHex = checkingHash,
+                                        verification = NearbyEventCardVerification.CHECKING,
+                                    ),
+                                ),
+                            ),
+                            onOpenAccount = {},
+                            onJoinNearbyEvent = {},
+                            onOpenSettings = {},
+                            onSimulateSignalLost = {},
+                            onResumeSensing = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bounds = composeTestRule
+            .onNodeWithText(context.getString(R.string.event_join_candidate_unverified))
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(bounds.width > bounds.height, "Checking must remain a horizontal label: $bounds")
+    }
+
+    /**
      * beid#363: the legacy event-code text input is gone from the
      * scenario/preview path — an empty candidate list now shows production's
      * searching + rescue copy, not a second manual-entry surface.
@@ -148,6 +288,37 @@ class EventJoinScreenTest {
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertDoesNotExist()
     }
 
+    /** beid#464: Route が controller を ViewModel に渡していなければ、画面を開いても時計は測られない。 */
+    @Test
+    fun theRouteHandsTheClockPreflightToTheScreenSoOpeningItMeasures() {
+        var fetches = 0
+        val source = object : TrustedDateSource {
+            override suspend fun fetchDateHeader(): String? {
+                fetches += 1
+                return "Wed, 16 Sep 2026 11:58:53 GMT"
+            }
+        }
+        val controller = ClockPreflightController(
+            source = source,
+            wallMillis = { 1_789_559_933_000L },
+            monotonicMillis = { 1_000L },
+        )
+
+        composeTestRule.setContent {
+            BeidAppTheme {
+                EventJoinRoute(
+                    session = FakeEventJoinSession(),
+                    onOpenAccount = {},
+                    onOpenManualEventCode = {},
+                    clockPreflight = controller,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, fetches)
+    }
+
     @Test
     fun manualEntrySubmittingAnEmptyEventCodeShowsTheInlineErrorAndDoesNotJoin() {
         val session = FakeEventJoinSession()
@@ -168,6 +339,24 @@ class EventJoinScreenTest {
         assertNull(session.joinedCode)
     }
 
+    @Test
+    fun manualEntryBackActionInvokesTheProvidedCallback() {
+        var backCount = 0
+        composeTestRule.setContent {
+            BeidAppTheme {
+                ManualEventCodeContent(
+                    state = EventJoinScreenState(),
+                    onEventCodeChanged = {},
+                    onSubmit = {},
+                    onBack = { backCount++ },
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.MANUAL_BACK_BUTTON).performClick()
+        assertEquals(1, backCount)
+    }
+
     /**
      * Both strings are read from the catalog rather than written here as
      * literals (changed in beid#463). The assertion is the same one this test
@@ -185,6 +374,34 @@ class EventJoinScreenTest {
         composeTestRule.onNodeWithText(context.getString(R.string.event_join_searching_nearby)).assertIsDisplayed()
         composeTestRule.onNodeWithText(context.getString(R.string.event_join_rescue_guidance)).assertIsDisplayed()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertDoesNotExist()
+    }
+
+    @Test
+    fun accountActionUsesTheTopBarAndNearbyJoinableCandidateShowsActionCopy() {
+        var accountOpened = 0
+        val hash = "3333333333333333"
+        composeTestRule.setContent {
+            BeidAppTheme {
+                EventJoinContent(
+                    state = EventJoinScreenState(
+                        nearbyEventCards = listOf(
+                            NearbyEventCard("Verified beacon", "0x0123456789abcdef", 100L, 200L, hash),
+                        ),
+                    ),
+                    onOpenAccount = { accountOpened++ },
+                    onJoinNearbyEvent = {},
+                    onOpenSettings = {},
+                    onSimulateSignalLost = {},
+                    onResumeSensing = {},
+                )
+            }
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).performClick()
+        assertEquals(1, accountOpened)
+        composeTestRule.onNodeWithText(context.getString(R.string.event_join_candidate_verified)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.event_join_join_affordance)).assertIsDisplayed()
     }
 
     @Test
@@ -238,12 +455,37 @@ class EventJoinScreenTest {
         composeTestRule.onNodeWithText(context.getString(R.string.scan_recording_ceremony_title)).assertDoesNotExist()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertIsDisplayed()
         composeTestRule.onNodeWithText("2").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).assertIsDisplayed()
 
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SIMULATE_SIGNAL_LOST_BUTTON)
             .performScrollTo()
             .assertIsDisplayed()
             .performClick()
         assertTrue(session.signalLostSimulated)
+    }
+
+    // Pins only that the flag threads EventJoinScreen -> EventJoinContent ->
+    // ScanFlowScreen -> RecordingScreen; unit tests run the debug variant, so
+    // release behavior (BuildConfig.DEBUG = false) is not proven here (beid#651).
+    @Test
+    fun recordingPhaseOmitsSimulateSignalLostControlWhenDisabled() {
+        val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(session1, peersVerified = 2)))
+        session.markRecordingCeremonyShown()
+        val viewModel = EventJoinViewModel(session)
+
+        composeTestRule.setContent {
+            BeidAppTheme {
+                EventJoinScreen(
+                    viewModel,
+                    onOpenAccount = {},
+                    onOpenManualEventCode = {},
+                    showSimulateSignalLost = false,
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SIMULATE_SIGNAL_LOST_BUTTON).assertDoesNotExist()
     }
 
     @Test
@@ -464,6 +706,9 @@ class EventJoinScreenTest {
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.RESCUE_ENTRY_BUTTON)
             .performScrollTo()
             .assertIsDisplayed()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeTestRule.onNodeWithText(context.getString(R.string.event_join_rescue_prompt))
+            .assertDoesNotExist()
     }
 
     /**
@@ -548,5 +793,87 @@ class EventJoinScreenTest {
             .performClick()
 
         assertEquals(1, pasteRequests)
+    }
+
+    /// beid#450 — Barnard dropped nearby events and the screen must say so.
+    @Test
+    fun omittedNearbyEventsAreAnnouncedAlongsideTheCards() {
+        val state = EventJoinScreenState(
+            sessionState = EventJoinUiState.Idle,
+            nearbyEventCards = listOf(
+                NearbyEventCard("Verified beacon", "0x0123456789abcdef", 100L, 200L, "1111111111111111"),
+            ),
+            nearbyEventsOmitted = true,
+        )
+
+        composeTestRule.setContent {
+            BeidAppTheme {
+                EventJoinContent(
+                    state = state,
+                    onOpenAccount = {},
+                    onJoinNearbyEvent = {},
+                    onOpenSettings = {},
+                    onSimulateSignalLost = {},
+                    onResumeSensing = {},
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENTS_OMITTED)
+            .assertIsDisplayed()
+    }
+
+    /// The most misleading combination: nothing shown, and something dropped.
+    @Test
+    fun omittedNearbyEventsAreAnnouncedEvenWhenNoCardIsShown() {
+        val state = EventJoinScreenState(
+            sessionState = EventJoinUiState.Idle,
+            nearbyEventCards = emptyList(),
+            nearbyEventsOmitted = true,
+        )
+
+        composeTestRule.setContent {
+            BeidAppTheme {
+                EventJoinContent(
+                    state = state,
+                    onOpenAccount = {},
+                    onJoinNearbyEvent = {},
+                    onOpenSettings = {},
+                    onSimulateSignalLost = {},
+                    onResumeSensing = {},
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENTS_OMITTED)
+            .assertIsDisplayed()
+    }
+
+    /// And stays absent when nothing was dropped, so the row means something.
+    @Test
+    fun noOmissionNoticeWhenNothingWasDropped() {
+        val state = EventJoinScreenState(
+            sessionState = EventJoinUiState.Idle,
+            nearbyEventCards = listOf(
+                NearbyEventCard("Verified beacon", "0x0123456789abcdef", 100L, 200L, "1111111111111111"),
+            ),
+            nearbyEventsOmitted = false,
+        )
+
+        composeTestRule.setContent {
+            BeidAppTheme {
+                EventJoinContent(
+                    state = state,
+                    onOpenAccount = {},
+                    onJoinNearbyEvent = {},
+                    onOpenSettings = {},
+                    onSimulateSignalLost = {},
+                    onResumeSensing = {},
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENTS_OMITTED)
+            .assertDoesNotExist()
     }
 }

@@ -45,9 +45,24 @@ class RegistryVerifiedJoinContextTest {
         )
 
         val issued = assertNotNull(context)
-        assertEquals(JOIN_CODE, issued.joinCode)
+        assertEquals(CANONICAL_OPEN_CODE, issued.joinCode)
+        assertEquals(CANONICAL_OPEN_CODE, issued.eventIdHex)
         assertEquals(DEFINITION_HASH_HEX, issued.definitionHashHex)
         assertEquals(BLOCK_HASH_HEX, issued.registryBlockHashHex)
+        assertNull(issued.eventName, "operator definitions contain no display name")
+    }
+
+    @Test
+    fun aPrefixedDefinitionDigestIsCanonicalizedForTheWireContext() {
+        val context = assertNotNull(
+            RegistryVerifiedJoinContext.fromOperatorLookup(
+                joinCode = JOIN_CODE,
+                resolution = resolution(definitionHashHex = "0x${DEFINITION_HASH_HEX.uppercase()}"),
+                nowEpochSeconds = vectorValidFrom(),
+            ),
+        )
+
+        assertEquals(DEFINITION_HASH_HEX, context.definitionHashHex)
     }
 
     @Test
@@ -159,7 +174,7 @@ class RegistryVerifiedJoinContextTest {
     @Test
     fun theCanonicalOpenCodeFixtureIsTheVectorsOwnEventId() {
         assertEquals(
-            CANONICAL_OPEN_CODE,
+            "0x$CANONICAL_OPEN_CODE",
             definitionContext(EventJoinMode.OPEN).eventIdHex,
             "the canonical open code fixture has drifted from the event-definition vector",
         )
@@ -257,8 +272,8 @@ class RegistryVerifiedJoinContextTest {
             RegistryVerifiedJoinContext.fromOperatorLookup(JOIN_CODE, resolution(), vectorValidFrom()),
         )
 
-        assertEquals(JOIN_CODE, issued.joinCode)
-        assertEquals(assertNotNull(issued.definition).eventIdHex, issued.eventIdHex)
+        assertEquals(CANONICAL_OPEN_CODE, issued.joinCode)
+        assertEquals(CANONICAL_OPEN_CODE, issued.eventIdHex)
     }
 
     private fun verifiedDefinition(): EventDefinition {
@@ -294,10 +309,53 @@ class RegistryVerifiedJoinContextTest {
         assertEquals(EVENT_ID, issued.eventIdHex)
         assertEquals(DEFINITION_HASH_HEX, issued.definitionHashHex)
         assertEquals(BLOCK_HASH_HEX, issued.registryBlockHashHex)
+        assertEquals("Event", issued.eventName)
         assertNull(
             issued.definition,
             "shape (a) stands on retained promotion evidence, not on a live definition read",
         )
+    }
+
+    @Test
+    fun aJoinRetainsTheEnvelopeNameDespiteLaterHintsAndDisagreeingEnvelopes() {
+        val store = createNearbyEventDiscoveryStore()
+        promotedCandidates(store = store)
+        recordNearbyEventHint(store, "p", "Unauthenticated name", HASH.hexBytes(), null, false, false, 2L)
+        recordNearbyEventRadioSelfVerifiedEnvelope(
+            store, "p", "Different key set name", HASH.hexBytes(), byteArrayOf(9, 8, 7),
+            false, false, false, 3L,
+        )
+
+        val issued = assertNotNull(
+            RegistryVerifiedJoinContext.fromNearbyCandidate(store.snapshot, HASH, VALID_FROM),
+        )
+        assertEquals("Event", issued.eventName)
+        assertEquals(EVENT_ID, issued.eventIdHex)
+    }
+
+    @Test
+    fun aPromotedCandidateCanonicalizesTheResolvedEventIdForTheWireContext() {
+        val candidates = promotedCandidates(resolvedEventIdHex = "0x${EVENT_ID.uppercase()}")
+
+        val issued = assertNotNull(
+            RegistryVerifiedJoinContext.fromNearbyCandidate(candidates, HASH, VALID_FROM),
+        )
+
+        assertEquals(EVENT_ID, issued.joinCode)
+        assertEquals(EVENT_ID, issued.eventIdHex)
+    }
+
+    @Test
+    fun aNearbyCandidateCanonicalizesAPrefixedDefinitionDigestForTheWireContext() {
+        val candidates = promotedCandidates(
+            definitionHashHex = "0x${DEFINITION_HASH_HEX.uppercase()}",
+        )
+
+        val issued = assertNotNull(
+            RegistryVerifiedJoinContext.fromNearbyCandidate(candidates, HASH, VALID_FROM),
+        )
+
+        assertEquals(DEFINITION_HASH_HEX, issued.definitionHashHex)
     }
 
     /**
@@ -383,21 +441,87 @@ class RegistryVerifiedJoinContextTest {
         )
     }
 
+    /**
+     * Defense in depth: public reducers currently clear evidence on downgrade.
+     * Use the module-internal snapshot constructor to isolate the issuer's own
+     * guard, so reducer cleanup cannot make a deleted guard look safe.
+     */
+    @Test
+    fun aPromotedTierWithoutAnOperatorRegistrationReportsEvidenceMismatch() {
+        val candidates = inconsistentPromotedCandidates(registryStatus = NearbyEventRegistryStatus.UNRESOLVED)
+
+        assertEquals(
+            NearbyEventJoinEligibility.EVIDENCE_MISMATCH,
+            nearbyCandidateJoinEligibility(candidates, HASH, VALID_FROM),
+        )
+        assertNull(RegistryVerifiedJoinContext.fromNearbyCandidate(candidates, HASH, VALID_FROM))
+    }
+
+    @Test
+    fun aPromotedTierWithoutAValidResolvedEventIdReportsEvidenceMismatch() {
+        for (eventId in listOf(null, "", "not-hex", "abc")) {
+            val candidates = inconsistentPromotedCandidates(resolvedEventIdHex = eventId)
+            assertEquals(
+                NearbyEventJoinEligibility.EVIDENCE_MISMATCH,
+                nearbyCandidateJoinEligibility(candidates, HASH, VALID_FROM),
+                "invalid resolved event ID: $eventId",
+            )
+            assertNull(RegistryVerifiedJoinContext.fromNearbyCandidate(candidates, HASH, VALID_FROM))
+        }
+    }
+
+    private fun inconsistentPromotedCandidates(
+        registryStatus: NearbyEventRegistryStatus = NearbyEventRegistryStatus.REGISTERED_VIA_OPERATOR_LOOKUP,
+        resolvedEventIdHex: String? = EVENT_ID,
+    ): NearbyEventCandidates {
+        val valid = assertNotNull(promotedCandidates().candidateAt(0))
+        val candidate = NearbyEventCandidate(
+            eventCodeHash = valid.eventCodeHash,
+            firstSeenAtEpochMillis = valid.firstSeenAtEpochMillis,
+            lastSeenAtEpochMillis = valid.lastSeenAtEpochMillis,
+            sources = List(valid.sourceCount) { assertNotNull(valid.sourceAt(it)) },
+            displayNames = List(valid.distinctDisplayNameCount) { assertNotNull(valid.displayNameAt(it)) },
+            registryStatus = registryStatus,
+            resolvedEventIdHex = resolvedEventIdHex,
+            receiverState = valid.receiverState,
+            verifiedDefinitionHashHex = valid.verifiedDefinitionHashHex,
+            registryBlockHashHex = valid.registryBlockHashHex,
+            definitionValidFromEpochSeconds = valid.definitionValidFromEpochSeconds,
+            definitionValidUntilEpochSeconds = valid.definitionValidUntilEpochSeconds,
+            registryResolutionFailureCount = 0,
+            registryRetryAtEpochMillis = null,
+            rawEnvelopeContainer = valid.rawEnvelopeContainer,
+        )
+        return NearbyEventCandidates(
+            candidates = listOf(candidate),
+            additionalNamesOmitted = false,
+            additionalEventsOmitted = false,
+            hasLocallyEvictedSources = false,
+            nextExpiryAtEpochMillis = null,
+            nextRegistryRetryAtEpochMillis = null,
+            unverifiedEnvelopeCount = 0,
+        )
+    }
+
     /** A promoted candidate whose registration was established with the digest and block retained. */
-    private fun promotedCandidates(retainEvidence: Boolean = true): NearbyEventCandidates {
-        val store = createNearbyEventDiscoveryStore()
+    private fun promotedCandidates(
+        retainEvidence: Boolean = true,
+        definitionHashHex: String = DEFINITION_HASH_HEX,
+        resolvedEventIdHex: String = EVENT_ID,
+        store: NearbyEventDiscoveryStore = createNearbyEventDiscoveryStore(),
+    ): NearbyEventCandidates {
         recordEnvelope(store)
         val attempt = assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
         return completeNearbyEventRegistryResolutionFromHex(
             store = store,
             attempt = attempt,
             result = NearbyEventRegistryResolutionResult.VERIFIED,
-            resolvedEventIdHex = EVENT_ID,
+            resolvedEventIdHex = resolvedEventIdHex,
             verifiedDefinitionJoinMode = EventJoinMode.OPEN,
             verifiedDefinitionEventIdHex = EVENT_ID,
             verifiedDefinitionEventCodeHashHex = HASH,
             envelopeAgreesWithRegistry = true,
-            verifiedDefinitionHashHex = if (retainEvidence) DEFINITION_HASH_HEX else null,
+            verifiedDefinitionHashHex = if (retainEvidence) definitionHashHex else null,
             registryBlockHashHex = if (retainEvidence) BLOCK_HASH_HEX else null,
             verifiedDefinitionValidFromEpochSeconds = if (retainEvidence) VALID_FROM else null,
             verifiedDefinitionValidUntilEpochSeconds = if (retainEvidence) VALID_UNTIL else null,
@@ -439,7 +563,9 @@ class RegistryVerifiedJoinContextTest {
             joinMode = joinMode,
         )
         return EventDefinitionContext(
-            eventIdHex = vector.vectorEventId().toLowercaseHex(),
+            // Match EventDefinitionFetcher, which exposes the verified ID with
+            // an optional 0x prefix; the issuer must normalize it for the wire.
+            eventIdHex = "0x" + vector.vectorEventId().toLowercaseHex(),
             definitionHashHex = DEFINITION_HASH_HEX,
             selectedAt = vector.definitionRecord().validFrom,
             record = vector.definitionRecord(),

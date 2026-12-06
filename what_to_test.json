@@ -1,6 +1,6 @@
 [
   {
     "language": "en-US",
-    "text": "You should not need to type an event code any more. Tap Sense Event and nearby events now appear as cards — tap one to start recording. A card marked Verified is the app agreeing with the registry; a card without that is shown but cannot be tapped, which is intended. If no card appears, the code entry is still there below the list, and we want to hear which one you had to use. Still open from earlier builds: connect a wallet with MetaMask, approve one signature, and confirm the app returns on its own."
+    "text": "This build sends your signed attendance observations to the event's server while you take part, as Android already does. Join the test event from the nearby card, keep the app in front and the screen unlocked for about ten minutes next to the other test phones, and check that Recording starts and the record grows. Tell us if the app says it could not send, or if anything looks different from the last build."
   }
 ]

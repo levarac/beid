@@ -2,6 +2,8 @@ package org.levarac.parallax.venue
 
 import org.levarac.parallax.observation.CanonicalCbor
 import org.levarac.parallax.registry.EventDefinitionCborCodec.StrictCborReader
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -174,9 +176,105 @@ class VenueBundleCodecTest {
     }
 
     @Test
+    fun linkBytesAreTheSameBytesTheLinkDecoderAccepted() {
+        val link = "https://handoff.example/#$HANDOFF_BASE64URL"
+        // The bytes a caller matches a bundle against must be the ones this
+        // decoder validated, not a second base64url decode on the native side.
+        // A native reimplementation would be a second branch deciding the same
+        // product outcome, which is what shared/ exists to prevent.
+        assertContentEquals(handoffBytes(), assertNotNull(decodeVenueHandoffLinkBytes(link)))
+        assertEquals(
+            assertNotNull(decodeVenueHandoffLink(link)).eventId.toByteArray().toHex(),
+            assertNotNull(decodeVenueHandoff(assertNotNull(decodeVenueHandoffLinkBytes(link))))
+                .eventId.toByteArray().toHex(),
+        )
+    }
+
+    @Test
+    fun linkBytesRefuseExactlyWhatTheLinkDecoderRefuses() {
+        for (malformed in listOf(
+            "https://handoff.example/",
+            "relative#$HANDOFF_BASE64URL",
+            "https://handoff.example/#%%%",
+            "#$HANDOFF_BASE64URL",
+        )) {
+            assertNull(decodeVenueHandoffLinkBytes(malformed), malformed)
+            assertNull(decodeVenueHandoffLink(malformed), malformed)
+        }
+    }
+
+    @Test
+    fun linkBytesRefuseAWellFormedFragmentThatIsNotAHandoff() {
+        // Reachable only past the syntax guards: this fragment is valid base64url on a
+        // valid absolute URI, so nothing before the handoff decode rejects it. Without
+        // that decode a caller would receive bytes it could store and later re-import
+        // as an artifact pair whose handoff half never decoded.
+        val link = "https://handoff.example/#" + ByteArray(8) { 0x5a }.base64UrlForTest()
+        assertNull(decodeVenueHandoffLinkBytes(link))
+        assertNull(decodeVenueHandoffLink(link))
+    }
+
+    @Test
+    fun linkBytesCarryAHandoffWhoseBundleUrlSurvivesTheFragment() {
+        val bytes = handoffBytes("https://artifacts.example/venue-bundles/a")
+        val link = "https://artifacts.example/venue-bundles/a#" + bytes.base64UrlForTest()
+        assertContentEquals(bytes, assertNotNull(decodeVenueHandoffLinkBytes(link)))
+        assertEquals(
+            "https://artifacts.example/venue-bundles/a",
+            assertNotNull(decodeVenueHandoffLink(link)).bundleUrl,
+        )
+    }
+
+    @Test
     fun rejectsOversizeWholeInputs() {
         assertNull(decodeVenueBundle(ByteArray(1_048_577)))
         assertNull(decodeVenueHandoff(ByteArray(4097)))
+    }
+
+    @Test
+    fun hexOverloadsDelegateToTheByteFunctionsRatherThanReimplementingDecode() {
+        val bundleHex = bundleBytes().toHex()
+        val bundle = assertNotNull(decodeVenueBundleHex(bundleHex))
+        assertEquals(assertNotNull(decodeVenueBundle(bundleBytes())).bundleDigest, bundle.bundleDigest)
+        assertEquals(1L, bundle.definitionSequence)
+
+        val handoffHex = handoffBytes().toHex()
+        val handoff = assertNotNull(decodeVenueHandoffHex(handoffHex))
+        assertContentEquals(ByteArray(32) { 3 }, handoff.eventId.toByteArray())
+    }
+
+    @Test
+    fun hexOverloadsFailClosedOnMalformedInputRatherThanThrowing() {
+        // Odd length.
+        assertNull(decodeVenueBundleHex(bundleBytes().toHex() + "0"))
+        assertNull(decodeVenueHandoffHex(handoffBytes().toHex() + "0"))
+        // Non-hex characters.
+        assertNull(decodeVenueBundleHex("zz" + bundleBytes().toHex().drop(2)))
+        assertNull(decodeVenueHandoffHex("zz" + handoffBytes().toHex().drop(2)))
+        // Structurally invalid once decoded (same vector the byte-path test already rejects).
+        assertNull(decodeVenueBundleHex(bundleBytes(version = 2).toHex()))
+    }
+
+    @Test
+    fun hexOverloadRejectsAnOversizeHexInputBeforeAllocatingBytes() {
+        // One byte over MAX_VENUE_BUNDLE_BYTES, expressed as hex (2 chars/byte) so the
+        // overload's own bound -- not decodeVenueBundle's post-decode bound -- is what catches
+        // it. An all-'a' string of this length is not valid CBOR either way, so a null result
+        // only proves something rejected it; the point of this test is that the hex-length
+        // guard is reached at all, which hexOverloadsFailClosedOnMalformedInputRatherThanThrowing
+        // above cannot distinguish on its own.
+        val oversizeHex = "aa".repeat(MAX_VENUE_BUNDLE_BYTES + 1)
+        assertEquals((MAX_VENUE_BUNDLE_BYTES + 1) * 2, oversizeHex.length)
+        assertNull(decodeVenueBundleHex(oversizeHex))
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun ByteArray.base64UrlForTest(): String =
+        Base64.UrlSafe.encode(this).trimEnd('=')
+
+    private fun ByteArray.toHex(): String = joinToString("") { byte ->
+        val value = byte.toInt() and 0xff
+        value.toString(16).padStart(2, '0')
     }
 
     private fun envelopeArrayBytes(count: Int, size: Int): ByteArray =

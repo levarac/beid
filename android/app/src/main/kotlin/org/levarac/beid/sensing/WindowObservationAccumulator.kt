@@ -4,9 +4,18 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
+import org.levarac.beid.persistence.ReportProofLinkStore
+import org.levarac.beid.persistence.SubmissionRecord
+import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
+import org.levarac.beid.persistence.SessionCheckpointStore
+import org.levarac.beid.persistence.StoreWriteSerialization
+import org.levarac.beid.persistence.DirectStoreWrites
+import org.levarac.beid.shared.event.EventJoinFailureReason
+import org.levarac.beid.shared.event.eventJoinFailureReasonForRegistryErrorCode
 import org.levarac.beid.shared.report.UnsentWindowLedger
+import org.levarac.beid.shared.report.UnsentWindowSubmission
 import org.levarac.beid.shared.report.addPersistedUnsentWindowObservationForRecovery
 import org.levarac.beid.shared.report.addWindowObservationDraftRpid
 import org.levarac.beid.shared.report.closeUnsentWindow
@@ -14,21 +23,69 @@ import org.levarac.beid.shared.report.confirmUnsentWindowLedgerPersistence
 import org.levarac.beid.shared.report.createUnsentWindowObservationRecoveryInput
 import org.levarac.beid.shared.report.createUnsentWindowLedger
 import org.levarac.beid.shared.report.createWindowObservationDraft
+import org.levarac.beid.shared.report.markUnsentWindowSubmissionRetryable
+import org.levarac.beid.shared.report.markUnsentWindowSubmissionTerminal
 import org.levarac.beid.shared.report.openUnsentWindow
+import org.levarac.beid.shared.report.prepareNextUnsentWindowSubmission
 import org.levarac.beid.shared.report.reconcileUnsentWindowLedgerAfterRelaunch
+import org.levarac.beid.shared.report.recordUnsentWindowSubmissionAcceptance
+import org.levarac.beid.shared.report.retryNotBeforeEpochMilliseconds as sharedRetryNotBeforeEpochMilliseconds
+import org.levarac.beid.shared.report.resumeUnsentWindowSubmissionAfterRestore
 import org.levarac.parallax.observation.ObservationPreparationResult
 import org.levarac.parallax.observation.PreparedObservationV1
 import org.levarac.parallax.observation.createMutualSensingWindowEvidence
 import org.levarac.parallax.observation.prepareMutualSensingObservation
+import org.levarac.parallax.submission.SubmissionOperatorConfiguration
 import org.levarac.parallax.submission.restoreStoredObservation
 import org.levarac.parallax.submission.storeSignedObservation
+import org.levarac.beid.BuildConfig
+
+/** Maps the registry's shared error classification into the drain's native effect result. */
+internal fun submissionConfigurationResolutionForRegistryResult(
+    configuration: SubmissionOperatorConfiguration?,
+    errorCode: String?,
+): SubmissionConfigurationResolution = when {
+    configuration != null -> SubmissionConfigurationResolution.Resolved(configuration)
+    eventJoinFailureReasonForRegistryErrorCode(errorCode) == EventJoinFailureReason.NETWORK_REQUIRED ->
+        SubmissionConfigurationResolution.RetryableFailure(errorCode)
+    else -> SubmissionConfigurationResolution.PermanentlyUnusable(errorCode)
+}
 
 internal data class WindowObservationContext(
     val eventCode: String,
     val eventIdHex: String,
     val eventDefinitionDigestHex: String,
     val participantCommitmentHex: String? = null,
+    /**
+     * The submission configuration this window's artifact must POST under,
+     * derived once at join time from a verified Event Definition — beid#525.
+     * `null` when no verified definition was available (the nearby-card-tap
+     * join path today; see `docs/checkpoints/android-submission-drain.md`),
+     * in which case the artifact this window produces is held rather than
+     * guessed at, per beid#525's design decision: never submit under a
+     * different event's configuration, and never fall back to whatever
+     * event happens to be currently joined.
+     */
+    val submissionConfiguration: SubmissionOperatorConfiguration? = null,
 )
+
+/**
+ * Distinguishes a submission emission this process can prove was never
+ * POSTed from one it cannot.
+ *
+ * [FRESH] comes from [WindowObservationAccumulator.beginNextSubmissionAttempt]
+ * emitting an attempt it just durably confirmed, in this exact call, on this
+ * live process — nothing has had a chance to POST it yet. Every other
+ * emission — after a relaunch
+ * ([WindowObservationAccumulator.resumeSubmissionAfterRestore]), or the
+ * writer's own ledger writes coincidentally surfacing one via
+ * `confirmUnsentWindowLedgerPersistence`'s always-run emission check — cannot
+ * make that claim, so they are [UNCONFIRMED]. beid#525's crash-safety
+ * requirement ("on retry or after restore, look up before posting again")
+ * is what this distinction exists to serve; see
+ * [WindowObservationSubmissionDrain].
+ */
+internal enum class SubmissionEmissionOrigin { FRESH, UNCONFIRMED }
 
 internal class WindowObservationContextState {
     var value: WindowObservationContext? = null
@@ -36,6 +93,7 @@ internal class WindowObservationContextState {
 
 internal class WindowObservationRuntime internal constructor(
     val accumulator: WindowObservationAccumulator,
+    val submissionDrain: WindowObservationSubmissionDrain,
     private val contextState: WindowObservationContextState,
 ) {
     fun updateContext(context: WindowObservationContext?) {
@@ -48,9 +106,23 @@ internal class WindowObservationRuntime internal constructor(
      * Runs the relaunch recovery this runtime's storage is owed. Callers must
      * invoke it off the main thread; see
      * [WindowObservationAccumulator.recoverAfterRelaunch].
+     *
+     * Resuming the submission drain runs strictly after reconciliation
+     * finishes, never before: `reconcileDurableArtifactsAfterRelaunch`'s own
+     * ledger write can itself durably confirm a report and — per
+     * [SubmissionEmissionOrigin]'s doc — hand this same submission to the
+     * drain first, via [WindowObservationAccumulator]'s emission callback.
+     * [WindowObservationSubmissionDrain.resumeAfterRestore] only has
+     * anything left to find when that did not already happen.
      */
     fun recoverAfterRelaunch() {
         accumulator.recoverAfterRelaunch()
+        submissionDrain.resumeAfterRestore()
+    }
+
+    /** Triggers the submission drain for whatever the ledger already has queued — beid#525's "after a window's durable close" / "on foreground resume" triggers. */
+    fun drainPendingSubmissions() {
+        submissionDrain.drain()
     }
 }
 
@@ -58,6 +130,7 @@ internal class WindowObservationRuntime internal constructor(
 internal class WindowObservationRuntimeOwner(
     private val newWindowId: () -> UUID = UUID::randomUUID,
     private val ledgerInstanceId: () -> String = { UUID.randomUUID().toHex() },
+    private val checkpointRuntimeOwner: SessionCheckpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
 ) {
     private var activeRuntime: WindowObservationRuntime? = null
     private var activeFilesPath: String? = null
@@ -67,6 +140,17 @@ internal class WindowObservationRuntimeOwner(
         filesDir: File,
         cryptography: SensingCryptography,
         nowEpochSeconds: () -> Double,
+        submissionClient: org.levarac.parallax.submission.SubmissionClient =
+            org.levarac.parallax.submission.createSubmissionClient(),
+        /**
+         * beid#525's nearby-join gap: when a window's join-time context
+         * carried no verified Event Definition (the nearby-card-tap join
+         * path), the drain resolves one fresh, by event id, through this
+         * same registry seam [EventJoinCoordinator] already holds for its
+         * own join gate. `null` means no such capability — every affected
+         * artifact stays held.
+         */
+        eventJoinRegistry: EventJoinRegistry? = null,
     ): WindowObservationRuntime {
         val filesPath = filesDir.toPath().toAbsolutePath().normalize().toString()
         activeRuntime?.let { runtime ->
@@ -74,21 +158,54 @@ internal class WindowObservationRuntimeOwner(
             return runtime
         }
         val contextState = WindowObservationContextState()
-        return WindowObservationRuntime(
-            accumulator = WindowObservationAccumulator(
-                context = { contextState.value },
-                cryptography = cryptography,
-                ledgerStore = UnsentWindowLedgerStore.recoveringCorruptSnapshot(
-                    UnsentWindowLedgerStore.defaultFile(filesDir),
-                ).store,
-                draftStore = WindowObservationDraftStore(
-                    WindowObservationDraftStore.defaultFile(filesDir),
-                ),
-                observationDirectory = File(filesDir, "canonical-observations-v1"),
-                nowEpochSeconds = nowEpochSeconds,
-                newWindowId = newWindowId,
-                ledgerInstanceId = ledgerInstanceId,
+        val observationDirectory = File(filesDir, "canonical-observations-v1")
+        val submissionRecordStore = checkpointRuntimeOwner.submissionStore(SubmissionRecordStore.defaultFile(filesDir))
+        lateinit var drain: WindowObservationSubmissionDrain
+        val accumulator = WindowObservationAccumulator(
+            context = { contextState.value },
+            cryptography = cryptography,
+            ledgerStore = checkpointRuntimeOwner.ledgerStore(
+                UnsentWindowLedgerStore.defaultFile(filesDir),
             ),
+            draftStore = checkpointRuntimeOwner.draftStore(
+                WindowObservationDraftStore.defaultFile(filesDir),
+            ),
+            submissionRecordStore = submissionRecordStore,
+            observationDirectory = observationDirectory,
+            nowEpochSeconds = nowEpochSeconds,
+            newWindowId = newWindowId,
+            ledgerInstanceId = ledgerInstanceId,
+            // The writer's own ledger writes (open/close/relaunch reconcile)
+            // can coincidentally durably-confirm a submission before the
+            // drain ever asks for one — see [SubmissionEmissionOrigin]'s doc.
+            // `drain` is assigned below, before this lambda can ever run.
+            onSubmissionEmitted = { submission, origin -> drain.receiveEmittedSubmission(submission, origin) },
+            onWindowClosed = { drain.drain() },
+        )
+        drain = WindowObservationSubmissionDrain(
+            accumulator = accumulator,
+            submissionRecordStore = submissionRecordStore,
+            client = submissionClient,
+            nowEpochMilliseconds = { (nowEpochSeconds() * 1_000.0).toLong() },
+            configurationResolver = eventJoinRegistry?.let { registry ->
+                WindowObservationSubmissionDrain.SubmissionConfigurationResolver { eventIdHex, completion ->
+                    registry.resolveEventDefinition(eventIdHex, nowEpochSeconds().toLong()) { resolution, errorCode ->
+                        completion(
+                            submissionConfigurationResolutionForRegistryResult(
+                                configuration = resolution?.context?.let {
+                                    org.levarac.parallax.submission.createSubmissionOperatorConfigurationFromEventDefinition(it)
+                                },
+                                errorCode = errorCode,
+                            ),
+                        )
+                    }
+                }
+            },
+            retryScheduler = DefaultSubmissionRetryScheduler(),
+        )
+        return WindowObservationRuntime(
+            accumulator = accumulator,
+            submissionDrain = drain,
             contextState = contextState,
         ).also { runtime ->
             activeFilesPath = filesPath
@@ -105,8 +222,29 @@ internal class WindowObservationAccumulator(
     private val draftStore: WindowObservationDraftStore,
     private val observationDirectory: File,
     private val nowEpochSeconds: () -> Double,
+    private val artifactSerialization: StoreWriteSerialization = ObservationFileSerialization(),
+    /**
+     * Defaults to a sibling of [observationDirectory] so that every existing
+     * test — one temp directory per test, ledger/draft/observations all
+     * colocated inside it — gets an isolated submission-record store for
+     * free. A test that cares about submission records passes its own.
+     */
+    private val submissionRecordStore: SubmissionRecordStore =
+        SubmissionRecordStore(requireNotNull(observationDirectory.parentFile).resolve("submission-records-v1.json")),
     private val newWindowId: () -> UUID = UUID::randomUUID,
     ledgerInstanceId: () -> String = { UUID.randomUUID().toHex() },
+    /**
+     * Sink for a submission that surfaces from a ledger write this class
+     * made for an unrelated reason — see [SubmissionEmissionOrigin]'s doc.
+     * [WindowObservationSubmissionDrain] wires this to itself; tests that do
+     * not exercise the drain may leave it at the no-op default.
+     */
+    private val onSubmissionEmitted: (UnsentWindowSubmission, SubmissionEmissionOrigin) -> Unit = { _, _ -> },
+    /** beid#525's "after a window's durable close" drain trigger — see [closeCurrentWindow]. */
+    private val onWindowClosed: () -> Unit = {},
+    /** Local display metadata only; never exposed to the submission drain. */
+    private val reportProofLinkStore: ReportProofLinkStore? =
+        ReportProofLinkStore(ReportProofLinkStore.defaultFile(requireNotNull(observationDirectory.parentFile))),
 ) {
     private var ledger: UnsentWindowLedger = ledgerStore.load()?.ledger
         ?: requireNotNull(createUnsentWindowLedger(ledgerInstanceId()).ledger)
@@ -118,6 +256,7 @@ internal class WindowObservationAccumulator(
     private var openedReporterRpid: String? = null
     private var activeEventCode: String? = null
     private var recordingObserved = false
+    private var recordingProofId: UUID? = null
     private var recovered = false
 
     /**
@@ -178,7 +317,14 @@ internal class WindowObservationAccumulator(
      * inside the body and that is a signature change nothing yet needs.
      */
     @Synchronized
-    fun observe(enin: Long, rpid: String, reporterRpid: String?, recording: Boolean, eventCode: String? = context()?.eventCode) {
+    fun observe(
+        enin: Long,
+        rpid: String,
+        reporterRpid: String?,
+        recording: Boolean,
+        eventCode: String? = context()?.eventCode,
+        proofId: UUID? = null,
+    ) {
         if (eventCode != null && !beginEvent(eventCode)) return
         if (this.enin != null && this.enin != enin) {
             openCurrentWindowIfEligible()
@@ -201,6 +347,7 @@ internal class WindowObservationAccumulator(
         if (acceptedRpid) rpids += normalizedRpid
         if (this.reporterRpid == null) this.reporterRpid = reporterRpid?.lowercase()
         recordingObserved = recordingObserved || recording
+        if (recording && recordingProofId == null) recordingProofId = proofId
         openCurrentWindowIfEligible()
         // A window that opened during this call already wrote its draft
         // inside `openCurrentWindowIfEligible`; this is the incremental write
@@ -228,20 +375,92 @@ internal class WindowObservationAccumulator(
         openedWindowId = id
         openedContext = openingContext
         openedReporterRpid = openingReporter
+        // Write once while the opening session is known. A retained window
+        // never reaches this point again under a replacement coordinator, and
+        // draft recovery has no live session from which to create a link.
+        recordingProofId?.let { proofId ->
+            try {
+                reportProofLinkStore?.add(id, proofId)
+            } catch (_: Exception) {
+                // A display-only failure must never block signing, alter queue
+                // state or leak identifiers through an exception's message.
+                logRuntimeDiagnostic("Unable to persist a report-to-proof link; the report stays unlinked")
+            }
+        }
         persistDraft()
+        persistSubmissionRecord(id.toString().lowercase(), openingContext.eventIdHex, openingContext.submissionConfiguration)
         return true
+    }
+
+    /**
+     * Durably records what this window's artifact may submit under, before
+     * the window can ever close — beid#525.
+     *
+     * At open, not at close: a window recovered through
+     * [restoreDurableDraftEvidence] after a crash never reaches
+     * [closeCurrentWindow] in the process that eventually promotes it, so a
+     * close-time write would leave a config-less record for every
+     * crash-recovered artifact. The draft itself does not carry
+     * [WindowObservationContext.submissionConfiguration] (adding it there
+     * would be a shared schema change this issue does not make), so this
+     * store is the only durable copy — written once, while the context that
+     * produced it is still the live one.
+     */
+    private fun persistSubmissionRecord(windowId: String, eventIdHex: String, configuration: SubmissionOperatorConfiguration?) {
+        submissionRecordStore.add(
+            if (configuration != null) {
+                SubmissionRecord(
+                    windowId = windowId,
+                    eventIdHex = eventIdHex,
+                    submissionEndpoint = configuration.submissionEndpoint,
+                    receiptPublicKeyHex = configuration.receiptPublicKey.toByteArray().toHex(),
+                    operatorIdHex = configuration.operatorId.toByteArray().toHex(),
+                    eventDefinitionDigestHex = configuration.eventDefinitionDigest?.toByteArray()?.toHex(),
+                    validFrom = configuration.validFrom,
+                    validUntil = configuration.validUntil,
+                    unresolvedReason = null,
+                )
+            } else {
+                SubmissionRecord(
+                    windowId = windowId,
+                    eventIdHex = eventIdHex,
+                    submissionEndpoint = null,
+                    receiptPublicKeyHex = null,
+                    operatorIdHex = null,
+                    eventDefinitionDigestHex = null,
+                    validFrom = null,
+                    validUntil = null,
+                    // beid#525: the drain resolves this later by eventIdHex
+                    // via a fresh registry lookup (the nearby-card-tap join
+                    // path never had a verified Event Definition to derive
+                    // from at open time) — see
+                    // WindowObservationSubmissionDrain.SubmissionConfigurationResolver.
+                    unresolvedReason = "no verified Event Definition was available when this window opened",
+                )
+            },
+        )
     }
 
     private fun closeCurrentWindow(): Boolean {
         val id = openedWindowId
         val closingEnin = enin
         if (id == null || closingEnin == null) {
+            if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=no_open_window")
             clearCurrentWindow()
             return true
         }
-        val closingContext = openedContext ?: return false
-        val closingReporter = openedReporterRpid ?: return false
-        val prepared = preparedObservation(id, closingContext, closingReporter, rpids) ?: return false
+        val closingContext = openedContext ?: run {
+            if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_missing_context")
+            return false
+        }
+        val closingReporter = openedReporterRpid ?: run {
+            if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_missing_reporter")
+            return false
+        }
+        val prepared = preparedObservation(id, closingContext, closingReporter, rpids) ?: run {
+            if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_not_preparable")
+            return false
+        }
         val signature = cryptography.signWindowReport(
             closingContext.eventCode,
             prepared.signatureStructure.toByteArray(),
@@ -261,6 +480,15 @@ internal class WindowObservationAccumulator(
         // again.
         apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
         clearCurrentWindow()
+        // beid#525's "after a window's durable close" drain trigger. Safe to
+        // call while still holding this instance's monitor: `@Synchronized`
+        // is reentrant for the calling thread, and the drain's own
+        // `beginNextSubmissionAttempt` call is itself `@Synchronized` on
+        // this same accumulator. Only the synchronous, already-local
+        // ledger-touching part runs on this thread; `SubmissionClient`
+        // dispatches the actual HTTP call onto its own coroutine scope.
+        onWindowClosed()
+        if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=signed_saved")
         return true
     }
 
@@ -295,8 +523,21 @@ internal class WindowObservationAccumulator(
         openedContext = null
         openedReporterRpid = null
         recordingObserved = false
+        recordingProofId = null
     }
 
+    /**
+     * ⚠️ `confirmUnsentWindowLedgerPersistence` always re-checks for a durable
+     * submission ready to emit, regardless of why it was called — every
+     * caller here is a writer-side concern (open/close/relaunch-reconcile),
+     * none of which "mean" to touch submission state, but the shared
+     * reducer's `emitDurableSubmissionIfNeeded` runs anyway and — the
+     * earlier form of this method — silently discarded it if it fired.
+     * Beid#525's crash-safety property depends on that emission never being
+     * lost, so it is routed to [onSubmissionEmitted] as [SubmissionEmissionOrigin.UNCONFIRMED]:
+     * this method cannot prove the emission is a fresh, never-POSTed attempt
+     * the way [beginNextSubmissionAttempt] can prove its own is.
+     */
     private fun apply(transition: org.levarac.beid.shared.report.UnsentWindowLedgerTransition) {
         check(transition.isSuccess) { "Shared ledger rejected transition: ${transition.errorCode}" }
         if (!transition.changed) {
@@ -304,15 +545,111 @@ internal class WindowObservationAccumulator(
             return
         }
         val revision = ledgerStore.persist(transition)
-        ledger = confirmUnsentWindowLedgerPersistence(transition.ledger, revision).ledger
+        val confirmed = confirmUnsentWindowLedgerPersistence(transition.ledger, revision)
+        ledger = confirmed.ledger
+        confirmed.submission?.let { onSubmissionEmitted(it, SubmissionEmissionOrigin.UNCONFIRMED) }
     }
 
-    private fun persistObservation(windowIdHex: String, digest: String, bytes: ByteArray) {
+    /**
+     * Begins the next submission attempt this ledger is willing to make right
+     * now, or `null` if there is nothing to do — beid#525 part 1.
+     *
+     * Kept deliberately separate from [apply]: the brief's flow is
+     * `prepareNextUnsentWindowSubmission` → persist → confirm → **consume the
+     * returned `transition.submission`**, adopting the ledger even when
+     * `changed == false`. Routing this through [apply] would re-lose exactly
+     * the instruction [apply]'s own doc describes losing.
+     *
+     * The returned submission is safe to POST directly with no prior
+     * `lookupReceipt`: it was durably confirmed IN_FLIGHT inside this exact
+     * `@Synchronized` call, on this live process, so nothing has had a chance
+     * to POST it yet — see [SubmissionEmissionOrigin.FRESH].
+     */
+    @Synchronized
+    internal fun beginNextSubmissionAttempt(nowEpochMilliseconds: Long): UnsentWindowSubmission? {
+        val prepared = prepareNextUnsentWindowSubmission(ledger, maximumWindowCount = 1, nowEpochMilliseconds)
+        check(prepared.isSuccess) { "Shared ledger rejected submission preparation: ${prepared.errorCode}" }
+        if (!prepared.changed) {
+            // `changed == false` here is never itself a submission-bearing
+            // transition (only `confirmUnsentWindowLedgerPersistence` and
+            // `resumeUnsentWindowSubmissionAfterRestore` ever set `.submission`)
+            // — adopting the ledger is the whole job.
+            ledger = prepared.ledger
+            return null
+        }
+        val revision = ledgerStore.persist(prepared)
+        val confirmed = confirmUnsentWindowLedgerPersistence(prepared.ledger, revision)
+        ledger = confirmed.ledger
+        return confirmed.submission
+    }
+
+    /**
+     * Re-announces a durable submission this ledger already knew about
+     * before this process started, if any — beid#525's "after startup
+     * reconciliation completes" trigger.
+     *
+     * The returned submission is never safe to POST directly: it existed
+     * before this process did, so a now-dead process may already have
+     * POSTed it. Callers must `lookupReceipt` first — see
+     * [SubmissionEmissionOrigin.UNCONFIRMED].
+     */
+    @Synchronized
+    internal fun resumeSubmissionAfterRestore(): UnsentWindowSubmission? {
+        val resumed = resumeUnsentWindowSubmissionAfterRestore(ledger)
+        check(resumed.isSuccess) { "Shared ledger rejected submission resume: ${resumed.errorCode}" }
+        ledger = resumed.ledger
+        return resumed.submission
+    }
+
+    /** Returns the durable head retry deadline so the process owner can restore its timer. */
+    @Synchronized
+    internal fun retryNotBeforeEpochMilliseconds(): Long? =
+        sharedRetryNotBeforeEpochMilliseconds(ledger)
+
+    /**
+     * Records a verified acceptance for [submissionKey], keyed by
+     * [acceptanceReceiptReference] — the caller must have already persisted
+     * the receipt's exact bytes under that same reference before calling
+     * this, per beid#525's crash-safety ordering (receipt bytes durable
+     * first, then the ledger is told about the acceptance).
+     */
+    @Synchronized
+    internal fun completeSubmissionAcceptance(submissionKey: String, acceptanceReceiptReference: String) {
+        apply(recordUnsentWindowSubmissionAcceptance(ledger, submissionKey, acceptanceReceiptReference))
+    }
+
+    /** Schedules the next attempt for [submissionKey] at a finite deadline. */
+    @Synchronized
+    internal fun completeSubmissionRetryable(submissionKey: String, retryNotBeforeEpochMilliseconds: Long) {
+        apply(markUnsentWindowSubmissionRetryable(ledger, submissionKey, retryNotBeforeEpochMilliseconds))
+    }
+
+    /**
+     * Stops automatic submission of [submissionKey] for good — beid#525's
+     * terminal failure or unresolvable configuration — and releases the
+     * ledger's head so windows closed after it still drain.
+     *
+     * Before beid#607 this was a retry deadline of [Long.MAX_VALUE], which
+     * kept the stopped report at the head and blocked every later window.
+     */
+    @Synchronized
+    internal fun completeSubmissionTerminal(submissionKey: String) {
+        apply(markUnsentWindowSubmissionTerminal(ledger, submissionKey))
+    }
+
+    /** Loads the exact durable bytes an already-selected submission must send — never re-signed, never re-derived. */
+    internal fun loadStoredObservationBytes(windowId: String, expectedDigestHex: String): ByteArray? {
+        val file = observationDirectory.resolve("$windowId--$expectedDigestHex.cose")
+        if (!file.exists()) return null
+        return file.readBytes()
+    }
+
+    private fun persistObservation(windowIdHex: String, digest: String, bytes: ByteArray) = artifactSerialization.serialized {
         if (!observationDirectory.exists()) check(observationDirectory.mkdirs())
         val destination = observationDirectory.resolve("$windowIdHex--$digest.cose")
         if (destination.exists()) {
             check(destination.readBytes().contentEquals(bytes))
-            return
+            return@serialized
         }
         val temporary = File.createTempFile("observation-", ".tmp", observationDirectory)
         try {
@@ -391,6 +728,35 @@ internal class WindowObservationAccumulator(
      */
     private fun restoreDurableDraftEvidence() {
         val draft = draftStore.load() ?: return
+        // Runs before either exit below, not duplicated at each one: a
+        // durable draft with no `SubmissionRecord` at all (not merely an
+        // unresolved one) is possible at more than one point in this
+        // function — the crash between `persistDraft()` and
+        // `persistSubmissionRecord()` in `openCurrentWindowIfEligible` is
+        // one; a second crash, after this function's own `persistObservation`
+        // call below made the artifact durable but before it recorded that,
+        // reaches `hasDurableArtifactFor(...)` true on the NEXT relaunch and
+        // returns right here without ever touching `submissionRecordStore`.
+        // Two copies of the same guard is how the second instance escaped
+        // the first fix; hoisting it here instead covers every exit this
+        // function has, including the quarantine path below, where it costs
+        // nothing (an artifact that is never produced never becomes
+        // eligible for a submission, so an unresolved record for it is
+        // simply unused, not wrong). Without this, the drain would find no
+        // record, be unable to recover `eventIdHex` from
+        // `UnsentWindowSubmission` (which carries none), and `hold()` would
+        // call `recordTerminalFailure` on a windowId
+        // `JsonRecordFileStore.updateRecord` cannot find — a silent no-op —
+        // permanently and invisibly stalling every window behind this one on
+        // the device. `draft.eventIdHex` is the same field already used to
+        // build `restoredContext` below; no new field, no new store method.
+        // The registry-lookup fallback then resolves it exactly as it does
+        // for the nearby-join path. Guarded on absence, not unconditional: a
+        // crash after the original open-time write already succeeded must
+        // not overwrite an already-resolved record with an unresolved one.
+        if (submissionRecordStore.recordFor(draft.windowId) == null) {
+            persistSubmissionRecord(draft.windowId, draft.eventIdHex, configuration = null)
+        }
         if (hasDurableArtifactFor(draft.windowId)) {
             // The previous process died after writing the artifact and before
             // dropping the draft. Signing again would produce a second
@@ -496,3 +862,9 @@ internal class WindowObservationAccumulator(
 private fun UUID.toHex(): String = "%016x%016x".format(mostSignificantBits, leastSignificantBits)
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+/** Canonical-file commits are independent of session artifacts. */
+private class ObservationFileSerialization : StoreWriteSerialization {
+    private val lock = Any()
+    override fun <T> serialized(action: () -> T): T = synchronized(lock, action)
+}

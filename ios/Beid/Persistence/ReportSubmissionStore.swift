@@ -1,7 +1,8 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import Darwin
+import BeidSharedKit
 import Foundation
 
 enum ReportSubmissionStoreError: Error {
@@ -252,6 +253,15 @@ final class ReportSubmissionStore: ObservableObject {
   private var pendingCaptureLoadError: Error?
   private var exclusionLoadError: Error?
 
+  enum LabRecordProjectionError: Error, Equatable {
+    case unreadable
+  }
+
+  enum EventRecordsReadError: Error, Equatable {
+    case unreadableStore
+    case invalidEventCode
+  }
+
   init(fileURL: URL? = nil) {
     let resolvedFileURL = fileURL ?? Self.defaultFileURL()
     self.fileURL = resolvedFileURL
@@ -262,6 +272,42 @@ final class ReportSubmissionStore: ObservableObject {
     load()
     loadPendingCaptures()
     loadExclusions()
+  }
+
+  /// Reads the durable submission file without creating a submission client
+  /// or starting the sender. Lab builds use this when submission is disabled.
+  func labRecordProjection() -> Result<[LabRecordMetadata], LabRecordProjectionError> {
+    guard loadError == nil else { return .failure(.unreadable) }
+    return .success(records.compactMap { record in
+      guard let eventId = record.eventIdHex else { return nil }
+      return LabRecordMetadata(
+        windowId: record.id.uuidString.lowercased(),
+        eventId: eventId,
+        observationDigest: record.observationDigestHex,
+        status: record.submissionState.rawValue,
+        receiptStored: record.acceptanceReceiptHex != nil,
+        terminalError: boundedLabTerminalError(record.terminalErrorCode)
+      )
+    })
+  }
+
+  /// Read-only Event Detail projection. A failed load is unavailable, never
+  /// an authoritative empty report list. Normalize by the same shared event
+  /// code decision used by Proof grouping, including legacy Proof codes.
+  func eventRecords(forEventCode eventCode: String) -> Result<[ReportSubmissionRecord], EventRecordsReadError> {
+    guard loadError == nil else { return .failure(.unreadableStore) }
+    guard let key = BeidSharedKit.event.normalizedEventCodeOrNull(rawEventCode: eventCode) else {
+      return .failure(.invalidEventCode)
+    }
+    let matching = records.filter {
+      BeidSharedKit.event.normalizedEventCodeOrNull(rawEventCode: $0.eventCode) == key
+    }
+    return .success(matching.sorted { left, right in
+      if left.createdAt == right.createdAt {
+        return left.id.uuidString < right.id.uuidString
+      }
+      return left.createdAt < right.createdAt
+    })
   }
 
   private static func defaultFileURL() -> URL {

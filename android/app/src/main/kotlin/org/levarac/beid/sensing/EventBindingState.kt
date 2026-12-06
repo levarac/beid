@@ -9,9 +9,8 @@ import org.levarac.beid.persistence.BindingRecord
  * because its trigger is decoupled from phase transitions.
  *
  * [EventJoinCoordinator] drives every transition except the wallet-connect
- * SDK negotiation itself — that UI is #124's scope, not this task's; see
- * this task's handoff for what "coordinator-level API, no caller yet" means
- * concretely for [None]/[PendingConnect] here.
+ * SDK negotiation itself, which [WalletBindingFlow] performs through the
+ * direct MetaMask adapter.
  */
 sealed class EventBindingState {
     data object None : EventBindingState()
@@ -19,5 +18,20 @@ sealed class EventBindingState {
     data object Connecting : EventBindingState()
     data object AwaitingApproval : EventBindingState()
     data class Bound(val record: BindingRecord) : EventBindingState()
-    data class Failed(val reason: String) : EventBindingState()
+    data class Failed(val failure: WalletBindingFailure) : EventBindingState()
+}
+
+/** User-actionable failure categories kept in parity with iOS. */
+enum class WalletBindingFailure(val retryable: Boolean) {
+    Declined(true),
+    NotConnected(true),
+    TimedOut(true),
+    VerificationFailed(true),
+    SmartWalletUnsupported(false),
+}
+
+sealed class BindingCompletionResult {
+    data class Bound(val record: BindingRecord) : BindingCompletionResult()
+    data object SmartWalletUnsupported : BindingCompletionResult()
+    data object NotVerified : BindingCompletionResult()
 }

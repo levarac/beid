@@ -3,6 +3,8 @@ package org.levarac.beid.sensing
 import android.content.Context
 import org.levarac.barnard.BarnardIdentity
 import org.levarac.barnard.BarnardRecoverableSignature
+import org.levarac.barnard.WalletBindingVerification
+import org.levarac.barnard.WalletSignatureClassification
 
 /**
  * App-owned, lossless copy of Barnard's recoverable signature components.
@@ -79,6 +81,19 @@ interface SensingCryptography {
         nonce: ByteArray,
         issuedAt: String,
     ): String?
+
+    /** Barnard's complete EIP-191 wallet + owner-ack verification. */
+    fun verifyWalletBinding(
+        text: String,
+        walletSignature: ByteArray,
+        walletAddress: ByteArray,
+        ownerPublicKey: ByteArray,
+        acknowledgement: SensingRecoverableSignature,
+    ): WalletBindingVerification = WalletBindingVerification.VALID
+
+    fun classifyWalletSignature(walletSignature: ByteArray): WalletSignatureClassification =
+        if (walletSignature.size == 65) WalletSignatureClassification.VALID_EOA_SHAPE
+        else WalletSignatureClassification.INVALID
 }
 
 /**
@@ -89,12 +104,26 @@ interface SensingCryptography {
  * `BarnardSensingCryptography`. A native testability boundary
  * (AGENTS.md), not a `shared/` decision.
  */
-class BarnardSensingCryptography(context: Context) : SensingCryptography {
+class BarnardSensingCryptography internal constructor(
+    context: Context,
+    keyStorage: OwnerKeyStorage,
+    randomSource: OwnerKeyRandomSource,
+) : SensingCryptography {
+    constructor(context: Context) : this(
+        context = context,
+        keyStorage = AndroidKeystoreOwnerKeyStorage(
+            ownerKeyPreferences(context),
+            AndroidKeystoreOwnerKeyProtector(),
+            durableSnapshot = { sharedPreferencesDurableSnapshot(ownerKeyPreferencesFile(context)) },
+        ),
+        randomSource = SecureRandomOwnerKeySource(),
+    )
+
     private val identity = BarnardIdentity(context)
     internal val ownerKeyProvider = OwnerKeyProvider(
         identity = identity,
-        keyStorage = SharedPreferencesOwnerKeyStorage(ownerKeyPreferences(context)),
-        randomSource = SecureRandomOwnerKeySource(),
+        keyStorage = keyStorage,
+        randomSource = randomSource,
     )
 
     override fun eventSigningPublicKey(eventCode: String): ByteArray =
@@ -127,4 +156,25 @@ class BarnardSensingCryptography(context: Context) : SensingCryptography {
         nonce: ByteArray,
         issuedAt: String,
     ): String? = identity.buildAccountBindingText(domain, walletAddress, ownerPublicKey, chainId.toULong(), nonce, issuedAt)
+
+    override fun verifyWalletBinding(
+        text: String,
+        walletSignature: ByteArray,
+        walletAddress: ByteArray,
+        ownerPublicKey: ByteArray,
+        acknowledgement: SensingRecoverableSignature,
+    ): WalletBindingVerification = identity.verifyWalletBinding(
+        text,
+        walletSignature,
+        walletAddress,
+        ownerPublicKey,
+        BarnardRecoverableSignature(
+            r = acknowledgement.r.joinToString("") { "%02x".format(it.toInt() and 0xff) },
+            s = acknowledgement.s.joinToString("") { "%02x".format(it.toInt() and 0xff) },
+            v = acknowledgement.v,
+        ),
+    )
+
+    override fun classifyWalletSignature(walletSignature: ByteArray): WalletSignatureClassification =
+        identity.classifyWalletSignature(walletSignature)
 }

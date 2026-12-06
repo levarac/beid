@@ -1,78 +1,14 @@
-name: PR iOS CI (self-hosted macOS, informational)
+name: PR iOS CI
+# Display only: execution mode is selected once below from the immutable event file.
+run-name: "iOS simulator (${{ github.event_name == 'pull_request' && github.event.pull_request.labels != null && !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') && 'smoke' || 'full' }}) — ${{ github.event_name }} — ${{ github.ref_name }}"
 
 on:
-  # Triggers are deliberately narrow (gh#479). This lane gates nothing:
-  # Xcode Cloud's "Beid | PR Build & Test | Test - iOS" verifies the same head
-  # in ~12 minutes and is the effective gate.
-  #
-  # The cost is TestFlight delivery latency, not developer-machine contention.
-  # The repository has exactly one self-hosted runner (`emi`), and
-  # `internal-testflight.yml` and `release-testflight.yml` both require
-  # `[self-hosted, emi]` — that same single runner. Their concurrency group
-  # (`beid-ios-delivery`) differs from this lane's, so GitHub does not
-  # serialize them; the single runner does. A 30-minute informational run on
-  # an intermediate head that nobody merges can therefore sit in front of a
-  # TestFlight build testers are waiting for.
-  #
-  # Do not restate the earlier rationale that this run competes with local iOS
-  # suites on a developer's machine. It was wrong: `emi` is a separate host,
-  # and the machine those suites run on has no runner registered at all, so
-  # these runs never touched local Gradle or simulators. It is corrected here
-  # rather than deleted because it was cited in gh#479 and in review.
-  #
-  # Nothing is lost by narrowing: the merge-candidate head and `main` are each
-  # still measured exactly once. So there is no `synchronize` here.
-  #
-  # The `paths` list is repeated per event because GitHub Actions does not
-  # support YAML anchors in workflow files. Keep the two copies identical.
-  #
-  # The Release-for-device build used to run here and now lives in
-  # `main-ios-release-build.yml`, on push to main only (gh#479). It was about
-  # 11 of this lane's 33 minutes, inside a lane whose purpose is simulator
-  # tests, and it never needed a merge candidate to be useful. Runs 116, 117
-  # and 118 measured that step at 10.82, 13.87 and 11.2; 117 is set aside
-  # because two jobs from another repository sharing this host ran inside its
-  # Release window. Moving the step shortens the queue for TestFlight
-  # delivery, which contends for this same single runner.
-  #
-  # Measured after the split: 23.87 min of job execution on 2026-09-11
-  # (run 119), with zero Release steps in the executed job. That run's
-  # build-for-testing was 16.15 against 13.12 on the immediately preceding
-  # run, a 3.03 excess whose cause is UNRESOLVED. The source is identical
-  # between the two heads. No other beid job EXECUTED concurrently, and 119's
-  # job began three seconds after 118's job ENDED — 119 itself had queued
-  # about fifty-one minutes before that, so this is a statement about what
-  # ran beside it, not about a clear queue. And EXECUTION ON THIS RUNNER IS
-  # NOT THE HOST: emi also hosts a separately-registered runner for another
-  # repository, and one of its jobs ran entirely inside this step, 4.40 of
-  # its 16.15 minutes, where the preceding run's window had none. That is a
-  # CO-OCCURRENCE AND NOT A DEMONSTRATED CAUSE — 3.03 is not 4.40, and core
-  # contention was never measured directly. The run is not repeatable, so the
-  # anomaly is recorded rather than explained.
-  #
-  # That figure is emi as configured on the day: a background scheduling
-  # priority confined the runner to the efficiency cores. NOTHING IN THIS
-  # LANE HAS BEEN MEASURED UNTHROTTLED, so no ratio between the two is stated
-  # here — a comment on main carries the authority of a measurement whether
-  # or not one was taken.
+  # Always report a status for every PR head, including drafts. Workflow-level
+  # path filters would leave a required context pending on unrelated changes.
   pull_request:
-    # Both events that produce a merge-candidate head, and neither of them is
-    # `synchronize`. `ready_for_review` alone would miss every PR opened
-    # directly as non-draft — measured on this repo, 13 of the 22 settled PRs
-    # in the last 25 never fired it, iOS-affecting ones among them. `opened`
-    # also fires for DRAFT pulls, so the job carries an explicit draft guard;
-    # `paths` and `types` cannot express "non-draft" on their own.
-    types: [opened, ready_for_review]
-    paths:
-      - ".github/workflows/pr-ci-ios-macos.yml"
-      - "ios/**"
-      - "shared/**"
-      - "android/build.gradle.kts"
-      - "android/settings.gradle.kts"
-      - "android/gradle.properties"
-      - "android/gradlew"
-      - "android/gradle/wrapper/**"
-      - "scripts/resolve_kmp_java_home.sh"
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  merge_group:
+    types: [checks_requested]
   push:
     # Measure the merged result on main exactly once. Note the concurrency
     # group below is keyed on github.ref with cancel-in-progress, so two merges
@@ -88,43 +24,131 @@ on:
       - "android/gradle.properties"
       - "android/gradlew"
       - "android/gradle/wrapper/**"
+      - "android/gradle/*.toml"
+      - "scripts/ci_change_filter.py"
+      - "scripts/xcodegen_generate_checked.sh"
       - "scripts/resolve_kmp_java_home.sh"
+      - "scripts/download_xcodegen.sh"
+      - "scripts/ci_simulator.py"
+      - "scripts/ios_ui_smoke.py"
+      - "scripts/run_local_tests.py"
   # Escape hatch: run this lane against any ref on demand. `paths` does not
   # apply to workflow_dispatch, so a manual run always executes.
   workflow_dispatch:
+  # The release nightly has its own schedule in release-ios-nightly.yml.
 
 permissions:
   contents: read
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+
 concurrency:
-  group: pr-ios-macos-${{ github.ref }}
+  # Event and ref/PR identity isolate queue entries from PR updates and main pushes.
+  group: pr-ios-macos-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Classify paths for iOS lane
+    # Pull requests only: merge groups, main pushes, nightly and manual runs bypass classification.
+    # The name differs from pr-ci.yml's "Determine changed paths" on purpose:
+    # required status contexts are keyed by job name.
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      ios: ${{ steps.classify.outputs.ios }}
+      error: ${{ steps.classify.outputs.error }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Collect changed paths
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const fs = require('fs');
+            const outputPath = `${process.env.RUNNER_TEMP}/beid-changed-files.json`;
+            // The compare API returns at most 300 files. A list that reaches the cap
+            // may be truncated, and a truncated list can look documentation-only.
+            const FILE_LIMIT = 300;
+            try {
+              // Pinned to this event's own SHAs, never to the pull request's current
+              // file list: a re-run of an older run must classify what it builds.
+              let basehead;
+              if (context.eventName === 'pull_request') {
+                const { base, head } = context.payload.pull_request;
+                basehead = `${base.sha}...${head.sha}`;
+              } else if (context.eventName === 'merge_group') {
+                const { base_sha, head_sha } = context.payload.merge_group || {};
+                if (!/^[0-9a-f]{40}$/i.test(base_sha || '') || !/^[0-9a-f]{40}$/i.test(head_sha || '')) {
+                  throw new Error('merge group is missing valid base/head SHAs');
+                }
+                basehead = `${base_sha}...${head_sha}`;
+              } else if (context.eventName === 'push' && context.payload.before && !/^0+$/.test(context.payload.before)) {
+                basehead = `${context.payload.before}...${context.payload.after}`;
+              } else {
+                throw new Error(`unsupported or unbounded event: ${context.eventName}`);
+              }
+              let listed = 0;
+              let firstPage = true;
+              let iosForceRun = false;
+              const files = await github.paginate(
+                github.rest.repos.compareCommitsWithBasehead,
+                { owner: context.repo.owner, repo: context.repo.repo, basehead, per_page: 100 },
+                response => {
+                  // Compare pagination is by commit; files exist only on page 1.
+                  if (!firstPage) return [];
+                  firstPage = false;
+                  const page = response.data.files;
+                  if (!Array.isArray(page)) {
+                    throw new Error('first compare page is missing a files array');
+                  }
+                  listed = page.length;
+                  // Renames, deletions and incomplete metadata are never safe
+                  // evidence for skipping iOS, even inside excluded directories.
+                  iosForceRun ||= page.some(file =>
+                    !['added', 'modified'].includes(file.status) ||
+                    typeof file.filename !== 'string' || !file.filename ||
+                    Boolean(file.previous_filename));
+                  return page.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+                },
+              );
+              if (listed >= FILE_LIMIT) {
+                throw new Error(`file list may be truncated at ${FILE_LIMIT} files (${listed} listed)`);
+              }
+              fs.writeFileSync(outputPath, JSON.stringify(iosForceRun ? { files, ios_force_run: true } : { files }), 'utf8');
+            } catch (error) {
+              core.warning(`changed-path collection failed; all checks will run: ${error.message}`);
+              fs.writeFileSync(outputPath, JSON.stringify({ error: String(error) }), 'utf8');
+            }
+
+      - name: Classify changed paths (fail closed)
+        id: classify
+        if: always()
+        run: python3 scripts/ci_change_filter.py --input "$RUNNER_TEMP/beid-changed-files.json" >> "$GITHUB_OUTPUT"
+
   ios-simulator:
-    name: iOS simulator (self-hosted macOS, informational)
-    # Routing lives in the repo variable RUNS_ON_MACOS, not here (same pattern
-    # as ShiokazeHD/umidori's pr-ci.yml). A variable applies to every branch at
-    # once; a label baked into this file would need a separate PR per branch
-    # to change, and ties the workflow to one machine's name instead of a
-    # capability. RUNS_ON_MACOS is currently ["self-hosted","macOS","ARM64","emi"]
-    # (repo settings), matching only the emi runner; the fallback below is the
-    # generic self-hosted-macOS label set so this workflow still resolves if
-    # the variable is ever unset, and so any additional self-hosted Mac can be
-    # brought in later by widening the variable rather than editing this file.
-    # fromJSON is required because runs-on treats a plain string variable as
-    # ONE label; it does not split on commas.
-    runs-on: ${{ fromJSON(vars.RUNS_ON_MACOS || '["self-hosted","macOS"]') }}
-    # Draft pulls do not get 30 minutes of the delivery runner. `opened`
-    # above fires for drafts too, so this is where they are dropped. The
-    # event_name clause keeps `push` and `workflow_dispatch` unaffected, since
-    # `github.event.pull_request` is absent for them and would otherwise make
-    # the whole expression false. Note a draft `opened` still records a run
-    # whose job is *skipped* — a skipped row is the expected evidence there,
-    # whereas a draft push records nothing at all, `synchronize` not being a
-    # trigger.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    timeout-minutes: 45
+    name: iOS simulator
+    needs: changes
+    # Still created on every PR head so the required context reports; a
+    # PR limited to docs or Android app sources/resources reports it as skipped.
+    # Fail closed: unsafe diff metadata, unknown paths, or failed/missing classification
+    # runs the lane. Merge groups always run the full suite, even for docs-only changes.
+    # `!cancelled()` avoids starting a superseded macOS job.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.ios != 'false' || needs.changes.outputs.error == 'true') }}
+    # Keep PR code on disposable hosted runners; repository variables must
+    # never route a fork pull request back to a persistent signing host.
+    runs-on: macos-26
+    # The serial unit and UI suites (959 tests) take 28-39 minutes after a
+    # 9-14 minute build; 45 minutes cancelled most runs from 2026-10-15 on.
+    timeout-minutes: 60
     steps:
       - name: Initialize CI output path
         shell: bash
@@ -132,12 +156,23 @@ jobs:
           set -euo pipefail
           printf 'CI_OUTPUT_ROOT=%s\n' "$RUNNER_TEMP/beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
+      - name: Determine test mode
+        id: test-mode
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          python3 -m scripts.ios_ui_smoke mode \
+            --event-name "$EVENT_NAME" --event-path "$GITHUB_EVENT_PATH" >> "$GITHUB_OUTPUT"
+
       - name: Set up Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: zulu
           java-version: "17"
@@ -148,67 +183,31 @@ jobs:
           set -euo pipefail
           printf 'KMP_JAVA_HOME=%s\n' "$JAVA_HOME" >> "$GITHUB_ENV"
 
-      - name: Resolve Xcode, JDK, and iOS 26.5 simulator
+      - name: Resolve Xcode and JDK with the iOS 26.5 runtime
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob
-
-          candidates=()
-          if [[ -n "${DEVELOPER_DIR:-}" ]]; then
-            candidates+=("$DEVELOPER_DIR")
-          fi
-          for app in /Applications/Xcode*.app; do
-            candidates+=("$app/Contents/Developer")
-          done
-
-          selected_developer_dir=""
-          for candidate in "${candidates[@]}"; do
-            if [[ ! -x "$candidate/usr/bin/xcodebuild" ]]; then
-              continue
-            fi
-            if DEVELOPER_DIR="$candidate" xcrun simctl list runtimes --json \
-              | python3 -c 'import json, sys; runtimes = json.load(sys.stdin)["runtimes"]; raise SystemExit(0 if any(item.get("isAvailable") and item.get("name") == "iOS 26.5" for item in runtimes) else 1)'; then
-              selected_developer_dir="$candidate"
-              break
-            fi
-          done
-
-          if [[ -z "$selected_developer_dir" ]]; then
-            echo "error: no full Xcode installation with the iOS 26.5 runtime is available" >&2
-            exit 1
-          fi
-          export DEVELOPER_DIR="$selected_developer_dir"
-
-          simulator_udid="$(xcrun simctl list devices available --json | python3 -c '
-          import json
-          import sys
-
-          devices = json.load(sys.stdin)["devices"]
-          runtime = next((key for key in devices if key.endswith(".iOS-26-5")), None)
-          if runtime is None:
-              raise SystemExit("no iOS 26.5 simulator runtime found")
-          iphones = sorted(
-              (device for device in devices[runtime]
-               if device.get("isAvailable") and "iPhone" in device.get("deviceTypeIdentifier", "")),
-              key=lambda device: (device.get("name", ""), device.get("udid", "")),
-          )
-          if not iphones:
-              raise SystemExit("no available iPhone simulator for iOS 26.5")
-          print(iphones[0]["udid"])
-          ')"
+          test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 26.5"
+          xcrun simctl list runtimes --json \
+            | python3 -c 'import json, sys; runtimes = json.load(sys.stdin)["runtimes"]; raise SystemExit(0 if any(item.get("isAvailable") and item.get("name") == "iOS 26.5" for item in runtimes) else "iOS 26.5 runtime is unavailable")'
 
           kmp_java_home="$(scripts/resolve_kmp_java_home.sh)"
           "$kmp_java_home/bin/java" -version
           xcodebuild -version
-          xcrun simctl list devices | grep -F "$simulator_udid"
 
           {
-            echo "DEVELOPER_DIR=$selected_developer_dir"
             echo "KMP_JAVA_HOME=$kmp_java_home"
             echo "JAVA_HOME=$kmp_java_home"
-            echo "SIMULATOR_UDID=$simulator_udid"
           } >> "$GITHUB_ENV"
+
+      - name: Install pinned XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/xcodegen-pinned"
+          scripts/download_xcodegen.sh "$install_dir"
+          printf '%s\n' "$install_dir/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Verify XcodeGen pin and generated project
         shell: bash
@@ -235,21 +234,34 @@ jobs:
             fi
           )
 
-      - name: Erase and boot simulator
+      - name: Create owned simulator
+        id: simulator
         shell: bash
         run: |
           set -euo pipefail
-          xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
-          xcrun simctl erase "$SIMULATOR_UDID"
+          simulator_udid="$(python3 scripts/ci_simulator.py \
+            --name "ci-beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB")"
+          printf 'udid=%s\n' "$simulator_udid" >> "$GITHUB_OUTPUT"
+
+      # A newly created device is already clean. Never erase or reuse one
+      # found in the host's device list: it may belong to another job or seat.
+      - name: Boot owned simulator
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
           xcrun simctl boot "$SIMULATOR_UDID"
           xcrun simctl bootstatus "$SIMULATOR_UDID" -b
 
       - name: Build for testing
         shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
           mkdir -p "$CI_OUTPUT_ROOT"
-          xcodebuild \
+          xcodebuild -quiet \
             -project ios/Beid.xcodeproj \
             -scheme Beid \
             -configuration Debug \
@@ -261,9 +273,19 @@ jobs:
 
       - name: Test without rebuilding
         shell: bash
+        env:
+          TEST_MODE: ${{ steps.test-mode.outputs.mode }}
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
-          xcodebuild \
+          # Materialize before reading: a parser failure must stop the test step.
+          python3 -m scripts.ios_ui_smoke arguments --mode "$TEST_MODE" \
+            > "$CI_OUTPUT_ROOT/test-arguments.txt"
+          test_args=(SWIFT_OPTIMIZATION_LEVEL=-O)
+          while IFS= read -r argument; do
+            test_args+=("$argument")
+          done < "$CI_OUTPUT_ROOT/test-arguments.txt"
+          xcodebuild -quiet \
             -project ios/Beid.xcodeproj \
             -scheme Beid \
             -configuration Debug \
@@ -271,7 +293,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -derivedDataPath "$CI_OUTPUT_ROOT/DerivedData" \
             -resultBundlePath "$CI_OUTPUT_ROOT/Tests.xcresult" \
-            SWIFT_OPTIMIZATION_LEVEL=-O \
+            "${test_args[@]}" \
             test-without-building
 
       - name: Summarize structured test results
@@ -297,6 +319,7 @@ jobs:
           import json
           import pathlib
           import sys
+          import uuid
 
           summary_path = pathlib.Path(sys.argv[1])
           job_summary_path = pathlib.Path(sys.argv[2])
@@ -336,13 +359,63 @@ jobs:
                   f"| {result} | {total} | {passed} | {failed} | {skipped} | {expected_failures} |\n"
               )
 
+          # The test step runs xcodebuild -quiet, which prints only the names
+          # of failing tests. Surface each failure's message and location from
+          # the result bundle so a red run can be diagnosed from the job log.
+          # Indentation is for readability; the runner trims whitespace.
+          # Disable workflow commands while printing untrusted test text.
+          failures = summary.get("testFailures") or []
+          if failures:
+              lines = []
+              for failure in failures:
+                  name = failure.get("testIdentifierString") or failure.get("testName") or "unknown test"
+                  target = failure.get("targetName") or "unknown target"
+                  text = failure.get("failureText") or "(no failure text)"
+                  lines.append(f"{target} {name}")
+                  lines.extend(f"    {line}" for line in str(text).splitlines() or [""])
+              print("Test failures:")
+              token = uuid.uuid4().hex
+              print(f"::stop-commands::{token}", flush=True)
+              try:
+                  for line in lines:
+                      print(f"  {line}")
+              finally:
+                  print(f"::{token}::", flush=True)
+              with job_summary_path.open("a", encoding="utf-8") as output:
+                  output.write("\n#### Failures\n\n```text\n")
+                  for line in lines:
+                      output.write(line.replace("```", "'''") + "\n")
+                  output.write("```\n")
+
           if total <= 0:
               raise SystemExit("xcresult contains zero tests")
+          print(f"iOS tests: result={result}, total={total}, passed={passed}, failed={failed}, skipped={skipped}, expected_failures={expected_failures}")
           if failed != 0 or result != "Passed":
               raise SystemExit(f"tests did not pass: result={result}, failed={failed}")
           PY
 
-      - name: Shutdown simulator
+      - name: Verify UI execution and bundle durations
         if: always()
         shell: bash
-        run: xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
+        env:
+          TEST_MODE: ${{ steps.test-mode.outputs.mode }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_OUTPUT_ROOT"
+          # Inspect Xcode 26.5's per-node fields; retain the schema with the JSON.
+          xcrun xcresulttool get test-results tests --schema \
+            --path "$CI_OUTPUT_ROOT/Tests.xcresult" > "$CI_OUTPUT_ROOT/test-tree-schema.json"
+          xcrun xcresulttool get test-results tests \
+            --path "$CI_OUTPUT_ROOT/Tests.xcresult" --compact > "$CI_OUTPUT_ROOT/test-tree.json"
+          python3 -m scripts.ios_ui_smoke verify --mode "$TEST_MODE" \
+            --tests-json "$CI_OUTPUT_ROOT/test-tree.json" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete owned simulator
+        if: ${{ always() && steps.simulator.outputs.udid != '' }}
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
+          xcrun simctl delete "$SIMULATOR_UDID"

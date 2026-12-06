@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import Foundation
 import XCTest
@@ -7,6 +7,117 @@ import XCTest
 
 @MainActor
 final class ReportSubmissionStoreTests: XCTestCase {
+  func testEventDetailReadsOnlyMatchingDurableSubmissionRecords() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-event-detail-submissions")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let store = ReportSubmissionStore(fileURL: fileURL)
+    let target = makeRecord()
+    let other = ReportSubmissionRecord(
+      id: UUID(), eventCode: "OTHER", endpoint: target.endpoint,
+      receiptPublicKeyHex: target.receiptPublicKeyHex,
+      eventIdHex: target.eventIdHex,
+      eventDefinitionDigestHex: target.eventDefinitionDigestHex,
+      validFrom: target.validFrom, validUntil: target.validUntil,
+      signedObservationHex: target.signedObservationHex,
+      observationDigestHex: target.observationDigestHex
+    )
+    try store.add(other)
+    try store.add(target)
+
+    guard case .success(let records) = ReportSubmissionStore(fileURL: fileURL)
+      .eventRecords(forEventCode: " \(target.eventCode.lowercased()) ") else {
+      return XCTFail("expected matching durable Event Detail records")
+    }
+    XCTAssertEqual(records.map(\.id), [target.id])
+    XCTAssertEqual(records.first?.submissionState, .prepared)
+    guard case .success(let missing) = store.eventRecords(forEventCode: "UNRELATED") else {
+      return XCTFail("expected an empty result for an unrelated event")
+    }
+    XCTAssertTrue(missing.isEmpty)
+  }
+
+  func testEventDetailDoesNotTurnUnreadableSubmissionFileIntoNoReports() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-event-detail-submissions-unreadable")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    try Data("not-json".utf8).write(to: fileURL)
+
+    XCTAssertEqual(
+      ReportSubmissionStore(fileURL: fileURL).eventRecords(forEventCode: "EVENTA"),
+      .failure(.unreadableStore)
+    )
+  }
+
+  func testEventDetailDoesNotTurnInvalidStoredEventCodeIntoNoReports() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-event-detail-invalid-code")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = ReportSubmissionStore(
+      fileURL: directory.appendingPathComponent("report-submissions.json")
+    )
+
+    XCTAssertEqual(
+      store.eventRecords(forEventCode: "   "),
+      .failure(.invalidEventCode)
+    )
+  }
+
+
+  func testLabSocketTerminationDistinguishesExpectedSessionEndFromReceiveFailure() {
+    XCTAssertEqual(
+      LabSocketLifecycle.status(afterSnapshotDelivered: true, closeCode: .normalClosure),
+      "session_ended"
+    )
+    XCTAssertEqual(
+      LabSocketLifecycle.status(afterSnapshotDelivered: false, closeCode: .normalClosure),
+      "socket_receive_failed"
+    )
+    XCTAssertEqual(
+      LabSocketLifecycle.status(afterSnapshotDelivered: true, closeCode: .goingAway),
+      "socket_receive_failed"
+    )
+    XCTAssertEqual(
+      LabSocketLifecycle.status(afterSnapshotDelivered: true, closeCode: .abnormalClosure),
+      "socket_receive_failed"
+    )
+  }
+
+  func testLabRecordProjectionReadsPersistedRecordsWithoutSubmissionRuntime() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-lab-record-projection")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let record = makeRecord()
+    let store = ReportSubmissionStore(fileURL: fileURL)
+    try store.add(record)
+
+    let projection = store.labRecordProjection()
+    guard case .success(let metadata) = projection else {
+      return XCTFail("expected persisted Lab metadata projection")
+    }
+    XCTAssertEqual(metadata.count, 1)
+    XCTAssertEqual(metadata[0].windowId, record.id.uuidString.lowercased())
+    XCTAssertEqual(metadata[0].eventId, record.eventIdHex)
+    XCTAssertEqual(metadata[0].observationDigest, record.observationDigestHex)
+    XCTAssertEqual(metadata[0].status, record.submissionState.rawValue)
+    XCTAssertFalse(metadata[0].receiptStored)
+  }
+
+  func testLabRecordProjectionReportsUnreadableStore() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-lab-record-projection-invalid")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    try Data("not-json".utf8).write(to: fileURL)
+
+    let projection = ReportSubmissionStore(fileURL: fileURL).labRecordProjection()
+    XCTAssertEqual(projection, .failure(.unreadable))
+  }
+
+  func testLabTerminalErrorProjectionAllowsOnlyExistingCodes() {
+    XCTAssertEqual(boundedLabTerminalError("timeout"), "timeout")
+    XCTAssertNil(boundedLabTerminalError("raw_private_error_detail"))
+    XCTAssertNil(boundedLabTerminalError(nil))
+  }
+
   func testExclusionIsIdempotentRejectsConflictsAndSurvivesReload() throws {
     let directory = try makeIsolatedDirectory(named: "beid-report-submission-exclusion")
     defer { try? FileManager.default.removeItem(at: directory) }

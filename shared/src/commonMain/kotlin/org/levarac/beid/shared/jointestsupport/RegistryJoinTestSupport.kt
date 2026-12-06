@@ -42,24 +42,33 @@ import org.levarac.parallax.registry.RegistryDefinitionRecord
  * different builder — that is the point of routing through the real decision.
  *
  * The cryptographic fields are fixed filler. Nothing in the join decision
- * inspects them, and a test that needs a real key, a real digest or real
- * signed bytes must not use this function.
+ * inspects them, and a test that needs a real key or real signed bytes must
+ * not use this function. The one exception is [keySetDigestHex]: barnard's
+ * `registryAgreement` compares the definition's key-set digest with the one a
+ * verified B005 envelope carries, so a test that drives barnard's real
+ * agreement against its conformance vector (levarac/dispatch#50's relay
+ * contract test) must be able to state the vector's digest. It still signs,
+ * verifies and decodes nothing.
  *
  * @param eventIdHex 32-byte event id, with or without the `0x` prefix.
  * @param definitionHashHex 32-byte definition digest the resolution reports.
  * @param blockHashHex 32-byte registry block hash the resolution reports.
+ * @param eventCodeHashHex optional 8-byte B005 code hash covered by the definition.
  * @param validFromEpochSeconds inclusive start of the definition's validity.
  * @param validUntilEpochSeconds inclusive end of the definition's validity.
  * @param joinMode [EventJoinMode.OPEN] admits; [EventJoinMode.GATED] is
  *   refused by the gate, which is how a test covers that branch.
+ * @param keySetDigestHex optional 32-byte key-set digest; zero filler when null.
  */
 public fun createEventDefinitionResolutionForTesting(
     eventIdHex: String,
     definitionHashHex: String,
     blockHashHex: String,
+    eventCodeHashHex: String? = null,
     validFromEpochSeconds: Long,
     validUntilEpochSeconds: Long,
     joinMode: EventJoinMode = EventJoinMode.OPEN,
+    keySetDigestHex: String? = null,
 ): EventDefinitionResolution {
     val eventId = ByteString32(eventIdHex.testSupportHexBytes(expectedBytes = 32))
     val definition = EventDefinition(
@@ -68,9 +77,10 @@ public fun createEventDefinitionResolutionForTesting(
         registrar = Address20(ByteArray(20)),
         anchorOperator = Address20(ByteArray(20)),
         nonce = ByteString32(ByteArray(32)),
-        keySetDigest = ByteString32(ByteArray(32)),
+        keySetDigest = ByteString32(keySetDigestHex?.testSupportHexBytes(expectedBytes = 32) ?: ByteArray(32)),
         sequence = ProtocolUInt(1L),
         previousDefinitionDigest = ByteString32(ByteArray(32)),
+        eventCodeHash = eventCodeHashHex?.let { it.testSupportHexBytes(expectedBytes = 8) },
         receiptPublicKey = CompressedSecp256k1PublicKey(filler33Bytes()),
         operatorId = ByteString32(ByteArray(32)),
         submissionEndpoint = "https://example.invalid/submit",
@@ -103,6 +113,27 @@ public fun createEventDefinitionResolutionForTesting(
         errorMessage = null,
     )
 }
+
+/**
+ * A failed registry read for native join-gate tests.
+ *
+ * [EventDefinitionResolution] deliberately keeps its constructor internal to
+ * the shared registry package. This test-only factory lets an app-module fake
+ * reproduce the real non-null failure object that [RegistryClient] delivers,
+ * before the native adapter filters it to the nullable seam.
+ */
+public fun createFailedEventDefinitionResolutionForTesting(
+    errorCode: String? = null,
+    errorMessage: String? = null,
+): EventDefinitionResolution = EventDefinitionResolution(
+    isSuccess = false,
+    context = null,
+    blockNumber = 0L,
+    blockHashHex = null,
+    definitionHashHex = null,
+    errorCode = errorCode,
+    errorMessage = errorMessage,
+)
 
 private const val ZERO_32_HEX = "0x0000000000000000000000000000000000000000000000000000000000000000"
 

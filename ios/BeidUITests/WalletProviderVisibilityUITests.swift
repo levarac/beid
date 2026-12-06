@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import XCTest
 
@@ -69,9 +69,9 @@ final class WalletProviderVisibilityUITests: XCTestCase {
     app.buttons["Get Started"].tap()
     XCTAssertTrue(app.buttons["Allow Bluetooth"].waitForExistence(timeout: 5))
     app.buttons["Allow Bluetooth"].tap()
-    XCTAssertTrue(app.buttons["Account"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["home.account"].waitForExistence(timeout: 5))
 
-    app.buttons["Account"].tap()
+    app.buttons["home.account"].tap()
     XCTAssertTrue(app.buttons["Connect Wallet"].waitForExistence(timeout: 5))
     app.buttons["Connect Wallet"].tap()
   }

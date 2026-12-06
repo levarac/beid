@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 package org.levarac.parallax.discovery
 
@@ -140,9 +140,10 @@ public fun isNearbyEventRelayEligible(
 // event-code hash as its stable identity, so joining one means re-reading the
 // candidate that hash currently names rather than trusting what was rendered.
 public fun NearbyEventCandidates.candidateForHashHex(hashHex: String): NearbyEventCandidate? {
+    val normalizedHash = hashHex.normalizedHexOrNull() ?: return null
     for (index in 0 until candidateCount) {
         val candidate = candidateAt(index) ?: continue
-        if (candidate.eventCodeHashHex.normalizedHexOrNull() == hashHex) return candidate
+        if (candidate.eventCodeHashHex.normalizedHexOrNull() == normalizedHash) return candidate
     }
     return null
 }

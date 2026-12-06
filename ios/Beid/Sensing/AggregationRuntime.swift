@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import BeidSharedKit
 import Foundation
@@ -47,6 +47,11 @@ final class AggregationRuntime {
       mutual: false
     )
   }
+
+  /// The accumulated observations, for the Sigil presence builder only
+  /// (beid#653). Read-only by contract: nothing but `recordObservation` adds
+  /// to it, so the Sigil is built from exactly the rows the counts come from.
+  var observations: BeidSharedKit.aggregation.AggregationObservationInput { input }
 
   /// The current session aggregate, recomputed fresh over every observation
   /// recorded so far — matches #109's "no subscription API, caller

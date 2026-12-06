@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import Barnard
 import BarnardCore
@@ -32,32 +32,39 @@ struct SensingRecoverableSignature: Equatable {
 /// Callers retain every lifecycle, payload, validation, and persistence
 /// decision; implementations only forward one operation and map its result.
 protocol SensingCryptography: AnyObject {
-  func eventSigningPublicKey(eventCode: String) -> Data
-  func ownerPublicKey() -> Data
+  /// Retains one resolved signing input across an asynchronous operation.
+  func signingSnapshot() throws -> any SensingCryptography
+  func eventSigningPublicKey(eventCode: String) throws -> Data
+  func ownerPublicKey() throws -> Data
 
   func signWindowReport(
     eventCode: String,
     bytes: Data
-  ) -> SensingRecoverableSignature
+  ) throws -> SensingRecoverableSignature
 
   func signSelfProof(
     eventIdHash: Data,
     eventSigningPublicKey: Data,
     eninStart: UInt64,
     eninEnd: UInt64
-  ) -> SensingRecoverableSignature?
+  ) throws -> SensingRecoverableSignature?
 
   func signWalletAcknowledgement(
     walletAddress: Data,
     walletSignature: Data
-  ) -> SensingRecoverableSignature?
+  ) throws -> SensingRecoverableSignature?
+}
+
+extension SensingCryptography {
+  func signingSnapshot() throws -> any SensingCryptography { self }
 }
 
 /// Production adapter for the two Barnard-backed key owners used by sensing.
-/// Each method makes exactly one provider call and copies its result without
-/// adding sensing decisions or re-checking Barnard semantics.
+/// A session retains its resolved device secret; owner-key operations keep
+/// their existing provider boundary.
 final class BarnardSensingCryptography: SensingCryptography {
-  private let identity = BarnardIdentity()
+  private let deviceSecretStore: DeviceSecretKeychainStore
+  private var sessionStorage: ResolvedDeviceSecretStorage?
   /// Not `private`: `SensingCoordinator` downcasts to this concrete type to
   /// read `ownerKeyProvider.quarantinedSeedKey` (gh#156 Signal A,
   /// `docs/specs/owner-key-seed-read-failure.md` §8) — a beid-only signal
@@ -66,24 +73,50 @@ final class BarnardSensingCryptography: SensingCryptography {
   /// report on.
   let ownerKeyProvider: OwnerKeyProvider
 
-  init(ownerKeyProvider: OwnerKeyProvider = OwnerKeyProvider(keyStorage: BeidKeychainKeyStorage())) {
+  init(
+    ownerKeyProvider: OwnerKeyProvider = OwnerKeyProvider(keyStorage: BeidKeychainKeyStorage()),
+    deviceSecretStore: DeviceSecretKeychainStore = .shared
+  ) {
     self.ownerKeyProvider = ownerKeyProvider
+    self.deviceSecretStore = deviceSecretStore
   }
 
-  func eventSigningPublicKey(eventCode: String) -> Data {
-    identity.signingPublicKey(eventCode: eventCode)
+  /// Called before a new session starts. A failed resolution cannot reuse a
+  /// previous session's secret to admit the new one.
+  func prepareSession() throws -> ResolvedDeviceSecretStorage {
+    sessionStorage = nil
+    let storage = try deviceSecretStore.resolve()
+    sessionStorage = storage
+    return storage
   }
 
-  func ownerPublicKey() -> Data {
-    ownerKeyProvider.publicKeyCompressed()
+  func signingSnapshot() throws -> any SensingCryptography {
+    let snapshot = BarnardSensingCryptography(
+      ownerKeyProvider: ownerKeyProvider,
+      deviceSecretStore: deviceSecretStore
+    )
+    snapshot.sessionStorage = try sessionStorage ?? deviceSecretStore.resolve()
+    return snapshot
+  }
+
+  private func identity() throws -> BarnardIdentity {
+    BarnardIdentity(keyStorage: try sessionStorage ?? deviceSecretStore.resolve())
+  }
+
+  func eventSigningPublicKey(eventCode: String) throws -> Data {
+    try identity().signingPublicKey(eventCode: eventCode)
+  }
+
+  func ownerPublicKey() throws -> Data {
+    try ownerKeyProvider.publicKeyCompressed()
   }
 
   func signWindowReport(
     eventCode: String,
     bytes: Data
-  ) -> SensingRecoverableSignature {
+  ) throws -> SensingRecoverableSignature {
     SensingRecoverableSignature(
-      barnard: identity.sign(eventCode: eventCode, bytes: bytes)
+      barnard: try identity().sign(eventCode: eventCode, bytes: bytes)
     )
   }
 
@@ -92,8 +125,8 @@ final class BarnardSensingCryptography: SensingCryptography {
     eventSigningPublicKey: Data,
     eninStart: UInt64,
     eninEnd: UInt64
-  ) -> SensingRecoverableSignature? {
-    ownerKeyProvider.signSelfProof(
+  ) throws -> SensingRecoverableSignature? {
+    try ownerKeyProvider.signSelfProof(
       eventIdHash: eventIdHash,
       eventSigningPublicKey: eventSigningPublicKey,
       eninStart: eninStart,
@@ -104,8 +137,8 @@ final class BarnardSensingCryptography: SensingCryptography {
   func signWalletAcknowledgement(
     walletAddress: Data,
     walletSignature: Data
-  ) -> SensingRecoverableSignature? {
-    ownerKeyProvider.signWalletAcknowledgement(
+  ) throws -> SensingRecoverableSignature? {
+    try ownerKeyProvider.signWalletAcknowledgement(
       walletAddress: walletAddress,
       walletSignature: walletSignature
     ).map { SensingRecoverableSignature(barnardCore: $0) }

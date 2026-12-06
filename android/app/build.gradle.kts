@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -10,8 +12,20 @@ fun String.asBuildConfigString(): String =
 val registryReaderAddress = providers.gradleProperty("beid.registryReaderAddress")
     .orElse("0xd4852f8526A1555A1b2C34145f0eCDA412a53c51")
 val etherscanApiKey = providers.gradleProperty("beid.etherscanApiKey").orElse("")
-val definitionUrlTemplate = providers.gradleProperty("beid.definitionUrlTemplate").orElse("")
-val eventKeySetUrlTemplate = providers.gradleProperty("beid.eventKeySetUrlTemplate").orElse("")
+// Defaulted to the same operator artifact URLs `ios/project.yml` bakes into
+// BEID_EVENT_DEFINITION_URL_TEMPLATE and BEID_EVENT_KEY_SET_URL_TEMPLATE.
+// Both defaulted to the empty string until beid#584, and nothing in this
+// repository, in CI, or in the documented build commands ever supplied them,
+// so every Android build shipped with no definition fetcher at all: the
+// event-code-hash lookup succeeded, `resolveEventDefinition` then threw
+// NOT_CONFIGURED, and a discovered event sat at "Waiting for event
+// verification" forever while iOS verified the same beacon. A `-P` override
+// still wins, which is how a lab or a different operator is pointed
+// elsewhere; the default only decides what an unparameterized build does.
+val definitionUrlTemplate = providers.gradleProperty("beid.definitionUrlTemplate")
+    .orElse("https://parallax-observation-operator.levarac.workers.dev/artifacts/definitions/{definitionHash}")
+val eventKeySetUrlTemplate = providers.gradleProperty("beid.eventKeySetUrlTemplate")
+    .orElse("https://parallax-observation-operator.levarac.workers.dev/artifacts/key-sets/{keySetDigest}")
 val eventCodeLookupUrlTemplate = providers.gradleProperty("beid.eventCodeLookupUrlTemplate")
     .orElse("https://parallax-observation-operator.levarac.workers.dev/v1/events/by-code/{code}")
 val eventCodeHashLookupUrlTemplate = providers.gradleProperty("beid.eventCodeHashLookupUrlTemplate")
@@ -23,6 +37,19 @@ val eventCodeHashLookupUrlTemplate = providers.gradleProperty("beid.eventCodeHas
 val gitHeight: String =
     (project.findProperty("gitHeight") as? String)?.takeIf { it.isNotBlank() } ?: "local"
 
+// The app version lives in android/version.properties and only there: a
+// version bump edits that one file. Its versionCode is the source-level
+// placeholder; the delivery workflow assigns the store number
+// (docs/google-play.md).
+val appVersionFile = rootProject.layout.projectDirectory.file("version.properties")
+val appVersion = Properties().apply {
+    load(providers.fileContents(appVersionFile).asText.get().reader())
+}
+
+fun appVersionValue(key: String): String =
+    appVersion.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: throw GradleException("android/version.properties must set $key")
+
 android {
     namespace = "org.levarac.beid"
     compileSdk = 36
@@ -31,8 +58,8 @@ android {
         applicationId = "org.levarac.beid"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionValue("versionCode").toInt()
+        versionName = appVersionValue("versionName")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField(
             "String",
@@ -78,6 +105,13 @@ android {
     }
 
     buildTypes {
+        // Explicit Lab boundary; shipping debug/release variants remain unchanged.
+        create("labDebug") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".lab"
+            matchingFallbacks += listOf("debug")
+            buildConfigField("String", "LAB_PROTOCOL_VERSION", "\"1\"")
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(
@@ -101,13 +135,24 @@ android {
             isIncludeAndroidResources = true
         }
     }
+
+    sourceSets.getByName("test").resources.srcDir("../../shared/src/commonTest/fixtures")
+    // Share the signed import fixtures with iOS and track them as JVM test inputs.
+    sourceSets.getByName("test").resources.srcDir("../../ios/BeidTests/Fixtures/venue-bundle-conformance")
+
 }
 
 dependencies {
     implementation(project(":shared"))
 
+    // MetaMask's native Android SDK is archived upstream; pin the last Maven
+    // Central release deliberately while the app migrates to a maintained
+    // replacement. No relay or transaction API is used by this app.
+    implementation("io.metamask.androidsdk:metamask-android-sdk:0.6.6")
+
     // Native (Flutter-free) BLE mutual-observation SDK published to Maven Central.
-    implementation("org.levarac:barnard:0.9.1")
+    implementation("org.levarac:barnard:0.9.2")
+    add("labDebugImplementation", "com.squareup.okhttp3:okhttp:4.12.0")
 
     implementation(platform("androidx.compose:compose-bom:2026.06.01"))
     implementation("androidx.compose.ui:ui")
@@ -139,6 +184,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.navigation:navigation-compose:2.9.8")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // Manual JsonObject/JsonPrimitive tree building (no @Serializable, no
     // kotlin("plugin.serialization") compiler plugin needed) — same version

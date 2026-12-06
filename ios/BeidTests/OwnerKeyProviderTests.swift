@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import BarnardCore
 import XCTest
@@ -14,26 +14,26 @@ import XCTest
 /// here would prove nothing; these assert against Barnard's independently
 /// pinned output.
 final class OwnerKeyProviderTests: XCTestCase {
-  func testPublicKeyCompressedMatchesBarnardPinnedZeroSeedVector() {
+  func testPublicKeyCompressedMatchesBarnardPinnedZeroSeedVector() throws {
     let provider = OwnerKeyProvider(
       keyStorage: FixedSeedKeyStorage(seed: Data(repeating: 0, count: 32)),
       randomSource: NeverCalledRandomSource()
     )
 
     XCTAssertEqual(
-      provider.publicKeyCompressed().hexString,
+      try provider.publicKeyCompressed().hexString,
       "03351e5165d083f53425fc4a51e7228d53e88eb2899bcb6a83368a8aafaa1de5f4"
     )
   }
 
-  func testPublicKeyCompressedMatchesBarnardPinnedSequentialSeedVector() {
+  func testPublicKeyCompressedMatchesBarnardPinnedSequentialSeedVector() throws {
     let provider = OwnerKeyProvider(
       keyStorage: FixedSeedKeyStorage(seed: Data((0..<32).map(UInt8.init))),
       randomSource: NeverCalledRandomSource()
     )
 
     XCTAssertEqual(
-      provider.publicKeyCompressed().hexString,
+      try provider.publicKeyCompressed().hexString,
       "03879beac8b548009124867a99a358aeb34ff42f957f868bbc83339568b16d9c67"
     )
   }
@@ -42,7 +42,7 @@ final class OwnerKeyProviderTests: XCTestCase {
 /// Pre-seeds `OwnerKeyProvider`'s stored `accountSecret` so
 /// `BarnardCoreKeyManager.loadOrCreate` returns a fixed 32-byte value
 /// instead of generating a random one, making derivation deterministic.
-private struct FixedSeedKeyStorage: BarnardCoreKeyStorage {
+private struct FixedSeedKeyStorage: OwnerKeySeedResolving {
   let seed: Data
 
   func bytes(forKey key: String) -> [UInt8]? {
@@ -50,9 +50,10 @@ private struct FixedSeedKeyStorage: BarnardCoreKeyStorage {
   }
 
   func setBytes(_ bytes: [UInt8], forKey key: String) {}
+  func resolveSeed(forKey key: String, randomSource: any OwnerKeyRandomBytesGenerating) throws -> [UInt8] { Array(seed) }
 }
 
-private struct NeverCalledRandomSource: BarnardCoreRandomSource {
+private struct NeverCalledRandomSource: BarnardCoreRandomSource, OwnerKeyRandomBytesGenerating {
   func randomBytes(count: Int) -> [UInt8] {
     XCTFail("randomSource must not be used when a seed is already stored")
     return [UInt8](repeating: 0, count: count)
@@ -81,15 +82,15 @@ final class UserDefaultsDataForKeyTypeMismatchTests: XCTestCase {
     let defaults = UserDefaults(suiteName: suiteName)!
     addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
 
-    XCTAssertNil(defaults.data(forKey: "seed"), "nothing stored yet")
+    XCTAssertFalse(defaults.data(forKey: "seed") != nil, "nothing stored yet")
 
     defaults.set("not-a-data-value", forKey: "seed")
-    XCTAssertNotNil(
-      defaults.object(forKey: "seed"),
+    XCTAssertTrue(
+      defaults.object(forKey: "seed") != nil,
       "something IS stored under this key now"
     )
-    XCTAssertNil(
-      defaults.data(forKey: "seed"),
+    XCTAssertFalse(
+      defaults.data(forKey: "seed") != nil,
       """
       Apple's own type-safe accessor must return nil for a non-Data stored \
       value, indistinguishable from unset — this is the exact ambiguity \
@@ -112,7 +113,7 @@ final class BeidUserDefaultsKeyStorageTests: XCTestCase {
   func testBytesForKeyReturnsNilWhenNothingStored() {
     let storage = makeIsolatedStorage()
 
-    XCTAssertNil(storage.bytes(forKey: seedKey))
+    XCTAssertFalse(storage.bytes(forKey: seedKey) != nil)
     XCTAssertNil(storage.lastQuarantinedSeedKey, "nothing was there to quarantine")
   }
 
@@ -120,17 +121,16 @@ final class BeidUserDefaultsKeyStorageTests: XCTestCase {
     let storage = makeIsolatedStorage()
     storage.defaults.set("not-a-seed", forKey: seedKey)
 
-    XCTAssertNil(storage.bytes(forKey: seedKey), "a wrong-typed value must not pass through")
+    XCTAssertFalse(storage.bytes(forKey: seedKey) != nil, "a wrong-typed value must not pass through")
 
     let quarantineKey = try! XCTUnwrap(storage.lastQuarantinedSeedKey)
     XCTAssertTrue(quarantineKey.hasPrefix("\(seedKey).quarantine."))
-    XCTAssertEqual(
-      storage.defaults.object(forKey: quarantineKey) as? String,
-      "not-a-seed",
+    XCTAssertTrue(
+      storage.defaults.object(forKey: quarantineKey) as? String == "not-a-seed",
       "the original value must survive verbatim under the quarantine key"
     )
-    XCTAssertNil(
-      storage.defaults.object(forKey: seedKey),
+    XCTAssertFalse(
+      storage.defaults.object(forKey: seedKey) != nil,
       "the canonical key must be genuinely empty afterward, not just failing data(forKey:)"
     )
   }
@@ -140,11 +140,11 @@ final class BeidUserDefaultsKeyStorageTests: XCTestCase {
     let tooShort = Data(repeating: 0xAB, count: 16)
     storage.defaults.set(tooShort, forKey: seedKey)
 
-    XCTAssertNil(storage.bytes(forKey: seedKey), "< 32 bytes must not pass through")
+    XCTAssertFalse(storage.bytes(forKey: seedKey) != nil, "< 32 bytes must not pass through")
 
     let quarantineKey = try! XCTUnwrap(storage.lastQuarantinedSeedKey)
-    XCTAssertEqual(storage.defaults.object(forKey: quarantineKey) as? Data, tooShort)
-    XCTAssertNil(storage.defaults.object(forKey: seedKey))
+    XCTAssertTrue(storage.defaults.object(forKey: quarantineKey) as? Data == tooShort)
+    XCTAssertFalse(storage.defaults.object(forKey: seedKey) != nil)
   }
 
   func testBytesForKeyQuarantinesAndReturnsNilForTooLongSeed() {
@@ -152,15 +152,15 @@ final class BeidUserDefaultsKeyStorageTests: XCTestCase {
     let tooLong = Data(repeating: 0xCD, count: 40)
     storage.defaults.set(tooLong, forKey: seedKey)
 
-    XCTAssertNil(
-      storage.bytes(forKey: seedKey),
+    XCTAssertFalse(
+      storage.bytes(forKey: seedKey) != nil,
       "> 32 bytes must not pass through — loadOrCreate's own `>= minimumByteCount` " +
         "check alone would have accepted this and crashed deriveOwnerKeyPair (§7)"
     )
 
     let quarantineKey = try! XCTUnwrap(storage.lastQuarantinedSeedKey)
-    XCTAssertEqual(storage.defaults.object(forKey: quarantineKey) as? Data, tooLong)
-    XCTAssertNil(storage.defaults.object(forKey: seedKey))
+    XCTAssertTrue(storage.defaults.object(forKey: quarantineKey) as? Data == tooLong)
+    XCTAssertFalse(storage.defaults.object(forKey: seedKey) != nil)
   }
 
   /// Criterion 6: no regression for an already-valid stored seed — the
@@ -170,7 +170,7 @@ final class BeidUserDefaultsKeyStorageTests: XCTestCase {
     let validSeed = Data(repeating: 0x11, count: 32)
     storage.defaults.set(validSeed, forKey: seedKey)
 
-    XCTAssertEqual(storage.bytes(forKey: seedKey), Array(validSeed))
+    XCTAssertTrue(storage.bytes(forKey: seedKey) == Array(validSeed))
     XCTAssertNil(storage.lastQuarantinedSeedKey, "a valid seed must never be quarantined")
   }
 
@@ -197,23 +197,23 @@ final class OwnerKeyProviderRegenerationTests: XCTestCase {
   /// tests.
   private let seedKey = "beid.ownerKeySeed"
 
-  func testPublicKeyCompressedRegeneratesAndPreservesWhenStoredSeedIsWrongType() {
+  func testPublicKeyCompressedRegeneratesAndPreservesWhenStoredSeedIsWrongType() throws {
     let defaults = makeIsolatedDefaults()
     defaults.set("not-a-seed", forKey: seedKey)
     let provider = OwnerKeyProvider(keyStorage: BeidUserDefaultsKeyStorage(defaults: defaults))
 
-    _ = provider.publicKeyCompressed() // must not crash
+    _ = try provider.publicKeyCompressed() // must not crash
 
     assertRegeneratedAndPreserved(defaults: defaults, provider: provider, original: "not-a-seed" as NSString)
   }
 
-  func testPublicKeyCompressedRegeneratesAndPreservesWhenStoredSeedIsTooShort() {
+  func testPublicKeyCompressedRegeneratesAndPreservesWhenStoredSeedIsTooShort() throws {
     let defaults = makeIsolatedDefaults()
     let tooShort = Data(repeating: 0xAB, count: 16)
     defaults.set(tooShort, forKey: seedKey)
     let provider = OwnerKeyProvider(keyStorage: BeidUserDefaultsKeyStorage(defaults: defaults))
 
-    _ = provider.publicKeyCompressed() // must not crash
+    _ = try provider.publicKeyCompressed() // must not crash
 
     assertRegeneratedAndPreserved(defaults: defaults, provider: provider, original: tooShort as NSData)
   }
@@ -222,13 +222,13 @@ final class OwnerKeyProviderRegenerationTests: XCTestCase {
   /// seed longer than 32 bytes passed `loadOrCreate`'s own
   /// `>= minimumByteCount` check and reached `deriveOwnerKeyPair`'s
   /// `precondition(accountSecret.count == 32)` unmodified, which traps.
-  func testPublicKeyCompressedRegeneratesWithoutCrashingWhenStoredSeedIsTooLong() {
+  func testPublicKeyCompressedRegeneratesWithoutCrashingWhenStoredSeedIsTooLong() throws {
     let defaults = makeIsolatedDefaults()
     let tooLong = Data(repeating: 0xCD, count: 40)
     defaults.set(tooLong, forKey: seedKey)
     let provider = OwnerKeyProvider(keyStorage: BeidUserDefaultsKeyStorage(defaults: defaults))
 
-    _ = provider.publicKeyCompressed() // must not crash — this is the regression this spec fixes
+    _ = try provider.publicKeyCompressed() // must not crash — this is the regression this spec fixes
 
     assertRegeneratedAndPreserved(defaults: defaults, provider: provider, original: tooLong as NSData)
   }
@@ -250,9 +250,8 @@ final class OwnerKeyProviderRegenerationTests: XCTestCase {
     let quarantineKey = provider.quarantinedSeedKey
     XCTAssertNotNil(quarantineKey, "Signal A must be readable and non-nil", file: file, line: line)
     if let quarantineKey {
-      XCTAssertEqual(
-        defaults.object(forKey: quarantineKey) as? NSObject,
-        original,
+      XCTAssertTrue(
+        defaults.object(forKey: quarantineKey) as? NSObject == original,
         "the original value must survive verbatim under the quarantine key",
         file: file,
         line: line
@@ -267,9 +266,8 @@ final class OwnerKeyProviderRegenerationTests: XCTestCase {
       file: file,
       line: line
     )
-    XCTAssertNotEqual(
-      regenerated as NSObject?,
-      original,
+    XCTAssertFalse(
+      regenerated as NSObject? == original,
       "the regenerated seed must be distinct from the discarded original",
       file: file,
       line: line

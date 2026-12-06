@@ -2,7 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-
     <!-- Barnard BLE scan + advertise permissions (API 31+ runtime-prompted;
          neverForLocation opts out of the location-permission fallback since
          this app only uses BLE for proximity, not positioning). -->
@@ -15,11 +14,18 @@
 
     <application
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:theme="@style/Theme.Beid"
         android:supportsRtl="true">
+
+        <activity
+            android:name=".venue.VenueActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Beid" />
 
         <activity
             android:name=".MainActivity"

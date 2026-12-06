@@ -8,8 +8,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.levarac.barnard.BarnardEventDefinitionV1
+import org.levarac.beid.BuildConfig
 import org.levarac.parallax.discovery.NearbyEventCandidates
 import org.levarac.parallax.discovery.NearbyEventJoinEligibility
+import org.levarac.parallax.discovery.RegistryVerifiedJoinContext
 import org.levarac.parallax.discovery.NearbyEventRegistryStatus
 import org.levarac.parallax.discovery.createNearbyEventDiscoveryStore
 import org.levarac.parallax.discovery.nearbyCandidateJoinEligibility
@@ -22,6 +24,8 @@ import org.levarac.parallax.discovery.beginNearbyEventRegistryResolutionFromHex
 import org.levarac.parallax.discovery.completeNearbyEventRegistryResolutionFromHex
 import org.levarac.parallax.discovery.isNearbyEventRegistryResolutionAttemptActive
 import org.levarac.parallax.discovery.NearbyEventRegistryResolutionResult
+import org.levarac.parallax.registry.EventDefinitionContext
+import org.levarac.parallax.registry.EventDefinitionResolution
 import org.levarac.parallax.registry.EventJoinMode
 import org.levarac.parallax.registry.RegistryClient
 import org.levarac.parallax.registry.safeRegistryReadPin
@@ -52,7 +56,24 @@ internal data class NearbyEventDefinitionVerification(
      */
     val definitionHashHex: String? = null,
     val blockHashHex: String? = null,
-)
+    /** The same read's full definition, retained for window submission settings. */
+    val definitionContext: EventDefinitionContext? = null,
+) {
+    companion object {
+        fun fromResolution(resolution: EventDefinitionResolution) = NearbyEventDefinitionVerification(
+            isSuccess = resolution.isSuccess,
+            joinMode = resolution.context?.joinMode,
+            eventIdHex = resolution.context?.eventIdHex,
+            eventCodeHashHex = resolution.context?.eventCodeHashHex,
+            validFromEpochSeconds = resolution.context?.validFrom?.value,
+            validUntilEpochSeconds = resolution.context?.validUntil?.value,
+            keySetDigestHex = resolution.context?.definition?.keySetDigestHex,
+            definitionHashHex = resolution.definitionHashHex,
+            blockHashHex = resolution.blockHashHex,
+            definitionContext = resolution.context,
+        )
+    }
+}
 
 /** Native effect seam; the shared reducer below remains the trust authority. */
 internal interface NearbyEventRegistry {
@@ -91,19 +112,7 @@ internal class RegistryClientNearbyEventRegistry(
             safeRegistryReadPin(),
             useTimeEpochSeconds,
         ) {
-            completion(
-                NearbyEventDefinitionVerification(
-                    isSuccess = it.isSuccess,
-                    joinMode = it.context?.joinMode,
-                    eventIdHex = it.context?.eventIdHex,
-                    eventCodeHashHex = it.context?.eventCodeHashHex,
-                    validFromEpochSeconds = it.context?.validFrom?.value,
-                    validUntilEpochSeconds = it.context?.validUntil?.value,
-                    keySetDigestHex = it.context?.definition?.keySetDigestHex,
-                    definitionHashHex = it.definitionHashHex,
-                    blockHashHex = it.blockHashHex,
-                ),
-            )
+            completion(NearbyEventDefinitionVerification.fromResolution(it))
         }
         return NearbyEventRegistryRequest(request::cancel)
     }
@@ -117,10 +126,37 @@ internal class NearbyEventDiscoverySession(
     private val nowEpochMillis: () -> Long,
     private val coroutineScope: CoroutineScope,
     private val registry: NearbyEventRegistry? = null,
+    /**
+     * Where this session's diagnostic lines go (beid#584, feeding beid#583).
+     *
+     * Injected rather than called directly so a test can assert the lines
+     * themselves. Every call site is gated on `BuildConfig.DEBUG`, matching
+     * `WindowObservationAccumulator`. Diagnostics never log an event-code
+     * hash, RPID or raw envelope; only the first eight hex characters of a
+     * verified Event ID may appear. The field capture behind beid#584 filtered logcat to the
+     * app's own pid and found sixty-nine lines, every one of them Android's
+     * `BluetoothGatt` and not one of them the app's, which is why a stuck
+     * verification could not be diagnosed while the rig was running.
+     */
+    private val log: (String) -> Unit = ::logRuntimeDiagnostic,
 ) {
     private val store = createNearbyEventDiscoveryStore()
     private val _candidates = MutableStateFlow(store.snapshot)
     private val _cards = MutableStateFlow<List<NearbyEventCard>>(emptyList())
+
+    /**
+     * A cache, never a gate (beid#454). The card projection reads
+     * `eventIdHex` / validity window from the shared candidate directly, the
+     * same source iOS's `SensingView` already reads, so joinability has
+     * exactly one shared answer on both platforms. This map exists only for
+     * [publishAndSchedule]'s expiry-scheduling scan below; it is pruned on
+     * the same live-hash and TTL rules as the other native per-hash caches,
+     * so it can go briefly missing for a candidate that source eviction
+     * (`NearbyEventDiscovery.kt`'s `MAX_LIVE_SOURCE_COUNT`) dropped and
+     * re-admitted, while the candidate's own registry evidence survives that
+     * eviction untouched. A card must never depend on this map being present
+     * -- that dependency is exactly what made Android and iOS disagree.
+     */
     private val verifiedMetadataByHash = mutableMapOf<String, VerifiedNearbyEventMetadata>()
 
     /**
@@ -135,9 +171,12 @@ internal class NearbyEventDiscoverySession(
     /**
      * The definition this host's own authenticated registry read returned,
      * kept so an envelope arriving *after* a hash's single registry resolution
-     * completed still has something to be compared against.
+     * completed still has something to be compared against. Shared owns its
+     * retention lifetime, including source eviction followed by re-observation.
      */
     private val verifiedDefinitionByHash = mutableMapOf<String, BarnardEventDefinitionV1>()
+    private val verifiedJoinEvidenceByHash = mutableMapOf<String, NearbyEventDefinitionVerification>()
+    private val verifiedEventIdByHash = mutableMapOf<String, String>()
     private var expiryJob: Job? = null
     private var disposed = false
     private var callbackGeneration = 0L
@@ -151,10 +190,24 @@ internal class NearbyEventDiscoverySession(
      *
      * barnard's relay verifier runs on the thread a GATT read arrived on, so
      * it must never read this session's mutable maps. Copying is what makes
-     * the hand-off safe, and the map is bounded by the live candidate set.
+     * the hand-off safe. Definitions follow retained shared registration;
+     * the relay gate still requires a live candidate.
      */
     fun verifiedDefinitionsByHash(): Map<String, BarnardEventDefinitionV1> =
         verifiedDefinitionByHash.toMap()
+
+    /** Associates settings only with the exact definition and block that issued this join. */
+    fun definitionForJoin(eventCodeHashHex: String, context: RegistryVerifiedJoinContext): EventDefinitionContext? {
+        val hash = eventCodeHashHex.hexBytesOrNull(8)
+            ?.joinToString("") { "%02x".format(it.toInt() and 0xff) } ?: return null
+        val evidence = verifiedJoinEvidenceByHash[hash] ?: return null
+        val definition = evidence.definitionContext ?: return null
+        if (definition.eventIdHex.hexBytesOrNull(32)?.contentEquals(context.eventIdHex.hexBytesOrNull(32)) != true ||
+            definition.definitionHashHex.hexBytesOrNull(32)?.contentEquals(context.definitionHashHex.hexBytesOrNull(32)) != true ||
+            evidence.blockHashHex.hexBytesOrNull(32)?.contentEquals(context.registryBlockHashHex.hexBytesOrNull(32)) != true
+        ) return null
+        return definition
+    }
 
     fun recordHint(
         peripheralId: String,
@@ -165,6 +218,7 @@ internal class NearbyEventDiscoverySession(
         additionalEventsOmitted: Boolean,
     ) {
         if (disposed) return
+        emitJoinStageDiagnostic(log, eventIdHex = null, stage = "detection", outcome = "detected")
         val update = recordNearbyEventHint(
             store = store,
             peripheralId = peripheralId,
@@ -195,9 +249,11 @@ internal class NearbyEventDiscoverySession(
         eventDisplayName: String,
         eventCodeHash: ByteArray,
         rawContainer: ByteArray,
+        verifiedEventIdHex: String? = null,
         registryAgreement: (BarnardEventDefinitionV1) -> Boolean,
     ) {
         if (disposed) return
+        emitJoinStageDiagnostic(log, eventIdHex = verifiedEventIdHex, stage = "detection", outcome = "detected")
         val hash = eventCodeHash.joinToString("") { "%02x".format(it.toInt() and 0xff) }
         // Asked before recording, because the reducer needs this envelope's
         // own verdict to decide whether it may replace the container retained
@@ -215,6 +271,15 @@ internal class NearbyEventDiscoverySession(
             observedAtEpochMillis = nowEpochMillis(),
         )
         if (!update.acceptedHint) return
+        emitJoinStageDiagnostic(
+            log,
+            eventIdHex = verifiedEventIdHex,
+            stage = "envelope_verification",
+            outcome = "success",
+        )
+        if (verifiedEventIdHex != null) {
+            verifiedEventIdByHash[hash] = verifiedEventIdHex
+        }
         envelopeAgreementByHash[hash] = registryAgreement
         // No second call for the late-arrival order: the record above already
         // acted on `agrees`, under the same guard the standalone agreement
@@ -232,6 +297,13 @@ internal class NearbyEventDiscoverySession(
      */
     fun recordUnverifiedEnvelope() {
         if (disposed) return
+        emitJoinStageDiagnostic(log, eventIdHex = null, stage = "detection", outcome = "detected")
+        emitJoinStageDiagnostic(
+            log,
+            eventIdHex = null,
+            stage = "envelope_verification",
+            outcome = "rejected_unverified",
+        )
         // Publishes the candidates flow so the tally is observable, and stops
         // there. Deliberately not publishAndSchedule: no candidate, source or
         // expiry time moved, so rebuilding the card list and re-arming the
@@ -250,15 +322,32 @@ internal class NearbyEventDiscoverySession(
         verifiedMetadataByHash.clear()
         envelopeAgreementByHash.clear()
         verifiedDefinitionByHash.clear()
+        verifiedJoinEvidenceByHash.clear()
+        verifiedEventIdByHash.clear()
         _cards.value = emptyList()
     }
 
     private fun resolveUnresolvedCandidates(snapshot: NearbyEventCandidates) {
-        val client = registry ?: return
         repeat(snapshot.candidateCount) { index ->
             val candidate = snapshot.candidateAt(index) ?: return@repeat
             val hash = candidate.eventCodeHash.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val client = registry
+            if (client == null) {
+                emitJoinStageDiagnostic(
+                    log, eventIdHex = verifiedEventIdByHash[hash],
+                    stage = "registry_resolution", outcome = "rejected_no_registry",
+                )
+                return@repeat
+            }
+            val attemptNumber = candidate.registryResolutionFailureCount + 1
             val attempt = beginNearbyEventRegistryResolutionFromHex(store, hash) ?: return@repeat
+            emitJoinStageDiagnostic(
+                log,
+                eventIdHex = verifiedEventIdByHash[hash],
+                stage = "registry_resolution",
+                outcome = "started",
+                attempt = attemptNumber,
+            )
             val generation = callbackGeneration
             // The whole body runs on coroutineScope's dispatcher (Main.immediate,
             // set by the caller), matching the iOS adapter's `Task { @MainActor }`
@@ -270,7 +359,8 @@ internal class NearbyEventDiscoverySession(
             // on a completion path that calls back before the outer function
             // returns.
             lateinit var lookup: NearbyEventRegistryRequest
-            lookup = client.resolveEventIdByCodeHash(hash) { resolution ->
+            val directEventId = verifiedEventIdByHash[hash]
+            val handleLookup: (NearbyEventIdLookup) -> Unit = { resolution ->
                 coroutineScope.launch {
                     registryRequests.remove(lookup)
                     if (disposed || generation != callbackGeneration ||
@@ -280,18 +370,24 @@ internal class NearbyEventDiscoverySession(
                         val result = if (resolution.errorCode == "event_code_lookup_not_found")
                             NearbyEventRegistryResolutionResult.NOT_REGISTERED
                         else NearbyEventRegistryResolutionResult.LOOKUP_UNAVAILABLE
-                        publishAndSchedule(
-                            completeNearbyEventRegistryResolutionFromHex(
-                                store = store,
-                                attempt = attempt,
-                                result = result,
-                                resolvedEventIdHex = null,
-                                verifiedDefinitionJoinMode = null,
-                                verifiedDefinitionEventIdHex = null,
-                                verifiedDefinitionEventCodeHashHex = null,
-                                envelopeAgreesWithRegistry = false,
-                            ).snapshot,
+                        val failure = completeNearbyEventRegistryResolutionFromHex(
+                            store = store,
+                            attempt = attempt,
+                            result = result,
+                            resolvedEventIdHex = null,
+                            verifiedDefinitionJoinMode = null,
+                            verifiedDefinitionEventIdHex = null,
+                            verifiedDefinitionEventCodeHashHex = null,
+                            envelopeAgreesWithRegistry = false,
                         )
+                        // The reducer scheduled a wait, not a deadline; this
+                        // refresh is the clock reading that anchors it, and it
+                        // has to happen before the log line and the wake-up
+                        // scheduling both read it back (PR 595 review, P1).
+                        val armed = refreshNearbyEventDiscovery(store, nowEpochMillis())
+                        logResolutionOutcome(hash, null, result, attemptNumber, armed.snapshot)
+                        publishAndSchedule(armed.snapshot)
+                        resolveUnresolvedCandidates(armed.snapshot)
                         return@launch
                     }
                     lateinit var verification: NearbyEventRegistryRequest
@@ -305,8 +401,10 @@ internal class NearbyEventDiscoverySession(
                             val definition = verified.toBarnardDefinition()
                             if (definition != null && result == NearbyEventRegistryResolutionResult.VERIFIED) {
                                 verifiedDefinitionByHash[hash] = definition
+                                verifiedJoinEvidenceByHash[hash] = verified
                             } else {
                                 verifiedDefinitionByHash.remove(hash)
+                                verifiedJoinEvidenceByHash.remove(hash)
                             }
                             // Barnard owns the comparison. This decides only that
                             // it is asked with a definition this host read itself.
@@ -329,20 +427,34 @@ internal class NearbyEventDiscoverySession(
                                     verifiedDefinitionValidFromEpochSeconds = verified.validFromEpochSeconds,
                                     verifiedDefinitionValidUntilEpochSeconds = verified.validUntilEpochSeconds,
                                 )
+                            val armed = refreshNearbyEventDiscovery(store, nowEpochMillis())
                             updateVerifiedCard(
                                 hash,
                                 eventId,
                                 verified.validFromEpochSeconds,
                                 verified.validUntilEpochSeconds,
-                                update.snapshot,
+                                armed.snapshot,
                             )
-                            publishAndSchedule(update.snapshot)
+                            logResolutionOutcome(hash, eventId, result, attemptNumber, armed.snapshot)
+                            publishAndSchedule(armed.snapshot)
+                            resolveUnresolvedCandidates(armed.snapshot)
                         }
                     }
                     registryRequests += verification
                 }
             }
-            registryRequests += lookup
+            if (directEventId != null) {
+                // Install the placeholder before launching the completion. Main.immediate
+                // can otherwise run the nested launch before `lookup` is assigned.
+                lookup = NearbyEventRegistryRequest {}
+                registryRequests += lookup
+                coroutineScope.launch {
+                    handleLookup(NearbyEventIdLookup(true, directEventId, null))
+                }
+            } else {
+                lookup = client.resolveEventIdByCodeHash(hash, handleLookup)
+                registryRequests += lookup
+            }
         }
     }
 
@@ -362,7 +474,9 @@ internal class NearbyEventDiscoverySession(
         }
         verifiedMetadataByHash.keys.retainAll(liveHashes)
         envelopeAgreementByHash.keys.retainAll(liveHashes)
-        verifiedDefinitionByHash.keys.retainAll(liveHashes)
+        verifiedDefinitionByHash.keys.removeAll { !store.retainsVerifiedRegistryDefinitionForHashHex(it) }
+        verifiedJoinEvidenceByHash.keys.removeAll { !store.retainsVerifiedRegistryDefinitionForHashHex(it) }
+        verifiedEventIdByHash.keys.retainAll(liveHashes)
         _cards.value = buildList {
             repeat(snapshot.candidateCount) { index ->
                 snapshot.candidateAt(index)?.let { candidate ->
@@ -386,15 +500,26 @@ internal class NearbyEventDiscoverySession(
                         eventCodeHashHex = candidate.eventCodeHashHex,
                         nowEpochSeconds = nowEpochSeconds,
                     ) == NearbyEventJoinEligibility.ELIGIBLE
-                    val verified = verifiedMetadataByHash[candidate.eventCodeHashHex]
-                        ?.takeIf { joinable }
+                    // beid#454, the third thing found on this same object: the
+                    // fields themselves used to come from verifiedMetadataByHash,
+                    // a native cache the shared gate above never consults. A
+                    // source-eviction edge case (NearbyEventDiscovery.kt's
+                    // MAX_LIVE_SOURCE_COUNT) can drop and re-admit a candidate
+                    // while that cache stays empty for it, so a candidate this
+                    // gate calls ELIGIBLE could render with no eventIdHex --
+                    // Android refusing a card iOS's single-source read shows as
+                    // joinable. Reading the candidate directly, as iOS already
+                    // does, removes the second source of truth entirely.
                     add(
                         NearbyEventCard(
                             beaconDisplayName = candidate.displayNameAt(0),
-                            eventIdHex = verified?.eventIdHex,
-                            displayValidFromEpochSeconds = verified?.validFromEpochSeconds,
-                            displayValidUntilEpochSeconds = verified?.validUntilEpochSeconds,
+                            eventIdHex = candidate.resolvedEventIdHex.takeIf { joinable },
+                            displayValidFromEpochSeconds = candidate.definitionValidFromEpochSeconds
+                                .takeIf { joinable },
+                            displayValidUntilEpochSeconds = candidate.definitionValidUntilEpochSeconds
+                                .takeIf { joinable },
                             eventCodeHashHex = candidate.eventCodeHashHex,
+                            verification = cardVerification(joinable, candidate.registryStatus),
                         ),
                     )
                 }
@@ -406,15 +531,83 @@ internal class NearbyEventDiscoverySession(
         val definitionExpiryAt = verifiedMetadataByHash.values.minOfOrNull {
             firstEpochMillisAfter(it.validUntilEpochSeconds)
         }
-        val nextExpiryAt = listOfNotNull(snapshot.nextExpiryAtEpochMillis, definitionExpiryAt).minOrNull() ?: return
-        val delayMillis = if (nextExpiryAt <= now) 0L else nextExpiryAt - now
+        // A due registry retry is a reason to wake up as much as an expiry is
+        // (beid#584). Without it a failed candidate waits for the next beacon
+        // to be re-observed, which is the retry trigger the field capture
+        // showed was not enough.
+        val nextWakeAt = listOfNotNull(
+            snapshot.nextExpiryAtEpochMillis,
+            definitionExpiryAt,
+            snapshot.nextRegistryRetryAtEpochMillis,
+        ).minOrNull() ?: return
+        val delayMillis = if (nextWakeAt <= now) 0L else nextWakeAt - now
         expiryJob = coroutineScope.launch {
             delay(delayMillis)
             expiryJob = null
             if (disposed) return@launch
             val update = refreshNearbyEventDiscovery(store, nowEpochMillis())
             publishAndSchedule(update.snapshot)
+            // The refresh above is what arms a retry whose backoff elapsed;
+            // this is what starts it. The shared reducer clears the deadline
+            // as it arms, so a retry nothing consumes cannot re-arm this
+            // wake-up at a zero delay forever.
+            resolveUnresolvedCandidates(update.snapshot)
         }
+    }
+
+    /**
+     * One line per finished resolution, saying what it answered and when the
+     * next attempt is due (beid#584, feeding beid#583).
+     *
+     * `retry_in_ms` is read back from the shared candidate rather than
+     * recomputed here, so the log cannot disagree with the schedule the
+     * reducer actually holds.
+     */
+    private fun logResolutionOutcome(
+        hash: String,
+        eventIdHex: String?,
+        result: NearbyEventRegistryResolutionResult,
+        attemptNumber: Int,
+        snapshot: NearbyEventCandidates,
+    ) {
+        if (!BuildConfig.DEBUG) return
+        val candidate = (0 until snapshot.candidateCount)
+            .mapNotNull(snapshot::candidateAt)
+            .firstOrNull { it.eventCodeHashHex == hash }
+        val outcome = when (result) {
+            NearbyEventRegistryResolutionResult.VERIFIED -> "success"
+            NearbyEventRegistryResolutionResult.LOOKUP_UNAVAILABLE -> "rejected_lookup_unavailable"
+            NearbyEventRegistryResolutionResult.NOT_REGISTERED -> "rejected_not_registered"
+            NearbyEventRegistryResolutionResult.VERIFICATION_UNAVAILABLE -> "rejected_verification_unavailable"
+        }
+        emitJoinStageDiagnostic(
+            log,
+            eventIdHex = eventIdHex,
+            stage = "registry_resolution",
+            outcome = outcome,
+            attempt = attemptNumber,
+            retryAtEpochMillis = candidate?.registryRetryAtEpochMillis,
+        )
+    }
+
+    /**
+     * What the card says while it is not joinable (beid#584).
+     *
+     * Reads the shared candidate's registry status rather than counting
+     * failures natively, so both platforms describe the same candidate the
+     * same way. [joinable] stays the gate's answer and is checked first: a
+     * candidate can be REGISTERED_VIA_OPERATOR_LOOKUP and still not joinable
+     * (an expired window, or a v2 envelope not yet registry-verified), and
+     * that is a wait, not a failure.
+     */
+    private fun cardVerification(
+        joinable: Boolean,
+        status: NearbyEventRegistryStatus,
+    ): NearbyEventCardVerification = when {
+        joinable -> NearbyEventCardVerification.READY
+        status == NearbyEventRegistryStatus.NOT_REGISTERED -> NearbyEventCardVerification.NOT_REGISTERED
+        status == NearbyEventRegistryStatus.LOOKUP_UNAVAILABLE -> NearbyEventCardVerification.RETRYING
+        else -> NearbyEventCardVerification.CHECKING
     }
 
     /**

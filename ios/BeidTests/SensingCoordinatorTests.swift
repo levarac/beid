@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import BarnardCore
 import BeidSharedKit
@@ -20,6 +20,7 @@ func makeIsolatedSensingCoordinator(
   nearbyDiscoveryClock: @escaping () -> Int64 = {
     Int64((Date().timeIntervalSince1970 * 1_000).rounded())
   },
+  joinDiagnosticLog: @escaping (String) -> Void = { _ in },
   relayCadenceNanoseconds: UInt64 = SensingCoordinator.relayDecisionBoundaryNanoseconds
 ) -> SensingCoordinator {
   let directory = FileManager.default.temporaryDirectory
@@ -55,6 +56,7 @@ func makeIsolatedSensingCoordinator(
     eventJoinRegistry: eventJoinRegistry,
     nearbyDiscoveryStore: nearbyDiscoveryStore,
     nearbyDiscoveryClock: nearbyDiscoveryClock,
+    joinDiagnosticLog: joinDiagnosticLog,
     participantRelayControl: participantRelayControl,
     relayCadenceNanoseconds: relayCadenceNanoseconds
   )
@@ -157,6 +159,19 @@ final class SensingCoordinatorTests: XCTestCase {
     // onEvent callback without crashing (barnard#56 engine integration).
     let coordinator = makeIsolatedSensingCoordinator(for: self)
     XCTAssertEqual(coordinator.phase, .idle)
+  }
+
+  /// The home indicator's stop action must reach the real engine seam. The
+  /// Barnard engine owns the asynchronous state callback that later publishes
+  /// `isScanning`/`isAdvertising == false`; this test pins the native request
+  /// that initiates that transition without pretending a fake is BLE evidence.
+  func testStopSensingRequestsAutomaticOperationStop() {
+    let engine = RecordingEventJoinControl()
+    let coordinator = makeIsolatedSensingCoordinator(for: self, eventJoinControl: engine)
+
+    coordinator.stopSensing()
+
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
   }
 
   func testDemoSequenceReachesRecordingPhaseAtThreshold() async {
@@ -757,6 +772,34 @@ final class SensingCoordinatorTests: XCTestCase {
     )
   }
 
+  /// beid#450 — Barnard kept 32 hashes and dropped the rest, and the list
+  /// must not read as "this is what is nearby".
+  func testNearbyCardProjectionCarriesTheOmittedEventsFlag() throws {
+    let store = makeNearbyDiscoveryStore(additionalEventsOmitted: true)
+
+    let presentation = NearbyEventCardListPresentation(
+      candidates: store.snapshot,
+      nowEpochSeconds: 1_800_000_000
+    )
+
+    XCTAssertTrue(
+      presentation.hasOmittedEvents,
+      "the SDK said it dropped events; the surface has to be able to say so"
+    )
+  }
+
+  /// And stays false when nothing was dropped, so the row means something.
+  func testNearbyCardProjectionReportsNoOmissionWhenNothingWasDropped() throws {
+    let store = makeNearbyDiscoveryStore()
+
+    let presentation = NearbyEventCardListPresentation(
+      candidates: store.snapshot,
+      nowEpochSeconds: 1_800_000_000
+    )
+
+    XCTAssertFalse(presentation.hasOmittedEvents)
+  }
+
   func testNearbyCardProjectionKeepsUnresolvedCandidatesVisibleButNonInteractive() throws {
     let store = makeNearbyDiscoveryStore(includeUnresolvedCandidate: true)
     let snapshot = store.snapshot
@@ -997,7 +1040,8 @@ final class SensingCoordinatorTests: XCTestCase {
     includeUnresolvedCandidate: Bool = false,
     observedAtEpochMillis: Int64 = 1_800_000_000_000,
     validFromEpochSeconds: Int64? = nil,
-    validUntilEpochSeconds: Int64? = nil
+    validUntilEpochSeconds: Int64? = nil,
+    additionalEventsOmitted: Bool = false
   ) -> ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventDiscoveryStore {
     let store = ExportedKotlinPackages.org.levarac.parallax.discovery
       .createNearbyEventDiscoveryStore()
@@ -1010,7 +1054,7 @@ final class SensingCoordinatorTests: XCTestCase {
         rawContainerHex: "03000004",
         agreesWithRegistry: false,
         additionalNamesOmitted: false,
-        additionalEventsOmitted: false,
+        additionalEventsOmitted: additionalEventsOmitted,
         observedAtEpochMillis: observedAtEpochMillis
       )
     guard let attempt = ExportedKotlinPackages.org.levarac.parallax.discovery
@@ -1094,6 +1138,107 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertEqual(Data(bytesFromKotlinByteArray: candidate.eventCodeHash), hash)
     XCTAssertEqual(candidate.displayNameAt(index: 0), "Community night")
     XCTAssertEqual(try XCTUnwrap(candidate.sourceAt(index: 0)).peripheralId, "peripheral-a")
+  }
+
+  /// A verified B005 v2 envelope carries the canonical Event ID that must be
+  /// used for the registry read. The human-code hash is intentionally a
+  /// different value in this regression: the v2 path must retain Barnard's
+  /// verified identity instead of routing through the legacy hash lookup.
+  func testRadioSelfVerifiedEnvelopeResolvesItsVerifiedEventIdWithoutLegacyHashLookup() async throws {
+    let eventIdHex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    let canonicalHash = "6c86c6aac5fb24bc"
+    let legacyHumanCodeHash = "0001020304050607"
+    let canonicalHashBytes = Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc])
+    XCTAssertNotEqual(canonicalHash, legacyHumanCodeHash)
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .resolves(
+      FakeEventJoinRegistry.admittingResolution(
+        eventIdHex: eventIdHex,
+        nowEpochSeconds: 1_800_000_000,
+        eventCodeHashHex: canonicalHash
+      )
+    )
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinRegistry: registry,
+      nearbyDiscoveryClock: { 1_800_000_000_000 }
+    )
+
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "peripheral-a",
+      eventDisplayName: "Community night",
+      eventCodeHash: canonicalHashBytes,
+      rawContainer: Self.envelopeContainer,
+      verifiedEventIdHex: "0x\(eventIdHex)",
+      registryAgreement: { _ in true },
+      observedAtEpochMillis: 1_800_000_000_000
+    )
+    await Task.yield()
+
+    let candidate = try XCTUnwrap(coordinator.nearbyEventCandidates.candidateAt(index: 0))
+    XCTAssertEqual(registry.requestedEventIdHexes, ["0x\(eventIdHex)"])
+    XCTAssertEqual(candidate.registryStatus, .REGISTERED_VIA_OPERATOR_LOOKUP)
+    XCTAssertEqual(candidate.resolvedEventIdHex, "0x\(eventIdHex)")
+    XCTAssertEqual(Data(bytesFromKotlinByteArray: candidate.eventCodeHash), canonicalHashBytes)
+  }
+
+  func testRegistryAgreementStillRunsAfterTheVerifiedCandidatesSourceWasEvicted() async throws {
+    let eventId = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    let hashHex = "6c86c6aac5fb24bc"
+    let hash = Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc])
+    var now: Int64 = 1_800_000_000_000
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .resolves(
+      BeidSharedKit.jointestsupport.createEventDefinitionResolutionForTesting(
+        eventIdHex: "0x\(eventId)", definitionHashHex: String(repeating: "b", count: 64),
+        blockHashHex: String(repeating: "c", count: 64), eventCodeHashHex: hashHex,
+        validFromEpochSeconds: now / 1_000 - 100, validUntilEpochSeconds: now / 1_000 + 100,
+        joinMode: ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode.OPEN,
+        keySetDigestHex: String(repeating: "a", count: 64)
+      )
+    )
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinRegistry: registry, nearbyDiscoveryClock: { now }
+    )
+    defer { coordinator.reset() }
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "target", eventDisplayName: "Beacon", eventCodeHash: hash,
+      rawContainer: Self.envelopeContainer, verifiedEventIdHex: "0x\(eventId)",
+      registryAgreement: { _ in true }
+    )
+    await Task.yield()
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateAt(index: 0)?.receiverState, .REGISTRY_VERIFIED)
+
+    for index in 0..<256 {
+      now += 1
+      coordinator.handleEventInfoHint(
+        peripheralId: "junk-\(index)", eventDisplayName: "Junk",
+        eventCodeHash: Data(repeating: 0x77, count: 8), census: nil,
+        additionalNamesOmitted: false, additionalEventsOmitted: false
+      )
+    }
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 1)
+    XCTAssertNotEqual(coordinator.nearbyEventCandidates.candidateAt(index: 0)?.eventCodeHashHex, hashHex)
+
+    now += 1
+    var agreementCalls = 0
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "target", eventDisplayName: "Beacon", eventCodeHash: hash,
+      rawContainer: Self.envelopeContainer,
+      registryAgreement: { _ in
+        agreementCalls += 1
+        return true
+      }
+    )
+    let restored = try XCTUnwrap(
+      (0..<coordinator.nearbyEventCandidates.candidateCount)
+        .compactMap { coordinator.nearbyEventCandidates.candidateAt(index: $0) }
+        .first { $0.eventCodeHashHex == hashHex }
+    )
+    XCTAssertEqual(restored.registryStatus, .REGISTERED_VIA_OPERATOR_LOOKUP)
+    XCTAssertEqual(restored.receiverState, .REGISTRY_VERIFIED)
+    XCTAssertEqual(registry.requestedEventIdHexes, ["0x\(eventId)"], "no second resolution replenishes the cache")
+    XCTAssertEqual(agreementCalls, 1, "the definition behind retained shared evidence must still reach Barnard")
   }
 
   /// A v2 envelope carries no census, so recording one must not erase the
@@ -1208,6 +1353,173 @@ final class SensingCoordinatorTests: XCTestCase {
     coordinator.reset()
 
     XCTAssertEqual(coordinator.nearbyEventCandidates.unverifiedEnvelopeCount, 0)
+  }
+
+  func testJoinDiagnosticsRejectNonASCIIHexEventIdentifiers() {
+    var lines: [String] = []
+    for character in ["ａ", "０", "９"] {
+      emitJoinStageDiagnostic(
+        { lines.append($0) }, eventIdHex: String(repeating: character, count: 64),
+        stage: "detection", outcome: "detected"
+      )
+    }
+    XCTAssertEqual(lines, Array(repeating:
+      "join_stage event_id=unknown stage=detection outcome=detected attempt=none retry_at_epoch_ms=none",
+      count: 3
+    ))
+  }
+
+  func testJoinDiagnosticsUseOnlyAnEventIdPrefixOrUnknown() {
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      joinDiagnosticLog: { lines.append($0) }
+    )
+
+    coordinator.handleEventInfoHint(
+      peripheralId: "peripheral-a",
+      eventDisplayName: "Community night",
+      eventCodeHash: Data([0, 1, 2, 3, 4, 5, 6, 7]),
+      census: nil,
+      additionalNamesOmitted: false,
+      additionalEventsOmitted: false,
+      observedAtEpochMillis: 1_000
+    )
+    coordinator.handleUnverifiedEventInfoEnvelopeV2()
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "peripheral-a",
+      eventDisplayName: "Community night",
+      eventCodeHash: Data([0, 1, 2, 3, 4, 5, 6, 7]),
+      rawContainer: Self.envelopeContainer,
+      verifiedEventIdHex: "0x\(Self.eventIdHex)",
+      registryAgreement: { _ in true },
+      observedAtEpochMillis: 1_001
+    )
+
+    XCTAssertEqual(
+      lines,
+      [
+        "join_stage event_id=unknown stage=detection outcome=detected attempt=none retry_at_epoch_ms=none",
+        "join_stage event_id=unknown stage=registry_resolution outcome=rejected_no_registry " +
+          "attempt=none retry_at_epoch_ms=none",
+        "join_stage event_id=unknown stage=detection outcome=detected attempt=none retry_at_epoch_ms=none",
+        "join_stage event_id=unknown stage=envelope_verification outcome=rejected_unverified attempt=none retry_at_epoch_ms=none",
+        "join_stage event_id=abababab stage=detection outcome=detected attempt=none retry_at_epoch_ms=none",
+        "join_stage event_id=abababab stage=envelope_verification outcome=success attempt=none retry_at_epoch_ms=none",
+        "join_stage event_id=abababab stage=registry_resolution outcome=rejected_no_registry " +
+          "attempt=none retry_at_epoch_ms=none",
+      ]
+    )
+  }
+
+  func testJoinDiagnosticsRecordNearbyAdmission() async throws {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let store = makeNearbyDiscoveryStore()
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      nearbyDiscoveryStore: store,
+      nearbyDiscoveryClock: { 1_800_000_000_000 },
+      joinDiagnosticLog: { lines.append($0) }
+    )
+    coordinator.useDemoEventMode = false
+
+    coordinator.startNearbyEventDiscovery()
+    coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
+    try await Task.sleep(nanoseconds: 20_000_000)
+
+    XCTAssertTrue(
+      lines.contains(
+        "join_stage event_id=5d5891b9 stage=admission outcome=admitted " +
+          "attempt=none retry_at_epoch_ms=none"
+      ),
+      "diagnostic lines: \(lines)"
+    )
+  }
+
+  func testJoinDiagnosticsRejectMalformedIdentifiersAndKeepReceiptFieldsPrivate() {
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, joinDiagnosticLog: { lines.append($0) }
+    )
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "private-peripheral-rpid", eventDisplayName: "private-name",
+      eventCodeHash: Data([0, 1, 2, 3, 4, 5, 6, 7]),
+      rawContainer: Data("private-container".utf8),
+      verifiedEventIdHex: String(repeating: "ab", count: 32) + "\nforged_log_line",
+      registryAgreement: { _ in true }, observedAtEpochMillis: 1_000
+    )
+    XCTAssertEqual(lines, [
+      "join_stage event_id=unknown stage=detection outcome=detected attempt=none retry_at_epoch_ms=none",
+      "join_stage event_id=unknown stage=envelope_verification outcome=success attempt=none retry_at_epoch_ms=none",
+      "join_stage event_id=unknown stage=registry_resolution outcome=rejected_no_registry " +
+        "attempt=none retry_at_epoch_ms=none"
+    ])
+  }
+
+  func testRegistryFailureLogsRetryDeadlineAndRetriesWhenTheClockReachesIt() async throws {
+    let eventIdHex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    let eventCodeHash = Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc])
+    var nowEpochMillis: Int64 = 1_800_000_000_000
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .readFails(errorCode: nil)
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinRegistry: registry,
+      nearbyDiscoveryClock: { nowEpochMillis },
+      joinDiagnosticLog: { lines.append($0) }
+    )
+
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "peripheral-a",
+      eventDisplayName: "Community night",
+      eventCodeHash: eventCodeHash,
+      rawContainer: Self.envelopeContainer,
+      verifiedEventIdHex: "0x\(eventIdHex)",
+      registryAgreement: { _ in true },
+      observedAtEpochMillis: nowEpochMillis
+    )
+    try await Task.sleep(nanoseconds: 20_000_000)
+
+    XCTAssertEqual(registry.requestedEventIdHexes, ["0x\(eventIdHex)"])
+    XCTAssertTrue(
+      lines.contains(
+        "join_stage event_id=00010203 stage=registry_resolution " +
+          "outcome=rejected_verification_unavailable attempt=1 " +
+          "retry_at_epoch_ms=1800000005000"
+      ),
+      "diagnostic lines: \(lines)"
+    )
+
+    nowEpochMillis += 5_000
+    coordinator.refreshNearbyEventDiscovery()
+    try await Task.sleep(nanoseconds: 20_000_000)
+
+    XCTAssertEqual(
+      registry.requestedEventIdHexes,
+      ["0x\(eventIdHex)", "0x\(eventIdHex)"]
+    )
+    XCTAssertTrue(
+      lines.contains(
+        "join_stage event_id=00010203 stage=registry_resolution " +
+          "outcome=rejected_verification_unavailable attempt=2 " +
+          "retry_at_epoch_ms=1800000035000"
+      ),
+      "diagnostic lines: \(lines)"
+    )
+    XCTAssertEqual(lines, [
+      "join_stage event_id=00010203 stage=detection outcome=detected attempt=none retry_at_epoch_ms=none",
+      "join_stage event_id=00010203 stage=envelope_verification outcome=success attempt=none retry_at_epoch_ms=none",
+      "join_stage event_id=00010203 stage=registry_resolution outcome=started attempt=1 retry_at_epoch_ms=none",
+      "join_stage event_id=00010203 stage=registry_resolution " +
+        "outcome=rejected_verification_unavailable attempt=1 retry_at_epoch_ms=1800000005000",
+      "join_stage event_id=00010203 stage=registry_resolution outcome=started attempt=2 retry_at_epoch_ms=none",
+      "join_stage event_id=00010203 stage=registry_resolution " +
+        "outcome=rejected_verification_unavailable attempt=2 retry_at_epoch_ms=1800000035000"
+    ])
   }
 
   // MARK: - Registry definition mapping
@@ -1390,6 +1702,54 @@ final class SensingCoordinatorTests: XCTestCase {
 
 @MainActor
 final class OwnerKeyRestorationNoticeTests: XCTestCase {
+  func testOwnerKeyFailurePresentationIsRetryableAndDistinctFromResetNotice() {
+    let failure = OwnerKeyOperationFailure.unavailable
+
+    XCTAssertEqual(failure.id, "owner-key-unavailable")
+    XCTAssertEqual(failure.title, "Proof key is unavailable")
+    XCTAssertTrue(failure.message.contains("operations are paused"))
+    XCTAssertNotEqual(failure.title, OwnerKeyRestorationNotice.identityWasReset.title)
+  }
+
+  func testOwnerKeyFailureAtStartupIsPublishedWithoutRestorationNotice() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("owner-key-operation-failure-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let crypto = StagedOwnerKeyFailureCryptography()
+    let coordinator = SensingCoordinator(
+      loadingFromDirectory: directory,
+      sensingCryptography: crypto,
+      ownerKeyRestorationAcknowledgementDefaults: UserDefaults(suiteName: UUID().uuidString)!
+    )
+
+    await coordinator.waitForLedgerLoadToFinish()
+
+    XCTAssertEqual(coordinator.ownerKeyOperationFailure, .unavailable)
+    XCTAssertNil(coordinator.ownerKeyRestorationNotice)
+    XCTAssertEqual(crypto.ownerPublicKeyCallCount, 1)
+  }
+
+  func testRetryOwnerKeyOperationClearsFailureWithoutResettingIdentity() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("owner-key-operation-retry-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let crypto = StagedOwnerKeyFailureCryptography()
+    let coordinator = SensingCoordinator(
+      loadingFromDirectory: directory,
+      sensingCryptography: crypto,
+      ownerKeyRestorationAcknowledgementDefaults: UserDefaults(suiteName: UUID().uuidString)!
+    )
+
+    await coordinator.waitForLedgerLoadToFinish()
+    crypto.failure = nil
+    coordinator.retryOwnerKeyOperation()
+
+    XCTAssertNil(coordinator.ownerKeyOperationFailure)
+    XCTAssertGreaterThanOrEqual(crypto.ownerPublicKeyCallCount, 2)
+  }
+
   func testSignalAExplainsThatThePreviousProofIdentityWasLost() {
     let notice = OwnerKeyRestorationNotice.classify(
       quarantinedSeedKey: "beid.ownerKeySeed.quarantine.test",
@@ -1542,7 +1902,24 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
   }
 }
 
-private struct FixedOwnerKeyRandomSource: BarnardCoreRandomSource {
+private final class StagedOwnerKeyFailureCryptography: SensingCryptography {
+  var failure: OwnerKeyOperationError? = .storage(.readFailed(errSecInteractionNotAllowed))
+  private(set) var ownerPublicKeyCallCount = 0
+
+  func eventSigningPublicKey(eventCode: String) -> Data { Data([0x02] + [UInt8](repeating: 0x01, count: 32)) }
+  func ownerPublicKey() throws -> Data {
+    ownerPublicKeyCallCount += 1
+    if let failure { throw failure }
+    return Data([0x03] + [UInt8](repeating: 0x02, count: 32))
+  }
+  func signWindowReport(eventCode: String, bytes: Data) -> SensingRecoverableSignature {
+    SensingRecoverableSignature(r: Data(repeating: 0, count: 32), s: Data(repeating: 0, count: 32), v: 0)
+  }
+  func signSelfProof(eventIdHash: Data, eventSigningPublicKey: Data, eninStart: UInt64, eninEnd: UInt64) throws -> SensingRecoverableSignature? { nil }
+  func signWalletAcknowledgement(walletAddress: Data, walletSignature: Data) throws -> SensingRecoverableSignature? { nil }
+}
+
+private struct FixedOwnerKeyRandomSource: BarnardCoreRandomSource, OwnerKeyRandomBytesGenerating {
   func randomBytes(count: Int) -> [UInt8] {
     [UInt8](repeating: 0x42, count: count)
   }

@@ -4,10 +4,18 @@ options:
   developmentLanguage: en
   deploymentTarget:
     iOS: "17.0"
+# The app version lives in Version.xcconfig and only there: a version bump
+# edits that one file. Every build configuration is based on it, so no target
+# below may set MARKETING_VERSION or CURRENT_PROJECT_VERSION itself (a target
+# setting would silently win over the file; scripts/tests/test_version_files.py
+# checks this).
+configFiles:
+  Debug: Version.xcconfig
+  Release: Version.xcconfig
 packages:
   Barnard:
     url: https://github.com/levarac/barnard.git
-    exactVersion: 0.9.1
+    exactVersion: 0.9.2
   MetaMask:
     # Archived, non-commercially licensed dependency, now linked into
     # Release (DECISIONS 2026-08-21 "#250 で MetaMask を Release へ昇格させる"):
@@ -51,6 +59,13 @@ targets:
       path: Beid/App/Info.plist
       properties:
         UILaunchScreen: {}
+        # Single appearance (beid#632, DESIGN.md §14): the app does not follow
+        # the OS dark-mode setting. An Info.plist key rather than a SwiftUI
+        # modifier, because it applies to every window the process shows —
+        # the launch screen, sheets, alerts, the keyboard and the status bar —
+        # and to system colors and materials, which no single-valued colorset
+        # reaches. Black screens are a state drawn with ink, not an appearance.
+        UIUserInterfaceStyle: Light
         # Release template (TestFlight/App Store): skips the per-upload
         # export-compliance question. The basis was "HTTPS/BLE only" until
         # gh#250 promoted MetaMask to Release (DECISIONS 2026-08-21), which
@@ -64,6 +79,7 @@ targets:
         BeidEtherscanAPIKey: "$(BEID_ETHERSCAN_API_KEY)"
         BeidEventDefinitionURLTemplate: "$(BEID_EVENT_DEFINITION_URL_TEMPLATE)"
         BeidEventKeySetURLTemplate: "$(BEID_EVENT_KEY_SET_URL_TEMPLATE)"
+        BeidVenueBundleURLTemplate: "$(BEID_VENUE_BUNDLE_URL_TEMPLATE)"
         BeidEventCodeLookupURLTemplate: "$(BEID_EVENT_CODE_LOOKUP_URL_TEMPLATE)"
         BeidEventCodeHashLookupURLTemplate: "$(BEID_EVENT_CODE_HASH_LOOKUP_URL_TEMPLATE)"
         BeidReportSubmissionEnabled: "$(BEID_REPORT_SUBMISSION_ENABLED)"
@@ -71,6 +87,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSBluetoothAlwaysUsageDescription: "beid uses Bluetooth to automatically sense nearby events and collect proof of attendance."
         NSBluetoothPeripheralUsageDescription: "beid uses Bluetooth to automatically sense nearby events and collect proof of attendance."
+        NSCameraUsageDescription: "beid uses the camera only to scan a venue link QR code when a venue device is set up."
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:
@@ -86,6 +103,41 @@ targets:
               - beid
         LSApplicationQueriesSchemes:
           - metamask
+        # Flat 2b typefaces (beid#629, #643), bundled from Beid/DesignSystem/Fonts.
+        # Each Bricolage Display cut uses opsz equal to its role's point size;
+        # source, instancing and naming are documented in Fonts/README.md.
+        # DM Sans remains at opsz 14; DM Mono remains its upstream static file.
+        #   DMSans-Bold.ttf  v4.004  googlefonts/dm-fonts
+        #     @4412393b7d2de9fe7a92064c2dce9b5af5d7fd26 Sans/fonts/ttf/
+        #     sha256 6a6924b35d757e32b21d611733d5b9a7bb6234b07b75334b0e2d2359985b26ee
+        #   DMSans-Regular.ttf  v4.004  same repo, commit and path
+        #     sha256 a95a338942aa357145427be7c963ff691f9fe859c3512d9c0483e1914d57a208
+        #   DMMono-Medium.ttf  v1.000  google/fonts
+        #     @e44c4b011a820c2cbe2fd2cfa8052037d7edb571 ofl/dmmono/
+        #     sha256 fd327daf461db87b44a87def475d251bf03b997f7c07d9680592d75dbbfaad0b
+        #     no tnum, but it is a monospaced face
+        # Licenses: each family's OFL.txt from google/fonts @e44c4b0
+        # (ofl/bricolagegrotesque, ofl/dmsans, ofl/dmmono), content unmodified,
+        # renamed OFL-BricolageGrotesque.txt / OFL-DMSans.txt / OFL-DMMono.txt
+        # because resources are flattened to the bundle root, where three
+        # files called OFL.txt collide. No Reserved Font Name is declared and
+        # every face has fsType 0.
+        # DM Sans opsz-14 check: hmtx advance widths against the pinned
+        # google/fonts variable font instantiated with fontTools.varLib.instancer,
+        # over the glyphs the two share. DM Sans Bold (opsz 14, wght 700): 0 of 486. DM Sans
+        # Regular (opsz 14, wght 400): 36 of 486, each exactly 1 unit with the
+        # static wider; every other optical size is far worse (opsz 9: 373,
+        # 12: 343, 18: 258, 24: 341). So the widths are rounding-close, not
+        # equal.
+        UIAppFonts:
+          - BricolageGrotesque-Display60ExtraBold.ttf
+          - BricolageGrotesque-Display52ExtraBold.ttf
+          - BricolageGrotesque-Display46ExtraBold.ttf
+          - BricolageGrotesque-Display40ExtraBold.ttf
+          - BricolageGrotesque-Display34ExtraBold.ttf
+          - DMSans-Bold.ttf
+          - DMSans-Regular.ttf
+          - DMMono-Medium.ttf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.levarac.beid
@@ -93,8 +145,6 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         DEVELOPMENT_TEAM: 4WQE792998
         CODE_SIGN_STYLE: Automatic
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_EMIT_LOC_STRINGS: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
@@ -113,10 +163,14 @@ targets:
         # signed EventDefinition CBOR bytes; GET .../<a wrong digest> -> 404,
         # not 500 (confirms the route, not just a lucky match).
         BEID_EVENT_DEFINITION_URL_TEMPLATE: "https://parallax-observation-operator.levarac.workers.dev/artifacts/definitions/{definitionHash}"
-        # Canonical Observation submission is opt-in. Endpoint, receipt key,
-        # event identity, digest, and validity are supplied only by the
-        # verified Event Definition fetched through the registry module.
-        BEID_REPORT_SUBMISSION_ENABLED: "NO"
+        # Canonical Observation submission is on in the shipping app (Ken,
+        # 2026-09-26): v1.0 evidence and the Android app, which already
+        # submits, both depend on it. Endpoint, receipt key, event identity,
+        # digest, and validity are supplied only by the verified Event
+        # Definition fetched through the registry module. Turning this on is
+        # what changes the App Store privacy answer: keep
+        # docs/app-store/privacy-labels.md in step with it.
+        BEID_REPORT_SUBMISSION_ENABLED: "YES"
         # Same non-secret reasoning as BEID_EVENT_DEFINITION_URL_TEMPLATE
         # above. Route existence verified live: GET /artifacts/key-sets/<a
         # wrong digest> -> 404 "EventKeySet artifact not found", not 500.
@@ -126,6 +180,7 @@ targets:
         # registered eventId.
         BEID_EVENT_CODE_LOOKUP_URL_TEMPLATE: "https://parallax-observation-operator.levarac.workers.dev/v1/events/by-code/{code}"
         BEID_EVENT_CODE_HASH_LOOKUP_URL_TEMPLATE: "https://parallax-observation-operator.levarac.workers.dev/v1/events/by-code-hash/{hash}"
+        BEID_VENUE_BUNDLE_URL_TEMPLATE: ""
         # XcodeGen 2.45.3 has no configuration filter for package
         # dependencies. BeidMetaMaskSupport keeps the package build-order
         # dependency stable, while this OTHER_LDFLAGS entry links the pinned
@@ -154,13 +209,83 @@ targets:
     settings:
       base:
         SWIFT_VERSION: "5.0"
+  BeidLab:
+    type: application
+    platform: iOS
+    sources:
+      - path: Beid
+        excludes:
+          - App/BeidApp.swift
+          - App/Info.plist
+      - Lab
+    preBuildScripts:
+      - name: Build BeidSharedKit
+        shell: /bin/sh
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          KMP_JAVA_HOME="$("$SRCROOT/../scripts/resolve_kmp_java_home.sh")"
+          export JAVA_HOME="$KMP_JAVA_HOME"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cd "$SRCROOT/../android"
+          ./gradlew :shared:embedSwiftExportForXcode --no-daemon
+    dependencies:
+      - package: Barnard
+        product: Barnard
+      - package: Barnard
+        product: BarnardCore
+      - target: BeidMetaMaskSupport
+    info:
+      path: Lab/Info.plist
+      properties:
+        UILaunchScreen: {}
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        # Declared here so regeneration keeps it. f1ff25e added this key to
+        # Lab/Info.plist by hand without adding it to project.yml, so the
+        # next `xcodegen generate` would silently drop it, and
+        # `ReportSubmissionRuntime.isEnabled` reads it from the bundle.
+        BeidReportSubmissionEnabled: "$(BEID_REPORT_SUBMISSION_ENABLED)"
+        NSBluetoothAlwaysUsageDescription: "beid Lab uses Bluetooth for the device harness."
+        # BeidLab compiles the same DesignSystem (and bundles the same font
+        # files) as Beid. Without this key, Font.custom falls back to the
+        # system font here with no error, so the Lab would not render Flat 2b.
+        UIAppFonts:
+          - BricolageGrotesque-Display60ExtraBold.ttf
+          - BricolageGrotesque-Display52ExtraBold.ttf
+          - BricolageGrotesque-Display46ExtraBold.ttf
+          - BricolageGrotesque-Display40ExtraBold.ttf
+          - BricolageGrotesque-Display34ExtraBold.ttf
+          - DMSans-Bold.ttf
+          - DMSans-Regular.ttf
+          - DMMono-Medium.ttf
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.levarac.beid.lab
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        DEVELOPMENT_TEAM: 4WQE792998
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVICE_HARNESS"
+        BEID_REPORT_SUBMISSION_ENABLED: "NO"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "$(BUILT_PRODUCTS_DIR)/metamask-ios-sdk.o"
+          - "$(BUILT_PRODUCTS_DIR)/SocketIO.o"
+          - "$(BUILT_PRODUCTS_DIR)/Starscream.o"
+          - "-lecies"
   BeidTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - BeidTests
+      - path: ../shared/src/commonTest/fixtures/demo-scenarios.txt
+        buildPhase: resources
       # One frozen public artifact for the venue provider/consumer contract.
       - path: ../shared/src/commonTest/fixtures/vectors/positive/venue-current-lease-v1.json
+        buildPhase: resources
+      - path: BeidTests/Fixtures/venue-bundle-conformance
+        type: folder
         buildPhase: resources
       # The app's source tree, copied into the test bundle as a folder
       # reference. `ParticipantRelayIsolationTests` reads app source to assert
@@ -191,6 +316,12 @@ targets:
         SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: YES
 schemes:
+  BeidLab:
+    build:
+      targets:
+        BeidLab: all
+    run:
+      config: Debug
   Beid:
     build:
       targets:

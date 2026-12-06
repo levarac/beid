@@ -1,5 +1,5 @@
-// Copyright 2024-2026 The Greeting Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright (c) 2024-2026 Levarac Foundation
+// SPDX-License-Identifier: MIT
 
 import SwiftUI
 
@@ -17,6 +17,8 @@ struct RootView: View {
         EventCodeEntryView()
       case .bluetoothPermission:
         BluetoothPermissionView()
+      case .bluetoothDenied:
+        BluetoothDeniedView()
       case .bluetoothOff:
         BluetoothOffView()
       case .home:
@@ -26,13 +28,40 @@ struct RootView: View {
     .modifier(OwnerKeyRestorationNoticePresenter(
       sensingCoordinator: coordinator.sensingCoordinator
     ))
+    .modifier(OwnerKeyFailurePresenter(sensingCoordinator: coordinator.sensingCoordinator))
+    .modifier(EventSigningKeyFailurePresenter(
+      sensingCoordinator: coordinator.sensingCoordinator,
+      isActive: !coordinator.scanPresented
+    ))
     .tint(DS.Color.actionPrimary)
-    .animation(BeidDesign.Animation.soft, value: coordinator.screen)
+    .animation(DS.Motion.screenTransition, value: coordinator.screen)
     .fullScreenCover(isPresented: $coordinator.scanPresented) {
       ScanFlowView(sensing: coordinator.sensingCoordinator)
+        .environmentObject(coordinator)
         .tint(DS.Color.actionPrimary)
-        .presentationBackground(.regularMaterial)
+        .presentationBackground(DS.Color.surfaceCanvas)
     }
+  }
+}
+
+private struct OwnerKeyFailurePresenter: ViewModifier {
+  @ObservedObject var sensingCoordinator: SensingCoordinator
+
+  func body(content: Content) -> some View {
+    content.alert(item: failureBinding) { failure in
+      Alert(
+        title: Text(verbatim: failure.title),
+        message: Text(verbatim: failure.message),
+        primaryButton: .default(Text(String(localized: "ownerKeyFailure.retry", defaultValue: "Try Again"))) {
+          sensingCoordinator.retryOwnerKeyOperation()
+        },
+        secondaryButton: .cancel(Text(String(localized: "ownerKeyFailure.dismiss", defaultValue: "Close")))
+      )
+    }
+  }
+
+  private var failureBinding: Binding<OwnerKeyOperationFailure?> {
+    Binding(get: { sensingCoordinator.ownerKeyOperationFailure }, set: { _ in })
   }
 }
 
@@ -70,5 +99,25 @@ private struct OwnerKeyRestorationNoticePresenter: ViewModifier {
       defaultValue: "Close warning",
       comment: "Button that closes an owner-key restoration warning after the user has read it."
     )
+  }
+}
+
+struct EventSigningKeyFailurePresenter: ViewModifier {
+  @ObservedObject var sensingCoordinator: SensingCoordinator
+  let isActive: Bool
+
+  func body(content: Content) -> some View {
+    content.alert(item: Binding(
+      get: { isActive ? sensingCoordinator.eventSigningKeyFailure : nil },
+      set: {
+        if isActive, $0 == nil { sensingCoordinator.dismissEventSigningKeyFailure() }
+      }
+    )) { failure in
+      Alert(
+        title: Text(verbatim: failure.title),
+        message: Text(verbatim: failure.message),
+        dismissButton: .default(Text(String(localized: "eventSigningKeyFailure.dismiss", defaultValue: "Close")))
+      )
+    }
   }
 }

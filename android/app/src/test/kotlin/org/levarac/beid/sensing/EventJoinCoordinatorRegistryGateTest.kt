@@ -35,6 +35,173 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorRegistryGateTest {
+    /** The typed code routes the lookup; only the verified canonical ID reaches Barnard. */
+    @Test
+    fun aHumanCodeJoinsTheVerifiedCanonicalEventAndStartsSensing() = runTest {
+        val engine = FakeEventJoinEngine()
+        val typedCodes = mutableListOf<String>()
+        val definitionIds = mutableListOf<String>()
+        val eventId = "ab".repeat(32)
+        val registry = object : EventJoinRegistry {
+            override fun resolveEventId(code: String, completion: (String?, String?) -> Unit) {
+                typedCodes += code
+                completion(eventId, null)
+            }
+
+            override fun resolveEventDefinition(
+                eventIdHex: String,
+                useTimeEpochSeconds: Long,
+                completion: (org.levarac.parallax.registry.EventDefinitionResolution?, String?) -> Unit,
+            ) {
+                definitionIds += eventIdHex
+                completion(
+                    org.levarac.beid.shared.jointestsupport.createEventDefinitionResolutionForTesting(
+                        eventIdHex = eventId,
+                        definitionHashHex = "bb".repeat(32),
+                        blockHashHex = "cc".repeat(32),
+                        validFromEpochSeconds = useTimeEpochSeconds - 60,
+                        validUntilEpochSeconds = useTimeEpochSeconds + 60,
+                        joinMode = org.levarac.parallax.registry.EventJoinMode.OPEN,
+                    ),
+                    null,
+                )
+            }
+        }
+        val coordinator = coordinator(engine, registry)
+
+        coordinator.joinEvent("community-meetup")
+        runCurrent()
+
+        assertEquals(listOf("community-meetup"), typedCodes)
+        assertEquals(listOf(eventId), definitionIds)
+        assertEquals(1, engine.joinEventCalls)
+        assertEquals(1, engine.startAutoCalls)
+        assertEquals(eventId, engine.getCurrentEventCode())
+        assertIs<EventJoinUiState.Sensing>(coordinator.state.value)
+    }
+
+    @Test
+    fun invalidCodeLogsDistinctRefusalWithoutReadingRegistry() = runTest {
+        val lines = mutableListOf<String>()
+        val registry = FakeEventJoinRegistry()
+        val engine = FakeEventJoinEngine()
+        val coordinator = coordinator(engine, registry, diagnosticLog = lines::add)
+
+        coordinator.joinEvent(" \n\t ")
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                diagnostic("unknown", "registry_resolution", "rejected_invalid_code", "none"),
+                diagnostic("unknown", "admission", "rejected_verification_failed", "none"),
+            ), lines,
+        )
+        assertEquals(0, registry.lookupRequests)
+        assertEquals(0, registry.definitionRequests)
+        assertNoJoinAndNoSensing(engine, coordinator)
+    }
+
+    @Test
+    fun manualJoinWithoutRegistryLogsResolutionRefusalBeforeAdmission() = runTest {
+        val lines = mutableListOf<String>()
+        val engine = FakeEventJoinEngine()
+        val coordinator = coordinator(engine, joinRegistry = null, diagnosticLog = lines::add)
+
+        coordinator.joinEvent("private-join-code")
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                diagnostic("unknown", "registry_resolution", "rejected_no_registry", "none"),
+                diagnostic("unknown", "admission", "rejected_verification_failed", "none"),
+            ), lines,
+        )
+        assertNoJoinAndNoSensing(engine, coordinator)
+    }
+
+    @Test
+    fun manualJoinLogsLookupFailureBeforeAdmissionWithoutReadingDefinition() = runTest {
+        val lines = mutableListOf<String>()
+        val registry = FakeEventJoinRegistry(FakeEventJoinRegistry.Answer.HOLDS, errorCode = "timeout")
+        val engine = FakeEventJoinEngine()
+        val coordinator = coordinator(engine, registry, diagnosticLog = lines::add)
+
+        coordinator.joinEvent("private-join-code")
+        runCurrent()
+        assertEquals(listOf(diagnostic("unknown", "registry_lookup", "started")), lines)
+        registry.completeHeldLookup(routed = false)
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                diagnostic("unknown", "registry_lookup", "started"),
+                diagnostic("unknown", "registry_lookup", "rejected_network_required"),
+                diagnostic("unknown", "admission", "rejected_network_required", "none"),
+            ), lines,
+        )
+        assertEquals(0, registry.definitionRequests)
+        assertNoJoinAndNoSensing(engine, coordinator)
+    }
+
+    @Test
+    fun manualJoinLogsPendingLookupAndDefinitionFailureWithoutRawErrorOrCode() = runTest {
+        val lines = mutableListOf<String>()
+        val registry = FakeEventJoinRegistry(
+            FakeEventJoinRegistry.Answer.HOLDS,
+            errorCode = "private-error-rpid-value\nforged_log_line",
+        )
+        val coordinator = coordinator(FakeEventJoinEngine(), registry, diagnosticLog = lines::add)
+
+        coordinator.joinEvent("private-join-code")
+        runCurrent()
+        assertEquals(listOf(diagnostic("unknown", "registry_lookup", "started")), lines)
+
+        registry.completeHeldLookup()
+        runCurrent()
+        assertEquals(
+            listOf(
+                diagnostic("unknown", "registry_lookup", "started"),
+                diagnostic("21212121", "registry_lookup", "success"),
+                diagnostic("21212121", "registry_resolution", "started"),
+            ), lines,
+        )
+        registry.completeHeldDefinition()
+        runCurrent()
+        assertEquals(
+            listOf(
+                diagnostic("unknown", "registry_lookup", "started"),
+                diagnostic("21212121", "registry_lookup", "success"),
+                diagnostic("21212121", "registry_resolution", "started"),
+                diagnostic("21212121", "registry_resolution", "rejected_unknown"),
+                diagnostic("21212121", "admission", "rejected_unknown", "none"),
+            ), lines,
+        )
+    }
+
+    @Test
+    fun successfulRegistryReadIsLoggedEvenWhenAdmissionIsRejected() = runTest {
+        val lines = mutableListOf<String>()
+        val coordinator = coordinator(
+            FakeEventJoinEngine(),
+            FakeEventJoinRegistry(FakeEventJoinRegistry.Answer.DEFINITION_NOT_ELIGIBLE),
+            diagnosticLog = lines::add,
+        )
+        coordinator.joinEvent("GATED-EVENT")
+        runCurrent()
+        assertEquals(
+            listOf(
+                diagnostic("unknown", "registry_lookup", "started"),
+                diagnostic("21212121", "registry_lookup", "success"),
+                diagnostic("21212121", "registry_resolution", "started"),
+                diagnostic("21212121", "registry_resolution", "success"),
+                diagnostic("21212121", "admission", "rejected_event_not_active", "none"),
+            ), lines,
+        )
+    }
+
+    private fun diagnostic(id: String, stage: String, outcome: String, attempt: String = "1") =
+        "join_stage event_id=$id stage=$stage outcome=$outcome attempt=$attempt retry_at_epoch_ms=none"
+
     @Test
     fun joinEventStartsNeitherJoinNorSensingWhenTheRegistryLookupFails() = runTest {
         val engine = FakeEventJoinEngine()
@@ -46,6 +213,28 @@ class EventJoinCoordinatorRegistryGateTest {
 
         assertNoJoinAndNoSensing(engine, coordinator)
         assertIs<EventJoinUiState.JoinFailed>(coordinator.state.value)
+    }
+
+    @Test
+    fun aRegistryRejectionIsWrittenToTheReplaceableJoinDiagnosticSink() = runTest {
+        val engine = FakeEventJoinEngine()
+        val lines = mutableListOf<String>()
+        val coordinator = coordinator(
+            engine,
+            FakeEventJoinRegistry(FakeEventJoinRegistry.Answer.LOOKUP_FAILS),
+            diagnosticLog = lines::add,
+        )
+
+        coordinator.joinEvent("UNREGISTERED-EVENT")
+        runCurrent()
+
+        assertTrue(
+            lines.contains(
+                "join_stage event_id=unknown stage=admission outcome=rejected_unknown " +
+                    "attempt=none retry_at_epoch_ms=none",
+            ),
+            "diagnostic lines: $lines",
+        )
     }
 
     /**
@@ -61,10 +250,8 @@ class EventJoinCoordinatorRegistryGateTest {
      * `resolveEventDefinition`, exactly as `LOOKUP_FAILS` does. **The two
      * answers differ only in whether `resolveEventId` succeeds.**
      *
-     * The ineligible case is not reachable from this module at all: the
-     * fake cannot build a non-null `EventDefinitionResolution`, because that
-     * type's constructor is `internal` to `shared/` — which is the seam
-     * beid#434 exists to add.
+     * The fake now builds the real non-null failure through shared test
+     * support, then applies the same adapter filter production uses.
      */
     @Test
     fun joinEventStartsNeitherJoinNorSensingWhenTheDefinitionReadReturnsNothing() = runTest {
@@ -91,6 +278,32 @@ class EventJoinCoordinatorRegistryGateTest {
             coordinator.state.value,
             "an Event ID that routes but whose definition read comes back empty is not a verified event",
         )
+    }
+
+    /**
+     * beid#434 — the branch iOS calls `definitionNotEligible`.
+     *
+     * A read that succeeded is not by itself permission to join. Until the
+     * shared test factory landed (beid#473) this could not be expressed from a
+     * test on either platform, so a regression that admitted an ineligible
+     * definition would have kept both suites green.
+     *
+     * The definition here is valid and inside its window; the only thing wrong
+     * with it is that it is not open admission. So a refusal can only have come
+     * from the eligibility rule.
+     */
+    @Test
+    fun joinEventStartsNeitherJoinNorSensingWhenTheDefinitionIsNotOpenAdmission() = runTest {
+        val engine = FakeEventJoinEngine()
+        val registry = FakeEventJoinRegistry(FakeEventJoinRegistry.Answer.DEFINITION_NOT_ELIGIBLE)
+        val coordinator = coordinator(engine, registry)
+
+        coordinator.joinEvent("GATED-EVENT")
+        runCurrent()
+
+        assertEquals(1, registry.definitionRequests, "the gate must have reached the definition read")
+        assertNoJoinAndNoSensing(engine, coordinator)
+        assertIs<EventJoinUiState.JoinFailed>(coordinator.state.value)
     }
 
     @Test
@@ -126,15 +339,6 @@ class EventJoinCoordinatorRegistryGateTest {
         assertNoJoinAndNoSensing(engine, coordinator)
         assertEquals(EventJoinUiState.VerifyingRegistry, coordinator.state.value)
     }
-
-    // DELETED, and deliberately: the code-entry SUCCESS case cannot be
-    // expressed in this module. Its evidence is an EventDefinitionResolution,
-    // whose constructor is internal to shared, so no app-module fake can
-    // produce one -- which is the unforgeability this round is built on rather
-    // than a gap in the fixture. That case is proven in shared by
-    // RegistryVerifiedJoinContextTest's operator-lookup suite. The code-entry
-    // FAILED and PENDING cases remain here, above, because those a fake can
-    // express by answering null or by never answering.
 
     @Test
     fun joinEventStartsNeitherJoinNorSensingWhenNoRegistryIsConfigured() = runTest {
@@ -198,7 +402,8 @@ class EventJoinCoordinatorRegistryGateTest {
         val engine = FakeEventJoinEngine()
         val nearby = FakeNearbyEventRegistry()
         val joinRegistry = FakeEventJoinRegistry()
-        val coordinator = coordinator(engine, joinRegistry, nearby)
+        val lines = mutableListOf<String>()
+        val coordinator = coordinator(engine, joinRegistry, nearby, diagnosticLog = lines::add)
 
         joinPromotedVectorEvent(coordinator, engine, nearby)
 
@@ -209,6 +414,13 @@ class EventJoinCoordinatorRegistryGateTest {
             0,
             joinRegistry.lookupRequests + joinRegistry.definitionRequests,
             "shape (a) issues from retained promotion evidence and reads the registry again for nothing",
+        )
+        assertTrue(
+            lines.contains(
+                "join_stage event_id=5d5891b9 stage=admission outcome=admitted " +
+                    "attempt=none retry_at_epoch_ms=none",
+            ),
+            "diagnostic lines: $lines",
         )
     }
 
@@ -266,8 +478,9 @@ class EventJoinCoordinatorRegistryGateTest {
 
     private fun TestScope.coordinator(
         engine: FakeEventJoinEngine,
-        joinRegistry: FakeEventJoinRegistry?,
+        joinRegistry: EventJoinRegistry?,
         nearbyRegistry: FakeNearbyEventRegistry = FakeNearbyEventRegistry(),
+        diagnosticLog: (String) -> Unit = {},
     ): EventJoinCoordinator = EventJoinCoordinator(
         engine = engine,
         joinRegistry = joinRegistry,
@@ -277,5 +490,6 @@ class EventJoinCoordinatorRegistryGateTest {
         sensingCryptography = FakeSensingCryptography(),
         selfProofRecordStore = SelfProofRecordStore(newTempRecordFile("gate-self-proofs")),
         bindingRecordStore = BindingRecordStore(newTempRecordFile("gate-binding-records")),
+        joinDiagnostics = diagnosticLog,
     )
 }

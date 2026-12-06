@@ -1,11 +1,13 @@
 package org.levarac.beid.navigation
 
 import android.bluetooth.BluetoothAdapter
+import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.time.Instant
@@ -20,9 +22,12 @@ import org.levarac.beid.onboarding.OnboardingPreferences
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.sensing.EventJoinUiState
+import org.levarac.beid.sensing.BluetoothPermissionState
 import org.levarac.beid.sensing.ScanPhase
+import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.ui.screens.AccountScreenTestTags
 import org.levarac.beid.ui.screens.BluetoothOffScreenTestTags
+import org.levarac.beid.ui.screens.BluetoothDeniedScreenTestTags
 import org.levarac.beid.ui.screens.BluetoothPermissionScreenTestTags
 import org.levarac.beid.ui.screens.EventJoinScreenTestTags
 import org.levarac.beid.ui.screens.FakeEventJoinSession
@@ -31,6 +36,7 @@ import org.levarac.beid.ui.screens.RecordsScreenTestTags
 import org.levarac.beid.ui.screens.TodaySummaryScreenTestTags
 import org.levarac.beid.ui.screens.WelcomeScreenTestTags
 import org.levarac.beid.ui.theme.BeidAppTheme
+import org.levarac.beid.venue.VenueActivity
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -56,6 +62,62 @@ class AppNavHostTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val shadowAdapter: ShadowBluetoothAdapter get() = shadowOf(BluetoothAdapter.getDefaultAdapter())
     private fun proofRecordStore() = ProofRecordStore(File(tempFolder.root, "proof-records-v1.json"))
+
+    @Test
+    fun deniedPermissionRoutesToDedicatedGuidanceWithoutEventCards() {
+        OnboardingPreferences(context).hasCompletedOnboarding = false
+        shadowAdapter.setEnabled(true)
+        val session = FakeEventJoinSession(
+            initialBluetoothPermissionState = BluetoothPermissionState.Denied,
+        )
+
+        composeTestRule.setContent {
+            BeidAppTheme { AppNavHost(session, proofRecordStore()) }
+        }
+
+        composeTestRule.onNodeWithTag(WelcomeScreenTestTags.GET_STARTED_BUTTON).performClick()
+        composeTestRule.onNodeWithTag(BluetoothPermissionScreenTestTags.ALLOW_BUTTON).performClick()
+
+        composeTestRule.onNodeWithTag(BluetoothDeniedScreenTestTags.OPEN_SETTINGS_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertDoesNotExist()
+    }
+
+    @Test
+    fun undeterminedPermissionDoesNotAdvanceFromPermissionScreen() {
+        OnboardingPreferences(context).hasCompletedOnboarding = false
+        shadowAdapter.setEnabled(true)
+        val session = FakeEventJoinSession(
+            initialBluetoothPermissionState = BluetoothPermissionState.NotDetermined,
+        )
+
+        composeTestRule.setContent {
+            BeidAppTheme { AppNavHost(session, proofRecordStore()) }
+        }
+
+        composeTestRule.onNodeWithTag(WelcomeScreenTestTags.GET_STARTED_BUTTON).performClick()
+        composeTestRule.onNodeWithTag(BluetoothPermissionScreenTestTags.ALLOW_BUTTON).performClick()
+
+        composeTestRule.onNodeWithTag(BluetoothPermissionScreenTestTags.ALLOW_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertDoesNotExist()
+    }
+
+    @Test
+    fun grantedPermissionWithRadioOnRoutesToHome() {
+        OnboardingPreferences(context).hasCompletedOnboarding = false
+        shadowAdapter.setEnabled(true)
+        val session = FakeEventJoinSession(
+            initialBluetoothPermissionState = BluetoothPermissionState.Granted,
+        )
+
+        composeTestRule.setContent {
+            BeidAppTheme { AppNavHost(session, proofRecordStore()) }
+        }
+
+        composeTestRule.onNodeWithTag(WelcomeScreenTestTags.GET_STARTED_BUTTON).performClick()
+        composeTestRule.onNodeWithTag(BluetoothPermissionScreenTestTags.ALLOW_BUTTON).performClick()
+
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertIsDisplayed()
+    }
 
     @Test
     fun firstRunWalksWelcomeThroughBluetoothPermissionToBluetoothOffThenToHomeOnceRadioIsEnabled() {
@@ -129,10 +191,34 @@ class AppNavHostTest {
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).assertIsDisplayed()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).performClick()
 
-        composeTestRule.onNodeWithTag(AccountScreenTestTags.LEAVE_EVENT_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(AccountScreenTestTags.LEAVE_EVENT_BUTTON).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag(AccountScreenTestTags.LEAVE_EVENT_BUTTON).performClick()
 
         assertEquals(1, session.leaveEventCallCount)
+    }
+
+    @Test
+    fun recordingWalletActionReachesTheInjectedProductionCallerSeam() {
+        OnboardingPreferences(context).hasCompletedOnboarding = true
+        shadowAdapter.setEnabled(true)
+        val session = FakeEventJoinSession(
+            EventJoinUiState.Sensing(ScanPhase.Recording(ScanEventSession("ABC123"), peersVerified = 3)),
+        )
+        session.markRecordingCeremonyShown()
+        var walletStartCalls = 0
+
+        composeTestRule.setContent {
+            BeidAppTheme {
+                AppNavHost(
+                    session = session,
+                    proofRecordStore = proofRecordStore(),
+                    onStartWalletBinding = { walletStartCalls += 1 },
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.BIND_WALLET_BUTTON).performScrollTo().performClick()
+        assertEquals(1, walletStartCalls)
     }
 
     @Test
@@ -208,5 +294,26 @@ class AppNavHostTest {
         composeTestRule.onNodeWithTag(AccountScreenTestTags.MANUAL_EVENT_CODE_BUTTON).performClick()
 
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertIsDisplayed()
+    }
+
+    @Test
+    fun venueBroadcastEntryStartsTheExplicitVenueActivity() {
+        OnboardingPreferences(context).hasCompletedOnboarding = true
+        shadowAdapter.setEnabled(true)
+
+        composeTestRule.setContent {
+            BeidAppTheme { AppNavHost(FakeEventJoinSession(), proofRecordStore()) }
+        }
+
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).performClick()
+        composeTestRule
+            .onNodeWithTag(AccountScreenTestTags.VENUE_BROADCAST_BUTTON)
+            .performScrollTo()
+            .performClick()
+
+        assertEquals(
+            VenueActivity::class.java.name,
+            shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity.component?.className,
+        )
     }
 }
