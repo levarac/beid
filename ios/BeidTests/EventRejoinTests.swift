@@ -1,12 +1,13 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import Combine
 import XCTest
 @testable import Beid
 
 /// beid#230 — rejoining a previously joined event by tapping a past-events
 /// row, using the `eventCode` already stored on a `Proof` (beid#137) instead
-/// of retyping it. Covers `AppCoordinator.rejoinPastEvent(code:)` only;
+/// of retyping it, and the related Account code-entry and sensing routes.
 /// `EventGrouping.pastEvents(from:)` (the derivation feeding that list) is
 /// covered in `EventGroupingTests`.
 @MainActor
@@ -165,6 +166,7 @@ final class EventRejoinTests: XCTestCase {
 
   func testSuccessfulAccountSheetJoinStartsSensingAndShowsItFromTheNowTab() {
     let coordinator = makeApp()
+    coordinator.screen = .home
     coordinator.selectedHomeTab = .records
     coordinator.accountSheetPresented = true
     coordinator.eventCodeEntrySheetPresented = true
@@ -173,10 +175,15 @@ final class EventRejoinTests: XCTestCase {
 
     XCTAssertNil(error)
     XCTAssertEqual(coordinator.sensingCoordinator.phase, .sensing)
-    XCTAssertTrue(coordinator.scanPresented)
     XCTAssertEqual(coordinator.selectedHomeTab, .now)
     XCTAssertFalse(coordinator.accountSheetPresented)
     XCTAssertFalse(coordinator.eventCodeEntrySheetPresented)
+    XCTAssertTrue(coordinator.accountSheetUntilDismissed)
+    XCTAssertFalse(coordinator.scanPresented, "Sensing details must wait for the native Account sheet to dismiss")
+
+    // CollectionHomeView clears this flag in the Account sheet's onDismiss.
+    coordinator.accountSheetUntilDismissed = false
+    XCTAssertTrue(coordinator.scanPresented)
     XCTAssertNil(coordinator.sealedSnapshot)
     _ = coordinator.sensingCoordinator.reset()
   }
@@ -193,6 +200,156 @@ final class EventRejoinTests: XCTestCase {
     XCTAssertFalse(coordinator.scanPresented)
     XCTAssertTrue(coordinator.accountSheetPresented)
     XCTAssertTrue(coordinator.eventCodeEntrySheetPresented)
+    coordinator.accountSheetPresented = false
+    coordinator.accountSheetUntilDismissed = false
+    XCTAssertFalse(coordinator.scanPresented, "Dismissing Account after a failed join must not present sensing")
+  }
+
+  func testStopBeforeAccountDismissalCancelsPendingNavigation() {
+    let coordinator = makeApp()
+    beginAccountJoin(coordinator)
+
+    coordinator.requestScanClose()
+
+    XCTAssertEqual(coordinator.sensingCoordinator.phase, .idle)
+    XCTAssertTrue(coordinator.canPresentRootEventSigningKeyFailure)
+    coordinator.accountSheetUntilDismissed = false
+    XCTAssertFalse(coordinator.scanPresented)
+  }
+
+  func testPermissionDenialBeforeAccountDismissalCancelsPendingNavigation() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .denied
+    let coordinator = makeApp(engine: engine)
+    beginAccountJoin(coordinator)
+    XCTAssertEqual(coordinator.sensingCoordinator.phase, .sensing)
+
+    let rejected = expectation(description: "Permission result returns sensing to idle")
+    let subscription = coordinator.sensingCoordinator.$phase.first(where: { $0 == .idle }).sink { _ in
+      rejected.fulfill()
+    }
+    defer { subscription.cancel() }
+    await fulfillment(of: [rejected], timeout: 5)
+
+    XCTAssertNil(coordinator.sensingCoordinator.joinRefusalReasonKey)
+    XCTAssertTrue(coordinator.canPresentRootEventSigningKeyFailure)
+    coordinator.accountSheetUntilDismissed = false
+    XCTAssertFalse(coordinator.scanPresented)
+  }
+
+  func testAbandoningAccountPresenterReleasesRootAlertAndQueuedNavigation() {
+    let coordinator = makeApp()
+    beginAccountJoin(coordinator)
+    XCTAssertFalse(coordinator.canPresentRootEventSigningKeyFailure)
+
+    coordinator.screen = .bluetoothOff
+
+    XCTAssertFalse(coordinator.accountSheetUntilDismissed)
+    XCTAssertTrue(coordinator.canPresentRootEventSigningKeyFailure)
+    coordinator.accountSheetUntilDismissed = false
+    XCTAssertFalse(coordinator.scanPresented)
+  }
+
+  func testReopeningAccountDiscardsPreviousPendingNavigation() {
+    let coordinator = makeApp()
+    beginAccountJoin(coordinator)
+
+    coordinator.accountSheetPresented = true
+    XCTAssertTrue(coordinator.canPresentRootEventSigningKeyFailure)
+    coordinator.accountSheetPresented = false
+    coordinator.accountSheetUntilDismissed = false
+    XCTAssertFalse(coordinator.scanPresented)
+  }
+
+  func testReplacingSensingBeforeAccountDismissalDoesNotPresentTheReplacement() {
+    let coordinator = makeApp()
+    beginAccountJoin(coordinator)
+
+    coordinator.sensingCoordinator.startSensing()
+
+    XCTAssertEqual(coordinator.sensingCoordinator.phase, .sensing)
+    XCTAssertTrue(coordinator.canPresentRootEventSigningKeyFailure)
+    coordinator.accountSheetUntilDismissed = false
+    XCTAssertFalse(coordinator.scanPresented)
+  }
+
+  func testHomeJoinDoesNotWaitForAnEarlierAccountDismissal() async {
+    let coordinator = makeApp()
+    beginAccountJoin(coordinator)
+    coordinator.requestScanClose()
+    XCTAssertTrue(coordinator.accountSheetUntilDismissed)
+    coordinator.homeEventCodeSheetPresented = true
+
+    let outcome = await coordinator.joinEventFromHomeResolvingCanonicalId(code: "home-event")
+
+    XCTAssertEqual(outcome, .completed(nil))
+    XCTAssertFalse(coordinator.homeEventCodeSheetPresented)
+    XCTAssertEqual(coordinator.sensingCoordinator.currentEventCode, "home-event")
+    XCTAssertTrue(coordinator.scanPresented)
+  }
+
+  func testAccountDismissalStillPresentsStorageRecovery() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let cryptography = DeterministicSensingCryptography()
+    let checkpoint = SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json"))
+    checkpoint.save(SelfProofCheckpoint(
+      proofId: UUID(), eventCode: "previous-event", eninStart: 10, eninEnd: 11,
+      eventSigningPublicKey: cryptography.eventSigningPublicKey(eventCode: "previous-event")
+    ))
+    let sensing = SensingCoordinator(
+      windowReportStore: WindowReportStore(fileURL: directory.appendingPathComponent("windows.json")),
+      selfProofStore: SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json"), writeData: { _, _ in
+        throw CocoaError(.fileWriteNoPermission)
+      }),
+      selfProofCheckpointStore: checkpoint,
+      bindingRecordStore: BindingRecordStore(fileURL: directory.appendingPathComponent("bindings.json")),
+      sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: directory.appendingPathComponent("aggregates.json")),
+      unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
+      sensingCryptography: cryptography, eventJoinControl: RecordingEventJoinControl()
+    )
+    sensing.useDemoEventMode = false
+    let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil)
+    beginAccountJoin(coordinator)
+
+    XCTAssertEqual(sensing.phase, .idle)
+    XCTAssertEqual(sensing.joinRefusalReasonKey, "storage_recovery_required")
+    XCTAssertFalse(coordinator.scanPresented)
+    XCTAssertFalse(coordinator.canPresentRootEventSigningKeyFailure)
+    coordinator.accountSheetUntilDismissed = false
+    XCTAssertTrue(coordinator.scanPresented)
+    XCTAssertFalse(coordinator.canPresentRootEventSigningKeyFailure)
+    XCTAssertEqual(sensing.joinRefusalReasonKey, "storage_recovery_required")
+  }
+
+  func testAccountNavigationSurvivesAutomaticStorageAdmission() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let engine = RecordingEventJoinControl()
+    let sensing = SensingCoordinator(loadingFromDirectory: directory,
+                                    sensingCryptography: DeterministicSensingCryptography(), eventJoinControl: engine)
+    sensing.useDemoEventMode = false
+    let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil)
+    beginAccountJoin(coordinator)
+    XCTAssertEqual(sensing.joinRefusalReasonKey, "storage_loading")
+
+    await sensing.waitForLedgerLoadToFinish()
+
+    XCTAssertNil(sensing.joinRefusalReasonKey)
+    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
+    XCTAssertFalse(coordinator.scanPresented)
+    coordinator.accountSheetUntilDismissed = false
+    XCTAssertTrue(coordinator.scanPresented)
+  }
+
+  private func beginAccountJoin(_ coordinator: AppCoordinator) {
+    coordinator.screen = .home
+    coordinator.accountSheetPresented = true
+    coordinator.eventCodeEntrySheetPresented = true
+    XCTAssertNil(coordinator.joinEventFromAccountSheet(code: "beid-test-event"))
+    XCTAssertFalse(coordinator.scanPresented)
   }
 
   private func makeApp(engine: RecordingEventJoinControl = RecordingEventJoinControl()) -> AppCoordinator {

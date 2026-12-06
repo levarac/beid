@@ -183,12 +183,28 @@ struct SensingStopOutcome: Equatable {
 /// Root routing for onboarding and the collection home.
 @MainActor
 final class AppCoordinator: ObservableObject {
-  @Published var screen: AppScreen = .welcome
+  @Published var screen: AppScreen = .welcome {
+    didSet {
+      guard oldValue == .home, screen != .home else { return }
+      pendingAccountSensingNavigationID = nil
+      if !accountSheetPresented, accountSheetUntilDismissed { accountSheetUntilDismissed = false }
+    }
+  }
   @Published var welcomeAboutSensingPresented = false {
     didSet { if welcomeAboutSensingPresented { welcomeAboutSensingUntilDismissed = true } }
   }
   @Published var welcomeAboutSensingUntilDismissed = false
-  @Published var accountSheetUntilDismissed = false
+  @Published var accountSheetUntilDismissed = false {
+    didSet {
+      guard !accountSheetUntilDismissed, let requestID = pendingAccountSensingNavigationID else { return }
+      defer { pendingAccountSensingNavigationID = nil }
+      guard screen == .home, !accountSheetPresented,
+        requestID == sensingCoordinator.sensingNavigationRequestID else { return }
+      scanPresented = true
+    }
+  }
+  @Published private var pendingAccountSensingNavigationID: UUID?
+  private var sensingNavigationObservation: AnyCancellable?
   @Published var homeEventCodeSheetUntilDismissed = false
   @Published var walletAddress: String?
   /// The address from this process's live connector session, if any — the
@@ -213,7 +229,7 @@ final class AppCoordinator: ObservableObject {
   @Published private var stopAlertHandoffRouteID: UUID?
 
   var canPresentRootEventSigningKeyFailure: Bool {
-    !scanPresented && stopAlertHandoffRouteID == nil
+    !scanPresented && pendingAccountSensingNavigationID == nil && stopAlertHandoffRouteID == nil
   }
 
   func scanRouteDidDisappear(_ routeID: UUID) {
@@ -251,7 +267,10 @@ final class AppCoordinator: ObservableObject {
   #endif
   @Published var accountSheetPresented = false {
     didSet {
-      if accountSheetPresented { accountSheetUntilDismissed = true }
+      if accountSheetPresented, !oldValue {
+        pendingAccountSensingNavigationID = nil
+        accountSheetUntilDismissed = true
+      }
       if oldValue, !accountSheetPresented {
         cancelPendingJoinAttempt()
       }
@@ -513,6 +532,10 @@ final class AppCoordinator: ObservableObject {
     }
     self.sensingCoordinator.onPeersVerifiedChanged = { [weak self] proofId, peersVerified in
       self?.proofStore.updatePeersVerified(for: proofId, to: peersVerified)
+    }
+    sensingNavigationObservation = sensingCoordinator.$sensingNavigationRequestID.sink { [weak self] requestID in
+      guard let self, let pendingID = self.pendingAccountSensingNavigationID, pendingID != requestID else { return }
+      self.pendingAccountSensingNavigationID = nil
     }
     bluetoothStateObservation = bluetoothMonitor.$state.sink { [weak self] state in
       guard let self, self.screen == .bluetoothDenied,
@@ -853,6 +876,14 @@ final class AppCoordinator: ObservableObject {
     canonicalEventIdHex: String? = nil,
     lookupErrorCode: String? = nil
   ) -> EventCodeJoinError? {
+    joinEventFromPostOnboardingSheet(
+      code: rawCode, canonicalEventIdHex: canonicalEventIdHex, lookupErrorCode: lookupErrorCode, fromAccount: true
+    )
+  }
+
+  private func joinEventFromPostOnboardingSheet(
+    code rawCode: String, canonicalEventIdHex: String?, lookupErrorCode: String?, fromAccount: Bool
+  ) -> EventCodeJoinError? {
     if let error = attemptJoinEvent(
       code: rawCode,
       canonicalEventIdHex: canonicalEventIdHex,
@@ -860,7 +891,7 @@ final class AppCoordinator: ObservableObject {
     ) {
       return error
     }
-    startSensingAfterSuccessfulJoin()
+    startSensingAfterSuccessfulJoin(waitForAccountDismissal: fromAccount && accountSheetPresented)
     return nil
   }
 
@@ -868,7 +899,11 @@ final class AppCoordinator: ObservableObject {
   /// sheet, Account sheet, Rejoin): v1.1 has no separate start-sensing
   /// button, so the join itself must start sensing and show the sensing
   /// screen from the Now tab.
-  private func startSensingAfterSuccessfulJoin() {
+  private func startSensingAfterSuccessfulJoin(waitForAccountDismissal: Bool = false) {
+    // Start the session now. The Account sheet's onDismiss owns the push
+    // when the native sheet would still cover the sensing controls.
+    let requestID = waitForAccountDismissal && screen == .home && !scanPresented ? UUID() : nil
+    pendingAccountSensingNavigationID = requestID
     homeDiscoveryHeldAfterStop = false
     stopOutcome = nil
     homeEventCodeSheetPresented = false
@@ -877,8 +912,8 @@ final class AppCoordinator: ObservableObject {
     nowEventRegistration = nil
     sealedSnapshot = nil
     selectedHomeTab = .now
-    sensingCoordinator.startSensing()
-    scanPresented = true
+    sensingCoordinator.startSensing(navigationRequestID: requestID)
+    if requestID == nil { scanPresented = true }
   }
 
   /// Best-effort code -> canonical registry Event ID lookup, via the
@@ -1045,15 +1080,22 @@ final class AppCoordinator: ObservableObject {
   /// Same composition as `joinEventResolvingCanonicalId`, for the
   /// account-sheet join surface.
   func joinEventFromAccountSheetResolvingCanonicalId(code: String) async -> JoinAttemptOutcome {
+    await joinEventFromPostOnboardingSheetResolvingCanonicalId(code: code, fromAccount: true)
+  }
+
+  private func joinEventFromPostOnboardingSheetResolvingCanonicalId(
+    code: String, fromAccount: Bool
+  ) async -> JoinAttemptOutcome {
     joinAttemptGeneration += 1
     let generation = joinAttemptGeneration
     let lookup = await lookUpCanonicalEventId(forCode: code)
     guard generation == joinAttemptGeneration else { return .superseded }
     return .completed(
-      joinEventFromAccountSheet(
+      joinEventFromPostOnboardingSheet(
         code: code,
         canonicalEventIdHex: lookup.eventIdHex,
-        lookupErrorCode: lookup.errorCode
+        lookupErrorCode: lookup.errorCode,
+        fromAccount: fromAccount
       )
     )
   }
@@ -1061,8 +1103,7 @@ final class AppCoordinator: ObservableObject {
   /// Home's 04b entry has its own sheet flag so the Account sheet cannot
   /// race to present its private wrapper for the same coordinator binding.
   func joinEventFromHomeResolvingCanonicalId(code: String) async -> JoinAttemptOutcome {
-    // The shared success path closes the home code sheet and starts sensing.
-    await joinEventFromAccountSheetResolvingCanonicalId(code: code)
+    await joinEventFromPostOnboardingSheetResolvingCanonicalId(code: code, fromAccount: false)
   }
 
   /// Manual rescue from the nearby-event scan surface. It preserves the same

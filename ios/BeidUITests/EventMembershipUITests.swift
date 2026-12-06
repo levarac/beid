@@ -38,7 +38,8 @@ final class EventMembershipUITests: XCTestCase {
     XCTAssertTrue(app.buttons["home.demo.join"].waitForExistence(timeout: 5))
 
     app.buttons["home.account"].tap()
-    XCTAssertTrue(app.navigationBars["Account"].buttons["Done"].waitForExistence(timeout: 5))
+    let accountDone = app.navigationBars["Account"].buttons["Done"]
+    XCTAssertTrue(accountDone.waitForExistence(timeout: 5))
 
     // Lower rows can exist in the accessibility tree while sitting behind
     // the footer. Scroll until the whole tappable row is unobstructed.
@@ -61,25 +62,40 @@ final class EventMembershipUITests: XCTestCase {
     // collision with the Account-sheet row while both could be in the tree.
     codeField.typeText("ETHTOKYO2026\n")
 
-    // A successful join from the Account sheet closes the code sheet and the
-    // Account sheet, selects the Now tab and presents the sensing screen,
-    // which carries STOP SENSING once an event is joined. Check what the user
-    // gets: Stop sensing can be tapped, and code entry cannot. A control
-    // under a presented sheet does not read as hittable in this app, so a
-    // hittable Stop sensing also means both sheets are gone.
-    // Waiting for the field to stop existing failed on a hosted runner whose
-    // app answered accessibility queries slowly for about 50 s after the
-    // join: one existence check took 14 s and one snapshot 37 s, so a 15 s
-    // wait got a single evaluation (beid#993). The shared wait evaluates once more after
-    // its timeout, so a stall that ends late passes and a screen that never
-    // shows sensing still fails.
-    app.buttons["scan.stop-sensing"].assertHittable(
+    let stop = app.buttons["scan.stop-sensing"]
+    stop.assertHittable(
       failureContext: "\njoining from the Account sheet must start sensing and show the sensing screen"
     )
+    XCTAssertFalse(accountDone.isHittableOnceSettled, "joining must dismiss the Account sheet")
     XCTAssertFalse(
       codeField.isHittableOnceSettled,
       "joining from the Account sheet must dismiss code entry; \(codeField.resolutionDescription)"
     )
+    stop.tap()
+    assertStopAction(afterTapping: stop)
+  }
+
+  private func assertStopAction(afterTapping stop: XCUIElement) {
+    // Stop while waiting returns to Now. If the demo has detected a peer,
+    // the same tap opens the confirmation instead. Cancel preserves sensing.
+    let confirmation = app.alerts["Stop sensing?"]
+    let lookForEvents = app.buttons["home.look-for-events"]
+    let response = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      confirmation.exists || (lookForEvents.exists && !stop.exists)
+    }, object: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [response], timeout: UITestWait.timeout), .completed,
+      "Stop must return to Now or open the Stop confirmation"
+    )
+    if confirmation.exists {
+      let cancel = confirmation.buttons["Cancel"]
+      cancel.assertHittable()
+      cancel.tap()
+      confirmation.assertDisappears()
+      stop.assertHittable()
+    } else {
+      lookForEvents.assertHittable()
+    }
   }
 
   func testCodeLookupPendingLocksInputAndDuplicateButtonSubmits() {
@@ -119,6 +135,7 @@ final class EventMembershipUITests: XCTestCase {
     XCTAssertTrue(app.buttons["eventCode.paste"].isEnabled)
     XCTAssertTrue(app.buttons["eventCode.join"].isEnabled)
     app.staticTexts["beid couldn't join that event. Check the code and try again."].assertExists()
+    XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
 
     field.tap()
     field.typeText("-RETRY\n")
