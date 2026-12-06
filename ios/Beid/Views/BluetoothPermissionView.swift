@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+// Merge queue validation fixture: r1-1207-case2-fixed-head.
 import SwiftUI
 
 /// Explains the Bluetooth request before the system asks for permission.
