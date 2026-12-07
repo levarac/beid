@@ -207,8 +207,28 @@ def release_gate_recovery_allowed(event, merge_group_base_ref, attempt):
                              event == "merge_group" and merge_group_base_ref == "refs/heads/ci/release-merge-queue-scratch")
 
 
+def full_lanes(manifest, scope, ui):
+    selected = selected_full_ui(ui, scope)
+    shards = ui_shard_lanes(manifest.get("shards"))
+    if scope == "release-gate" and len(shards) != 2:
+        raise ValueError("release UI gate requires exactly two shards")
+    if Counter(test for shard in shards.values() for test in shard) != Counter(selected):
+        raise ValueError("UI shard union has a gap or duplicate")
+    return selected, {"unit": manifest["unit"], **shards}
+
+
+def read_build_manifest(folder, *, verify_compiled):
+    manifest = json.loads((folder / "manifest.json").read_text())
+    if verify_compiled or "ui_scope" in manifest:
+        compiled = parse_enumeration(json.loads((folder / "enumerated-tests.json").read_text()))
+        if (compiled["BeidTests"] != unique_tests(manifest["unit"], "BeidTests")
+                or compiled["BeidUITests"] != unique_tests(manifest["ui"], "BeidUITests")):
+            raise ValueError("manifest differs from the compiled test inventory")
+    return manifest
+
+
 def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_ui_set="all", recoveries=None,
-                       attempt=None, run_id=None, merge_group_base_ref=None):
+                       attempt=None, run_id=None, merge_group_base_ref=None, group_recovered_lane=None):
     if needs.get("plan", {}).get("result") != "success":
         raise ValueError("test plan did not succeed")
     plan = needs["plan"].get("outputs", {})
@@ -269,13 +289,7 @@ def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_
         unit_skips = [test for test in unit_skips if test in unit]
         lanes = {"build": unit + manifest["smoke"]}
     else:
-        ui = selected_full_ui(ui, scope)
-        ui_lanes = ui_shard_lanes(manifest.get("shards"))
-        if scope == "release-gate" and len(ui_lanes) != 2:
-            raise ValueError("release UI gate requires exactly two shards")
-        if Counter(test for shard in ui_lanes.values() for test in shard) != Counter(ui):
-            raise ValueError("UI shard union has a gap or duplicate")
-        lanes = {"unit": unit, **ui_lanes}
+        ui, lanes = full_lanes(manifest, scope, ui)
     if evidence.keys() != lanes.keys():
         raise ValueError(f"missing or extra lane artifacts: expected={sorted(lanes)}, actual={sorted(evidence)}")
     all_cases = []
@@ -285,6 +299,8 @@ def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_
         raise ValueError("unexpected retry outside the first attempt for the release UI selection")
     if event == "merge_group" and len(recoveries) > 1:
         raise ValueError("merge group has evidence of more than one retry")
+    if event == "merge_group" and recoveries:
+        raise ValueError("unexpected merge group in-job retry")
     for lane, expected in lanes.items():
         if lane in recoveries:
             from scripts.ios_recovery import verified_folder
@@ -296,8 +312,9 @@ def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_
     if mode == "full" and set(executed) - set(unit) != set(ui) - set(skips):
         raise ValueError("executed iPhone UI union mismatch")
     coverage = f" (release gate, {len(ui)} UI tests)" if scope == "release-gate" else ""
-    if recoveries:
-        coverage += f" (first failures retained, recovered lanes: {', '.join(sorted(recoveries))})"
+    recovered_lanes = [group_recovered_lane] if group_recovered_lane else sorted(recoveries)
+    if recovered_lanes:
+        coverage += f" (first failures retained, recovered lanes: {', '.join(recovered_lanes)})"
     return (f"{mode}{coverage}: all {len(all_cases)} cases accounted for; "
             f"BeidTests: {len(unit) - len(unit_skips)} passed, {len(unit_skips)} skipped.")
 
@@ -466,6 +483,7 @@ def main() -> int:
     aggregate.add_argument("--evidence-root", type=Path, required=True)
     aggregate.add_argument("--attempt", type=int, required=True)
     aggregate.add_argument("--merge-group-base-ref")
+    aggregate.add_argument("--group-evidence-root", type=Path)
     aggregate.add_argument("--sha", required=True)
     aggregate.add_argument("--summary", type=Path, required=True)
     for child in (shards, aggregate):
@@ -568,19 +586,16 @@ def main() -> int:
             # One verdict uses one attempt: lanes retained from an earlier
             # attempt are never combined with lanes executed in this one.
             evidence, manifest, recoveries = {}, None, {}
+            group_gate = (args.event_name == "merge_group" and args.full_ui_set == "release-gate"
+                          and release_gate_recovery_allowed(args.event_name, args.merge_group_base_ref, args.attempt))
             for lane, (attempt, folder) in latest.items():
                 if attempt != args.attempt:
                     raise ValueError(f"evidence for {lane} is from attempt {attempt}, not attempt {args.attempt}; "
                                      "select Re-run all jobs")
                 if lane == "build":
-                    manifest = json.loads((folder / "manifest.json").read_text())
-                    # Old build artifacts lack the scope field. New artifacts
-                    # must bind both complete inventories to the built bundles.
-                    if args.full_ui_set is not None or "ui_scope" in manifest:
-                        compiled = parse_enumeration(json.loads((folder / "enumerated-tests.json").read_text()))
-                        if (compiled["BeidTests"] != unique_tests(manifest["unit"], "BeidTests")
-                                or compiled["BeidUITests"] != unique_tests(manifest["ui"], "BeidUITests")):
-                            raise ValueError("manifest differs from the compiled test inventory")
+                    manifest = read_build_manifest(folder, verify_compiled=args.full_ui_set is not None)
+                if group_gate:
+                    continue
                 if (folder / "test-recovery.json").exists():
                     # Recovery exists only within the first attempt of a run.
                     if args.attempt != 1 or not (folder / "test-first-failures.json").is_file():
@@ -591,11 +606,21 @@ def main() -> int:
                     raise ValueError("first failure has no validated recovery")
                 if (folder / "test-tree.json").exists():
                     evidence[lane] = json.loads((folder / "test-tree.json").read_text())
+            group_recovered_lane = None
+            if group_gate:
+                from scripts.ios_merge_group_recovery import verify_group
+                evidence, group_recovered_lane = verify_group(
+                    {lane: folder for lane, (_, folder) in latest.items() if lane != "build"},
+                    args.group_evidence_root, manifest, needs, run_id=os.environ.get("GITHUB_RUN_ID"),
+                    sha=args.sha, attempt=args.attempt)
+            elif args.group_evidence_root is not None:
+                raise ValueError("unexpected dedicated recovery evidence outside the first release merge-group attempt")
             message = validate_aggregate(args.event_name, needs, manifest, evidence, args.sha,
                                          ref=os.environ.get("GITHUB_REF"), full_ui_set=args.full_ui_set or "all",
                                          recoveries=recoveries, attempt=args.attempt,
                                          run_id=os.environ.get("GITHUB_RUN_ID"),
-                                         merge_group_base_ref=args.merge_group_base_ref)
+                                         merge_group_base_ref=args.merge_group_base_ref,
+                                         group_recovered_lane=group_recovered_lane)
             print(message)
             with args.summary.open("a", encoding="utf-8") as output:
                 output.write(f"\n### iOS simulator aggregate\n\n{message}\n")
