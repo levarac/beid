@@ -1051,6 +1051,9 @@ final class SensingCoordinator: ObservableObject {
   /// that reason for issuing the capability late and then did not implement
   /// the guard the reason calls for.
   private var joinAttemptGeneration = 0
+  /// The optional navigation request follows a typed start through storage
+  /// admission and peer detection, until the request is abandoned or replaced.
+  @Published private(set) var sensingNavigationRequestID: UUID?
   /// The in-flight join-time registry read, cancelled when an attempt is
   /// abandoned rather than left to answer into a session that has moved on.
   private var joinRegistryRequest: (any EventIdentityVerificationRequest)?
@@ -2792,6 +2795,7 @@ final class SensingCoordinator: ObservableObject {
   /// Calls the Barnard SDK's leave API (`BarnardEngine.leaveEvent`) to clear
   /// whichever manual or nearby join code is current.
   func leaveEvent() {
+    sensingNavigationRequestID = nil
     invalidateEventIdentityVerification()
     admissionAfterLedgerLoad = nil
     storageAdmissionRetry = nil
@@ -2845,16 +2849,19 @@ final class SensingCoordinator: ObservableObject {
     eventCode: String? = nil,
     eventIdHex: String? = nil,
     demoEvent: EventSession? = nil,
-    demoScenario: DemoScenario? = nil
+    demoScenario: DemoScenario? = nil,
+    navigationRequestID: UUID? = nil
   ) {
     #if DEBUG
     if AdaptiveLayoutUITestFixture.isEnabled() { adaptiveContinuityMetrics.starts += 1 }
     #endif
     let selectedEventCode = eventCode ?? joinedEventCode
     let canonicalEventIdHex = eventIdHex ?? joinedCanonicalEventIdHex
+    sensingNavigationRequestID = navigationRequestID
     guard prepareForSessionAdmission(retry: { [weak self] in
       self?.startSensing(eventCode: selectedEventCode, eventIdHex: canonicalEventIdHex,
-                         demoEvent: demoEvent, demoScenario: demoScenario)
+                         demoEvent: demoEvent, demoScenario: demoScenario,
+                         navigationRequestID: navigationRequestID)
     }) else { return }
     // No `?? "beid-demo-event"` any more (beid#410, gh#101). That fallback let
     // a host that had never joined anything start its radio on a hardcoded
@@ -2862,7 +2869,7 @@ final class SensingCoordinator: ObservableObject {
     // below now starts nothing at all when no event has been selected, which
     // is the correct answer to "sense what?" with no answer.
     firstUploadNoticeDeferredForSession = false
-    resetSessionState()
+    resetSessionState(keepingNavigationRequest: true)
     // Starting a session ends whatever event the previous one was joined to, so
     // the gate closes here (beid#437). Explicitly here rather than inside
     // `resetSessionState`, because that function is also how the *phase*
@@ -2888,7 +2895,8 @@ final class SensingCoordinator: ObservableObject {
       #if DEBUG
       selectedScenario = AdaptiveLayoutUITestFixture.extending(selectedScenario)
       #endif
-      runDemoScenario(selectedScenario, stepDelayNanos: demoStepDelayNanos)
+      runDemoScenario(selectedScenario, stepDelayNanos: demoStepDelayNanos, stopRoute: nil,
+                      navigationRequestID: navigationRequestID)
     } else {
       guard prepareDeviceSecret(suppressAcknowledgedOutage: true) else { return }
       engine.requestJoinPermissions { [weak self] canScan, canAdvertise in
@@ -2906,6 +2914,7 @@ final class SensingCoordinator: ObservableObject {
               outcome: "rejected_permission_denied"
             )
             self.stopParticipantRelay()
+            self.sensingNavigationRequestID = nil
             // Undo the optimistic `.sensing` set above. Without this the
             // screen keeps saying it is sensing over a radio that never
             // started — a reading a user cannot tell apart from sensing that
@@ -2919,6 +2928,7 @@ final class SensingCoordinator: ObservableObject {
           guard let selectedEventCode else {
             Self.log.error("Sensing was asked to start with no event selected; starting nothing.")
             self.stopParticipantRelay()
+            self.sensingNavigationRequestID = nil
             // Same reason as the refusal above: nothing was started, so the
             // screen must not keep claiming otherwise.
             self.phase = Self.payloadlessNativePhase(
@@ -3361,7 +3371,8 @@ final class SensingCoordinator: ObservableObject {
     return result
   }
 
-  private func resetSessionState() {
+  private func resetSessionState(keepingNavigationRequest: Bool = false) {
+    if !keepingNavigationRequest { sensingNavigationRequestID = nil }
     homeStandbyDiscoveryRequested = false
     reportSubmissionRuntime?.endSigningSession()
     storageAdmissionRetry = nil
@@ -3711,6 +3722,7 @@ final class SensingCoordinator: ObservableObject {
   /// display-only validity window is never join authority.
   func joinNearbyEvent(eventCodeHashHex: String) {
     guard case .idle = phase else { return }
+    sensingNavigationRequestID = nil
     guard prepareForSessionAdmission(retry: { [weak self] in
       self?.joinNearbyEvent(eventCodeHashHex: eventCodeHashHex)
     }) else { return }
@@ -4451,11 +4463,13 @@ final class SensingCoordinator: ObservableObject {
   /// drives the same transition through the same shared reducer via
   /// `applyPhaseDecision`).
   private func beginEventFoundSessionState(_ session: EventSession) -> Bool {
+    let navigationRequestID = sensingNavigationRequestID
     guard prepareForSessionAdmission(retry: { [weak self] in
-      self?.startSensing(eventCode: session.id, eventIdHex: session.canonicalEventIdHex)
+      self?.startSensing(eventCode: session.id, eventIdHex: session.canonicalEventIdHex,
+                         navigationRequestID: navigationRequestID)
     }) else { return false }
     let capturedPublicKey = activeEventSigningPublicKey
-    resetSessionState()
+    resetSessionState(keepingNavigationRequest: true)
     guard let eventSigningKey = capturedPublicKey ?? resolvedEventSigningPublicKey(eventCode: session.id) else { return false }
     activeEventSigningPublicKey = eventSigningKey
     guard let ownerKey = resolvedOwnerPublicKey() else { return false }
@@ -5642,10 +5656,13 @@ final class SensingCoordinator: ObservableObject {
   private func runDemoScenario(
     _ scenario: DemoScenario,
     stepDelayNanos: UInt64,
-    stopRoute: ScanFlowContent.Route?
+    stopRoute: ScanFlowContent.Route?,
+    navigationRequestID: UUID? = nil
   ) {
+    sensingNavigationRequestID = navigationRequestID
     guard prepareForSessionAdmission(retry: { [weak self] in
-      self?.runDemoScenario(scenario, stepDelayNanos: stepDelayNanos, stopRoute: stopRoute)
+      self?.runDemoScenario(scenario, stepDelayNanos: stepDelayNanos, stopRoute: stopRoute,
+                            navigationRequestID: navigationRequestID)
     }) else { return }
     demoTask?.cancel()
     guard prepareDeviceSecret(prepareEngine: false) else { return }
