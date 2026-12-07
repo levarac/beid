@@ -293,8 +293,19 @@ final class VenueSignedServingViewModel: ObservableObject {
   private var operationTask: Task<Void, Never>?
   private var isBackgrounded = false
   private var sessionActive = true
+  private var screenIsOpen = false
+  private var checkSavedPackOnOpenRequested = false
 
   @Published private(set) var hasUnsavedArtifact = false
+  private(set) var didRequestBroadcast = false
+
+  var savedPack: SavedPackRowState { store.savedPack }
+
+  private var canCheckOnOpen: Bool {
+    guard activeOperation == nil, store.record != nil else { return false }
+    if case .serving = status { return false }
+    return true
+  }
 
   /// The event of the permit that reached `installAndStart`, shown beside the
   /// display name while serving (beid#531). Read off the installed permit, not
@@ -474,6 +485,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     refreshFailure = nil
     currentPermitEnd = nil
     wantsBroadcasting = !requiresStartConfirmation
+    didRequestBroadcast = false
     invalidate()
     operationTask?.cancel()
     operationTask = nil
@@ -749,6 +761,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     refreshFailure = nil
     currentPermitEnd = nil
     wantsBroadcasting = false
+    didRequestBroadcast = false
     invalidate()
     operationTask?.cancel()
     operationTask = nil
@@ -763,7 +776,22 @@ final class VenueSignedServingViewModel: ObservableObject {
 
   // MARK: - Lifecycle
 
+  /// The shortcut may be tapped after the previous destination ended.
+  func requestSavedPackCheckOnOpen() {
+    guard canCheckOnOpen else { return }
+    checkSavedPackOnOpenRequested = true
+  }
+
+  /// Consume the shortcut after appearance, even if the screen is no longer idle.
+  func checkSavedPackOnOpen() async {
+    guard screenIsOpen, checkSavedPackOnOpenRequested else { return }
+    checkSavedPackOnOpenRequested = false
+    guard eligible, canCheckOnOpen, !Task.isCancelled else { return }
+    await restoreFromStorage()
+  }
+
   func beginSession(isForeground: Bool) {
+    screenIsOpen = true
     sessionActive = true
     isBackgrounded = !isForeground
   }
@@ -771,6 +799,8 @@ final class VenueSignedServingViewModel: ObservableObject {
   func endSession() {
     stop()
     sessionActive = false
+    screenIsOpen = false
+    checkSavedPackOnOpenRequested = false
   }
 
   func sceneDidEnterBackground() {
@@ -950,6 +980,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     servingPermitIdentity = permit.identity
     installedRelayHopCount = permit.relayHopCount
     currentPermitEnd = permit.stopAtUnixSeconds
+    didRequestBroadcast = true
     status = .serving(displayName: permit.displayName, stopAtUnixSeconds: permit.stopAtUnixSeconds)
     scheduleRenewal(now: installedAt)
 

@@ -248,6 +248,44 @@ final class FlatScreenshotTourD: XCTestCase {
     XCTAssertTrue(app.descendants(matching: .any)["Venue link"].exists)
   }
 
+  func testSavedVenuePackChecksBeforeExplicitStartAndReturnsToSavedOnStop() {
+    openOrganizer(extraArguments: ["-beid-venue-saved-flow"])
+    app.buttons["organizer.venueBroadcast"].tap()
+
+    let check = app.buttons["venue.checkSavedPack"]
+    let start = app.buttons["Start broadcasting"]
+    let stop = app.buttons["Stop broadcasting"]
+    let event = app.staticTexts["Simulator Venue Event"]
+    check.assertHittable()
+    XCTAssertTrue(app.staticTexts["venue.savedPack.status"].exists)
+    XCTAssertTrue(app.staticTexts["venue.savedPack.source"].exists)
+    XCTAssertTrue(app.staticTexts["venue.savedPack.storedAt"].exists)
+    XCTAssertFalse(event.exists)
+    XCTAssertFalse(start.exists)
+    XCTAssertFalse(stop.exists)
+
+    check.tap()
+    start.assertHittable()
+    XCTAssertTrue(event.exists)
+    XCTAssertFalse(stop.exists)
+
+    start.tap()
+    stop.assertHittable()
+    XCTAssertFalse(start.exists)
+    XCTAssertTrue(app.staticTexts["venue.broadcast.interruptionWarning"].exists)
+    stop.tap()
+    check.assertHittable()
+    XCTAssertFalse(event.exists)
+    XCTAssertFalse(stop.exists)
+
+    app.navigationBars.firstMatch.buttons.firstMatch.tap()
+    let shortcut = app.buttons["organizer.checkSavedPack"]
+    shortcut.assertHittable()
+    shortcut.tap()
+    start.assertHittable()
+    XCTAssertFalse(stop.exists)
+  }
+
   func testVenuePackRequiresStartBeforeBroadcasting() {
     openVenue(frame: "14b-ready")
     XCTAssertTrue(app.staticTexts["READY TO BROADCAST"].exists)
@@ -281,8 +319,8 @@ final class FlatScreenshotTourD: XCTestCase {
     for (frame, reason) in [
       ("14e-signature", "This pack's signature or event details did not check out."),
       ("14e-event", "The pack is not for the event this link named."),
-      ("14e-expired", "The lease ended. Broadcasting stopped. Load a current pack."),
-      ("14e-empty", "No valid announcements remain. Broadcasting stopped. Load a current pack.")
+      ("14e-expired", "The pack has expired. Scan a current QR code or paste a current link."),
+      ("14e-empty", "This pack has no announcement valid now. Scan a current QR code or paste a current link.")
     ] {
       openVenue(frame: frame)
       XCTAssertTrue(app.staticTexts[reason].exists, frame)

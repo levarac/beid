@@ -75,6 +75,70 @@ final class VenueSignedServingViewModelTests: XCTestCase {
   }
 
   // beid#589: injected deadlines, no sleeping and no network.
+  func testSavedPackShortcutAfterCloseChecksOnceOnlyAfterReopening() async {
+    seedStoredArtifact()
+    let model = makeViewModel(requiresStartConfirmation: true)
+    model.beginSession(isForeground: true)
+    model.endSession()
+    let callsBeforeShortcut = ports.calls
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+
+    model.requestSavedPackCheckOnOpen()
+    await model.checkSavedPackOnOpen()
+    XCTAssertEqual(ports.calls, callsBeforeShortcut)
+
+    model.beginSession(isForeground: true)
+    await model.checkSavedPackOnOpen()
+    let callsAfterCheck = ports.calls
+    let imports = callsAfterCheck.filter { call in
+      if case .importing = call { return true }
+      return false
+    }
+    XCTAssertEqual(imports.count, 1)
+    guard case .ready = model.status else { return XCTFail("the reopened screen must show Ready") }
+
+    await model.checkSavedPackOnOpen()
+    XCTAssertEqual(ports.calls, callsAfterCheck)
+  }
+
+  func testReopeningWhileWaitingForBluetoothDoesNotClearRadio() async throws {
+    let model = makeViewModel(requiresStartConfirmation: true)
+    model.beginSession(isForeground: true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(model)
+    await model.startBroadcasting()
+    ports.emit(try XCTUnwrap(VenueRadioUpdate(state: .waitingForBluetooth)))
+    let installed = try XCTUnwrap(ports.installedPermit)
+    let clears = ports.calls.filter { $0 == .clearing }.count
+
+    model.requestSavedPackCheckOnOpen()
+    model.beginSession(isForeground: true)
+    await model.checkSavedPackOnOpen()
+
+    XCTAssertEqual(ports.calls.filter { $0 == .clearing }.count, clears)
+    XCTAssertTrue(ports.installedPermit === installed)
+    XCTAssertEqual(model.radio.state, .waitingForBluetooth)
+    guard case .serving = model.status else { return XCTFail("reentry must preserve the current request") }
+  }
+
+  func testCheckingStoredPackToReadyInstallsNoRadioPayload() async {
+    seedStoredArtifact()
+    let model = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+
+    model.beginSession(isForeground: true)
+    await model.performPackAction()
+
+    guard case .ready = model.status else { return XCTFail("the saved pack must become Ready") }
+    XCTAssertEqual(model.loadedIdentity, fixture.identity)
+    XCTAssertTrue(installCalls.isEmpty)
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(model.radio.state, .stopped)
+  }
+
   func testValidPackIsReadyWithIdentityBeforeExplicitStart() async throws {
     let viewModel = makeViewModel(requiresStartConfirmation: true)
     ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 900)))]

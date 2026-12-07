@@ -17,6 +17,7 @@ struct AccountSheetView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var path: [Destination] = []
   @State private var supportShareItem: SupportShareItem?
+  @State private var venueBroadcastBlocksDismissal = false
 
   var body: some View {
     NavigationStack(path: $path) {
@@ -74,7 +75,7 @@ struct AccountSheetView: View {
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
         case .organizerTools:
-          OrganizerToolsView()
+          OrganizerToolsView(blocksSheetDismissal: $venueBroadcastBlocksDismissal)
             .beidScreenBackground(DS.Color.surfaceCanvas)
             .navigationTitle(organizerToolsLabel)
         case .pastEvents:
@@ -95,6 +96,7 @@ struct AccountSheetView: View {
     }
     .background(DS.Color.surfaceCanvas)
     .presentationDetents([.large])
+    .interactiveDismissDisabled(venueBroadcastBlocksDismissal)
     .sheet(item: $supportShareItem) { item in
       SupportShareSheet(item: item)
     }
