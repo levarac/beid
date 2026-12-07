@@ -849,8 +849,8 @@ jobs:
         if: steps.boot.outputs.failed != 'yes'
         # PR #967 planned about 28 minutes of test-case time per UI shard.
         # On 2026-11-27, #965 ui-3 and #967 ui-4 hit 40 minutes on hosted xcode-27.
-        # A Class A retry keeps the same step limit; the job limit leaves
-        # room for it only where a retry is allowed.
+        # A pull_request Class A retry in this job keeps the same step limit;
+        # the job limit leaves room for it only where that retry is allowed.
         timeout-minutes: ${{ matrix.lane == 'unit' && 40 || 45 }}
         shell: bash
         env:
@@ -1199,7 +1199,8 @@ jobs:
         run: python3 -m scripts.ios_merge_group_recovery create-device
 
       - name: Boot recovery simulator
-        timeout-minutes: 3
+        # Healthy hosted fresh boots took 188-341 s; match the original boot step.
+        timeout-minutes: 10
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.device.outputs.udid }}
@@ -1228,7 +1229,8 @@ jobs:
 
       - name: Delete recovery simulator
         if: ${{ always() && steps.device.outputs.udid != '' }}
-        timeout-minutes: 2
+        # A successful hosted deletion took 137 s.
+        timeout-minutes: 3
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.device.outputs.udid }}

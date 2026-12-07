@@ -454,8 +454,9 @@ CLI checks for release PRs and groups, and the iOS workflow only for groups.
 Its `merge-policy` job checks required results and checked-out commits.
 Release PR iOS smoke runs independently. Release merge groups require a fresh
 run of the 17 release UI tests and all unit tests on the group SHA. Original
-merge-group lanes have a 55-minute limit. On attempt 1, exactly one Class A
-failure with all other originals passing permits one dedicated recovery job.
+merge-group lanes have a 55-minute limit. On attempt 1, exactly one failed
+original lane eligible for Class A recovery, with all other originals passing,
+permits one dedicated recovery job.
 The recovery job ceiling is 44 minutes and the recovery test step cap is
 34 minutes. The gate stays red for multiple failed originals or incomplete
 evidence.

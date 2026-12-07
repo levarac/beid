@@ -380,9 +380,11 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     The release recovery job ceiling is **44 minutes** and the release
     recovery test step cap is **34 minutes**, twice the slowest observed
     healthy UI test step (16m41s) rounded up. The dedicated job reports
-    `Boot recovery simulator` (3 minutes), `Execute recovery test lane`
+    `Boot recovery simulator` (10 minutes, matching the original boot step;
+    healthy hosted boots took up to 341 seconds), `Execute recovery test lane`
     (34 minutes) and `Collect recovery structured results` (3 minutes) as
-    separate Actions steps. Setup, upload and cleanup also use the 44-minute
+    separate Actions steps. `Delete recovery simulator` has 3 minutes (a
+    successful deletion took 137 seconds). Setup, upload and cleanup also use the 44-minute
     job budget. The serial build, original and recovery job ceilings alone
     total 149 minutes, while the queue allows 120 minutes end to end.
     Measure the slowest original lane, decision and aggregate, recovery

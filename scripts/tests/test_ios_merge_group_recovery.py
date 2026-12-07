@@ -427,7 +427,11 @@ class GroupWorkflowTests(unittest.TestCase):
         phase_names = ["Boot recovery simulator", "Execute recovery test lane", "Collect recovery structured results",
                        "Delete recovery simulator", "Upload recovery evidence"]
         steps = [named_step(self.workflow, "group-recovery", name) for name in phase_names]
+        # Healthy hosted fresh boots took 188-341 s and a successful
+        # deletion 137 s, so these caps must not abort a healthy retry.
+        self.assertEqual(steps[0]["timeout-minutes"], "10")
         self.assertEqual(steps[1]["timeout-minutes"], "34")
+        self.assertEqual(steps[3]["timeout-minutes"], "3")
         self.assertTrue(all(int(step["timeout-minutes"]) > 0 for step in steps))
         self.assertIn("always()", steps[3]["if"])
         self.assertIn("always()", steps[4]["if"])
