@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import Combine
+import Security
 import XCTest
 @testable import Beid
 
@@ -233,6 +234,10 @@ final class EventRejoinTests: XCTestCase {
 
     XCTAssertNil(coordinator.sensingCoordinator.joinRefusalReasonKey)
     XCTAssertTrue(coordinator.canPresentRootEventSigningKeyFailure)
+    XCTAssertTrue(coordinator.accountSheetUntilDismissed)
+    coordinator.updateHomeStandby(isVisible: true, isSceneActive: true)
+    XCTAssertTrue(coordinator.homeStandbyDiscoveryActive)
+    XCTAssertEqual(engine.startDiscoveryScanCallCount, 1)
     coordinator.accountSheetUntilDismissed = false
     XCTAssertFalse(coordinator.scanPresented)
   }
@@ -317,10 +322,43 @@ final class EventRejoinTests: XCTestCase {
     XCTAssertEqual(sensing.joinRefusalReasonKey, "storage_recovery_required")
     XCTAssertFalse(coordinator.scanPresented)
     XCTAssertFalse(coordinator.canPresentRootEventSigningKeyFailure)
+
+    coordinator.updateHomeStandby(isVisible: true, isSceneActive: true)
+
+    XCTAssertEqual(sensing.joinRefusalReasonKey, "storage_recovery_required")
+    XCTAssertFalse(coordinator.homeStandbyDiscoveryActive)
     coordinator.accountSheetUntilDismissed = false
     XCTAssertTrue(coordinator.scanPresented)
     XCTAssertFalse(coordinator.canPresentRootEventSigningKeyFailure)
-    XCTAssertEqual(sensing.joinRefusalReasonKey, "storage_recovery_required")
+    XCTAssertEqual(SensingCantJoinReason(joinRefusalKey: sensing.joinRefusalReasonKey)?.isStorageRefusal, true)
+  }
+
+  func testAccountDismissalPreservesNetworkRefusalWhenStandbyKeyReadWouldFail() async {
+    let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
+    let cryptography = BarnardSensingCryptography(deviceSecretStore: DeviceSecretKeychainStore(keychain: keychain))
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let sensing = makeIsolatedSensingCoordinator(
+      for: self, sensingCryptography: cryptography, eventJoinControl: engine, eventJoinRegistry: FakeEventJoinRegistry()
+    )
+    sensing.useDemoEventMode = false
+    let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil)
+    beginAccountJoin(coordinator, lookupErrorCode: "timeout")
+
+    let refused = expectation(description: "Network refusal returns sensing to idle")
+    let subscription = sensing.$phase.first(where: { $0 == .idle }).sink { _ in refused.fulfill() }
+    defer { subscription.cancel() }
+    await fulfillment(of: [refused], timeout: 5)
+    XCTAssertEqual(sensing.joinRefusalReasonKey, "network_required")
+
+    keychain.readResults = [.failure(errSecInteractionNotAllowed)]
+    coordinator.updateHomeStandby(isVisible: true, isSceneActive: true)
+
+    XCTAssertEqual(sensing.joinRefusalReasonKey, "network_required")
+    XCTAssertFalse(coordinator.homeStandbyDiscoveryActive)
+    coordinator.accountSheetUntilDismissed = false
+    XCTAssertTrue(coordinator.scanPresented)
+    XCTAssertEqual(sensing.joinRefusalReasonKey, "network_required")
   }
 
   func testAccountNavigationSurvivesAutomaticStorageAdmission() async throws {
@@ -344,11 +382,11 @@ final class EventRejoinTests: XCTestCase {
     XCTAssertTrue(coordinator.scanPresented)
   }
 
-  private func beginAccountJoin(_ coordinator: AppCoordinator) {
+  private func beginAccountJoin(_ coordinator: AppCoordinator, lookupErrorCode: String? = nil) {
     coordinator.screen = .home
     coordinator.accountSheetPresented = true
     coordinator.eventCodeEntrySheetPresented = true
-    XCTAssertNil(coordinator.joinEventFromAccountSheet(code: "beid-test-event"))
+    XCTAssertNil(coordinator.joinEventFromAccountSheet(code: "beid-test-event", lookupErrorCode: lookupErrorCode))
     XCTAssertFalse(coordinator.scanPresented)
   }
 

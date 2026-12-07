@@ -1341,6 +1341,7 @@ final class AppCoordinator: ObservableObject {
   }
 
   /// Starts only discovery while Now's root is visible and interactive.
+  /// An Account JOIN awaiting sheet dismissal still owns its refusal reason.
   /// Joining owns its own in-flight evidence; leaving that phase must not
   /// clear a candidate before the permission completion consumes it.
   func updateHomeStandby(isVisible: Bool, isSceneActive: Bool) {
@@ -1352,6 +1353,7 @@ final class AppCoordinator: ObservableObject {
     }
     let gateIsOpen = isVisible && isSceneActive && screen == .home
       && selectedHomeTab == .now && !scanPresented && !accountSheetPresented
+      && pendingAccountSensingNavigationID == nil
       && !homeEventCodeSheetPresented && !homeBluetoothIsOff && !sensingCoordinator.isAdvertising
       && !homeDiscoveryHeldAfterStop
     let isEnabled = gateIsOpen && isIdle
