@@ -238,11 +238,11 @@ class AggregateRecoveryTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("recovery on a later attempt", errors)
 
-    def test_first_attempt_of_the_release_merge_group_accepts_one_recovered_shard(self):
+    def test_release_merge_group_rejects_legacy_in_job_recovery(self):
         code, output, errors = self.run_aggregate({1: self.FIRST}, event="merge_group",
                                                   base_ref="refs/heads/release/1.1.0")
-        self.assertEqual(code, 0, errors)
-        self.assertIn("first failures retained, recovered lanes: ui-1", output)
+        self.assertEqual(code, 1)
+        self.assertIn("in-job retry", errors)
 
     def test_release_merge_group_rejects_more_than_one_recovery(self):
         two_recoveries = {**self.FIRST, "ui-2": "recovered"}
@@ -282,7 +282,7 @@ class WorkflowLimitTests(unittest.TestCase):
             ("pull_request", 1, "release-gate", "", True),
             ("pull_request", 2, "release-gate", "", False),
             ("pull_request", 1, "all", "", False),
-            ("merge_group", 1, "release-gate", release, True),
+            ("merge_group", 1, "release-gate", release, False),
             ("merge_group", 2, "release-gate", release, False),
             ("merge_group", 1, "all", release, False),
             ("merge_group", 1, "release-gate", "refs/heads/main", False),
@@ -295,26 +295,11 @@ class WorkflowLimitTests(unittest.TestCase):
         self.assertIn("env.RECOVERABLE == 'true'", retry["if"])
         self.assertEqual(retry["timeout-minutes"],
                          named_step(self.workflow, "tests", "Execute full-mode test lane")["timeout-minutes"])
-        text = IOS.read_text()
-        self.assertEqual(text.count('[[ "$RECOVERABLE" == true ]]'), 1)
-        self.assertEqual(text.count('[[ "$code" == 65 && "$RECOVERABLE" == true ]]'), 1)
-
-    def test_group_retry_requires_the_run_wide_artifact_reservation(self):
-        steps = self.tests["steps"]
-        names = [step.get("name") for step in steps]
-        plan = named_step(self.workflow, "tests", "Validate merge group retry eligibility")
-        claim = named_step(self.workflow, "tests", "Reserve the merge group retry")
-        retry = named_step(self.workflow, "tests", "Execute one isolated retry")
-        self.assertEqual(sorted(names.index(name) for name in ("Publish original failure evidence",
-                         plan["name"], claim["name"], retry["name"])),
-                         [names.index(name) for name in ("Publish original failure evidence",
-                          plan["name"], claim["name"], retry["name"])])
-        self.assertIn("scripts.ios_recovery plan", plan["run"])
-        self.assertIn(f"steps.{plan['id']}.outcome == 'success'", claim["if"])
-        self.assertEqual(claim["with"]["name"], "ios-merge-group-retry")
-        self.assertEqual(claim["with"]["overwrite"], "false")
-        self.assertEqual(claim["with"]["if-no-files-found"], "error")
-        self.assertIn(f"steps.{claim['id']}.outputs.artifact-id != ''", retry["if"])
+        group_originals = self.tests["env"]["GROUP_ORIGINALS"]
+        self.assertEqual(self.evaluate(group_originals, "merge_group", base_ref=release), "True")
+        self.assertEqual(self.evaluate(group_originals, "merge_group", attempt=2, base_ref=release), "False")
+        self.assertEqual(self.evaluate(group_originals, "merge_group", base_ref="refs/heads/main"), "False")
+        self.assertEqual(self.evaluate(group_originals, "pull_request"), "False")
 
     def test_steps_that_can_hang_have_their_own_limits(self):
         # Review S4: a stalled boot or collection must not hold a macOS slot for the job limit.

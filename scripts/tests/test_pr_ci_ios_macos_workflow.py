@@ -69,7 +69,7 @@ class PrCiIosMacosWorkflowTest(unittest.TestCase):
         jobs = workflow_data(workflow_text())["jobs"]
         macos = {name: job for name, job in jobs.items()
                  if str(job.get("runs-on", "")).startswith("xcode")}
-        self.assertEqual(set(macos), {"build", "tests"})
+        self.assertEqual(set(macos), {"build", "tests", "group-recovery"})
         heavy = ("actions/checkout", "actions/setup-java", "xcodebuild", "simctl",
                  "gradlew", "xcodegen")
         for name, job in macos.items():

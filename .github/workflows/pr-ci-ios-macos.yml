@@ -747,10 +747,9 @@ jobs:
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.mode == 'full' }}
     runs-on: xcode-27
     # Step limits plus setup, evidence and cleanup; see the test step below.
-    # 115 minutes is containment: the ceiling for one Class A retry of the
-    # original lane, only where that retry is allowed. Every step that can
-    # hang has its own limit, so a stalled boot or collection ends early.
-    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}
+    # 115 minutes covers the qualifying PR's in-job retry. Merge-group
+    # originals keep the ordinary 55-minute ceiling.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}
     strategy:
       fail-fast: false
       # The default starts one unit job and four UI jobs after the build.
@@ -759,9 +758,10 @@ jobs:
     env:
       TEST_LANE: ${{ matrix.lane }}
       EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      # The 17-test release UI selection allows a Class A retry on the first attempt.
-      RECOVERABLE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
+      # Only PRs can retry in this job. The merge-group path records outcomes for the decision.
+      RECOVERABLE: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
       MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+      GROUP_ORIGINALS: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
     steps:
       - name: Turn off Spotlight indexing
         # First step, before checkout, build or simulator work: the indexer
@@ -842,7 +842,7 @@ jobs:
           fi
           cat "$CI_OUTPUT_ROOT/test-boot.log"
           echo 'failed=yes' >> "$GITHUB_OUTPUT"
-          [[ "$RECOVERABLE" == true ]]
+          [[ "$RECOVERABLE" == true || "$GROUP_ORIGINALS" == true ]]
 
       - name: Execute full-mode test lane
         id: run_tests
@@ -864,16 +864,18 @@ jobs:
           while IFS= read -r argument; do
             test_args+=("$argument")
           done < "$CI_OUTPUT_ROOT/test-arguments.txt"
+          code=0
           xcodebuild -quiet test-without-building -xctestrun "$XCTESTRUN" \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -derivedDataPath "$CI_OUTPUT_ROOT/DerivedData" \
             -resultBundlePath "$CI_OUTPUT_ROOT/Tests.xcresult" \
             -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
-            "${test_args[@]}" || {
-              code=$?
-              echo 'failed=yes' >> "$GITHUB_OUTPUT"
-              [[ "$code" == 65 && "$RECOVERABLE" == true ]] || exit "$code"
-            }
+            "${test_args[@]}" || code=$?
+          printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+          if [[ "$code" != 0 ]]; then
+            echo 'failed=yes' >> "$GITHUB_OUTPUT"
+            [[ "$code" == 65 && ( "$RECOVERABLE" == true || "$GROUP_ORIGINALS" == true ) ]] || exit "$code"
+          fi
 
       - name: Collect shard structured results
         id: structured
@@ -888,8 +890,8 @@ jobs:
             > "$CI_OUTPUT_ROOT/test-tree-schema.json"
           xcrun xcresulttool get test-results tests --path "$CI_OUTPUT_ROOT/Tests.xcresult" \
             --compact > "$CI_OUTPUT_ROOT/test-tree.json"
-          if [[ "${{ steps.run_tests.outputs.failed }}" == yes && "$RECOVERABLE" == true ]]; then
-            # The retry step and the aggregate validate both result sets.
+          if [[ "${{ steps.run_tests.outputs.exit_code }}" == 65 && ( "$RECOVERABLE" == true || "$GROUP_ORIGINALS" == true ) ]]; then
+            # Retain the failed original. The retry path rechecks its result and diagnosis.
             exit 0
           fi
           python3 -m scripts.ios_ui_smoke verify-lane --lane "$TEST_LANE" \
@@ -956,33 +958,11 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Validate merge group retry eligibility
-        id: retry_plan
-        if: ${{ success() && github.event_name == 'merge_group' && env.RECOVERABLE == 'true' && steps.original.outcome == 'success' && (steps.boot.outputs.failed == 'yes' || steps.run_tests.outputs.failed == 'yes') }}
-        timeout-minutes: 1
-        env:
-          ORIGIN: ${{ steps.boot.outputs.failed == 'yes' && 'boot' || 'tests' }}
-        run: python3 -m scripts.ios_recovery plan
-
-      # An artifact name is unique within a run. The first eligible shard
-      # reserves the retry and a second reservation fails the other job.
-      - name: Reserve the merge group retry
-        id: retry_claim
-        if: ${{ success() && steps.retry_plan.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        timeout-minutes: 4
-        with:
-          name: ios-merge-group-retry
-          path: ${{ env.CI_OUTPUT_ROOT }}/test-retry-candidate.json
-          overwrite: false
-          if-no-files-found: error
-          retention-days: 14
-
       # Runs only after the original evidence is published. The script rejects
       # anything except a Class A diagnostic and leaves the job red.
       - name: Execute one isolated retry
         id: retry
-        if: ${{ success() && env.RECOVERABLE == 'true' && steps.original.outcome == 'success' && (steps.boot.outputs.failed == 'yes' || steps.run_tests.outputs.failed == 'yes') && (github.event_name == 'pull_request' || steps.retry_claim.outputs.artifact-id != '') }}
+        if: ${{ success() && github.event_name == 'pull_request' && env.RECOVERABLE == 'true' && steps.original.outcome == 'success' && (steps.boot.outputs.failed == 'yes' || steps.run_tests.outputs.failed == 'yes') }}
         timeout-minutes: ${{ matrix.lane == 'unit' && 40 || 45 }}
         env:
           ORIGIN: ${{ steps.boot.outputs.failed == 'yes' && 'boot' || 'tests' }}
@@ -999,6 +979,38 @@ jobs:
           xcrun simctl shutdown "$RETRY_UDID" 2>/dev/null || true
           xcrun simctl delete "$RETRY_UDID"
 
+      - name: Delete release group original simulator
+        id: original_cleanup
+        if: ${{ always() && env.GROUP_ORIGINALS == 'true' && steps.simulator.outputs.udid != '' }}
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
+          xcrun simctl delete "$SIMULATOR_UDID"
+
+      - name: Record original lane execution
+        if: ${{ always() && env.GROUP_ORIGINALS == 'true' && env.CI_OUTPUT_ROOT != '' }}
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          BOOT: ${{ steps.boot.outcome }}
+          BOOT_FAILED: ${{ steps.boot.outputs.failed }}
+          TESTS: ${{ steps.run_tests.outcome }}
+          TEST_EXIT: ${{ steps.run_tests.outputs.exit_code }}
+          COLLECTION: ${{ steps.structured.outcome }}
+          CLASSIFICATION: ${{ steps.first_failure.outcome }}
+          FAILURE_UPLOAD: ${{ steps.original.outcome }}
+          CLEANUP: ${{ steps.original_cleanup.outcome }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python3 -m scripts.ios_merge_group_recovery record-original
+
       - name: Upload shard test evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -1013,7 +1025,7 @@ jobs:
           retention-days: 14
 
       - name: Delete shard-owned simulator
-        if: ${{ always() && steps.simulator.outputs.udid != '' }}
+        if: ${{ always() && env.GROUP_ORIGINALS != 'true' && steps.simulator.outputs.udid != '' }}
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -1029,6 +1041,215 @@ jobs:
         run: |
           python3 -m scripts.ios_lane_load finish "$CI_OUTPUT_ROOT" 2>/dev/null || echo 'BEID_UI_LOAD {"sampling_error":1}'
 
+  group-decision:
+    name: Decide release merge-group recovery
+    needs: [plan, build, tests]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      disposition: ${{ steps.decide.outputs.disposition }}
+      lane: ${{ steps.decide.outputs.lane }}
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        id: checkout
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Initialize decision paths
+        shell: bash
+        run: |
+          printf 'ORIGINALS_ROOT=%s/ios-originals\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'GROUP_EVIDENCE_ROOT=%s/ios-decision\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Download original execution evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 1
+        with:
+          pattern: ios-evidence-${{ github.run_attempt }}-*
+          merge-multiple: false
+          path: ${{ env.ORIGINALS_ROOT }}
+
+      # The downloader can coalesce same-name artifacts. Count the server's names
+      # before adjudication so a duplicate cannot look like one original.
+      - name: List release group artifact identities for the decision
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GROUP_EVIDENCE_ROOT"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[].name' > "$GROUP_EVIDENCE_ROOT/artifact-names.tmp"
+          mv "$GROUP_EVIDENCE_ROOT/artifact-names.tmp" "$GROUP_EVIDENCE_ROOT/artifact-names.txt"
+
+      - name: Validate all original lanes and record one disposition
+        id: decide
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 1
+        shell: bash
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          mkdir -p "$GROUP_EVIDENCE_ROOT"
+          python3 -m scripts.ios_merge_group_recovery decide
+
+      - name: Upload release group decision
+        if: ${{ !cancelled() && steps.decide.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 1
+        with:
+          name: ios-group-decision-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ env.GROUP_EVIDENCE_ROOT }}/decision.json
+          if-no-files-found: error
+          retention-days: 14
+
+  group-recovery:
+    name: Recover one release merge-group lane
+    needs: [build, group-decision]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'merge_group'
+      && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0' && github.run_attempt == 1
+      && needs.build.result == 'success' && needs.group-decision.result == 'success'
+      && needs.group-decision.outputs.disposition == 'one-grant' && needs.group-decision.outputs.lane != '' }}
+    runs-on: xcode-27
+    # Release recovery job ceiling, including setup, upload, and cleanup.
+    timeout-minutes: 44
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+      TEST_LANE: ${{ needs.group-decision.outputs.lane }}
+    steps:
+      - name: Turn off Spotlight indexing
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          if sudo -n mdutil -a -i off; then
+            mdutil -a -s || true
+          else
+            echo "::warning title=Spotlight::mdutil could not turn off indexing; continuing with it on"
+            mdutil -a -s || true
+          fi
+          exit 0
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Initialize recovery paths
+        shell: bash
+        run: |
+          {
+            printf 'CI_OUTPUT_ROOT=%s/ios-group-recovery\n' "$RUNNER_TEMP"
+            printf 'ORIGINAL_ROOT=%s/ios-group-original\n' "$RUNNER_TEMP"
+            printf 'DECISION_ROOT=%s/ios-group-grant\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+
+      - name: Download exact-head recovery products
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 4
+        with:
+          name: ${{ needs.build.outputs.products_artifact_name }}
+          path: ${{ env.CI_OUTPUT_ROOT }}
+
+      - name: Download the granted original
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 1
+        with:
+          name: ios-evidence-${{ github.run_attempt }}-${{ env.TEST_LANE }}
+          path: ${{ env.ORIGINAL_ROOT }}
+
+      - name: Download the recovery grant
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 1
+        with:
+          name: ios-group-decision-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ env.DECISION_ROOT }}
+
+      - name: Restore products and revalidate the granted plan
+        id: prepare
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.2"
+          xctestrun="$(python3 -m scripts.ios_ci_products unpack \
+            --archive "$CI_OUTPUT_ROOT/products.tar" --derived-data "$CI_OUTPUT_ROOT/DerivedData" \
+            --sha "$EXPECTED_SHA" --xcode "$(xcodebuild -version)" \
+            --sdk "$(xcrun --sdk iphonesimulator --show-sdk-version)" --arch "$(uname -m)")"
+          python3 -m scripts.ios_merge_group_recovery prepare
+          printf 'xctestrun=%s\n' "$xctestrun" >> "$GITHUB_OUTPUT"
+
+      - name: Create recovery simulator
+        id: device
+        timeout-minutes: 2
+        run: python3 -m scripts.ios_merge_group_recovery create-device
+
+      - name: Boot recovery simulator
+        timeout-minutes: 3
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.device.outputs.udid }}
+        run: |
+          set -euo pipefail
+          { xcrun simctl boot "$SIMULATOR_UDID" && xcrun simctl bootstatus "$SIMULATOR_UDID" -b; } \
+            > "$CI_OUTPUT_ROOT/recovery-boot.log" 2>&1
+
+      - name: Execute recovery test lane
+        id: run_tests
+        # Release recovery test step cap: twice the slowest healthy UI step
+        # (16m41s), rounded up from 33m22s.
+        timeout-minutes: 34
+        env:
+          SIMULATOR_UDID: ${{ steps.device.outputs.udid }}
+          XCTESTRUN: ${{ steps.prepare.outputs.xctestrun }}
+        run: python3 -m scripts.ios_merge_group_recovery test
+
+      - name: Collect recovery structured results
+        if: ${{ always() && steps.run_tests.outcome != '' && steps.run_tests.outcome != 'skipped' }}
+        timeout-minutes: 3
+        env:
+          SIMULATOR_UDID: ${{ steps.device.outputs.udid }}
+          TEST_OUTCOME: ${{ steps.run_tests.outcome }}
+        run: python3 -m scripts.ios_merge_group_recovery collect
+
+      - name: Delete recovery simulator
+        if: ${{ always() && steps.device.outputs.udid != '' }}
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.device.outputs.udid }}
+        run: |
+          set -euo pipefail
+          xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
+          xcrun simctl delete "$SIMULATOR_UDID"
+
+      - name: Upload recovery evidence
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 2
+        with:
+          name: ios-group-recovery-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ env.TEST_LANE }}
+          path: |
+            ${{ env.CI_OUTPUT_ROOT }}/grant.json
+            ${{ env.CI_OUTPUT_ROOT }}/test-*.json
+            ${{ env.CI_OUTPUT_ROOT }}/recovery-boot.log
+          if-no-files-found: error
+          retention-days: 14
+
   ios-simulator:
     name: ${{ matrix.context }}
     strategy:
@@ -1038,10 +1259,13 @@ jobs:
           - iOS simulator (inactive)
         exclude:
           - context: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || github.event.action == 'ready_for_review' || github.event.action == 'labeled' && (github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'release/1.1.0' && github.event.label.name == 'ci:gate-ui')) && 'iOS simulator (inactive)' || 'iOS simulator' }}
-    needs: [changes, plan, build, tests]
+    needs: [changes, plan, build, tests, group-decision, group-recovery]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       tested_sha: ${{ needs.build.outputs.tested_sha }}
       checkout_sha: ${{ steps.checkout.outputs.commit }}
@@ -1068,6 +1292,29 @@ jobs:
           merge-multiple: false
           path: ${{ runner.temp }}/ios-evidence
 
+      - name: List release group artifact identities for the aggregate
+        if: ${{ always() && matrix.context == 'iOS simulator' && github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0' && github.run_attempt == 1 }}
+        timeout-minutes: 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GROUP_EVIDENCE_ROOT: ${{ runner.temp }}/ios-group
+        run: |
+          set -euo pipefail
+          mkdir -p "$GROUP_EVIDENCE_ROOT"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[].name' > "$GROUP_EVIDENCE_ROOT/artifact-names.tmp"
+          mv "$GROUP_EVIDENCE_ROOT/artifact-names.tmp" "$GROUP_EVIDENCE_ROOT/artifact-names.txt"
+
+      - name: Download release group decision and recovery evidence
+        if: ${{ always() && matrix.context == 'iOS simulator' && github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0' && github.run_attempt == 1 }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 1
+        with:
+          pattern: ios-group-*
+          merge-multiple: false
+          path: ${{ runner.temp }}/ios-group
+
       - name: Verify all job results and execution ledger
         id: ledger
         if: ${{ always() && matrix.context == 'iOS simulator' }}
@@ -1077,14 +1324,19 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RELEASE_GROUP_FIRST_ATTEMPT: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0' && github.run_attempt == 1 }}
         run: |
           set -euo pipefail
+          group_args=()
+          if [[ "$RELEASE_GROUP_FIRST_ATTEMPT" == true ]]; then
+            group_args=(--group-evidence-root "$RUNNER_TEMP/ios-group")
+          fi
           mkdir -p "$RUNNER_TEMP/ios-evidence"
           printf '%s\n' "$NEEDS_JSON" > "$RUNNER_TEMP/ios-needs.json"
           python3 -m scripts.ios_ui_smoke aggregate --event-name "$EVENT_NAME" --full-ui-set "$FULL_UI_SET" \
             --needs-json "$RUNNER_TEMP/ios-needs.json" --evidence-root "$RUNNER_TEMP/ios-evidence" \
             --attempt "$GITHUB_RUN_ATTEMPT" --sha "$EXPECTED_SHA" --summary "$GITHUB_STEP_SUMMARY" \
-            --merge-group-base-ref "$MERGE_GROUP_BASE_REF"
+            --merge-group-base-ref "$MERGE_GROUP_BASE_REF" "${group_args[@]}"
 
   selection-shadow:
     name: Compare proposed UI test selection

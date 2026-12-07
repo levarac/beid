@@ -381,7 +381,8 @@ the same name shadows them.
   main pushes, nightly runs and manual dispatches also select the complete
   inventory. A main push can credit a completed full merge-queue run on the
   identical commit. The iOS aggregate requires the build and all tests from
-  one workflow attempt. With the main merge
+  one workflow attempt. A first-attempt release merge group can recover one
+  lane after all other original lanes pass. With the main merge
   queue (active), the merge step is to add the PR to the queue; the queue's
   completed full-mode `iOS simulator` pass on the exact merge result satisfies
   the merge requirement. The queue lane never skips for paths. For a full run
@@ -452,8 +453,12 @@ The three PR build workflows trigger directly on `merge_group` with
 CLI checks for release PRs and groups, and the iOS workflow only for groups.
 Its `merge-policy` job checks required results and checked-out commits.
 Release PR iOS smoke runs independently. Release merge groups require a fresh
-run of the 17 release UI tests and all unit tests on the group SHA. The first
-group attempt allows one Class A retry across all shards, with a 115-minute job limit.
+run of the 17 release UI tests and all unit tests on the group SHA. Original
+merge-group lanes have a 55-minute limit. On attempt 1, exactly one Class A
+failure with all other originals passing permits one dedicated recovery job.
+The recovery job ceiling is 44 minutes and the recovery test step cap is
+34 minutes. The gate stays red for multiple failed originals or incomplete
+evidence.
 The operator manages the release ruleset separately.
 The PR workflow is `.github/workflows/pr-ci.yml`. Its changed-path classifier
 job and three named gates are:
@@ -510,6 +515,13 @@ for a same-revision comparison. The shared manifest generator accepts 2–5 part
 including the release nightly's two-part manifest on one runner. The default PR
 matrix requests five macOS test jobs including unit tests. Product SHA, Xcode build, SDK
 and architecture must match before extraction; permissions/symlinks survive tar.
+**Decide release merge-group recovery** runs after all original lanes on the
+first release group attempt, validates their independent evidence and grants
+one lane only when it is the sole failure and is eligible for Class A
+recovery. **Recover one release merge-group lane** restores the same products
+on a fresh simulator. It reports boot, test execution and result collection
+in separate steps. The aggregate independently checks the original results,
+decision and any recovery receipt before accepting coverage.
 **Compare proposed UI test selection** uses full-run artifacts to compare a
 screen-based candidate list with observed UI failures. Its JSON is advisory.
 The aggregate requires every needed job to succeed, the UI shard union to equal
