@@ -215,6 +215,11 @@ final class VenueRefreshLog: VenueRefreshDiagnosticsRecording {
   }
 }
 
+@MainActor
+protocol VenueIdleTimer: AnyObject {
+  var isIdleTimerDisabled: Bool { get set }
+}
+
 /// Drives the signed venue-serving screen (beid#432).
 ///
 /// The rules this type exists to keep, none of which are defensive:
@@ -272,6 +277,9 @@ final class VenueSignedServingViewModel: ObservableObject {
   private let canonicalEventIdHex: String?
   private let bundleURLTemplate: String?
   private let requiresStartConfirmation: Bool
+  private let idleTimer: (any VenueIdleTimer)?
+  private var previousIdleTimerDisabled: Bool?
+  private var screenIsActive = false
   private var wantsBroadcasting: Bool
   private var preparedPermit: VenueServePermit?
 
@@ -317,10 +325,11 @@ final class VenueSignedServingViewModel: ObservableObject {
     return servingPermitIdentity?.eventIdHex
   }
 
-  /// Written only immediately before `status = .serving`, and read only
-  /// through `servingEventIdHex`'s `.serving` guard, so a value left from an
-  /// earlier permit is never exposed once serving ends.
-  private var servingPermitIdentity: VenueArtifactIdentity?
+  /// Tracks the installed permit until the radio is cleared. A renewal may
+  /// spend time checking its replacement after this lease has ended.
+  private var servingPermitIdentity: VenueArtifactIdentity? {
+    didSet { updateIdleTimer() }
+  }
   private var currentPermitEnd: Int64?
   private var installedRelayHopCount: Int?
 
@@ -347,7 +356,8 @@ final class VenueSignedServingViewModel: ObservableObject {
     diagnostics: (any VenueRefreshDiagnosticsRecording)? = nil,
     requiresStartConfirmation: Bool = true,
     canonicalEventIdHex: String? = nil,
-    bundleURLTemplate: String? = nil
+    bundleURLTemplate: String? = nil,
+    idleTimer: (any VenueIdleTimer)? = nil
   ) {
     self.verifier = verifier
     self.broadcasting = broadcasting
@@ -357,6 +367,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     self.canonicalEventIdHex = canonicalEventIdHex
     self.bundleURLTemplate = bundleURLTemplate
     self.requiresStartConfirmation = requiresStartConfirmation
+    self.idleTimer = idleTimer
     // The contract harness can enter with an already-confirmed operator intent.
     // Production always uses the default and requires the visible Start action.
     wantsBroadcasting = !requiresStartConfirmation
@@ -794,17 +805,41 @@ final class VenueSignedServingViewModel: ObservableObject {
     screenIsOpen = true
     sessionActive = true
     isBackgrounded = !isForeground
+    updateIdleTimer()
+  }
+
+  /// A scene can become inactive before backgrounding. Gate the idle timer
+  /// on that transition while leaving the radio's background lifecycle intact.
+  func setScreenActive(_ isActive: Bool) {
+    screenIsActive = isActive
+    updateIdleTimer()
+  }
+
+  private func updateIdleTimer() {
+    guard let idleTimer else { return }
+    if screenIsOpen && screenIsActive && !isBackgrounded && servingPermitIdentity != nil {
+      guard previousIdleTimerDisabled == nil else { return }
+      previousIdleTimerDisabled = idleTimer.isIdleTimerDisabled
+      if !idleTimer.isIdleTimerDisabled { idleTimer.isIdleTimerDisabled = true }
+    } else if let previousIdleTimerDisabled {
+      self.previousIdleTimerDisabled = nil
+      if idleTimer.isIdleTimerDisabled != previousIdleTimerDisabled {
+        idleTimer.isIdleTimerDisabled = previousIdleTimerDisabled
+      }
+    }
   }
 
   func endSession() {
     stop()
     sessionActive = false
     screenIsOpen = false
+    screenIsActive = false
     checkSavedPackOnOpenRequested = false
   }
 
   func sceneDidEnterBackground() {
     isBackgrounded = true
+    screenIsActive = false
     cancelRenewal()
     invalidate()
     status = .idle
@@ -1136,5 +1171,6 @@ final class VenueSignedServingViewModel: ObservableObject {
     isClearingRadio = true
     broadcasting.clearAndStop()
     isClearingRadio = false
+    servingPermitIdentity = nil
   }
 }

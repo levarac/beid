@@ -84,6 +84,7 @@ struct VenueSignedServingView: View {
         }
       } else {
         viewModel.beginSession(isForeground: scenePhase != .background)
+        viewModel.setScreenActive(scenePhase == .active)
         lifecycleTasks.start { await viewModel.checkSavedPackOnOpen() }
       }
     }
@@ -101,6 +102,7 @@ struct VenueSignedServingView: View {
     }
     .onChange(of: scenePhase) { _, phase in
       guard fixtureCode == nil else { return }
+      viewModel.setScreenActive(phase == .active)
       switch phase {
       case .background:
         viewModel.sceneDidEnterBackground()
@@ -184,7 +186,7 @@ struct VenueSignedServingView: View {
       }
       .accessibilityIdentifier("Start broadcasting")
     case .stop:
-      Text("Leaving this screen or locking this device interrupts broadcasting.")
+      Text("Leaving this screen or locking this device interrupts broadcasting. Keeping the screen awake uses more battery. Connect to power for long events.")
         .beidTextStyle(DS.Font.Library.body13)
         .foregroundStyle(DS.Color.textSecondary)
         .fixedSize(horizontal: false, vertical: true)

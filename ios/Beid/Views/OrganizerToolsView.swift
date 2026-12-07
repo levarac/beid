@@ -3,6 +3,9 @@
 
 import Combine
 import SwiftUI
+import UIKit
+
+extension UIApplication: VenueIdleTimer {}
 
 /// Screen 14's store and 14b's view model, created together so both read the
 /// same `VenuePublicArtifactStore` instance.
@@ -73,7 +76,8 @@ final class OrganizerToolsObjects: ObservableObject {
         broadcasting: BarnardVenueSignedContainerBroadcasting(),
         acquisition: VenueArtifactAcquisition(),
         store: store,
-        clock: { VenueDeviceClock.read() }
+        clock: { VenueDeviceClock.read() },
+        idleTimer: UIApplication.shared
       )
     }
   }

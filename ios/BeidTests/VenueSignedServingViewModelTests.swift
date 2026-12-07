@@ -33,7 +33,11 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     clockReading = .available(unixSeconds: VenueServingContractFixture.currentUnixSeconds)
   }
 
-  private func makeViewModel(clock: (() -> VenueClockReading)? = nil, requiresStartConfirmation: Bool = false) -> VenueSignedServingViewModel {
+  private func makeViewModel(
+    clock: (() -> VenueClockReading)? = nil,
+    requiresStartConfirmation: Bool = false,
+    idleTimer: (any VenueIdleTimer)? = nil
+  ) -> VenueSignedServingViewModel {
     VenueSignedServingViewModel(
       verifier: ports,
       broadcasting: ports,
@@ -43,7 +47,8 @@ final class VenueSignedServingViewModelTests: XCTestCase {
       expiry: expiry,
       renewal: renewal,
       diagnostics: diagnostics,
-      requiresStartConfirmation: requiresStartConfirmation
+      requiresStartConfirmation: requiresStartConfirmation,
+      idleTimer: idleTimer
     )
   }
 
@@ -72,6 +77,128 @@ final class VenueSignedServingViewModelTests: XCTestCase {
       if case .installing = $0 { return true }
       return false
     }
+  }
+
+  private final class ScriptedIdleTimer: VenueIdleTimer {
+    private(set) var writes: [Bool] = []
+    var isIdleTimerDisabled: Bool {
+      didSet { writes.append(isIdleTimerDisabled) }
+    }
+
+    init(isIdleTimerDisabled: Bool = false) {
+      self.isIdleTimerDisabled = isIdleTimerDisabled
+    }
+  }
+
+  private func checkPackWithIdleTimer(_ timer: ScriptedIdleTimer) async -> VenueSignedServingViewModel {
+    seedStoredArtifact()
+    let model = makeViewModel(requiresStartConfirmation: true, idleTimer: timer)
+    model.beginSession(isForeground: true)
+    model.setScreenActive(true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await model.restoreFromStorage()
+    return model
+  }
+
+  func testIdleTimerChangesOnlyAfterExplicitStartAndRestoresOnStop() async throws {
+    let timer = ScriptedIdleTimer()
+    let model = await checkPackWithIdleTimer(timer)
+    guard case .ready = model.status else { return XCTFail("expected a checked pack") }
+    XCTAssertTrue(timer.writes.isEmpty)
+
+    await model.startBroadcasting()
+    ports.emit(try XCTUnwrap(VenueRadioUpdate(state: .waitingForBluetooth)))
+    model.setScreenActive(true)
+    XCTAssertEqual(timer.writes, [true])
+    XCTAssertNotNil(ports.installedPermit)
+
+    model.stop()
+    XCTAssertEqual(timer.writes, [true, false])
+    XCTAssertNil(ports.installedPermit)
+  }
+
+  func testIdleTimerPreservesPreviouslyDisabledSettingAndRechecksItOnNextVisit() async {
+    let timer = ScriptedIdleTimer(isIdleTimerDisabled: true)
+    let model = await checkPackWithIdleTimer(timer)
+
+    await model.startBroadcasting()
+    model.endSession()
+    XCTAssertTrue(timer.isIdleTimerDisabled)
+    XCTAssertTrue(timer.writes.isEmpty)
+    XCTAssertNil(ports.installedPermit)
+
+    // Another feature releases its own setting before the next visit.
+    timer.isIdleTimerDisabled = false
+    model.beginSession(isForeground: true)
+    model.setScreenActive(true)
+    XCTAssertFalse(timer.isIdleTimerDisabled)
+    XCTAssertNil(ports.installedPermit)
+
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await model.restoreFromStorage()
+    await model.startBroadcasting()
+    XCTAssertTrue(timer.isIdleTimerDisabled)
+    model.endSession()
+    XCTAssertEqual(timer.writes, [false, true, false])
+  }
+
+  func testIdleTimerRestoresOnBackgroundAndReacquiresForNewForegroundPermit() async {
+    let timer = ScriptedIdleTimer()
+    let model = await checkPackWithIdleTimer(timer)
+    await model.startBroadcasting()
+    XCTAssertTrue(timer.isIdleTimerDisabled)
+
+    model.sceneDidEnterBackground()
+    XCTAssertFalse(timer.isIdleTimerDisabled)
+    XCTAssertNil(ports.installedPermit)
+
+    model.setScreenActive(true)
+    XCTAssertFalse(timer.isIdleTimerDisabled)
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await model.sceneWillEnterForeground()
+    XCTAssertNotNil(ports.installedPermit)
+    XCTAssertEqual(timer.writes, [true, false, true])
+    model.endSession()
+    XCTAssertEqual(timer.writes, [true, false, true, false])
+  }
+
+  func testIdleTimerRestoresWhenNotActiveWithoutChangingManualLockRadioPath() async {
+    let timer = ScriptedIdleTimer()
+    let model = await checkPackWithIdleTimer(timer)
+    await model.startBroadcasting()
+    model.setScreenActive(false)
+
+    XCTAssertEqual(timer.writes, [true, false])
+    XCTAssertNotNil(ports.installedPermit, "the existing background transition owns the radio")
+    model.sceneDidEnterBackground()
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(timer.writes, [true, false], "background must release at most once")
+  }
+
+  func testIdleTimerRestoresWhenRadioReportsFailure() async throws {
+    let timer = ScriptedIdleTimer()
+    let model = await checkPackWithIdleTimer(timer)
+    await model.startBroadcasting()
+    ports.emit(try XCTUnwrap(VenueRadioUpdate(state: .failed, failure: .advertiseFailed)))
+
+    XCTAssertEqual(model.status, .radioRefused(.advertiseFailed))
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(timer.writes, [true, false])
+  }
+
+  func testIdleTimerRestoresWhenCurrentPermitExpires() async throws {
+    let timer = ScriptedIdleTimer()
+    let model = await checkPackWithIdleTimer(timer)
+    await model.startBroadcasting()
+    clockReading = .available(unixSeconds: VenueServingContractFixture.exclusiveStopUnixSeconds)
+    ports.evaluationReplies = [.immediate(.blocked(try rejection(.expired)))]
+
+    await expiry.fireAndWait()
+    XCTAssertEqual(model.status, .blocked(try rejection(.expired)))
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(timer.writes, [true, false])
   }
 
   // beid#589: injected deadlines, no sleeping and no network.
