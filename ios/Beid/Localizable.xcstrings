@@ -1,6 +1,188 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Check a saved pack or add a new one to broadcast.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check a saved pack or add a new one to broadcast."
+          }
+        }
+      }
+    },
+    "Check the event in a saved or new pack before starting this device's broadcast.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the event in a saved or new pack before starting this device's broadcast."
+          }
+        }
+      }
+    },
+    "Leaving this screen or locking this device interrupts broadcasting.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaving this screen or locking this device interrupts broadcasting."
+          }
+        }
+      }
+    },
+    "Could not check pack": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not check pack"
+          }
+        }
+      }
+    },
+    "Broadcast interrupted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Broadcast interrupted"
+          }
+        }
+      }
+    },
+    "Could not start broadcasting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not start broadcasting"
+          }
+        }
+      }
+    },
+    "Check the saved pack before starting again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the saved pack before starting again."
+          }
+        }
+      }
+    },
+    "Saved pack unreadable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved pack unreadable"
+          }
+        }
+      }
+    },
+    "Scan a new QR code or paste a new link.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan a new QR code or paste a new link."
+          }
+        }
+      }
+    },
+    "Saved on this device. Check the pack to continue.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved on this device. Check the pack to continue."
+          }
+        }
+      }
+    },
+    "This pack is held only in memory. Check the pack to continue.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This pack is held only in memory. Check the pack to continue."
+          }
+        }
+      }
+    },
+    "Unchecked pack": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unchecked pack"
+          }
+        }
+      }
+    },
+    "This device needs a working clock to check when it can broadcast.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device needs a working clock to check when it can broadcast."
+          }
+        }
+      }
+    },
+    "The pack has expired. Scan a current QR code or paste a current link.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The pack has expired. Scan a current QR code or paste a current link."
+          }
+        }
+      }
+    },
+    "This pack has no announcement valid now. Scan a current QR code or paste a current link.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This pack has no announcement valid now. Scan a current QR code or paste a current link."
+          }
+        }
+      }
+    },
+    "This announcement's signature or event details did not check out. Ask the organizer for a current link.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This announcement's signature or event details did not check out. Ask the organizer for a current link."
+          }
+        }
+      }
+    },
+    "Check saved pack": {
+      "comment": "Action that verifies the venue pack already on the device.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check saved pack"
+          }
+        }
+      }
+    },
+    "venue.broadcast.starts-at": {
+      "comment": "When a checked venue pack first becomes valid to broadcast.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Broadcasting can start at %@."
+          }
+        }
+      }
+    },
     "Before beid sends observations": {
       "localizations": {
         "en": {

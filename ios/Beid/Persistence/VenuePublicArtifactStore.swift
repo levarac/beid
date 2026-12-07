@@ -44,6 +44,41 @@ struct VenuePublicArtifactRecord: Codable, Equatable {
   }
 }
 
+/// Local pack availability and provenance for Organizer tools and Venue broadcast.
+/// Verification results live only in the current broadcast session.
+enum SavedPackRowState: Equatable {
+  /// Nothing stored, and no stored file failed to load.
+  case none
+  /// A stored file exists that could not be read, whether it was set aside
+  /// (quarantined) or left in place with writes suspended.
+  case unreadable
+  case saved(source: String, storedAt: Date)
+  /// A pack is held in memory but did not reach disk (the 14g condition).
+  case notSaved(source: String)
+
+  var hasPack: Bool {
+    switch self {
+    case .saved, .notSaved: return true
+    case .none, .unreadable: return false
+    }
+  }
+
+  /// Order is S3 → S2 → S1 → S0. `notSaved` is decided before `saved` because
+  /// the store assigns `record` before it writes, so a failed write still has a
+  /// record; checking `saved` first would claim a save that did not happen.
+  static func resolve(
+    record: VenuePublicArtifactRecord?,
+    persistenceFailed: Bool,
+    persistenceSuspended: Bool,
+    quarantined: Bool
+  ) -> SavedPackRowState {
+    if let record, persistenceFailed || persistenceSuspended { return .notSaved(source: record.sourceDescription) }
+    if let record { return .saved(source: record.sourceDescription, storedAt: record.storedAt) }
+    if quarantined || persistenceSuspended { return .unreadable }
+    return .none
+  }
+}
+
 /// On-device JSON store for the venue device's current public artifact —
 /// same pattern as `VenueDeviceAssignmentStore`/`ProofStore` (flat JSON,
 /// atomic write, quarantine on corruption).
@@ -65,6 +100,15 @@ final class VenuePublicArtifactStore: ObservableObject {
   private(set) var persistenceSuspensionReason: Error?
 
   var isPersistenceSuspended: Bool { persistenceSuspensionReason != nil }
+
+  var savedPack: SavedPackRowState {
+    SavedPackRowState.resolve(
+      record: record,
+      persistenceFailed: persistenceWriteFailure != nil,
+      persistenceSuspended: isPersistenceSuspended,
+      quarantined: quarantinedFileURL != nil
+    )
+  }
 
   private let fileURL: URL
 

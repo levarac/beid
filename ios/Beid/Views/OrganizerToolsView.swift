@@ -4,41 +4,6 @@
 import Combine
 import SwiftUI
 
-/// What screen 14's Saved pack area says about the pack stored on this device
-/// (beid#702).
-///
-/// Every case is a fact this device measured about its own storage, never a
-/// verification verdict. By the time 14 is on screen, 14b has ended its session
-/// and cleared the radio, and nothing it verified was kept: the store holds
-/// public bytes only, by rule. So there is deliberately no case for "checked",
-/// "broadcasting", an event name, an event id or a validity period — 14 cannot
-/// know any of them truthfully.
-enum SavedPackRowState: Equatable {
-  /// Nothing stored, and no stored file failed to load.
-  case none
-  /// A stored file exists that could not be read, whether it was set aside
-  /// (quarantined) or left in place with writes suspended.
-  case unreadable
-  case saved(source: String, storedAt: Date)
-  /// A pack is held in memory but did not reach disk (the 14g condition).
-  case notSaved(source: String)
-
-  /// Order is S3 → S2 → S1 → S0. `notSaved` is decided before `saved` because
-  /// the store assigns `record` before it writes, so a failed write still has a
-  /// record; checking `saved` first would claim a save that did not happen.
-  static func resolve(
-    record: VenuePublicArtifactRecord?,
-    persistenceFailed: Bool,
-    persistenceSuspended: Bool,
-    quarantined: Bool
-  ) -> SavedPackRowState {
-    if let record, persistenceFailed || persistenceSuspended { return .notSaved(source: record.sourceDescription) }
-    if let record { return .saved(source: record.sourceDescription, storedAt: record.storedAt) }
-    if quarantined || persistenceSuspended { return .unreadable }
-    return .none
-  }
-}
-
 /// Screen 14's store and 14b's view model, created together so both read the
 /// same `VenuePublicArtifactStore` instance.
 ///
@@ -95,7 +60,14 @@ final class OrganizerToolsObjects: ObservableObject {
   }
 
   static func production() -> OrganizerToolsObjects {
-    OrganizerToolsObjects(store: VenuePublicArtifactStore(fileURL: productionStoreURL)) { store in
+    let store = VenuePublicArtifactStore(fileURL: productionStoreURL)
+    #if DEBUG && targetEnvironment(simulator)
+    if ProcessInfo.processInfo.arguments.contains("-beid-ui-test"),
+       ProcessInfo.processInfo.arguments.contains("-beid-venue-saved-flow") {
+      return SavedVenueFlowFixture.makeTools(store: store)
+    }
+    #endif
+    return OrganizerToolsObjects(store: store) { store in
       VenueSignedServingViewModel(
         verifier: ProductionVenueBundleVerifier(registryClient: RegistryDependencies.createClient()),
         broadcasting: BarnardVenueSignedContainerBroadcasting(),
@@ -108,32 +80,26 @@ final class OrganizerToolsObjects: ObservableObject {
 
   /// Reads the store only. Nothing here fetches, verifies, writes or touches
   /// the radio.
-  var savedPack: SavedPackRowState {
-    SavedPackRowState.resolve(
-      record: store.record,
-      persistenceFailed: store.persistenceWriteFailure != nil,
-      persistenceSuspended: store.isPersistenceSuspended,
-      quarantined: store.quarantinedFileURL != nil
-    )
-  }
+  var savedPack: SavedPackRowState { store.savedPack }
 }
 
 /// Flat 2b screen 14. #597 withdrew the unsigned Venue device entrance;
 /// venue-key configuration has no app implementation — the venue device holds
 /// no key (beid#432, beid#702). The single route here is the existing verified
-/// pack import and signed broadcast workflow; the Saved pack area below it only
-/// reports what is stored and has no controls.
+/// pack import and signed broadcast workflow.
 struct OrganizerToolsView: View {
   @StateObject private var tools: OrganizerToolsObjects
   @State private var showVenueBroadcast = false
+  @Binding private var blocksSheetDismissal: Bool
 
   /// The only production entry point (`AccountSheetView.swift`'s single call
   /// site is `OrganizerToolsView()`). `.production()` is an autoclosure
   /// (`StateObject`'s `wrappedValue:` init parameter), so it still runs once
   /// per view identity, not once per struct init — the same laziness
   /// `OrganizerToolsObjects.productionStoreURL`'s doc comment relies on.
-  init() {
+  init(blocksSheetDismissal: Binding<Bool> = .constant(false)) {
     _tools = StateObject(wrappedValue: OrganizerToolsObjects.production())
+    _blocksSheetDismissal = blocksSheetDismissal
   }
 
   /// Test-only entry: builds 14 over a caller-supplied store/view-model pair
@@ -144,6 +110,7 @@ struct OrganizerToolsView: View {
   #if DEBUG
   init(toolsForTesting tools: OrganizerToolsObjects) {
     _tools = StateObject(wrappedValue: tools)
+    _blocksSheetDismissal = .constant(false)
   }
   #endif
 
@@ -175,7 +142,7 @@ struct OrganizerToolsView: View {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
               Text("Venue broadcast")
                 .beidTextStyle(DS.Font.Library.title17)
-              Text("Load a signed pack, check it, then broadcast it.")
+              Text("Check a saved pack or add a new one to broadcast.")
                 .beidTextStyle(DS.Font.Library.body13)
                 .foregroundStyle(DS.Color.textSecondary)
             }
@@ -208,6 +175,13 @@ struct OrganizerToolsView: View {
     .navigationBarTitleDisplayMode(.inline)
     .navigationDestination(isPresented: $showVenueBroadcast) {
       VenueSignedServingView(viewModel: serving)
+    }
+    .onReceive(serving.$status) { status in
+      if case .serving = status {
+        blocksSheetDismissal = true
+      } else {
+        blocksSheetDismissal = false
+      }
     }
     .toolbarBackground(DS.Color.surfaceCanvas, for: .navigationBar)
     .toolbarColorScheme(.light, for: .navigationBar)
@@ -270,6 +244,17 @@ struct OrganizerToolsView: View {
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("organizer.savedPack.note")
           .padding(.top, DS.Space.m)
+      }
+      if tools.savedPack.hasPack {
+        Button {
+          serving.requestSavedPackCheckOnOpen()
+          showVenueBroadcast = true
+        } label: {
+          BeidTextControlLabel("Check saved pack")
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("organizer.checkSavedPack")
+        .padding(.top, DS.Space.s)
       }
     }
     .accessibilityElement(children: .contain)
@@ -382,3 +367,65 @@ struct OrganizerToolsView: View {
     #endif
   }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+/// Exercises the real organizer route and view model without a registry or BLE.
+@MainActor
+private final class SavedVenueFlowFixture: VenueBundleVerifying, VenueSignedContainerBroadcasting,
+  VenueArtifactAcquiring {
+  private let artifact = VenuePublicArtifact(bundleBytes: Data([1]), handoffBytes: Data([2]))
+  private let identity = VenueArtifactIdentity(
+    eventIdHex: String(repeating: "a", count: 64), definitionSequence: 1,
+    bundleDigestHex: String(repeating: "b", count: 64)
+  )
+  var onState: ((VenueRadioUpdate) -> Void)?
+
+  static func makeTools(store: VenuePublicArtifactStore) -> OrganizerToolsObjects {
+    let fixture = SavedVenueFlowFixture()
+    let now = Date()
+    store.store(VenuePublicArtifactRecord(
+      bundleBytes: fixture.artifact.bundleBytes, handoffBytes: fixture.artifact.handoffBytes,
+      sourceDescription: "Simulator fixture", storedAt: now
+    ))
+    return OrganizerToolsObjects(store: store) { store in
+      VenueSignedServingViewModel(
+        verifier: fixture, broadcasting: fixture, acquisition: fixture, store: store,
+        clock: { .available(unixSeconds: Int64(Date().timeIntervalSince1970)) }
+      )
+    }
+  }
+
+  func importBundle(bundleBytes: Data, handoffBytes: Data) async -> VenueImportResult {
+    guard bundleBytes == artifact.bundleBytes, handoffBytes == artifact.handoffBytes else {
+      return .rejected(.malformedOrOutOfBounds)
+    }
+    return .imported(VenueServingContractTestFactory.imported(identity: identity, publicArtifact: artifact))
+  }
+
+  func evaluate(_ imported: VenueImportedBundle, clock: VenueClockReading) async -> VenueServingDecision {
+    guard case .available(let now) = clock else {
+      return .blocked(VenueServingRejection(reason: .clockUnavailable)!)
+    }
+    return .permitted(VenueServingContractTestFactory.permit(
+      identity: imported.identity, container: Data([3]), displayName: "Simulator Venue Event",
+      payloadDigestHex: "fixture", currentEnin: 1, startAtUnixSeconds: now, stopAtUnixSeconds: now + 300
+    ))
+  }
+
+  func installAndStart(_ permit: VenueServePermit) throws {
+    onState?(VenueRadioUpdate(state: .advertisingRequested)!)
+  }
+
+  func clearAndStop() {
+    onState?(VenueRadioUpdate(state: .stopped)!)
+  }
+
+  func acquire(bundleSource: URL, handoffSource: URL) async throws -> VenuePublicArtifact {
+    throw VenueAcquisitionFailure.transportFailure
+  }
+
+  func acquireBundle(bundleSource: URL) async throws -> Data {
+    throw VenueAcquisitionFailure.transportFailure
+  }
+}
+#endif
