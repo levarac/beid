@@ -982,7 +982,9 @@ jobs:
       - name: Delete release group original simulator
         id: original_cleanup
         if: ${{ always() && env.GROUP_ORIGINALS == 'true' && steps.simulator.outputs.udid != '' }}
-        timeout-minutes: 2
+        # Its outcome decides whether a passing original is valid; a
+        # successful hosted deletion took 137 s.
+        timeout-minutes: 3
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}

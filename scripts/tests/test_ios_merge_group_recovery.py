@@ -441,6 +441,9 @@ class GroupWorkflowTests(unittest.TestCase):
         group_cleanup = named_step(self.workflow, "tests", "Delete release group original simulator")
         regular_cleanup = named_step(self.workflow, "tests", "Delete shard-owned simulator")
         self.assertIn("env.GROUP_ORIGINALS == 'true'", group_cleanup["if"])
+        # Its outcome decides whether a passing original is valid, and a
+        # successful hosted deletion took 137 s.
+        self.assertEqual(group_cleanup["timeout-minutes"], "3")
         self.assertIn("env.GROUP_ORIGINALS != 'true'", regular_cleanup["if"])
         ordered = ("Delete release group original simulator", "Record original lane execution",
                    "Upload shard test evidence", "Delete shard-owned simulator")
