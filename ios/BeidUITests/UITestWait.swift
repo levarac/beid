@@ -289,6 +289,24 @@ extension XCUIElement {
     )
   }
 
+  /// Waits for this element or a transition from the source to the destination.
+  /// Returns whether the successful observation saw this element.
+  func assertExistsOrTransition(
+    to destination: XCUIElement, from source: XCUIElement, failureContext: String,
+    file: StaticString = #filePath, line: UInt = #line
+  ) -> Bool {
+    let (state, passed, diagnostics) = waitForState { present, timings, _ in
+      if present { return (true, "primary element present") }
+      guard timings.read("destination exists", { destination.exists }) else {
+        return (false, "primary element and destination absent")
+      }
+      let sourceExists = timings.read("source exists") { source.exists }
+      return (!sourceExists, "primary element absent, destination present, source exists=\(sourceExists)")
+    }
+    XCTAssertTrue(passed, "\(failureContext)\n\(diagnostics)", file: file, line: line)
+    return state.exists
+  }
+
   /// `condition` gets whether the element exists and can record the reads it
   /// makes before settling. The deadline is nil for the final observation.
   private func waitForState(

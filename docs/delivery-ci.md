@@ -550,6 +550,36 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   上の KMP review gate を免除しない。KMP の independent review は作業上の
   gate、GitHub の approving review は merge button の設定で、別の条件である。
 
+### Offline report for saved full UI shards
+
+Run `python3 -m scripts.ios_lifecycle_report saved-job-directory` to write a
+JSON report to stdout. The command covers shards from the entire UI suite
+(`ui_scope: all`), including older full manifests without the scope field.
+
+Use a separate directory for each job. Save the Actions API job response as
+`job.json` and the timestamped job log as `job.log`. Save the API metadata for
+`ios-evidence-<attempt>-<shard>` as `structured.json` and its original
+download ZIP as `structured.zip`. For a failed job, also save the metadata
+and original ZIP for `ios-xcresult-<attempt>-<shard>` as `bundle.json` and
+`bundle.zip`. The ZIP bytes must match the digest in both the metadata and
+the job's upload log. Use the artifact ZIP download endpoint to retain those
+bytes. Downloading only the extracted files or repacking them loses this
+evidence.
+
+- `comparison_candidate` identifies a failed shard with a complete test
+  inventory and matching diagnostics in the summary and test tree. Every
+  failure must have the same app launch or termination signature from
+  `ios_first_failure.py`.
+- `ordinary_failure` retains failures with mixed diagnostics, assertions,
+  incomplete evidence, or an interrupted job.
+- `clean_shard` confirms a successful shard from its structured ZIP, with
+  every selected case passed or skipped as expected. A success with
+  insufficient evidence is `unverified`.
+
+The report includes the original job conclusion alongside the disposition.
+Exit zero indicates the command emitted a report. The archive is inspected
+in place and the command starts no tests or Actions jobs.
+
 ### Delivery security boundary
 
 TestFlight delivery runs only through Xcode Cloud Internal Build / Release Build.
