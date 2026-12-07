@@ -21,12 +21,12 @@
         }
       }
     },
-    "Leaving this screen or locking this device interrupts broadcasting.": {
+    "Leaving this screen or locking this device interrupts broadcasting. Keeping the screen awake uses more battery. Connect to power for long events.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Leaving this screen or locking this device interrupts broadcasting."
+            "value": "Leaving this screen or locking this device interrupts broadcasting. Keeping the screen awake uses more battery. Connect to power for long events."
           }
         }
       }
