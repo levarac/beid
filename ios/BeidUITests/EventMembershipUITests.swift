@@ -80,14 +80,11 @@ final class EventMembershipUITests: XCTestCase {
     // the same tap opens the confirmation instead. Cancel preserves sensing.
     let confirmation = app.alerts["Stop sensing?"]
     let lookForEvents = app.buttons["home.look-for-events"]
-    let response = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      confirmation.exists || (lookForEvents.exists && !stop.exists)
-    }, object: nil)
-    XCTAssertEqual(
-      XCTWaiter.wait(for: [response], timeout: UITestWait.timeout), .completed,
-      "Stop must return to Now or open the Stop confirmation"
+    let showedConfirmation = confirmation.assertExistsOrTransition(
+      to: lookForEvents, from: stop,
+      failureContext: "Stop must open the confirmation or return to Now with Look for events visible and Stop gone"
     )
-    if confirmation.exists {
+    if showedConfirmation {
       let cancel = confirmation.buttons["Cancel"]
       cancel.assertHittable()
       cancel.tap()
