@@ -783,6 +783,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Initialize isolated test paths
         shell: bash
@@ -828,6 +829,25 @@ jobs:
           simulator_udid="$(python3 scripts/ci_simulator.py \
             --name "ci-beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-$TEST_LANE")"
           printf 'udid=%s\n' "$simulator_udid" >> "$GITHUB_OUTPUT"
+
+      # A changed lane list arms this validation group only. Later groups
+      # inherit the file but do not pre-boot their simulators.
+      - name: Pre-boot the selected scratch trial simulator
+        if: github.event_name == 'merge_group' && env.MERGE_GROUP_BASE_REF == 'refs/heads/ci/release-merge-queue-scratch' && env.RECOVERABLE == 'true' && startsWith(matrix.lane, 'ui-')
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TRIAL_BASE: ${{ github.event.merge_group.base_sha }}
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          selection=ios/ci/r1-class-a-boot-lanes.txt
+          changed=$(git diff --name-only "$TRIAL_BASE" "$EXPECTED_SHA" -- "$selection")
+          if [[ -z "$changed" || ! -f "$selection" ]]; then exit 0; fi
+          if ! grep -Fxq -- "$TEST_LANE" "$selection"; then exit 0; fi
+          echo "Pre-booting owned simulator $SIMULATOR_UDID for the $TEST_LANE recovery trial"
+          xcrun simctl boot "$SIMULATOR_UDID"
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
 
       - name: Boot shard-owned simulator
         id: boot
