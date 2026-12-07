@@ -517,6 +517,10 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   path skips backed by successful classification and requires the lab CLI
   and iOS checks to run for every group. Configure the ruleset separately
   with GitHub Actions as the check source and code-owner approval for CI changes.
+  The PR trigger does not include `edited`, because title or body edits would
+  cancel an in-flight policy run. After retargeting a PR to `release/1.1.0`,
+  push a new commit or close and reopen the PR, then confirm that
+  `merge-policy` passed on its current head before enqueueing.
 
   To run the script tests or documentation checker locally, install PyYAML
   into the active Python environment (a virtual environment is suitable):
