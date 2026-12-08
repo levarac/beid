@@ -4,8 +4,8 @@
 import notify
 import XCTest
 
-/// Trait overrides and UIWindow geometry are separate stimuli. Neither is
-/// evidence of a physical fold, a resized UIWindowScene, or BLE continuity.
+/// UIKit trait and frame overrides exercise the view hierarchy. A separate
+/// system gesture must change UIWindowScene geometry to exercise scene resize.
 final class AdaptiveContinuityUITests: XCTestCase {
   private let app = XCUIApplication()
   private var launched = false
@@ -28,6 +28,22 @@ final class AdaptiveContinuityUITests: XCTestCase {
     let stops: Int
     let finalizations: Int
     let savedRecord: String
+
+    var hasLaidOutRoot: Bool { width > 0 && abs(rootWidth - width) < 1 }
+
+    func sceneSizeDiffers(from previous: Receipt, by threshold: Double) -> Bool {
+      abs(sceneWidth - previous.sceneWidth) > threshold || abs(sceneHeight - previous.sceneHeight) > threshold
+    }
+
+    func hasSameLayout(as layout: Receipt) -> Bool {
+      command == layout.command && sizeClass == layout.sizeClass && hasLaidOutRoot &&
+        abs(width - layout.width) < 1 && abs(height - layout.height) < 1 &&
+        !sceneSizeDiffers(from: layout, by: 1)
+    }
+
+    func hasNewObservation(since layout: Receipt) -> Bool {
+      hasSameLayout(as: layout) && elapsed > layout.elapsed && observations > layout.observations
+    }
   }
 
   override func setUpWithError() throws {
@@ -44,7 +60,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
     let initial = try startRecording()
     let displayedBefore = try displayedElapsedSeconds()
     try exerciseLayoutChanges(from: initial) {
-      self.app.buttons["scan.stop-sensing"].assertHittable()
+      self.assertRecordingRoute()
     }
     XCTAssertGreaterThan(try displayedElapsedSeconds(), displayedBefore,
                          "The rendered TimelineView must advance as well as the session clock")
@@ -65,8 +81,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
     let retry = app.buttons["Try again"]
     retry.scrollToHittable(in: app)
     retry.tap()
-    try waitForReceipt { $0.phase == "recording" }
-    let resumed = try readReceipt()
+    let resumed = try waitForReceipt { $0.phase == "recording" }
     XCTAssertEqual(resumed.owner, initial.owner)
     XCTAssertEqual(resumed.session, initial.session)
     XCTAssertEqual(resumed.record, initial.record)
@@ -84,7 +99,9 @@ final class AdaptiveContinuityUITests: XCTestCase {
       self.app.alerts.buttons["Stop sensing"].assertHittable()
     }
     app.alerts.buttons["Cancel"].tap()
-    try assertContinuing(initial)
+    let afterCancel = try readReceipt()
+    try assertContinuing(initial, after: afterCancel)
+    assertRecordingRoute()
     XCTAssertGreaterThan(try displayedElapsedSeconds(), displayedBefore)
     try stopExactlyOnce(initial)
   }
@@ -127,7 +144,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
   }
 
   func testSystemWindowResizeKeepsRecordingWhereSupported() throws {
-    // Decided before launching (beid#878); checked again on the recorded width.
+    // Skip before launch when the device cannot supply the starting geometry.
     if UITestLayoutLimits.appWindowCannotReach(width: 600) {
       throw XCTSkip("System window resizing requires a wide starting window")
     }
@@ -136,30 +153,46 @@ final class AdaptiveContinuityUITests: XCTestCase {
       try stopExactlyOnce(initial)
       throw XCTSkip("System window resizing requires a wide starting window")
     }
-    let window = app.windows.firstMatch
+    assertRecordingRoute()
+    let displayedBefore = try displayedElapsedSeconds()
+    // The diagnostics window has no Stop button. Select the recording window
+    // through its content because XCTest does not expose the UIKit window ID.
+    let window = app.windows.containing(.button, identifier: "scan.stop-sensing").firstMatch
     window.assertExists()
+    let before = try readReceipt()
     // iPad windowing exposes a bottom-trailing resize affordance. Attempt a
     // system gesture, independently of our UIWindow-frame test hook above.
     window.coordinate(withNormalizedOffset: CGVector(dx: 0.995, dy: 0.995))
       .press(forDuration: 0.5, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.75)))
     if app.state != .runningForeground { app.activate() }
-    let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      guard let current = try? self.readReceipt() else { return false }
-      return abs(current.sceneWidth - initial.sceneWidth) > 10 || abs(current.sceneHeight - initial.sceneHeight) > 10
-    }, object: nil)
-    let outcome = XCTWaiter.wait(for: [resized], timeout: 8)
-    let hierarchy = XCTAttachment(string: app.debugDescription)
-    hierarchy.name = "system-window-resize-attempt"
-    hierarchy.lifetime = .keepAlways
-    add(hierarchy)
-    let geometry = XCTAttachment(string: try receiptText())
-    geometry.name = "system-window-resize-geometry"
-    geometry.lifetime = .keepAlways
-    add(geometry)
-    try assertContinuing(initial)
-    try stopExactlyOnce(initial)
-    guard outcome == .completed else {
+    guard let changed = matchingReceipt(timeout: 8, {
+      $0.sceneSizeDiffers(from: before, by: 10)
+    }) else {
+      attach("system-window-resize-attempt", app.debugDescription)
+      attach("system-window-resize-geometry", "Before: \(before)\nLatest: \(try receiptText())")
+      try stopExactlyOnce(initial)
       throw XCTSkip("The system resize gesture did not change UIWindowScene geometry on this simulator")
+    }
+    attach("system-window-resize-geometry", "Before: \(before)\nResized: \(changed)")
+    let layout = try waitForSettledSceneResize(from: before)
+    let observation = try assertContinuing(initial, after: layout)
+    attach("system-window-resize-post-layout-observation", "Layout: \(layout)\nLater observation: \(observation)")
+    assertRecordingRoute()
+    XCTAssertGreaterThan(try displayedElapsedSeconds(), displayedBefore)
+    try stopExactlyOnce(initial)
+  }
+
+  private func waitForSettledSceneResize(from before: Receipt) throws -> Receipt {
+    var previous: Receipt?
+    return try waitForReceipt { current in
+      guard current.sceneSizeDiffers(from: before, by: 10), current.hasLaidOutRoot else {
+        previous = nil
+        return false
+      }
+      defer { previous = current }
+      guard let previous else { return false }
+      // Two distinct receipts at the same size bracket the layout settling.
+      return current.hasSameLayout(as: previous) && current.elapsed > previous.elapsed
     }
   }
 
@@ -173,8 +206,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
     app.buttons["bluetooth.permission.continue"].tap()
     app.buttons["home.demo.join"].assertHittable()
     app.buttons["home.demo.join"].tap()
-    try waitForReceipt { $0.phase == "recording" && !$0.record.isEmpty && $0.observations > 0 }
-    let receipt = try readReceipt()
+    let receipt = try waitForReceipt { $0.phase == "recording" && !$0.record.isEmpty && $0.observations > 0 }
     XCTAssertNotNil(UUID(uuidString: receipt.owner))
     XCTAssertNotNil(UUID(uuidString: receipt.session))
     XCTAssertNotNil(UUID(uuidString: receipt.record))
@@ -188,40 +220,34 @@ final class AdaptiveContinuityUITests: XCTestCase {
     for command in ["compact", "regular", "narrow", "full", "compact", "restore"] {
       let before = try readReceipt()
       XCTAssertEqual(notify_post("org.levarac.beid.ui-test.adaptive.\(command)"), 0)
-      try waitForReceipt {
-        guard $0.command == command else { return false }
-        if command == "compact" || command == "regular" { return $0.sizeClass == command }
-        if command == "restore" { return $0.sizeClass == initial.sizeClass && abs($0.width - initial.width) < 1 }
-        return abs($0.rootWidth - $0.width) < 1
+      let layout = try waitForReceipt {
+        guard $0.command == command, $0.hasLaidOutRoot else { return false }
+        switch command {
+        case "compact", "regular": return $0.sizeClass == command && abs($0.width - before.width) < 1
+        case "narrow": return $0.width < before.width - 10
+        case "full": return $0.width > before.width + 10 && abs($0.width - initial.width) < 1
+        case "restore": return $0.sizeClass == initial.sizeClass && abs($0.width - initial.width) < 1
+        default: return false
+        }
       }
-      let after = try readReceipt()
-      switch command {
-      case "compact", "regular":
-        XCTAssertEqual(after.sizeClass, command)
-        XCTAssertEqual(after.width, before.width, accuracy: 1)
-      case "narrow":
-        XCTAssertLessThan(after.width, before.width - 10)
-        XCTAssertEqual(after.rootWidth, after.width, accuracy: 1)
-      case "full":
-        XCTAssertGreaterThan(after.width, before.width + 10)
-      case "restore":
-        XCTAssertEqual(after.sizeClass, initial.sizeClass)
-        XCTAssertEqual(after.width, initial.width, accuracy: 1)
-      default: break
-      }
+      XCTAssertFalse(layout.sceneSizeDiffers(from: before, by: 1), "The UIKit hook must leave scene size unchanged")
+      let observation = try assertContinuing(initial, after: layout)
       checkPresentation()
-      try assertContinuing(initial, advancingFrom: before)
-      let attachment = XCTAttachment(string: try receiptText())
-      attachment.name = "adaptive-\(command)"
-      attachment.lifetime = .keepAlways
-      add(attachment)
+      attach("adaptive-\(command)", "Layout: \(layout)\nLater observation: \(observation)")
     }
   }
 
-  private func assertContinuing(_ initial: Receipt, advancingFrom previous: Receipt? = nil) throws {
-    let previous = previous ?? initial
-    try waitForReceipt { $0.elapsed > previous.elapsed && $0.observations > previous.observations }
-    let current = try readReceipt()
+  @discardableResult
+  private func assertContinuing(_ initial: Receipt, after layout: Receipt) throws -> Receipt {
+    assertSameRecording(layout, as: initial)
+    // The matching layout receipt is the starting point for progress. It can
+    // already contain observations that arrived while the layout was changing.
+    let current = try waitForReceipt { $0.hasNewObservation(since: layout) }
+    assertSameRecording(current, as: initial)
+    return current
+  }
+
+  private func assertSameRecording(_ current: Receipt, as initial: Receipt) {
     XCTAssertEqual(current.owner, initial.owner, "Resizing must retain the session's coordinator")
     XCTAssertEqual(current.session, initial.session)
     XCTAssertEqual(current.record, initial.record)
@@ -231,13 +257,17 @@ final class AdaptiveContinuityUITests: XCTestCase {
     XCTAssertEqual(current.finalizations, initial.finalizations)
   }
 
+  private func assertRecordingRoute() {
+    app.navigationBars["Sensing"].assertExists()
+    app.buttons["scan.stop-sensing"].assertHittable()
+  }
+
   private func stopExactlyOnce(_ initial: Receipt) throws {
     app.buttons["scan.stop-sensing"].assertHittable()
     app.buttons["scan.stop-sensing"].tap()
     app.alerts.buttons["Stop sensing"].assertHittable()
     app.alerts.buttons["Stop sensing"].tap()
-    try waitForReceipt { $0.finalizations == 1 && $0.stops == 1 }
-    let stopped = try readReceipt()
+    let stopped = try waitForReceipt { $0.finalizations == 1 && $0.stops == 1 }
     XCTAssertEqual(stopped.owner, initial.owner)
     XCTAssertEqual(stopped.starts, 1)
     XCTAssertEqual(stopped.savedRecord, initial.record)
@@ -245,7 +275,11 @@ final class AdaptiveContinuityUITests: XCTestCase {
     app.buttons["Done"].tap()
     app.staticTexts["home.stopped.title"].assertExists()
     app.buttons["home.saved.view-record"].assertExists()
+    let now = app.tabButton("Now")
+    now.assertExists()
+    XCTAssertTrue(now.isSelected)
     let saved = try readReceipt()
+    XCTAssertEqual(saved.owner, initial.owner)
     XCTAssertEqual(saved.starts, 1)
     XCTAssertEqual(saved.stops, 1)
     XCTAssertEqual(saved.finalizations, 1)
@@ -271,29 +305,34 @@ final class AdaptiveContinuityUITests: XCTestCase {
     try JSONDecoder().decode(Receipt.self, from: Data(receiptText().utf8))
   }
 
-  private func waitForReceipt(_ condition: @escaping (Receipt) -> Bool) throws {
+  @discardableResult
+  private func waitForReceipt(_ condition: @escaping (Receipt) -> Bool) throws -> Receipt {
     app.staticTexts["adaptive.receipt"].assertExists()
-    var lastReceipt = "No receipt read"
+    let match = matchingReceipt(timeout: UITestWait.timeout, condition)
+    if match == nil {
+      attach("adaptive-wait-failure-receipt", (try? receiptText()) ?? "No receipt read")
+      attach("adaptive-wait-failure-hierarchy", app.debugDescription)
+    }
+    return try XCTUnwrap(match, "No matching continuity receipt within \(UITestWait.timeout) seconds")
+  }
+
+  private func matchingReceipt(timeout: TimeInterval, _ condition: @escaping (Receipt) -> Bool) -> Receipt? {
+    var match: Receipt?
     let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      do {
-        lastReceipt = try self.receiptText()
-        return condition(try JSONDecoder().decode(Receipt.self, from: Data(lastReceipt.utf8)))
-      } catch {
-        lastReceipt = String(describing: error)
+      guard let text = self.app.staticTexts["adaptive.receipt"].value as? String,
+            let current = try? JSONDecoder().decode(Receipt.self, from: Data(text.utf8)), condition(current) else {
         return false
       }
+      match = current
+      return true
     }, object: nil)
-    let outcome = XCTWaiter.wait(for: [expectation], timeout: UITestWait.timeout)
-    if outcome != .completed {
-      let receipt = XCTAttachment(string: lastReceipt)
-      receipt.name = "adaptive-wait-failure-receipt"
-      receipt.lifetime = .keepAlways
-      add(receipt)
-      let hierarchy = XCTAttachment(string: app.debugDescription)
-      hierarchy.name = "adaptive-wait-failure-hierarchy"
-      hierarchy.lifetime = .keepAlways
-      add(hierarchy)
-    }
-    XCTAssertEqual(outcome, .completed, lastReceipt)
+    return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed ? match : nil
+  }
+
+  private func attach(_ name: String, _ text: String) {
+    let attachment = XCTAttachment(string: text)
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 }
