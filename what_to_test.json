@@ -1,6 +1,10 @@
 [
   {
+    "language": "ja",
+    "text": "2 台で Record まで試せるようにした確認用ビルドです。前回のビルド 334 からの変更:\n- 同じイベントコードの端末を 1 台検知した時点で記録が始まるか(これまでは相手 3 台が必要でした)。2 台で同じコード parallax-sepolia-20261207-device を入れて近づけ、両方で記録中になり、Stop のあと Record が保存されるか\n- 1 台だけの時は検知待ちのままで、Stop のあと Record が作られないか\n- Organizer tools に保存済みの会場発信パックがある時、Venue broadcast が保存済みパックの確認を最初の操作として出すか。確認のあと Start broadcasting に進めるか\n- 会場発信の画面を開いている間、発信中は画面が自動で消えないか\nまだ入っていないもの: iPad の Records の 2 カラム表示、Account と Organizer tools の画面のヘッダーの統一。"
+  },
+  {
     "language": "en-US",
-    "text": "This build sends your signed attendance observations to the event's server while you take part, as Android already does. Join the test event from the nearby card, keep the app in front and the screen unlocked for about ten minutes next to the other test phones, and check that Recording starts and the record grows. Tell us if the app says it could not send, or if anything looks different from the last build."
+    "text": "A check build that lets two phones reach a Record. Changes since build 334:\n- Recording starts when a phone detects one other device using the same event code (three other devices were needed before). Enter the code parallax-sepolia-20261207-device on two phones, bring them close, and check that both show recording and that a Record is saved after Stop\n- A phone on its own keeps sensing, and no Record is created after Stop\n- When Organizer tools holds a saved venue pack, Venue broadcast offers checking the saved pack as the first action, and Start broadcasting follows the check\n- While the venue screen is open and broadcasting, the display stays awake\nNot in this build yet: the two-column Records layout on iPad, and consistent headers across the Account and Organizer tools screens."
   }
 ]
