@@ -11,21 +11,18 @@
 
 > ### What beid does
 >
-> beid records that a person was physically present at an event. It does this without identities:
-> two phones running beid near each other exchange rotating identifiers over Bluetooth Low Energy
-> and each signs an observation that the other was nearby. When enough mutual observations
-> accumulate, the app writes an attendance record into the user's local collection.
+> Nearby phones running beid exchange rotating identifiers over Bluetooth Low Energy. Each
+> phone can keep a local Record of the devices it detected during an event.
 >
-> ### Why this app needs a second device
+> ### What the app can detect
 >
-> **The core feature cannot be exercised by one device alone.** That is not a limitation we can
-> work around — it is the product. A record only exists because a *different* phone observed this
-> one. A single phone with no peer nearby will correctly show the "sensing" state and produce no
-> record, which is the honest result rather than a failure.
+> A single phone with no peers nearby stays on the sensing screen. Two phones can detect
+> each other. To begin recording, a phone must detect three other phones, either in one
+> observation window or as distinct devices over the session. In a group on its own,
+> that takes at least four phones, including the one doing the sensing.
 >
 > <VIDEO — 添付してからこの段落を使う。動画がまだ無いなら、この段落ごと削る。>
-> We have attached a video showing the complete flow between two devices at a real event:
-> joining, mutual sensing, the record appearing, and the record's detail.
+> The attached video shows two nearby phones joining the event and detecting each other.
 >
 > ### What you can verify on one device
 >
@@ -48,8 +45,8 @@
 >
 > ### Wallet (MetaMask)
 >
-> Connecting a crypto wallet is **optional** and is used for exactly one thing: signing an
-> attendance record so it is bound to a key the user controls. The app sells nothing, holds no
+> Connecting a crypto wallet is **optional** and is used for exactly one thing: signing a
+> local Record so it is bound to a key the user controls. The app sells nothing, holds no
 > funds, initiates no transfers, and contains no in-app purchases or cryptocurrency exchange.
 > Users who do not have a wallet use the event-code path above and are never blocked.
 >
@@ -60,8 +57,8 @@
 > per-event pseudonymous key, the rotating Bluetooth identifiers the device heard, the event
 > identifier and the time window. It carries no name, account, email, phone number, device
 > identifier, wallet address or location coordinates, and it is not used for tracking or
-> advertising. The server keeps accepted observations so anyone can verify the event's
-> attendance record later. Other outbound requests read public event definitions and verify an
+> advertising. The server keeps accepted observations so anyone can verify the devices’ published
+> observations later. Other outbound requests read public event definitions and verify an
 > event code.
 >
 > ### Contact
