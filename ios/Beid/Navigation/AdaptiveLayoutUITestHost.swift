@@ -124,7 +124,7 @@ struct AdaptiveLayoutUITestHost: UIViewRepresentable {
       controller.view.addSubview(receipt)
       overlay.isHidden = false
       receiptWindow = overlay
-      for name in ["compact", "regular", "narrow", "full", "restore"] {
+      for name in ["compact", "regular", "narrow", "records-narrow", "full", "restore"] {
         var token: Int32 = 0
         let status = notify_register_dispatch("org.levarac.beid.ui-test.adaptive.\(name)", &token, .main) { [weak self] _ in
           MainActor.assumeIsolated { self?.apply(name) }
@@ -147,6 +147,10 @@ struct AdaptiveLayoutUITestHost: UIViewRepresentable {
         // system resized UIWindowScene or entered iPad Split View.
         window.frame = CGRect(origin: originalFrame.origin,
                               size: CGSize(width: min(375, originalFrame.width - 32), height: originalFrame.height))
+      case "records-narrow":
+        // 335 pt leaves fewer than 324 pt for cards after compact margins.
+        window.frame = CGRect(origin: originalFrame.origin,
+                              size: CGSize(width: min(335, originalFrame.width - 32), height: originalFrame.height))
       case "full": window.frame = originalFrame
       case "restore":
         window.traitOverrides.remove(UITraitHorizontalSizeClass.self)

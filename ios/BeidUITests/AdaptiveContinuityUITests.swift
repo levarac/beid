@@ -136,7 +136,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
     }
     recordID.assertHittable()
     XCTAssertEqual(recordID.label, "Record ID \(initial.record)")
-    app.navigationBars.buttons.firstMatch.tap()
+    app.returnToRecords()
     app.tabButton("Now").tap()
     app.buttons["home.open-details"].assertHittable()
     app.buttons["home.open-details"].tap()

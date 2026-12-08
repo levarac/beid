@@ -4238,6 +4238,39 @@
         }
       }
     },
+    "Back to Records": {
+      "comment": "Clears the selected record or event in the two-pane Records screen.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to Records"
+          }
+        }
+      }
+    },
+    "Select a record": {
+      "comment": "Prompt to choose a saved record in the Records grid.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a record"
+          }
+        }
+      }
+    },
+    "Select an event": {
+      "comment": "Prompt to choose an event in the grouped Records list.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select an event"
+          }
+        }
+      }
+    },
     "Record view options": {
       "comment": "Title and accessibility label of the Records toolbar menu that switches between all records and records by event.",
       "localizations": {

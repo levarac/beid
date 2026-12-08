@@ -489,7 +489,7 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertTrue(app.scrollViews["records.grid"].waitForExistence(timeout: 5))
     app.selectRecordsGrouping("By event")
     app.scrollViews["records.events"].assertExists()
-    XCTAssertTrue(app.navigationBars.staticTexts["Records"].exists)
+    XCTAssertTrue(app.recordsTitle.exists)
     XCTAssertTrue(app.buttons["home.account"].isHittable)
     XCTAssertTrue(app.buttons["home.past-event.ACTIVE-EVENT"].exists)
     app.tabButton("Now").tap()
@@ -578,7 +578,7 @@ final class NowNavigationUITests: XCTestCase {
     app.selectRecordsGrouping("By event")
     app.scrollViews["records.events"].assertExists()
     explanation.assertHittable()
-    XCTAssertTrue(app.navigationBars.staticTexts["Records"].exists)
+    XCTAssertTrue(app.recordsTitle.exists)
     XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.past-event.")).count, 0)
     app.selectRecordsGrouping("All records")
     app.scrollViews["records.grid"].assertExists()
@@ -604,14 +604,14 @@ final class NowNavigationUITests: XCTestCase {
     byEvent.tap()
     byEvent.assertDisappears()
     app.scrollViews["records.events"].assertExists()
-    XCTAssertTrue(app.navigationBars.staticTexts["Records"].exists)
+    XCTAssertTrue(app.recordsTitle.exists)
     options.tap()
     XCTAssertTrue(byEvent.isSelected)
     XCTAssertFalse(allRecords.isSelected)
     allRecords.tap()
     allRecords.assertDisappears()
     app.scrollViews["records.grid"].assertExists()
-    XCTAssertTrue(app.navigationBars.staticTexts["Records"].exists)
+    XCTAssertTrue(app.recordsTitle.exists)
     // DESIGN.md requires a 44x44 pt touch region. The accessibility frame is not
     // a hit-area measurement, so tap the four corners (inset 2 points) of a
     // 44x44 region centered on the button; a smaller hit target misses the menu.
@@ -674,16 +674,17 @@ final class NowNavigationUITests: XCTestCase {
     let tile = repeatedEvent.firstMatch
     let parentRecordID = String(tile.identifier.dropFirst("records.record.".count))
     tile.tap()
-    app.scrollViews["proof.detail.content"].assertExists()
+    let proofDetail = app.scrollViews["proof.detail.content"]
+    proofDetail.assertExists()
     let sessions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record.session."))
-    sessions.firstMatch.scrollToHittable(in: app)
+    sessions.firstMatch.scrollToHittable(in: app, within: proofDetail)
     XCTAssertEqual(sessions.count, 2, "Both stored sessions must remain accessible from the event record")
     let identifiers = sessions.allElementsBoundByIndex.map(\.identifier)
     XCTAssertEqual(Set(identifiers).count, 2)
     XCTAssertTrue(identifiers.contains("record.session.\(parentRecordID)"))
     for identifier in identifiers {
       let session = app.buttons[identifier]
-      session.scrollToHittable(in: app)
+      session.scrollToHittable(in: app, within: proofDetail)
       session.tap()
       app.staticTexts["observation-detail.title"].assertExists()
       app.staticTexts["observation-detail.unavailable"].assertExists()
@@ -693,25 +694,27 @@ final class NowNavigationUITests: XCTestCase {
         XCTAssertFalse(ownRecord.exists, "Back already leads to this session's record")
       } else {
         XCTAssertTrue(ownRecord.exists, "A different session must link to its own record")
-        ownRecord.scrollToHittable(in: app)
+        let observation = app.scrollViews.containing(.staticText, identifier: "observation-detail.title").firstMatch
+        ownRecord.scrollToHittable(in: app, within: observation)
         ownRecord.tap()
         app.scrollViews["proof.detail.content"].assertExists()
         app.staticTexts.matching(NSPredicate(format: "label == %@", "Record ID \(sessionRecordID)")).firstMatch.assertExists()
-        app.navigationBars.buttons.firstMatch.tap()
+        app.popRecordsDetail()
         app.staticTexts["observation-detail.title"].assertExists()
       }
-      app.navigationBars.buttons.firstMatch.tap()
+      app.popRecordsDetail()
       app.scrollViews["proof.detail.content"].assertExists()
       app.staticTexts.matching(NSPredicate(format: "label == %@", "Record ID \(parentRecordID)")).firstMatch.assertExists()
     }
-    app.navigationBars.buttons.firstMatch.tap()
+    app.returnToRecords()
     app.openRecordsByEvent()
     app.buttons["home.past-event.DEVCON-BANGKOK"].assertHittable()
     app.buttons["home.past-event.DEVCON-BANGKOK"].tap()
     app.buttons["event-detail.observation.1"].assertHittable()
     app.buttons["event-detail.observation.1"].tap()
     let ownRecord = app.buttons["View this session's record"]
-    ownRecord.scrollToHittable(in: app)
+    let observation = app.scrollViews.containing(.staticText, identifier: "observation-detail.title").firstMatch
+    ownRecord.scrollToHittable(in: app, within: observation)
     ownRecord.tap()
     app.scrollViews["proof.detail.content"].assertExists()
     let recordID = String(identifiers[0].dropFirst("record.session.".count))
