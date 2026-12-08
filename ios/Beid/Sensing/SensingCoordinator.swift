@@ -2314,8 +2314,8 @@ final class SensingCoordinator: ObservableObject {
     )
 
     // `result.confirmedEvent` is checked first, ahead of
-    // `transitionedToEventFound`: when both are true (the DEBUG
-    // `-beid-threshold-override 1` edge case — see `ScanDetectionResult`'s
+    // `transitionedToEventFound`: when both are true (the
+    // one-peer default — see `ScanDetectionResult`'s
     // doc comment), `phase` moves straight from `.sensing` to `.recording`
     // and is never published as `.eventFound` in between. Pre-#116, native
     // code published the intermediate `.eventFound` value first (via the
