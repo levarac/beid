@@ -237,20 +237,19 @@ private struct AccountBluetoothRow: View {
 /// Sheet wrapper around `EventCodeEntryView` (in `.accountSheet` mode) for
 /// the Account sheet's "Join event" action. Unlike `EventCodeEntryView`'s
 /// onboarding usage, success here just dismisses the sheet — it does not
-/// advance `coordinator.screen`. No secondary action; Cancel in the toolbar
-/// is the escape hatch instead. No `navigationTitle`: the hero header inside
-/// `EventCodeEntryView` already states "Enter Event Code", so a nav bar
-/// title would just repeat it.
+/// advance `coordinator.screen`. This nested task uses a system title and
+/// Cancel in its toolbar.
 private struct EventCodeEntrySheetView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
 
   var body: some View {
     NavigationStack {
       EventCodeEntryView(mode: .accountSheet)
+        .navigationTitle("Enter event code")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            BeidTextControl("Cancel", accessibilityLabel: "Cancel", role: .cancel) {
+            Button("Cancel", role: .cancel) {
               // Direct property write, not through AccountSheetView's
               // custom cancelling `Binding` — cancel synchronously here too
               // (beid#258 P1-1 round-3 fix).
@@ -258,7 +257,6 @@ private struct EventCodeEntrySheetView: View {
               coordinator.eventCodeEntrySheetPresented = false
             }
           }
-          .beidWithoutSharedBackground()
         }
     }
     .tint(DS.Color.actionPrimary)

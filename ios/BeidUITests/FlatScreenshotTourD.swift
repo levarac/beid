@@ -33,8 +33,9 @@ final class FlatScreenshotTourD: XCTestCase {
     let originalFrame = accountBar.frame
     app.buttons["Organizer tools"].tap()
     app.buttons["organizer.venueBroadcast"].assertHittable()
-    let bar = app.navigationBars.firstMatch
+    let bar = app.navigationBars["Organizer tools"]
     XCTAssertTrue(bar.staticTexts["Organizer tools"].exists)
+    XCTAssertFalse(app.staticTexts["Organizer"].exists, "The navigation title is the page title")
     XCTAssertEqual(bar.frame.minY, originalFrame.minY, accuracy: 1)
     XCTAssertEqual(bar.frame.width, originalFrame.width, accuracy: 1)
     XCTAssertFalse(bar.buttons["Done"].exists)
@@ -256,6 +257,12 @@ final class FlatScreenshotTourD: XCTestCase {
 
   func testVenueBroadcastQRFirstShowsRegistrarAndTwoTimingRows() {
     openVenue(frame: "14b")
+    let bar = app.navigationBars["Venue broadcast"]
+    bar.staticTexts["Venue broadcast"].assertExists()
+    XCTAssertFalse(app.staticTexts["Venue\nbroadcast"].exists, "The navigation title is the page title")
+    let back = bar.buttons.firstMatch
+    back.assertHittable()
+    attachScreenshot("venue-broadcast-navigation-bar")
     let scan = app.buttons["Scan QR code"]
     let paste = app.buttons["venue.showLink"]
     XCTAssertTrue(scan.isHittable)
@@ -269,6 +276,62 @@ final class FlatScreenshotTourD: XCTestCase {
     XCTAssertLessThan(until.frame.maxY, remaining.frame.minY)
     paste.tap()
     XCTAssertTrue(app.descendants(matching: .any)["Venue link"].exists)
+    back.tap()
+    app.navigationBars["Organizer tools"].assertExists()
+  }
+
+  func testOrganizerAndVenueTitlesAtLargestTextSize() {
+    openAccount(extraArguments: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ])
+    let organizerRow = app.buttons["Organizer tools"]
+    let list = app.collectionViews.firstMatch
+    let accountBar = app.navigationBars["Account"]
+    let footer = app.staticTexts["account.version.value"]
+    organizerRow.assertExists()
+    footer.assertExists()
+    let listFrame = list.frame
+    let top = accountBar.frame.maxY
+    let viewport = CGRect(x: listFrame.minX, y: top, width: listFrame.width, height: footer.frame.minY - top)
+    let listOrigin = list.coordinate(withNormalizedOffset: .zero)
+    var visibleRow = organizerRow.frame.intersection(viewport)
+    for _ in 0..<4 {
+      if visibleRow.height >= 44 { break }
+      let drag = listOrigin.withOffset(CGVector(dx: viewport.width / 2, dy: viewport.midY - listFrame.minY))
+      let direction: CGFloat = organizerRow.frame.midY > viewport.midY ? -1 : 1
+      let end = drag.withOffset(CGVector(dx: 0, dy: direction * min(100, viewport.height / 4)))
+      drag.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+      guard organizerRow.exists else {
+        XCTFail("A short drag moved Organizer tools out of the Account list")
+        return
+      }
+      visibleRow = organizerRow.frame.intersection(viewport)
+    }
+    guard visibleRow.height >= 44 else {
+      XCTFail("Organizer tools must expose a tappable portion between the Account bar and footer")
+      return
+    }
+    listOrigin.withOffset(CGVector(
+      dx: visibleRow.midX - listFrame.minX,
+      dy: visibleRow.midY - listFrame.minY
+    )).tap()
+
+    let organizerBar = app.navigationBars["Organizer tools"]
+    organizerBar.staticTexts["Organizer tools"].assertExists()
+    attachScreenshot("organizer-ax5")
+
+    let venue = app.buttons["organizer.venueBroadcast"]
+    venue.scrollToHittable(in: app)
+    venue.tap()
+    let venueBar = app.navigationBars["Venue broadcast"]
+    venueBar.staticTexts["Venue broadcast"].assertExists()
+    attachScreenshot("venue-broadcast-ax5")
+    let hierarchy = XCTAttachment(string: app.debugDescription)
+    hierarchy.name = "venue-broadcast-ax5-accessibility-tree"
+    hierarchy.lifetime = .keepAlways
+    add(hierarchy)
+    venueBar.buttons.firstMatch.tap()
+    organizerBar.staticTexts["Organizer tools"].assertExists()
   }
 
   func testSavedVenuePackChecksBeforeExplicitStartAndReturnsToSavedOnStop() {
@@ -301,7 +364,8 @@ final class FlatScreenshotTourD: XCTestCase {
     XCTAssertFalse(event.exists)
     XCTAssertFalse(stop.exists)
 
-    app.navigationBars.firstMatch.buttons.firstMatch.tap()
+    app.navigationBars["Venue broadcast"].buttons.firstMatch.tap()
+    app.navigationBars["Organizer tools"].assertExists()
     let shortcut = app.buttons["organizer.checkSavedPack"]
     shortcut.assertHittable()
     shortcut.tap()

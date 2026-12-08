@@ -1162,6 +1162,7 @@ private struct HomeEventCodeEntrySheet: View {
   var body: some View {
     NavigationStack {
       EventCodeEntryView(mode: .home)
+        .navigationTitle("Enter event code")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {

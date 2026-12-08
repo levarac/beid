@@ -27,28 +27,21 @@ struct VenueSignedServingView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        Text("Organizer tools · iOS only")
-          .beidTextStyle(DS.Font.Library.labelMono10)
-          .foregroundStyle(DS.Color.textSecondary)
-          .padding(.bottom, DS.Space.s)
-        Text("Venue\nbroadcast")
-          .beidTextStyle(DS.Font.Library.display52)
-          .foregroundStyle(DS.Color.textPrimary)
-          .fixedSize(horizontal: false, vertical: true)
         Text("Check the event in a saved or new pack before starting this device's broadcast.")
           .beidTextStyle(DS.Font.Library.body15)
           .foregroundStyle(DS.Color.textSecondary)
-          .padding(.top, DS.Space.m)
           .padding(.bottom, DS.Space.m)
         linkSection
         statusSection
       }
+      .padding(.top, DS.Layout.utilityContentTopInset)
       .frame(maxWidth: DS.Layout.stateContentMaxWidth, alignment: .leading)
       .padding(.horizontal, DS.Space.pageMargin)
       .padding(.bottom, DS.Space.l)
       .frame(maxWidth: .infinity)
     }
     .background(DS.Color.surfaceCanvas)
+    .navigationTitle("Venue broadcast")
     .navigationBarTitleDisplayMode(.inline)
     .toolbarBackground(DS.Color.surfaceCanvas, for: .navigationBar)
     .toolbarColorScheme(.light, for: .navigationBar)

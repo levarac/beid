@@ -191,6 +191,8 @@ enum DS {
   // Readable-width limits for adaptive iPad layouts. Compact width keeps the
   // screen's existing edge-to-edge treatment; regular width uses these caps.
   enum Layout {
+    /// Space between an inline utility navigation bar and its content.
+    static let utilityContentTopInset: CGFloat = Space.m
     /// Maximum readable width for state screens and their primary CTA.
     static let stateContentMaxWidth: CGFloat = 600
     /// Maximum width for collection content in regular horizontal size classes.

@@ -123,17 +123,9 @@ struct OrganizerToolsView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        Text("iOS only")
-          .beidTextStyle(DS.Font.Library.labelMono10)
-          .foregroundStyle(DS.Color.textSecondary)
-          .padding(.bottom, DS.Space.s)
-        Text("Organizer")
-          .beidTextStyle(DS.Font.Library.display52)
-          .foregroundStyle(DS.Color.textPrimary)
         Text("Tools for the venue side. Attendees never need these.")
           .beidTextStyle(DS.Font.Library.body15)
           .foregroundStyle(DS.Color.textSecondary)
-          .padding(.top, DS.Space.m)
           .padding(.bottom, DS.Space.m)
 
         Rectangle()
@@ -171,6 +163,7 @@ struct OrganizerToolsView: View {
           .frame(height: DS.Size.hairline)
         savedPackSection
       }
+      .padding(.top, DS.Layout.utilityContentTopInset)
       .frame(maxWidth: DS.Layout.stateContentMaxWidth, alignment: .leading)
       .padding(.horizontal, DS.Space.pageMargin)
       .frame(maxWidth: .infinity)

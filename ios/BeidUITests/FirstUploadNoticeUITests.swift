@@ -140,7 +140,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
   func testExistingModalsKeepTheirPresentationUntilDismissed() async throws {
     for modal in [
       ("account", "home.account", "account.aboutSensing", "Done"),
-      ("eventCode", "firstUpload.fixture.eventCode", "eventCode.title", "Cancel"),
+      ("eventCode", "firstUpload.fixture.eventCode", "Enter event code", "Cancel"),
       ("welcome", "welcome.howItWorks", "aboutSensing.whatWeSend", "Done")
     ] {
       let (app, receiver) = try await launch(mode: modal.0)
@@ -150,6 +150,8 @@ final class FirstUploadNoticeUITests: XCTestCase {
       opener.tap()
       if modal.0 == "welcome" {
         app.buttons[modal.3].assertHittable()
+      } else if modal.0 == "eventCode" {
+        app.navigationBars[modal.2].staticTexts[modal.2].assertExists()
       } else {
         app.descendants(matching: .any)[modal.2].assertExists()
       }

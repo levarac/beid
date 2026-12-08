@@ -777,7 +777,7 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertGreaterThanOrEqual(code.frame.height, 48)
     XCTAssertFalse(app.buttons["fixture.now.advance29"].exists)
     code.tap()
-    XCTAssertTrue(app.staticTexts["eventCode.title"].waitForExistence(timeout: 5))
+    app.navigationBars["Enter event code"].staticTexts["Enter event code"].assertExists()
   }
 
   func testCaptureSignalLossShowsResumeGuidance() {
