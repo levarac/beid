@@ -71,22 +71,45 @@ final class FlatScreenshotTourD: XCTestCase {
     app.navigationBars["Account"].buttons["Done"].assertHittable()
   }
 
-  func testAccountSheetKeepsItsHeightWhenOpeningOrganizerTools() {
+  func testAccountSheetKeepsItsHeightWhenOpeningOrganizerTools() throws {
     openAccount()
-    let done = app.navigationBars["Account"].buttons["Done"]
-    done.assertHittable()
-    let accountTop = app.navigationBars["Account"].frame.minY
-    let viewport = app.windows.firstMatch.frame
-    XCTAssertLessThan(accountTop, viewport.minY + viewport.height / 4,
-                      "Account should open at full height")
+    let accountBar = app.navigationBars["Account"]
+    accountBar.buttons["Done"].assertHittable()
+    let window = app.windows.firstMatch
+    let viewport = window.frame
+    let accountSheet = try accountSheetFrame(in: window)
+    let geometryTolerance: CGFloat = 1
+
+    if app.hasRegularWidthLayout {
+      XCTAssertTrue(viewport.contains(accountSheet), "The form sheet must fit the app window")
+      XCTAssertLessThan(accountSheet.width, viewport.width, "The form sheet must be inset horizontally")
+      XCTAssertLessThan(accountSheet.height, viewport.height, "The form sheet must be inset vertically")
+      XCTAssertEqual(accountSheet.midX, viewport.midX, accuracy: geometryTolerance)
+      XCTAssertEqual(accountSheet.midY, viewport.midY, accuracy: geometryTolerance)
+    } else {
+      XCTAssertLessThan(accountBar.frame.minY, viewport.minY + viewport.height / 4,
+                        "Account should open at full height in a compact window")
+    }
+
     let organizer = app.buttons["Organizer tools"]
     organizer.assertHittable()
     organizer.tap()
     app.buttons["organizer.venueBroadcast"].assertHittable()
-    let destinationBar = app.navigationBars.firstMatch
-    XCTAssertTrue(destinationBar.exists)
-    XCTAssertEqual(destinationBar.frame.minY, accountTop, accuracy: 36,
-                   "The sheet must already be at full height before pushing Organizer tools")
+    app.navigationBars["Organizer tools"].assertExists()
+    let organizerSheet = try accountSheetFrame(in: window)
+    XCTAssertEqual(organizerSheet.minY, accountSheet.minY, accuracy: geometryTolerance,
+                   "Pushing Organizer tools must preserve the sheet top")
+    XCTAssertEqual(organizerSheet.height, accountSheet.height, accuracy: geometryTolerance,
+                   "Pushing Organizer tools must preserve the sheet height")
+
+    let geometry = XCTAttachment(string: """
+      Window: \(viewport)
+      Account: \(accountSheet)
+      Organizer tools: \(organizerSheet)
+      """)
+    geometry.name = "Account sheet frames"
+    geometry.lifetime = .keepAlways
+    add(geometry)
   }
 
   func testAccountRemovesWalletRowsEvenWithLegacyConnectedFixture() {
@@ -479,6 +502,25 @@ final class FlatScreenshotTourD: XCTestCase {
       let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: scan)
       XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
     }
+  }
+
+  private func accountSheetFrame(in window: XCUIElement) throws -> CGRect {
+    // UIKit exposes the grabber as a direct child of the sheet container.
+    // Read that container's AX frame so the navigation bar inset is excluded.
+    func sheetFrames(in node: any XCUIElementSnapshot) -> [CGRect] {
+      let children = node.children
+      if node.elementType == .other,
+         children.contains(where: { $0.elementType == .button && $0.label == "Sheet Grabber" }) {
+        return [node.frame]
+      }
+      return children.flatMap { sheetFrames(in: $0) }
+    }
+
+    let frames = try sheetFrames(in: window.snapshot())
+    XCTAssertEqual(frames.count, 1, "Expected one Account sheet container")
+    let frame = try XCTUnwrap(frames.first)
+    XCTAssertFalse(frame.isEmpty, "The Account sheet must have a visible frame")
+    return frame
   }
 
   private func openAccount(extraArguments: [String] = []) {
