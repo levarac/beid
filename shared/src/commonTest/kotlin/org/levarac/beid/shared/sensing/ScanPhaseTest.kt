@@ -143,9 +143,8 @@ class ScanPhaseTest {
     }
 
     /**
-     * With `eventConfirmThreshold == 1` (only reachable via the DEBUG
-     * `-beid-threshold-override` launch argument today), the very first
-     * detection both moves `.sensing -> .eventFound` and immediately
+     * With `eventConfirmThreshold == 1`, the first detection both moves
+     * `.sensing -> .eventFound` and immediately
      * confirms — matching iOS's `handleDetection` calling `beginEventFound`
      * then `observe` for the same detection.
      */

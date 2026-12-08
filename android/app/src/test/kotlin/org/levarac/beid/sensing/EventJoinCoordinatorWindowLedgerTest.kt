@@ -2,6 +2,7 @@ package org.levarac.beid.sensing
 
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -15,6 +16,9 @@ import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
 import org.levarac.beid.shared.report.createUnsentWindowObservationRecoveryInput
 import org.levarac.beid.shared.report.reconcileUnsentWindowLedgerAfterRelaunch
+import org.levarac.parallax.observation.ObservationPreparationResult
+import org.levarac.parallax.observation.createMutualSensingWindowEvidence
+import org.levarac.parallax.observation.prepareMutualSensingObservation
 
 /**
  * Window bookkeeping around the join gate (beid#374).
@@ -64,8 +68,10 @@ class EventJoinCoordinatorWindowLedgerTest {
     @Test
     fun theJoinedEventIdentityReachesTheBytesTheHostSigns() = runTest {
         val directory = Files.createTempDirectory("window-signed-identity").toFile()
+        val windowId = java.util.UUID.fromString("00112233-4455-6677-8899-aabbccddeeff")
+        val finalizedAt = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS.toDouble() / 1_000.0
         val owner = WindowObservationRuntimeOwner(
-            newWindowId = { java.util.UUID.fromString("00112233-4455-6677-8899-aabbccddeeff") },
+            newWindowId = { windowId },
             ledgerInstanceId = { "000102030405060708090a0b0c0d0e0f" },
         )
         val cryptography = vectorCryptography()
@@ -74,22 +80,24 @@ class EventJoinCoordinatorWindowLedgerTest {
         owner.acquire(
             filesDir = directory,
             cryptography = cryptography,
-            nowEpochSeconds = { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS.toDouble() / 1_000.0 },
+            nowEpochSeconds = { finalizedAt },
         ).recoverAfterRelaunch()
         val engine = FakeEventJoinEngine()
         val registry = FakeNearbyEventRegistry()
         val coordinator = coordinator(engine, directory, owner, cryptography, registry)
         joinPromotedVectorEvent(coordinator, engine, registry, DEFINITION_A, BLOCK_A)
-        emitRecordingWindow(engine)
+        val firstDetectionEnin = NearbyEventPromotionFixture.ENIN - 1
+        engine.emitDetection(firstDetectionEnin, RPID_ONE, "device-1", REPORTER_RPID)
+        assertFalse(cryptography.calls.any { it is FakeSensingCryptography.Call.SignWindowReport })
 
         // The canned signature cannot verify for a structure the conformance
         // vector was not signed over. Everything this test asserts happened
         // before that point.
         runCatching { coordinator.leaveEvent() }
 
-        val sign = cryptography.calls
-            .filterIsInstance<FakeSensingCryptography.Call.SignWindowReport>()
-            .single()
+        val signingCalls = cryptography.calls.filterIsInstance<FakeSensingCryptography.Call.SignWindowReport>()
+        assertEquals(1, signingCalls.size, "leaving after one detection must sign the first eligible window once")
+        val sign = signingCalls.single()
         assertEquals(NearbyEventPromotionFixture.EVENT_ID_HEX, sign.eventCode)
         val signatureStructureHex = sign.bytes.toHexString()
         assertTrue(
@@ -99,6 +107,26 @@ class EventJoinCoordinatorWindowLedgerTest {
         assertTrue(
             DEFINITION_A in signatureStructureHex,
             "the definition digest the capability carried must reach those bytes too",
+        )
+        val expectedEvidence = requireNotNull(
+            createMutualSensingWindowEvidence(
+                idHex = windowId.toString().replace("-", ""),
+                eventIdHex = NearbyEventPromotionFixture.EVENT_ID_HEX,
+                eventDefinitionDigestHex = DEFINITION_A,
+                observerHex = PUBLIC_KEY,
+                finalizedAt = finalizedAt,
+                reporterRpidHex = REPORTER_RPID,
+                enin = firstDetectionEnin,
+                observedRpidHexes = listOf(RPID_ONE),
+            ),
+        )
+        val expected = assertIs<ObservationPreparationResult.Eligible>(
+            prepareMutualSensingObservation(expectedEvidence),
+        )
+        assertContentEquals(
+            expected.prepared.signatureStructure.toByteArray(),
+            sign.bytes,
+            "the window signer must receive the first detection's ENIN and its single observed RPID",
         )
         // No absence assertion here on purpose: only DEFINITION_A is ever
         // joined in this test, so asserting DEFINITION_B's absence could not
@@ -215,12 +243,6 @@ class EventJoinCoordinatorWindowLedgerTest {
         ledgerFilesDir = directory,
         windowObservationRuntimeOwner = owner,
     )
-
-    private fun emitRecordingWindow(engine: FakeEventJoinEngine) {
-        engine.emitDetection(6_000_000, RPID_ONE, "device-1", REPORTER_RPID)
-        engine.emitDetection(6_000_000, RPID_TWO, "device-2", REPORTER_RPID)
-        engine.emitDetection(6_000_000, RPID_ONE, "device-3", REPORTER_RPID)
-    }
 
     private fun vectorCryptography(): FakeSensingCryptography = FakeSensingCryptography(
         eventSigningPublicKeyResult = PUBLIC_KEY.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
