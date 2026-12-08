@@ -348,7 +348,7 @@ final class SensingCryptographyTests: XCTestCase {
           eventIdHash: EventIdHash.compute(eventCode: event.id),
           eventSigningPublicKey: eventSigningPublicKey,
           eninStart: 1,
-          eninEnd: UInt64(BeidConfig.eventConfirmThreshold + 1)
+          eninEnd: 4 // The golden demo advances four observation windows.
         ),
       ]
     )

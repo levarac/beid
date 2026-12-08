@@ -316,6 +316,7 @@ final class SensingCoordinatorTests: XCTestCase {
   /// `handleDetection` had been called directly after construction, once
   /// `isLedgerLoading` becomes `false`.
   func testDetectionsArrivingDuringLoadingWindowAreQueuedAndReplayedInOrder() async {
+    useThreePeerRecordingThreshold()
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("sensing-coordinator-loading-test-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -411,6 +412,7 @@ final class SensingCoordinatorTests: XCTestCase {
   /// function beid#189 removed; fixed to name the function this test
   /// actually exercises.
   func testOwnerKeyMismatchCheckCompletesDuringBackgroundLoadBeforeQueuedDetectionDrains() async {
+    useThreePeerRecordingThreshold()
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("sensing-coordinator-owner-key-loading-test-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -642,6 +644,7 @@ final class SensingCoordinatorTests: XCTestCase {
   /// counts — proving the phase the coordinator lands on isn't a native
   /// value that merely happens to agree with shared today.
   func testConfirmationDecisionMatchesBeidSharedKitForTheSameCounts() {
+    useThreePeerRecordingThreshold()
     let coordinator = makeIsolatedSensingCoordinator(for: self)
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "TEST-RUNTIME-AUTHORITY")

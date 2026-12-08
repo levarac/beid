@@ -16,10 +16,11 @@
 >
 > ### What the app can detect
 >
-> A single phone with no peers nearby stays on the sensing screen. Two phones can detect
-> each other. To begin recording, a phone must detect three other phones, either in one
-> observation window or as distinct devices over the session. In a group on its own,
-> that takes at least four phones, including the one doing the sensing.
+> A single phone stays on the sensing screen when it has no nearby peers. A phone starts
+> recording as soon as it detects one other phone using the same event code. Two phones
+> in total are enough. A local Record describes what that phone detected. A public mutual
+> relation requires accepted observations in both directions in the same event, definition
+> and time window. These observations identify devices and do not establish who attended.
 >
 > <VIDEO — 添付してからこの段落を使う。動画がまだ無いなら、この段落ごと削る。>
 > The attached video shows two nearby phones joining the event and detecting each other.

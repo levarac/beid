@@ -124,6 +124,7 @@ final class DeviceCountTests: XCTestCase {
   /// the window arm by not clearing at boundaries, the device arm by keying on
   /// the rotating identifier. This test fails in both cases.
   func testOneLingeringDeviceNeverSatisfiesTheConfirmThresholdOnItsOwn() {
+    useThreePeerRecordingThreshold()
     let (coordinator, _) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-DEVICE-COUNT-THRESHOLD")
 
@@ -173,6 +174,7 @@ final class DeviceCountTests: XCTestCase {
   /// a single `WindowReport` is ever produced, which a naive fix would have
   /// signed and persisted the moment the false confirm fired.
   func testOneLingeringDeviceAcrossManyPreConfirmationWindowsNeverInflatesCoPresenceCount() {
+    useThreePeerRecordingThreshold()
     let (coordinator, store) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-DEVICE-COUNT-CO-PRESENCE-REGRESSION")
 
@@ -258,6 +260,7 @@ final class DeviceCountTests: XCTestCase {
   /// Such an observation cannot be attributed to a device, so it must not
   /// enter the device count — including when it is the only thing observed.
   func testObservationsWithoutADisplayIdNeverEnterTheDeviceCount() {
+    useThreePeerRecordingThreshold()
     let (coordinator, _) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-DEVICE-COUNT-NO-DISPLAY-ID")
 
@@ -416,6 +419,7 @@ final class DeviceCountTests: XCTestCase {
   /// is the clearest statement that this counter is a coverage signal and not
   /// an input to any decision.
   func testOneUnidentifiedDeviceLingeringAcrossWindowsStillConfirmsNothing() {
+    useThreePeerRecordingThreshold()
     let (coordinator, _) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-SPLIT-LINGERING-UNIDENTIFIED")
 
@@ -450,6 +454,7 @@ final class DeviceCountTests: XCTestCase {
   /// truthfully that each device was alone in its own window. The gate decides
   /// whether to observe; the reports carry what was observed.
   func testDevicesSeenOneAtATimeInSeparateWindowsConfirmViaTheDistinctDeviceArm() {
+    useThreePeerRecordingThreshold()
     let (coordinator, _) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-SPLIT-SEQUENTIAL-DEVICES")
 
@@ -486,6 +491,7 @@ final class DeviceCountTests: XCTestCase {
   /// fix, this test asserted `threshold` reports, one per pre-confirmation
   /// window; that was exactly the over-reporting bug #114 closes.
   func testTheWindowReportAtASequentialConfirmationStillShowsOneDevicePerWindow() {
+    useThreePeerRecordingThreshold()
     let (coordinator, store) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-SPLIT-SEQUENTIAL-REPORTS")
 

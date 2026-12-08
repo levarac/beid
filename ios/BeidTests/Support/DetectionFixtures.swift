@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import XCTest
+@testable import Beid
 
 /// Shapes for driving `SensingCoordinator.handleDetection(enin:rpid:detectedDisplayId:)`
 /// in tests.
@@ -25,5 +27,21 @@ enum DetectionFixture {
   /// changes every window.
   static func rotatingRpid(device index: Int, enin: Int) -> String {
     "rpid-device-\(index)-enin-\(enin)"
+  }
+}
+
+extension XCTestCase {
+  /// Keep a real interval between detection and recording for tests of that interval.
+  @MainActor
+  func useThreePeerRecordingThreshold() {
+    #if DEBUG
+    let previous = BeidConfig.eventConfirmThresholdOverrideForTesting
+    BeidConfig.eventConfirmThresholdOverrideForTesting = 3
+    addTeardownBlock { @MainActor in
+      BeidConfig.eventConfirmThresholdOverrideForTesting = previous
+    }
+    #else
+    XCTFail("The three-peer test fixture requires a Debug host.")
+    #endif
   }
 }
