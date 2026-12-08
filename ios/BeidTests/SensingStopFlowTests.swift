@@ -1149,6 +1149,7 @@ final class SensingStopFlowTests: XCTestCase {
   }
 
   func testStopDuringDetectingRequiresConfirmationAndKeepPreservesSession() async {
+    useThreePeerRecordingThreshold()
     let engine = RecordingEventJoinControl()
     let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: engine)
     let app = makeCoordinator(sensingCoordinator: sensing)
@@ -1172,6 +1173,7 @@ final class SensingStopFlowTests: XCTestCase {
   }
 
   func testConfirmedStopDuringDetectingEndsParticipationWithoutSavedClaim() async {
+    useThreePeerRecordingThreshold()
     let engine = RecordingEventJoinControl()
     let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: engine)
     let app = makeCoordinator(sensingCoordinator: sensing)

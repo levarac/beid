@@ -101,6 +101,7 @@ final class DemoScenarioInvariantTests: XCTestCase {
   }
 
   func testControlledGoldenHoldsPhasesAndExecutesEveryPrimitiveOnce() async throws {
+    useThreePeerRecordingThreshold()
     let fixture = makeFixture()
     let coordinator = fixture.coordinator
     coordinator.useDemoEventMode = true
@@ -227,6 +228,7 @@ final class DemoScenarioInvariantTests: XCTestCase {
   }
 
   func testControlledSignalLostRequiresResumeAndKeepsInterpreterOrder() async throws {
+    useThreePeerRecordingThreshold()
     let coordinator = makeIsolatedSensingCoordinator(for: self)
     coordinator.useDemoEventMode = true
     coordinator.demoAdvanceArgumentsForTesting = controlledDemoArguments
@@ -676,6 +678,7 @@ final class DemoScenarioInvariantTests: XCTestCase {
   /// stale after any change to that rule — the exact failure the step-index
   /// version of this seam was rejected for.
   func testScenarioStopsAtTheRequestedScreenRatherThanAStepIndex() async {
+    useThreePeerRecordingThreshold()
     let coordinator = makeIsolatedSensingCoordinator(for: self)
 
     coordinator.runDemoScenario(.appReviewGolden, stepDelayNanos: 0, stopWhenPhaseReaches: .eventFound)
@@ -693,6 +696,7 @@ final class DemoScenarioInvariantTests: XCTestCase {
   /// the end and merely reported the requested screen would satisfy the test
   /// above whenever the terminal screen happened to match.
   func testStoppingAtAnEarlyScreenLeavesTheLaterScreenUnreached() async {
+    useThreePeerRecordingThreshold()
     let coordinator = makeIsolatedSensingCoordinator(for: self)
 
     coordinator.runDemoScenario(.crowdSurge, stepDelayNanos: 0, stopWhenPhaseReaches: .eventFound)
@@ -792,8 +796,8 @@ final class DemoScenarioInvariantTests: XCTestCase {
 
   /// The same scenario at two other thresholds, because its step count is
   /// derived from `BeidConfig.eventConfirmThreshold` rather than written out.
-  /// Without this, a step list that happened to be long enough at today's
-  /// default of 3 would look correct and stop confirming the moment the
+  /// Without this, a step list that happened to be long enough at the
+  /// former default of 3 would look correct and stop confirming the moment the
   /// threshold moved — and the launch argument `-beid-threshold-override`
   /// moves it in exactly the demo builds this scenario is for.
   func testUnidentifiedHeavyStaysCorrectWhenTheConfirmThresholdMoves() async {

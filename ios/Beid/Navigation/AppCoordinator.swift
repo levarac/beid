@@ -118,6 +118,10 @@ final class StopOutcomeUITestFixture {
     let sample = EventSession.demoSample
     let event = EventSession(id: sample.id, name: sample.name, venue: sample.venue)
     if mode == .detecting {
+      // Exercise stopping after a sighting but before recording.
+      let previous = BeidConfig.eventConfirmThresholdOverrideForTesting
+      BeidConfig.eventConfirmThresholdOverrideForTesting = 3
+      defer { BeidConfig.eventConfirmThresholdOverrideForTesting = previous }
       sensingCoordinator.runDemoScenario(
         DemoScenario.appReviewGolden.replacingEvent(event), stepDelayNanos: 0, stopWhenPhaseReaches: .eventFound
       )

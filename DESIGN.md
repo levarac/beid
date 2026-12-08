@@ -1720,8 +1720,10 @@ and deliberately omitted empty sections are not empty-state layouts.
 > This is a structural difference, not a missing name.
 
 - Purpose: Pushed detail hosting the sensing flow, switching on
-  `SensingCoordinator.phase` (`ScanPhase`: idle/sensing → eventFound →
-  recording, with signalLost branch).
+  `SensingCoordinator.phase`. On iOS a phone with no peer stays in sensing.
+  Its first same-event peer takes it directly to recording. Tests with a
+  higher threshold also exercise eventFound before recording. Signal loss
+  remains a separate branch.
 - Use when: Open details from Now's `NavigationStack` through
   `navigationDestination(isPresented:)`.
 - Don't use when: Anything else — there is exactly one scan flow.

@@ -312,7 +312,7 @@ final class BeidIPadLayoutTests: XCTestCase {
       "-beid.sensing.firstTimeHintShown", "NO",
       "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue
     ]
-    app.launchControlledDemo(extraArguments: fitArguments)
+    app.launchControlledDemo(extraArguments: fitArguments + ["-beid-threshold-override", "3"])
     let viewport = app.windows.firstMatch.frame
     if orientation == "landscape", viewport.width <= viewport.height {
       throw XCTSkip("The current window did not become wider than tall")
@@ -605,7 +605,7 @@ final class BeidIPadLayoutTests: XCTestCase {
   /// Recording-screen test above and `navigateToCollectionWithProof` below.
   private func reachRecordingScreen() {
     XCTContext.runActivity(named: "Launch controlled demo") { _ in
-      app.launchControlledDemo()
+      app.launchControlledDemo(extraArguments: ["-beid-threshold-override", "3"])
     }
 
     XCTContext.runActivity(named: "Complete onboarding and reach Now") { _ in

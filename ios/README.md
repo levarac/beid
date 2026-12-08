@@ -325,12 +325,11 @@ not a `BarnardIdentity`; the production initializer injects
 `BarnardSensingCryptography`. When an event is found, the coordinator obtains
 the per-event signing public key through `eventSigningPublicKey(eventCode:)`,
 whose production adapter forwards to
-`BarnardIdentity.signingPublicKey(eventCode:)`. Real BLE detections currently
-transition `.sensing → .eventFound` on the first detection, count distinct
-**devices**, and move to `.recording` when
-`BeidConfig.eventConfirmThreshold` is reached. That threshold is an app-wide
-constant today rather than an organizer-provided event setting; see "Runtime
-boundaries and remaining gaps".
+`BarnardIdentity.signingPublicKey(eventCode:)`. On iOS the first BLE detection of another
+participant using the same event code moves the app directly from
+`.sensing` to `.recording`. A phone alone keeps sensing. A higher DEBUG
+threshold exercises the intermediate `.eventFound` phase before recording.
+The threshold is fixed for all events on this build.
 
 Devices are counted by `detectedDisplayId`, not by the proximity identifier
 the detection also carries. The proximity identifier rotates every ENIN
@@ -347,24 +346,15 @@ surfaced separately as `SensingCoordinator.unidentifiedRpidCount`.
 
 **Confirming an event and counting devices are deliberately two different
 questions.** `eventConfirmThreshold` decides only whether to *start
-recording*; it asserts nothing. The assertions live in the per-window
-reports, each of which records exactly who was present together in that
-window, independently of how confirmation was reached. That separation is
-what makes the gate safe to satisfy two ways:
+recording*; it asserts nothing. Each signed window reports the identifiers
+this phone detected. A public mutual relation requires both devices to report
+each other in the same event, definition and time window. A local Record can
+therefore exist when only one phone detected the other.
 
-- **Co-presence** — enough distinct proximity identifiers **within the
-  current ENIN window**. Needs no display id, so a total B003 outage cannot
-  stop a real event from being recorded. Sound for the same reason
-  `WindowReport.peerCount` is: identifiers do not rotate inside a window.
-- **Distinct devices** — `devicesVerified` reaching the threshold. Covers
-  sparse-but-real settings the first arm alone would decline to record: a
-  hallway, a booth, an arrival trickle, where three real devices pass by one
-  at a time and never overlap.
-
-Neither arm accumulates: the window set is cleared at every boundary, and the
-device count is keyed on the non-rotating display id. **A single lingering
-device satisfies neither**, however long it stays — that is the property this
-whole change exists to establish.
+The gate can count distinct rotating identifiers within one window, including
+peers without a readable display ID. It can also count stable, event-scoped
+display IDs across the session. When a test requires multiple peers, one
+lingering device still counts only once across windows.
 
 If every display-id read fails, the session still records, with
 `devicesVerified` at 0 and `unidentifiedRpidCount` above 0. The proof then
