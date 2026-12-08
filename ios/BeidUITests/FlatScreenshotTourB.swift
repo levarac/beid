@@ -222,8 +222,7 @@ final class FlatScreenshotTourB: XCTestCase {
     let listeningTop = listening.frame.minY
     capture("now-navigation")
     app.tabButton("Records").tap()
-    XCTAssertTrue(app.recordsTitle.waitForExistence(timeout: 5))
-    assertNavigationTitleDrawn("Records")
+    assertNavigationForegroundDrawn(app.recordsTitle, name: "Records title")
     XCTAssertTrue(app.navigationBars.buttons["records.grouping"].isHittable)
     XCTAssertTrue(app.buttons["home.account"].isHittable)
     capture("records-navigation")
@@ -325,17 +324,13 @@ final class FlatScreenshotTourB: XCTestCase {
     add(attachment)
   }
 
-  private func assertNavigationTitleDrawn(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
-    assertNavigationForegroundDrawn(app.navigationBars.staticTexts[title], name: title, file: file, line: line)
-  }
-
   private func assertNavigationForegroundDrawn(
     _ element: XCUIElement, name: String, insetFraction: CGFloat = 0, file: StaticString = #filePath, line: UInt = #line
   ) {
     XCTAssertTrue(element.waitForExistence(timeout: 5), file: file, line: line)
     let window = app.windows.firstMatch
     guard let image = window.screenshot().image.cgImage else {
-      return XCTFail("Cannot inspect \(name) in the navigation bar", file: file, line: line)
+      return XCTFail("Cannot inspect \(name) in the window screenshot", file: file, line: line)
     }
     let scale = CGFloat(image.width) / window.frame.width
     let bounds = element.frame
@@ -355,7 +350,7 @@ final class FlatScreenshotTourB: XCTestCase {
     }
     XCTAssertTrue(rendered, file: file, line: line)
     let foregroundPixels = pixels.filter { $0 < 160 }.count
-    XCTAssertLessThan(foregroundPixels, pixels.count / 2, "The navigation bar must have a light background", file: file, line: line)
+    XCTAssertLessThan(foregroundPixels, pixels.count / 2, "The background behind \(name) must be light", file: file, line: line)
     XCTAssertGreaterThan(foregroundPixels, 10, "\(name) must be visible against its background", file: file, line: line)
   }
 }
