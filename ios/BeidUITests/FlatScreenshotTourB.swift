@@ -164,8 +164,13 @@ final class FlatScreenshotTourB: XCTestCase {
     app.buttons["fixture.now.advance1"].tap()
     capture("04b")
     app.buttons["home.enter-code"].tap()
-    XCTAssertTrue(app.staticTexts["eventCode.title"].waitForExistence(timeout: 5))
-    app.buttons["Cancel"].tap()
+    let bar = app.navigationBars["Enter event code"]
+    bar.staticTexts["Enter event code"].assertExists()
+    XCTAssertFalse(app.staticTexts["eventCode.title"].exists)
+    capture("home-enter-event-code-inline")
+    bar.buttons["Cancel"].tap()
+    bar.assertDisappears()
+    app.buttons["home.account"].assertHittable()
   }
 
   func testShot_04c_ClockWarning() {

@@ -86,6 +86,9 @@ final class FlatScreenshotTourA: XCTestCase {
     XCTAssertTrue(paste.exists)
     XCTAssertEqual(paste.label, "Paste event code")
     XCTAssertTrue(app.buttons["Join event"].exists)
+
+    app.navigationBars["Enter event code"].buttons["Cancel"].tap()
+    app.navigationBars["Account"].buttons["Done"].assertHittable()
   }
 
   func testShot_13b_Error() {
@@ -138,7 +141,10 @@ final class FlatScreenshotTourA: XCTestCase {
       }
       XCTAssertTrue(joinEvent.exists, "Account's Join event row was not reachable")
       joinEvent.tap()
-      XCTAssertTrue(app.staticTexts["eventCode.title"].waitForExistence(timeout: 5))
+      let bar = app.navigationBars["Enter event code"]
+      bar.staticTexts["Enter event code"].assertExists()
+      bar.buttons["Cancel"].assertHittable()
+      XCTAssertFalse(app.staticTexts["eventCode.title"].exists)
     }
   }
 

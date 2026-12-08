@@ -182,10 +182,11 @@ prepared:
     WINDOWS").
   - 07: reads "SEALED · VERIFYING" (spec: "VERIFIED ON-CHAIN").
   - 09: still reads "TOKEN ID" and a STATUS value "Verified on-chain".
-  - 10 Account Sheet: rows Bluetooth / Enter event code / How sensing
-    works / What we send, a "VENUE · ORGANIZER" group (Broadcast this
-    venue, Serve signed proofs), then Disconnect wallet, and a footer
-    "SENSEPROOF 1.0 · 4C99036" (the spec has 3 rows).
+  - 10 Account Sheet: the current code-entry row is **Join event**. The
+    frame also shows Bluetooth, How sensing works, What we send, a
+    "VENUE · ORGANIZER" group (Broadcast this venue, Serve signed proofs),
+    Disconnect wallet, and a "SENSEPROOF 1.0 · 4C99036" footer (the spec
+    has 3 rows).
   - 01 Welcome and 10's footer still show "SENSEPROOF" (the product name
     is beid; see above).
 - The values in §5/§6 are unaffected: the Library values match the spec.
@@ -2227,6 +2228,17 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   Bluetooth, Organizer tools, Past events, About sensing, Privacy Policy,
   Join event and Share support information retain their order and behavior.
   Row removals belong to beid#852 and are not part of this navigation change.
+  Every screen under Account has exactly one title, drawn by the system
+  navigation bar in the system font. Use inline titles by default and large
+  titles for long-form reading pages such as **About sensing** and
+  **What we send**. The body never repeats the navigation title. Reserve
+  the display style for state headlines and full-page onboarding. Section
+  labels keep their usual styles.
+  The root sheet uses the inline **Account** title and system Done. Pushed
+  screens use a system title and native Back. Task sheets use a short inline
+  title and system Cancel or Close. **Enter event code**, **Organizer tools**
+  and **Venue broadcast** share the same inset between the inline bar and
+  their content.
   The current v1.1 Account sheet has no wallet rows, even with the legacy
   connected fixture; the older description of direct wallet disconnect was
   stale. If wallet disconnect returns, it MUST use `role: .destructive` and

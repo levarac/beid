@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import notify
+import UIKit
 import XCTest
 
 /// Coverage for Account's Join event row (gh#101). Joining from the Account
@@ -183,6 +185,81 @@ final class EventMembershipUITests: XCTestCase {
     }
   }
 
+  func testAccountCodeSheetKeepsFieldAndJoinVisibleAtLargestTextSize() {
+    launchCodeProgressFixture(extraArguments: [
+      "-beid-code-entry-layout-fixture",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ])
+    openAccountCodeEntry(focusField: false)
+
+    let bar = app.navigationBars["Enter event code"]
+    bar.staticTexts["Enter event code"].assertExists()
+    let field = app.textFields["Event code"]
+    let join = app.buttons["eventCode.join"]
+    let keyboardCoach = app.buttons["Continue"]
+    if keyboardCoach.isHittable { keyboardCoach.tap() }
+    let keyboard = app.keyboards.firstMatch
+    keyboard.keys.firstMatch.assertExists()
+    field.assertHittable()
+    join.assertHittable()
+    XCTAssertLessThanOrEqual(join.frame.maxY, keyboard.frame.minY + 1)
+    captureAccessibleCodeForm("event-code-ax5-entry", between: bar, and: join)
+
+    field.typeText("LOCAL-HEADER-AUDIT\n")
+    assertCodeLookupPending()
+    captureAccessibleCodeForm("event-code-ax5-pending", between: bar, and: join)
+
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.event-code.fail"), 0)
+    app.staticTexts["beid couldn't join that event. Check the code and try again."].assertExists()
+    field.assertHittable()
+    join.assertHittable()
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      if !keyboard.keys.firstMatch.waitForExistence(timeout: 2) {
+        field.tap()
+      }
+      keyboard.keys.firstMatch.assertExists()
+      let error = app.staticTexts["COULD NOT JOIN EVENT"]
+      error.assertExists()
+      let obscuredHeight = error.frame.maxY - join.frame.minY
+      if obscuredHeight > 0 {
+        let form = app.scrollViews.containing(.textField, identifier: "Event code").firstMatch
+        form.assertExists()
+        let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: 0.78))
+        let travel = min(obscuredHeight + 28, form.frame.height / 2)
+        let end = start.withOffset(CGVector(dx: 0, dy: -travel))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+      }
+      keyboard.keys.firstMatch.assertExists()
+      XCTAssertGreaterThanOrEqual(error.frame.minY, bar.frame.maxY - 1)
+      XCTAssertLessThanOrEqual(error.frame.maxY, join.frame.minY + 1)
+      XCTAssertLessThanOrEqual(join.frame.maxY, keyboard.frame.minY + 1)
+    }
+    captureAccessibleCodeForm("event-code-ax5-error", between: bar, and: join)
+    bar.buttons["Cancel"].tap()
+    app.navigationBars["Account"].buttons["Done"].assertHittable()
+  }
+
+  private func captureAccessibleCodeForm(_ name: String, between bar: XCUIElement, and join: XCUIElement) {
+    let field = app.textFields["Event code"]
+    field.assertExists()
+    join.assertExists()
+    XCTAssertTrue(app.frame.contains(field.frame))
+    XCTAssertTrue(app.frame.contains(join.frame))
+    XCTAssertGreaterThanOrEqual(field.frame.minY, bar.frame.maxY - 1)
+    XCTAssertGreaterThanOrEqual(field.frame.height, 52)
+    XCTAssertLessThanOrEqual(field.frame.maxY, join.frame.minY + 1)
+
+    let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    screenshot.name = name
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+
+    let hierarchy = XCTAttachment(string: app.debugDescription)
+    hierarchy.name = "\(name)-accessibility-tree"
+    hierarchy.lifetime = .keepAlways
+    add(hierarchy)
+  }
+
   func testAbandonedCodeLookupCannotUnlockOrWriteErrorsIntoANewAttempt() {
     launchCodeProgressFixture()
     openAccountCodeEntry()
@@ -329,19 +406,21 @@ final class EventMembershipUITests: XCTestCase {
     app.tabButton("Now").tap()
   }
 
-  private func openAccountCodeEntry() {
+  private func openAccountCodeEntry(focusField: Bool = true) {
     app.buttons["home.account"].assertHittable()
     app.buttons["home.account"].tap()
-    openAccountCodeEntryFromAccount()
+    openAccountCodeEntryFromAccount(focusField: focusField)
   }
 
-  private func openAccountCodeEntryFromAccount() {
+  private func openAccountCodeEntryFromAccount(focusField: Bool = true) {
     let row = app.buttons["Join event"]
     scrollUntilTappable(row, in: app.collectionViews.firstMatch)
     row.assertHittable()
     row.tap()
-    app.textFields["Event code"].assertHittable()
-    app.textFields["Event code"].tap()
+    if focusField {
+      app.textFields["Event code"].assertHittable()
+      app.textFields["Event code"].tap()
+    }
   }
 
   private func assertCodeLookupPending() {
