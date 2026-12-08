@@ -527,6 +527,11 @@ extension XCUIApplication {
     return window.frame.width >= 680
   }
 
+  var recordsTitle: XCUIElement {
+    let paneTitle = staticTexts["records.primary.title"]
+    return paneTitle.exists ? paneTitle : navigationBars.staticTexts["Records"]
+  }
+
   func openRecordsByEvent() {
     let recordsTab = tabButton("Records")
     recordsTab.assertHittable()
@@ -534,6 +539,22 @@ extension XCUIApplication {
     if scrollViews["records.events"].exists { return }
     selectRecordsGrouping("By event")
     scrollViews["records.events"].assertExists()
+  }
+
+  func popRecordsDetail(file: StaticString = #filePath, line: UInt = #line) {
+    let back = navigationBars.buttons["BackButton"]
+    back.assertHittable(file: file, line: line)
+    back.tap()
+  }
+
+  func returnToRecords(file: StaticString = #filePath, line: UInt = #line) {
+    let clearSelection = buttons["records.detail.back"]
+    if clearSelection.exists {
+      clearSelection.assertHittable(file: file, line: line)
+      clearSelection.tap()
+    } else {
+      popRecordsDetail(file: file, line: line)
+    }
   }
 
   func selectRecordsGrouping(_ label: String, file: StaticString = #filePath, line: UInt = #line) {

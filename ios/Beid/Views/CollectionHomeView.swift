@@ -812,75 +812,167 @@ private struct RecordsHomeView: View {
     case allRecords, byEvent
   }
 
+  private enum Selection: Hashable {
+    case record(UUID)
+    case event(UUID)
+
+    var proofID: UUID {
+      switch self {
+      case .record(let id), .event(let id): id
+      }
+    }
+  }
+
   @EnvironmentObject private var coordinator: AppCoordinator
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @ObservedObject var proofStore: ProofStore
   @ObservedObject var sensing: SensingCoordinator
   @State private var grouping: Grouping = .allRecords
-  @State private var selectedRecord: Proof?
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @State private var selection: Selection?
+  @State private var columnVisibility = NavigationSplitViewVisibility.all
+  @State private var compactColumn = NavigationSplitViewColumn.sidebar
+  @State private var gridWidth: CGFloat = 0
+  @State private var gridAnchor: UUID?
 
+  // The native split sidebar uses an inline centered toolbar title on iPad.
+  // The regular-width pane keeps its title on the same leading edge as its content.
+  private var showsPaneTitle: Bool { horizontalSizeClass == .regular }
   private var eventGroups: [[Proof]] { EventGrouping.homeGroups(from: proofStore.proofs, activeEventCode: nil) }
   private var columns: [GridItem] {
-    Array(repeating: GridItem(.flexible(), spacing: DS.Space.l), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
+    let minimum = horizontalSizeClass == .regular
+      ? DS.Layout.regularGridCardMinimumWidth : DS.Layout.compactGridCardMinimumWidth
+    let gutter = DS.Space.l
+    let count = dynamicTypeSize.isAccessibilitySize ? 1 : max(1, Int((gridWidth + gutter) / (minimum + gutter)))
+    return Array(repeating: GridItem(.flexible(), spacing: gutter), count: count)
   }
 
   var body: some View {
-    NavigationStack {
-      ScrollView {
-        BeidLargeTitleContent(regularMaxWidth: DS.Layout.recordsContentMaxWidth) {
-          VStack(alignment: .leading, spacing: DS.Space.l) {
-            if eventGroups.isEmpty {
-              BeidEmptyState("No records yet", description: "Saved records appear here after sensing.") {
-                Text("record.explainer", comment: "One-line explanation of what a Record is, shown where people first meet one.")
-                  .beidTextStyle(DS.Font.Library.body13)
-                  .foregroundStyle(DS.Color.textSecondary)
-                  .accessibilityIdentifier("records.explainer")
-              }
-            } else if grouping == .byEvent {
-              eventList
-            } else {
-              LazyVGrid(columns: columns, alignment: .leading, spacing: DS.Space.l) {
-                ForEach(eventGroups, id: \.first?.id) { group in
-                  if let proof = group.first { recordTile(proof) }
-                }
-              }
-            }
-          }
-          .padding(.vertical, DS.Space.s)
-        }
+    NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
+      records
+    } detail: {
+      // The stack owns its inner links for this selection. Width and grouping
+      // changes keep its identity; choosing another root discards its history.
+      NavigationStack {
+        detail
       }
-      .accessibilityIdentifier(grouping == .byEvent ? "records.events" : "records.grid")
-      .beidScreenBackground(DS.Color.surfaceCanvas)
-      .modifier(HomeAccountToolbar(title: "records.title", iconColor: DS.Color.textPrimary))
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Menu {
-            Picker("Record grouping", selection: $grouping) {
-              Text("All records").tag(Grouping.allRecords)
-                .accessibilityIdentifier("records.grouping.all")
-              Text("By event").tag(Grouping.byEvent)
-                .accessibilityIdentifier("records.grouping.event")
-            }
-            .pickerStyle(.inline)
-          } label: {
-            // The title is the native menu title (overflow, expanded display,
-            // VoiceOver); the bar shows only the symbol.
-            Label("Record view options", systemImage: "rectangle.grid.1x2")
-              .labelStyle(.iconOnly)
-              .frame(minWidth: DS.Size.minHitTarget, minHeight: DS.Size.minHitTarget)
-          }
-          .accessibilityIdentifier("records.grouping")
-        }
-      }
-      .toolbarBackground(.hidden, for: .navigationBar)
-      .toolbarColorScheme(.light, for: .navigationBar)
-      .navigationDestination(item: $selectedRecord) { HomeRecordDetail(proof: $0) }
+      .id(selection)
     }
+    .navigationSplitViewStyle(.balanced)
+  }
+
+  private var records: some View {
+    ScrollView {
+      BeidLargeTitleContent(regularMaxWidth: DS.Layout.recordsContentMaxWidth) {
+        VStack(alignment: .leading, spacing: DS.Space.l) {
+          if eventGroups.isEmpty {
+            BeidEmptyState("No records yet", description: "Saved records appear here after sensing.") {
+              Text("record.explainer", comment: "One-line explanation of what a Record is, shown where people first meet one.")
+                .beidTextStyle(DS.Font.Library.body13)
+                .foregroundStyle(DS.Color.textSecondary)
+                .accessibilityIdentifier("records.explainer")
+            }
+          } else if grouping == .byEvent {
+            eventList
+          } else {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: DS.Space.l) {
+              ForEach(eventGroups.compactMap(\.first)) { proof in
+                recordTile(proof)
+              }
+            }
+            .scrollTargetLayout()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // This is the width after the primary pane's margins and cap.
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+          }
+        }
+        .padding(.vertical, DS.Space.s)
+      }
+    }
+    .scrollPosition(id: $gridAnchor, anchor: .top)
+    .accessibilityIdentifier(grouping == .byEvent ? "records.events" : "records.grid")
+    .safeAreaInset(edge: .top, spacing: 0) {
+      if showsPaneTitle {
+        BeidLargeTitleContent(regularMaxWidth: DS.Layout.recordsContentMaxWidth) {
+          Text("records.title")
+            .beidTextStyle(DS.Font.Library.display46)
+            .foregroundStyle(DS.Color.textPrimary)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("records.primary.title")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, DS.Space.s)
+        }
+        .background(DS.Color.surfaceCanvas)
+      }
+    }
+    .beidScreenBackground(DS.Color.surfaceCanvas)
+    .modifier(HomeAccountToolbar(title: "records.title", iconColor: DS.Color.textPrimary, hidesTitle: showsPaneTitle))
+    .toolbar {
+      ToolbarItem(placement: .topBarLeading) {
+        Menu {
+          Picker("Record grouping", selection: $grouping) {
+            Text("All records").tag(Grouping.allRecords)
+              .accessibilityIdentifier("records.grouping.all")
+            Text("By event").tag(Grouping.byEvent)
+              .accessibilityIdentifier("records.grouping.event")
+          }
+          .pickerStyle(.inline)
+        } label: {
+          // The title is the native menu title (overflow, expanded display,
+          // VoiceOver); the bar shows only the symbol.
+          Label("Record view options", systemImage: "rectangle.grid.1x2")
+            .labelStyle(.iconOnly)
+            .frame(minWidth: DS.Size.minHitTarget, minHeight: DS.Size.minHitTarget)
+        }
+        .accessibilityIdentifier("records.grouping")
+      }
+    }
+    .toolbarBackground(.hidden, for: .navigationBar)
+    .toolbarColorScheme(.light, for: .navigationBar)
+  }
+
+  @ViewBuilder private var detail: some View {
+    if let selection, let proof = proofStore.proof(withId: selection.proofID) {
+      Group {
+        switch selection {
+        case .record:
+          HomeRecordDetail(proof: proof)
+        case .event:
+          EventDetailView(representative: proof, sensing: sensing, proofStore: proofStore,
+                          submissionStore: coordinator.reportSubmissionStore)
+        }
+      }
+      .toolbar {
+        if horizontalSizeClass == .regular {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button("Back to Records", systemImage: "xmark") {
+              self.selection = nil
+              compactColumn = .sidebar
+            }
+            .labelStyle(.iconOnly)
+            .accessibilityIdentifier("records.detail.back")
+          }
+        }
+      }
+    } else {
+      ScrollView {
+        BeidAdaptiveContent(alignment: .leading) {
+          BeidEmptyState(grouping == .byEvent ? "Select an event" : "Select a record") {}
+            .padding(DS.Space.pageMargin)
+        }
+      }
+      .beidScreenBackground(DS.Color.surfaceCanvas)
+    }
+  }
+
+  private func select(_ selection: Selection) {
+    self.selection = selection
+    compactColumn = .detail
   }
 
   private func recordTile(_ proof: Proof) -> some View {
     Button {
-      selectedRecord = proof
+      select(.record(proof.id))
     } label: {
       VStack(alignment: .leading, spacing: DS.Space.s) {
         RecordSigilSlot(
@@ -899,6 +991,7 @@ private struct RecordsHomeView: View {
       defaultValue: "Record for \(proof.eventName)",
       comment: "Opens the saved participation record for the named event."
     ))
+    .accessibilityAddTraits(selection == .record(proof.id) ? .isSelected : [])
     .accessibilityIdentifier("records.record.\(proof.id.uuidString)")
   }
 
@@ -908,9 +1001,8 @@ private struct RecordsHomeView: View {
         if let proof = group.first {
           // v1.1 has one Attendance record per event, with multiple stored sessions.
           let recordCount = 1
-          NavigationLink {
-            EventDetailView(representative: proof, sensing: sensing, proofStore: proofStore,
-                            submissionStore: coordinator.reportSubmissionStore)
+          Button {
+            select(.event(proof.id))
           } label: {
             HStack(spacing: DS.Space.m) {
               RecordSigilSlot(
@@ -938,6 +1030,7 @@ private struct RecordsHomeView: View {
             .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .accessibilityAddTraits(selection == .event(proof.id) ? .isSelected : [])
           .accessibilityIdentifier("home.past-event.\(proof.eventCode ?? proof.id.uuidString)")
           Divider()
         }

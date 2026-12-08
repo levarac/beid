@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import notify
 import XCTest
 import UIKit
 
@@ -32,6 +33,138 @@ final class BeidIPadLayoutTests: XCTestCase {
 
   func testRecordCardsNavigateIndependentlyInLandscape() throws {
     try captureRecordNavigation(orientation: .landscapeLeft, name: "landscape")
+  }
+
+  func testRecordsSplitRetainsSelectionAndSessionAcrossCollapse() {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    openFixtureRecords(["-beid-adaptive-continuity"])
+    app.staticTexts["adaptive.receipt"].assertExists()
+
+    let startsWithBothPanes = app.hasRegularWidthLayout
+    let layouts = startsWithBothPanes ? ["compact", "regular"] : ["compact"]
+    if startsWithBothPanes {
+      app.staticTexts["Select a record"].assertHittable()
+    }
+    XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
+    let proof = recordTile(named: "DevCon Bangkok 2025")
+    proof.scrollToHittable(in: app, within: app.scrollViews["records.grid"])
+    let recordID = String(proof.identifier.dropFirst("records.record.".count))
+    proof.tap()
+    app.scrollViews["proof.detail.content"].assertExists()
+
+    for width in layouts {
+      changeRecordsLayout(width)
+      let identity = app.staticTexts["Record ID \(recordID)"]
+      identity.scrollToHittable(in: app, within: app.scrollViews["proof.detail.content"])
+      XCTAssertEqual(identity.label, "Record ID \(recordID)")
+    }
+
+    if !startsWithBothPanes { app.returnToRecords() }
+    app.selectRecordsGrouping("By event")
+    let event = app.buttons["home.past-event.DEVCON-BANGKOK"]
+    event.scrollToHittable(in: app, within: app.scrollViews["records.events"])
+    event.tap()
+    let session = app.buttons["event-detail.observation.2"]
+    let eventDetail = app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch
+    session.scrollToHittable(in: app, within: eventDetail)
+    session.tap()
+    let heading = app.staticTexts["observation-detail.title"]
+    heading.assertHittable()
+    let expectedTime = Date(timeIntervalSince1970: 1_763_467_200).formatted(date: .omitted, time: .shortened)
+    let sessionOrdinal = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Session 2 ·")).firstMatch
+    sessionOrdinal.assertExists()
+    XCTAssertEqual(heading.label, expectedTime)
+
+    for width in layouts {
+      changeRecordsLayout(width)
+      heading.assertHittable()
+      XCTAssertEqual(heading.label, expectedTime)
+      sessionOrdinal.assertExists()
+      XCTAssertTrue(app.navigationBars["DevCon Bangkok 2025"].exists)
+    }
+    let back = app.navigationBars["DevCon Bangkok 2025"].buttons["BackButton"]
+    back.assertHittable()
+    back.tap()
+    XCTAssertEqual(app.staticTexts["event-detail.heading"].label, "DevCon Bangkok 2025")
+    session.scrollToHittable(in: app, within: eventDetail)
+    XCTAssertFalse(heading.exists)
+  }
+
+  func testRecordsGridUsesOneColumnAtNarrowWidthAndAccessibilitySize() {
+    openFixtureRecords(["-beid-adaptive-continuity"])
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+
+    changeRecordsLayout("compact")
+    let (first, second) = firstRecordTileFrames()
+    XCTAssertLessThanOrEqual(min(first.maxX, second.maxX), max(first.minX, second.minX),
+                             "The two cards should occupy separate columns")
+    XCTAssertLessThan(max(first.minY, second.minY), min(first.maxY, second.maxY),
+                      "The default text size must allow two cards on the same row before narrowing")
+    changeRecordsLayout("records-narrow")
+    XCTAssertLessThan(app.scrollViews["records.grid"].frame.width, 350)
+    assertFirstRecordTilesStacked()
+
+    openFixtureRecords([
+      "-beid-adaptive-continuity",
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ])
+    changeRecordsLayout("compact")
+    assertFirstRecordTilesStacked()
+  }
+
+  private func openFixtureRecords(_ arguments: [String]) {
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = ["-beid-ui-test", "-beid-home-frame-04"] + arguments
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.tabButton("Records").assertHittable()
+    app.tabButton("Records").tap()
+    app.scrollViews["records.grid"].assertHittable()
+  }
+
+  private func changeRecordsLayout(_ command: String) {
+    let receipt = app.staticTexts["adaptive.receipt"]
+    receipt.assertExists()
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.adaptive.\(command)"), 0)
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let value = receipt.value as? String,
+            let fields = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any],
+            fields["command"] as? String == command else { return false }
+      if command == "records-narrow" {
+        guard let width = fields["width"] as? Double,
+              let root = fields["rootWidth"] as? Double else { return false }
+        return abs(width - root) < 1 && width < 350 && fields["sizeClass"] as? String == "compact"
+      }
+      return fields["sizeClass"] as? String == command
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: UITestWait.timeout), .completed)
+  }
+
+  private func recordTile(named event: String) -> XCUIElement {
+    app.scrollViews["records.grid"].buttons.matching(NSPredicate(format: "label == %@", "Record for \(event)")).firstMatch
+  }
+
+  private func assertFirstRecordTilesStacked() {
+    let (first, second) = firstRecordTileFrames()
+    XCTAssertEqual(first.minX, second.minX, accuracy: 1)
+    XCTAssertLessThanOrEqual(min(first.maxY, second.maxY), max(first.minY, second.minY))
+  }
+
+  private func firstRecordTileFrames() -> (CGRect, CGRect) {
+    let cards = app.scrollViews["records.grid"].buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "records.record.")
+    )
+    let first = cards.element(boundBy: 0)
+    let second = cards.element(boundBy: 1)
+    first.assertExists()
+    second.assertExists()
+    let frames = (first.frame, second.frame)
+    XCTAssertFalse(frames.0.isEmpty)
+    XCTAssertFalse(frames.1.isEmpty)
+    return frames
   }
 
   private func captureRecordNavigation(orientation: UIDeviceOrientation, name: String) throws {
@@ -75,7 +208,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     let expectedTitles = Dictionary(uniqueKeysWithValues: titles.map { ("Record for \($0)", $0) })
     let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "records.record."))
     captureRecordState("records-\(name)-initial")
-    let heading = app.navigationBars.staticTexts["Records"]
+    let heading = app.recordsTitle
     assertVisibleInWindow(heading)
 
     // Observe two distinct, simultaneously visible cards before any scrolling.
@@ -124,12 +257,13 @@ final class BeidIPadLayoutTests: XCTestCase {
       XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
       XCTAssertEqual(navigation.staticTexts[title].label, title)
       let fullID = app.staticTexts["Record ID \(recordID)"]
-      fullID.scrollToHittable(in: app)
+      fullID.scrollToHittable(in: app, within: app.scrollViews["proof.detail.content"])
       XCTAssertEqual(fullID.label, "Record ID \(recordID)")
-      let back = navigation.buttons.firstMatch
+      let back = navigation.buttons["records.detail.back"]
       assertVisibleInWindow(back)
       captureRecordState("record-\(name)-\(index)-detail")
       back.tap()
+      app.staticTexts["Select a record"].assertHittable()
       XCTAssertTrue(grid.waitForExistence(timeout: 5))
       assertVisibleInWindow(heading)
       for original in selectedCards {
@@ -262,9 +396,9 @@ final class BeidIPadLayoutTests: XCTestCase {
     XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
     capture(named: "proof-detail-\(orientation)")
     assertSavedRecordIdentityAndSeal()
-    app.navigationBars.buttons.firstMatch.tap()
+    app.popRecordsDetail()
     XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
-    app.navigationBars.buttons.firstMatch.tap()
+    app.returnToRecords()
     app.scrollViews["records.events"].assertExists()
     app.selectRecordsGrouping("All records")
     XCTAssertTrue(app.scrollViews["records.grid"].waitForExistence(timeout: 5))
@@ -330,7 +464,8 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.buttons["home.past-event.ETHTOKYO2026"].tap()
     app.staticTexts["event-detail.heading"].assertExists()
     let record = app.buttons["event-detail.proof.1"]
-    record.scrollToHittable(in: app)
+    let eventDetail = app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch
+    record.scrollToHittable(in: app, within: eventDetail)
     record.tap()
     app.scrollViews["proof.detail.content"].assertExists()
 
@@ -421,14 +556,14 @@ final class BeidIPadLayoutTests: XCTestCase {
     openFirstProof()
 
     let sessions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record.session."))
-    sessions.firstMatch.scrollToHittable(in: app)
+    sessions.firstMatch.scrollToHittable(in: app, within: app.scrollViews["proof.detail.content"])
     XCTAssertEqual(
       sessions.count, 1,
       "The second launch must retain one session; an extra route means the first launch's record leaked"
     )
     sessions.firstMatch.tap()
     XCTAssertTrue(app.staticTexts["observation-detail.title"].waitForExistence(timeout: 5))
-    app.navigationBars.buttons.firstMatch.tap()
+    app.popRecordsDetail()
     XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
   }
 

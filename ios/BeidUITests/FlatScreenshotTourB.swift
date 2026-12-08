@@ -222,7 +222,7 @@ final class FlatScreenshotTourB: XCTestCase {
     let listeningTop = listening.frame.minY
     capture("now-navigation")
     app.tabButton("Records").tap()
-    XCTAssertTrue(app.navigationBars.staticTexts["Records"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.recordsTitle.waitForExistence(timeout: 5))
     assertNavigationTitleDrawn("Records")
     XCTAssertTrue(app.navigationBars.buttons["records.grouping"].isHittable)
     XCTAssertTrue(app.buttons["home.account"].isHittable)
@@ -262,7 +262,8 @@ final class FlatScreenshotTourB: XCTestCase {
     XCTAssertEqual(gridRecordIDs.count, 4)
 
     app.openRecordsByEvent()
-    XCTAssertTrue(app.navigationBars.staticTexts["Records"].exists, "By event should keep the Records navigation bar")
+    XCTAssertTrue(app.recordsTitle.exists, "By event should keep the Records title")
+    app.navigationBars.buttons["records.grouping"].assertHittable()
     let multiSession = app.buttons["home.past-event.DEVCON-BANGKOK"]
     multiSession.assertExists()
     let multiDate = Date(timeIntervalSince1970: 1_763_467_200)
@@ -281,12 +282,13 @@ final class FlatScreenshotTourB: XCTestCase {
     multiSession.assertHittable()
     multiSession.tap()
     app.staticTexts["event-detail.heading"].assertExists()
-    app.navigationBars.buttons.firstMatch.tap()
+    app.returnToRecords()
+    app.staticTexts["event-detail.heading"].assertDisappears()
     app.scrollViews["records.events"].assertExists()
-    XCTAssertTrue(app.navigationBars.staticTexts["Records"].exists)
+    XCTAssertTrue(app.recordsTitle.exists)
     app.selectRecordsGrouping("All records")
     app.scrollViews["records.grid"].assertExists()
-    XCTAssertTrue(app.navigationBars.staticTexts["Records"].exists)
+    XCTAssertTrue(app.recordsTitle.exists)
     XCTAssertEqual(Set(tiles.allElementsBoundByIndex.map(\.identifier)), gridRecordIDs)
   }
 
