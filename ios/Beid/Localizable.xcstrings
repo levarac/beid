@@ -544,16 +544,6 @@
         }
       }
     },
-    "Attendance\nRecord": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Attendance\nRecord"
-          }
-        }
-      }
-    },
     "SESSIONS": {
       "localizations": {
         "en": {
@@ -790,16 +780,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reports unavailable for this older record"
-          }
-        }
-      }
-    },
-    "Attendance Record": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Attendance Record"
           }
         }
       }
@@ -1987,11 +1967,8 @@
         }
       }
     },
-    "Connect a wallet to seal your attendance to this event.": {},
     "Seal with connected wallet": {},
     "Sealed": {},
-    "Couldn't seal attendance": {},
-    "beid couldn't finish sealing your attendance with this wallet.": {},
     "scan.binding.title": {
       "comment": "Event name, e.g. 'ETH Tokyo 2026 record linked' — heading on the wallet connect+binding prompt.",
       "localizations": {
@@ -3061,7 +3038,7 @@
     "This pack could not be read.": {},
     "This pack could not be saved. It stays on this device only until the app closes.": {},
     "This pack is for a network this app does not support.": {},
-    "Tools for the venue side. Attendees never need these.": {},
+    "Tools for the venue side. Participants never need these.": {},
     "Until": {},
     "Use this link": {},
     "Venue\nbroadcast": {
@@ -4661,7 +4638,6 @@
     },
     "Records stay on this device until sending is turned on for this build.": {},
     "SENDING STATUS · ALL SAVED OBSERVATIONS": {},
-    "Sensing runs quietly in the background. Nothing to tap.": {},
     "Signal Lost": {},
     "That address sent us somewhere else, so it was not followed.": {},
     "The event’s identifier, so the organiser knows which event this belongs to.": {},
