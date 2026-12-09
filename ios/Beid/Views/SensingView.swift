@@ -544,6 +544,9 @@ extension EnvironmentValues {
 struct SensingSessionSurface: View {
   @Environment(\.showsFirstSensingHint) private var showsFirstSensingHint
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @ScaledMetric(relativeTo: .largeTitle) private var factsMinimumWidth: CGFloat = 224
+  @ScaledMetric(relativeTo: .caption2) private var radarCaptionLineHeight: CGFloat = 16
   @AppStorage("beid.sensing.firstTimeHintShown") private var hasShownFirstTimeHint = false
   enum Presentation: Equatable {
     case waiting
@@ -575,83 +578,163 @@ struct SensingSessionSurface: View {
         let layoutWidth = horizontalSizeClass == .regular
           ? min(geometry.size.width, DS.Layout.stateContentMaxWidth) : geometry.size.width
         let contentWidth = max(0, layoutWidth - 2 * (DS.Space.pageMargin + DS.Space.m))
-        let radarSize = min(DS.Size.liveSessionRadarField, contentWidth)
-        ScrollView {
+        let columnMinimum = max(DS.Size.liveSessionRadarField, factsMinimumWidth)
+        let fitsTwoColumns = horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+          && contentWidth >= 2 * columnMinimum + DS.Space.l
+        // The native split needs a bounded height to keep its horizontal axis.
+        // Allow room for a wrapped caption, the shared heading and the guidance viewport.
+        let paneHeight = DS.Size.liveSessionRadarField + DS.Space.m + 2 * radarCaptionLineHeight
+        if #available(iOS 27.1, *), fitsTwoColumns, geometry.size.height >= paneHeight + 8 * DS.Space.m {
           BeidAdaptiveContent {
             VStack(alignment: .leading, spacing: DS.Space.m) {
-              BeidLiveSessionPanel {
+              livePanel {
+                arrangedPanes(at: now, columnWidth: contentWidth / 2)
+                  .frame(height: paneHeight)
+              }
+              ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.m) {
-                  // The status dot (as beside status text elsewhere) carries the
-                  // live state, so it does not depend on the card being near-black.
-                  HStack(spacing: DS.Space.s) {
-                    Circle()
-                      .fill(presentation == .signalLost ? DS.Color.statusPending : DS.Color.statusOn)
-                      .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
-                      .accessibilityHidden(true)
-                    Text(presentation == .signalLost ? LocalizedStringKey("Signal lost") : LocalizedStringKey("Sensing"))
-                      .beidTextStyle(DS.Font.Library.labelMono11)
-                      .foregroundStyle(DS.Color.textSecondaryOnInk)
-                  }
-                  if presentation == .steady || presentation == .waiting || presentation == .signalLost {
-                    eventHeading
-                  } else {
-                    eventHeading.accessibilityIdentifier("scan.event-found")
-                  }
-                  if let eventSubtitle {
-                    Text(verbatim: eventSubtitle)
-                      .beidTextStyle(DS.Font.Library.body15)
-                      .foregroundStyle(DS.Color.textSecondaryOnInk)
-                  }
-                  SensingRadarView(
-                    peers: radarPeers(at: now),
-                    mutualDeviceCount: 0,
-                    observedWindowCount: observedWindowCount ?? 0,
-                    showsEdges: false,
-                    size: radarSize
-                  )
-                  .frame(maxWidth: .infinity)
-                  Text("HEARD IN THE LAST 5 MINUTES")
-                    .beidTextStyle(DS.Font.Library.labelMono11)
-                    .foregroundStyle(DS.Color.textSecondaryOnInk)
-                    .frame(maxWidth: .infinity)
-                  if presentation == .waiting {
-                    Text("LOOKING FOR PEERS · STAY NEARBY")
-                      .beidTextStyle(DS.Font.Library.labelMono10)
-                      .foregroundStyle(DS.Color.textSecondaryOnInk)
-                      .fixedSize(horizontal: false, vertical: true)
-                      .accessibilityIdentifier("scan.detecting.caption")
-                  }
-                  metrics(at: now)
-                  SensingWindowBars(
-                    aggregate: sensing.sessionAggregate, now: now,
-                    demoCurrentWindowIndex: sensing.demoWindowBarsIndex, firstSightingAt: sensing.demoBarsFirstSightingAt
-                  )
-                    .accessibilityHidden(true)
+                  supportingContent(at: now)
                 }
               }
-              .accessibilityIdentifier("scan.live-panel")
-
-              if let event, EventIdentityVerificationPresentation.forStatus(event.identityVerification) != nil {
-                BeidPanel {
-                  EventIdentityVerificationRow(status: event.identityVerification, onRetry: onRetryVerification)
-                }
-              }
-              if let diagnosticCaption {
-                Text(verbatim: diagnosticCaption)
-                  .beidTextStyle(DS.Font.Library.body13)
-                  .foregroundStyle(DS.Color.textSecondary)
-              }
-              footer(at: now)
-                .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, DS.Space.pageMargin)
             .padding(.vertical, DS.Space.m)
+          }
+        } else {
+          ScrollView {
+            BeidAdaptiveContent {
+              VStack(alignment: .leading, spacing: DS.Space.m) {
+                livePanel {
+                  laidOutPanes(at: now, contentWidth: contentWidth, sideBySide: fitsTwoColumns)
+                }
+                supportingContent(at: now)
+              }
+              .padding(.horizontal, DS.Space.pageMargin)
+              .padding(.vertical, DS.Space.m)
+            }
           }
         }
       }
     }
     .beidScreenBackground(DS.Color.surfaceCanvas)
     .accessibilityIdentifier("scan.sensing-session")
+  }
+
+  private func livePanel<Content: View>(@ViewBuilder panes: () -> Content) -> some View {
+    BeidLiveSessionPanel {
+      VStack(alignment: .leading, spacing: DS.Space.m) {
+        HStack(spacing: DS.Space.s) {
+          Circle()
+            .fill(presentation == .signalLost ? DS.Color.statusPending : DS.Color.statusOn)
+            .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
+            .accessibilityHidden(true)
+          Text(presentation == .signalLost ? LocalizedStringKey("Signal lost") : LocalizedStringKey("Sensing"))
+            .beidTextStyle(DS.Font.Library.labelMono11)
+            .foregroundStyle(DS.Color.textSecondaryOnInk)
+        }
+        if presentation == .steady || presentation == .waiting || presentation == .signalLost {
+          eventHeading
+        } else {
+          eventHeading.accessibilityIdentifier("scan.event-found")
+        }
+        if let eventSubtitle {
+          Text(verbatim: eventSubtitle)
+            .beidTextStyle(DS.Font.Library.body15)
+            .foregroundStyle(DS.Color.textSecondaryOnInk)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        panes()
+      }
+    }
+    .accessibilityIdentifier("scan.live-panel")
+  }
+
+  private func laidOutPanes(at now: Date, contentWidth: CGFloat, sideBySide: Bool) -> some View {
+    let layout = sideBySide
+      ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.m))
+    let paneWidth = sideBySide ? (contentWidth - DS.Space.l) / 2 : contentWidth
+    return layout {
+      radarPane(at: now, width: paneWidth)
+        .frame(width: paneWidth)
+      factsPane(at: now)
+        .frame(width: paneWidth, alignment: .leading)
+    }
+  }
+
+  @available(iOS 27.1, *)
+  private func arrangedPanes(at now: Date, columnWidth: CGFloat) -> some View {
+    // The outer Duo display is compact, so it uses the stack even when
+    // closed landscape would hide the secondary pane of a native split.
+    ArrangementView {
+      GeometryReader { geometry in
+        ScrollView {
+          radarPane(at: now, width: max(0, geometry.size.width - DS.Space.l / 2))
+            .padding(.trailing, DS.Space.l / 2)
+        }
+      }
+      .splitArrangementLayoutSize(idealWidth: columnWidth)
+    } secondary: {
+      ScrollView {
+        factsPane(at: now)
+          .padding(.leading, DS.Space.l / 2)
+      }
+      .splitArrangementLayoutSize(idealWidth: columnWidth)
+    }
+    .arrangementViewStyle(.split.axes(.horizontal))
+  }
+
+  private func radarPane(at now: Date, width: CGFloat) -> some View {
+    VStack(spacing: DS.Space.m) {
+      SensingRadarView(
+        peers: radarPeers(at: now),
+        mutualDeviceCount: 0,
+        observedWindowCount: observedWindowCount ?? 0,
+        showsEdges: false,
+        size: min(DS.Size.liveSessionRadarField, width)
+      )
+      .frame(maxWidth: .infinity)
+      Text("HEARD IN THE LAST 5 MINUTES")
+        .beidTextStyle(DS.Font.Library.labelMono11)
+        .foregroundStyle(DS.Color.textSecondaryOnInk)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity)
+    }
+  }
+
+  private func factsPane(at now: Date) -> some View {
+    VStack(alignment: .leading, spacing: DS.Space.m) {
+      if presentation == .waiting {
+        Text("LOOKING FOR PEERS · STAY NEARBY")
+          .beidTextStyle(DS.Font.Library.labelMono10)
+          .foregroundStyle(DS.Color.textSecondaryOnInk)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("scan.detecting.caption")
+      }
+      metrics(at: now)
+      SensingWindowBars(
+        aggregate: sensing.sessionAggregate, now: now,
+        demoCurrentWindowIndex: sensing.demoWindowBarsIndex, firstSightingAt: sensing.demoBarsFirstSightingAt
+      )
+      .accessibilityHidden(true)
+    }
+  }
+
+  @ViewBuilder private func supportingContent(at now: Date) -> some View {
+    if let event, EventIdentityVerificationPresentation.forStatus(event.identityVerification) != nil {
+      BeidPanel {
+        EventIdentityVerificationRow(status: event.identityVerification, onRetry: onRetryVerification)
+      }
+    }
+    if let diagnosticCaption {
+      Text(verbatim: diagnosticCaption)
+        .beidTextStyle(DS.Font.Library.body13)
+        .foregroundStyle(DS.Color.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    footer(at: now)
+      .frame(maxWidth: .infinity)
   }
 
   private var eventHeading: some View {
