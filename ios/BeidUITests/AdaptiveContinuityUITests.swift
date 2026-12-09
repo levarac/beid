@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import notify
+import UIKit
 import XCTest
 
 /// UIKit trait and frame overrides exercise the view hierarchy. A separate
 /// system gesture must change UIWindowScene geometry to exercise scene resize.
 final class AdaptiveContinuityUITests: XCTestCase {
+  private static let wideSensingWindow: CGFloat = 600
   private let app = XCUIApplication()
   private var launched = false
 
@@ -59,11 +61,73 @@ final class AdaptiveContinuityUITests: XCTestCase {
   func testRecordingSurvivesTraitAndWindowChanges() throws {
     let initial = try startRecording()
     let displayedBefore = try displayedElapsedSeconds()
-    try exerciseLayoutChanges(from: initial) {
+    try exerciseLayoutChanges(from: initial) { _ in
       self.assertRecordingRoute()
     }
     XCTAssertGreaterThan(try displayedElapsedSeconds(), displayedBefore,
                          "The rendered TimelineView must advance as well as the session clock")
+    try stopExactlyOnce(initial)
+  }
+
+  func testSensingPanelArrangesRadarAndFactsWhileRecording() throws {
+    try requireWideSensingWindow()
+    let initial = try startRecording()
+    try requireWideSensingWindow(initial)
+    assertSensingPanel(sideBySide: true, capture: "sensing-wide-before-resize")
+
+    try exerciseLayoutChanges(from: initial) { layout in
+      let wide = layout.sizeClass == "regular" && layout.width >= Self.wideSensingWindow
+      self.assertSensingPanel(sideBySide: wide, capture: "sensing-\(layout.command)")
+      if layout.command == "narrow" {
+        self.revealSensingText()
+        self.app.buttons["scan.stop-sensing"].tap()
+        self.app.alerts["Stop sensing?"].assertExists()
+        self.app.alerts.buttons["Cancel"].assertHittable()
+        self.app.alerts.buttons["Cancel"].tap()
+        try self.assertContinuing(initial, after: self.readReceipt())
+        self.assertRecordingRoute()
+      }
+    }
+    try stopExactlyOnce(initial)
+  }
+
+  func testSensingPanelStacksAtAccessibilityTextSize() throws {
+    let initial = try startRecording(atLargestTextSize: true)
+    assertSensingPanel(sideBySide: false, capture: "sensing-accessibility-initial")
+    revealSensingText()
+    captureSensing("sensing-accessibility-guidance-and-stop")
+    try assertContinuing(initial, after: readReceipt())
+    try stopExactlyOnce(initial)
+  }
+
+  func testSensingPanelSurvivesSystemRotationWhereSupported() throws {
+    try requireWideSensingWindow()
+    let originalOrientation = XCUIDevice.shared.orientation
+    defer {
+      if launched {
+        app.terminate()
+        launched = false
+      }
+      XCUIDevice.shared.orientation = originalOrientation
+    }
+    XCUIDevice.shared.orientation = .portrait
+    let initial = try startRecording()
+    try requireWideSensingWindow(initial)
+    let before = try readReceipt()
+    XCUIDevice.shared.orientation = .landscapeLeft
+    guard matchingReceipt(timeout: 8, {
+      $0.sceneWidth > $0.sceneHeight && $0.sceneSizeDiffers(from: before, by: 10)
+    }) != nil else {
+      attach("sensing-system-rotation-unavailable", "Before: \(before)\nLatest: \(try receiptText())")
+      try stopExactlyOnce(initial)
+      throw XCTSkip("System rotation did not produce a landscape UIWindowScene on this simulator")
+    }
+    let layout = try waitForSettledSceneResize(from: before)
+    XCTAssertGreaterThan(layout.sceneWidth, layout.sceneHeight)
+    let observation = try assertContinuing(initial, after: layout)
+    attach("sensing-system-rotation", "Layout: \(layout)\nLater observation: \(observation)")
+    let wide = layout.sizeClass == "regular" && layout.width >= Self.wideSensingWindow
+    assertSensingPanel(sideBySide: wide, capture: "sensing-system-landscape")
     try stopExactlyOnce(initial)
   }
 
@@ -94,7 +158,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
     let displayedBefore = try displayedElapsedSeconds()
     app.buttons["scan.stop-sensing"].tap()
     app.alerts["Stop sensing?"].assertExists()
-    try exerciseLayoutChanges(from: initial) {
+    try exerciseLayoutChanges(from: initial) { _ in
       self.app.alerts["Stop sensing?"].assertExists()
       self.app.alerts.buttons["Stop sensing"].assertHittable()
     }
@@ -113,7 +177,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
     app.buttons["home.account"].tap()
     app.buttons["account.aboutSensing"].assertHittable()
     app.buttons["account.aboutSensing"].tap()
-    try exerciseLayoutChanges(from: initial) {
+    try exerciseLayoutChanges(from: initial) { _ in
       self.app.navigationBars["About sensing"].assertExists()
     }
     app.navigationBars["About sensing"].buttons.firstMatch.tap()
@@ -125,7 +189,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
     card.assertHittable()
     card.tap()
     app.scrollViews["proof.detail.content"].assertExists()
-    try exerciseLayoutChanges(from: initial) {
+    try exerciseLayoutChanges(from: initial) { _ in
       self.app.scrollViews["proof.detail.content"].assertExists()
       self.app.staticTexts["Record ID \(initial.record)"].assertExists()
     }
@@ -196,16 +260,26 @@ final class AdaptiveContinuityUITests: XCTestCase {
     }
   }
 
-  private func startRecording() throws -> Receipt {
+  private func startRecording(atLargestTextSize: Bool = false) throws -> Receipt {
     app.launchArguments = ["-beid-ui-test", "-beid-adaptive-continuity", "-beid.sensing.firstTimeHintShown", "NO"]
+    if atLargestTextSize {
+      app.launchArguments += [
+        "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+      ]
+    }
     launched = true
     app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
     app.buttons["bluetooth.permission.continue"].tap()
-    app.buttons["home.demo.join"].assertHittable()
-    app.buttons["home.demo.join"].tap()
+    let join = app.buttons["home.demo.join"]
+    if atLargestTextSize {
+      join.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+    } else {
+      join.assertHittable()
+    }
+    join.tap()
     let receipt = try waitForReceipt { $0.phase == "recording" && !$0.record.isEmpty && $0.observations > 0 }
     XCTAssertNotNil(UUID(uuidString: receipt.owner))
     XCTAssertNotNil(UUID(uuidString: receipt.session))
@@ -216,7 +290,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
     return receipt
   }
 
-  private func exerciseLayoutChanges(from initial: Receipt, checkPresentation: () -> Void) throws {
+  private func exerciseLayoutChanges(from initial: Receipt, checkPresentation: (Receipt) throws -> Void) throws {
     for command in ["compact", "regular", "narrow", "full", "compact", "restore"] {
       let before = try readReceipt()
       XCTAssertEqual(notify_post("org.levarac.beid.ui-test.adaptive.\(command)"), 0)
@@ -232,7 +306,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
       }
       XCTAssertFalse(layout.sceneSizeDiffers(from: before, by: 1), "The UIKit hook must leave scene size unchanged")
       let observation = try assertContinuing(initial, after: layout)
-      checkPresentation()
+      try checkPresentation(layout)
       attach("adaptive-\(command)", "Layout: \(layout)\nLater observation: \(observation)")
     }
   }
@@ -260,6 +334,78 @@ final class AdaptiveContinuityUITests: XCTestCase {
   private func assertRecordingRoute() {
     app.navigationBars["Sensing"].assertExists()
     app.buttons["scan.stop-sensing"].assertHittable()
+  }
+
+  private func requireWideSensingWindow() throws {
+    if UITestLayoutLimits.appWindowCannotReach(width: Self.wideSensingWindow) {
+      throw XCTSkip("This simulator cannot host a wide Sensing window")
+    }
+  }
+
+  private func requireWideSensingWindow(_ initial: Receipt) throws {
+    guard initial.sizeClass == "regular", initial.width >= Self.wideSensingWindow else {
+      try stopExactlyOnce(initial)
+      throw XCTSkip("A regular-width Sensing window was unavailable")
+    }
+  }
+
+  private func assertSensingPanel(sideBySide: Bool, capture name: String) {
+    assertRecordingRoute()
+    let radar = app.descendants(matching: .any).matching(identifier: "sensing.radar").firstMatch
+    let caption = app.staticTexts["HEARD IN THE LAST 5 MINUTES"]
+    let heard = app.staticTexts["DEVICES HEARD"]
+    let elapsed = app.staticTexts["ELAPSED"]
+    let stop = app.buttons["scan.stop-sensing"]
+    let window = app.windows.containing(.button, identifier: "scan.stop-sensing").firstMatch
+    for element in [radar, caption, heard, elapsed, window] { element.assertExists() }
+    let radarFrame = radar.frame
+    let captionFrame = caption.frame
+    let heardFrame = heard.frame
+    let elapsedFrame = elapsed.frame
+    let stopFrame = stop.frame
+    attach("\(name)-frames", "Radar: \(radarFrame)\nCaption: \(captionFrame)\nHeard: \(heardFrame)\n"
+      + "Elapsed: \(elapsedFrame)\nStop: \(stopFrame)\nWindow: \(window.frame)")
+    captureSensing(name)
+    XCTAssertFalse([radarFrame, captionFrame, heardFrame, elapsedFrame, stopFrame].contains(where: \.isEmpty))
+    XCTAssertTrue(window.frame.contains(stopFrame), "Stop must stay wholly inside the recording window")
+    if sideBySide {
+      XCTAssertLessThan(max(radarFrame.minY, heardFrame.minY), min(radarFrame.maxY, heardFrame.maxY),
+                        "Wide Sensing must put the radar and live facts on the same row")
+      XCTAssertLessThanOrEqual(max(radarFrame.maxX, captionFrame.maxX), min(heardFrame.minX, elapsedFrame.minX) + 1,
+                               "Radar and live facts must occupy separate columns")
+      for frame in [radarFrame, captionFrame, heardFrame, elapsedFrame] {
+        XCTAssertTrue(window.frame.contains(frame))
+        XCTAssertLessThanOrEqual(frame.maxY, stopFrame.minY, "Stop must not obscure the panel")
+      }
+    } else {
+      XCTAssertLessThanOrEqual(captionFrame.maxY, heardFrame.minY + 1,
+                               "Narrow or accessibility Sensing must stack the radar above its facts")
+      XCTAssertLessThan(radarFrame.midY, heardFrame.midY)
+    }
+  }
+
+  private func revealSensingText() {
+    let guidance = "Keep the app open nearby to help devices observe each other and keep signed records."
+    let scroll = app.scrollViews.containing(.staticText, identifier: guidance).firstMatch
+    let stop = app.buttons["scan.stop-sensing"]
+    let pinned = stop.frame
+    for text in ["HEARD IN THE LAST 5 MINUTES", "DEVICES HEARD", "ELAPSED", guidance] {
+      let label = app.staticTexts[text]
+      label.scrollToHittable(in: app, within: scroll, ignoringBackgroundTabBar: true)
+      XCTAssertEqual(label.label, text)
+      XCTAssertLessThanOrEqual(label.frame.maxY, stop.frame.minY)
+      stop.assertHittable()
+      XCTAssertEqual(stop.frame, pinned, "Scrolling Sensing must not move Stop")
+    }
+    scroll.swipeDown()
+    scroll.swipeDown()
+  }
+
+  private func captureSensing(_ name: String) {
+    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 
   private func stopExactlyOnce(_ initial: Receipt) throws {

@@ -2306,7 +2306,7 @@ owners. Caps bound readable content; they do not force a pane count.
 | --- | --- | --- |
 | Tabs and shell | Two system tabs; retain platform bar placement | Availability-safe legacy shell on iOS 17; no extra sidebar |
 | Now, standby and nearby events | Content within 960 pt; nearby cards use computed columns; joined card may arrange its contents side by side | Account for gutters; an adaptive minimum alone does not guarantee an even column count; preserve card order and live session |
-| Sensing / recording | Radar and facts in two panes when both fit; persistent Stop outside the arrangement and scroll view | One column when space/text requires it; radar avoids reserved regions; keep pushed route and session |
+| Sensing / recording | Radar and caption beside live facts when both panes fit inside the ink panel after insets and gutter. On iOS 27.1+, use a horizontal `ArrangementView` with the panel header fixed only when the window height fits the measured header, the panes and a supporting viewport that shows guidance and one whole control; otherwise, and on earlier versions, place the panes with `AnyLayout` in the shared scroll view. Stop stays outside the arrangement and scrolling content. | Compact widths, insufficient pane width and accessibility text stack the content in one scroll view. The compact outer display keeps both panes' content in the stack. |
 | Stop confirmation | System alert on the same live session | Remains open across resize; Cancel continues that session; explicit Stop finalizes once |
 | Sealed Record / Record saved / collected | Sigil and facts side by side when they fit; essential CTA remains accessible independently of the secondary pane | Tall/narrow layouts use the readable 600-point column |
 | Records, All records / By event | One balanced `NavigationSplitView`; same grid/list in its primary pane, selected content in detail | Computed columns, one at AX sizes; explicit compact navigation; grouping stays with its content |
@@ -2319,7 +2319,7 @@ owners. Caps bound readable content; they do not force a pane count.
 | Account, Organizer tools, About sensing, Past events | Form-sized sheet, same navigation stack, readable rows within 600 pt | Keep modal and nested route; preserve ink treatment and standard dismissal |
 | Privacy policy | Keep the existing external link and system browser presentation | The link is not a native sheet destination; retain the return path to Account |
 | Event-code entry | Form-sized sheet with field and CTA in one keyboard-safe column | Keep entry and validation state; standard cancel action |
-| Venue broadcast / signed serving | Fit-based two-pane status and instructions inside the form sheet | Use one column when needed; Start/Stop broadcast never only in secondary pane |
+| Venue broadcast / signed serving (#1043) | One readable column inside the form sheet, including on iPad. Keep the verified event, current broadcast permit end, remaining time and reported Bluetooth state before Scan/Paste and technical details. | Keep the same order on iPhone and after rotation or text resizing. The primary action stays outside the scroll view when a pack is checked or a broadcast is requested. |
 | Venue link scanner | Page-sized sheet; aspect-fit preview with reserved-region-aware reticle where supported | Keep scanner lifecycle and dismissal across resize; hardware camera checks remain separate |
 
 **Current implementation corrections (baseline `691c9501`).** Records uses

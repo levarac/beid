@@ -26,7 +26,7 @@ final class ReleaseStringCatalogTests: XCTestCase {
       .map { try String(contentsOf: $0, encoding: .utf8) }
       .joined(separator: "\n")
     let banned = try NSRegularExpression(
-      pattern: "\\b(proofs?|proves?|automatically|no taps|NFT|token|on-chain|gas|mint|airdrop|web3)\\b",
+      pattern: "\\b(proofs?|proves?|automatically|no taps|nothing to tap|attend\\w*|NFT|token|on-chain|gas|mint|airdrop|web3)\\b",
       options: .caseInsensitive
     )
     for (key, entry) in try catalog() {
@@ -44,6 +44,17 @@ final class ReleaseStringCatalogTests: XCTestCase {
     for key in [
       "Copied", "Copied address", "Copy address", "Disconnect", "Disconnect wallet", "Disconnect wallet?",
       "Keep connected", "Your records stay on this phone. Nothing is deleted.", "account.wallet.header"
+    ] {
+      XCTAssertNil(strings[key], key)
+    }
+  }
+
+  func testRemovedAttendanceCopyStaysOutOfCatalog() throws {
+    let strings = try catalog()
+    for key in [
+      "Attendance Record", "Attendance\nRecord",
+      "Sensing runs quietly in the background. Nothing to tap.",
+      "Connect a wallet to seal your attendance to this event."
     ] {
       XCTAssertNil(strings[key], key)
     }

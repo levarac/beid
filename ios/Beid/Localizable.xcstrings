@@ -544,16 +544,6 @@
         }
       }
     },
-    "Attendance\nRecord": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Attendance\nRecord"
-          }
-        }
-      }
-    },
     "SESSIONS": {
       "localizations": {
         "en": {
@@ -790,16 +780,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reports unavailable for this older record"
-          }
-        }
-      }
-    },
-    "Attendance Record": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Attendance Record"
           }
         }
       }
@@ -1987,11 +1967,8 @@
         }
       }
     },
-    "Connect a wallet to seal your attendance to this event.": {},
     "Seal with connected wallet": {},
     "Sealed": {},
-    "Couldn't seal attendance": {},
-    "beid couldn't finish sealing your attendance with this wallet.": {},
     "scan.binding.title": {
       "comment": "Event name, e.g. 'ETH Tokyo 2026 record linked' — heading on the wallet connect+binding prompt.",
       "localizations": {
@@ -2633,8 +2610,8 @@
     "The registry could not be reached, so eligibility is unknown.": {
       "comment": "Network failure while checking permission. Not a denial."
     },
-    "Stopped.": {
-      "comment": "Radio state: not advertising."
+    "Bluetooth stopped.": {
+      "comment": "Accessibility label for an idle Bluetooth radio."
     },
     "Waiting for Bluetooth.": {
       "comment": "Radio state: Bluetooth is not ready yet but is expected to become ready."
@@ -2642,8 +2619,8 @@
     "Advertising requested. The system has not confirmed it is on air.": {
       "comment": "Radio state. Deliberately hedged: the system reports advertising as started before the hardware confirms it and never sends a success signal, so this must not be worded as confirmed, broadcasting, or on air."
     },
-    "The radio stopped.": {
-      "comment": "Radio state: advertising ended because of a failure. The specific cause is shown beneath this."
+    "Bluetooth failed.": {
+      "comment": "Accessibility label for a Bluetooth failure; the screen also shows the reported cause."
     },
     "The signed container was rejected and nothing is being served.": {
       "comment": "The radio refused the signed bytes."
@@ -2981,9 +2958,14 @@
     "Asked to broadcast": {
       "comment": "The radio request was made; the system has not confirmed that the device is on air."
     },
-    "Asked to broadcast. The system has not confirmed it is on air.": {},
+    "Asked to broadcast. Reception is unconfirmed.": {
+      "comment": "Accessibility label for a Bluetooth broadcast request. No receiver confirmation is available."
+    },
     "beid does not have camera access, so it cannot scan. Turn it on in Settings, or paste the link instead.": {},
     "Broadcasting could not start.": {},
+    "Bluetooth failed": {
+      "comment": "Bluetooth was unable to start the broadcast or stopped with an error."
+    },
     "Camera access is on, but scanning is unavailable on this device — a Screen Time restriction can do this. Paste the link instead.": {},
     "Camera could not start": {},
     "Camera ready": {},
@@ -3061,8 +3043,11 @@
     "This pack could not be read.": {},
     "This pack could not be saved. It stays on this device only until the app closes.": {},
     "This pack is for a network this app does not support.": {},
-    "Tools for the venue side. Attendees never need these.": {},
-    "Until": {},
+    "Tools for the venue side. Participants never need these.": {},
+    "Current broadcast permit ends": {
+      "comment": "Label for the expiration of the currently verified individual broadcast permit.",
+      "extractionState": "manual"
+    },
     "Use this link": {},
     "Venue\nbroadcast": {
       "comment": "Two-line heading for the venue operator broadcast screen."
@@ -3071,8 +3056,8 @@
     "Cancel scan": {
       "comment": "VoiceOver label for the scanner sheet Cancel control."
     },
-    "The system has not confirmed it is on air.": {
-      "comment": "Venue radio disclosure: a request was sent to the system, but no confirmation of actual airtime is available."
+    "Reception is unconfirmed.": {
+      "comment": "A Bluetooth request was made and there is no confirmation that a nearby device received it."
     },
     "eventDetail.rejoin.accessibilityLabel": {
       "comment": "VoiceOver label for rejoining the operator-named stored event by code.",
@@ -4661,7 +4646,6 @@
     },
     "Records stay on this device until sending is turned on for this build.": {},
     "SENDING STATUS · ALL SAVED OBSERVATIONS": {},
-    "Sensing runs quietly in the background. Nothing to tap.": {},
     "Signal Lost": {},
     "That address sent us somewhere else, so it was not followed.": {},
     "The event’s identifier, so the organiser knows which event this belongs to.": {},
@@ -4733,13 +4717,14 @@
         }
       }
     },
-    "Remaining": {
+    "Time remaining": {
+      "comment": "Label for the countdown to the end of the current broadcast permit.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remaining"
+            "value": "Time remaining"
           }
         }
       }
