@@ -301,7 +301,11 @@ private struct NowHomeView: View {
           instructionTile(title: "Keep the app open and head to the venue.", body: "beid listens for nearby events over Bluetooth. Tap Join when your event appears.")
         }
         if let first = nearby.cards.first {
-          candidateCard(first)
+          // The primary card takes the first computed column; ALSO NEARBY
+          // cards follow in the same columns and order.
+          nearbyColumns {
+            candidateCard(first)
+          }
           if nearby.cards.count > 1 { additionalCandidates }
         }
       }
@@ -431,9 +435,20 @@ private struct NowHomeView: View {
       Text("ALSO NEARBY")
         .beidTextStyle(DS.Font.Library.labelMono10)
         .foregroundStyle(DS.Color.textSecondary)
-      ForEach(Array(nearby.cards.dropFirst())) { card in
-        candidateCard(card, isAdditional: true)
+      nearbyColumns {
+        ForEach(Array(nearby.cards.dropFirst())) { card in
+          candidateCard(card, isAdditional: true)
+        }
       }
+    }
+  }
+
+  private func nearbyColumns<Cards: View>(@ViewBuilder cards: () -> Cards) -> some View {
+    NearbyCardColumns(
+      minimumWidth: DS.Layout.nearbyCardMinimumWidth, gutter: DS.Space.l, rowSpacing: DS.Space.m,
+      isSingleColumn: dynamicTypeSize.isAccessibilitySize
+    ) {
+      cards()
     }
   }
 
@@ -581,34 +596,37 @@ private struct NowHomeView: View {
   }
 
   private var stoppedWithoutRecordSummary: some View {
-    VStack(alignment: .leading, spacing: DS.Space.l) {
-      Text("home.stopped.title", comment: "Now after an explicit Stop: the session has ended and nothing is being recorded.")
-        .beidTextStyle(DS.Font.Library.display46)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("home.stopped.title")
-      if let recordID = coordinator.stoppedSessionRecordID,
-        let record = coordinator.proofStore.proof(withId: recordID) {
-        Text("home.stopped.body.record", comment: "Now after Stop when a Record was saved. A Record is kept in the Records tab on this device.")
-          .beidTextStyle(DS.Font.Library.body15)
-          .foregroundStyle(secondary)
-        BeidTextControl("VIEW RECORD", glyph: .trailing("→", announcing: "View record")) {
-          coordinator.openProof(record)
+    // Completion content keeps the readable state column in regular width.
+    BeidAdaptiveContent(alignment: .leading) {
+      VStack(alignment: .leading, spacing: DS.Space.l) {
+        Text("home.stopped.title", comment: "Now after an explicit Stop: the session has ended and nothing is being recorded.")
+          .beidTextStyle(DS.Font.Library.display46)
+          .accessibilityAddTraits(.isHeader)
+          .accessibilityIdentifier("home.stopped.title")
+        if let recordID = coordinator.stoppedSessionRecordID,
+          let record = coordinator.proofStore.proof(withId: recordID) {
+          Text("home.stopped.body.record", comment: "Now after Stop when a Record was saved. A Record is kept in the Records tab on this device.")
+            .beidTextStyle(DS.Font.Library.body15)
+            .foregroundStyle(secondary)
+          BeidTextControl("VIEW RECORD", glyph: .trailing("→", announcing: "View record")) {
+            coordinator.openProof(record)
+          }
+          .accessibilityIdentifier("home.saved.view-record")
+        } else {
+          Text("home.stopped.body.noRecord", comment: "Now after Stop when no Record was created during the session.")
+            .beidTextStyle(DS.Font.Library.body15)
+            .foregroundStyle(secondary)
         }
-        .accessibilityIdentifier("home.saved.view-record")
-      } else {
-        Text("home.stopped.body.noRecord", comment: "Now after Stop when no Record was created during the session.")
-          .beidTextStyle(DS.Font.Library.body15)
-          .foregroundStyle(secondary)
+        BeidTextControl("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send")) {
+          showWhatWeSend = true
+        }
+        .accessibilityIdentifier("home.saved.what-was-sent")
+        lookForEventsButton
       }
-      BeidTextControl("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send")) {
-        showWhatWeSend = true
-      }
-      .accessibilityIdentifier("home.saved.what-was-sent")
-      lookForEventsButton
+      .foregroundStyle(foreground)
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("home.stopped")
     }
-    .foregroundStyle(foreground)
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("home.stopped")
   }
 
   private var lookForEventsButton: some View {
@@ -620,44 +638,46 @@ private struct NowHomeView: View {
   }
 
   private func savedSummary(_ snapshot: SensingSealedSnapshot) -> some View {
-    VStack(alignment: .leading, spacing: DS.Space.l) {
-      stateHeading("You're done.")
-      VStack(alignment: .leading, spacing: DS.Space.m) {
-        HStack {
-          Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
-          Text("RECORD SAVED").beidTextStyle(DS.Font.Library.labelMono11)
+    BeidAdaptiveContent(alignment: .leading) {
+      VStack(alignment: .leading, spacing: DS.Space.l) {
+        stateHeading("You're done.")
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+          HStack {
+            Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+            Text("RECORD SAVED").beidTextStyle(DS.Font.Library.labelMono11)
+          }
+          Text(verbatim: snapshot.event.name)
+            .beidTextStyle(DS.Font.Library.title19)
+            .fixedSize(horizontal: false, vertical: true)
+          Text("home.stopped.title", comment: "Now after an explicit Stop: the session has ended and nothing is being recorded.")
+            .beidTextStyle(DS.Font.Library.labelMono11)
+            .accessibilityIdentifier("home.stopped.title")
         }
-        Text(verbatim: snapshot.event.name)
-          .beidTextStyle(DS.Font.Library.title19)
-          .fixedSize(horizontal: false, vertical: true)
-        Text("home.stopped.title", comment: "Now after an explicit Stop: the session has ended and nothing is being recorded.")
-          .beidTextStyle(DS.Font.Library.labelMono11)
-          .accessibilityIdentifier("home.stopped.title")
-      }
-      .padding(DS.Space.l)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(DS.Color.statusOn, in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
-      Text("You can close the app.").beidTextStyle(DS.Font.Library.title19)
-      if let recordID = snapshot.recordID, let record = coordinator.proofStore.proof(withId: recordID) {
-        BeidPrimaryButton("View record") {
-          coordinator.openProof(record)
+        .padding(DS.Space.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DS.Color.statusOn, in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
+        Text("You can close the app.").beidTextStyle(DS.Font.Library.title19)
+        if let recordID = snapshot.recordID, let record = coordinator.proofStore.proof(withId: recordID) {
+          BeidPrimaryButton("View record") {
+            coordinator.openProof(record)
+          }
+          .accessibilityIdentifier("home.saved.view-record")
         }
-        .accessibilityIdentifier("home.saved.view-record")
+        BeidPrimaryButton("home.look-for-events.title", tone: .inverse) {
+          coordinator.lookForEvents()
+          refreshStandby()
+        }
+        .overlay { Capsule().stroke(DS.Color.textPrimary, lineWidth: 1) }
+        .accessibilityIdentifier("home.look-for-events")
+        BeidTextControl("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send")) {
+          showWhatWeSend = true
+        }
+        .accessibilityIdentifier("home.saved.what-was-sent")
       }
-      BeidPrimaryButton("home.look-for-events.title", tone: .inverse) {
-        coordinator.lookForEvents()
-        refreshStandby()
-      }
-      .overlay { Capsule().stroke(DS.Color.textPrimary, lineWidth: 1) }
-      .accessibilityIdentifier("home.look-for-events")
-      BeidTextControl("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send")) {
-        showWhatWeSend = true
-      }
-      .accessibilityIdentifier("home.saved.what-was-sent")
+      .foregroundStyle(foreground)
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("home.saved-record")
     }
-    .foregroundStyle(foreground)
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("home.saved-record")
   }
 
   private func metric(value: String, label: LocalizedStringKey) -> some View {
@@ -805,6 +825,55 @@ private struct NowHomeView: View {
     .buttonStyle(.bordered)
   }
   #endif
+}
+
+/// Places nearby event cards row-major in equal columns computed from the
+/// proposed width: `max(1, floor((U + G) / (M + G)))` for usable width `U`,
+/// gutter `G` and minimum card width `M`, or one column at accessibility
+/// text sizes. A few cards at most, so every card stays in the hierarchy,
+/// and the same container keeps each card's identity when the count changes.
+private struct NearbyCardColumns: Layout {
+  let minimumWidth: CGFloat
+  let gutter: CGFloat
+  let rowSpacing: CGFloat
+  let isSingleColumn: Bool
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.replacingUnspecifiedDimensions().width
+    let heights = rowHeights(subviews, width: width)
+    return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * rowSpacing)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let count = columnCount(width: bounds.width)
+    let cardWidth = columnWidth(bounds.width, count: count)
+    var y = bounds.minY
+    for (row, height) in rowHeights(subviews, width: bounds.width).enumerated() {
+      for column in 0..<count where row * count + column < subviews.count {
+        subviews[row * count + column].place(
+          at: CGPoint(x: bounds.minX + CGFloat(column) * (cardWidth + gutter), y: y),
+          anchor: .topLeading, proposal: ProposedViewSize(width: cardWidth, height: nil)
+        )
+      }
+      y += height + rowSpacing
+    }
+  }
+
+  private func columnCount(width: CGFloat) -> Int {
+    isSingleColumn ? 1 : max(1, Int((width + gutter) / (minimumWidth + gutter)))
+  }
+
+  private func columnWidth(_ width: CGFloat, count: Int) -> CGFloat {
+    max(0, (width - CGFloat(count - 1) * gutter) / CGFloat(count))
+  }
+
+  private func rowHeights(_ subviews: Subviews, width: CGFloat) -> [CGFloat] {
+    let count = columnCount(width: width)
+    let proposal = ProposedViewSize(width: columnWidth(width, count: count), height: nil)
+    return stride(from: 0, to: subviews.count, by: count).map { start in
+      subviews[start..<min(start + count, subviews.count)].map { $0.sizeThatFits(proposal).height }.max() ?? 0
+    }
+  }
 }
 
 private struct RecordsHomeView: View {

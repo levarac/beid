@@ -2329,6 +2329,21 @@ Records uses the 680-point cap listed in §17 A; Now uses 960 and state
 content 600. The permission screen's 440-point literal and Can't join's
 220-point heading cap remain unchanged by the continuity-only slice.
 
+**Now and Record saved (#894).** Now places the primary nearby card and the
+ALSO NEARBY cards in equal columns computed from the width offered to the
+list, in a non-lazy layout so every card stays in the accessibility tree: `max(1, floor((U + G) / (M + G)))` with
+`DS.Layout.nearbyCardMinimumWidth` (260) and the 24-point gutter, one column
+at accessibility sizes. The primary card keeps the first cell and ALSO NEARBY
+cards follow in their original order. After Stop, Now's completion content
+(saved Record or Sensing stopped) stays in the leading 600-point readable
+column in regular width. Record saved places the 300-point Sigil beside the
+facts (window bars, metrics and the completion note) when it has regular
+width and its ink panel, capped at 960 points, holds the Sigil, the gutter and
+a 260-point facts column scaled with Dynamic Type. Otherwise it keeps the
+stacked 600-point column. One `AnyLayout` switches the arrangement so both
+views keep their identity, and Done stays in the navigation bar outside
+either pane. The live joined panel on Now is unchanged.
+
 ## 12. Iconography and Illustration
 
 > **Platform scope:** iOS-specific mechanism — Android counterpart named
@@ -3114,6 +3129,7 @@ to.]**
 | `layout.records.content.maxWidth` | `DS.Layout.recordsContentMaxWidth` | 680 pt | Current Records content cap in regular size classes |
 | `layout.grid.card.minimum.regular` | `DS.Layout.regularGridCardMinimumWidth` | 260 pt | Defined but unused; adaptive Records slice must adopt or retire explicitly |
 | `layout.grid.card.minimum.compact` | `DS.Layout.compactGridCardMinimumWidth` | 150 pt | Defined but unused; current Records has two columns, one at AX sizes |
+| `layout.nearbyCard.minimum` | `DS.Layout.nearbyCardMinimumWidth` | 260 pt | Minimum nearby event card width; Now computes card columns from it, one at AX sizes |
 | `size.status.dot` | `DS.Size.statusDot` | 8 pt | `BeidStatusPill` dot diameter |
 | `size.hairline` | `DS.Size.hairline` | 1 pt | The hairline rule's thickness |
 | `size.emptyBlock.dash` | `DS.Size.emptyBlockDash` | 4 pt | `Block/Empty` dash and gap length ([4, 4]; #630) |
