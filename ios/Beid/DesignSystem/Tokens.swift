@@ -203,6 +203,8 @@ enum DS {
     static let regularGridCardMinimumWidth: CGFloat = 260
     /// Minimum proof-card width for compact-width collection grids.
     static let compactGridCardMinimumWidth: CGFloat = 150
+    /// Minimum nearby event card width; Now computes its card columns from it.
+    static let nearbyCardMinimumWidth: CGFloat = 260
   }
 
   /// Measured against the 402 × 874 Flat 2b onboarding exports (nodes
