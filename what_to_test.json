@@ -1,10 +1,10 @@
 [
   {
     "language": "ja",
-    "text": "iPad の画面調整と、記録と会場発信の表示を見直した確認用ビルドです。前回のビルド 335 からの変更:\n- iPad の Records が一覧と詳細の 2 カラムになるか。横向き・縦向き・ウィンドウを狭めた時に崩れないか\n- iPad で記録中の Sensing 画面がレーダーと情報を横に並べるか。Stop がいつも押せるか\n- iPad の Now で近くのイベントのカードが列に並ぶか。Stop のあとの結果と Record saved の Sigil と詳細の並びが読みやすいか\n- Account と Organizer tools の各画面のヘッダーがそろっているか\n- Venue broadcast で、確認済みのパックのイベント、発信の期限、残り時間、Bluetooth の状態が Scan と Paste より上に出るか\n- Organizer tools の説明文が Participants になっているか\n上のどれもダークモードでも確認してください。"
+    "text": "iPad の画面調整と、記録と会場発信の表示を見直した確認用ビルドです。前回のビルド 335 からの変更:\n- iPad の Records が一覧と詳細の 2 カラムになるか。横向き・縦向き・ウィンドウを狭めた時に崩れないか\n- iPad で記録中の Sensing 画面がレーダーと情報を横に並べるか。Stop がいつも押せるか\n- iPad の Now で近くのイベントのカードが列に並ぶか。Stop のあとの結果と Record saved の Sigil と詳細の並びが読みやすいか\n- Account と Organizer tools の各画面のヘッダーがそろっているか\n- Venue broadcast で、確認済みのパックのイベント、発信の期限、残り時間、Bluetooth の状態が Scan と Paste より上に出るか\n- Organizer tools の説明文が Participants になっているか\n上のどれもダークモードでも確認してください。\nトリガー日時: 2026-12-09 17:31 JST。"
   },
   {
     "language": "en-US",
-    "text": "A check build for iPad layouts and the recording and venue broadcast screens. Changes since build 335:\n- On iPad, Records shows the list and details in two columns, in landscape, portrait and a narrowed window\n- On iPad, Sensing places the radar beside the live facts while recording, and Stop stays reachable\n- On iPad, Now lays nearby event cards out in columns, and the post-Stop result and Record saved (Sigil beside the details) stay readable\n- Account and Organizer tools screens use consistent headers\n- Venue broadcast shows the checked pack's event, permit end, time remaining and Bluetooth state above Scan and Paste\n- The Organizer tools description says Participants\nCheck all of the above in dark mode too."
+    "text": "A check build for iPad layouts and the recording and venue broadcast screens. Changes since build 335:\n- On iPad, Records shows the list and details in two columns, in landscape, portrait and a narrowed window\n- On iPad, Sensing places the radar beside the live facts while recording, and Stop stays reachable\n- On iPad, Now lays nearby event cards out in columns, and the post-Stop result and Record saved (Sigil beside the details) stay readable\n- Account and Organizer tools screens use consistent headers\n- Venue broadcast shows the checked pack's event, permit end, time remaining and Bluetooth state above Scan and Paste\n- The Organizer tools description says Participants\nCheck all of the above in dark mode too.\nTriggered at 2026-12-09 17:31 JST."
   }
 ]
