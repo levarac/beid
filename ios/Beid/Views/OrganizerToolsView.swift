@@ -123,7 +123,7 @@ struct OrganizerToolsView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        Text("Tools for the venue side. Attendees never need these.")
+        Text("Tools for the venue side. Participants never need these.")
           .beidTextStyle(DS.Font.Library.body15)
           .foregroundStyle(DS.Color.textSecondary)
           .padding(.bottom, DS.Space.m)
@@ -410,6 +410,15 @@ private final class SavedVenueFlowFixture: VenueBundleVerifying, VenueSignedCont
   }
 
   func installAndStart(_ permit: VenueServePermit) throws {
+    let arguments = ProcessInfo.processInfo.arguments
+    if arguments.contains("-beid-venue-radio-waiting") {
+      onState?(VenueRadioUpdate(state: .waitingForBluetooth)!)
+      return
+    }
+    if arguments.contains("-beid-venue-radio-failed") {
+      onState?(VenueRadioUpdate(state: .failed, failure: .advertiseFailed)!)
+      return
+    }
     onState?(VenueRadioUpdate(state: .advertisingRequested)!)
   }
 
