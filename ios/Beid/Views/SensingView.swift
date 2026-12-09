@@ -547,6 +547,10 @@ struct SensingSessionSurface: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ScaledMetric(relativeTo: .largeTitle) private var factsMinimumWidth: CGFloat = 224
   @ScaledMetric(relativeTo: .caption2) private var radarCaptionLineHeight: CGFloat = 16
+  /// One line of `Body/13` guidance: 13 pt at 1.4 line height, rounded up.
+  @ScaledMetric(relativeTo: .footnote) private var supportingTextLineHeight: CGFloat = 19
+  /// Measured status, event heading and venue subtitle above the panes.
+  @State private var panelHeaderHeight: CGFloat?
   @AppStorage("beid.sensing.firstTimeHintShown") private var hasShownFirstTimeHint = false
   enum Presentation: Equatable {
     case waiting
@@ -578,13 +582,23 @@ struct SensingSessionSurface: View {
         let layoutWidth = horizontalSizeClass == .regular
           ? min(geometry.size.width, DS.Layout.stateContentMaxWidth) : geometry.size.width
         let contentWidth = max(0, layoutWidth - 2 * (DS.Space.pageMargin + DS.Space.m))
-        let columnMinimum = max(DS.Size.liveSessionRadarField, factsMinimumWidth)
-        let fitsTwoColumns = horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
-          && contentWidth >= 2 * columnMinimum + DS.Space.l
         // The native split needs a bounded height to keep its horizontal axis.
-        // Allow room for a wrapped caption, the shared heading and the guidance viewport.
+        // Allow room for the radar and a caption wrapped to two lines.
         let paneHeight = DS.Size.liveSessionRadarField + DS.Space.m + 2 * radarCaptionLineHeight
-        if #available(iOS 27.1, *), fitsTwoColumns, geometry.size.height >= paneHeight + 8 * DS.Space.m {
+        let arrangement = SensingPaneArrangement.resolve(
+          isRegularWidth: horizontalSizeClass == .regular,
+          isAccessibilityTextSize: dynamicTypeSize.isAccessibilitySize,
+          contentWidth: contentWidth,
+          columnMinimumWidth: max(DS.Size.liveSessionRadarField, factsMinimumWidth),
+          supportsIndependentScroll: Self.supportsIndependentScroll,
+          availableHeight: geometry.size.height,
+          headerHeight: panelHeaderHeight,
+          paneHeight: paneHeight,
+          minimumSupportingViewport: SensingPaneArrangement.minimumSupportingViewport(
+            textLineHeight: supportingTextLineHeight
+          )
+        )
+        if #available(iOS 27.1, *), arrangement == .independentScroll {
           BeidAdaptiveContent {
             VStack(alignment: .leading, spacing: DS.Space.m) {
               livePanel {
@@ -605,7 +619,7 @@ struct SensingSessionSurface: View {
             BeidAdaptiveContent {
               VStack(alignment: .leading, spacing: DS.Space.m) {
                 livePanel {
-                  laidOutPanes(at: now, contentWidth: contentWidth, sideBySide: fitsTwoColumns)
+                  laidOutPanes(at: now, contentWidth: contentWidth, sideBySide: arrangement != .stacked)
                 }
                 supportingContent(at: now)
               }
@@ -620,29 +634,39 @@ struct SensingSessionSurface: View {
     .accessibilityIdentifier("scan.sensing-session")
   }
 
+  private static var supportsIndependentScroll: Bool {
+    if #available(iOS 27.1, *) { return true }
+    return false
+  }
+
   private func livePanel<Content: View>(@ViewBuilder panes: () -> Content) -> some View {
     BeidLiveSessionPanel {
       VStack(alignment: .leading, spacing: DS.Space.m) {
-        HStack(spacing: DS.Space.s) {
-          Circle()
-            .fill(presentation == .signalLost ? DS.Color.statusPending : DS.Color.statusOn)
-            .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
-            .accessibilityHidden(true)
-          Text(presentation == .signalLost ? LocalizedStringKey("Signal lost") : LocalizedStringKey("Sensing"))
-            .beidTextStyle(DS.Font.Library.labelMono11)
-            .foregroundStyle(DS.Color.textSecondaryOnInk)
+        // Both arrangements give the header the same width, so this height
+        // is valid for choosing between them without feeding back.
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+          HStack(spacing: DS.Space.s) {
+            Circle()
+              .fill(presentation == .signalLost ? DS.Color.statusPending : DS.Color.statusOn)
+              .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
+              .accessibilityHidden(true)
+            Text(presentation == .signalLost ? LocalizedStringKey("Signal lost") : LocalizedStringKey("Sensing"))
+              .beidTextStyle(DS.Font.Library.labelMono11)
+              .foregroundStyle(DS.Color.textSecondaryOnInk)
+          }
+          if presentation == .steady || presentation == .waiting || presentation == .signalLost {
+            eventHeading
+          } else {
+            eventHeading.accessibilityIdentifier("scan.event-found")
+          }
+          if let eventSubtitle {
+            Text(verbatim: eventSubtitle)
+              .beidTextStyle(DS.Font.Library.body15)
+              .foregroundStyle(DS.Color.textSecondaryOnInk)
+              .fixedSize(horizontal: false, vertical: true)
+          }
         }
-        if presentation == .steady || presentation == .waiting || presentation == .signalLost {
-          eventHeading
-        } else {
-          eventHeading.accessibilityIdentifier("scan.event-found")
-        }
-        if let eventSubtitle {
-          Text(verbatim: eventSubtitle)
-            .beidTextStyle(DS.Font.Library.body15)
-            .foregroundStyle(DS.Color.textSecondaryOnInk)
-            .fixedSize(horizontal: false, vertical: true)
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeaderHeight = $0 }
         panes()
       }
     }
@@ -820,6 +844,51 @@ struct SensingSessionSurface: View {
     }
   }
 
+}
+
+/// How the live Sensing panes use the available window.
+enum SensingPaneArrangement: Equatable {
+  /// Radar above facts, all in one shared scroll view.
+  case stacked
+  /// Radar beside facts, all in one shared scroll view.
+  case sideBySide
+  /// Radar beside facts in a native split (iOS 27.1+). The panel header stays
+  /// fixed; only the panes and the supporting content below the panel scroll.
+  case independentScroll
+
+  /// Vertical space the independent arrangement uses besides the header, the
+  /// panes and the supporting viewport: the outer vertical padding, the ink
+  /// panel's padding, the gap between header and panes, and the gap between
+  /// the panel and the supporting scroll view.
+  static let independentScrollChrome: CGFloat = 2 * DS.Space.m + 2 * DS.Space.m + DS.Space.m + DS.Space.m
+
+  /// The smallest supporting viewport that still shows guidance and a whole
+  /// control, such as Try again after a lost signal: two lines of guidance,
+  /// the stack spacing and one minimum hit target.
+  static func minimumSupportingViewport(textLineHeight: CGFloat) -> CGFloat {
+    2 * textLineHeight + DS.Space.m + DS.Size.minHitTarget
+  }
+
+  /// Chooses the arrangement. The independent arrangement is used only when
+  /// the measured header, the panes and a usable supporting viewport all fit;
+  /// an unmeasured header keeps the shared scroll view.
+  static func resolve(
+    isRegularWidth: Bool,
+    isAccessibilityTextSize: Bool,
+    contentWidth: CGFloat,
+    columnMinimumWidth: CGFloat,
+    supportsIndependentScroll: Bool,
+    availableHeight: CGFloat,
+    headerHeight: CGFloat?,
+    paneHeight: CGFloat,
+    minimumSupportingViewport: CGFloat
+  ) -> SensingPaneArrangement {
+    guard isRegularWidth, !isAccessibilityTextSize,
+          contentWidth >= 2 * columnMinimumWidth + DS.Space.l else { return .stacked }
+    guard supportsIndependentScroll, let headerHeight else { return .sideBySide }
+    let requiredHeight = independentScrollChrome + headerHeight + paneHeight + minimumSupportingViewport
+    return availableHeight >= requiredHeight ? .independentScroll : .sideBySide
+  }
 }
 
 struct SensingMetric: Identifiable {

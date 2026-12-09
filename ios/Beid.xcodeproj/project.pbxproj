@@ -73,6 +73,7 @@
 		2B4875CCE69995E4552A14DD /* OFL-DMSans.txt in Resources */ = {isa = PBXBuildFile; fileRef = B8E1639C4687B3336E39ABCA /* OFL-DMSans.txt */; };
 		2BE226469BAD8E51D02C60A2 /* WalletConnector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 957B35015FE66EA57458D691 /* WalletConnector.swift */; };
 		2C4CD8555EE587E369D6BF79 /* VenueDeviceOrganizerViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79956B9713B57740F9E34243 /* VenueDeviceOrganizerViewModelTests.swift */; };
+		2C806C48CBE136BA08999D26 /* SensingPaneArrangementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5425B29BD642C7C4BB74E7 /* SensingPaneArrangementTests.swift */; };
 		2CF69935F2CB56B7EB2B95C8 /* BluetoothPermissionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C959252AD2159B71CCCEC02 /* BluetoothPermissionView.swift */; };
 		2D6E9F774C3FD419EB1FF518 /* SupportDiagnosticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D9F696212F672B3606DBF8C /* SupportDiagnosticsTests.swift */; };
 		2DD5AFE11D99953040076E2C /* SelfProofCheckpointStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 884640A5A92A08B45287E2FE /* SelfProofCheckpointStore.swift */; };
@@ -592,6 +593,7 @@
 		7A1EACAE869F3E0B456C222A /* WindowReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowReport.swift; sourceTree = "<group>"; };
 		7A699BB4180A96595027CBCD /* RecordIDDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordIDDisplay.swift; sourceTree = "<group>"; };
 		7B21B483493CBB0273AB74DC /* ProofSignatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProofSignatureTests.swift; sourceTree = "<group>"; };
+		7E5425B29BD642C7C4BB74E7 /* SensingPaneArrangementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensingPaneArrangementTests.swift; sourceTree = "<group>"; };
 		7FAD458D67D1864749F00726 /* SensingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensingCoordinator.swift; sourceTree = "<group>"; };
 		80A5B8C4B06C06990493D8FA /* MetaMaskSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetaMaskSupport.swift; sourceTree = "<group>"; };
 		82026A01F786700EA024C27A /* ReportSubmissionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportSubmissionStore.swift; sourceTree = "<group>"; };
@@ -1190,6 +1192,7 @@
 				BF9EA5AA27FCF0266F33DA32 /* SelfProofTests.swift */,
 				EA3CE2FB164C46CBBFC4478E /* SensingCoordinatorTests.swift */,
 				E0A3B3879ACAFE05FB7C4A7A /* SensingCryptographyTests.swift */,
+				7E5425B29BD642C7C4BB74E7 /* SensingPaneArrangementTests.swift */,
 				EC6F46089424F52C99F708B5 /* SensingRadarViewTests.swift */,
 				41AFD56AC8BAEED6A70D815C /* SensingStopConfirmCopyTests.swift */,
 				BE3443F4D439EC1843AF9FBF /* SensingStopFlowTests.swift */,
@@ -1772,6 +1775,7 @@
 				ACCA8EA1D39994F420C779BA /* SelfProofTests.swift in Sources */,
 				4AB017A303671343C07ED507 /* SensingCoordinatorTests.swift in Sources */,
 				F1D63DC71DAF25FD71813162 /* SensingCryptographyTests.swift in Sources */,
+				2C806C48CBE136BA08999D26 /* SensingPaneArrangementTests.swift in Sources */,
 				910578C6645F07F1654CD867 /* SensingRadarViewTests.swift in Sources */,
 				FEA37E67B06E75105A2E0E5F /* SensingStopConfirmCopyTests.swift in Sources */,
 				69C6E9E59E5CACA42F3CA2E3 /* SensingStopFlowTests.swift in Sources */,
