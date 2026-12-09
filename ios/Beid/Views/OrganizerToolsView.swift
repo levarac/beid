@@ -123,7 +123,7 @@ struct OrganizerToolsView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        Text("Tools for the venue side. Attendees never need these.")
+        Text("Tools for the venue side. Participants never need these.")
           .beidTextStyle(DS.Font.Library.body15)
           .foregroundStyle(DS.Color.textSecondary)
           .padding(.bottom, DS.Space.m)
