@@ -504,10 +504,12 @@ final class AppCoordinator: ObservableObject {
       // UI tests run without a real CoreBluetooth daemon. Keep their existing
       // onboarding contract deterministic while production and normal Debug
       // launches continue to wait for the real authorization callback.
-      let bluetoothOffFixture = ProcessInfo.processInfo.arguments.contains(
-        "-beid-bluetooth-off-fixture"
-      )
-      self.permissionEvaluation = { bluetoothOffFixture ? .poweredOff : .granted }
+      let arguments = ProcessInfo.processInfo.arguments
+      let bluetoothOffFixture = arguments.contains("-beid-bluetooth-off-fixture")
+      let bluetoothDeniedFixture = arguments.contains("-beid-bluetooth-denied-fixture")
+      self.permissionEvaluation = {
+        bluetoothDeniedFixture ? .denied : bluetoothOffFixture ? .poweredOff : .granted
+      }
     } else {
       self.permissionEvaluation = permissionEvaluation
     }

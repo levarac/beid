@@ -2320,7 +2320,7 @@ owners. Caps bound readable content; they do not force a pane count.
 | Privacy policy | Keep the existing external link and system browser presentation | The link is not a native sheet destination; retain the return path to Account |
 | Event-code entry | Form-sized sheet with field and CTA in one keyboard-safe column | Keep entry and validation state; standard cancel action |
 | Venue broadcast / signed serving (#1043) | One readable column inside the form sheet, including on iPad. Keep the verified event, current broadcast permit end, remaining time and reported Bluetooth state before Scan/Paste and technical details. | Keep the same order on iPhone and after rotation or text resizing. The primary action stays outside the scroll view when a pack is checked or a broadcast is requested. |
-| Venue link scanner | Page-sized sheet; aspect-fit preview with reserved-region-aware reticle where supported | Keep scanner lifecycle and dismissal across resize; hardware camera checks remain separate |
+| Venue link scanner | Page-sized sheet where supported (not when stacked on the Account form; see below); aspect-fit preview with reserved-region-aware reticle where supported | Keep scanner lifecycle and dismissal across resize; hardware camera checks remain separate |
 
 **Current implementation corrections (baseline `691c9501`).** Records uses
 two flexible columns, or **one at accessibility sizes**, and 24-point
@@ -2343,6 +2343,26 @@ a 260-point facts column scaled with Dynamic Type. Otherwise it keeps the
 stacked 600-point column. One `AnyLayout` switches the arrangement so both
 views keep their identity, and Done stays in the navigation bar outside
 either pane. The live joined panel on Now is unchanged.
+
+**Sheets and state screens (#894).** Account, both event-code sheets
+(from Account and from Now) and Welcome's About sensing sheet use
+`presentationSizing(.form)`; iOS 17 keeps the standard sheet. Compact
+windows keep full-width sheets, and each sheet keeps its presentation owner,
+navigation stack, typed code and error across rotation and resizing. The
+Venue broadcast scanner stays a sheet presented from Organizer tools inside
+Account. On iPadOS 27.0 a sheet stacked on that form keeps the form size even
+when page sizing is requested (measured on a 13-inch iPad in portrait: 580
+points, against 928 for a page-sized sheet presented from the app root), so
+the scanner uses the form size until its presentation owner changes.
+Bluetooth denied now scrolls its text above the pinned Open Settings action
+inside the same 600-point column, as Welcome does, so the action stays in the
+window at accessibility sizes and in short windows. Its hero heading allows
+up to three lines and then scales down (to half size at most, with
+tightening) instead of breaking inside a word, so "Bluetooth" stays whole at
+the largest text size; no other screen uses that heading. Bluetooth permission
+and off are unchanged: compact widths pin the action below scrolling text, and
+regular widths keep it with the instructions (§10, #864), where a short window
+scrolls it with them.
 
 ## 12. Iconography and Illustration
 
