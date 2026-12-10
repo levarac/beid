@@ -121,6 +121,7 @@ struct AccountSheetView: View {
     )) {
       EventCodeEntrySheetView()
         .environmentObject(coordinator)
+        .beidFormSheetSizing()
     }
   }
 
