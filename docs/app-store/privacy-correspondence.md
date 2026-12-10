@@ -79,5 +79,5 @@ Fix side says where the change goes. The App Review notes for C1 and S4 are alre
 
 ## Open for a maintainer decision
 
-- D1, D2 and D4 to D6 in [privacy-labels.md](privacy-labels.md): Coarse Location, linked-to-user, Contacts, Search History, IP and access logs. D3 (Device ID) was decided on 2026-12-10: not declared. D7 (organizer-run operators) was decided the same day from the code and deployment facts recorded in this table: in 1.1 the app sends observations only to the operator Levarac runs, which holds by how that Worker is run and not by app code.
+- D1, D2 and D4 to D6 in [privacy-labels.md](privacy-labels.md): Coarse Location, linked-to-user, Contacts, Search History, IP and access logs. D3 (Device ID) was decided on 2026-12-10: not declared. D7 (organizer-run operators) was decided the same day from the code and deployment facts recorded under D7 in privacy-labels.md: in 1.1 the app sends observations only to the operator Levarac runs, which holds by how that Worker is run and not by app code.
 - Entering the answers in App Store Connect needs a maintainer's approval and an Apple web session.

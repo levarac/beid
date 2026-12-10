@@ -60,7 +60,7 @@
 > public registration record from the Sepolia test network through two public RPC providers,
 > PublicNode and 1RPC, which receive the event identifier and the device's IP address. Before
 > sensing, it also sends a HEAD request to the operator and reads only the HTTP Date header, to
-> check the phone's clock.
+> check the phone's clock. In Organizer tools, when an organizer pastes or scans a venue link, the app downloads the venue pack from the https address in that link, and that host receives the device's IP address.
 >
 > ### Contact
 >
