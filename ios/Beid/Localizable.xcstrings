@@ -2926,7 +2926,7 @@
     "The event you joined": {},
     "The event’s identifier, so the organizer knows which event this belongs to.": {},
     "The time window": {},
-    "Which five-minute stretch of the event this record covers, not the moment you arrived or left.": {},
+    "The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background.": {},
     "The anonymous IDs of the devices near you": {},
     "Each device announces an ID that changes on its own schedule. It is not a name, an account, or a device serial.": {},
     "Your own anonymous ID for that window": {},

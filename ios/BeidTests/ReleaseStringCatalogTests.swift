@@ -87,6 +87,19 @@ final class ReleaseStringCatalogTests: XCTestCase {
     }
   }
 
+  /// The observation time sent with a record is the device clock when its
+  /// five-minute window closes, so the copy must not say it hides when you
+  /// arrived or left.
+  func testWindowTimeCopyDescribesTheWindowCloseTime() throws {
+    let strings = try catalog()
+    XCTAssertNil(
+      strings["Which five-minute stretch of the event this record covers, not the moment you arrived or left."]
+    )
+    XCTAssertNotNil(
+      strings["The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background."]
+    )
+  }
+
   func testBluetoothOnboardingInstructionsAreInCatalog() throws {
     let strings = try catalog()
     for key in [
