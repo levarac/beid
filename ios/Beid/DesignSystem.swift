@@ -35,9 +35,9 @@ struct BeidScreen<Content: View, Footer: View>: View {
           GeometryReader { geometry in
             ScrollView {
               VStack(spacing: DS.Space.l) {
-                Spacer(minLength: 20)
+                Spacer(minLength: DS.Space.l)
                 content
-                Spacer(minLength: 20)
+                Spacer(minLength: DS.Space.l)
               }
               .frame(maxWidth: .infinity, minHeight: geometry.size.height)
               .padding(.horizontal, DS.Space.pageMargin)
