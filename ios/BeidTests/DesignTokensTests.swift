@@ -59,6 +59,31 @@ final class DesignTokensTests: XCTestCase {
     XCTAssertEqual(Set(expectedColorHex.map { $0.name }).count, 17)
   }
 
+  /// The Now state card may fill with a semantic color only because ink text
+  /// clears AA on all three (beid#916, DESIGN.md "Now guidance exception").
+  /// Ratios are WCAG 2.x relative-luminance contrast of the Library hexes.
+  func testInkOnSemanticFillsClearsAA() {
+    let cases: [(name: String, fill: Color, expected: Double)] = [
+      ("statusOn", DS.Color.statusOn, 9.72),
+      ("statusPending", DS.Color.statusPending, 9.56),
+      ("statusOff", DS.Color.statusOff, 5.77),
+    ]
+    for row in cases {
+      let ratio = WCAGContrast.ratio(DS.Color.textPrimary, row.fill)
+      XCTAssertGreaterThanOrEqual(ratio, 4.5, "textPrimary on \(row.name)")
+      XCTAssertEqual(ratio, row.expected, accuracy: 0.01, "textPrimary on \(row.name)")
+    }
+  }
+
+  /// Why the decision keeps ink on red: white (`bg`) and `sub` text fail AA on
+  /// the semantic fills, so the Now card never uses them there.
+  func testWhiteAndSubTextFailAAOnSemanticFills() {
+    XCTAssertLessThan(WCAGContrast.ratio(DS.Color.labelOnActionPrimary, DS.Color.statusOff), 4.5)
+    XCTAssertLessThan(WCAGContrast.ratio(DS.Color.textSecondary, DS.Color.statusOn), 4.5)
+    XCTAssertLessThan(WCAGContrast.ratio(DS.Color.textSecondary, DS.Color.statusPending), 4.5)
+    XCTAssertLessThan(WCAGContrast.ratio(DS.Color.textSecondary, DS.Color.statusOff), 4.5)
+  }
+
   func testPageMarginAndEmptyBlockSpacingMatchFlat2b() {
     XCTAssertEqual(DS.Space.pageMargin, 24)
     XCTAssertEqual(DS.Space.emptyBlockVertical, 40)

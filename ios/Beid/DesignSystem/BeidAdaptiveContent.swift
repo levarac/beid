@@ -55,20 +55,22 @@ struct BeidLargeTitleContent<Content: View>: View {
 }
 
 /// The same bounded ink treatment for a live session on Now and Sensing.
-/// Its surrounding page and system bars keep their light appearance.
+/// Its surrounding page and system bars keep their light appearance. Only
+/// Now passes another state: signal loss fills the same panel with amber.
 struct BeidLiveSessionPanel<Content: View>: View {
+  private let state: NowStateCard
   private let content: Content
 
-  init(@ViewBuilder content: () -> Content) {
+  init(state: NowStateCard = .sensing, @ViewBuilder content: () -> Content) {
+    self.state = state
     self.content = content()
   }
 
   var body: some View {
     content
-      .foregroundStyle(DS.Color.labelOnActionPrimary)
       .padding(DS.Space.m)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(DS.Color.textPrimary, in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
+      .nowStateCard(state)
       .accessibilityElement(children: .contain)
   }
 }
