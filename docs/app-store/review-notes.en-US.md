@@ -44,23 +44,18 @@
 > which routinely runs for hours while the phone is in a pocket. If the app stopped when
 > backgrounded, it would record nothing, which is its only function.
 >
-> ### Wallet (MetaMask)
->
-> Connecting a crypto wallet is **optional** and is used for exactly one thing: signing a
-> local Record so it is bound to a key the user controls. The app sells nothing, holds no
-> funds, initiates no transfers, and contains no in-app purchases or cryptocurrency exchange.
-> Users who do not have a wallet use the event-code path above and are never blocked.
->
 > ### Data
 >
 > While a user takes part in an event, the app uploads signed proximity observations to the
 > event's report server, named by the event's published definition. An observation carries a
-> per-event pseudonymous key, the rotating Bluetooth identifiers the device heard, the event
-> identifier and the time window. It carries no name, account, email, phone number, device
-> identifier, wallet address or location coordinates, and it is not used for tracking or
-> advertising. The server keeps accepted observations so anyone can verify the devices’ published
-> observations later. Other outbound requests read public event definitions and verify an
-> event code.
+> per-event pseudonymous signing key, the observing device's own short-lived rotating Bluetooth
+> identifier, the short-lived identifiers it heard from other devices, the event identifier, the
+> observation time, the five-minute window number, a digest of the event definition and a
+> per-event commitment (a salted hash made once per session). It carries no name, account,
+> email, phone number, hardware or advertising identifier, wallet address or location
+> coordinates, and it is not used for tracking or advertising. The server keeps accepted
+> observations so anyone can verify the devices’ published observations later. Other outbound
+> requests read public event definitions and verify an event code.
 >
 > ### Contact
 >
