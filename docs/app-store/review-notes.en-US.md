@@ -55,7 +55,12 @@
 > email, phone number, hardware or advertising identifier, wallet address or location
 > coordinates, and it is not used for tracking or advertising. The server keeps accepted
 > observations so anyone can verify the devices’ published observations later. Other outbound
-> requests read public event definitions and verify an event code.
+> requests only read public data. The app asks the Levarac observation operator to look up an
+> event code (or its hash) and to return the event's public definition. It reads the event's
+> public registration record from the Sepolia test network through two public RPC providers,
+> PublicNode and 1RPC, which receive the event identifier and the device's IP address. Before
+> sensing, it also sends a HEAD request to the operator and reads only the HTTP Date header, to
+> check the phone's clock.
 >
 > ### Contact
 >
