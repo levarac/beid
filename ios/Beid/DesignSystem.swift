@@ -28,15 +28,24 @@ struct BeidScreen<Content: View, Footer: View>: View {
       DS.Color.surfaceCanvas
         .ignoresSafeArea()
 
+      // The content scrolls above the pinned footer, so large text or a
+      // short window never pushes the recovery action out of the window.
       BeidAdaptiveContent {
         VStack(spacing: DS.Space.l) {
-          Spacer(minLength: 20)
-          content
-          Spacer(minLength: 20)
+          GeometryReader { geometry in
+            ScrollView {
+              VStack(spacing: DS.Space.l) {
+                Spacer(minLength: DS.Space.l)
+                content
+                Spacer(minLength: DS.Space.l)
+              }
+              .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+              .padding(.horizontal, DS.Space.pageMargin)
+            }
+          }
           footer
+            .padding(.horizontal, DS.Space.pageMargin)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, DS.Space.pageMargin)
         .padding(.bottom, 28)
       }
     }
@@ -60,8 +69,12 @@ struct BeidHeroHeader: View {
       Text(title)
         .font(DS.Font.screenTitle)
         .multilineTextAlignment(.center)
-        .lineLimit(2)
-        .minimumScaleFactor(0.82)
+        // Up to three lines, then scale down rather than break inside a word
+        // ("Bluetoot/h") or truncate at accessibility sizes; the screen scrolls.
+        .lineLimit(3)
+        .minimumScaleFactor(0.5)
+        .allowsTightening(true)
+        .fixedSize(horizontal: false, vertical: true)
 
       if let subtitle {
         Text(subtitle)

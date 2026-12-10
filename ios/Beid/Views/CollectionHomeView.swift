@@ -18,11 +18,14 @@ struct CollectionHomeView: View {
           .presentationDragIndicator(.visible)
           .tint(DS.Color.actionPrimary)
           .presentationBackground(DS.Color.textPrimary)
+          .beidFormSheetSizing()
       }
       .sheet(isPresented: $coordinator.homeEventCodeSheetPresented, onDismiss: {
         if !coordinator.homeEventCodeSheetPresented { coordinator.homeEventCodeSheetUntilDismissed = false }
       }) {
-        HomeEventCodeEntrySheet().environmentObject(coordinator)
+        HomeEventCodeEntrySheet()
+          .environmentObject(coordinator)
+          .beidFormSheetSizing()
       }
   }
 

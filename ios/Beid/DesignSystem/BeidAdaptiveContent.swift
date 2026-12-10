@@ -29,6 +29,21 @@ struct BeidAdaptiveContent<Content: View>: View {
   }
 }
 
+extension View {
+  /// Form sizing for Account, its nested task sheets and other form sheets in
+  /// regular-width windows (DESIGN.md §7, beid#894). iOS 17 keeps the standard
+  /// sheet; availability never changes while running, so the presented view
+  /// keeps its identity. Compact windows keep the full-width sheet either way.
+  @ViewBuilder
+  func beidFormSheetSizing() -> some View {
+    if #available(iOS 18, *) {
+      presentationSizing(.form)
+    } else {
+      self
+    }
+  }
+}
+
 /// Uses leading alignment and size-class-aware horizontal padding for
 /// large-title scroll screens, with a readable maximum width on iPad.
 /// Inline-title screens can use their own content alignment instead.
