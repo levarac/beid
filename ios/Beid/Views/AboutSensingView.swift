@@ -57,8 +57,8 @@ struct AboutSensingView: View {
           SensingExplainerRule()
           SensingExplainerStep(
             number: "02",
-            title: "Private by design",
-            detail: "Devices exchange rotating anonymous IDs, not names or wallet addresses."
+            title: "IDs made for each event",
+            detail: "Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event."
           )
           SensingExplainerRule()
           SensingExplainerStep(
@@ -145,28 +145,38 @@ struct WhatWeSendView: View {
           )
           SensingExplainerRule()
           SensingExplainerDetail(
+            title: "A fingerprint of the event’s details",
+            detail: "A short value computed from the event’s signed details, so the record can be checked against the event you joined."
+          )
+          SensingExplainerRule()
+          SensingExplainerDetail(
+            title: "A random record ID",
+            detail: "A new random value for each record, so each record can be told apart."
+          )
+          SensingExplainerRule()
+          SensingExplainerDetail(
             title: "The time window",
             detail: "The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background."
           )
           SensingExplainerRule()
           SensingExplainerDetail(
-            title: "The anonymous IDs of the devices near you",
-            detail: "Each device announces an ID that changes on its own schedule. It is not a name, an account, or a device serial."
+            title: "The rotating IDs of the devices near you",
+            detail: "Each device announces an ID that changes every five minutes. It is not a name, an account, or a device serial."
           )
           SensingExplainerRule()
           SensingExplainerDetail(
-            title: "Your own anonymous ID for that window",
-            detail: "The same kind of rotating ID, so the devices around you can be matched with this record."
+            title: "Your own rotating ID for that window",
+            detail: "The same kind of ID, so the devices around you can be matched with this record."
           )
           SensingExplainerRule()
           SensingExplainerDetail(
             title: "A commitment for this event",
-            detail: "A value derived from keys for this event. It can support a later ownership check without including your wallet address."
+            detail: "A one-way value made from keys on this device and a random value that beid does not keep or send. It does not include your wallet address."
           )
           SensingExplainerRule()
           SensingExplainerDetail(
             title: "A signature from this device",
-            detail: "A signature lets a reader check whether the signed record has changed."
+            detail: "A signature, and the public key that checks it, so a reader can tell whether the record has changed. The key stays the same within one event, so your records from that event can be linked to each other. Each event uses a different key."
           )
           SensingExplainerRule()
 

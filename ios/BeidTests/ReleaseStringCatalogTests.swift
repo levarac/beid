@@ -100,6 +100,51 @@ final class ReleaseStringCatalogTests: XCTestCase {
     )
   }
 
+  /// The signed observation carries a random record identifier, a digest of
+  /// the event definition and the per-event signing public key, so the
+  /// What we send list must name them. The privacy policy and the app text
+  /// must say the same thing (docs/app-store/privacy-correspondence.md, C6).
+  func testWhatWeSendListNamesEverySignedField() throws {
+    let strings = try catalog()
+    XCTAssertNil(strings["A signature lets a reader check whether the signed record has changed."])
+    // The rotating IDs are read by any Bluetooth device in range and sit next
+    // to a per-event key, so the list must not call them anonymous (C6).
+    XCTAssertNil(strings["The anonymous IDs of the devices near you"])
+    XCTAssertNil(strings["Each device announces an ID that changes on its own schedule. It is not a name, an account, or a device serial."])
+    XCTAssertNil(strings["Your own anonymous ID for that window"])
+    XCTAssertNil(strings["The same kind of rotating ID, so the devices around you can be matched with this record."])
+    // The random value in the commitment is dropped, so nobody can open it later.
+    XCTAssertNil(strings["A value derived from keys for this event. It can support a later ownership check without including your wallet address."])
+    for key in [
+      "The rotating IDs of the devices near you",
+      "Each device announces an ID that changes every five minutes. It is not a name, an account, or a device serial.",
+      "Your own rotating ID for that window",
+      "The same kind of ID, so the devices around you can be matched with this record.",
+      "A commitment for this event",
+      "A one-way value made from keys on this device and a random value that beid does not keep or send. It does not include your wallet address.",
+      "A fingerprint of the event’s details",
+      "A short value computed from the event’s signed details, so the record can be checked against the event you joined.",
+      "A random record ID",
+      "A new random value for each record, so each record can be told apart.",
+      "A signature from this device",
+      "A signature, and the public key that checks it, so a reader can tell whether the record has changed. The key stays the same within one event, so your records from that event can be linked to each other. Each event uses a different key."
+    ] {
+      XCTAssertNotNil(strings[key], "Missing catalog entry: \(key)")
+    }
+  }
+
+  /// A joined device lets any Bluetooth device in range read a rotating
+  /// identifier and a device identifier that stays the same for the whole
+  /// event, so the About sensing step must not call the exchanged IDs
+  /// "rotating" without the stable one (docs/app-store/privacy-correspondence.md, C7).
+  func testAboutSensingStepNamesBothIdentifiers() throws {
+    let strings = try catalog()
+    XCTAssertNil(strings["Private by design"])
+    XCTAssertNil(strings["Devices exchange rotating anonymous IDs, not names or wallet addresses."])
+    XCTAssertNotNil(strings["IDs made for each event"])
+    XCTAssertNotNil(strings["Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event."])
+  }
+
   func testBluetoothOnboardingInstructionsAreInCatalog() throws {
     let strings = try catalog()
     for key in [

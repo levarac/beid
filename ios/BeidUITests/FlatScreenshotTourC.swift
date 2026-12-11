@@ -625,12 +625,22 @@ final class FlatScreenshotTourC: XCTestCase {
     app.descendants(matching: .any)["whatWeSend.firstRow"].assertExists()
     let scroll = app.scrollViews["whatWeSend.scroll"]
     scroll.assertExists()
+    for title in ["A fingerprint of the event’s details", "A random record ID"] {
+      let row = app.descendants(matching: .any).matching(
+        NSPredicate(format: "label BEGINSWITH %@", title)
+      ).firstMatch
+      XCTAssertTrue(row.exists, "What we send must list: \(title)")
+    }
     let signatureTitle = "A signature from this device"
     let signature = app.descendants(matching: .any).matching(
       NSPredicate(format: "label BEGINSWITH %@ AND label != %@", signatureTitle, signatureTitle)
     ).firstMatch
     for _ in 0..<6 where !signature.isHittable { scroll.swipeUp() }
     signature.assertHittable()
+    XCTAssertTrue(
+      signature.label.localizedCaseInsensitiveContains("public key"),
+      "The signature row must name the public key that checks it; got: \(signature.label)"
+    )
     XCTAssertFalse(
       signature.label.localizedCaseInsensitiveContains("proves"),
       "The signature description must explain a signed record without a proves claim; got: \(signature.label)"

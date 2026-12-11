@@ -293,8 +293,8 @@ final class FlatScreenshotTourA: XCTestCase {
   private func assertExplainerCopy() {
     assertContainsText("Choose your event", message: "The explanation must require explicit event selection")
     assertContainsText("beid looks for nearby events. Tap Join for your event.")
-    assertContainsText("Private by design")
-    assertContainsText("Devices exchange rotating anonymous IDs, not names or wallet addresses.")
+    assertContainsText("IDs made for each event")
+    assertContainsText("Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event.")
     assertContainsText("Keep beid open")
     assertContainsText("Keep the app open while sensing. Tap STOP SENSING when you want to finish.")
   }
