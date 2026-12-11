@@ -12,8 +12,9 @@
 > ### What beid does
 >
 > Nearby phones running beid exchange identifiers over Bluetooth Low Energy: one that rotates
-> every five minutes and a short one that stays the same for the event. Each phone can keep a
-> local Record of the devices it detected during an event.
+> every five minutes and a short one that stays the same for the event. Any Bluetooth device in
+> range can read them while beid is sensing. Each phone can keep a local Record of the devices it
+> detected during an event.
 >
 > ### What the app can detect
 >
