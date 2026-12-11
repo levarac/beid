@@ -107,10 +107,13 @@ beid#627, [D-627](docs/decisions/issue-627-flat-2b.md)).** Figma file
   shipped 1.1 app differs from it on purpose, the shipped behavior stands
   and the specification follows later (maintainer decision 2026-12-11,
   §17 C; the differences are recorded in §§11 and 15). Now owns
-  current actions; Records owns saved records and events. On iOS, the
-  primary nearby candidate card is the join control (#858, maintainer
-  decision 2026-11-23). It becomes tappable after registry verification
-  and retains the 20pt `DS.Radius.nowCard`. Now's instruction tile is the
+  current actions; Records owns saved records and events. On iOS, each
+  nearby candidate card carries its own full-width `Join` button and the
+  card content does not join (`ios/Beid/Views/CollectionHomeView.swift:413`;
+  the card-as-control of #858, 2026-11-23, was replaced on 2026-11-30, see
+  "Now guidance exception (iOS, #930)" below). The button is enabled after
+  registry verification, and the card retains the 20pt
+  `DS.Radius.nowCard`. Now's instruction tile is the
   specification's DO THIS NOW tile shown without that label, as plain text
   with no fill or border (`ios/Beid/Views/CollectionHomeView.swift:759`).
   Records shows one Attendance per event, preserving its stored recording
@@ -508,8 +511,11 @@ or any wallet/crypto iconography.
 and no CTA at all (verified, `RecordsScreen.kt`) — it is not this do/don't
 pair's target. For the historical CTA comparison, Android's join
 button string is `"Join event"` (`event_join_button`,
-`strings.xml`), not `"Sense Event"` — the two platforms do not currently
-share this grandfathered string; see #24's treatment in
+`strings.xml`). iOS's `"Sense Event"` button no longer exists (removed
+in #635): Now listens for nearby events by itself and offers `"Enter
+event code"` (`ios/Beid/Views/CollectionHomeView.swift:283,337`), so
+there is no grandfathered string left for the two platforms to share or
+differ on; see #24's treatment in
 `docs/decisions/issue-339-design-md-android-scope.md`.]**
 
 > **Annotation 2026-09-22 (Flat 2b, beid#627,
@@ -2027,11 +2033,12 @@ and deliberately omitted empty sections are not empty-state layouts.
 > and in production use (`BeidPrimaryButton`, verified across
 > `WelcomeScreen`/`EventJoinScreen`/`ManualEventCodeScreen`).
 
-- Purpose: The one main action per screen ("Continue", "Sense Event",
-  "Try Again", "Done"). A convention, not a reusable component (yet).
-  **[Android's actual CTA strings for this same role are "Get Started"
-  (`welcome_get_started`) and "Join event" (`event_join_button`) — not
-  "Sense Event"; see #24's discussion in
+- Purpose: The one main action per screen ("Continue", "Enter event
+  code", "Try Again", "Done"). A convention, not a reusable component
+  (yet). **[Android's actual CTA strings for this same role are "Get
+  Started" (`welcome_get_started`) and "Join event"
+  (`event_join_button`) — not "Sense Event", which iOS no longer has
+  either (#635); see #24's discussion in
   `docs/decisions/issue-339-design-md-android-scope.md`.]**
 - Rules: `.borderedProminent`, label `DS.Font.cta`, full width inside
   `DS.Space.pageMargin` (compact-width state screens, §7). Tint is
@@ -2132,10 +2139,32 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   navigation bar, with an inline grouping picker (§12). Selecting either
   grouping changes the same screen, including when it has no saved records;
   the by-event rows retain their date, session count and record count.
-  The primary nearby candidate card on Now presents
-  the announced name and registration status, and the whole card joins
-  after verification. Its accessibility label starts with the localized
-  join action. Outside an active session (standby and after stopping), a
+  There is no start button on Now. While Now is on screen, idle and with
+  Bluetooth on, the app listens for nearby events by itself with a
+  discovery-only scan that joins and records nothing
+  (`ios/Beid/Navigation/AppCoordinator.swift:1353-1373`,
+  `ios/Beid/Sensing/SensingCoordinator.swift:3545,3564`). Until a joinable
+  event appears Now reads "Listening."; after about 30 seconds it reads
+  "Not found yet." and shows the `Enter event code` button
+  (`ios/Beid/Views/CollectionHomeView.swift:283,337`,
+  `ios/Beid/Navigation/HomeStandbyState.swift:26-27`). Account >
+  `Join event` opens the same code entry whenever no session is active
+  (`ios/Beid/Views/AccountSheetView.swift:278-290`).
+  The primary nearby candidate card on Now presents the announced name
+  and, when known, the registration period; the card itself does not
+  join. Its `Join` button (`ios/Beid/Views/CollectionHomeView.swift:413`)
+  is enabled only for a joinable event; otherwise it is disabled and the
+  card says "Checking event availability…" or "This event is no longer
+  available." (`:408-417,784-795`). The button's accessibility label is
+  "Join" plus the event name (`:418,775-782`). Tapping it
+  (`AppCoordinator.joinNearbyEventFromHome`,
+  `ios/Beid/Navigation/AppCoordinator.swift:1401-1409`) re-checks the
+  clock, requests Bluetooth permissions, re-reads the nearby events and
+  joins only if the registry verifies the event, and at once opens the
+  Sensing details screen, where a refusal reads "Can't join"
+  (`ios/Beid/Sensing/SensingCoordinator.swift:3707-3790`,
+  `ios/Beid/Views/ScanFlowView.swift:157`). Outside an active session
+  (standby and after stopping), a
   pending-dot notice above Now's current content appears only after a send
   attempt has failed or an item has waited more than 60 seconds. It says
   "NOT SENT YET" / "Part of your Record is saved on this device but not sent
@@ -2996,13 +3025,14 @@ lives in `AGENTS.md`.
   neutral; Android's `RecordDetailScreen` already practices the
   no-overclaiming half of this rule concretely — see §10's "Detail meta
   row" note on its deliberate never-"Verified" wording.]**
-- Grammar: sentence case everywhere, including buttons ("Sense Event" is
-  grandfathered until ratification; new CTAs use sentence case —
+- Grammar: sentence case everywhere, including buttons (the Title Case
+  "Sense Event" button that this clause once grandfathered no longer
+  exists; new CTAs use sentence case —
   `PROPOSAL — Ken ratification pending`). No exclamation marks. Present
   tense. Second person only when instructing. **[Platform-neutral
   principle, still `PROPOSAL` — see #24's dedicated treatment in
   `docs/decisions/issue-339-design-md-android-scope.md`. Android has no
-  string that mirrors iOS's specific "Sense Event" grandfather clause (its
+  string that mirrors iOS's former "Sense Event" grandfather clause (its
   own equivalent CTA is "Join event," already sentence case — verified
   `strings.xml`), and Android's own current CTAs already mix Title Case
   ("Get Started", "Leave Event", "Open Settings") and sentence case ("Join
@@ -3026,8 +3056,11 @@ lives in `AGENTS.md`.
   has no screen dedicated to this exact formula yet — see §11's note on
   the scan-flow recovery branch, whose actual button reads "Resume," not
   "Try Again."]**
-- CTAs are verb-first and specific: "Start sensing", "Open Settings",
-  "Connect wallet". FORBIDDEN as generic action labels: "OK", "Submit".
+- CTAs are verb-first and specific: "Stop sensing"
+  (`ios/Beid/Views/ScanFlowView.swift:79`), "Open Settings"
+  (`ios/Beid/Views/BluetoothDeniedView.swift:17`), "Enter event code"
+  (`ios/Beid/Views/CollectionHomeView.swift:337`). FORBIDDEN as generic
+  action labels: "OK", "Submit".
   "Continue" MAY be used where the next step is genuinely a continuation
   (multi-step onboarding), with a stated reason; never as a lazy default.
   **[Platform-neutral; Android's current CTAs are verb-first
@@ -3382,7 +3415,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-07-10 | Revision round 3 (Fable audit): SwiftLint 0.65 baselines store absolute paths, so the checked-in baseline is replaced by a portable template (`lint/baseline.template.json`, `__REPO_ROOT__` placeholder) + `scripts/lint.sh` that materializes the gitignored per-checkout `.swiftlint-baseline.json` and runs swiftlint; shrink-only policy governs the template | Adopted (enforcement) |
 | 2026-07-12 | Proof-signing feature adds `DS.Color.statusCaution` (declined/timed-out/failed wallet-signature status, deliberately separate from `signalWarning`'s BLE-only scope) and documents `ProofCardView`'s "default only" states note as superseded by `ItemDetailView` and the then-current Screen 07 carrying the new signature states instead of the card itself. Scan Slice-2 later retired separate Screen 07; `ItemDetailView` is the current signing-control surface. | PROPOSAL — Ken ratification pending for the exact `statusCaution` hex values, same as other secondary hexes |
 | 2026-07-27 | Account sheet reskin (Figma `104:463`, `docs/specs/account-redesign.md`) adds `DS.Color.statusOn`/`DS.Color.statusOff` (binary Bluetooth on/off status pair, deliberately separate from `signalWarning`'s BLE-signal-*quality*-only scope, `statusCaution`'s signature-failure-only scope, and `signalActive`'s reserved sensing-screen-accent scope), replacing `AccountSheetView`'s raw `.orange`/`.green` (Non-Negotiable #1 fix). `statusOn`'s hue is sourced from Figma's Bluetooth badge (`#34C759`) but darkened for light mode to clear WCAG AA text contrast (the raw Figma value measures ~2:1 on white, well under the 4.5:1 text minimum); `statusOff` has no Figma reference (Figma's mock never draws the "off" state) and uses a neutral gray pair instead of an alarm hue, since Bluetooth-off in the Account sheet is a neutral toggle state, not the degraded-signal alarm `signalWarning` already owns | PROPOSAL — Ken ratification pending for the exact `statusOn`/`statusOff` hex values, same as other secondary hexes |
-| 2026-07-28 | Collection Home reskin (Figma `104:300`, `docs/specs/collection-redesign.md`) adds `DS.Size.proofCardArtwork` (76 pt) and wires the previously-unused `DS.Artwork.proofCardGradient(seed:)` into `ProofCardView` as a centered circular avatar, replacing the seal icon/checkmark/divider/Peers-verified row (peers count stays on `ItemDetailView`). Bottom "Sense Event" CTA becomes icon-only once proofs exist (labeled CTA retained on the 04b empty state per §3's first-run-discoverability rule); the existing localized "Sense Event" string is retained as the icon button's `.accessibilityLabel`, not removed. `CollectionHomeView`'s empty-state icon fixed to the 32 pt cap (see §12) | Adopted (no new PROPOSAL tag — reuses existing ratified tokens/artwork generator, no new color) |
+| 2026-07-28 | Collection Home reskin (Figma `104:300`, `docs/specs/collection-redesign.md`) adds `DS.Size.proofCardArtwork` (76 pt) and wires the previously-unused `DS.Artwork.proofCardGradient(seed:)` into `ProofCardView` as a centered circular avatar, replacing the seal icon/checkmark/divider/Peers-verified row (peers count stays on `ItemDetailView`). Bottom "Sense Event" CTA becomes icon-only once proofs exist (labeled CTA retained on the 04b empty state per §3's first-run-discoverability rule); the existing localized "Sense Event" string is retained as the icon button's `.accessibilityLabel`, not removed. `CollectionHomeView`'s empty-state icon fixed to the 32 pt cap (see §12). **Superseded (2026-09-26, beid#635):** the Flat 2b 04 rebuild removed the "Sense Event" CTA, its icon-only form and its accessibility label; Now now listens for nearby events by itself and offers "Enter event code" (`ios/Beid/Views/CollectionHomeView.swift:283,337`), and the string-catalog entry "Sense Event" is left empty and unused | Adopted (no new PROPOSAL tag — reuses existing ratified tokens/artwork generator, no new color) |
 | 2026-07-28 | Item Detail reskin (Figma `104:407`, `docs/specs/itemdetail-redesign.md`) adds `DS.Size.itemDetailArtwork` (190 pt) and reuses `DS.Artwork.proofCardGradient(seed:)` in `ItemDetailView` at detail scale, replacing the former seal-glyph + "Verified"-label header. The Method/Peers-verified/Status panel drops its plain "Proof" section title and pairs the Status row with a `checkmark.circle.fill` glyph; Status stays a fixed, unconditional "Verified" deliberately decoupled from `Proof.signatureState` (that state has its own distinct readout in `ProofSignatureControlsView` directly below), and Figma's "on-chain" qualifier is dropped as unmodeled and forbidden copy (§15). Figma's venue text ("Tokyo Big Sight") is not rendered — no backing `Proof` field — and the date caption drops to date-only (medium style, no time), matching `ProofCardView`. Figma's custom back/share nav pills are not adopted (standard back button kept; no share action exists in the app). `ProofSignatureControlsView`/`ProofSignatureState`/`Proof`/`ProofStore` are untouched — reskin is display-chrome only, pending Option C. **Superseded (2026-08-11):** Option C landed (gh#88), and the provisional signing path this row names (`ProofSignatureControlsView`) was removed per gh#196 — see the 2026-08-11 row below | Adopted (no new PROPOSAL tag — reuses existing ratified tokens/artwork generator, no new color) |
 | 2026-08-11 | AttendanceProof/v1 manual signing path removed (`docs/specs/attendance-proof-v1-removal.md`, gh#196): `ProofSignatureControlsView` (and its call site in `ItemDetailView`, and `AppCoordinator.signProof(_:)`) deleted outright. `Proof.signatureState`, `ProofSignatureState`, `SignatureRecord`, and `SignaturePayload` are kept as-is (Codable-compatibility for historical local data, per `DECISIONS.md`'s 2026-08-09 schema-migration ruling) — they simply never transition again. Item Detail gains no replacement control; the Barnard-conformant binding model (gh#88) is the real protocol-level self-proof mechanism now, surfaced during the connect+binding interstitial, not on this screen | Adopted |
 | 2026-09-22 | **Flat 2b adopted** as the design authority (beid#626/#627, [D-627](docs/decisions/issue-627-flat-2b.md)): Figma Library `189-2` for values, Screens `183-2` for layouts; Minimal v4 and the Liquid Glass-era Fixed page become historical. §0's "the code is right, fix the document" MUST is replaced by a transition clause (#628–#632) and a steady-state rule (Library = design authority for values; `Tokens.swift` = what ships; Library-vs-code mismatch is a defect to file). Product name stays beid ("SenseProof" is the designer's mistake) | Adopted — owner decision 2026-09-22 without Ken's sign-off; Ken to be informed afterwards |
