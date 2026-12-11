@@ -295,21 +295,30 @@ reviewed release mechanism. Walkthroughs run from Debug builds, including on
 the Simulator, remain available without letting fabricated proof data enter
 the shipping sensing path.
 
-The collection home's “Sense Event” action starts a discovery-only Barnard
-scan while the full-screen `ScanFlowView` is in its pre-join state. This uses
-`startScan()` / `stopScan()` rather than joining or starting automatic
-operation: the flow stops only the scan it owns, and a successful verified
-join transfers cleanly into automatic operation. After beid#410,
-`AppCoordinator.startScan()` had called `startSensing()` with no selected
-event; the new registry gate correctly started nothing, so the action had
-become a no-op. Discovery-only scanning restores the button's intended
-walk-up meaning and feeds the existing shared discovery, deduplication,
-expiry, and registry-promotion pipeline. Nearby cards then issue a fresh
-`RegistryVerifiedJoinContext` from the current candidate snapshot at tap time;
-manual event-code entry remains available as the operator-lookup rescue path.
-Simulator Debug continues into the scripted DemoEvent from this entry point,
-because it has no BLE radio; that exception never calls Barnard and does not
-exist in Release builds.
+There is no “Sense Event” button in this version. The Now tab starts a
+discovery-only Barnard scan by itself: while Now is on screen, no session is
+active and Bluetooth is on, `AppCoordinator.updateHomeStandby` calls
+`SensingCoordinator.startHomeStandbyDiscovery()`, which reaches
+`startNearbyEventDiscovery()`. That is `EventJoinControlling.startDiscoveryScan()`
+/ `stopDiscoveryScan()` (Barnard's `startScan()` / `stopScan()`), not joining or
+starting automatic operation: the flow stops only the scan it owns, and a
+successful verified join transfers cleanly into automatic operation. The
+user-facing entry is Now itself, which reads “Listening.” and, after about 30
+seconds without a joinable event, “Not found yet.” with an “Enter event code”
+button; Account > “Join event” opens the same code entry while no session is
+active. `AppCoordinator.startScan()` ends in the same
+`startNearbyEventDiscovery()`; its only caller is `joinDemoEventFromHome()`, the
+demo event's JOIN control, which exists only in demo mode and never in Release
+builds. After beid#410 a `startScan()` that called `startSensing()` with no
+selected event started nothing, because the registry gate correctly refused,
+which is why the old “Sense Event” action had become a no-op; discovery-only
+scanning restores the walk-up meaning and feeds the existing shared discovery,
+deduplication, expiry, and registry-promotion pipeline. Nearby cards then issue
+a fresh `RegistryVerifiedJoinContext` from the current candidate snapshot at tap
+time; manual event-code entry remains available as the operator-lookup rescue
+path. Simulator Debug continues into the scripted DemoEvent from the demo
+event's JOIN, because it has no BLE radio; that exception never calls Barnard
+and does not exist in Release builds.
 
 When demo mode is off — including in every Release build — `startSensing()`
 instead asks for permissions and then, only if this host's own registry read

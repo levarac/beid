@@ -26,14 +26,23 @@ struct RootView: View {
     }
     // Home's visible tab/destination owns its state-colored backing instead.
     .beidScreenBackground(DS.Color.surfaceCanvas, updatesBacking: coordinator.screen != .home)
-    .modifier(OwnerKeyRestorationNoticePresenter(
-      sensingCoordinator: coordinator.sensingCoordinator
-    ))
-    .modifier(OwnerKeyFailurePresenter(sensingCoordinator: coordinator.sensingCoordinator))
-    .modifier(EventSigningKeyFailurePresenter(
-      sensingCoordinator: coordinator.sensingCoordinator,
-      isActive: coordinator.canPresentRootEventSigningKeyFailure
-    ))
+    // SwiftUI presents only the outermost `.alert` modifier on a view, so the
+    // three alert presenters cannot be stacked on this one: the two owner-key
+    // alerts below would never appear. Each gets its own host view.
+    .background {
+      EmptyView().modifier(OwnerKeyRestorationNoticePresenter(
+        sensingCoordinator: coordinator.sensingCoordinator
+      ))
+    }
+    .background {
+      EmptyView().modifier(OwnerKeyFailurePresenter(sensingCoordinator: coordinator.sensingCoordinator))
+    }
+    .background {
+      EmptyView().modifier(EventSigningKeyFailurePresenter(
+        sensingCoordinator: coordinator.sensingCoordinator,
+        isActive: coordinator.canPresentRootEventSigningKeyFailure
+      ))
+    }
     .modifier(FirstUploadNoticePresenter(
       coordinator: coordinator, sensingCoordinator: coordinator.sensingCoordinator
     ))

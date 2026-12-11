@@ -29,11 +29,15 @@
 >
 > 1. Launch the app. No account, no sign-up, and no wallet is required to proceed.
 > 2. Onboarding asks for Bluetooth permission. Grant it.
-> 3. On the home screen, tap "Sense Event". The app starts scanning. With no other beid device
->    nearby it stays on the sensing screen — this is the expected result described above.
-> 4. Alternatively, enter the event code below to join a registered event directly. The app
->    verifies the event against a public registry before joining, so this also demonstrates the
->    network and verification path. It will still not produce a record without a nearby peer.
+> 3. On the Now tab, beid listens for nearby events over Bluetooth. With no venue nearby it reads
+>    "Listening." and, after about 30 seconds, "Not found yet." with an "Enter event code" button.
+>    Nothing is joined or recorded at this point.
+> 4. Tap "Enter event code" (or open Account, the person icon at the top right, then tap "Join event"),
+>    enter the event code below and tap "Join event". The app verifies the event against a public
+>    registry before joining, so this also demonstrates the network and verification path. It then
+>    shows the "Sensing" screen ("Listening for nearby devices…") and, with no other beid device
+>    nearby, stays there, the expected result described above. It will still not produce a record
+>    without a nearby peer.
 >
 > Event code: **<CODE>** (valid through <DATE>; contact us if it has lapsed and we will reissue)
 >
