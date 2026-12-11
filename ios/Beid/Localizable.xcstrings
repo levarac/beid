@@ -1828,7 +1828,7 @@
     },
     "Peers": {},
     "Privacy": {},
-    "Private by design": {},
+    "IDs made for each event": {},
     "Scan": {
       "comment": "Screen title for the scan/sensing flow's modal header (noun, the name of the flow, not an instruction to scan something)."
     },
@@ -2896,7 +2896,7 @@
     "Venue broadcast": {},
     "About\nsensing": {},
     "HOW IT WORKS": {},
-    "Devices exchange rotating anonymous IDs, not names or wallet addresses.": {},
+    "Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event.": {},
     "What we send": {},
     "SENDING": {},
     "About sensing": {},

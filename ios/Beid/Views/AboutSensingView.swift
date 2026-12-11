@@ -57,8 +57,8 @@ struct AboutSensingView: View {
           SensingExplainerRule()
           SensingExplainerStep(
             number: "02",
-            title: "Private by design",
-            detail: "Devices exchange rotating anonymous IDs, not names or wallet addresses."
+            title: "IDs made for each event",
+            detail: "Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event."
           )
           SensingExplainerRule()
           SensingExplainerStep(

@@ -119,6 +119,18 @@ final class ReleaseStringCatalogTests: XCTestCase {
     }
   }
 
+  /// A joined device lets any Bluetooth device in range read a rotating
+  /// identifier and a device identifier that stays the same for the whole
+  /// event, so the About sensing step must not call the exchanged IDs
+  /// "rotating" without the stable one (docs/app-store/privacy-correspondence.md, C7).
+  func testAboutSensingStepNamesBothIdentifiers() throws {
+    let strings = try catalog()
+    XCTAssertNil(strings["Private by design"])
+    XCTAssertNil(strings["Devices exchange rotating anonymous IDs, not names or wallet addresses."])
+    XCTAssertNotNil(strings["IDs made for each event"])
+    XCTAssertNotNil(strings["Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event."])
+  }
+
   func testBluetoothOnboardingInstructionsAreInCatalog() throws {
     let strings = try catalog()
     for key in [
