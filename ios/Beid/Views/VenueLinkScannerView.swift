@@ -118,14 +118,9 @@ struct VenueScannerScreen: View {
     }
   }
 
-  /// The OS's own close item (DESIGN.md §12); below iOS 26 the standard
-  /// toolbar button with the OS's `xmark` symbol.
-  @ViewBuilder private var closeButton: some View {
-    if #available(iOS 26, *) {
-      Button(role: .close, action: onCancel)
-    } else {
-      Button("Close", systemImage: "xmark", action: onCancel)
-    }
+  /// The OS's own close item (DESIGN.md §12).
+  private var closeButton: some View {
+    Button(role: .close, action: onCancel)
   }
 }
 

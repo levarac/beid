@@ -100,12 +100,8 @@ struct ScanFlowView: View {
     .background(DS.Color.surfaceCanvas)
   }
 
-  @ViewBuilder private var doneButton: some View {
-    if #available(iOS 26, *) {
-      Button(role: .confirm, action: finishSealedScan)
-    } else {
-      Button("Done", systemImage: "checkmark", action: finishSealedScan)
-    }
+  private var doneButton: some View {
+    Button(role: .confirm, action: finishSealedScan)
   }
 
   private func finishSealedScan() {

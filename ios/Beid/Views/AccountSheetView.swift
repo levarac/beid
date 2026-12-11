@@ -125,12 +125,8 @@ struct AccountSheetView: View {
     }
   }
 
-  @ViewBuilder private var doneButton: some View {
-    if #available(iOS 26, *) {
-      Button(role: .confirm, action: dismissAccount)
-    } else {
-      Button("Done", systemImage: "checkmark", action: dismissAccount)
-    }
+  private var doneButton: some View {
+    Button(role: .confirm, action: dismissAccount)
   }
 
   private func dismissAccount() {

@@ -397,18 +397,6 @@ extension BeidEmptyState where Actions == EmptyView {
   }
 }
 
-extension ToolbarContent {
-  /// Being removed under #730 (the OS's bar glass stays); no new call may be added.
-  @ToolbarContentBuilder
-  func beidWithoutSharedBackground() -> some ToolbarContent {
-    if #available(iOS 26, *) {
-      self.sharedBackgroundVisibility(.hidden)
-    } else {
-      self
-    }
-  }
-}
-
 extension View {
   /// A screen's state color also owns the backing exposed by native transitions.
   /// This does not change the app's single Light appearance (DESIGN.md §14).
@@ -450,21 +438,14 @@ private struct BeidScreenBackground: ViewModifier {
   let updatesBacking: Bool
 
   func body(content: Content) -> some View {
-    navigationBackground(content)
+    content
+      .containerBackground(color, for: .navigation)
       .background(color.ignoresSafeArea())
       .background {
         if updatesBacking {
           BeidBackingView(color: UIColor(color)).frame(width: 0, height: 0)
         }
       }
-  }
-
-  @ViewBuilder private func navigationBackground(_ content: Content) -> some View {
-    if #available(iOS 18, *) {
-      content.containerBackground(color, for: .navigation)
-    } else {
-      content
-    }
   }
 }
 

@@ -89,11 +89,7 @@ private struct NowToolbarTitleVisibility: ViewModifier {
 
   @ViewBuilder func body(content: Content) -> some View {
     if hidesTitle {
-      if #available(iOS 18.0, *) {
-        content.toolbar(removing: .title)
-      } else {
-        content.navigationTitle("")
-      }
+      content.toolbar(removing: .title)
     } else {
       content
     }

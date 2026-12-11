@@ -1072,17 +1072,18 @@ claim that the ramp is fully wired.
 **Display 100% line height (#661, 2026-09-26).** Display/60 · 52 · 46
 ask for a 100% line height, but Bricolage Grotesque's own line height is
 1.2 em (hhea 930/−270 over 1000 upem), so 100% needs *negative* extra
-spacing. On iOS 26+, `beidTextStyle(_:)` uses
+spacing. `beidTextStyle(_:)` uses
 `View.lineHeight(.exact(points:))` at the Dynamic Type-scaled point size,
-matching the Library's 100% Display line box. On iOS 17–25, SwiftUI's
-available line-height control is `View.lineSpacing(_:)`, which writes
+matching the Library's 100% Display line box. SwiftUI's other line-height
+control is `View.lineSpacing(_:)`, which writes
 `EnvironmentValues.lineSpacing` and is additive; UIKit documents the
 underlying `NSParagraphStyle.lineSpacing` as "always nonnegative"
 (`NSParagraphStyle.h`, iPhoneSimulator27.0 SDK). The Library value remains
 1.0 in `DS.Font.Library`, while `DS.Font.Style.lineSpacing(atPointSize:)`
-clamps at 0 on those older systems: **Display still renders at Bricolage's
-1.2 em on iOS 17–25.** #661 closes the iOS 26+ gap without claiming
-older systems match.
+clamps at 0, so `lineSpacing` alone would leave Display at Bricolage's
+1.2 em. The app's minimum is iOS 26 since 2026-12-11, so every supported
+system takes the exact-height path; before then iOS 17–25 rendered Display
+at 1.2 em.
 
 > **Superseded by #629 (2026-09-23).** The table below described the SF Pro
 > ramp that `DS.Font` carried until #629 replaced it, and is kept for
@@ -1129,7 +1130,8 @@ style, tracking and line height included; case cannot travel through a
 slot, and no slot maps to an uppercase style. Two choices are Android's
 own (DECISIONS.md, 2026-11-18): line height is the spec value on every API
 level (Compose `em` with `LineHeightStyle`), with no counterpart to the
-iOS 17–25 limit #661 records; and sizes are plain `sp`, scaled by the
+iOS 17–25 limit #661 recorded (gone since iOS's minimum became 26 on
+2026-12-11); and sizes are plain `sp`, scaled by the
 system font-size setting, without emulating the Apple text-style curves.
 `ceremonyTitle`, removed on iOS by #629, has no Android counterpart
 either.
@@ -1259,12 +1261,12 @@ and [ArrangementView documentation](https://developer.apple.com/documentation/sw
   slice must explicitly adopt or retire **both** existing minimum-width tokens;
   merely using the compact token leaves the regular token unused.
 - MUST: Keep the two-tab bar and system placement; no `sidebarAdaptable`.
-  `Tab` and `.tabBarOnly` need an iOS 18 availability branch because the app
-  still supports iOS 17. Toolbar actions use meaningful labels and symbols;
+  `Tab` and `.tabBarOnly` need no availability branch now that the minimum is
+  iOS 26. Toolbar actions use meaningful labels and symbols;
   the Records grouping action must not take the system overflow ellipsis.
 - MUST: Keep sheets as sheets and preserve their presentation owner and path
-  while their size changes. Account and event-code entry use form sizing on
-  supported OS versions, with the standard iOS 17 fallback. The scanner may
+  while their size changes. Account and event-code entry use form sizing
+  (`presentationSizing(.form)`) on every supported OS version. The scanner may
   use page sizing. Verify keyboard avoidance and accessibility text.
 - MUST: A resize must preserve the live session and Record identity, advancing
   elapsed time, observations and animation phase, without extra start, stop
@@ -1349,7 +1351,8 @@ static Figma geometry when fitting the available space or preserving actions.
   manual-entry inset are opaque `surfaceCanvas` with a 1px
   `strokeHairline` rule on their top edge (were `.background(.bar)`). No
   `#available(iOS 26, *)` branch remains (there were five); the
-  deployment target is still iOS 17. Two gaps are left open deliberately:
+  deployment target was still iOS 17 then (raised to 26.0 on 2026-12-11).
+  Two gaps are left open deliberately:
   the primary button is not yet a pill (building `Button/Primary` is not
   assigned, §0), and `.bordered` is a system tint fill, not `bg` +
   `line`. Left as is: the toolbar and navigation-bar glass the OS draws
@@ -1426,8 +1429,8 @@ difference, not just an API rename.**]**
 > [D-627](docs/decisions/issue-627-flat-2b.md)).** No glass, no materials,
 > no blur (above). #630 removed the code (2026-09-23), including the five
 > iOS 26 availability gates that existed only for glass; the deployment
-> target stays iOS 17 (`ios/project.yml` — a fact, not a decision made
-> here).
+> target stayed iOS 17 then (`ios/project.yml` — a fact, not a decision made
+> here; raised to 26.0 on 2026-12-11).
 > Provenance: the "Materials:" bullet and the `glassEffect` MUST were added
 > in revision round 1 (`79cd005`, NAOE Kenichi, 2026-07-10; §C "Adopted
 > (structural; PROPOSAL tags unchanged)"); the blur FORBIDDEN is from the
@@ -1476,8 +1479,9 @@ difference, not just an API rename.**]**
 > removed `beidSurface`'s glass path, the glass button styles and
 > `BeidGlassGroup` (2026-09-23), so the code the text below describes no
 > longer exists (§8 "Surfaces (#630)"). The five iOS 26 availability gates
-> existed only for glass and went with it; the deployment target stays
-> iOS 17 (a fact about `ios/project.yml`, not a decision made here).
+> existed only for glass and went with it; the deployment target stayed
+> iOS 17 then (a fact about `ios/project.yml`, not a decision made here;
+> raised to 26.0 on 2026-12-11).
 > Provenance: added in `0d6394f` (NAOE Kenichi, **2026-07-22**, PR #49),
 > with its own `DesignException: this section` in the heading; §C has no
 > row for it. Ken's "ふんだんに" (generously) directive, quoted below, is
@@ -2413,7 +2417,7 @@ owners. Caps bound readable content; they do not force a pane count.
 
 | Screen / surface | Regular-width plan | Compact / fit and continuity requirements |
 | --- | --- | --- |
-| Tabs and shell | Two system tabs; retain platform bar placement | Availability-safe legacy shell on iOS 17; no extra sidebar |
+| Tabs and shell | Two system tabs; retain platform bar placement | Legacy `tabItem` shell; no extra sidebar |
 | Now, standby and nearby events | Content within 960 pt; nearby cards use computed columns; joined card may arrange its contents side by side | Account for gutters; an adaptive minimum alone does not guarantee an even column count; preserve card order and live session |
 | Sensing / recording | Radar and caption beside live facts when both panes fit inside the ink panel after insets and gutter. On iOS 27.1+, use a horizontal `ArrangementView` with the panel header fixed only when the window height fits the measured header, the panes and a supporting viewport that shows guidance and one whole control; otherwise, and on earlier versions, place the panes with `AnyLayout` in the shared scroll view. Stop stays outside the arrangement and scrolling content. | Compact widths, insufficient pane width and accessibility text stack the content in one scroll view. The compact outer display keeps both panes' content in the stack. |
 | Stop confirmation | System alert on the same live session | Remains open across resize; Cancel continues that session; explicit Stop finalizes once |
@@ -2455,7 +2459,7 @@ either pane. The live joined panel on Now is unchanged.
 
 **Sheets and state screens (#894).** Account, both event-code sheets
 (from Account and from Now) and Welcome's About sensing sheet use
-`presentationSizing(.form)`; iOS 17 keeps the standard sheet. Compact
+`presentationSizing(.form)`. Compact
 windows keep full-width sheets, and each sheet keeps its presentation owner,
 navigation stack, typed code and error across rotation and resizing. The
 Venue broadcast scanner stays a sheet presented from Organizer tools inside
@@ -2536,11 +2540,9 @@ toolbars and Now / Records tabs (the 1.1 screen specification).**
   app-drawn controls. Back is the `NavigationStack` back button; close and
   done are the system `.close` and `.done` items (`Button(role: .close)` /
   `Button(role: .confirm)`, which are iOS 26+, or the `UIBarButtonItem`
-  system items). Below iOS 26 (the deployment target stays iOS 17) the
-  same item uses the nearest standard form — a toolbar item in the
-  standard placement with the OS's default styling — and that
-  `#available` branch exists only to reach the OS's own item, never to
-  restyle it. #732 chooses the exact form. A
+  system items). The deployment target is iOS 26, so these items need no
+  `#available` branch and no restyled fallback. #732 chooses the exact
+  form. A
   screen-specific action carries **both an SF Symbol and a title** —
   Rejoin `arrow.clockwise`, Copy `doc.on.doc`, Account
   `person.crop.circle` — because the OS uses the title for overflow,

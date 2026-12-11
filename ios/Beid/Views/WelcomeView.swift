@@ -70,11 +70,7 @@ struct WelcomeView: View {
         AboutSensingView()
           .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-              if #available(iOS 26, *) {
-                Button(role: .confirm) { coordinator.welcomeAboutSensingPresented = false }
-              } else {
-                Button("Done", systemImage: "checkmark") { coordinator.welcomeAboutSensingPresented = false }
-              }
+              Button(role: .confirm) { coordinator.welcomeAboutSensingPresented = false }
             }
           }
       }
