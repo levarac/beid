@@ -342,6 +342,7 @@ private struct NowHomeView: View {
 
   private var listeningStrip: some View {
     let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
+    let state: NowStateCard = offersCode ? .notFoundYet : .listening
     let symbol = Image(systemName: offersCode ? "magnifyingglass" : "dot.radiowaves.left.and.right")
       .accessibilityHidden(true)
     let status = Text(offersCode ? "STILL LISTENING" : "LISTENING FOR EVENTS NEARBY")
@@ -350,7 +351,7 @@ private struct NowHomeView: View {
     let elapsed = coordinator.homeStandby.elapsed(at: coordinator.homeStandbyNow)
     let timer = Text(elapsedString(elapsed))
       .beidTextStyle(DS.Font.Library.labelMono10)
-      .foregroundStyle(DS.Color.textSecondary)
+      .foregroundStyle(state.style.secondary)
 
     return ViewThatFits(in: .horizontal) {
       HStack(spacing: DS.Space.s) {
@@ -369,30 +370,23 @@ private struct NowHomeView: View {
     }
     .padding(DS.Space.m)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .overlay {
-      RoundedRectangle(cornerRadius: DS.Radius.nowCard)
-        .stroke(offersCode ? DS.Color.statusPending : DS.Color.strokeEmptyState,
-                style: StrokeStyle(lineWidth: 2, dash: offersCode ? [] : [5, 4]))
-    }
+    .nowStateCard(state)
   }
 
   private var bluetoothWarning: some View {
     HStack(alignment: .top, spacing: DS.Space.s) {
       Image(systemName: "exclamationmark.triangle.fill")
-        .foregroundStyle(DS.Color.statusPending)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: DS.Space.xs) {
         Text("Bluetooth is off").beidTextStyle(DS.Font.Library.title16)
         Text("Turn it on in Settings > Bluetooth.")
           .beidTextStyle(DS.Font.Library.body13)
-          .foregroundStyle(DS.Color.textPrimary)
           .fixedSize(horizontal: false, vertical: true)
       }
     }
     .padding(DS.Space.m)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(DS.Color.statusPending.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
-    .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.statusPending, lineWidth: 2) }
+    .nowStateCard(.bluetoothOff)
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier("home.bluetooth.warning")
   }
@@ -425,10 +419,9 @@ private struct NowHomeView: View {
       .accessibilityValue(Text(verbatim: period ?? ""))
       .accessibilityIdentifier(identifier)
     }
-    .foregroundStyle(DS.Color.textPrimary)
     .padding(DS.Space.l)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.textPrimary, lineWidth: 2) }
+    .nowStateCard(.foundOrJoining)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("home.nearby.card.\(card.eventCodeHashHex)")
   }
@@ -544,15 +537,16 @@ private struct NowHomeView: View {
         }
         .accessibilityIdentifier("home.live-panel")
       } else {
-        BeidLiveSessionPanel {
+        let panel = activePanelState.style
+        BeidLiveSessionPanel(state: activePanelState) {
         VStack(alignment: .leading, spacing: DS.Space.m) {
           HStack {
             Image(systemName: activeStatusSymbol)
-              .foregroundStyle(isRecordingPaused ? DS.Color.textSecondaryOnInk : DS.Color.labelOnActionPrimary)
+              .foregroundStyle(isRecordingPaused ? panel.secondary : panel.foreground)
               .accessibilityHidden(true)
             Text(activeStatusTitle).beidTextStyle(DS.Font.Library.labelMono11)
           }
-          .foregroundStyle(DS.Color.labelOnActionPrimary)
+          .foregroundStyle(panel.foreground)
           Text(verbatim: event.name)
             .beidTextStyle(DS.Font.Library.title19)
             .fixedSize(horizontal: false, vertical: true)
@@ -573,11 +567,6 @@ private struct NowHomeView: View {
             } ?? 0), label: "ELAPSED")
           }
           if case .recording = sensing.phase { openDetails }
-        }
-      }
-      .overlay {
-        if case .signalLost = sensing.phase {
-          RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.statusPending, lineWidth: 4)
         }
       }
       .accessibilityIdentifier("home.live-panel")
@@ -658,7 +647,7 @@ private struct NowHomeView: View {
         }
         .padding(DS.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DS.Color.statusOn, in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
+        .nowStateCard(.sealed)
         Text("You can close the app.").beidTextStyle(DS.Font.Library.title19)
         if let recordID = snapshot.recordID, let record = coordinator.proofStore.proof(withId: recordID) {
           BeidPrimaryButton("View record") {
@@ -686,7 +675,7 @@ private struct NowHomeView: View {
   private func metric(value: String, label: LocalizedStringKey) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.xs) {
       Text(verbatim: value).beidTextStyle(DS.Font.Library.displayNumber40)
-      Text(label).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(DS.Color.labelOnActionPrimary)
+      Text(label).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(activePanelState.style.foreground)
         .fixedSize(horizontal: false, vertical: true)
     }
   }
@@ -709,6 +698,12 @@ private struct NowHomeView: View {
     case .recording: return sensing.sessionAggregate == nil ? nil : sensing.devicesVerified
     default: return nil
     }
+  }
+
+  /// Signal loss fills the live panel with amber; every other live state keeps ink.
+  private var activePanelState: NowStateCard {
+    if case .signalLost = sensing.phase { return .signalLost }
+    return .sensing
   }
 
   private var activeStatusSymbol: String {
@@ -757,7 +752,7 @@ private struct NowHomeView: View {
     content()
       .padding(DS.Space.l)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .overlay { RoundedRectangle(cornerRadius: DS.Radius.nowCard).stroke(DS.Color.textPrimary, lineWidth: 2) }
+      .nowStateCard(.foundOrJoining)
       .accessibilityElement(children: .contain)
   }
 

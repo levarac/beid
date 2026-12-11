@@ -3350,18 +3350,26 @@ artwork generator — moot today since no such generator exists on Android
 
 ### Now guidance exception (iOS, #930)
 
-The Now guidance uses the lead-approved mixed E4-F/E4-W palette: the
-listening card has a dashed gray outline; verified candidates and joining
-use an ink outline; recording uses ink fill; signal loss uses ink fill with
-an amber border; the 30-second code fallback uses an amber outline; and
-Bluetooth off uses a red outline. A successfully sealed, still-stored Record
-uses green fill. This is a narrow exception to §5's indicator-only use of
-semantic colors: green may fill this saved state and amber/red may outline
-these Now cards. Ink #0B0B0F on green #30D158 measures 9.72:1 contrast
-(WCAG relative luminance); ink on white and white on ink exceed AA. Text
-stays ink on the white warning cards. Status symbols and words accompany
-color; these small SF Symbols are a narrow Now exception to §12's no-icons
-rule, and are hidden from accessibility in favor of the adjacent text.
+On Now, the state card may be filled with a semantic color: green for a
+saved Record, amber when the person's attention is needed (signal lost,
+nothing found after 30 seconds), and red while Bluetooth is off; recording
+stays an ink fill, and listening and joining stay outlined. All text and
+symbols on a semantic fill use `textPrimary` (ink on green 9.72:1, on amber
+9.56:1, on red 5.77:1); `bg` and `textSecondary` are not used on these
+fills. The state headline, the status label and the status symbol name the
+state in every case, so the fill is never the only signal. This exception
+applies to the Now state card only; §5's indicator-only rule binds every
+other screen. Contrast is WCAG relative luminance; ink on white and white on
+ink exceed AA. Status symbols and words accompany color; these small SF
+Symbols are a narrow Now exception to §12's no-icons rule, and are hidden
+from accessibility in favor of the adjacent text.
+
+Per state: listening has a dashed gray outline and no fill; a verified
+candidate and joining have a solid ink outline and no fill; sensing has an
+ink fill; signal loss and the 30-second code fallback have an amber fill;
+a saved Record has a green fill; Bluetooth off has a red fill. Filled cards
+have no outline. Cards grow with their content, so Accessibility sizes wrap
+instead of clipping.
 
 The state headline is separate from the navigation title. Sensing keeps the
 name inside its card so all states use a consistent state headline. Unlike
@@ -3385,13 +3393,15 @@ event name and a small stopped status; the next sentence and two equal-height
 actions follow it. The unsigned or missing-Record stop presentation remains
 separate. Bluetooth-off guidance has one Settings action. A joinable event
 uses its existing candidate card without a second listening strip; the fallback
-uses a search symbol and its own status text. Signal loss uses a four-point
-amber border and directs the person through Sensing details to Try again;
-the phase does not resume merely because a signal returns. Sensing and signal
-loss metric labels use white on ink for small-text contrast, and their numeric
-values share the same style. The normal navigation title remains: removing it
-would require changing the existing large-to-inline navigation identity and
-accessibility checks, beyond the small Now-only adjustment requested here.
+uses a search symbol and its own status text. Signal loss (an amber
+fill since #916) directs the person through Sensing details to Try again;
+the phase does not resume merely because a signal returns. Sensing metric
+labels use white on ink for small-text contrast, signal loss labels use ink on
+amber, and their numeric values share the label's style. The normal navigation
+title remains: removing it would require changing the existing large-to-inline
+navigation identity and accessibility checks, beyond the small Now-only
+adjustment requested here. Superseded: the v4 entries below hide this title
+and drop the Bluetooth-off Settings action.
 
 The v3 event cards show the event name, available registration dates and a
 separate full-width Join button for each candidate. Card content does not join;
@@ -3403,3 +3413,4 @@ retry on its details button; the 30-second fallback says it is still listening.
 - 2026-12-01 Now v4: show a buttonless Bluetooth-off row directly below Bluetooth-dependent state headlines; Ken’s v3 review and the existing launch screen favor retaining context without duplicating recovery UI.
 - The listening and code-entry strips keep the status and elapsed time in a row when both fit.
   When they need more room, the status wraps and the timer follows below it.
+- 2026-12-10 Now #916: fill the state card with amber (signal loss, 30-second code fallback) and red (Bluetooth off) alongside the green saved state; the 2pt outlines and the 12% amber row could not be told apart from a distance, and venue staff need to read the state across a room. Ink text on every semantic fill; Android is a separate owner's scope.
