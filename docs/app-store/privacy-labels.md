@@ -40,7 +40,7 @@ Google Play は Android（v1.2）の範囲で、[Data safety 回答案](../googl
 | Precise Location | 収集しない | 位置情報の API を使わない（上の Coarse Location の行） |
 | Usage Data → Product Interaction、Advertising Data | 収集しない | 解析・広告の SDK が無い（`Package.resolved`）。画面操作を送る処理が無い |
 | Diagnostics | 収集しない | クラッシュ・性能データを送る処理が無い。ログは端末の統合ログ（`os.Logger`）に出る。サポート情報は利用者が共有シートで渡す時だけ出る（`AccountSheetView.swift:46-48`、`docs/support-bundle.md`）。受信側の IP の扱いは D6 |
-| Device ID | 収集しない（Maintainer 決定 2026-12-10、D3） | 端末の秘密は端末の中に留まり、OS の識別子（広告 ID、ベンダー ID など）を読まない（`ios/`・`shared/src` に `identifierForVendor`・`advertisingIdentifier` の呼び出しが無い）。端末から出るのはイベントごとに異なる署名鍵で、申告済みの観測データ（User ID、Other Data Types）に含まれる |
+| Device ID | 収集しない（Maintainer 決定 2026-12-10、D3） | 端末の秘密は端末の中に留まり、OS の識別子（広告 ID、ベンダー ID など）を読まない（`ios/`・`shared/src` に `identifierForVendor`・`advertisingIdentifier` の呼び出しが無い）。端末から出るのはイベントごとに異なる署名鍵で、申告済みの観測データ（User ID、Other Data Types）に含まれる。Bluetooth では、近くの端末がイベントごとに異なる 4 バイトの短い ID（そのイベントの間は変わらない）を読み取れるが、これを読むのは近くの端末で、アプリは operator に送らない（観測の項目に入っていない。`shared/src/commonMain/kotlin/org/levarac/parallax/observation/MutualSensingObservation.kt:52-101`、[privacy-correspondence.md](privacy-correspondence.md) の P8） |
 | Surroundings、Body | 収集しない | 使うセンサーは Bluetooth だけ。カメラは主催者が会場リンクの QR を読む時だけで、画像は送らず保存もしない（`ios/Beid/Views/VenueLinkScannerView.swift`） |
 
 ## 要判断（Maintainer）
@@ -49,7 +49,7 @@ Google Play は Android（v1.2）の範囲で、[Data safety 回答案](../googl
 
 - **D1 Coarse Location は申告しない（取り下げ）。** Maintainer の決定（2026-12-11）。位置を読む・送る処理が無く、アプリ内でも「位置は扱わない」と説明している（`ios/Beid/Views/AboutSensingView.swift:187-188`）。2026-09-27 の判断（event ID が会場と時刻に結び付く）は、ストアの申告ではなく公開ポリシーの説明で扱う。公開ポリシーは「参加したイベントから居場所を推測できる場合がある」と書いている（levarac.org の `privacy.html:41`、2026-12-11 公開の `1fb68f884a6275e2d6427d2258a85086c82d4272`）。マニフェストと上の表から Coarse Location を外した。
 - **D2 全種類を「ユーザーに紐づく」Yes のままにするか。** レビューの推奨: Yes のまま。署名鍵とコミットメントがイベント内で同じ参加者を指し、匿名と立証できない。旧案の「紐づかない」は撤回済み。
-- **D3 Device ID は申告しない（決定済み、選ばない）。** Maintainer の決定（2026-12-10）。理由: 端末の秘密は端末の中に留まり、OS の識別子を読まず、端末から出るのはイベントごとに異なる署名鍵で、申告済みの観測データに含まれる。マニフェストと上の表に `NSPrivacyCollectedDataTypeDeviceID` は足さない。
+- **D3 Device ID は申告しない（決定済み、選ばない）。** Maintainer の決定（2026-12-10）。理由: 端末の秘密は端末の中に留まり、OS の識別子を読まず、端末から出るのはイベントごとに異なる署名鍵で、申告済みの観測データに含まれる。Bluetooth で近くの端末が読み取れる、イベントごとに異なる 4 バイトの短い ID（そのイベントの間は変わらない）とイベントコードから作る短い符号は、読むのが近くの端末で、アプリは operator に送らない（観測の項目に入っておらず、端末の外で運営側が受け取るデータではない。`shared/src/commonMain/kotlin/org/levarac/parallax/observation/MutualSensingObservation.kt:52-101`、P8・P9）ので、申告の対象にしない。マニフェストと上の表に `NSPrivacyCollectedDataTypeDeviceID` は足さない。
 - **D4 Contacts を選ぶか。** レビューの推奨: 選ばない。連絡先を読まず、観測の関係は端末間の関係で、利用者の連絡先ではない。
 - **D5 Search History を選ぶか。** レビューの推奨: 選ばない。アプリは入力されたイベントコードと、近くのイベントのコードのハッシュを operator へ送る（B5）が、照会に答えるだけで、operator の照会処理は問い合わせを書き込まない（`operator/src/event-code-lookup.ts` に書き込みもログ出力も無い）。
 - **D6 IP アドレスとアクセスログをどう申告するか。** レビューの推奨: operator のログが無効なら IP の項目は作らない。アプリは IP を取らず、operator は IP をメモリ上の rate limit の鍵にだけ使う（O3）。配備先の Cloudflare Worker のログ設定は 2026-12-10 に読み取り専用の Cloudflare API で読み、observability・logs・traces・logpush が無効で tail consumer も無かった（O3。後から有効にできるので、現在の事実であり約束ではない）。条件の確認が残る: 公開のブロックチェーン RPC 2 社（B5）が自社のログに残す IP は未確認で、Maintainer が確かめる。
