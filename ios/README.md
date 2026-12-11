@@ -117,9 +117,7 @@ preserved. Choosing `--keep-simulator-state` is explicit acknowledgment that
 existing app state may contaminate the result; use `--erase-simulator` before
 interpreting a failure.
 
-Deployment target is iOS 26.0 (raised from 17.0 on 2026-12-11 by maintainer
-decision; it was 17.0 because `navigationDestination(item:)` for the item-detail
-push requires it).
+Deployment target is iOS 26.0 (see `ios/project.yml`).
 
 ## Barnard SDK dependency
 

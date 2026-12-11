@@ -576,8 +576,7 @@ private struct BeidTextStyleModifier: ViewModifier {
       .textCase(style.isUppercase ? .uppercase : nil)
 
     if style.lineHeight == 1.0 {
-      // #661: align Display to the spec with exact line height, unlike the
-      // iOS 26 glass branches removed by #630.
+      // #661: align Display to the spec with exact line height.
       styled.lineHeight(.exact(points: scaledSize))
     } else {
       styled

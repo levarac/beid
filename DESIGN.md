@@ -1081,9 +1081,8 @@ underlying `NSParagraphStyle.lineSpacing` as "always nonnegative"
 (`NSParagraphStyle.h`, iPhoneSimulator27.0 SDK). The Library value remains
 1.0 in `DS.Font.Library`, while `DS.Font.Style.lineSpacing(atPointSize:)`
 clamps at 0, so `lineSpacing` alone would leave Display at Bricolage's
-1.2 em. The app's minimum is iOS 26 since 2026-12-11, so every supported
-system takes the exact-height path; before then iOS 17–25 rendered Display
-at 1.2 em.
+1.2 em. The app's minimum is iOS 26.0 (`ios/project.yml`), so every
+supported system takes the exact-height path.
 
 > **Superseded by #629 (2026-09-23).** The table below described the SF Pro
 > ramp that `DS.Font` carried until #629 replaced it, and is kept for
@@ -1130,8 +1129,7 @@ style, tracking and line height included; case cannot travel through a
 slot, and no slot maps to an uppercase style. Two choices are Android's
 own (DECISIONS.md, 2026-11-18): line height is the spec value on every API
 level (Compose `em` with `LineHeightStyle`), with no counterpart to the
-iOS 17–25 limit #661 recorded (gone since iOS's minimum became 26 on
-2026-12-11); and sizes are plain `sp`, scaled by the
+iOS 17–25 limit #661 recorded; and sizes are plain `sp`, scaled by the
 system font-size setting, without emulating the Apple text-style curves.
 `ceremonyTitle`, removed on iOS by #629, has no Android counterpart
 either.
@@ -1351,8 +1349,7 @@ static Figma geometry when fitting the available space or preserving actions.
   manual-entry inset are opaque `surfaceCanvas` with a 1px
   `strokeHairline` rule on their top edge (were `.background(.bar)`). No
   `#available(iOS 26, *)` branch remains (there were five); the
-  deployment target was still iOS 17 then (raised to 26.0 on 2026-12-11).
-  Two gaps are left open deliberately:
+  deployment target was still iOS 17. Two gaps are left open deliberately:
   the primary button is not yet a pill (building `Button/Primary` is not
   assigned, §0), and `.bordered` is a system tint fill, not `bg` +
   `line`. Left as is: the toolbar and navigation-bar glass the OS draws
@@ -1429,8 +1426,8 @@ difference, not just an API rename.**]**
 > [D-627](docs/decisions/issue-627-flat-2b.md)).** No glass, no materials,
 > no blur (above). #630 removed the code (2026-09-23), including the five
 > iOS 26 availability gates that existed only for glass; the deployment
-> target stayed iOS 17 then (`ios/project.yml` — a fact, not a decision made
-> here; raised to 26.0 on 2026-12-11).
+> target was iOS 17 (`ios/project.yml` — a fact, not a decision made
+> here).
 > Provenance: the "Materials:" bullet and the `glassEffect` MUST were added
 > in revision round 1 (`79cd005`, NAOE Kenichi, 2026-07-10; §C "Adopted
 > (structural; PROPOSAL tags unchanged)"); the blur FORBIDDEN is from the
@@ -1479,9 +1476,8 @@ difference, not just an API rename.**]**
 > removed `beidSurface`'s glass path, the glass button styles and
 > `BeidGlassGroup` (2026-09-23), so the code the text below describes no
 > longer exists (§8 "Surfaces (#630)"). The five iOS 26 availability gates
-> existed only for glass and went with it; the deployment target stayed
-> iOS 17 then (a fact about `ios/project.yml`, not a decision made here;
-> raised to 26.0 on 2026-12-11).
+> existed only for glass and went with it; the deployment target was
+> iOS 17 (a fact about `ios/project.yml`, not a decision made here).
 > Provenance: added in `0d6394f` (NAOE Kenichi, **2026-07-22**, PR #49),
 > with its own `DesignException: this section` in the heading; §C has no
 > row for it. Ken's "ふんだんに" (generously) directive, quoted below, is

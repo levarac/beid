@@ -130,8 +130,7 @@ background is app-drawn and is not.
 **Implementing issue:** #630 (removes `beidSurface`'s glass path, the
 glass button styles, `BeidGlassGroup`, and the remaining materials). The
 iOS 26 availability gates that existed only for glass become unnecessary.
-The deployment target stayed iOS 17 then — a fact about `ios/project.yml`,
-not a decision made here (raised to 26.0 on 2026-12-11).
+The deployment target was iOS 17 when this was decided (2026-09-22) and is 26.0 since 2026-12-11 (`ios/project.yml`).
 
 ### 3. The per-proof gradient as the sanctioned artwork generator (§5, §10, §14)
 

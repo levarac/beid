@@ -40,7 +40,9 @@ struct ScanFlowView: View {
       .toolbarColorScheme(.light, for: .navigationBar)
       .toolbar {
         if coordinator.sealedSnapshot != nil || isSealedScreenshotFixture {
-          ToolbarItem(placement: .confirmationAction) { doneButton }
+          ToolbarItem(placement: .confirmationAction) {
+            Button(role: .confirm, action: finishSealedScan)
+          }
         }
         #if DEBUG
         if sensing.isDemoAdvanceEnabled, let token = sensing.demoAdvanceToken,
@@ -98,10 +100,6 @@ struct ScanFlowView: View {
     }
     .padding(.vertical, DS.Space.s)
     .background(DS.Color.surfaceCanvas)
-  }
-
-  private var doneButton: some View {
-    Button(role: .confirm, action: finishSealedScan)
   }
 
   private func finishSealedScan() {

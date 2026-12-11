@@ -110,17 +110,13 @@ struct VenueScannerScreen: View {
       .toolbarColorScheme(.dark, for: .navigationBar)
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          closeButton
+          // The OS's own close item (DESIGN.md §12).
+          Button(role: .close, action: onCancel)
             .accessibilityLabel("Cancel scan")
             .accessibilityIdentifier("Cancel scan")
         }
       }
     }
-  }
-
-  /// The OS's own close item (DESIGN.md §12).
-  private var closeButton: some View {
-    Button(role: .close, action: onCancel)
   }
 }
 

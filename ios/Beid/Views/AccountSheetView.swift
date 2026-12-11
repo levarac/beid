@@ -59,7 +59,7 @@ struct AccountSheetView: View {
       .toolbar {
         if path.isEmpty {
           ToolbarItem(placement: .confirmationAction) {
-            doneButton
+            Button(role: .confirm, action: dismissAccount)
           }
         }
       }
@@ -123,10 +123,6 @@ struct AccountSheetView: View {
         .environmentObject(coordinator)
         .beidFormSheetSizing()
     }
-  }
-
-  private var doneButton: some View {
-    Button(role: .confirm, action: dismissAccount)
   }
 
   private func dismissAccount() {
