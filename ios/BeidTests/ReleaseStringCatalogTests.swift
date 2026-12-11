@@ -121,7 +121,7 @@ final class ReleaseStringCatalogTests: XCTestCase {
       "Your own rotating ID for that window",
       "The same kind of ID, so the devices around you can be matched with this record.",
       "A commitment for this event",
-      "A one-way value made from keys on this device and a random value that beid does not keep. It does not include your wallet address.",
+      "A one-way value made from keys on this device and a random value that beid does not keep or send. It does not include your wallet address.",
       "A fingerprint of the event’s details",
       "A short value computed from the event’s signed details, so the record can be checked against the event you joined.",
       "A random record ID",

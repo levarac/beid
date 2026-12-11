@@ -2926,7 +2926,7 @@
     "Your own rotating ID for that window": {},
     "The same kind of ID, so the devices around you can be matched with this record.": {},
     "A commitment for this event": {},
-    "A one-way value made from keys on this device and a random value that beid does not keep. It does not include your wallet address.": {},
+    "A one-way value made from keys on this device and a random value that beid does not keep or send. It does not include your wallet address.": {},
     "A signature from this device": {},
     "A signature, and the public key that checks it, so a reader can tell whether the record has changed. The key stays the same within one event, so your records from that event can be linked to each other. Each event uses a different key.": {},
     "WHAT WE SEND": {},

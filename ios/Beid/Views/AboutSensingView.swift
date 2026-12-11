@@ -171,7 +171,7 @@ struct WhatWeSendView: View {
           SensingExplainerRule()
           SensingExplainerDetail(
             title: "A commitment for this event",
-            detail: "A one-way value made from keys on this device and a random value that beid does not keep. It does not include your wallet address."
+            detail: "A one-way value made from keys on this device and a random value that beid does not keep or send. It does not include your wallet address."
           )
           SensingExplainerRule()
           SensingExplainerDetail(
