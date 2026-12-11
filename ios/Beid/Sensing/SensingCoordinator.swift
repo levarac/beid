@@ -1694,6 +1694,9 @@ final class SensingCoordinator: ObservableObject {
       self.rebuildSelfProofDiscardNotices()
       self.reconcileSelfProofCheckpointIfNeeded()
       self.logOwnerKeyRegenerationSignalsIfNeeded()
+      #if DEBUG
+      self.applyOwnerKeyFixturesForUITesting()
+      #endif
       self.isLedgerLoading = false
       self.reportSubmissionRuntime?.submitPending()
       let admission = self.admissionAfterLedgerLoad
@@ -3574,6 +3577,37 @@ final class SensingCoordinator: ObservableObject {
   }
 
 #if DEBUG
+  /// Makes the two owner-key alerts reachable on a development build, where
+  /// neither can otherwise be provoked: they are set only by the startup
+  /// check in `logOwnerKeyRegenerationSignalsIfNeeded()`. Both states are the
+  /// ones that check sets, and `RootView` presents them unchanged.
+  ///
+  /// `-beid-owner-key-restored-fixture [notice]` shows the restoration
+  /// notice; the optional value is an `OwnerKeyRestorationNotice` raw value
+  /// and defaults to `identityWasReset`. It leaves the acknowledgement
+  /// fingerprint unset, so closing the notice writes nothing to
+  /// `UserDefaults` and cannot suppress a real notice on the same device.
+  ///
+  /// `-beid-owner-key-failure-fixture` shows the failure alert. "Try again"
+  /// runs the production `retryOwnerKeyOperation()`, which clears the alert
+  /// when the device's owner key is readable, as it does in production.
+  ///
+  /// Called once, right after the startup check inside `beginLedgerLoad`. It
+  /// runs after the check because the check clears a failure whenever the
+  /// key resolves, and it is not called from the retry path.
+  func applyOwnerKeyFixturesForUITesting() {
+    let arguments = ProcessInfo.processInfo.arguments
+    if let flagIndex = arguments.firstIndex(of: "-beid-owner-key-restored-fixture") {
+      let requested = arguments.indices.contains(flagIndex + 1)
+        ? OwnerKeyRestorationNotice(rawValue: arguments[flagIndex + 1]) : nil
+      ownerKeyRestorationNotice = requested ?? .identityWasReset
+      ownerKeyRestorationIdentityFingerprint = nil
+    }
+    if arguments.contains("-beid-owner-key-failure-fixture") {
+      ownerKeyOperationFailure = .unavailable
+    }
+  }
+
   /// Seeds the real pre-join surface with a representative gate refusal for
   /// UI-test runtime verification. This is deliberately an app-side fixture:
   /// it does not call Barnard, the registry, or any production join path.
