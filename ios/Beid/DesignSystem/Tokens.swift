@@ -58,14 +58,17 @@ enum DS {
     /// Label on an `actionInverse` fill. Library `ink`.
     static let labelOnActionInverse = SwiftUI.Color(.ink)
     /// Active / on. An indicator dot paired with a text label on the page
-    /// ground; text only on an ink ground (DESIGN.md §5). Library
-    /// `semantic/green`.
+    /// ground; text only on an ink ground (DESIGN.md §5). The one exception
+    /// is the Now state card, which may fill with it (`NowStateCard`,
+    /// DESIGN.md "Now guidance exception"); text on that fill is ink.
+    /// Library `semantic/green`.
     static let statusOn = SwiftUI.Color(.semanticGreen)
-    /// Verifying / pending. Same restriction as `statusOn`. Library
+    /// Verifying / pending; on the Now card, "your attention is needed".
+    /// Same restriction and exception as `statusOn`. Library
     /// `semantic/amber`.
     static let statusPending = SwiftUI.Color(.semanticAmber)
-    /// Destructive / off. Same restriction as `statusOn`. Library
-    /// `semantic/red`.
+    /// Destructive / off. Same restriction and exception as `statusOn`.
+    /// Library `semantic/red`.
     static let statusOff = SwiftUI.Color(.semanticRed)
   }
 

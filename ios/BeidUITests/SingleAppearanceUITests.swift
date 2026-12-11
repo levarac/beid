@@ -90,6 +90,66 @@ final class SingleAppearanceUITests: XCTestCase {
     capture("sensing-after-retry")
   }
 
+  /// Each Now state shows its state headline and its card's decided fill
+  /// (beid#916, DESIGN.md "Now guidance exception (iOS, #930)"). The fill is
+  /// read from rendered pixels, so a view that stops following the decision
+  /// fails here. Green and amber are close in luminance, so the headline is
+  /// asserted alongside the color in every state.
+  func testNowStateCardsShowHeadlineAndDecidedFill() throws {
+    // Report every state that misses its fill, not just the first.
+    continueAfterFailure = true
+    let white = (r: 255, g: 255, b: 255)
+    let ink = (r: 0x0B, g: 0x0B, b: 0x0F)
+    let amber = (r: 0xFF, g: 0x9F, b: 0x0A)
+    let green = (r: 0x30, g: 0xD1, b: 0x58)
+    let red = (r: 0xFF, g: 0x45, b: 0x3A)
+    let states: [(name: String, args: [String], heading: String, marker: () -> XCUIElement, fill: (r: Int, g: Int, b: Int))] = [
+      ("listening", ["-beid-home-frame-04b"], "Listening.", { self.app.staticTexts["home.listening"] }, white),
+      (
+        "found", ["-beid-home-frame-04b", "-beid-nearby-join-fixture"], "Event found.",
+        { self.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.nearby.join.")).firstMatch },
+        white
+      ),
+      ("sensing", ["-beid-home-frame-04"], "Sensing.", { self.app.otherElements["home.live-panel"] }, ink),
+      (
+        "signal-lost", ["-beid-home-frame-04", "-beid-now-capture-signal-lost"], "Signal lost.",
+        { self.app.otherElements["home.live-panel"] }, amber
+      ),
+      (
+        "not-found-yet", ["-beid-now-standby-fixture", "-beid-now-capture-not-found"], "Not found yet.",
+        { self.app.staticTexts["home.listening"] }, amber
+      ),
+      (
+        "sealed", ["-beid-home-frame-04", "-beid-now-capture-sealed"], "You're done.",
+        { self.app.staticTexts["RECORD SAVED"] }, green
+      ),
+      (
+        "bluetooth-off", ["-beid-home-frame-04b", "-beid-now-bluetooth-off-fixture"], "Listening.",
+        { self.app.staticTexts["home.bluetooth.warning"] }, red
+      ),
+    ]
+    for state in states {
+      app.launchArguments = ["-beid-ui-test", "-beid-now-capture"] + state.args
+      app.launchBeid()
+      defer { app.terminate() }
+      let heading = app.staticTexts[state.heading]
+      XCTAssertTrue(heading.waitForExistence(timeout: 8), "\(state.name): headline \(state.heading)")
+      let marker = state.marker()
+      XCTAssertTrue(marker.waitForExistence(timeout: 8), "\(state.name): card marker")
+      let pixels = try XCTUnwrap(RGBAPixels(XCUIScreen.main.screenshot()), state.name)
+      // Inside the card's left padding, level with the card's own content.
+      let point = CGPoint(x: heading.frame.minX + 8, y: marker.frame.midY)
+      let actual = pixels.rgb(at: point)
+      let tolerance = 6
+      XCTAssertTrue(
+        abs(actual.r - state.fill.r) <= tolerance && abs(actual.g - state.fill.g) <= tolerance
+          && abs(actual.b - state.fill.b) <= tolerance,
+        "\(state.name): card fill at \(point) is \(actual), expected \(state.fill)"
+      )
+      capture("now-state-\(state.name)")
+    }
+  }
+
   func testAccessibility3KeepsStopFixedAndGuidanceReachable() throws {
     launchHome(["-beid-sensing-shot", "05a3", "-beid.sensing.firstTimeHintShown", "NO",
                 "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
@@ -247,6 +307,14 @@ final class SingleAppearanceUITests: XCTestCase {
       height = pixelHeight
       scale = screenshot.image.scale
       bytes = pixels
+    }
+
+    /// 8-bit sRGB of the pixel under `point` (in points).
+    func rgb(at point: CGPoint) -> (r: Int, g: Int, b: Int) {
+      let x = min(width - 1, max(0, Int(point.x * scale)))
+      let y = min(height - 1, max(0, Int(point.y * scale)))
+      let offset = (y * width + x) * 4
+      return (Int(bytes[offset]), Int(bytes[offset + 1]), Int(bytes[offset + 2]))
     }
 
     func luminance(at point: CGPoint) -> Double {
