@@ -160,18 +160,18 @@ struct WhatWeSendView: View {
           )
           SensingExplainerRule()
           SensingExplainerDetail(
-            title: "The anonymous IDs of the devices near you",
-            detail: "Each device announces an ID that changes on its own schedule. It is not a name, an account, or a device serial."
+            title: "The rotating IDs of the devices near you",
+            detail: "Each device announces an ID that changes every five minutes. It is not a name, an account, or a device serial."
           )
           SensingExplainerRule()
           SensingExplainerDetail(
-            title: "Your own anonymous ID for that window",
-            detail: "The same kind of rotating ID, so the devices around you can be matched with this record."
+            title: "Your own rotating ID for that window",
+            detail: "The same kind of ID, so the devices around you can be matched with this record."
           )
           SensingExplainerRule()
           SensingExplainerDetail(
             title: "A commitment for this event",
-            detail: "A value derived from keys for this event. It can support a later ownership check without including your wallet address."
+            detail: "A one-way value made from keys on this device and a random value that beid does not keep. It does not include your wallet address."
           )
           SensingExplainerRule()
           SensingExplainerDetail(

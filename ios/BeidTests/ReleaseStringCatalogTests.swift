@@ -107,7 +107,21 @@ final class ReleaseStringCatalogTests: XCTestCase {
   func testWhatWeSendListNamesEverySignedField() throws {
     let strings = try catalog()
     XCTAssertNil(strings["A signature lets a reader check whether the signed record has changed."])
+    // The rotating IDs are read by any Bluetooth device in range and sit next
+    // to a per-event key, so the list must not call them anonymous (C6).
+    XCTAssertNil(strings["The anonymous IDs of the devices near you"])
+    XCTAssertNil(strings["Each device announces an ID that changes on its own schedule. It is not a name, an account, or a device serial."])
+    XCTAssertNil(strings["Your own anonymous ID for that window"])
+    XCTAssertNil(strings["The same kind of rotating ID, so the devices around you can be matched with this record."])
+    // The random value in the commitment is dropped, so nobody can open it later.
+    XCTAssertNil(strings["A value derived from keys for this event. It can support a later ownership check without including your wallet address."])
     for key in [
+      "The rotating IDs of the devices near you",
+      "Each device announces an ID that changes every five minutes. It is not a name, an account, or a device serial.",
+      "Your own rotating ID for that window",
+      "The same kind of ID, so the devices around you can be matched with this record.",
+      "A commitment for this event",
+      "A one-way value made from keys on this device and a random value that beid does not keep. It does not include your wallet address.",
       "A fingerprint of the event’s details",
       "A short value computed from the event’s signed details, so the record can be checked against the event you joined.",
       "A random record ID",
