@@ -146,7 +146,7 @@ struct WhatWeSendView: View {
           SensingExplainerRule()
           SensingExplainerDetail(
             title: "The time window",
-            detail: "Which five-minute stretch of the event this record covers, not the moment you arrived or left."
+            detail: "The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background."
           )
           SensingExplainerRule()
           SensingExplainerDetail(
