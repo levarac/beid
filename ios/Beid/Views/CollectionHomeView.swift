@@ -100,6 +100,7 @@ private struct NowHomeView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ObservedObject var sensing: SensingCoordinator
   @ObservedObject var bluetooth: BluetoothMonitor
   @State private var isRootVisible = false
@@ -547,6 +548,10 @@ private struct NowHomeView: View {
             .beidTextStyle(DS.Font.Library.title19)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
+          Group {
+            if recordCreated { recordCreatedMark(panel: panel) }
+          }
+          .animation(reduceMotion ? nil : DS.Motion.standard, value: recordCreated)
           let metricLayout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.l))
             : AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.xl))
@@ -575,12 +580,40 @@ private struct NowHomeView: View {
       } else if case .eventFound = sensing.phase {
         instructionTile(title: "Stay where you are.", body: "beid is starting sensing for the event you chose.")
       } else if !isRecordingPaused {
-        instructionTile(title: "Stay nearby. Keep the app open.", body: "Keeping beid open helps nearby devices observe each other and keep signed records.")
+        instructionTile(
+          title: recordCreated ? "You can stop or keep sensing." : "Stay nearby. Keep the app open.",
+          body: "Keeping beid open helps nearby devices observe each other and keep signed records."
+        )
       }
     }
     .foregroundStyle(foreground)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("home.active-event")
+  }
+
+  /// The session's Record is stored. It states that the Record exists, not how
+  /// much it holds, so it never changes with the device count.
+  private var recordCreated: Bool { sensing.currentRecordIsStored }
+
+  private func recordCreatedMark(panel: NowStateCardStyle) -> some View {
+    VStack(alignment: .leading, spacing: DS.Space.xs) {
+      HStack {
+        Image(systemName: "checkmark.circle.fill")
+          .accessibilityHidden(true)
+        Text("RECORD CREATED").beidTextStyle(DS.Font.Library.labelMono11)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .foregroundStyle(panel.foreground)
+      Text("Anything more adds to it.")
+        .beidTextStyle(DS.Font.Library.body13)
+        .foregroundStyle(panel.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .transition(.opacity)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Record created. Devices heard from now on are added to it.")
+    .accessibilityIdentifier("home.record-created")
   }
 
   private var stoppedWithoutRecordSummary: some View {

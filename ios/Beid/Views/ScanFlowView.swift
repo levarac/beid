@@ -289,7 +289,8 @@ enum ScanFlowContent {
   ) -> some View {
     switch fixture {
     case .sensing:
-      SensingSessionSurface(sensing: sensing, event: event, presentation: .steady)
+      SensingSessionSurface(
+        sensing: sensing, event: event, presentation: .steady, recordCreated: sensing.currentRecordIsStored)
     case .detecting:
       SensingSessionSurface(sensing: sensing, event: event, presentation: .detecting)
     case .detectingLong:
@@ -311,7 +312,8 @@ enum ScanFlowContent {
         )
       )
     case .stopConfirm:
-      SensingSessionSurface(sensing: sensing, event: event, presentation: .steady)
+      SensingSessionSurface(
+        sensing: sensing, event: event, presentation: .steady, recordCreated: sensing.currentRecordIsStored)
     case .sealed:
       SensingSealedView(snapshot: SensingSealedSnapshot(
         recordID: nil,

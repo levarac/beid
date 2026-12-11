@@ -4102,6 +4102,61 @@
         }
       }
     },
+    "RECORD CREATED": {
+      "comment": "Now, in the live panel, once this session's Record is stored on the device. States that the Record exists; it never changes with the device count.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RECORD CREATED"
+          }
+        }
+      }
+    },
+    "Anything more adds to it.": {
+      "comment": "Now, under RECORD CREATED. Devices heard after the Record exists are added to it. No goal or progress.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anything more adds to it."
+          }
+        }
+      }
+    },
+    "Record created. Devices heard from now on are added to it.": {
+      "comment": "VoiceOver label for the whole RECORD CREATED mark on Now.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record created. Devices heard from now on are added to it."
+          }
+        }
+      }
+    },
+    "RECORD CREATED · ANYTHING MORE ADDS TO IT": {
+      "comment": "Sensing details, in the facts pane once this session's Record is stored. Text only; the claim stops at devices observing each other.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RECORD CREATED · ANYTHING MORE ADDS TO IT"
+          }
+        }
+      }
+    },
+    "You can stop or keep sensing.": {
+      "comment": "Replaces the instruction to stay nearby on Now and in the Sensing footer once this session's Record is stored. Stopping is fine; more devices heard are added.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can stop or keep sensing."
+          }
+        }
+      }
+    },
     "Stay nearby. Keep the app open.": {
       "comment": "Instruction during active sensing.",
       "localizations": {

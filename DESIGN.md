@@ -2202,7 +2202,10 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   immediately with no confirmation (`AppCoordinator.requestScanClose`).
   There is no threshold-based transition or
   countdown. While sensing, show devices heard and elapsed time without a
-  mutual count or an achievement state. Radar nodes show devices heard in
+  mutual count or an achievement state. Once the session's Record is stored,
+  Now and Sensing details say that it exists (RECORD CREATED, see "Now
+  guidance exception"); that states a fact about the Record, with no goal,
+  threshold or progress, and it does not change with the count. Radar nodes show devices heard in
   the last 300 seconds, refreshed once per second, with the caption
   "HEARD IN THE LAST 5 MINUTES" below the radar and the same time scope in
   its VoiceOver summary. Nodes sit on the three rings by signal
@@ -2752,9 +2755,7 @@ Acceptance criteria for every component and screen, not post-hoc QA:
   > removed on iOS; its value was `bg`'s, which `surfaceCanvas` now holds
   > (§5). Previously (verbatim): "Reduce Transparency degrades materials
   > to solid `surfaceRaised`."
-- MUST: State never by color alone; `RecordingView` exposes the cumulative
-  "Recording your attendance automatically · {n} devices sensed" text for
-  VoiceOver, without inventing a total. **[Platform-neutral principle,
+- MUST: State never by color alone. **[Platform-neutral principle,
   already followed on Android: `BeidStatusPill`'s label text names the
   state independent of the dot color (§10), and `ScanPhaseDetail`'s
   `BeidMetricRow` "Devices sensed" figure is a real `peersVerified` count,
@@ -3433,6 +3434,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-11-24 | **Bounded live-session panels** (maintainer decision [beid#883](https://github.com/levarac/beid/issues/883)): Now and every Sensing phase use the same radius-20 ink panel on a light page. Page and system bar appearance never switch with the phase. Stop uses the light-page primary style outside scrolling content. The radar is reduced inside the panel to keep measurements readable; larger text scrolls above the fixed Stop footer. This supersedes full-screen sensing ink in §§5/14 and extends §9's Now card to Sensing. iOS-only implementation; Android's native surface is outside this assigned change. | Adopted |
 | 2026-11-26 | **Single completion** ([beid#898](https://github.com/levarac/beid/issues/898)): keep the sealed ink card in frame 06, return to Now on Done, and retire the separate frame 07. Record detail retains the ID and disclosure. | Adopted — maintainer decision and deviation from the two-screen Figma flow |
 | 2026-12-11 | **Shipped 1.1 differs from the screen specification on purpose** (maintainer decision): where the 1.1 app and the 1.1 screen specification disagree, the shipped behavior is the intended one. Design adjustments are made in code and recorded in this file; the specification follows later. Recorded: the Account sheet's `.large` detent and the one-step "Stop sensing?" alert (§11), no separate frame 07 after Stop, with Now carrying `View record` and `WHAT WE SEND` (§11), the Welcome subtitle "Nearby devices say hello…" (§15), `ReportDetailView` kept as the report-only fallback (§11). The organizer tile is out of scope, and the wallet set is out until 2.0. The specification's items that the app does not build are listed in §11, "Screen-specification items not in 1.1" | Adopted — maintainer decision |
+| 2026-12-11 | **Record created mark** (maintainer decision): once the first device is heard and the session's Record is stored, Now and Sensing details say "RECORD CREATED" and that anything more adds to it, so a person who sees only one device knows the Record already exists and that stopping is fine. The claim stops at devices having observed each other; it does not change with the count and has no goal or progress. The gate is `SensingCoordinator.currentRecordIsStored` (persisted Record, not the recording phase). Now gains one `checkmark.circle.fill` row (a second narrow exception to §12's no-icons rule, with an opacity-only entrance and none under Reduce Motion); Sensing details are text only. The instruction "Stay nearby. Keep the app open." becomes "You can stop or keep sensing." once the Record exists, with its reason sentence unchanged. The accessibility rule in §13 that quoted a cumulative recording sentence for VoiceOver is trimmed to its principle: the sentence was not in the code and used words §15 forbids | Adopted — maintainer decision |
 
 ### D. Deprecated patterns
 
@@ -3485,6 +3487,29 @@ ink fill; signal loss and the 30-second code fallback have an amber fill;
 a saved Record has a green fill; Bluetooth off has a red fill. Filled cards
 have no outline. Cards grow with their content, so Accessibility sizes wrap
 instead of clipping.
+
+Record created. Once the session's Record is stored on this device
+(`SensingCoordinator.currentRecordIsStored`: the current Record ID is
+persisted in `ProofStore`; the recording phase alone does not qualify, and a
+Record held only in memory after a failed save does not qualify), the live
+panel on Now shows one row between the event name and the metrics: a
+`checkmark.circle.fill` symbol (hidden from accessibility), "RECORD CREATED"
+in `labelMono11`, then "Anything more adds to it." in `body13`. This is a
+second narrow Now exception to §12's no-icons rule, for this one symbol. The
+row states that the Record exists and never changes with the device count; it
+has no goal, threshold or progress. VoiceOver reads it as one element:
+"Record created. Devices heard from now on are added to it." Its entrance is
+one opacity fade (`DS.Motion.standard`), and there is no animation under
+Reduce Motion; there is no scale, repeat, haptic or sound. Sensing details
+show the same fact as text only, "RECORD CREATED · ANYTHING MORE ADDS TO IT"
+(`labelMono10`), in the facts pane where the waiting caption sits, with no
+icon, because Now's state card is the only place §12 allows a content icon.
+With the Record stored, the instruction "Stay nearby. Keep the app open."
+becomes "You can stop or keep sensing." on Now and above the footer reason on
+Sensing details; the reason sentence stays as it was. Before the Record is
+stored, both surfaces keep the original instruction. Both new texts wrap
+(`fixedSize` vertically), and the Now card and Sensing details stay
+reachable by scrolling at the largest Dynamic Type sizes.
 
 The state headline is separate from the navigation title. Sensing keeps the
 name inside its card so all states use a consistent state headline. Signal
