@@ -96,7 +96,7 @@ No row is MISMATCH against the published policy text. If the policy changes agai
 
 - P11, what iOS itself lets a connected Bluetooth device read (model, possibly the device name): operating-system behavior, not in the repository. It needs a read from a Bluetooth client against an iPhone in beid's joined, advertising state, on a real device.
 
-## Open for a maintainer decision
+## Before the answers are entered in App Store Connect
 
-- D2 and D4 to D6 in [privacy-labels.md](privacy-labels.md): linked-to-user, Contacts, Search History, IP and access logs. D1 (Coarse Location) was decided on 2026-12-11: not declared, and the manifest and the table no longer carry it. D3 (Device ID) was decided on 2026-12-10: not declared. D7 (organizer-run operators) was decided the same day from the code and deployment facts recorded under D7 in privacy-labels.md: in 1.1 the app sends observations only to the operator Levarac runs, which holds by how that Worker is run and not by app code.
+- D1 to D7 in [privacy-labels.md](privacy-labels.md) are decided for 1.1: the answers match the privacy manifest. D1 (Coarse Location) and D3 (Device ID) are not declared. D7 (organizer-run operators) was decided from the code and deployment facts recorded under D7 in privacy-labels.md: in 1.1 the app sends observations only to the operator Levarac runs, which holds by how that Worker is run and not by app code. One fact is still unconfirmed under D6: the IP addresses that the two public blockchain RPC providers keep in their own logs.
 - Entering the answers in App Store Connect needs a maintainer's approval and an Apple web session.

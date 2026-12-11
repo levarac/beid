@@ -45,20 +45,20 @@ Google Play は Android（v1.2）の範囲で、[Data safety 回答案](../googl
 
 ## 要判断（Maintainer）
 
-回答が決まるまで入力しない。D3 は 2026-12-10 に Maintainer が決定し（選ばない）、D7 は同日に、下に記録したコードと配備の事実から決めた（1.1 では第三者の受信として扱わない）。D1 は、この変更で申告しない（取り下げ）に直した。D2、D4〜D6 には、2026-12-10 の独立レビュー（コミット 3680dba8 に対する読み取り専用の確認）の推奨を記す。2026-09-27 の記録でこれらは Maintainer の判断とされているため、推奨は Maintainer の判断待ちで、この文書では決めない。採用する項目は、マニフェストと上の表を同じ変更で直す（テストが両者の一致を守る）。
+回答は 1.1 の分がすべて決まっている。App Store Connect への入力は、Maintainer の承認と Apple の Web セッションを待つ。D3 は 2026-12-10 に Maintainer が決定し（選ばない）、D7 は同日に、下に記録したコードと配備の事実から決めた（1.1 では第三者の受信として扱わない）。D1 は、この変更で申告しない（取り下げ）に直した。D2、D4〜D6 は 2026-12-12 に 1.1 の回答として決まった。マニフェストの申告（Other Data Types、User ID、Other Usage Data の 3 種類で、すべて「ユーザーに紐づく」、トラッキングに使わない。Coarse Location、Contacts、Search History、IP の項目は無い。`ios/Beid/PrivacyInfo.xcprivacy:13-44`）と一致することを、2026-12-12 の独立レビューで確かめた。以下の理由は、2026-12-10 の独立レビュー（コミット 3680dba8 に対する読み取り専用の確認）に由来する。回答を変える時は、マニフェストと上の表を同じ変更で直す（テストが両者の一致を守る）。
 
 - **D1 Coarse Location は申告しない（取り下げ）。** Maintainer の決定（2026-12-11）。位置を読む・送る処理が無く、アプリ内でも「位置は扱わない」と説明している（`ios/Beid/Views/AboutSensingView.swift:187-188`）。2026-09-27 の判断（event ID が会場と時刻に結び付く）は、ストアの申告ではなく公開ポリシーの説明で扱う。公開ポリシーは「参加したイベントから居場所を推測できる場合がある」と書いている（levarac.org の `privacy.html:41`、2026-12-11 公開の `1fb68f884a6275e2d6427d2258a85086c82d4272`）。マニフェストと上の表から Coarse Location を外した。
-- **D2 全種類を「ユーザーに紐づく」Yes のままにするか。** レビューの推奨: Yes のまま。署名鍵とコミットメントがイベント内で同じ参加者を指し、匿名と立証できない。旧案の「紐づかない」は撤回済み。
+- **D2 全種類を「ユーザーに紐づく」Yes とする（決定済み）。** 署名鍵とコミットメントがイベント内で同じ参加者を指し、匿名と立証できない。旧案の「紐づかない」は撤回済み。
 - **D3 Device ID は申告しない（決定済み、選ばない）。** Maintainer の決定（2026-12-10）。理由: 端末の秘密は端末の中に留まり、OS の識別子を読まず、端末から出るのはイベントごとに異なる署名鍵で、申告済みの観測データに含まれる。Bluetooth で近くの端末が読み取れる、イベントごとに異なる 4 バイトの短い ID（そのイベントの間は変わらない）とイベントコードから作る短い符号は、読むのが近くの端末で、アプリは operator に送らない（観測の項目に入っておらず、端末の外で運営側が受け取るデータではない。`shared/src/commonMain/kotlin/org/levarac/parallax/observation/MutualSensingObservation.kt:52-101`、P8・P9）ので、申告の対象にしない。マニフェストと上の表に `NSPrivacyCollectedDataTypeDeviceID` は足さない。
-- **D4 Contacts を選ぶか。** レビューの推奨: 選ばない。連絡先を読まず、観測の関係は端末間の関係で、利用者の連絡先ではない。
-- **D5 Search History を選ぶか。** レビューの推奨: 選ばない。アプリは入力されたイベントコードと、近くのイベントのコードのハッシュを operator へ送る（B5）が、照会に答えるだけで、operator の照会処理は問い合わせを書き込まない（`operator/src/event-code-lookup.ts` に書き込みもログ出力も無い）。
-- **D6 IP アドレスとアクセスログをどう申告するか。** レビューの推奨: operator のログが無効なら IP の項目は作らない。アプリは IP を取らず、operator は IP をメモリ上の rate limit の鍵にだけ使う（O3）。配備先の Cloudflare Worker のログ設定は 2026-12-10 に読み取り専用の Cloudflare API で読み、observability・logs・traces・logpush が無効で tail consumer も無かった（O3。後から有効にできるので、現在の事実であり約束ではない）。条件の確認が残る: 公開のブロックチェーン RPC 2 社（B5）が自社のログに残す IP は未確認で、Maintainer が確かめる。
+- **D4 Contacts は申告しない（決定済み）。** 連絡先を読まず、観測の関係は端末間の関係で、利用者の連絡先ではない。
+- **D5 Search History は申告しない（決定済み）。** アプリは入力されたイベントコードと、近くのイベントのコードのハッシュを operator へ送る（B5）が、照会に答えるだけで、operator の照会処理は問い合わせを書き込まない（`operator/src/event-code-lookup.ts` に書き込みもログ出力も無い）。
+- **D6 IP の項目は申告しない（決定済み）。** operator のログが無効なので、IP の項目は作らない。アプリは IP を取らず、operator は IP をメモリ上の rate limit の鍵にだけ使う（O3）。配備先の Cloudflare Worker のログ設定は 2026-12-10 に読み取り専用の Cloudflare API で読み、observability・logs・traces・logpush が無効で tail consumer も無かった（O3。後から有効にできるので、現在の事実であり約束ではない）。確認が 1 つ残る: 公開のブロックチェーン RPC 2 社（B5）が自社のログに残す IP は未確認で、Maintainer が確かめる。結果が申告を変える場合だけ、この項を直す。
 - **D7 主催者が運用する operator への送信を第三者の受信として扱うか。決定済み（2026-12-10、下に記録したコードと配備の事実から）: 1.1 では扱わない。** 1.1 のアプリが観測を送る先は、Levarac が運用する operator だけ。根拠: イベント定義と鍵セットの取得先は Levarac の Worker だけで（`ios/project.yml:178,190`。イベントコードの照会も同じ host、`:194-195`）、その Worker は、受領の鍵が自分のものである定義だけを返す（parallax の `operator/src/d1-event-config.ts:114-116`、`operator/src/workers-entry.ts:527-556`）。送信先はイベント定義の `submissionEndpoint` から決まり（`shared/src/commonMain/kotlin/org/levarac/parallax/registry/EventDefinitionModels.kt:81,141-142`、`ios/Beid/Sensing/ReportSubmissionRuntime.swift:795`）、アプリに operator の許可リストは無い。つまりこの限定は Levarac の Worker の運用で成り立っていて、アプリのコードが保証するものではない。公開ポリシーは、1.1 の送信先が Levarac の運用する operator だけであることと、他者が運用する operator が後で加わりうることを書いている（levarac.org の `privacy.html:60` の最後の文、2026-12-11 公開の `1fb68f884a6275e2d6427d2258a85086c82d4272`）。Tracking は No のまま。
 
 ## 入力の前に残る作業
 
 - App Store Connect の現在の App Privacy の値は読めていない（`asc` に App Privacy を読み書きするコマンドが無い）。`asc web privacy` は Apple の Web セッションが要る。手順は [README](README.md)。
-- 入力するのは、D2、D4〜D6 が決まり、Maintainer が承認した後（D1、D3、D7 は決定済み）。Privacy Policy URL は `https://levarac.org/privacy`（アプリ内のリンクと同じ、`RootView.swift:105`、`AccountSheetView.swift:38`）。Privacy Choices URL は無い。
+- 入力するのは、Maintainer が入力を承認し、Apple の Web セッションが使える時（D1〜D7 は 1.1 の回答として決定済み）。Privacy Policy URL は `https://levarac.org/privacy`（アプリ内のリンクと同じ、`RootView.swift:105`、`AccountSheetView.swift:38`）。Privacy Choices URL は無い。
 - マニフェストの required-reason API は UserDefaults（CA92.1。`ReportSubmissionRuntime.swift:537`、`AppCoordinator.swift:316`）、system boot time（35F9.1。`AppCoordinator.swift:1325`、`ClockPreflightController.swift:81`）、file timestamp（C617.1）。file timestamp を呼ぶ処理はアプリのソースに見つからなかった。宣言は残す（未使用の宣言で審査は落ちない）が、根拠は未確認。
 
 ## 調査対象と限界
