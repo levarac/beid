@@ -99,7 +99,9 @@ class EventJoinCoordinatorSigilPresenceTest {
     fun theLiveInputExistsOnlyWhileARecordIsInProgress() = runTest {
         val engine = FakeEventJoinEngine()
         val registry = FakeNearbyEventRegistry()
-        val coordinator = coordinator(engine, registry, store = SigilPresenceStore(presenceFile))
+        val coordinator = coordinator(
+            engine, registry, store = SigilPresenceStore(presenceFile), eventConfirmThreshold = 3,
+        )
 
         assertNull(coordinator.liveSigilInput(), "no session")
         joinPromotedVectorEvent(coordinator, engine, registry)
@@ -118,7 +120,7 @@ class EventJoinCoordinatorSigilPresenceTest {
         val engine = FakeEventJoinEngine()
         val registry = FakeNearbyEventRegistry()
         val store = SigilPresenceStore(presenceFile)
-        val coordinator = coordinator(engine, registry, store = store)
+        val coordinator = coordinator(engine, registry, store = store, eventConfirmThreshold = 3)
 
         joinPromotedVectorEvent(coordinator, engine, registry)
         engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001")
@@ -487,6 +489,7 @@ class EventJoinCoordinatorSigilPresenceTest {
         registry: FakeNearbyEventRegistry,
         store: SigilPresenceStore? = null,
         snapshots: SessionAggregateSnapshotStore? = null,
+        eventConfirmThreshold: Int = BeidConfig.eventConfirmThreshold,
         tokens: SigilPresenceTokenSource = SequentialTokens(),
         diagnostics: (String) -> Unit = {},
     ) = EventJoinCoordinator(
@@ -498,6 +501,7 @@ class EventJoinCoordinatorSigilPresenceTest {
         selfProofRecordStore = SelfProofRecordStore(newTempRecordFile("self-proofs")),
         bindingRecordStore = BindingRecordStore(newTempRecordFile("binding-records")),
         sessionAggregateSnapshotStore = snapshots,
+        eventConfirmThreshold = eventConfirmThreshold,
         sigilPresenceStore = store,
         sigilPresenceTokenSource = tokens,
         joinDiagnostics = diagnostics,

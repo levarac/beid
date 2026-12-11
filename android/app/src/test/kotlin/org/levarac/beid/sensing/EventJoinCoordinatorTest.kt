@@ -320,6 +320,8 @@ class EventJoinCoordinatorHooksTest {
         selfProofRecordStore = selfProofRecordStore,
         bindingRecordStore = bindingRecordStore,
         sessionAggregateSnapshotStore = snapshots,
+        // The hook scenarios confirm after three distinct detections.
+        eventConfirmThreshold = 3,
     )
 }
 

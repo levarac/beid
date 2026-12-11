@@ -15,7 +15,7 @@ import kotlin.test.assertEquals
 class BeidConfigTest {
 
     @Test
-    fun eventConfirmThresholdIsThree() {
-        assertEquals(3, BeidConfig.eventConfirmThreshold)
+    fun eventConfirmThresholdIsOne() {
+        assertEquals(1, BeidConfig.eventConfirmThreshold)
     }
 }
