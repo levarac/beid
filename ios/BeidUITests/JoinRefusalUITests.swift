@@ -154,6 +154,42 @@ final class JoinRefusalUITests: XCTestCase {
     refusalTitle.scrollToHittable(in: app, within: refusalPanel)
   }
 
+  // "Event not open" is the refusal for an event whose join mode is not open.
+  // A development build cannot create such an event, so the DEBUG fixture in
+  // `SensingCoordinator.injectJoinRefusalForUITesting()` sets the same refusal
+  // state the join gate sets, and the screen below is the production one.
+  func testEventNotOpenRefusalShowsItsReasonAndOffersCodeEntry() {
+    addTeardownBlock { [weak self, app = self.app] in
+      guard let self, let run = self.testRun, run.totalFailureCount > 0 else { return }
+      let hierarchy = XCTAttachment(string: app.debugDescription)
+      hierarchy.name = "Event not open refusal failure accessibility tree"
+      hierarchy.lifetime = .keepAlways
+      self.add(hierarchy)
+    }
+
+    app.launchArguments = [
+      "-beid-ui-test", "-beid-join-refusal-fixture", "-beid-join-refusal-not-open-fixture"
+    ]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.buttons["home.demo.join"].assertHittable()
+    app.buttons["home.demo.join"].tap()
+
+    let panel = app.scrollViews["scan.cant-join"]
+    panel.assertExists()
+    let title = app.staticTexts["scan.join-refusal"]
+    title.assertHittable()
+    XCTAssertEqual(title.label, "Event not open")
+    panel.staticTexts["That event isn't open to join right now."]
+      .scrollToHittable(in: app, within: panel)
+    // Not a storage refusal: no retry. The one action is code entry.
+    XCTAssertFalse(panel.buttons["scan.storage-retry"].exists)
+    panel.buttons["scan.manual-entry"].scrollToHittable(in: app, within: panel)
+  }
+
   // The two owner-key alerts below are raised only by the startup check, so a
   // simulator or a development build cannot reach them without the DEBUG
   // fixtures in `SensingCoordinator.applyOwnerKeyFixturesForUITesting()`. The

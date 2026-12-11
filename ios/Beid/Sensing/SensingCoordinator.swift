@@ -3611,12 +3611,35 @@ final class SensingCoordinator: ObservableObject {
   /// Seeds the real pre-join surface with a representative gate refusal for
   /// UI-test runtime verification. This is deliberately an app-side fixture:
   /// it does not call Barnard, the registry, or any production join path.
+  ///
+  /// `-beid-join-refusal-fixture` alone shows the transport-timeout refusal.
+  /// Adding `-beid-storage-refusal-fixture` shows the storage refusal.
+  /// Adding `-beid-join-refusal-not-open-fixture` shows "Event not open",
+  /// which a development build cannot otherwise reach: it needs a registry
+  /// event whose join mode is not open.
   func injectJoinRefusalForUITesting() {
     guard ProcessInfo.processInfo.arguments.contains("-beid-join-refusal-fixture") else {
       return
     }
     if ProcessInfo.processInfo.arguments.contains("-beid-storage-refusal-fixture") {
       refuseSessionAdmissionForStorage(retry: { [weak self] in _ = self?.reset() })
+      return
+    }
+    if ProcessInfo.processInfo.arguments.contains("-beid-join-refusal-not-open-fixture") {
+      // The two values `joinGateDecision` hands to `refuseJoin` when the
+      // registry answered and the event's join mode is not open: the
+      // `definitionNotEligible` case (which decides the actions the screen
+      // offers) and the reason key `shared/` gives its verdict. `shared/`
+      // maps NOT_OPEN_ADMISSION to EVENT_NOT_ACTIVE
+      // (`eventJoinFailureReasonForJoinEligibility`); the key is read from
+      // that reason through the real `eventJoinFailureReasonKey`, not typed
+      // here.
+      joinRefusal = .definitionNotEligible
+      joinRefusalReasonKey = BeidSharedKit.event.eventJoinFailureReasonKey(
+        reason: ExportedKotlinPackages.org.levarac.beid.shared.event
+          .EventJoinFailureReason.EVENT_NOT_ACTIVE
+      )
+      phase = .idle
       return
     }
     joinRefusal = .registryReadFailed
