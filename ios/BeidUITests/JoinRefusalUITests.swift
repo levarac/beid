@@ -230,7 +230,7 @@ final class JoinRefusalUITests: XCTestCase {
 
       let alert = app.alerts[notice.title]
       alert.assertExists()
-      alert.staticTexts[notice.message].assertExists()
+      alert.assertMessage(notice.message)
       XCTAssertEqual(app.alerts.count, 1, "Notice \(notice.value ?? "default") must be the only alert")
       XCTAssertFalse(alert.buttons["Try again"].exists, "The restoration notice has no retry action")
       let close = alert.buttons["Close warning"]
@@ -248,7 +248,7 @@ final class JoinRefusalUITests: XCTestCase {
 
     let alert = app.alerts[Self.ownerKeyFailureTitle]
     alert.assertExists()
-    alert.staticTexts[Self.ownerKeyFailureMessage].assertExists()
+    alert.assertMessage(Self.ownerKeyFailureMessage)
     XCTAssertEqual(app.alerts.count, 1)
     alert.buttons["Try again"].assertExists()
     let close = alert.buttons["Close"]
@@ -273,5 +273,15 @@ final class JoinRefusalUITests: XCTestCase {
     alert.assertDisappears()
     XCTAssertEqual(app.alerts.count, 0)
     app.buttons["Continue"].assertHittable()
+  }
+}
+
+private extension XCUIElement {
+  /// Waits for a static text with exactly this label. A subscript query
+  /// (`staticTexts["..."]`) is rejected once the text is longer than 128
+  /// characters, which the owner-key alert messages are.
+  func assertMessage(_ message: String, file: StaticString = #filePath, line: UInt = #line) {
+    staticTexts.matching(NSPredicate(format: "label == %@", message)).firstMatch
+      .assertExists(file: file, line: line)
   }
 }
