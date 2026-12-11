@@ -1,187 +1,165 @@
-# App Privacy — Ken 承認用の申告案
+# App Privacy — iOS 1.1 の申告案
 
-**DRAFT / 未承認・未入力・未公開。** [送信 ON とストア申告の整合（Issue #689）](https://github.com/thegreeting/beid/issues/689)
-の申告準備資料。コード上の事実とストア分類への当てはめを分ける。
-`UNKNOWN` および `保留` は「いいえ」の意味ではない。未確認事項を解消し、Ken が値を承認してから入力する。
-Google Play は [Data safety 回答案](../google-play/data-safety.md) を使う。
+**状態: 案。承認前で、App Store Connect へは未入力。**
+コード上の事実と、ストアの分類への当てはめを分けて書く。`要判断` は「いいえ」の意味ではない。判断が出るまで入力しない。
+Issue は [levarac/beid#468](https://github.com/levarac/beid/issues/468)。iOS の申告は #689 からここへ移した。
+Google Play は Android（v1.2）の範囲で、[Data safety 回答案](../google-play/data-safety.md) に分けてある。
+申告・公開ポリシー・初回送信前の表示・公開 API の対応は [privacy-correspondence.md](privacy-correspondence.md) にある。
 
-## 承認リスト
+## 申告する収集データ
 
-英語は画面の選択肢名。CLI のトークンを推測したものではない。
+`ios/Beid/PrivacyInfo.xcprivacy` の収集データ種類と、この表は一致していなければならない。
+`scripts/tests/test_privacy_labels_manifest.py` が両者を突き合わせ、食い違うと PR CI が落ちる。
+表の列名・トークンは、その検査が読む。変える時は検査も一緒に直す。
 
-| 項目 | Ken に承認を求める入力値 | 根拠・確度 |
+| App Store Connect の項目 | マニフェストの値 | ユーザーに紐づく | トラッキング | 目的 | 状態 | 根拠 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Other Data Types | `NSPrivacyCollectedDataTypeOtherDataTypes` | Yes | No | `NSPrivacyCollectedDataTypePurposeAppFunctionality` | 案 | 観測した回転 ID の集合（近接の証拠）。`shared/src/commonMain/kotlin/org/levarac/parallax/observation/MutualSensingObservation.kt:55,63-65`、`ios/Beid/Sensing/ReportSubmissionRuntime.swift:746,756`（B3） |
+| User ID | `NSPrivacyCollectedDataTypeUserID` | Yes | No | `NSPrivacyCollectedDataTypePurposeAppFunctionality` | 案（D2） | イベントごとの署名公開鍵（observer、`MutualSensingObservation.kt:78,89`、導出 `ios/Beid/Sensing/SensingCryptography.swift:138-140`）、自分の回転 ID（subject、`:80,91`）、参加コミットメント（`:57,68-70`、生成 `ios/Beid/Sensing/SensingCoordinator.swift:4476-4477`）（B3） |
+| Other Usage Data | `NSPrivacyCollectedDataTypeOtherUsageData` | Yes | No | `NSPrivacyCollectedDataTypePurposeAppFunctionality` | 案 | どのイベントのどの時間窓かの記録。event ID（context、`MutualSensingObservation.kt:77,88`）、観測時刻（`:79,90`、`ReportSubmissionRuntime.swift:610,753`）、ENIN（`:54,62`）（B3） |
+| Coarse Location | `NSPrivacyCollectedDataTypeCoarseLocation` | Yes | No | `NSPrivacyCollectedDataTypePurposeAppFunctionality` | 要判断（D1） | **コード上の根拠は無い。** 位置情報の framework の import が `ios/`・`shared/src` に無い。Info.plist の用途文字列は Bluetooth とカメラだけ（`ios/project.yml:101-103`）。イベント定義に位置の欄が無い（`shared/src/commonMain/kotlin/org/levarac/parallax/registry/EventDefinitionModels.kt`）。2026-09-27 の Maintainer 判断（event ID が会場と時刻に結び付く）を残したもので、`ios/Beid/Views/AboutSensingView.swift:177-178` の「GPS を読まず、位置を記録も送信もしない」と食い違う |
+
+### 全体の宣言
+
+| マニフェストのキー | 値 | 根拠 |
 | --- | --- | --- |
-| データ収集 | **Yes, we collect data from this app** | 確認済み。観測を POST し operator が保存する（B1–B4、O1） |
-| 近接証拠 | **Other Data Types** | 分類案。RPID 集合・署名付き観測の残余部分。下の識別子・参加履歴・位置情報の代用にはしない（B3） |
-| イベント内の参加者識別子 | **Identifiers → User ID** | 分類案。`observer` と参加コミットメントはイベント内の識別に使える。アカウントが無いだけでは除外できない（B2–B3） |
-| イベント参加・時刻 | **Usage Data → Other Usage Data** | 分類案。アプリを使った参加履歴を保持する（B3、O1） |
-| 上記各種類の利用目的 | **App Functionality** | 参加証拠の作成・送信・受理・検証（B2–B4、O2） |
-| 上記各種類がユーザーに紐づくか | **Yes** を提案 | 実名との結合を確認したという意味ではない。イベント内で同じ鍵に紐づき、匿名化・再結合防止を立証できていないため、旧案の断定的な No を撤回する（B3、O1–O2） |
-| トラッキングに使うか | **No** を暫定提案、第三者の利用確認まで保留 | iOS SDK の解析は無効。確認した経路に広告目的はないが、第三者による二次利用は UNKNOWN（W1、U3） |
-| Location | **Coarse Location を選択（Precise Location は選択しない）** | オーナー判断（2026-09-27）。観測と同じ扱い（Linked to user: Yes、Used for: App Functionality）で申告する（B3、U1） |
-| Contacts / Search History / Diagnostics / Device ID | **保留（オーナー判断で後日決定、2026-09-27）** | 近接 graph、event lookup、IP／SDK 経路がある。観測の User ID 分類だけで全識別子を説明したとはしない（B3、B5、O3、W1–W3） |
-| ウォレット・通信ログ由来の追加種類／目的 | **保留（オーナー判断で後日決定、2026-09-27）** | 観測本文にウォレットが無いことはアプリ全体で送信しない証明ではない（W1–W3、U2–U3） |
-| その他の選択肢 | **非選択案**。Contact Info、Health & Fitness、Sensitive Info、User Content、Browsing History、Purchases、Advertising Data、Surroundings、Body の収集は確認していない | B3 の本文と W1 の analytics 無効化に基づく限定的な案。Financial Info は wallet 経路の確認まで保留（オーナー判断で後日決定、2026-09-27）。第三者の全利用を確認済みとはしない（U1–U3） |
-| Privacy Policy URL / Privacy Choices URL | **保留（オーナー判断で後日決定、2026-09-27）** | 公開ページ・ASC 保存値は今回取得していない。削除可能という文言も未確定（U2） |
+| `NSPrivacyTracking` | `false` | トラッキング用の SDK と ATT・広告 ID の呼び出しが無い（`ios/Beid.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` は Barnard、MetaMask SDK、その依存の 2 つだけ。広告・解析 SDK の import は `ios/`・`shared/src` に無い）。ストアの回答は「トラッキングに使わない」。第三者による二次利用の確認は D6。送信先が Levarac の operator だけであることは D7 |
+| `NSPrivacyTrackingDomains` | `[]` | 同上 |
 
-そのまま公開できる完成済みフォームではない。location、第三者の保存・利用、公開 bundle、
-削除窓口の確認を伴わない一括承認はしない。
+マニフェストの置き場所は `ios/Beid/PrivacyInfo.xcprivacy`。Beid ターゲットだけが含み、Lab は除外している（`ios/project.yml:236`。Lab は送信 OFF、`:287`）。
 
-独立チェック（2026-09-26）の結論は APPROVE WITH NOTES で、blocking は無い。
-指摘の全文は [Data safety 案の該当節](../google-play/data-safety.md#独立チェックの指摘2026-09-26承認前に反映すること) にある。
-iOS に関わる点は次のとおり。
+## 申告しない種類
 
-- 転送暗号化は source で確認済み。すべての通信経路が HTTPS である。
-- wallet は `.deeplinking` による端末内の往復で、network relay は無い。
-- 送信先は検証済み Event Definition が決める。O1〜O3 は現行 operator の説明であり、固定の受信者ではない。
-- commitment は owner key と結びつく（`EventCommitment.swift:7`）。Linked = Yes の根拠になる。
-- `ios/Beid/PrivacyInfo.xcprivacy` を追加済み（tracking なし、収集データ種類は上の分類案と同じ、required-reason API は UserDefaults CA92.1・system boot time 35F9.1・file timestamp C617.1）。承認前の分類案を宣言しているので、承認結果が変わったらこのファイルも合わせる。
+| 項目 | 判断 | 根拠 |
+| --- | --- | --- |
+| Contact Info（名前・メール・電話・住所） | 収集しない | 観測の本文に欄が無い（B3）。サインアップ・プロフィール・ユーザー名が無いことはストア説明にも書いてある（`docs/app-store/version/1.1/en-US.json` の description） |
+| Health & Fitness、Sensitive Info、Purchases | 収集しない | HealthKit・StoreKit の import が無い。アプリ内課金が無い |
+| User Content（写真・メッセージ等） | 収集しない | 写真・連絡先・入力した文章を送る処理が無い。入力するのはイベントコードだけで、その扱いは D5 |
+| Browsing History | 収集しない | Web 閲覧の履歴を持たない。ポリシーを開くのは外部ブラウザ（`ios/Beid/Navigation/RootView.swift:96`、`AccountSheetView.swift:38`） |
+| Financial Info | 収集しない | v1.1 にウォレット接続の画面が無く（W1）、決済の処理も無い |
+| Precise Location | 収集しない | 位置情報の API を使わない（上の Coarse Location の行） |
+| Usage Data → Product Interaction、Advertising Data | 収集しない | 解析・広告の SDK が無い（`Package.resolved`）。画面操作を送る処理が無い |
+| Diagnostics | 収集しない | クラッシュ・性能データを送る処理が無い。ログは端末の統合ログ（`os.Logger`）に出る。サポート情報は利用者が共有シートで渡す時だけ出る（`AccountSheetView.swift:46-48`、`docs/support-bundle.md`）。受信側の IP の扱いは D6 |
+| Device ID | 収集しない（Maintainer 決定 2026-12-10、D3） | 端末の秘密は端末の中に留まり、OS の識別子（広告 ID、ベンダー ID など）を読まない（`ios/`・`shared/src` に `identifierForVendor`・`advertisingIdentifier` の呼び出しが無い）。端末から出るのはイベントごとに異なる署名鍵で、申告済みの観測データ（User ID、Other Data Types）に含まれる |
+| Surroundings、Body | 収集しない | 使うセンサーは Bluetooth だけ。カメラは主催者が会場リンクの QR を読む時だけで、画像は送らず保存もしない（`ios/Beid/Views/VenueLinkScannerView.swift`） |
+
+## 要判断（Maintainer）
+
+回答が決まるまで入力しない。D3 は 2026-12-10 に Maintainer が決定し（選ばない）、D7 は同日に、下に記録したコードと配備の事実から決めた（1.1 では第三者の受信として扱わない）。D1、D2、D4〜D6 には、2026-12-10 の独立レビュー（コミット 3680dba8 に対する読み取り専用の確認）の推奨を記す。2026-09-27 の記録でこれらは Maintainer の判断とされているため、推奨は Maintainer の判断待ちで、この文書では決めない。採用する項目は、マニフェストと上の表を同じ変更で直す（テストが両者の一致を守る）。
+
+- **D1 Coarse Location を申告するか。** レビューの推奨: 取り下げる。位置を読む・送る処理が無く、アプリ内でも「位置は扱わない」と説明している（`ios/Beid/Views/AboutSensingView.swift:177-178`）。残すなら、event ID が会場を示すことを説明する文を足して食い違いをなくす。
+- **D2 全種類を「ユーザーに紐づく」Yes のままにするか。** レビューの推奨: Yes のまま。署名鍵とコミットメントがイベント内で同じ参加者を指し、匿名と立証できない。旧案の「紐づかない」は撤回済み。
+- **D3 Device ID は申告しない（決定済み、選ばない）。** Maintainer の決定（2026-12-10）。理由: 端末の秘密は端末の中に留まり、OS の識別子を読まず、端末から出るのはイベントごとに異なる署名鍵で、申告済みの観測データに含まれる。マニフェストと上の表に `NSPrivacyCollectedDataTypeDeviceID` は足さない。
+- **D4 Contacts を選ぶか。** レビューの推奨: 選ばない。連絡先を読まず、観測の関係は端末間の関係で、利用者の連絡先ではない。
+- **D5 Search History を選ぶか。** レビューの推奨: 選ばない。アプリは入力されたイベントコードと、近くのイベントのコードのハッシュを operator へ送る（B5）が、照会に答えるだけで、operator の照会処理は問い合わせを書き込まない（`operator/src/event-code-lookup.ts` に書き込みもログ出力も無い）。
+- **D6 IP アドレスとアクセスログをどう申告するか。** レビューの推奨: operator のログが無効なら IP の項目は作らない。アプリは IP を取らず、operator は IP をメモリ上の rate limit の鍵にだけ使う（O3）。配備先の Cloudflare Worker のログ設定は 2026-12-10 に読み取り専用の Cloudflare API で読み、observability・logs・traces・logpush が無効で tail consumer も無かった（O3。後から有効にできるので、現在の事実であり約束ではない）。条件の確認が残る: 公開のブロックチェーン RPC 2 社（B5）が自社のログに残す IP は未確認で、Maintainer が確かめる。
+- **D7 主催者が運用する operator への送信を第三者の受信として扱うか。決定済み（2026-12-10、下に記録したコードと配備の事実から）: 1.1 では扱わない。** 1.1 のアプリが観測を送る先は、Levarac が運用する operator だけ。根拠: イベント定義と鍵セットの取得先は Levarac の Worker だけで（`ios/project.yml:178,190`。イベントコードの照会も同じ host、`:194-195`）、その Worker は、受領の鍵が自分のものである定義だけを返す（parallax の `operator/src/d1-event-config.ts:114-116`、`operator/src/workers-entry.ts:527-556`）。送信先はイベント定義の `submissionEndpoint` から決まり（`shared/src/commonMain/kotlin/org/levarac/parallax/registry/EventDefinitionModels.kt:81,141-142`、`ios/Beid/Sensing/ReportSubmissionRuntime.swift:795`）、アプリに operator の許可リストは無い。つまりこの限定は Levarac の Worker の運用で成り立っていて、アプリのコードが保証するものではない。公開ポリシーには、1.1 の送信先が Levarac の運用する operator だけであることと、他者が運用する operator が後で加わりうることを書く。Tracking は No のまま。
+
+## 入力の前に残る作業
+
+- App Store Connect の現在の App Privacy の値は読めていない（`asc` に App Privacy を読み書きするコマンドが無い）。`asc web privacy` は Apple の Web セッションが要る。手順は [README](README.md)。
+- 入力するのは、D1、D2、D4〜D6 が決まり、Maintainer が承認した後（D3 と D7 は決定済み）。Privacy Policy URL は `https://levarac.org/privacy`（アプリ内のリンクと同じ、`RootView.swift:96`、`AccountSheetView.swift:38`）。Privacy Choices URL は無い。
+- マニフェストの required-reason API は UserDefaults（CA92.1。`ReportSubmissionRuntime.swift:537`、`AppCoordinator.swift:316`）、system boot time（35F9.1。`AppCoordinator.swift:1325`、`ClockPreflightController.swift:81`）、file timestamp（C617.1）。file timestamp を呼ぶ処理はアプリのソースに見つからなかった。宣言は残す（未使用の宣言で審査は落ちない）が、根拠は未確認。
 
 ## 調査対象と限界
 
-2026-09-26 UTC に確認。beid は担当に指定された main 由来の
-`45c39e698722883e930b36f45a3955929f601048` を固定して読んだ。
-共有 Git 管理領域への fetch が自動承認審査で拒否されたため、lead の裁定でこの snapshot を使用した。
-最新 main との一致を独立に再確認したという意味ではない。
+2026-12-10 に確認した。
 
-operator は read-only の GitHub 読み取りで得た `levarac/parallax`
-`fde68bf595c4587c502c9c35c2ac840cc4737a2b`。
-source の確認であり、配備された Worker、D1 の実データ、Cloudflare 設定の確認ではない。
-実際の観測・鍵・ウォレット値は収集していない。実機通信の捕捉、ASC／Play の保存値の読取り、
-ストアへの書込みは実施していない。
+- beid: `release/1.1.0` の `5fd7497837ec3f42ce296bf2189a1fb10434bf87`。行番号はこの版のもの。アプリのバージョンは 1.1.0（`ios/Version.xcconfig`）。
+- operator: parallax `main` の `48b60b7d353ef5931d83b400aea516d840a36f78`。ソースの確認で、配備済みの Worker のコードと D1 の実データは見ていない。配備先 Worker の Cloudflare 側の設定は、2026-12-10 に読み取り専用の Cloudflare API で読んだ内容を O3 に記す。
+- 公開ポリシー: levarac.org `main` の `8959379e5e4060a6433caa02a9ff35d149cde97b`（2026-11-26 版）。公開中のページと本文が同じことを確かめた（メールアドレスの難読化だけが違う）。
+- やっていない: 実機の通信の捕捉、App Store Connect の現在値の取得、ストアへの書き込み。
 
-分類は Apple の [App privacy details](https://developer.apple.com/app-store/app-privacy-details/)
-と [App Privacy の管理手順](https://developer.apple.com/help/app-store-connect/manage-app-information/manage-app-privacy/)
-に照合した。仮名だけでは unlinked と断定できない。目的・紐付け・tracking は別の質問であり、
-公開と広告用 tracking も同義ではない。
+分類は Apple の [App privacy details](https://developer.apple.com/app-store/app-privacy-details/) と [App Privacy の管理手順](https://developer.apple.com/help/app-store-connect/manage-app-information/manage-app-privacy/) に照らした。仮名だけでは「ユーザーに紐づかない」と言えない。目的・紐づき・トラッキングは別の質問で、公開と広告目的のトラッキングも同じ意味ではない。
 
 ## コード上の根拠
 
-リンクは固定 SHA の file:line。B は beid、O は operator、W はウォレット経路。
-Play 回答案もこの根拠番号を参照する。
+B は beid、O は operator、W はウォレット。Play の回答案（Android）もこの番号を参照する。
 
 ### B1
 
-**iOS の本番ターゲットは送信 ON。**
-[ios/project.yml:125](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/project.yml#L125)
-は YES。[SensingCoordinator.swift:955](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/Sensing/SensingCoordinator.swift#L955)
-が runtime を構築し、[同:3837–3844](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/Sensing/SensingCoordinator.swift#L3837-L3844)
-が窓を閉じる際に呼ぶ。
-[ReportSubmissionRuntime.swift:185–200](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/Sensing/ReportSubmissionRuntime.swift#L185-L200)
-の条件は build flag と definition provider であり、利用者の送信 opt-out ではない。
-Lab ターゲットの NO（project.yml:207）は本番の回答に使わない。
+**iOS の本番ターゲットは送信 ON。** `ios/project.yml:186` が `BEID_REPORT_SUBMISSION_ENABLED: "YES"`、`:98` が Info.plist のキー。Lab は `NO`（`:287`）。
+`ios/Beid/Sensing/ReportSubmissionRuntime.swift:1073-1080` が Info.plist の値を読み、`:526` の `makeIfEnabled` が `SensingCoordinator.swift:1491` から呼ばれる。窓が閉じる時の呼び出しは `SensingCoordinator.swift:4856`（時間窓の境界）、`:4936`（セッション終了）、`:4978`（バックグラウンド移行）で、どれも `closeWindow`（`:5006`）に入り、`captureAndQueueWindow`（`ReportSubmissionRuntime.swift:560`）へ渡す。
+送信の前に、端末全体で 1 回の許可を取る（`ReportSubmissionRuntime.swift:398-413`、`:877-881`、表示は `ios/Beid/Navigation/RootView.swift:78-123`）。許可の前は署名済みの観測を端末に保存したままで送らない。
 
 ### B2
 
+*Android の根拠（v1.2 の Play 申告で再検証する。iOS 1.1 の申告には使わない）。2026-09-26 の記述のまま、リンクは固定 commit を指す。*
+
+
 **Android にも本番の writer と送信処理がある。**
-[EventJoinCoordinator.kt:143–153](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/EventJoinCoordinator.kt#L143-L153)
-が app の保存領域を渡し、[同:276–286](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/EventJoinCoordinator.kt#L276-L286)
+[EventJoinCoordinator.kt:143–153](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/EventJoinCoordinator.kt#L143-L153)
+が app の保存領域を渡し、[同:276–286](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/EventJoinCoordinator.kt#L276-L286)
 が runtime を取得する。
-[WindowObservationAccumulator.kt:155–199](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WindowObservationAccumulator.kt#L155-L199)
+[WindowObservationAccumulator.kt:155–199](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WindowObservationAccumulator.kt#L155-L199)
 で保存と drain を接続し、窓が閉じると自動で drain する。
-[WindowObservationSubmissionDrain.kt:240–244](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WindowObservationSubmissionDrain.kt#L240-L244)
+[WindowObservationSubmissionDrain.kt:240–244](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WindowObservationSubmissionDrain.kt#L240-L244)
 が lookup または POST を実行する。
 
 **両 OS の実入力。**
-[ReportSubmissionRuntime.swift:308–324](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/Sensing/ReportSubmissionRuntime.swift#L308-L324)
-と [WindowObservationAccumulator.kt:473–483](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WindowObservationAccumulator.kt#L473-L483)
+[ReportSubmissionRuntime.swift:308–324](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/Sensing/ReportSubmissionRuntime.swift#L308-L324)
+と [WindowObservationAccumulator.kt:473–483](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WindowObservationAccumulator.kt#L473-L483)
 はイベント署名鍵、event ID、時刻、自己／周辺 RPID、参加コミットメントを shared に渡す。
 iOS は rpidClaimHex を nil、Android は factory の null default
-（[MutualSensingObservation.kt:143](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/shared/src/commonMain/kotlin/org/levarac/parallax/observation/MutualSensingObservation.kt#L143)）を使う。
+（[MutualSensingObservation.kt:143](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/shared/src/commonMain/kotlin/org/levarac/parallax/observation/MutualSensingObservation.kt#L143)）を使う。
 
 ### B3
 
-**送信本文は集計件数だけではない。**
-[MutualSensingObservation.kt:50–108](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/shared/src/commonMain/kotlin/org/levarac/parallax/observation/MutualSensingObservation.kt#L50-L108)
-は次を canonical CBOR／COSE に含める。
-署名・保存の実呼出しは
-[ReportSubmissionRuntime.swift:340–352](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/Sensing/ReportSubmissionRuntime.swift#L340-L352)。
+**送信本文は集計の件数ではない。** 署名する観測の本文は `MutualSensingObservation.kt:52-58`（payload）、`:73-82`（ObservationV1）、`:95-101`（COSE の保護ヘッダ）で組み立てる。
 
 | 部分 | 実際の値 | 申告上の意味 |
 | --- | --- | --- |
-| Observation | version、窓 UUID、profile、event ID（context）、イベント署名公開鍵（observer）、秒単位の時刻、自己 RPID（subject） | イベント参加、時間、仮名の参加者識別 |
-| Mutual-sensing payload | 定義 digest、ENIN（観測の時間区間）、観測した RPID の完全な集合、null の rpidClaim、任意の参加コミットメント | 周辺端末との近接関係。件数のみへの匿名化は行わない |
-| COSE header／署名 | content type、アルゴリズム、公開鍵由来の kid、署名 | 検証とイベント内の結合 |
+| Observation | version、窓の UUID、profile、event ID（context）、イベントごとの署名公開鍵（observer）、秒単位の時刻（observedAt）、自分の回転 ID（subject） | イベントへの参加、時間、仮名の参加者識別 |
+| payload | イベント定義の digest、ENIN（5 分の時間窓の番号）、観測した回転 ID の完全な集合、null の rpidClaim、参加コミットメント | 周辺の端末との近接関係。件数だけには集約しない |
+| COSE ヘッダと署名 | アルゴリズム、content type、公開鍵由来の kid、署名 | 検証とイベント内の結びつけ |
 
-この閉じた本文には、名前・メール・電話・GPS 座標・広告 ID・ウォレットアドレス・owner 公開鍵を追加する
-フィールドは無い。ただしこれは**観測本文だけの否定**。IP、SDK 通信、ウォレット署名要求を除外する根拠ではない。
-RPID は端末間で交換する仮名であり、端末のアドレス帳を読んだものではない。
-Apple の Contacts に含まれる social graph への該当性も、公開 bundle の利用を含め U1 で確認する。
+入力は `ReportSubmissionRuntime.swift:741-760`。rpidClaim は常に nil（`:757`）。参加コミットメントは `SHA-256(イベント署名鍵 ‖ owner 鍵 ‖ 乱数 16 バイト)`（`ios/Beid/Sensing/EventCommitment.swift:17-19`、乱数は `SensingCoordinator.swift:4476`）で、セッションごとに作り直す。
+observedAt は窓を閉じた瞬間の端末時計の秒（`ReportSubmissionRuntime.swift:610`）で、最後の窓ではセッションを終えた時刻に近い。
+観測本文に、名前・メール・電話・GPS 座標・広告 ID・ウォレットアドレス・owner 公開鍵の欄は無い。ただしこれは**本文だけ**の否定で、IP（O3）の否定ではない。
+RPID は端末同士が交換する仮名で、アドレス帳を読むものではない。署名は暗号化ではなく、operator も公開の読み取り（O2）も本文を読める。
 
 ### B4
 
-**観測と receipt lookup は HTTPS。**
-[SubmissionClient.kt:64–95](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/shared/src/commonMain/kotlin/org/levarac/parallax/submission/SubmissionClient.kt#L64-L95)
-は signed bytes を POST し、再確認時には観測 digest を URL に含めて GET する。
-[SubmissionModels.kt:234–245](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/shared/src/commonMain/kotlin/org/levarac/parallax/submission/SubmissionModels.kt#L234-L245)
-は本番 endpoint に HTTPS を要求する。HTTP 例外は明示的に有効にする loopback test 用。
-署名は暗号化ではなく、operator は本文を読める。
+**観測の送信と receipt の確認は HTTPS。** `shared/src/commonMain/kotlin/org/levarac/parallax/submission/SubmissionClient.kt:64-84` が署名済みのバイト列を POST し、`:86-96` が観測の digest で receipt を GET する。`SubmissionModels.kt:234-245` が本番の endpoint に HTTPS を要求する（HTTP は明示的に有効にした loopback の試験だけ）。送信先は検証済みのイベント定義が決める（`ReportSubmissionRuntime.swift:96-101`）。
 
 ### B5
 
-**観測以外の registry 通信もある。**
-[iOS RegistryDependencies.swift:49–55](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/App/RegistryDependencies.swift#L49-L55)
-と [Android RegistryDependencies.kt:9–15](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/registry/RegistryDependencies.kt#L9-L15)
-が event code／hash lookup、定義・鍵の取得を設定する。
-[ios/project.yml:117–134](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/project.yml#L117-L134)
-と [android/app/build.gradle.kts:24–30](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/build.gradle.kts#L24-L30)
-に operator URL、
-[RegistryClient.kt:393–398](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/shared/src/commonMain/kotlin/org/levarac/parallax/registry/RegistryClient.kt#L393-L398)
-に外部 RPC endpoint がある。受信側にはアクセス元 IP 等も見える。保持・二次利用は U2–U3。
+**観測以外の通信が 5 つある。**
+
+- イベントコードの入力: コードそのものを operator へ GET する（`ios/Beid/Navigation/AppCoordinator.swift:1021`、URL は `ios/project.yml:194`）。
+- 近くのイベントの検出: コードのハッシュを GET する（`ios/Beid/Sensing/SensingCoordinator.swift:4231`、`ios/project.yml:195`）。
+- イベント定義と鍵集合の取得: operator の公開 artifact（`ios/project.yml:178,190`）。
+- イベントの照合: ブロックチェーンの読み取り RPC を、第三者の公開 RPC 2 社（`ethereum-sepolia-rpc.publicnode.com`、`public.1rpc.io`）へ送る。呼び出しは `getEventForClient(eventId)`（`shared/src/commonMain/kotlin/org/levarac/parallax/registry/RegistryClient.kt:393-398`、`.../registry/JsonRpcEthCallAdapter.kt:63-64`）。Etherscan（`api.etherscan.io`）は API キーが空（`ios/project.yml:165`）で、このリポジトリに注入する処理も無いため、出荷ビルドでは使わない。
+- 時計の確認: operator の origin へ HEAD を送り、`Date` ヘッダだけを読む（`ios/Beid/Sensing/ClockPreflightController.swift:36-44`、origin は `AppCoordinator.swift:488-493`）。
+
+受信側には IP アドレスなどが見える。保持・二次利用は D5・D6。
 
 ### O1
 
-**operator は受理した観測と receipt を保持する。**
-[operator-store.ts:3–29](https://github.com/levarac/parallax/blob/fde68bf595c4587c502c9c35c2ac840cc4737a2b/operator/src/operator-store.ts#L3-L29)
-が自然キー、digest、context、signedObservation、acceptanceReceipt、acceptedAt、mergeBy、
-任意の delegationCert と definitionDigest を規定する。
-[0001_initial.sql:6–24](https://github.com/levarac/parallax/blob/fde68bf595c4587c502c9c35c2ac840cc4737a2b/operator/migrations/0001_initial.sql#L6-L24)
-に観測・receipt・bundle の保存列があり、
-[0006_observation_delegation_cert.sql:7](https://github.com/levarac/parallax/blob/fde68bf595c4587c502c9c35c2ac840cc4737a2b/operator/migrations/0006_observation_delegation_cert.sql#L7)
-が証明書列を追加する。アプリの B4 の POST 本文が別途 delegationCert を送るわけではない。
-[http-handler.ts:653–665](https://github.com/levarac/parallax/blob/fde68bf595c4587c502c9c35c2ac840cc4737a2b/operator/src/http-handler.ts#L653-L665)
-の health 実装は retention を indefinite とする。これは live health の今回の読取りではない。
-コードの保持契約から、観測を一時処理・短期自動削除とは申告できない。
+**operator は受理した観測と receipt を保持し、削除の手段を持たない。** parallax `operator/src/operator-store.ts:3-10`（`signedObservation`、`acceptanceReceipt`）、`operator/migrations/0001_initial.sql:6-12`（`observations` テーブル）。HTTP の route に DELETE が無い（`operator/src/http-handler.ts` の route は `:648-905` の GET と `:742` の POST だけ）。`/health` は retention を `indefinite` と返す（`:660`）。観測を一時処理や短期の自動削除とは申告できない。これはソースの確認で、稼働中の `/health` の読み取りではない。
 
 ### O2
 
-**operator への送信が公開の読取り経路につながる。**
-[http-handler.ts:621–640](https://github.com/levarac/parallax/blob/fde68bf595c4587c502c9c35c2ac840cc4737a2b/operator/src/http-handler.ts#L621-L640)
-は public GET の CORS を許可し、
-[同:859–907](https://github.com/levarac/parallax/blob/fde68bf595c4587c502c9c35c2ac840cc4737a2b/operator/src/http-handler.ts#L859-L907)
-は保存された bundle と event verification を返す。bundle の route に利用者認証は無い。
-verification には anchor／admission 等の成立条件があるので、全イベントが今公開済みとは言わない。
-[operator-store.ts:32–40](https://github.com/levarac/parallax/blob/fde68bf595c4587c502c9c35c2ac840cc4737a2b/operator/src/operator-store.ts#L32-L40)
-の pending records は署名済み観測そのもの。
-[operator-core.ts:868–882](https://github.com/levarac/parallax/blob/fde68bf595c4587c502c9c35c2ac840cc4737a2b/operator/src/operator-core.ts#L868-L882)
-も bundle と signedObservation を読取り結果に載せる。
-Levarac 自身が受信することだけを理由に、第三者への共有を No としてはいけない。
-実際の bundle は取得していない。公開環境との一致と公開に対する同意の扱いは U2。
+**operator へ送った観測は公開の読み取り経路でそのまま出る。** `operator/src/http-handler.ts:920-924` の `isPublicOperatorRead` が `/health`、`/artifacts/*`、`/v1/*`（POST の `/v1/observations` を除く）を公開の読み取りとし、`:626-636` が CORS を `*` にする。`:865-903` の `/v1/events/:context/verification` は署名済みの観測のバイト列（`signedObservation`）を返す。利用者の認証は無い。形は `operator/docs/verification-envelope.md`。
+返すのは anchor 済みの範囲に限る（同文書）ので、受理した観測がすべて今すぐ公開されるとは限らない。
+ブラウザの検証ページ（`operator/src/workers-entry.ts:565-566`、ソースは `verifier-web/src/main.ts:11-27`）は、再計算した関係の数（`tally.count`）と関係の一覧を出す。最小人数の制限は parallax のコードに無い。
 
 ### O3
 
-**IP を扱うコードがある。削除を約束する証拠は無い。**
-[workers-entry.ts:584–585](https://github.com/levarac/parallax/blob/fde68bf595c4587c502c9c35c2ac840cc4737a2b/operator/src/workers-entry.ts#L584-L585)
-が cf-connecting-ip を rate limit に渡す。
-[operator-store.ts:154–175](https://github.com/levarac/parallax/blob/fde68bf595c4587c502c9c35c2ac840cc4737a2b/operator/src/operator-store.ts#L154-L175)
-に利用者データ削除操作は無く、O1 の保持契約も無期限。
-窓口による手動対応、Cloudflare／RPC のログ、バックアップ削除まで不可能だと証明するものではない。
+**IP を扱うコードがあり、削除を約束する証拠は無い。** `operator/src/workers-entry.ts:581` が `cf-connecting-ip` を rate limit に渡す。rate limit の状態は `operator/src/http-handler.ts:601-602,750` のメモリ上の Map で、D1 の表に入るのは観測と receipt だけ（`operator/migrations/0001_initial.sql:6-11`）。`operator/wrangler.jsonc` にログや observability の設定は無い。配備済みの Worker `parallax-observation-operator` は、2026-12-10 に読み取り専用の Cloudflare API で読んだ時点で、observability・logs・traces・logpush がすべて無効で、tail consumer も無い。設定は後から有効にできるので、現在の事実であり、約束ではない。利用者のデータを削除する操作は無く、O1 のとおり保持は無期限。RPC 2 社のログの保持、バックアップは読んでいない。窓口での手作業の対応は未確認。
 
 ### W1
 
-**iOS は MetaMask の analytics を無効にしているが、ウォレット要求自体はある。**
-[MetaMaskConnector.swift:338–346](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/Onboarding/MetaMaskConnector.swift#L338-L346)
-は deep linking と enableDebug: false を使う。pin は
-[Package.resolved:14–19](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved#L14-L19)
-の 0.8.10 / `924d91bb3e98a5383c3082d6d5ba3ddac9e1c565`。
-SDK の [Analytics.swift:30–37](https://github.com/MetaMask/metamask-ios-sdk/blob/924d91bb3e98a5383c3082d6d5ba3ddac9e1c565/Sources/metamask-ios-sdk/Classes/Analytics/Analytics.swift#L30-L37)
-は debug が false なら送信しない。
-[MetaMaskConnector.swift:367–392](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/Onboarding/MetaMaskConnector.swift#L367-L392)
-は connectAndSign／personalSign を SDK に渡す。
+**v1.1 の iOS にウォレット接続の画面は無い。** `AccountSheetView.swift:7` が「H1 は v1.1 でウォレットの行をすべて外す」と書き、`ios/Beid/Navigation/AppCoordinator.swift:815-816,823` が「v1.1 にウォレット接続の手順・UI は無い」と書く。接続・署名を呼ぶ画面側の呼び出しは無い（`git grep` で `connectWalletFromAccountSheet`・`completeWalletConnect` の呼び出しはテストと定義だけ）。ストアの説明も「ウォレットは接続しない」（`docs/app-store/version/1.1/en-US.json`）。
+MetaMask SDK 0.8.10 はまだリンクしている（`ios/Beid.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved:14-19`、`ios/project.yml:19-32`）。URL を受けて渡す処理（`ios/Beid/App/BeidApp.swift:59-60`）と切断の処理（`AppCoordinator.swift:1293-1299`）が残る。SDK の初期化は `enableDebug: false` で、SDK の解析送信を止める（`ios/Beid/Onboarding/MetaMaskConnector.swift:341-347`。MetaMask SDK `Analytics.swift:30-37` は debug が false なら送らない）。
+ウォレットのアドレスは観測の本文に載らず（B3）、v1.1 の画面からは取得もされない。
 
 ### W2
 
-**更新（2026-09-26）:** main `77efbf61`（PR [#695](https://github.com/thegreeting/beid/pull/695)、Issue [#693](https://github.com/thegreeting/beid/issues/693) を close）で、Android も SDK 構築直後に `enableDebug(false)` を呼ぶようになった。
+*Android の根拠（上と同じ扱い）。*
+
+
+**更新（2026-09-26）:** main `77efbf61`（PR [#695](https://github.com/levarac/beid/pull/695)、Issue [#693](https://github.com/levarac/beid/issues/693) を close）で、Android も SDK 構築直後に `enableDebug(false)` を呼ぶようになった。
 独立 checker は次を確認している。
 - `Analytics.trackEvent` は唯一の HTTPS 送信経路で、`Analytics.kt:35` の `if (!enableDebug) return` によって送信前に戻る。
 - 最初の送信より前にこのフラグが立つ。
@@ -190,9 +168,9 @@ SDK の [Analytics.swift:30–37](https://github.com/MetaMask/metamask-ios-sdk/b
 以下は修正**前**の build（`45c39e69` 以前から作った Android build）の記述で、それらの build が配布に残っている間は有効である。
 
 **修正前の Android は同じ analytics 無効化をしていない。**
-[android/app/build.gradle.kts:134](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/build.gradle.kts#L134)
+[android/app/build.gradle.kts:134](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/build.gradle.kts#L134)
 の SDK 0.6.6 と
-[WalletConnector.kt:79–101](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WalletConnector.kt#L79-L101)
+[WalletConnector.kt:79–101](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WalletConnector.kt#L79-L101)
 を確認した。SDK tag 0.6.6 の commit は `a448378fbedc3afbf70759ba71294f7819af2f37`。
 [Ethereum.kt:54–58](https://github.com/MetaMask/metamask-android-sdk/blob/a448378fbedc3afbf70759ba71294f7819af2f37/metamask-android-sdk/src/main/java/io/metamask/androidsdk/Ethereum.kt#L54-L58)
 の enableDebug は true が既定値。
@@ -210,48 +188,14 @@ SDK の [Analytics.swift:30–37](https://github.com/MetaMask/metamask-ios-sdk/b
 
 ### W3
 
+*Android の根拠（上と同じ扱い）。*
+
+
 **ウォレットアドレスと owner 公開鍵は観測本文の外の署名要求に入る。**
-[iOS SensingCoordinator.swift:3403–3414](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/Sensing/SensingCoordinator.swift#L3403-L3414)
-と [Android EventJoinCoordinator.kt:1062–1078](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/EventJoinCoordinator.kt#L1062-L1078)
+[iOS SensingCoordinator.swift:3403–3414](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/ios/Beid/Sensing/SensingCoordinator.swift#L3403-L3414)
+と [Android EventJoinCoordinator.kt:1062–1078](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/EventJoinCoordinator.kt#L1062-L1078)
 は wallet address、owner public key、chain ID、nonce、issuedAt を使って binding message を作る。
 Android の実呼出しは
-[WalletConnector.kt:323–353](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WalletConnector.kt#L323-L353)、iOS は W1。
+[WalletConnector.kt:323–353](https://github.com/levarac/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WalletConnector.kt#L323-L353)、iOS は W1。
 端末内の表示用キャッシュがあることから「ウォレット情報は端末外へ一切出ない」と一般化しない。
 SDK／ウォレットの relay、保持、暗号化、利用者の操作による共有例外の適用は U3。
-
-## 両 OS の差
-
-| 対象 | iOS | Android |
-| --- | --- | --- |
-| 観測の送信 | build flag YES から構築（B1） | app filesDir から writer と drain を構築（B2） |
-| 観測データ | B3 の共通形式、rpidClaim は null | 同左 |
-| ウォレット SDK | 0.8.10、deep linking、analytics 無効（W1） | 0.6.6、既定の analytics が有効（W2） |
-| ウォレット binding | owner key 等を署名要求へ渡す（W3） | 同左。通信実装は別 SDK |
-
-両 OS のコードを変更しない docs-only 作業。SDK 設定を変更する場合は別の実装・検証を行い、
-その対象 build に合わせて申告案も更新する。
-
-## 未確認事項 — 入力前に解消する
-
-- **U1 分類**: event key を User ID とする案、近接証拠／参加履歴の分類、Contacts の social graph 該当性、
-  event→会場の解像度を owner が承認する。Location は Coarse Location としてオーナー判断済み
-  （2026-09-27）。Apple の precise/coarse は座標の小数 3 桁相当を境にするが、GPS を読まないこと、
-  Android の neverForLocation 宣言だけでこの分類を導いたわけではない。
-- **U2 運用**: 配備中の operator と O1–O3 の一致、公開 bundle の範囲・第三者への提供、Cloudflare／RPC／SDK の
-  ログと保持期間、削除窓口・URL・実施範囲、バックアップ・公開済みコピーの扱いを確認する。
-  ログの用途を見ずに Diagnostics に固定しない。IP の用途次第で Location／Identifiers 等にもなる。
-- **U3 SDK と全通信**: wallet transport／relay の全経路と受信側保持・二次利用を確認する。
-  iOS の analytics 無効化は SDK の全通信停止を意味しない。Android の analytics を無かったことにしない。
-  広告用結合・broker 提供を含む tracking の最終判断にもこの確認が要る。
-- **U4 公開文面と対象 build**: privacy policy、アプリ内説明、審査メモ、ストアの現行保存値と配布中の全 build を
-  突き合わせる。今回の source 調査は実機受理や公開済みラベルを証明しない。
-
-旧案の「送るのは観測だけ」「ユーザーに紐づかない」「自社 operator なので第三者共有なし」は撤回する。
-[古い schema 検討:32–39](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/docs/decisions/issue-145-privacy-schema.md#L32-L39)
-の送信 OFF／Android caller 不在／公開機構不在は当時の記録であり、B1–B2・O2 の現状に代えて使わない。
-
-## 承認後の実施境界
-
-ASC の現在の選択肢・保存値を読み取り、承認済みの画面選択肢と照合する。
-CLI を使う場合の手順は [README](README.md) にあるが、この draft は実行指示でも publish 承認でもない。
-Issue #689 は、ストア反映と未確認事項の解消、別担当の実機受理確認が残るため、この資料の PR では閉じない。

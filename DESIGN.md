@@ -2874,6 +2874,11 @@ lives in `AGENTS.md`.
   beneath the app name. These are the approved Welcome exceptions to the general
   presence-copy caution. Other copy describes observations, explicit joining
   and foreground sensing without promising background operation.
+  The headline contradicts the rest of the product's wording: a record shows
+  devices observing each other and does not establish that a person attended,
+  and the privacy policy, the first-upload notice and the store text all say
+  so. It is kept on purpose by the maintainer decision of 2026-12-10 and is
+  listed as an accepted exception in `docs/app-store/privacy-correspondence.md`.
 - Vocabulary: "record", "participation record", "encounter", "event", "sense/sensing", "collect",
   "seal", "verify". A record is **collected** or **sealed**, never "minted",
   "dropped", or "claimed". **[Platform-neutral; Android's actual strings
