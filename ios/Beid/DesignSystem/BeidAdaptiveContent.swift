@@ -31,16 +31,10 @@ struct BeidAdaptiveContent<Content: View>: View {
 
 extension View {
   /// Form sizing for Account, its nested task sheets and other form sheets in
-  /// regular-width windows (DESIGN.md §7, beid#894). iOS 17 keeps the standard
-  /// sheet; availability never changes while running, so the presented view
-  /// keeps its identity. Compact windows keep the full-width sheet either way.
-  @ViewBuilder
+  /// regular-width windows (DESIGN.md §7, beid#894). Compact windows keep the
+  /// full-width sheet.
   func beidFormSheetSizing() -> some View {
-    if #available(iOS 18, *) {
-      presentationSizing(.form)
-    } else {
-      self
-    }
+    presentationSizing(.form)
   }
 }
 

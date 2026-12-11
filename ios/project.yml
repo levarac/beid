@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: org.levarac.beid
   developmentLanguage: en
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "26.0"
 # The app version lives in Version.xcconfig and only there: a version bump
 # edits that one file. Every build configuration is based on it, so no target
 # below may set MARKETING_VERSION or CURRENT_PROJECT_VERSION itself (a target

@@ -1072,17 +1072,17 @@ claim that the ramp is fully wired.
 **Display 100% line height (#661, 2026-09-26).** Display/60 · 52 · 46
 ask for a 100% line height, but Bricolage Grotesque's own line height is
 1.2 em (hhea 930/−270 over 1000 upem), so 100% needs *negative* extra
-spacing. On iOS 26+, `beidTextStyle(_:)` uses
+spacing. `beidTextStyle(_:)` uses
 `View.lineHeight(.exact(points:))` at the Dynamic Type-scaled point size,
-matching the Library's 100% Display line box. On iOS 17–25, SwiftUI's
-available line-height control is `View.lineSpacing(_:)`, which writes
+matching the Library's 100% Display line box. SwiftUI's other line-height
+control is `View.lineSpacing(_:)`, which writes
 `EnvironmentValues.lineSpacing` and is additive; UIKit documents the
 underlying `NSParagraphStyle.lineSpacing` as "always nonnegative"
 (`NSParagraphStyle.h`, iPhoneSimulator27.0 SDK). The Library value remains
 1.0 in `DS.Font.Library`, while `DS.Font.Style.lineSpacing(atPointSize:)`
-clamps at 0 on those older systems: **Display still renders at Bricolage's
-1.2 em on iOS 17–25.** #661 closes the iOS 26+ gap without claiming
-older systems match.
+clamps at 0, so `lineSpacing` alone would leave Display at Bricolage's
+1.2 em. The app's minimum is iOS 26.0 (`ios/project.yml`), so every
+supported system takes the exact-height path.
 
 > **Superseded by #629 (2026-09-23).** The table below described the SF Pro
 > ramp that `DS.Font` carried until #629 replaced it, and is kept for
@@ -1129,7 +1129,7 @@ style, tracking and line height included; case cannot travel through a
 slot, and no slot maps to an uppercase style. Two choices are Android's
 own (DECISIONS.md, 2026-11-18): line height is the spec value on every API
 level (Compose `em` with `LineHeightStyle`), with no counterpart to the
-iOS 17–25 limit #661 records; and sizes are plain `sp`, scaled by the
+iOS 17–25 limit #661 recorded; and sizes are plain `sp`, scaled by the
 system font-size setting, without emulating the Apple text-style curves.
 `ceremonyTitle`, removed on iOS by #629, has no Android counterpart
 either.
@@ -1259,12 +1259,12 @@ and [ArrangementView documentation](https://developer.apple.com/documentation/sw
   slice must explicitly adopt or retire **both** existing minimum-width tokens;
   merely using the compact token leaves the regular token unused.
 - MUST: Keep the two-tab bar and system placement; no `sidebarAdaptable`.
-  `Tab` and `.tabBarOnly` need an iOS 18 availability branch because the app
-  still supports iOS 17. Toolbar actions use meaningful labels and symbols;
+  `Tab` and `.tabBarOnly` need no availability branch now that the minimum is
+  iOS 26. Toolbar actions use meaningful labels and symbols;
   the Records grouping action must not take the system overflow ellipsis.
 - MUST: Keep sheets as sheets and preserve their presentation owner and path
-  while their size changes. Account and event-code entry use form sizing on
-  supported OS versions, with the standard iOS 17 fallback. The scanner may
+  while their size changes. Account and event-code entry use form sizing
+  (`presentationSizing(.form)`) on every supported OS version. The scanner may
   use page sizing. Verify keyboard avoidance and accessibility text.
 - MUST: A resize must preserve the live session and Record identity, advancing
   elapsed time, observations and animation phase, without extra start, stop
@@ -1349,7 +1349,7 @@ static Figma geometry when fitting the available space or preserving actions.
   manual-entry inset are opaque `surfaceCanvas` with a 1px
   `strokeHairline` rule on their top edge (were `.background(.bar)`). No
   `#available(iOS 26, *)` branch remains (there were five); the
-  deployment target is still iOS 17. Two gaps are left open deliberately:
+  deployment target was still iOS 17. Two gaps are left open deliberately:
   the primary button is not yet a pill (building `Button/Primary` is not
   assigned, §0), and `.bordered` is a system tint fill, not `bg` +
   `line`. Left as is: the toolbar and navigation-bar glass the OS draws
@@ -1426,7 +1426,7 @@ difference, not just an API rename.**]**
 > [D-627](docs/decisions/issue-627-flat-2b.md)).** No glass, no materials,
 > no blur (above). #630 removed the code (2026-09-23), including the five
 > iOS 26 availability gates that existed only for glass; the deployment
-> target stays iOS 17 (`ios/project.yml` — a fact, not a decision made
+> target was iOS 17 (`ios/project.yml` — a fact, not a decision made
 > here).
 > Provenance: the "Materials:" bullet and the `glassEffect` MUST were added
 > in revision round 1 (`79cd005`, NAOE Kenichi, 2026-07-10; §C "Adopted
@@ -1476,7 +1476,7 @@ difference, not just an API rename.**]**
 > removed `beidSurface`'s glass path, the glass button styles and
 > `BeidGlassGroup` (2026-09-23), so the code the text below describes no
 > longer exists (§8 "Surfaces (#630)"). The five iOS 26 availability gates
-> existed only for glass and went with it; the deployment target stays
+> existed only for glass and went with it; the deployment target was
 > iOS 17 (a fact about `ios/project.yml`, not a decision made here).
 > Provenance: added in `0d6394f` (NAOE Kenichi, **2026-07-22**, PR #49),
 > with its own `DesignException: this section` in the heading; §C has no
@@ -2202,7 +2202,10 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   immediately with no confirmation (`AppCoordinator.requestScanClose`).
   There is no threshold-based transition or
   countdown. While sensing, show devices heard and elapsed time without a
-  mutual count or an achievement state. Radar nodes show devices heard in
+  mutual count or an achievement state. Once the session's Record is stored,
+  Now and Sensing details say that it exists (RECORD CREATED, see "Now
+  guidance exception"); that states a fact about the Record, with no goal,
+  threshold or progress, and it does not change with the count. Radar nodes show devices heard in
   the last 300 seconds, refreshed once per second, with the caption
   "HEARD IN THE LAST 5 MINUTES" below the radar and the same time scope in
   its VoiceOver summary. Nodes sit on the three rings by signal
@@ -2413,7 +2416,7 @@ owners. Caps bound readable content; they do not force a pane count.
 
 | Screen / surface | Regular-width plan | Compact / fit and continuity requirements |
 | --- | --- | --- |
-| Tabs and shell | Two system tabs; retain platform bar placement | Availability-safe legacy shell on iOS 17; no extra sidebar |
+| Tabs and shell | Two system tabs; retain platform bar placement | Legacy `tabItem` shell; no extra sidebar |
 | Now, standby and nearby events | Content within 960 pt; nearby cards use computed columns; joined card may arrange its contents side by side | Account for gutters; an adaptive minimum alone does not guarantee an even column count; preserve card order and live session |
 | Sensing / recording | Radar and caption beside live facts when both panes fit inside the ink panel after insets and gutter. On iOS 27.1+, use a horizontal `ArrangementView` with the panel header fixed only when the window height fits the measured header, the panes and a supporting viewport that shows guidance and one whole control; otherwise, and on earlier versions, place the panes with `AnyLayout` in the shared scroll view. Stop stays outside the arrangement and scrolling content. | Compact widths, insufficient pane width and accessibility text stack the content in one scroll view. The compact outer display keeps both panes' content in the stack. |
 | Stop confirmation | System alert on the same live session | Remains open across resize; Cancel continues that session; explicit Stop finalizes once |
@@ -2455,7 +2458,7 @@ either pane. The live joined panel on Now is unchanged.
 
 **Sheets and state screens (#894).** Account, both event-code sheets
 (from Account and from Now) and Welcome's About sensing sheet use
-`presentationSizing(.form)`; iOS 17 keeps the standard sheet. Compact
+`presentationSizing(.form)`. Compact
 windows keep full-width sheets, and each sheet keeps its presentation owner,
 navigation stack, typed code and error across rotation and resizing. The
 Venue broadcast scanner stays a sheet presented from Organizer tools inside
@@ -2536,11 +2539,9 @@ toolbars and Now / Records tabs (the 1.1 screen specification).**
   app-drawn controls. Back is the `NavigationStack` back button; close and
   done are the system `.close` and `.done` items (`Button(role: .close)` /
   `Button(role: .confirm)`, which are iOS 26+, or the `UIBarButtonItem`
-  system items). Below iOS 26 (the deployment target stays iOS 17) the
-  same item uses the nearest standard form — a toolbar item in the
-  standard placement with the OS's default styling — and that
-  `#available` branch exists only to reach the OS's own item, never to
-  restyle it. #732 chooses the exact form. A
+  system items). The deployment target is iOS 26, so these items need no
+  `#available` branch and no restyled fallback. #732 chooses the exact
+  form. A
   screen-specific action carries **both an SF Symbol and a title** —
   Rejoin `arrow.clockwise`, Copy `doc.on.doc`, Account
   `person.crop.circle` — because the OS uses the title for overflow,
@@ -2754,9 +2755,7 @@ Acceptance criteria for every component and screen, not post-hoc QA:
   > removed on iOS; its value was `bg`'s, which `surfaceCanvas` now holds
   > (§5). Previously (verbatim): "Reduce Transparency degrades materials
   > to solid `surfaceRaised`."
-- MUST: State never by color alone; `RecordingView` exposes the cumulative
-  "Recording your attendance automatically · {n} devices sensed" text for
-  VoiceOver, without inventing a total. **[Platform-neutral principle,
+- MUST: State never by color alone. **[Platform-neutral principle,
   already followed on Android: `BeidStatusPill`'s label text names the
   state independent of the dot color (§10), and `ScanPhaseDetail`'s
   `BeidMetricRow` "Devices sensed" figure is a real `peersVerified` count,
@@ -3435,6 +3434,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-11-24 | **Bounded live-session panels** (maintainer decision [beid#883](https://github.com/levarac/beid/issues/883)): Now and every Sensing phase use the same radius-20 ink panel on a light page. Page and system bar appearance never switch with the phase. Stop uses the light-page primary style outside scrolling content. The radar is reduced inside the panel to keep measurements readable; larger text scrolls above the fixed Stop footer. This supersedes full-screen sensing ink in §§5/14 and extends §9's Now card to Sensing. iOS-only implementation; Android's native surface is outside this assigned change. | Adopted |
 | 2026-11-26 | **Single completion** ([beid#898](https://github.com/levarac/beid/issues/898)): keep the sealed ink card in frame 06, return to Now on Done, and retire the separate frame 07. Record detail retains the ID and disclosure. | Adopted — maintainer decision and deviation from the two-screen Figma flow |
 | 2026-12-11 | **Shipped 1.1 differs from the screen specification on purpose** (maintainer decision): where the 1.1 app and the 1.1 screen specification disagree, the shipped behavior is the intended one. Design adjustments are made in code and recorded in this file; the specification follows later. Recorded: the Account sheet's `.large` detent and the one-step "Stop sensing?" alert (§11), no separate frame 07 after Stop, with Now carrying `View record` and `WHAT WE SEND` (§11), the Welcome subtitle "Nearby devices say hello…" (§15), `ReportDetailView` kept as the report-only fallback (§11). The organizer tile is out of scope, and the wallet set is out until 2.0. The specification's items that the app does not build are listed in §11, "Screen-specification items not in 1.1" | Adopted — maintainer decision |
+| 2026-12-11 | **Record created mark** (maintainer decision): once the first device is heard and the session's Record is stored, Now and Sensing details say "RECORD CREATED" and that anything more adds to it, so a person who sees only one device knows the Record already exists and that stopping is fine. The claim stops at devices having observed each other; it does not change with the count and has no goal or progress. The gate is `SensingCoordinator.currentRecordIsStored` (persisted Record, not the recording phase). Now gains one `checkmark.circle.fill` row (a second narrow exception to §12's no-icons rule, with an opacity-only entrance and none under Reduce Motion); Sensing details are text only. The instruction "Stay nearby. Keep the app open." becomes "You can stop or keep sensing." once the Record exists, with its reason sentence unchanged. The accessibility rule in §13 that quoted a cumulative recording sentence for VoiceOver is trimmed to its principle: the sentence was not in the code and used words §15 forbids | Adopted — maintainer decision |
 
 ### D. Deprecated patterns
 
@@ -3487,6 +3487,29 @@ ink fill; signal loss and the 30-second code fallback have an amber fill;
 a saved Record has a green fill; Bluetooth off has a red fill. Filled cards
 have no outline. Cards grow with their content, so Accessibility sizes wrap
 instead of clipping.
+
+Record created. Once the session's Record is stored on this device
+(`SensingCoordinator.currentRecordIsStored`: the current Record ID is
+persisted in `ProofStore`; the recording phase alone does not qualify, and a
+Record held only in memory after a failed save does not qualify), the live
+panel on Now shows one row between the event name and the metrics: a
+`checkmark.circle.fill` symbol (hidden from accessibility), "RECORD CREATED"
+in `labelMono11`, then "Anything more adds to it." in `body13`. This is a
+second narrow Now exception to §12's no-icons rule, for this one symbol. The
+row states that the Record exists and never changes with the device count; it
+has no goal, threshold or progress. VoiceOver reads it as one element:
+"Record created. Devices heard from now on are added to it." Its entrance is
+one opacity fade (`DS.Motion.standard`), and there is no animation under
+Reduce Motion; there is no scale, repeat, haptic or sound. Sensing details
+show the same fact as text only, "RECORD CREATED · ANYTHING MORE ADDS TO IT"
+(`labelMono10`), in the facts pane where the waiting caption sits, with no
+icon, because Now's state card is the only place §12 allows a content icon.
+With the Record stored, the instruction "Stay nearby. Keep the app open."
+becomes "You can stop or keep sensing." on Now and above the footer reason on
+Sensing details; the reason sentence stays as it was. Before the Record is
+stored, both surfaces keep the original instruction. Both new texts wrap
+(`fixedSize` vertically), and the Now card and Sensing details stay
+reachable by scrolling at the largest Dynamic Type sizes.
 
 The state headline is separate from the navigation title. Sensing keeps the
 name inside its card so all states use a consistent state headline. Signal

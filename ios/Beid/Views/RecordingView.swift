@@ -26,6 +26,7 @@ struct RecordingView: View {
       sensing: sensing,
       event: event,
       presentation: .steady,
+      recordCreated: sensing.currentRecordIsStored,
       diagnosticCaption: diagnosticCaption,
       onRetryVerification: onRetryVerification
     )

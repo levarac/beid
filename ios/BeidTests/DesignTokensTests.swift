@@ -252,16 +252,6 @@ final class DesignTokensTests: XCTestCase {
   /// actually registered: an unregistered `Font.custom` falls back to the
   /// system face and this fails.
   func testFontRolesResolveToBundledFacesAtDefaultContentSize() throws {
-    guard #available(iOS 26.0, *) else {
-      throw XCTSkip(
-        """
-        Font.resolve(in:) / Font.Resolved are @available(iOS 26.0) in the \
-        installed SDK (iPhoneSimulator27.0, SwiftUICore.swiftinterface), so \
-        a role's face cannot be inspected on this runtime. \
-        testFontRolesPointAtTheirLibraryStyles still pins the role mapping.
-        """
-      )
-    }
     let context = EnvironmentValues().fontResolutionContext
     for row in expectedFontRoles {
       let expected = try expectedStyleRow(row.styleName)
@@ -284,16 +274,7 @@ final class DesignTokensTests: XCTestCase {
   /// `DS.Font.meta.weight(.semibold)` — the form four call sites use — must
   /// stay inside the bundled family instead of falling back to the system
   /// face when SwiftUI cannot find a semibold cut of DM Sans.
-  func testWeightedMetaRoleStaysInTheBundledFamily() throws {
-    guard #available(iOS 26.0, *) else {
-      throw XCTSkip(
-        """
-        Font.resolve(in:) / Font.Resolved are @available(iOS 26.0) in the \
-        installed SDK, so the resolved face of a weighted role cannot be \
-        inspected on this runtime.
-        """
-      )
-    }
+  func testWeightedMetaRoleStaysInTheBundledFamily() {
     let resolved = DS.Font.meta.weight(.semibold).resolve(in: EnvironmentValues().fontResolutionContext)
     let name = CTFontCopyPostScriptName(resolved.ctFont) as String
     XCTAssertTrue(
@@ -314,16 +295,6 @@ final class DesignTokensTests: XCTestCase {
   /// returns the 1/3-pt quantised one — Display/46 at AX3 resolves to 68.0
   /// against `scaledValue`'s 68.33 (measured on iOS 26.5).
   func testFontRolesGrowWithDynamicTypeAtAX3() throws {
-    guard #available(iOS 26.0, *) else {
-      throw XCTSkip(
-        """
-        Font.resolve(in:) / Font.Resolved are @available(iOS 26.0) in the \
-        installed SDK, so a role's resolved point size cannot be read on \
-        this runtime. testFontStylesScaleUpAtAX3 still pins that every \
-        Library style grows at AX3 on the curve it chose.
-        """
-      )
-    }
     var environment = EnvironmentValues()
     environment.dynamicTypeSize = .accessibility3
     let context = environment.fontResolutionContext
@@ -368,14 +339,6 @@ final class DesignTokensTests: XCTestCase {
   /// rather than a measured number Apple is free to move — and it goes red
   /// the moment someone re-points a Display style at `.body`.
   func testDisplaySitsOnAFlatterCurveThanBodyAtAX3AndAX5() throws {
-    guard #available(iOS 26.0, *) else {
-      throw XCTSkip(
-        """
-        Font.resolve(in:) / Font.Resolved are @available(iOS 26.0) in the \
-        installed SDK, so the two curves cannot be compared on this runtime.
-        """
-      )
-    }
     let display = try expectedStyleRow("display60")
     let onBodyCurve = Font.custom(
       display.postScriptName, size: display.size, relativeTo: .body

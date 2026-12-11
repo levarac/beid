@@ -381,6 +381,14 @@ final class SensingCoordinator: ObservableObject {
   /// A phase alone cannot establish that a durable Proof actually exists.
   var currentProofID: UUID? { activeProofId }
 
+  /// The one gate for saying the session's Record exists: the current Record is
+  /// stored on this device. A Record held only in memory (a failed save, or a
+  /// store that stopped writing) and a phase alone do not count.
+  var currentRecordIsStored: Bool {
+    guard let activeProofId, let proofStore else { return false }
+    return proofStore.hasPersistedProof(withId: activeProofId)
+  }
+
   #if DEBUG
   private var adaptiveContinuityMetrics = AdaptiveContinuityMetrics()
 

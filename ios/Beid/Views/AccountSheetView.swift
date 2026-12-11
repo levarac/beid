@@ -59,7 +59,7 @@ struct AccountSheetView: View {
       .toolbar {
         if path.isEmpty {
           ToolbarItem(placement: .confirmationAction) {
-            doneButton
+            Button(role: .confirm, action: dismissAccount)
           }
         }
       }
@@ -122,14 +122,6 @@ struct AccountSheetView: View {
       EventCodeEntrySheetView()
         .environmentObject(coordinator)
         .beidFormSheetSizing()
-    }
-  }
-
-  @ViewBuilder private var doneButton: some View {
-    if #available(iOS 26, *) {
-      Button(role: .confirm, action: dismissAccount)
-    } else {
-      Button("Done", systemImage: "checkmark", action: dismissAccount)
     }
   }
 

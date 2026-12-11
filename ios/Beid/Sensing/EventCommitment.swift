@@ -9,10 +9,12 @@ import Foundation
 /// §3.2, `docs/specs/scan-protocol-model.md` §5). No wallet address ever
 /// appears in it; contents are revealed only to a later verifier.
 ///
-/// The exact wire byte layout (salt derivation/length, field order) is not
-/// finalized — `docs/specs/scan-slice2-redesign.md` §11 — this computes the
-/// hash for local use (the per-window report queue), not a finished wire
-/// encoding.
+/// The 32-byte result is sent. `SensingCoordinator.closeWindow` passes it to
+/// `ReportSubmissionRuntime`, which puts it in every submitted observation as
+/// payload field 5 (`MutualSensingObservation.kt`); the per-window report
+/// queue keeps it too. The salt is not sent. The exact input byte layout
+/// (salt derivation/length, field order) is still not finalized —
+/// `docs/specs/scan-slice2-redesign.md` §11.
 enum EventCommitment {
   static func compute(eventSigningKey: Data, ownerKey: Data, salt: Data) -> Data {
     let message = Array(eventSigningKey) + Array(ownerKey) + Array(salt)

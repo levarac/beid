@@ -319,9 +319,9 @@ enum DS {
       /// and — deliberately — whenever the requested line height is below
       /// the face's own: `lineSpacing` is additive and
       /// `NSParagraphStyle.lineSpacing` "is always nonnegative", so there is
-      /// no supported way to tighten a line box on iOS 17–25. On iOS 26+,
-      /// the full-style modifier uses `lineHeight(.exact(points:))` for
-      /// Display's 100% line height instead — see §6 and #661.
+      /// no supported way to tighten a line box this way. The full-style
+      /// modifier uses `lineHeight(.exact(points:))` for Display's 100% line
+      /// height instead — see §6 and #661.
       func lineSpacing(atPointSize pointSize: CGFloat) -> CGFloat {
         guard
           let lineHeight,
@@ -544,8 +544,8 @@ extension View {
   /// settings above. Prefer this modifier when a screen is being built to
   /// the Library.
   ///
-  /// Line height uses additive `lineSpacing` on iOS 17–25. On iOS 26+,
-  /// Display's 100% line height uses the exact-height API — see #661.
+  /// Line height uses additive `lineSpacing`; Display's 100% line height
+  /// uses the exact-height API — see #661.
   /// Tracking and line height scale with Dynamic Type: both are computed
   /// at the scaled point size, not the base size.
   func beidTextStyle(_ style: DS.Font.Style) -> some View {
@@ -575,9 +575,8 @@ private struct BeidTextStyleModifier: ViewModifier {
       .lineSpacing(style.lineSpacing(atPointSize: scaledSize))
       .textCase(style.isUppercase ? .uppercase : nil)
 
-    if #available(iOS 26.0, *), style.lineHeight == 1.0 {
-      // #661: align Display to the spec where iOS allows exact line height,
-      // unlike the iOS 26 glass branches removed by #630.
+    if style.lineHeight == 1.0 {
+      // #661: align Display to the spec with exact line height.
       styled.lineHeight(.exact(points: scaledSize))
     } else {
       styled

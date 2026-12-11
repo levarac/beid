@@ -312,7 +312,7 @@ with the **stock iOS Camera app**, which already recognizes QR-encoded URLs
 installed app. This means the deep-link handler in §4.2's "Primary" bullet
 is *also* the entire QR story — no in-app scanning code is needed for a
 working v1. Building an in-app camera-based scanner (e.g., `VisionKit`'s
-`DataScannerViewController`, available on beid's iOS 17 minimum without a
+`DataScannerViewController`, available on beid's iOS 26 minimum without a
 new permission-description string beyond a camera usage description) is a
 plausible future enhancement — e.g., if organizers want attendees to scan
 within beid directly rather than routing through the system Camera app —

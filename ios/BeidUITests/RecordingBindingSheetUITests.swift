@@ -114,6 +114,8 @@ final class RecordingBindingSheetUITests: XCTestCase {
   // and existing signing alerts must retain their established routes.
   func testConfirmedStopAfterSaveFailureExplainsNoSavedRecordAndOffersNextAction() {
     reachStopOutcomeFixture("save-failure")
+    XCTAssertFalse(app.staticTexts["scan.record-created"].exists,
+                   "No Record is stored, so the surface must not say one was created")
     confirmStop()
     assertNoSealedOrCollectedClaim()
     XCTAssertEqual(app.alerts.count, 0, "The save fault has no signing alert to explain STOP")
@@ -295,7 +297,27 @@ final class RecordingBindingSheetUITests: XCTestCase {
   func testRecordingMetricsAreFullyVisibleBeforeScrolling() {
     reachRecording()
     SensingVisualOracle.assertInitialMetrics(in: app, test: self, name: "recording-live")
-    SensingVisualOracle.assertPostScrollGuidance(in: app, test: self, name: "recording-live")
+    SensingVisualOracle.assertPostScrollGuidance(
+      in: app, test: self, name: "recording-live", title: SensingVisualOracle.recordCreatedGuidanceTitle)
+  }
+
+  /// Once the first device creates the Record, Sensing details and Now both
+  /// say it exists and swap the instruction to stay nearby. The mark fades in,
+  /// so the test waits for it and never asserts mid-fade.
+  func testRecordCreatedMarkAppearsWithFirstDevice() {
+    reachRecording()
+    let detailMark = app.staticTexts["scan.record-created"]
+    XCTAssertTrue(detailMark.waitForExistence(timeout: UITestWait.timeout))
+    XCTAssertEqual(detailMark.label, "RECORD CREATED · ANYTHING MORE ADDS TO IT")
+    XCTAssertTrue(app.staticTexts[SensingVisualOracle.recordCreatedGuidanceTitle].exists)
+
+    app.navigationBars.buttons.firstMatch.tap()
+    let homeMark = app.descendants(matching: .any)["home.record-created"]
+    XCTAssertTrue(homeMark.waitForExistence(timeout: UITestWait.timeout))
+    XCTAssertEqual(homeMark.label, "Record created. Devices heard from now on are added to it.")
+    XCTAssertTrue(
+      app.staticTexts[SensingVisualOracle.recordCreatedGuidanceTitle].waitForExistence(timeout: UITestWait.timeout))
+    XCTAssertFalse(app.staticTexts["Stay nearby. Keep the app open."].exists)
   }
 
   private func reachRecording(extraArguments: [String] = []) {
@@ -314,6 +336,9 @@ final class RecordingBindingSheetUITests: XCTestCase {
 /// Initial checks never scroll. Post-scroll checks retain their own initial evidence.
 enum SensingVisualOracle {
   static let savedCaption = "DONE · YOU CAN CLOSE THE APP"
+  /// The guidance title once the session's Record is stored. The sentence below
+  /// it, `guidance`, is the same before and after.
+  static let recordCreatedGuidanceTitle = "You can stop or keep sensing."
   private static let guidance = "Keep the app open nearby to help devices observe each other and keep signed records."
 
   static func assertInitialMetrics(
@@ -420,7 +445,9 @@ enum SensingVisualOracle {
                   "VISUAL_CAPTION: insufficient bright glyph cores across text bands", file: file, line: line)
   }
 
-  static func assertPostScrollGuidance(in app: XCUIApplication, test: XCTestCase, name: String) {
+  static func assertPostScrollGuidance(
+    in app: XCUIApplication, test: XCTestCase, name: String, title: String? = nil
+  ) {
     attach(XCUIScreen.main.screenshot(), named: "\(name)-guidance-initial-before-scroll", to: test)
     let matches = app.staticTexts.matching(NSPredicate(format: "label == %@", guidance))
     guard matches.count == 1,
@@ -433,6 +460,9 @@ enum SensingVisualOracle {
     attachJSON(["phase": "post-scroll-only", "guidance": rect(frame), "unobscured": rect(viewport)],
                named: "\(name)-post-scroll-guidance-frames", to: test)
     XCTAssertTrue(viewport.insetBy(dx: 1, dy: 1).contains(frame), "POST_SCROLL_VISIBILITY: guidance clipped")
+    if let title {
+      XCTAssertTrue(app.staticTexts[title].exists, "POST_SCROLL_VISIBILITY: guidance title missing")
+    }
     XCTAssertTrue(app.buttons["scan.stop-sensing"].isHittable)
     XCTAssertTrue(app.navigationBars.buttons.firstMatch.isHittable)
   }

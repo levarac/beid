@@ -543,6 +543,7 @@ extension EnvironmentValues {
 
 struct SensingSessionSurface: View {
   @Environment(\.showsFirstSensingHint) private var showsFirstSensingHint
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ScaledMetric(relativeTo: .largeTitle) private var factsMinimumWidth: CGFloat = 224
@@ -571,6 +572,9 @@ struct SensingSessionSurface: View {
   @ObservedObject var sensing: SensingCoordinator
   let event: EventSession?
   let presentation: Presentation
+  /// The session's Record is stored on this device (`currentRecordIsStored`).
+  /// Only the steady presentation says so, once.
+  var recordCreated: Bool = false
   var diagnosticCaption: String? = nil
   var onRetryVerification: () -> Void = {}
   var onResume: () -> Void = {}
@@ -736,6 +740,17 @@ struct SensingSessionSurface: View {
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("scan.detecting.caption")
       }
+      Group {
+        if showsRecordCreated {
+          Text("RECORD CREATED · ANYTHING MORE ADDS TO IT")
+            .beidTextStyle(DS.Font.Library.labelMono10)
+            .foregroundStyle(DS.Color.textSecondaryOnInk)
+            .fixedSize(horizontal: false, vertical: true)
+            .transition(.opacity)
+            .accessibilityIdentifier("scan.record-created")
+        }
+      }
+      .animation(reduceMotion ? nil : DS.Motion.standard, value: showsRecordCreated)
       metrics(at: now)
       SensingWindowBars(
         aggregate: sensing.sessionAggregate, now: now,
@@ -769,6 +784,8 @@ struct SensingSessionSurface: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityAddTraits(.isHeader)
   }
+
+  private var showsRecordCreated: Bool { presentation == .steady && recordCreated }
 
   private var observedWindowCount: Int? {
     guard let aggregate = sensing.sessionAggregate else { return nil }
@@ -814,16 +831,26 @@ struct SensingSessionSurface: View {
           .fixedSize(horizontal: false, vertical: true)
         BeidSecondaryButton(title: "Try again", action: onResume)
       }
-      Group {
-        if presentation == .waiting {
-          Text("Keep the app open. Sensing starts when beid hears another device at this event.")
-        } else {
-          Text("Keep the app open nearby to help devices observe each other and keep signed records.")
+      VStack(alignment: .leading, spacing: DS.Space.s) {
+        if showsRecordCreated {
+          Text("You can stop or keep sensing.")
+            .beidTextStyle(DS.Font.Library.title16)
+            .foregroundStyle(DS.Color.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+            .transition(.opacity)
         }
+        Group {
+          if presentation == .waiting {
+            Text("Keep the app open. Sensing starts when beid hears another device at this event.")
+          } else {
+            Text("Keep the app open nearby to help devices observe each other and keep signed records.")
+          }
+        }
+        .beidTextStyle(DS.Font.Library.body13)
+        .foregroundStyle(DS.Color.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
       }
-      .beidTextStyle(DS.Font.Library.body13)
-      .foregroundStyle(DS.Color.textSecondary)
-      .fixedSize(horizontal: false, vertical: true)
+      .animation(reduceMotion ? nil : DS.Motion.standard, value: showsRecordCreated)
       if showsFirstSensingHint || presentation != .steady {
         NavigationLink {
           AboutSensingView()

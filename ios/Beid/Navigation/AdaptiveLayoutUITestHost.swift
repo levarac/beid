@@ -185,8 +185,7 @@ struct AdaptiveLayoutUITestHost: UIViewRepresentable {
 
     private var sceneBounds: CGRect {
       guard let scene = window?.windowScene else { return .zero }
-      if #available(iOS 26, *) { return scene.effectiveGeometry.coordinateSpace.bounds }
-      return scene.coordinateSpace.bounds
+      return scene.effectiveGeometry.coordinateSpace.bounds
     }
 
     func remove() {

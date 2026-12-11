@@ -40,7 +40,9 @@ struct ScanFlowView: View {
       .toolbarColorScheme(.light, for: .navigationBar)
       .toolbar {
         if coordinator.sealedSnapshot != nil || isSealedScreenshotFixture {
-          ToolbarItem(placement: .confirmationAction) { doneButton }
+          ToolbarItem(placement: .confirmationAction) {
+            Button(role: .confirm, action: finishSealedScan)
+          }
         }
         #if DEBUG
         if sensing.isDemoAdvanceEnabled, let token = sensing.demoAdvanceToken,
@@ -98,14 +100,6 @@ struct ScanFlowView: View {
     }
     .padding(.vertical, DS.Space.s)
     .background(DS.Color.surfaceCanvas)
-  }
-
-  @ViewBuilder private var doneButton: some View {
-    if #available(iOS 26, *) {
-      Button(role: .confirm, action: finishSealedScan)
-    } else {
-      Button("Done", systemImage: "checkmark", action: finishSealedScan)
-    }
   }
 
   private func finishSealedScan() {
@@ -295,7 +289,8 @@ enum ScanFlowContent {
   ) -> some View {
     switch fixture {
     case .sensing:
-      SensingSessionSurface(sensing: sensing, event: event, presentation: .steady)
+      SensingSessionSurface(
+        sensing: sensing, event: event, presentation: .steady, recordCreated: sensing.currentRecordIsStored)
     case .detecting:
       SensingSessionSurface(sensing: sensing, event: event, presentation: .detecting)
     case .detectingLong:
@@ -317,7 +312,8 @@ enum ScanFlowContent {
         )
       )
     case .stopConfirm:
-      SensingSessionSurface(sensing: sensing, event: event, presentation: .steady)
+      SensingSessionSurface(
+        sensing: sensing, event: event, presentation: .steady, recordCreated: sensing.currentRecordIsStored)
     case .sealed:
       SensingSealedView(snapshot: SensingSealedSnapshot(
         recordID: nil,
