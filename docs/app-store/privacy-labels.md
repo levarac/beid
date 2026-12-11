@@ -36,7 +36,7 @@ Google Play は Android（v1.2）の範囲で、[Data safety 回答案](../googl
 | User Content（写真・メッセージ等） | 収集しない | 写真・連絡先・入力した文章を送る処理が無い。入力するのはイベントコードだけで、その扱いは D5 |
 | Browsing History | 収集しない | Web 閲覧の履歴を持たない。ポリシーを開くのは外部ブラウザ（`ios/Beid/Navigation/RootView.swift:105`、`AccountSheetView.swift:38`） |
 | Financial Info | 収集しない | v1.1 にウォレット接続の画面が無く（W1）、決済の処理も無い |
-| Coarse Location | 収集しない（D1） | 位置情報の framework の import が `ios/`・`shared/src` に無く、Info.plist の用途文字列は Bluetooth とカメラだけ（`ios/project.yml:101-103`）。イベント定義に位置の欄が無い（`shared/src/commonMain/kotlin/org/levarac/parallax/registry/EventDefinitionModels.kt`）。アプリ内でも「GPS を読まず、位置を記録も送信もしない」と説明している（`ios/Beid/Views/AboutSensingView.swift:177-178`）。参加したイベントから居場所を推測できる場合があることは、公開ポリシーが説明している（levarac.org の `privacy.html:41`。公開した版は 2026-12-11 の `f62d3a5ed1323917c65f2bd1861a7651b4e38b43`） |
+| Coarse Location | 収集しない（D1） | 位置情報の framework の import が `ios/`・`shared/src` に無く、Info.plist の用途文字列は Bluetooth とカメラだけ（`ios/project.yml:101-103`）。イベント定義に位置の欄が無い（`shared/src/commonMain/kotlin/org/levarac/parallax/registry/EventDefinitionModels.kt`）。アプリ内でも「GPS を読まず、位置を記録も送信もしない」と説明している（`ios/Beid/Views/AboutSensingView.swift:187-188`）。参加したイベントから居場所を推測できる場合があることは、公開ポリシーが説明している（levarac.org の `privacy.html:41`。公開した版は 2026-12-11 の `f62d3a5ed1323917c65f2bd1861a7651b4e38b43`） |
 | Precise Location | 収集しない | 位置情報の API を使わない（上の Coarse Location の行） |
 | Usage Data → Product Interaction、Advertising Data | 収集しない | 解析・広告の SDK が無い（`Package.resolved`）。画面操作を送る処理が無い |
 | Diagnostics | 収集しない | クラッシュ・性能データを送る処理が無い。ログは端末の統合ログ（`os.Logger`）に出る。サポート情報は利用者が共有シートで渡す時だけ出る（`AccountSheetView.swift:46-48`、`docs/support-bundle.md`）。受信側の IP の扱いは D6 |
@@ -47,7 +47,7 @@ Google Play は Android（v1.2）の範囲で、[Data safety 回答案](../googl
 
 回答が決まるまで入力しない。D3 は 2026-12-10 に Maintainer が決定し（選ばない）、D7 は同日に、下に記録したコードと配備の事実から決めた（1.1 では第三者の受信として扱わない）。D1 は、この変更で申告しない（取り下げ）に直した。D2、D4〜D6 には、2026-12-10 の独立レビュー（コミット 3680dba8 に対する読み取り専用の確認）の推奨を記す。2026-09-27 の記録でこれらは Maintainer の判断とされているため、推奨は Maintainer の判断待ちで、この文書では決めない。採用する項目は、マニフェストと上の表を同じ変更で直す（テストが両者の一致を守る）。
 
-- **D1 Coarse Location は申告しない（取り下げ）。** Maintainer の決定（2026-12-11）。位置を読む・送る処理が無く、アプリ内でも「位置は扱わない」と説明している（`ios/Beid/Views/AboutSensingView.swift:177-178`）。2026-09-27 の判断（event ID が会場と時刻に結び付く）は、ストアの申告ではなく公開ポリシーの説明で扱う。公開ポリシーは「参加したイベントから居場所を推測できる場合がある」と書いている（levarac.org の `privacy.html:41`、2026-12-11 公開の `f62d3a5ed1323917c65f2bd1861a7651b4e38b43`）。マニフェストと上の表から Coarse Location を外した。
+- **D1 Coarse Location は申告しない（取り下げ）。** Maintainer の決定（2026-12-11）。位置を読む・送る処理が無く、アプリ内でも「位置は扱わない」と説明している（`ios/Beid/Views/AboutSensingView.swift:187-188`）。2026-09-27 の判断（event ID が会場と時刻に結び付く）は、ストアの申告ではなく公開ポリシーの説明で扱う。公開ポリシーは「参加したイベントから居場所を推測できる場合がある」と書いている（levarac.org の `privacy.html:41`、2026-12-11 公開の `f62d3a5ed1323917c65f2bd1861a7651b4e38b43`）。マニフェストと上の表から Coarse Location を外した。
 - **D2 全種類を「ユーザーに紐づく」Yes のままにするか。** レビューの推奨: Yes のまま。署名鍵とコミットメントがイベント内で同じ参加者を指し、匿名と立証できない。旧案の「紐づかない」は撤回済み。
 - **D3 Device ID は申告しない（決定済み、選ばない）。** Maintainer の決定（2026-12-10）。理由: 端末の秘密は端末の中に留まり、OS の識別子を読まず、端末から出るのはイベントごとに異なる署名鍵で、申告済みの観測データに含まれる。マニフェストと上の表に `NSPrivacyCollectedDataTypeDeviceID` は足さない。
 - **D4 Contacts を選ぶか。** レビューの推奨: 選ばない。連絡先を読まず、観測の関係は端末間の関係で、利用者の連絡先ではない。

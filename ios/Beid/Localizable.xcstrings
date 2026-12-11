@@ -954,16 +954,6 @@
         }
       }
     },
-    "A signature lets a reader check whether the signed record has changed.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A signature lets a reader check whether the signed record has changed."
-          }
-        }
-      }
-    },
     "PEERS PER OBSERVED WINDOW": {
       "comment": "Heading for the Observation Detail bar chart. Each bar is a window with at least one recorded observation; gaps are not zero-filled.",
       "localizations": {
@@ -2925,6 +2915,10 @@
     "What\nwe send": {},
     "The event you joined": {},
     "The event’s identifier, so the organizer knows which event this belongs to.": {},
+    "A fingerprint of the event’s details": {},
+    "A short value computed from the event’s signed details, so the record can be checked against the event you joined.": {},
+    "A random record ID": {},
+    "A new random value for each record, so each record can be told apart.": {},
     "The time window": {},
     "The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background.": {},
     "The anonymous IDs of the devices near you": {},
@@ -2934,6 +2928,7 @@
     "A commitment for this event": {},
     "A value derived from keys for this event. It can support a later ownership check without including your wallet address.": {},
     "A signature from this device": {},
+    "A signature, and the public key that checks it, so a reader can tell whether the record has changed. The key stays the same within one event, so your records from that event can be linked to each other. Each event uses a different key.": {},
     "WHAT WE SEND": {},
     "WHAT WE DON’T SEND": {},
     "Your location": {},

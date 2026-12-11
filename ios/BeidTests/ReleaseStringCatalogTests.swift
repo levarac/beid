@@ -100,6 +100,25 @@ final class ReleaseStringCatalogTests: XCTestCase {
     )
   }
 
+  /// The signed observation carries a random record identifier, a digest of
+  /// the event definition and the per-event signing public key, so the
+  /// What we send list must name them. The privacy policy and the app text
+  /// must say the same thing (docs/app-store/privacy-correspondence.md, C6).
+  func testWhatWeSendListNamesEverySignedField() throws {
+    let strings = try catalog()
+    XCTAssertNil(strings["A signature lets a reader check whether the signed record has changed."])
+    for key in [
+      "A fingerprint of the event’s details",
+      "A short value computed from the event’s signed details, so the record can be checked against the event you joined.",
+      "A random record ID",
+      "A new random value for each record, so each record can be told apart.",
+      "A signature from this device",
+      "A signature, and the public key that checks it, so a reader can tell whether the record has changed. The key stays the same within one event, so your records from that event can be linked to each other. Each event uses a different key."
+    ] {
+      XCTAssertNotNil(strings[key], "Missing catalog entry: \(key)")
+    }
+  }
+
   func testBluetoothOnboardingInstructionsAreInCatalog() throws {
     let strings = try catalog()
     for key in [

@@ -145,6 +145,16 @@ struct WhatWeSendView: View {
           )
           SensingExplainerRule()
           SensingExplainerDetail(
+            title: "A fingerprint of the event’s details",
+            detail: "A short value computed from the event’s signed details, so the record can be checked against the event you joined."
+          )
+          SensingExplainerRule()
+          SensingExplainerDetail(
+            title: "A random record ID",
+            detail: "A new random value for each record, so each record can be told apart."
+          )
+          SensingExplainerRule()
+          SensingExplainerDetail(
             title: "The time window",
             detail: "The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background."
           )
@@ -166,7 +176,7 @@ struct WhatWeSendView: View {
           SensingExplainerRule()
           SensingExplainerDetail(
             title: "A signature from this device",
-            detail: "A signature lets a reader check whether the signed record has changed."
+            detail: "A signature, and the public key that checks it, so a reader can tell whether the record has changed. The key stays the same within one event, so your records from that event can be linked to each other. Each event uses a different key."
           )
           SensingExplainerRule()
 
