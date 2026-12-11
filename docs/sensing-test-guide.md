@@ -23,14 +23,14 @@ Also check the event's validity window (its start and end time). Outside it, joi
 ## 1. Join on iPhone
 
 1. Install Beid (the current TestFlight build, or your own development build).
-2. Open Collection → Sense Event → Enter event code, type `<EVENT_CODE>`, and tap Join event.
+2. On the Now tab, wait until it reads "Not found yet." (about 30 seconds with no joinable event nearby) and tap Enter event code, type `<EVENT_CODE>`, and tap Join event. To skip the wait, open Account (the person icon at the top right) → Join event instead.
 3. If the device is already in another event, leave it first, then join.
 
 ## 2. Broadcast as the venue (one iPhone)
 
 1. On the iPhone that will act as the venue, open Account → Venue broadcast → Scan QR code and scan the venue QR.
 2. Check that the Event ID it shows equals `<EVENT_ID>`.
-3. While it broadcasts, other devices show a nearby-event card in Sense Event and can join from there instead of typing the code.
+3. While it broadcasts, other devices show a nearby-event card on the Now tab and can tap Join there instead of typing the code.
 
 Showing the QR on a computer screen is not a broadcast. The broadcast comes from the iPhone that imported the QR.
 

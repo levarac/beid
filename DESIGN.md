@@ -103,12 +103,16 @@ beid#627, [D-627](docs/decisions/issue-627-flat-2b.md)).** Figma file
   the components.
 - **The 1.1 screen specification** is the authority for **layouts and
   behavior**: Fixed v2 is the base, with v3–v5 deltas applied in order.
-  The final specification wins when an earlier screen disagrees. Now owns
+  The final specification wins when an earlier screen disagrees. Where the
+  shipped 1.1 app differs from it on purpose, the shipped behavior stands
+  and the specification follows later (maintainer decision 2026-12-11,
+  §17 C; the differences are recorded in §§11 and 15). Now owns
   current actions; Records owns saved records and events. On iOS, the
   primary nearby candidate card is the join control (#858, maintainer
   decision 2026-11-23). It becomes tappable after registry verification
-  and retains the 20pt `DS.Radius.nowCard`. Now's DO THIS NOW tile uses
-  Flat 2b fills and a 12pt radius (`DS.Radius.control`).
+  and retains the 20pt `DS.Radius.nowCard`. Now's instruction tile is the
+  specification's DO THIS NOW tile shown without that label, as plain text
+  with no fill or border (`ios/Beid/Views/CollectionHomeView.swift:759`).
   Records shows one Attendance per event, preserving its stored recording
   sessions inside the existing detail routes.
 - The earlier Flat 2b Screens and Liquid Glass-era Fixed layouts are
@@ -2157,7 +2161,10 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   your sensing session at this event. Any saved Record stays in Records on
   this device."; before any Record exists: "This ends your sensing session
   at this event. No Record has been created yet." There is one stop action
-  because the app cannot discard a Record. `Cancel` returns to the
+  because the app cannot discard a Record. The 1.1 screen specification's
+  "Stop and keep record" / "KEEP SENSING" wording is not shipped; this alert
+  is the intended behavior (`ios/Beid/Views/ScanFlowView.swift:85-95`,
+  maintainer decision 2026-12-11, §17 C). `Cancel` returns to the
   unchanged session; `Stop sensing` finalizes the Record and ends
   participation, including participant advertising and relay. Only
   successful durable finalization may show the saved-record screen and say
@@ -2189,11 +2196,24 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   the oldest visible window. The sealed Record view has no wall clock, so
   its rightmost slot is the last observed window and the label reads "END".
   Frame 06 is the only completion screen. Its Done button returns to Now.
-  Record ID, sealing status, event, date, device summary and What we send
-  are available in Record detail. After an explicit stop Now
-  stays quiet: "Sensing stopped" with "Your Record is saved in Records on
-  this device. You can close the app." (or "No Record was created for this
-  session.") and a `Look for events` button. Nearby-event discovery is gated
+  The 1.1 screen specification's frame 07, a sealed screen with WHAT WAS
+  SENT and View collection, is not shipped: the sealed screen has neither
+  control (`ios/Beid/Views/RecordingView.swift:158-193`) and Now carries
+  `View record` and `WHAT WE SEND` instead (maintainer decision 2026-12-11,
+  §17 C). Record ID, sealing status, event, date, device summary and What
+  we send are available in Record detail. After an explicit stop Now shows
+  one of two completion states, chosen in
+  `ios/Beid/Views/CollectionHomeView.swift:159-163`. When the stop saved
+  and signed a Record, Now shows the green saved-Record card
+  (`savedSummary`, `:632-673`): the heading "You're done.", a card reading
+  "RECORD SAVED" with the event name and "Sensing stopped", "You can close
+  the app.", `View record`, `Look for events` and a `WHAT WE SEND` link. In
+  every other case (no Record, or a stored Record that was not signed) Now
+  stays quiet (`stoppedWithoutRecordSummary`, `:590-622`): the headline
+  "Sensing stopped", then "Your Record is saved in Records on this device.
+  You can close the app." with a `VIEW RECORD` link, or "No Record was
+  created for this session.", then a `WHAT WE SEND` link and the `Look for
+  events` button. Nearby-event discovery is gated
   off, across foreground and tab changes, until the person taps `Look for
   events` or joins an event. The one-line Record explanation ("A Record
   lets you revisit what this device observed during a sensing session at an
@@ -2212,12 +2232,23 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   2026-09-03 addendum, which treats this collapse as content the app
   already gets right, with only the screen *count* differing) — and it
   deliberately never shows "Verified" (§10).]**
+- **Session and report detail (11, 12)**: a report linked to an observed
+  window opens the session's observation detail (`ObservationDetailView`)
+  at that window. `ReportDetailView` remains as the report-only fallback
+  when no observed window can be matched
+  (`ios/Beid/Views/EventReportRow.swift:158-174`). The 1.1 screen
+  specification folds Report Detail into the session detail; keeping the
+  fallback is the intended behavior (maintainer decision 2026-12-11,
+  §17 C).
 - **Account (10)**: a full-height `.sheet` containing one `NavigationStack`.
   The root uses the system navigation bar with the inline title **Account**
   and a **Done** toolbar button in `.confirmationAction`; Done dismisses
   the sheet. Pushed destinations use that same stack and the native Back
   button. The `.large` detent belongs to the stack and stays fixed across
-  pushes and pops (beid#851 / #873).
+  pushes and pops (beid#851 / #873; `ios/Beid/Views/AccountSheetView.swift:98`).
+  The 1.1 screen specification draws the Account sheet at the medium
+  detent; the shipped `.large` detent is the intended behavior (maintainer
+  decision 2026-12-11, §17 C).
   Native `List` / `Section` / `NavigationLink` rows replace the drawn arrows,
   row dividers and overlay Done (maintainer decision 2026-11-24, beid#839).
   Navigation chrome follows Apple's [toolbar guidance](https://developer.apple.com/design/human-interface-guidelines/toolbars):
@@ -2295,6 +2326,55 @@ visual language).
 > Android rescue-path screen should reuse or avoid, or which platform's
 > shape any future convergence follows; see
 > `docs/decisions/issue-339-design-md-android-scope.md`.
+
+**Screen-specification items not in 1.1.** The 1.1 screen specification
+draws the items below and the 1.1 app does not build them (maintainer
+decision 2026-12-11, §17 C). Agents MUST NOT add them without a new
+decision. Each line names its tracking issue, or says none.
+
+- The DO THIS NOW label and the FROM THE ORGANIZER tile on Now. The
+  instruction tile has no label
+  (`ios/Beid/Views/CollectionHomeView.swift:759`) and the event name and
+  registration dates sit on the candidate card (`registrationPeriod`, `:767`).
+  The organizer tile is out of scope by maintainer decision. Tracking issue:
+  none.
+- Record detail (09), fourth rung "captured" versus "receipt": the ladder
+  ends at THIRD-PARTY RESULT with no captured state
+  (`ios/Beid/Views/ItemDetailView.swift:328-331`). Tracking issue: none.
+- Event detail (08d), the empty message about verified reports: Event detail
+  has only its "RECORDS · 0" / "No records are stored for this event."
+  branch (`ios/Beid/Views/EventDetailView.swift:201-202`). Tracking issue:
+  none.
+- Participant entry by QR, link or paste (13): the code sheet takes typed
+  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:160`, `:253`);
+  QR scanning exists only under Organizer tools. Tracking issue:
+  dispatch#42 (milestone v2.0).
+- Venue key screen (14c): the venue device holds a signed pack and no key
+  (`ios/Beid/Views/OrganizerToolsView.swift:194-201`). Tracking issue:
+  none open; beid#702 (closed) made the screen show the pack.
+- The review entry and the "review data" marker: a Release build has no
+  such entry because demo mode is hard-wired off
+  (`ios/Beid/Sensing/SensingCoordinator.swift:1439-1442`). Tracking issue:
+  dispatch#61.
+- The wallet set (the explainer, Account states 10b, 10d and 10e, multiple
+  wallets, the binding sheet during recording, the "Bound to wallet" label):
+  out until 2.0 by maintainer decision; Account has no wallet rows
+  (`ios/Beid/Views/AccountSheetView.swift:7`). Tracking issues: beid#63,
+  beid#197 and dispatch#34 (all milestone v2.0).
+- The unmet screen (N4) and the keep-open screens (05f, 04-3b): the app
+  stays on the Now sensing panel until Stop and has no threshold-based
+  transition (§11, Sensing detail). Tracking issue: none.
+- The rescue screen (05g): not built. Tracking issue: beid#23, which
+  records the constraints a future rescue-path screen must follow.
+- Tap-a-dot on the radar and the window bars (09b): neither has a tap
+  action (`ios/Beid/Views/SensingRadarView.swift`,
+  `ios/Beid/Views/SensingView.swift:929-1039`). Tracking issue: none.
+- Contributor and named records: the app shows one "Record". Tracking
+  issues: beid#82 and dispatch#28.
+- Live Activity during sensing: the app uses no ActivityKit. Tracking
+  issue: beid#62.
+- The organizer live view, a Web surface in the specification: not an app
+  screen. Tracking issue: none.
 
 ### Regular-width screen plan (iOS, #894)
 
@@ -2870,6 +2950,9 @@ lives in `AGENTS.md`.
 
 - On iOS, Welcome uses the exact headline "Record you were there." and subtitle
   "Nearby devices say hello to each other, and keep a note anyone can verify."
+  The 1.1 screen specification's subtitle begins "Your phones say hello";
+  the shipped wording (`ios/Beid/Views/WelcomeView.swift:45`) is the
+  intended one (maintainer decision 2026-12-11, §17 C).
   Android uses the exact line "Record you were there." (`welcome_subtitle`)
   beneath the app name. These are the approved Welcome exceptions to the general
   presence-copy caution. Other copy describes observations, explicit joining
@@ -3318,6 +3401,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-11-24 | **Stop alert and quiet Now after Stop** (maintainer decision [beid#892](https://github.com/levarac/beid/issues/892)): one stop action, `Look for events` gates nearby-event discovery after an explicit stop, Record explained once where first met. Adopted |
 | 2026-11-24 | **Bounded live-session panels** (maintainer decision [beid#883](https://github.com/levarac/beid/issues/883)): Now and every Sensing phase use the same radius-20 ink panel on a light page. Page and system bar appearance never switch with the phase. Stop uses the light-page primary style outside scrolling content. The radar is reduced inside the panel to keep measurements readable; larger text scrolls above the fixed Stop footer. This supersedes full-screen sensing ink in §§5/14 and extends §9's Now card to Sensing. iOS-only implementation; Android's native surface is outside this assigned change. | Adopted |
 | 2026-11-26 | **Single completion** ([beid#898](https://github.com/levarac/beid/issues/898)): keep the sealed ink card in frame 06, return to Now on Done, and retire the separate frame 07. Record detail retains the ID and disclosure. | Adopted — maintainer decision and deviation from the two-screen Figma flow |
+| 2026-12-11 | **Shipped 1.1 differs from the screen specification on purpose** (maintainer decision): where the 1.1 app and the 1.1 screen specification disagree, the shipped behavior is the intended one. Design adjustments are made in code and recorded in this file; the specification follows later. Recorded: the Account sheet's `.large` detent and the one-step "Stop sensing?" alert (§11), no separate frame 07 after Stop, with Now carrying `View record` and `WHAT WE SEND` (§11), the Welcome subtitle "Nearby devices say hello…" (§15), `ReportDetailView` kept as the report-only fallback (§11). The organizer tile is out of scope, and the wallet set is out until 2.0. The specification's items that the app does not build are listed in §11, "Screen-specification items not in 1.1" | Adopted — maintainer decision |
 
 ### D. Deprecated patterns
 
@@ -3372,10 +3456,14 @@ have no outline. Cards grow with their content, so Accessibility sizes wrap
 instead of clipping.
 
 The state headline is separate from the navigation title. Sensing keeps the
-name inside its card so all states use a consistent state headline. Unlike
-the Figma examples, signal loss is the actual resumable native phase; no
-mutual count, threshold, fabricated fraction, progress bar, or sealed-phone
-instruction is shown. Code entry appears after the existing 30-second
+name inside its card so all states use a consistent state headline. Signal
+loss is a resumable native phase (`resumeSensing()`), but only demo code
+and DEBUG capture arguments set it: real signal-loss detection does not
+exist, so a Release build never enters it
+(`ios/Beid/Sensing/SensingCoordinator.swift:3310` and `:5795`; demo mode is
+hard-wired off in Release, `:1439-1442`). Unlike the Figma examples, it
+shows no mutual count, threshold, fabricated fraction, progress bar, or
+sealed-phone instruction. Code entry appears after the existing 30-second
 visible, uninterrupted no-joinable-candidate interval, not 20 seconds.
 Existing event selection, additional candidate ordering, Record navigation,
 and post-stop discovery hold remain in place. A missing or unsigned Record
@@ -3388,12 +3476,14 @@ last five minutes when that source is available, alongside the shared
 cumulative device count. Signal loss shows the frozen phase count instead of
 letting a live five-minute count decay while the phase is paused.
 
-The v2 Now review keeps one filled green card for a saved Record, with the
-event name and a small stopped status; the next sentence and two equal-height
-actions follow it. The unsigned or missing-Record stop presentation remains
-separate. Bluetooth-off guidance has one Settings action. A joinable event
-uses its existing candidate card without a second listening strip; the fallback
-uses a search symbol and its own status text. Signal loss (an amber
+The v2 Now review keeps one filled green card for a saved and signed Record,
+with the event name and a small stopped status; the next sentence, two
+equal-height actions and a `WHAT WE SEND` link follow it. The unsigned or
+missing-Record stop presentation remains separate: the quiet "Sensing
+stopped" state described in §11 (Sensing detail). Bluetooth-off guidance has
+one Settings action. A joinable event uses its existing candidate card
+without a second listening strip; the fallback uses a search symbol and its
+own status text. Signal loss (an amber
 fill since #916) directs the person through Sensing details to Try again;
 the phase does not resume merely because a signal returns. Sensing metric
 labels use white on ink for small-text contrast, signal loss labels use ink on
