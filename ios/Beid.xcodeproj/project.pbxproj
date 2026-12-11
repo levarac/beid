@@ -94,6 +94,7 @@
 		38460E1F17ADDE4D3FCBEADF /* EventGrouping.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAE9AB6A36B71BDF979C1435 /* EventGrouping.swift */; };
 		388685E3B16428D9AAE11A8D /* LocalizationContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C637EA719C58481853B15B91 /* LocalizationContractTests.swift */; };
 		38CAD17D57D299FA7D965524 /* VenueLinkScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE92EF984D449CFC86F97459 /* VenueLinkScannerView.swift */; };
+		38D643FFF954AEAA4F287106 /* VenueBroadcastStaleEventTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D34E1A968CF9FE5EEE5332C /* VenueBroadcastStaleEventTests.swift */; };
 		39632B3CB8EDD1E05434D435 /* EventIdentityVerificationPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23F7FC4FB9C8848377685B64 /* EventIdentityVerificationPresentationTests.swift */; };
 		3986D296F3763566A550747B /* FirstUploadNoticeUITestFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 623E798EE27277A5C123858B /* FirstUploadNoticeUITestFixture.swift */; };
 		3997E2D0E7F054A9A7753D36 /* BluetoothOffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80A94378B0116CC976961AC /* BluetoothOffView.swift */; };
@@ -618,6 +619,7 @@
 		8ABA042646511204A60C7584 /* NodeSignalStrengthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeSignalStrengthTests.swift; sourceTree = "<group>"; };
 		8B0104638BEAF63737710AD8 /* BluetoothDeniedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothDeniedView.swift; sourceTree = "<group>"; };
 		8D10C774A75E6C5C0BC285B0 /* SensingRadarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensingRadarView.swift; sourceTree = "<group>"; };
+		8D34E1A968CF9FE5EEE5332C /* VenueBroadcastStaleEventTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenueBroadcastStaleEventTests.swift; sourceTree = "<group>"; };
 		8D7E4363D6595156BB5B3C21 /* BeidUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BeidUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8DA490755BC3B306FAD46598 /* ReportSubmissionGoldenBytesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportSubmissionGoldenBytesTests.swift; sourceTree = "<group>"; };
 		8EAEB0CA3E864A05492129FB /* SessionAggregateExposureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionAggregateExposureTests.swift; sourceTree = "<group>"; };
@@ -1220,6 +1222,7 @@
 				4D9F696212F672B3606DBF8C /* SupportDiagnosticsTests.swift */,
 				073343A772343404F8CB63FC /* UnsentWindowLedgerRuntimeTests.swift */,
 				99B4FA5BD564665A2C992A91 /* UnsentWindowLedgerStoreTests.swift */,
+				8D34E1A968CF9FE5EEE5332C /* VenueBroadcastStaleEventTests.swift */,
 				23D891FA92885297F5C4D602 /* VenueDeviceAssignmentStoreTests.swift */,
 				C4B72321D5649C6DAE0C3B30 /* VenueDeviceBroadcastingTests.swift */,
 				79956B9713B57740F9E34243 /* VenueDeviceOrganizerViewModelTests.swift */,
@@ -1807,6 +1810,7 @@
 				2D6E9F774C3FD419EB1FF518 /* SupportDiagnosticsTests.swift in Sources */,
 				FE97778E6153557B7BC06582 /* UnsentWindowLedgerRuntimeTests.swift in Sources */,
 				7751E6264525D31A67AB8F79 /* UnsentWindowLedgerStoreTests.swift in Sources */,
+				38D643FFF954AEAA4F287106 /* VenueBroadcastStaleEventTests.swift in Sources */,
 				2A1A2B29FD3D174FEB86910F /* VenueDeviceAssignmentStoreTests.swift in Sources */,
 				28E75B406BEB88F153F41935 /* VenueDeviceBroadcastingTests.swift in Sources */,
 				2C4CD8555EE587E369D6BF79 /* VenueDeviceOrganizerViewModelTests.swift in Sources */,
