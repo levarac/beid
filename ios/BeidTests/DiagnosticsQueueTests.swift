@@ -410,6 +410,51 @@ final class DiagnosticsQueueTests: XCTestCase {
     XCTAssertEqual(try events(second).map { $0["kind"] as? String }, ["background"])
   }
 
+  func testWireClockUsesTimeSinceEnableAcrossBatchesAndResetsWithNewConsent() throws {
+    var now = DiagnosticsTimestamp(wall: 1_800_000_000_000, monotonic: 987_654_321)
+    let queue = DiagnosticsQueue(directory: directory, clock: { now })
+    try queue.enable(code: firstCode)
+    now = .init(wall: now.wall + 70, monotonic: now.monotonic + 70)
+    queue.record(.lifecycle(.foreground))
+    now = .init(wall: now.wall + 31, monotonic: now.monotonic + 30)
+    queue.record(.lifecycle(.background))
+    let first = try XCTUnwrap(queue.nextBatch())
+    let clock = try XCTUnwrap(json(first)["clock_sync"] as? [String: Any])
+    XCTAssertEqual(clock["wall_ms"] as? Int64, 1_800_000_000_070)
+    XCTAssertEqual(clock["monotonic_ms"] as? Int64, 70)
+    XCTAssertEqual(try events(first).map { $0["monotonic_ms"] as? Int64 }, [70, 100])
+    XCTAssertTrue(queue.removeBatch(first.id))
+
+    let restored = DiagnosticsQueue(directory: directory, clock: { now })
+    now = .init(wall: now.wall + 50, monotonic: now.monotonic + 50)
+    restored.record(.lifecycle(.foreground))
+    let second = try XCTUnwrap(restored.nextBatch())
+    let nextClock = try XCTUnwrap(json(second)["clock_sync"] as? [String: Any])
+    XCTAssertEqual(nextClock["monotonic_ms"] as? Int64, 150)
+    XCTAssertEqual(try events(second).first?["monotonic_ms"] as? Int64, 150)
+
+    try restored.revoke()
+    try restored.enable(code: secondCode)
+    restored.record(.lifecycle(.foreground))
+    let fresh = try XCTUnwrap(restored.nextBatch())
+    let freshClock = try XCTUnwrap(json(fresh)["clock_sync"] as? [String: Any])
+    XCTAssertEqual(freshClock["monotonic_ms"] as? Int64, 0)
+    XCTAssertEqual(try events(fresh).first?["monotonic_ms"] as? Int64, 0)
+  }
+
+  func testWireClockStartsAgainAfterMonotonicClockResets() throws {
+    var now = DiagnosticsTimestamp(wall: 1_800_000_000_000, monotonic: 500_000)
+    let queue = DiagnosticsQueue(directory: directory, clock: { now })
+    try queue.enable(code: firstCode)
+    now = .init(wall: now.wall + 100_000, monotonic: 8_000)
+    let restored = DiagnosticsQueue(directory: directory, clock: { now })
+    restored.record(.lifecycle(.foreground))
+    let batch = try XCTUnwrap(restored.nextBatch())
+    let clock = try XCTUnwrap(json(batch)["clock_sync"] as? [String: Any])
+    XCTAssertEqual(clock["monotonic_ms"] as? Int64, 0)
+    XCTAssertEqual(try events(batch).first?["monotonic_ms"] as? Int64, 0)
+  }
+
   func testClockCorrectionStartsNewBatchAndExpiresAfterClockJump() throws {
     var now = DiagnosticsTimestamp(wall: 1_795_676_400_000, monotonic: 9_000)
     let queue = DiagnosticsQueue(directory: directory, clock: { now })
