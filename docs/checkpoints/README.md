@@ -58,11 +58,13 @@ type-system formalities for non-null constructor parameters and are unreachable
 once the predicate passed, because the predicate rejects those same three nil
 cases first at `:266-273`, ahead of `return ELIGIBLE` at `:283`.
 
+Both tables cover the pre-join idle state (`.idle` on iOS, `Idle` on Android).
+
 **inputs that determine the observable — iOS** (`ios/Beid/Views/SensingView.swift:67-82`)
 
 | observable part | source |
 | --- | --- |
-| tappable | `verifiedJoin != nil` — shared |
+| tappable | `isPreJoin && card.joinActionEventCodeHashHex != nil` (`SensingView.swift:125-127`, `:162-165`, `:249`), with the action hash present when `card.eventIdHex != nil` (`:42-44`) |
 | `eventIdHex` | `verifiedJoin?.eventIdHex` — shared |
 | `displayValidFromEpochSeconds` / `displayValidUntilEpochSeconds` | `candidate.definitionValidFromEpochSeconds` / `...ValidUntil...` when `verifiedJoin != nil`, otherwise `nil` (`SensingView.swift:78-83`) |
 
@@ -86,21 +88,20 @@ snapshot supplies the displayed bounds.
 | `joinable` | `nearbyCandidateJoinEligibility(...) == ELIGIBLE` — shared |
 | `eventIdHex` | `verifiedMetadataByHash[...]?.takeIf { joinable }?.eventIdHex` — **native map** |
 | validity window | same native map entry |
-| tappable | `EventJoinScreen.kt:356` — `card.eventIdHex != null`, i.e. transitively the native map |
+| tappable | `enabled && card.eventIdHex != null` (`EventJoinScreen.kt:356`), where `enabled` is `sessionState is EventJoinUiState.Idle` (`:210`) |
 
 `verifiedMetadataByHash` is a native mutable map declared at
 `NearbyEventDiscoverySession.kt:124`, with its own independent lifecycle:
 written `:442`, removed `:444`, cleared `:250`, expiry-pruned `:358`,
 liveness-pruned `:363`.
 
-**unmatched conditions**: **yes — one, on Android.** The card's identity,
-window and enablement pass through `verifiedMetadataByHash` in addition to the
-shared verdict. iOS has no counterpart. Android therefore requires
-shared-`ELIGIBLE` **and** a present native map entry; iOS requires
-shared-`ELIGIBLE` alone. Whenever the native map and the shared snapshot
-disagree — the map pruned at `:358`/`:363` while the shared decision still
-answers `ELIGIBLE` — Android shows a disabled card where iOS shows an enabled
-one.
+**unmatched conditions**: **yes — one, on Android.** In the pre-join idle state,
+the card's identity, window and enablement pass through `verifiedMetadataByHash`
+in addition to the shared verdict. Android therefore requires shared-`ELIGIBLE`
+**and** a present native map entry. iOS requires shared-`ELIGIBLE` alone.
+Whenever the native map and the shared snapshot disagree — the map pruned at
+`:358`/`:363` while the shared decision still answers `ELIGIBLE` — Android
+shows a disabled card where iOS shows an enabled one.
 
 **severity, stated precisely**: the *structural* divergence is confirmed by
 construction, read on both platforms at `bb8b663`. A reachable path is **traced
@@ -117,9 +118,9 @@ this record as a reproduced defect.
    keeps its registry record. Android drops its own map entry at
    `NearbyEventDiscoverySession.kt:363`.
 3. On re-observation before the next TTL sweep, a fresh source is added
-   (`:615-634`) and the retained registry record is left alone — only
-   `LOOKUP_UNAVAILABLE` is reset (`:636-638`). The rebuilt candidate carries the
-   retained status, event id, digest, block hash and window, so
+   without changing the registry (`:615-634`). The `LOOKUP_UNAVAILABLE` reset
+   applies only to an existing source (`:635-638`). The rebuilt candidate carries
+   the retained status, event id, digest, block hash and window, so
    `nearbyCandidateJoinEligibility` answers `ELIGIBLE` again.
 4. `beginNearbyEventRegistryResolutionFromHex` returns null because
    `record.status != UNRESOLVED` (`:676`). `updateVerifiedCard` has exactly one
@@ -147,16 +148,16 @@ second at the edge of a validity window (`RegistryVerifiedJoinContext.kt:280-283
 **result**: `owner ruling required`. Which platform is correct is a product
 decision, not a reviewer's call. The two candidate rulings:
 
-1. the shared verdict is the whole answer, and Android should read identity and
-   window from the shared candidate as iOS does — `verifiedMetadataByHash`
+1. the shared verdict is the whole answer, and Android should derive identity and
+   window from the shared snapshot as iOS does — `verifiedMetadataByHash`
    becomes a cache, never a gate;
 2. the native map encodes a real additional requirement, in which case it
    belongs in the shared decision so both platforms enforce it.
 
-Ruling 1 is the one the Ownership boundary already implies: the three values are
-available on the shared candidate (`NearbyEventDiscovery.kt:113`, `:938-939`) and
-iOS reads them there (`SensingView.swift:77-82`). Recorded as a recommendation,
-not a decision.
+Ruling 1 follows from the Ownership boundary. The three values are available
+on the shared candidate (`NearbyEventDiscovery.kt:113`, `:938-939`). iOS reads
+the event ID through `verifiedJoin` and the validity window from the candidate
+(`SensingView.swift:77-83`). Recorded as a recommendation.
 
 This is the same question `beid#454` asks, reached by a different route than
 that issue describes.
@@ -179,7 +180,7 @@ concluded "no divergence," because both traced *forward* from the shared call
 and stopped when the shared functions proved equivalent. The divergence is
 downstream of that, in native consumption.
 
-`AGENTS.md:137` already states the hazard: "Shared tests alone also do not
+`AGENTS.md:242-243` already states the hazard: "Shared tests alone also do not
 prove that either app calls the shared implementation." Two reviewers walked
 into it anyway, within an hour, on the very issue about catching this class.
 That is why this field traces **backward from the observable** and demands
