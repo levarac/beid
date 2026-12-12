@@ -26,6 +26,54 @@ final class DiagnosticsQueueTests: XCTestCase {
   }
 
   @MainActor
+  func testUnavailableUploadCannotActivateOrRestoreConsent() throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    let unavailable = DiagnosticsController(queue: queue, upload: nil)
+    XCTAssertThrowsError(try unavailable.enable(code: firstCode))
+    XCTAssertFalse(unavailable.isEnabled)
+    XCTAssertFalse(queue.isEnabled)
+
+    try queue.enable(code: secondCode)
+    queue.record(.lifecycle(.foreground))
+    queue.seal()
+    let restored = DiagnosticsController(queue: DiagnosticsQueue(directory: directory), upload: nil)
+    XCTAssertFalse(restored.isEnabled)
+    XCTAssertFalse(DiagnosticsQueue(directory: directory).isEnabled)
+  }
+
+  @MainActor
+  func testTerminalRejectionsStopSharingAndPurgeQueuedData() async throws {
+    for status in [401, 404, 410, 422] {
+      let location = directory.appendingPathComponent(String(status))
+      let queue = DiagnosticsQueue(directory: location)
+      let attempted = expectation(description: "Received response")
+      let controller = DiagnosticsController(queue: queue) { _ in
+        attempted.fulfill()
+        return status
+      }
+      try controller.enable(code: firstCode)
+      controller.record(.lifecycle(.foreground))
+      controller.flush()
+      await fulfillment(of: [attempted], timeout: 1)
+      XCTAssertFalse(controller.isEnabled, "HTTP \(status)")
+      XCTAssertNil(queue.nextBatch())
+      XCTAssertFalse(DiagnosticsQueue(directory: location).isEnabled)
+    }
+  }
+
+  func testRevokedRunCannotBeReusedAcrossRestartsOrAfterAnotherRun() throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    try queue.enable(code: firstCode)
+    try queue.revoke()
+    let restored = DiagnosticsQueue(directory: directory)
+    XCTAssertThrowsError(try restored.enable(code: firstCode))
+    XCTAssertThrowsError(try restored.enable(code: firstCode.prefix(37) + String(repeating: "ef", count: 32)))
+    try restored.enable(code: secondCode)
+    try restored.revoke()
+    XCTAssertThrowsError(try DiagnosticsQueue(directory: directory).enable(code: firstCode))
+  }
+
+  @MainActor
   func testConsentOffAndSynchronousRevocationBeforeDispatchNeverCallUpload() async throws {
     let queue = DiagnosticsQueue(directory: directory)
     let uploadCalled = expectation(description: "Upload called without current consent")
