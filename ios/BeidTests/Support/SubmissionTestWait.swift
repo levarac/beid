@@ -8,6 +8,12 @@ enum SubmissionTestWait {
   // after the server sees it. Ten seconds was insufficient on macos-26.
   static let timeout: TimeInterval = 30
 
+  /// A hang guard, not a budget. Use it only where the awaited condition is
+  /// one the code under test always reaches on its own (it settles with either
+  /// outcome), so a passing run never depends on how fast the host verifies
+  /// signatures and a wrong outcome is reported as soon as the code settles.
+  static let hangGuard: TimeInterval = 300
+
   /// Yield while observing progress, with a monotonic deadline rather than an
   /// iteration count. A successful operation never pays the full timeout.
   @MainActor

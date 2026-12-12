@@ -4,8 +4,8 @@
 import BeidSharedKit
 import SwiftUI
 
-/// The steady `.recording` phase. Frame 07 is reached only after a successful
-/// stop and the sealed frame 06, so recording never claims collection is done.
+/// The steady `.recording` phase. The sealed frame 06 is shown after a
+/// successful stop.
 struct RecordingView: View {
   @ObservedObject var sensing: SensingCoordinator
   let event: EventSession
@@ -26,6 +26,7 @@ struct RecordingView: View {
       sensing: sensing,
       event: event,
       presentation: .steady,
+      recordCreated: sensing.currentRecordIsStored,
       diagnosticCaption: diagnosticCaption,
       onRetryVerification: onRetryVerification
     )
@@ -83,15 +84,32 @@ struct SensingSealedSnapshot {
 /// The Sigil is the record's stored presence (beid#653), or the neutral ring
 /// when there is none (screenshot tours pass none). Neither path fabricates
 /// nodes or strands from aggregate counts.
+///
+/// In regular width the Sigil sits beside the facts when the panel holds
+/// both (beid#894); otherwise they stack in the readable column. One
+/// `AnyLayout` keeps both views' identity across the change, and Done stays
+/// in the navigation bar, outside either pane.
 struct SensingSealedView: View {
   let snapshot: SensingSealedSnapshot
   /// This record's stored Sigil input; `nil` keeps the ring.
   var sigilInput: BeidSharedKit.sigil.SigilInput? = nil
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  /// The narrowest facts column placed beside the Sigil.
+  @ScaledMetric(relativeTo: .body) private var factsMinimumWidth: CGFloat = 260
 
   var body: some View {
-    GeometryReader { _ in
+    GeometryReader { geometry in
+      let sideBySide = Self.placesSigilBesideFacts(
+        containerWidth: geometry.size.width,
+        isRegularWidth: horizontalSizeClass == .regular,
+        isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
+        factsMinimumWidth: factsMinimumWidth
+      )
       ScrollView {
-        BeidAdaptiveContent {
+        BeidAdaptiveContent(
+          regularMaxWidth: sideBySide ? DS.Layout.collectionContentMaxWidth : DS.Layout.stateContentMaxWidth
+        ) {
           BeidLiveSessionPanel {
             VStack(alignment: .leading, spacing: 0) {
               Text(verbatim: snapshot.event.name)
@@ -106,43 +124,16 @@ struct SensingSealedView: View {
                 .foregroundStyle(DS.Color.textSecondaryOnInk)
                 .padding(.top, DS.Space.s)
 
-              RecordSigilSlot(input: sigilInput, placement: .sensingSealed, isDeviceRecord: true)
-                .frame(maxWidth: .infinity)
-                .padding(.top, DS.Space.xl)
-
-              Spacer(minLength: DS.Space.l)
-              SensingWindowBars(
-                aggregate: snapshot.aggregate,
-                endsSession: true,
-                firstSightingAt: snapshot.demoBarsFirstSightingAt,
-                sealedDemo: snapshot.isDemo
-              )
-
-              Rectangle()
-                .fill(DS.Color.strokeHairlineOnInk)
-                .frame(height: DS.Size.hairline)
-                .padding(.top, DS.Space.l)
-
-              metrics
-                .padding(.top, DS.Space.m)
-
-              Spacer(minLength: DS.Space.m)
-              VStack(alignment: .leading, spacing: DS.Space.s) {
-                Text("DONE · YOU CAN CLOSE THE APP")
-                  .beidTextStyle(DS.Font.Library.labelMono10)
-                  .foregroundStyle(DS.Color.labelOnActionPrimary)
-                Text("Your record is saved on this device. You'll find it in Records.")
-                  .beidTextStyle(DS.Font.Library.body13)
-                  .foregroundStyle(DS.Color.textSecondaryOnInk)
-                Text("record.explainer", comment: "One-line explanation of what a Record is, shown where people first meet one.")
-                  .beidTextStyle(DS.Font.Library.body13)
-                  .foregroundStyle(DS.Color.textSecondaryOnInk)
-                  .accessibilityIdentifier("scan.sealed.explainer")
+              let layout = sideBySide
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.l))
+              layout {
+                RecordSigilSlot(input: sigilInput, placement: .sensingSealed, isDeviceRecord: true)
+                  .frame(maxWidth: sideBySide ? nil : .infinity)
+                facts
+                  .frame(maxWidth: .infinity, alignment: .leading)
               }
-              .padding(DS.Space.m)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .background(DS.Color.strokeHairlineOnInk, in: RoundedRectangle(cornerRadius: DS.Radius.card))
-              .padding(.vertical, DS.Space.l)
+              .padding(.top, DS.Space.xl)
             }
           }
           .padding(.horizontal, DS.Space.pageMargin)
@@ -152,6 +143,54 @@ struct SensingSealedView: View {
     }
     .beidScreenBackground(DS.Color.surfaceCanvas)
     .accessibilityIdentifier("scan.sealed")
+  }
+
+  /// Regular width and a panel, capped at the collection width less the page
+  /// margin and panel inset on each side, that holds the Sigil, the gutter
+  /// and the facts' minimum. Accessibility text sizes always stack.
+  static func placesSigilBesideFacts(
+    containerWidth: CGFloat, isRegularWidth: Bool, isAccessibilitySize: Bool, factsMinimumWidth: CGFloat
+  ) -> Bool {
+    guard isRegularWidth, !isAccessibilitySize else { return false }
+    let paneWidth = min(containerWidth, DS.Layout.collectionContentMaxWidth) - 2 * (DS.Space.pageMargin + DS.Space.m)
+    return paneWidth >= DS.Size.sensingSealedSigil + DS.Space.l + factsMinimumWidth
+  }
+
+  private var facts: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      SensingWindowBars(
+        aggregate: snapshot.aggregate,
+        endsSession: true,
+        firstSightingAt: snapshot.demoBarsFirstSightingAt,
+        sealedDemo: snapshot.isDemo
+      )
+
+      Rectangle()
+        .fill(DS.Color.strokeHairlineOnInk)
+        .frame(height: DS.Size.hairline)
+        .padding(.top, DS.Space.l)
+
+      metrics
+        .padding(.top, DS.Space.m)
+
+      VStack(alignment: .leading, spacing: DS.Space.s) {
+        Text("DONE · YOU CAN CLOSE THE APP")
+          .beidTextStyle(DS.Font.Library.labelMono10)
+          .foregroundStyle(DS.Color.labelOnActionPrimary)
+        Text("Your record is saved on this device. You'll find it in Records.")
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textSecondaryOnInk)
+        Text("record.explainer", comment: "One-line explanation of what a Record is, shown where people first meet one.")
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textSecondaryOnInk)
+          .accessibilityIdentifier("scan.sealed.explainer")
+      }
+      .padding(DS.Space.m)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(DS.Color.strokeHairlineOnInk, in: RoundedRectangle(cornerRadius: DS.Radius.card))
+      .padding(.vertical, DS.Space.l)
+      .padding(.top, DS.Space.m)
+    }
   }
 
   private var observedWindowCount: Int {

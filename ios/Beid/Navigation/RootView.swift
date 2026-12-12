@@ -26,14 +26,23 @@ struct RootView: View {
     }
     // Home's visible tab/destination owns its state-colored backing instead.
     .beidScreenBackground(DS.Color.surfaceCanvas, updatesBacking: coordinator.screen != .home)
-    .modifier(OwnerKeyRestorationNoticePresenter(
-      sensingCoordinator: coordinator.sensingCoordinator
-    ))
-    .modifier(OwnerKeyFailurePresenter(sensingCoordinator: coordinator.sensingCoordinator))
-    .modifier(EventSigningKeyFailurePresenter(
-      sensingCoordinator: coordinator.sensingCoordinator,
-      isActive: coordinator.canPresentRootEventSigningKeyFailure
-    ))
+    // SwiftUI presents only the outermost `.alert` modifier on a view, so the
+    // three alert presenters cannot be stacked on this one: the two owner-key
+    // alerts below would never appear. Each gets its own host view.
+    .background {
+      EmptyView().modifier(OwnerKeyRestorationNoticePresenter(
+        sensingCoordinator: coordinator.sensingCoordinator
+      ))
+    }
+    .background {
+      EmptyView().modifier(OwnerKeyFailurePresenter(sensingCoordinator: coordinator.sensingCoordinator))
+    }
+    .background {
+      EmptyView().modifier(EventSigningKeyFailurePresenter(
+        sensingCoordinator: coordinator.sensingCoordinator,
+        isActive: coordinator.canPresentRootEventSigningKeyFailure
+      ))
+    }
     .modifier(FirstUploadNoticePresenter(
       coordinator: coordinator, sensingCoordinator: coordinator.sensingCoordinator
     ))
@@ -77,40 +86,47 @@ private struct FirstUploadNoticePresenter: ViewModifier {
 
 private struct FirstUploadNoticeView: View {
   @ObservedObject var sensingCoordinator: SensingCoordinator
-  @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: DS.Space.m) {
-          Text("Before your first upload")
+          Text("Before beid sends observations")
             .font(DS.Font.sectionTitle)
             .accessibilityAddTraits(.isHeader)
           Text("The event operator receives signed observations that participating devices make of one another with their sensors. Raw observations are available through a public verification API. Others can use them to reconstruct a graph of pseudonymous devices within the event.")
           Text("Device counts and observed relationships are public even at small events. These records show what nearby devices observed about one another. They do not establish that a person attended.")
           Text("Records stay on your device until you delete the local data or delete the app. Backups may retain a copy, depending on your settings.")
-          Text("Deleting a Record on your device or deleting the app does not delete observations you already sent. The event operator has no automatic deletion period. We cannot guarantee removal of sent records, third-party copies, or records on public chains.")
+          Text("Deleting a Record on your device or deleting the app does not delete observations you already sent. For events that use the Levarac observation operator, there is currently no automatic deletion period. Other operators set their own retention and may also keep observations indefinitely. We cannot guarantee removal of sent records, third-party copies, or records on public chains.")
           Text("For access or deletion requests, contact hi@levarac.org.")
-          Link("Privacy Policy", destination: URL(string: "https://levarac.org/privacy")!)
-            .accessibilityIdentifier("firstUpload.privacyPolicy")
-          Button("Continue") {
-            sensingCoordinator.continueAfterFirstUploadNotice()
-            dismiss()
+          // The design-system text control (mono uppercase with a trailing
+          // arrow and a 44 pt hit region), so the link no longer reads as body
+          // text. It stays a SwiftUI Link and opens the system browser.
+          Link(destination: URL(string: "https://levarac.org/privacy")!) {
+            BeidTextControlLabel("Privacy Policy", glyph: .trailing("→", announcing: "Privacy Policy"))
           }
-          .buttonStyle(.borderedProminent)
-          .accessibilityIdentifier("firstUpload.continue")
+          .accessibilityIdentifier("firstUpload.privacyPolicy")
+          Text("""
+            Allow sending to send your saved observations, and future ones, to the event operator. \
+            Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. \
+            Observations sent after the event ends may not be accepted.
+            """)
+          Text("""
+            This permission applies across events. \
+            beid can send each event's observations to its operator without asking again on this device.
+            """)
+          Button("Allow sending", action: sensingCoordinator.continueAfterFirstUploadNotice)
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("firstUpload.continue")
+          Button("Not now", action: sensingCoordinator.dismissFirstUploadNotice)
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("firstUpload.close")
         }
         .frame(maxWidth: 600, alignment: .leading)
         .padding()
       }
       .accessibilityIdentifier("firstUpload.notice")
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Close") { dismiss() }
-            .accessibilityIdentifier("firstUpload.close")
-        }
-      }
     }
   }
 }

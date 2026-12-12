@@ -33,8 +33,9 @@ final class FlatScreenshotTourD: XCTestCase {
     let originalFrame = accountBar.frame
     app.buttons["Organizer tools"].tap()
     app.buttons["organizer.venueBroadcast"].assertHittable()
-    let bar = app.navigationBars.firstMatch
+    let bar = app.navigationBars["Organizer tools"]
     XCTAssertTrue(bar.staticTexts["Organizer tools"].exists)
+    XCTAssertFalse(app.staticTexts["Organizer"].exists, "The navigation title is the page title")
     XCTAssertEqual(bar.frame.minY, originalFrame.minY, accuracy: 1)
     XCTAssertEqual(bar.frame.width, originalFrame.width, accuracy: 1)
     XCTAssertFalse(bar.buttons["Done"].exists)
@@ -71,22 +72,45 @@ final class FlatScreenshotTourD: XCTestCase {
     app.navigationBars["Account"].buttons["Done"].assertHittable()
   }
 
-  func testAccountSheetKeepsItsHeightWhenOpeningOrganizerTools() {
+  func testAccountSheetKeepsItsHeightWhenOpeningOrganizerTools() throws {
     openAccount()
-    let done = app.navigationBars["Account"].buttons["Done"]
-    done.assertHittable()
-    let accountTop = app.navigationBars["Account"].frame.minY
-    let viewport = app.windows.firstMatch.frame
-    XCTAssertLessThan(accountTop, viewport.minY + viewport.height / 4,
-                      "Account should open at full height")
+    let accountBar = app.navigationBars["Account"]
+    accountBar.buttons["Done"].assertHittable()
+    let window = app.windows.firstMatch
+    let viewport = window.frame
+    let accountSheet = try accountSheetFrame(in: window)
+    let geometryTolerance: CGFloat = 1
+
+    if app.hasRegularWidthLayout {
+      XCTAssertTrue(viewport.contains(accountSheet), "The form sheet must fit the app window")
+      XCTAssertLessThan(accountSheet.width, viewport.width, "The form sheet must be inset horizontally")
+      XCTAssertLessThan(accountSheet.height, viewport.height, "The form sheet must be inset vertically")
+      XCTAssertEqual(accountSheet.midX, viewport.midX, accuracy: geometryTolerance)
+      XCTAssertEqual(accountSheet.midY, viewport.midY, accuracy: geometryTolerance)
+    } else {
+      XCTAssertLessThan(accountBar.frame.minY, viewport.minY + viewport.height / 4,
+                        "Account should open at full height in a compact window")
+    }
+
     let organizer = app.buttons["Organizer tools"]
     organizer.assertHittable()
     organizer.tap()
     app.buttons["organizer.venueBroadcast"].assertHittable()
-    let destinationBar = app.navigationBars.firstMatch
-    XCTAssertTrue(destinationBar.exists)
-    XCTAssertEqual(destinationBar.frame.minY, accountTop, accuracy: 36,
-                   "The sheet must already be at full height before pushing Organizer tools")
+    app.navigationBars["Organizer tools"].assertExists()
+    let organizerSheet = try accountSheetFrame(in: window)
+    XCTAssertEqual(organizerSheet.minY, accountSheet.minY, accuracy: geometryTolerance,
+                   "Pushing Organizer tools must preserve the sheet top")
+    XCTAssertEqual(organizerSheet.height, accountSheet.height, accuracy: geometryTolerance,
+                   "Pushing Organizer tools must preserve the sheet height")
+
+    let geometry = XCTAttachment(string: """
+      Window: \(viewport)
+      Account: \(accountSheet)
+      Organizer tools: \(organizerSheet)
+      """)
+    geometry.name = "Account sheet frames"
+    geometry.lifetime = .keepAlways
+    add(geometry)
   }
 
   func testAccountRemovesWalletRowsEvenWithLegacyConnectedFixture() {
@@ -116,7 +140,7 @@ final class FlatScreenshotTourD: XCTestCase {
 
   func testShot_12_ReportDetail() {
     app.launchArguments = ["-beid-ui-test", "-beid-event-detail-frame-08"]
-    app.launch()
+    app.launchBeid()
     let getStarted = app.buttons["Continue"]
     XCTAssertTrue(getStarted.waitForExistence(timeout: 5))
     getStarted.tap()
@@ -233,10 +257,14 @@ final class FlatScreenshotTourD: XCTestCase {
 
   func testVenueBroadcastQRFirstShowsRegistrarAndTwoTimingRows() {
     openVenue(frame: "14b")
+    let bar = app.navigationBars["Venue broadcast"]
+    bar.staticTexts["Venue broadcast"].assertExists()
+    XCTAssertFalse(app.staticTexts["Venue\nbroadcast"].exists, "The navigation title is the page title")
+    let back = bar.buttons.firstMatch
+    back.assertHittable()
+    attachScreenshot("venue-broadcast-navigation-bar")
     let scan = app.buttons["Scan QR code"]
     let paste = app.buttons["venue.showLink"]
-    XCTAssertTrue(scan.isHittable)
-    XCTAssertLessThan(scan.frame.maxY, paste.frame.minY)
     XCTAssertFalse(app.descendants(matching: .any)["Venue link"].exists)
     XCTAssertTrue(app.staticTexts["venue.registrar"].exists)
     let until = app.staticTexts["venue.until"]
@@ -244,8 +272,288 @@ final class FlatScreenshotTourD: XCTestCase {
     XCTAssertTrue(until.exists)
     XCTAssertTrue(remaining.exists)
     XCTAssertLessThan(until.frame.maxY, remaining.frame.minY)
+    XCTAssertLessThan(remaining.frame.maxY, scan.frame.minY, "The current permit comes before replacement controls")
+    XCTAssertEqual(until.value as? String, "THU 10/15 18:00 JST")
+    XCTAssertLessThan(scan.frame.maxY, paste.frame.minY)
+    scan.scrollToHittable(in: app, within: venueContent, ignoringBackgroundTabBar: true)
+    paste.scrollToHittable(in: app, within: venueContent, ignoringBackgroundTabBar: true)
     paste.tap()
     XCTAssertTrue(app.descendants(matching: .any)["Venue link"].exists)
+    back.tap()
+    app.navigationBars["Organizer tools"].assertExists()
+  }
+
+  func testOrganizerAndVenueTitlesAtLargestTextSize() {
+    openAccount(extraArguments: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ])
+    openOrganizerAtLargestTextSize()
+    let organizerBar = app.navigationBars["Organizer tools"]
+    organizerBar.staticTexts["Organizer tools"].assertExists()
+    attachScreenshot("organizer-ax5")
+
+    let venue = app.buttons["organizer.venueBroadcast"]
+    venue.scrollToHittable(in: app)
+    venue.tap()
+    let venueBar = app.navigationBars["Venue broadcast"]
+    venueBar.staticTexts["Venue broadcast"].assertExists()
+    attachVenueHierarchy("venue-broadcast-ax5")
+    venueBar.buttons.firstMatch.tap()
+    organizerBar.staticTexts["Organizer tools"].assertExists()
+  }
+
+  private func openOrganizerAtLargestTextSize() {
+    let organizerRow = app.buttons["Organizer tools"]
+    let list = app.collectionViews.firstMatch
+    let accountBar = app.navigationBars["Account"]
+    let footer = app.staticTexts["account.version.value"]
+    organizerRow.assertExists()
+    footer.assertExists()
+    let listFrame = list.frame
+    let top = accountBar.frame.maxY
+    let viewport = CGRect(x: listFrame.minX, y: top, width: listFrame.width, height: footer.frame.minY - top)
+    let listOrigin = list.coordinate(withNormalizedOffset: .zero)
+    var visibleRow = organizerRow.frame.intersection(viewport)
+    for _ in 0..<4 {
+      if visibleRow.height >= 44 { break }
+      let drag = listOrigin.withOffset(CGVector(dx: viewport.width / 2, dy: viewport.midY - listFrame.minY))
+      let direction: CGFloat = organizerRow.frame.midY > viewport.midY ? -1 : 1
+      let end = drag.withOffset(CGVector(dx: 0, dy: direction * min(100, viewport.height / 4)))
+      drag.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+      guard organizerRow.exists else {
+        XCTFail("A short drag moved Organizer tools out of the Account list")
+        return
+      }
+      visibleRow = organizerRow.frame.intersection(viewport)
+    }
+    guard visibleRow.height >= 44 else {
+      XCTFail("Organizer tools must expose a tappable portion between the Account bar and footer")
+      return
+    }
+    listOrigin.withOffset(CGVector(
+      dx: visibleRow.midX - listFrame.minX,
+      dy: visibleRow.midY - listFrame.minY
+    )).tap()
+  }
+
+  func testSavedVenuePackChecksBeforeExplicitStartAndReturnsToSavedOnStop() throws {
+    openOrganizer(extraArguments: ["-beid-venue-saved-flow"])
+    app.buttons["organizer.venueBroadcast"].tap()
+
+    let check = app.buttons["venue.checkSavedPack"]
+    let start = app.buttons["Start broadcasting"]
+    let stop = app.buttons["Stop broadcasting"]
+    let event = app.staticTexts["Simulator Venue Event"]
+    check.assertHittable()
+    XCTAssertTrue(app.staticTexts["venue.savedPack.status"].exists)
+    XCTAssertTrue(app.staticTexts["venue.savedPack.source"].exists)
+    XCTAssertTrue(app.staticTexts["venue.savedPack.storedAt"].exists)
+    XCTAssertFalse(event.exists)
+    XCTAssertFalse(start.exists)
+    XCTAssertFalse(stop.exists)
+
+    check.tap()
+    start.assertHittable()
+    XCTAssertTrue(event.exists)
+    XCTAssertFalse(stop.exists)
+    try assertCheckedVenueOrder(event: event)
+    assertVenueActionOnScreen(start, named: "Start broadcasting")
+    attachVenueHierarchy("venue-ready-portrait")
+
+    start.tap()
+    stop.assertHittable()
+    XCTAssertFalse(start.exists)
+    XCTAssertTrue(app.staticTexts["venue.broadcast.interruptionWarning"].exists)
+    assertVenueBluetoothLabel("Asked to broadcast. Reception is unconfirmed.")
+    assertVenueActionOnScreen(stop, named: "Stop broadcasting")
+    attachVenueHierarchy("venue-requested-portrait")
+    try assertStopAfterRotationIfSupported(stop: stop, event: event)
+    stop.assertHittable()
+    stop.tap()
+    check.assertHittable()
+    XCTAssertFalse(event.exists)
+    XCTAssertFalse(stop.exists)
+
+    app.navigationBars["Venue broadcast"].buttons.firstMatch.tap()
+    app.navigationBars["Organizer tools"].assertExists()
+    let shortcut = app.buttons["organizer.checkSavedPack"]
+    shortcut.assertHittable()
+    shortcut.tap()
+    start.assertHittable()
+    XCTAssertFalse(stop.exists)
+  }
+
+  func testVenuePrimaryActionAndReadingOrderAtLargestTextSize() throws {
+    openAccount(extraArguments: [
+      "-beid-venue-saved-flow",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ])
+    openOrganizerAtLargestTextSize()
+    let venue = app.buttons["organizer.venueBroadcast"]
+    venue.scrollToHittable(in: app)
+    venue.tap()
+    let check = app.buttons["venue.checkSavedPack"]
+    assertVenueActionOnScreen(check, named: "Check saved pack")
+    check.tap()
+
+    let start = app.buttons["Start broadcasting"]
+    assertVenueActionOnScreen(start, named: "Start broadcasting")
+    let event = app.staticTexts["Simulator Venue Event"]
+    try assertCheckedVenueOrder(event: event)
+    XCTAssertGreaterThan(event.frame.height, 30, "The fixture must use accessibility-size text")
+    for identifier in ["venue.until", "venue.remaining"] {
+      XCTAssertEqual(app.staticTexts[identifier].frame.minX, event.frame.minX, accuracy: 1,
+                     "The value of \(identifier) uses the full column at accessibility sizes")
+    }
+    attachVenueHierarchy("venue-ready-ax5")
+    start.tap()
+    let stop = app.buttons["Stop broadcasting"]
+    assertVenueActionOnScreen(stop, named: "Stop broadcasting")
+    attachVenueHierarchy("venue-requested-ax5")
+    let digest = app.staticTexts["venue.digest"]
+    scrollVenueDetailsTo(digest, above: stop)
+    XCTAssertEqual(digest.label, String(repeating: "b", count: 64))
+    assertVenueActionOnScreen(stop, named: "Stop broadcasting")
+    attachVenueHierarchy("venue-details-ax5")
+    stop.tap()
+    assertVenueActionOnScreen(check, named: "Check saved pack")
+  }
+
+  func testVenueReportsWaitingAndFailedBluetoothStates() {
+    for (argument, expectedLabel) in [
+      ("-beid-venue-radio-waiting", "Waiting for Bluetooth."),
+      ("-beid-venue-radio-failed", "Bluetooth failed."),
+    ] {
+      openOrganizer(extraArguments: ["-beid-venue-saved-flow", argument])
+      app.buttons["organizer.venueBroadcast"].tap()
+      app.buttons["venue.checkSavedPack"].tap()
+      let start = app.buttons["Start broadcasting"]
+      start.assertHittable()
+      start.tap()
+      assertVenueBluetoothLabel(expectedLabel)
+      let stop = app.buttons["Stop broadcasting"]
+      if argument == "-beid-venue-radio-waiting" {
+        assertVenueActionOnScreen(stop, named: "Stop broadcasting")
+        attachVenueHierarchy("venue-bluetooth-waiting")
+        stop.tap()
+      } else {
+        XCTAssertFalse(stop.exists)
+        XCTAssertTrue(app.staticTexts["Broadcasting could not start."].exists)
+        assertVenueActionOnScreen(app.buttons["venue.checkSavedPack"], named: "Check saved pack")
+        attachVenueHierarchy("venue-bluetooth-failed")
+      }
+      app.terminate()
+    }
+  }
+
+  private func scrollVenueDetailsTo(_ detail: XCUIElement, above action: XCUIElement) {
+    detail.assertExists()
+    let scrollFrame = venueContent.frame
+    let visible = app.visibleScrollFrame(for: scrollFrame, ignoringBackgroundTabBar: true)
+    // The ScrollView frame extends beneath the pinned action. Start each
+    // gesture in the exposed content and check the detail fits there too.
+    let bottom = min(visible.maxY, action.frame.minY)
+    let height = bottom - visible.minY
+    guard !visible.isEmpty, height > detail.frame.height else {
+      XCTFail("Venue detail \(detail.frame) must fit in the \(height)-point area above the primary action")
+      return
+    }
+    let viewport = CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: height)
+    let distance = max(0, detail.frame.maxY - viewport.maxY)
+    let dragBudget = Int(ceil(distance / (viewport.height * 0.5))) + 1
+    let origin = venueContent.coordinate(withNormalizedOffset: .zero)
+    let start = origin.withOffset(CGVector(
+      dx: viewport.midX - scrollFrame.minX,
+      dy: viewport.minY + viewport.height * 0.85 - scrollFrame.minY
+    ))
+    for _ in 0..<dragBudget {
+      let frame = detail.frame
+      if viewport.contains(frame) { break }
+      let distanceToReveal = frame.maxY - viewport.maxY
+      let travel = min(viewport.height * 0.7, max(viewport.height * 0.2, distanceToReveal + viewport.height * 0.1))
+      let end = start.withOffset(CGVector(dx: 0, dy: -travel))
+      start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+      XCTAssertLessThan(detail.frame.minY, frame.minY - 1, "Scrolling must move venue content above the pinned action")
+    }
+    XCTAssertTrue(viewport.contains(detail.frame), "Venue detail frame \(detail.frame) must fit in \(viewport)")
+    detail.assertHittable()
+  }
+
+  private func assertVenueBluetoothLabel(_ expected: String, file: StaticString = #filePath, line: UInt = #line) {
+    let radio = app.staticTexts["venue.bluetooth"]
+    radio.assertExists(file: file, line: line)
+    XCTAssertEqual(radio.label, expected, file: file, line: line)
+  }
+
+  private func assertCheckedVenueOrder(event: XCUIElement) throws {
+    venueContent.assertExists()
+    let until = app.staticTexts["venue.until"]
+    let remaining = app.staticTexts["venue.remaining"]
+    let bluetooth = app.staticTexts["venue.bluetooth"]
+    let scan = app.buttons["Scan QR code"]
+    let paste = app.buttons["venue.showLink"]
+    let eventID = app.buttons["Copy event ID"]
+    let registrar = app.staticTexts["venue.registrar"]
+    let digest = app.staticTexts["venue.digest"]
+    let ordered = [event, until, remaining, bluetooth, scan, paste, eventID, registrar, digest]
+    func readingOrder(in node: any XCUIElementSnapshot) -> [String] {
+      let name = node.identifier.isEmpty ? node.label : node.identifier
+      return [name] + node.children.flatMap { readingOrder(in: $0) }
+    }
+    let names = try readingOrder(in: venueContent.snapshot())
+    let indexes = try ordered.map { element in
+      element.assertExists()
+      let name = element.identifier.isEmpty ? element.label : element.identifier
+      return try XCTUnwrap(names.firstIndex(of: name), "\(name) must be in the scroll view's accessibility tree")
+    }
+    XCTAssertEqual(indexes, indexes.sorted(), "Accessibility order must follow the single column")
+    for (above, below) in zip(ordered, ordered.dropFirst()) {
+      XCTAssertLessThanOrEqual(above.frame.maxY, below.frame.minY + 1, "\(above.label) must be above \(below.label)")
+    }
+    XCTAssertEqual(until.label, "Current broadcast permit ends")
+    XCTAssertFalse((until.value as? String ?? "").isEmpty)
+    XCTAssertEqual(remaining.label, "Time remaining")
+    XCTAssertFalse((remaining.value as? String ?? "").isEmpty)
+    XCTAssertEqual(scan.label, "Scan QR code")
+    XCTAssertEqual(paste.label, "Or paste a link")
+    XCTAssertEqual(eventID.label, "Copy event ID")
+    XCTAssertEqual(eventID.value as? String, String(repeating: "a", count: 64))
+  }
+
+  private func assertStopAfterRotationIfSupported(stop: XCUIElement, event: XCUIElement) throws {
+    guard UITestLayoutLimits.appCanBecomeWiderThanTall else { return }
+    let window = app.windows.firstMatch
+    guard window.frame.width >= 600 else { return }
+    let initialOrientation = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = initialOrientation }
+    XCUIDevice.shared.orientation = .landscapeLeft
+    let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      window.frame.width > window.frame.height
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 5), .completed)
+    assertVenueActionOnScreen(stop, named: "Stop broadcasting")
+    try assertCheckedVenueOrder(event: event)
+    attachVenueHierarchy("venue-requested-landscape")
+  }
+
+  private func assertVenueActionOnScreen(_ action: XCUIElement, named name: String) {
+    action.assertHittable()
+    XCTAssertTrue(action.isEnabled, name)
+    XCTAssertEqual(action.label, name)
+    XCTAssertTrue(app.windows.firstMatch.frame.contains(action.frame), "\(name) must be wholly on screen")
+    assertMinimumHitTarget(action)
+  }
+
+  private func attachVenueHierarchy(_ name: String) {
+    attachScreenshot(name)
+    let hierarchy = XCTAttachment(string: app.debugDescription)
+    hierarchy.name = "\(name)-accessibility-tree"
+    hierarchy.lifetime = .keepAlways
+    add(hierarchy)
+  }
+
+  private var venueContent: XCUIElement {
+    app.scrollViews["venue.content"]
   }
 
   func testVenuePackRequiresStartBeforeBroadcasting() {
@@ -281,14 +589,14 @@ final class FlatScreenshotTourD: XCTestCase {
     for (frame, reason) in [
       ("14e-signature", "This pack's signature or event details did not check out."),
       ("14e-event", "The pack is not for the event this link named."),
-      ("14e-expired", "The lease ended. Broadcasting stopped. Load a current pack."),
-      ("14e-empty", "No valid announcements remain. Broadcasting stopped. Load a current pack.")
+      ("14e-expired", "The pack has expired. Scan a current QR code or paste a current link."),
+      ("14e-empty", "This pack has no announcement valid now. Scan a current QR code or paste a current link.")
     ] {
       openVenue(frame: frame)
       XCTAssertTrue(app.staticTexts[reason].exists, frame)
       XCTAssertFalse(app.buttons["Start broadcasting"].exists, frame)
       XCTAssertFalse(app.buttons["Stop broadcasting"].exists, frame)
-      XCTAssertEqual(app.staticTexts["venue.bluetooth"].label.uppercased(), "STOPPED.")
+      assertVenueBluetoothLabel("Bluetooth stopped.")
       app.terminate()
     }
   }
@@ -302,12 +610,14 @@ final class FlatScreenshotTourD: XCTestCase {
     openVenue(frame: "14e-refresh-ended")
     XCTAssertTrue(app.staticTexts["The lease ended and the pack could not be refreshed. Broadcasting stopped. Load a current pack."].exists)
     XCTAssertFalse(app.buttons["Start broadcasting"].exists)
-    XCTAssertEqual(app.staticTexts["venue.bluetooth"].label.uppercased(), "STOPPED.")
+    assertVenueBluetoothLabel("Bluetooth stopped.")
   }
 
   func testShot_14d_ScanQR() {
     openVenue(frame: "14d")
-    app.buttons["Scan QR code"].tap()
+    let scan = app.buttons["Scan QR code"]
+    scan.assertHittable()
+    scan.tap()
     // A native navigation title (#856): the bar exposes it as its static text.
     let title = app.navigationBars.staticTexts["Scan QR code"]
     XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -323,7 +633,7 @@ final class FlatScreenshotTourD: XCTestCase {
 
   func testShot_14e_InvalidLink() {
     app.launchArguments = ["-beid-ui-test", "-beid-account-connected-fixture", "-beid-venue-frame", "14e"]
-    app.launch()
+    app.launchBeid()
     let getStarted = app.buttons["Continue"]
     getStarted.assertExists()
     getStarted.tap()
@@ -340,9 +650,8 @@ final class FlatScreenshotTourD: XCTestCase {
     let venue = app.buttons["organizer.venueBroadcast"]
     venue.assertExists()
     venue.tap()
-    app.buttons["Scan QR code"].assertHittable()
-
     attachScreenshot("14e")
+    app.buttons["Scan QR code"].scrollToHittable(in: app, within: venueContent, ignoringBackgroundTabBar: true)
     assertVenueControls()
     XCTAssertTrue(app.staticTexts["NOT A VENUE LINK"].exists)
   }
@@ -363,6 +672,7 @@ final class FlatScreenshotTourD: XCTestCase {
     let openSettings = openSettingsControl
     XCTAssertTrue(openSettings.exists)
     XCTAssertTrue(openSettings.elementType == .button || openSettings.elementType == .link)
+    openSettings.scrollToHittable(in: app, within: venueContent, ignoringBackgroundTabBar: true)
     XCTAssertTrue(openSettings.isHittable)
     assertMinimumHitTarget(openSettings)
   }
@@ -408,14 +718,21 @@ final class FlatScreenshotTourD: XCTestCase {
   private func assertVenueControls() {
     let link = app.descendants(matching: .any)["Venue link"]
     let opened = !link.exists
-    if opened { app.buttons["venue.showLink"].tap() }
+    let showLink = app.buttons["venue.showLink"]
+    if opened {
+      showLink.scrollToHittable(in: app, within: venueContent, ignoringBackgroundTabBar: true)
+      showLink.tap()
+    }
     assertMinimumHitTarget(app.buttons["Paste venue link"])
     assertMinimumHitTarget(app.buttons["Use this link"])
     assertMinimumHitTarget(app.buttons["Scan QR code"])
     assertMinimumHitTarget(app.buttons["Copy event ID"])
     assertMinimumHitTarget(app.buttons["Stop broadcasting"])
     XCTAssertTrue(app.descendants(matching: .any)["Venue link"].exists)
-    if opened { app.buttons["venue.showLink"].tap() }
+    if opened {
+      showLink.scrollToHittable(in: app, within: venueContent, ignoringBackgroundTabBar: true)
+      showLink.tap()
+    }
   }
 
   private var openSettingsControl: XCUIElement {
@@ -438,15 +755,32 @@ final class FlatScreenshotTourD: XCTestCase {
       app.buttons["organizer.venueBroadcast"].tap()
       let scan = app.buttons["Scan QR code"]
       XCTAssertTrue(scan.waitForExistence(timeout: 5))
-      let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: scan)
-      XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
     }
+  }
+
+  private func accountSheetFrame(in window: XCUIElement) throws -> CGRect {
+    // UIKit exposes the grabber as a direct child of the sheet container.
+    // Read that container's AX frame so the navigation bar inset is excluded.
+    func sheetFrames(in node: any XCUIElementSnapshot) -> [CGRect] {
+      let children = node.children
+      if node.elementType == .other,
+         children.contains(where: { $0.elementType == .button && $0.label == "Sheet Grabber" }) {
+        return [node.frame]
+      }
+      return children.flatMap { sheetFrames(in: $0) }
+    }
+
+    let frames = try sheetFrames(in: window.snapshot())
+    XCTAssertEqual(frames.count, 1, "Expected one Account sheet container")
+    let frame = try XCTUnwrap(frames.first)
+    XCTAssertFalse(frame.isEmpty, "The Account sheet must have a visible frame")
+    return frame
   }
 
   private func openAccount(extraArguments: [String] = []) {
     app.launchArguments = ["-beid-ui-test", "-beid-account-connected-fixture"] + extraArguments
     XCTContext.runActivity(named: "Launch Account fixture") { _ in
-      app.launch()
+      app.launchBeid()
     }
 
     XCTContext.runActivity(named: "Complete onboarding and reach Now") { _ in

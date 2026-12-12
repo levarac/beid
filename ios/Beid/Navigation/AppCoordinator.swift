@@ -118,6 +118,10 @@ final class StopOutcomeUITestFixture {
     let sample = EventSession.demoSample
     let event = EventSession(id: sample.id, name: sample.name, venue: sample.venue)
     if mode == .detecting {
+      // Exercise stopping after a sighting but before recording.
+      let previous = BeidConfig.eventConfirmThresholdOverrideForTesting
+      BeidConfig.eventConfirmThresholdOverrideForTesting = 3
+      defer { BeidConfig.eventConfirmThresholdOverrideForTesting = previous }
       sensingCoordinator.runDemoScenario(
         DemoScenario.appReviewGolden.replacingEvent(event), stepDelayNanos: 0, stopWhenPhaseReaches: .eventFound
       )
@@ -183,12 +187,28 @@ struct SensingStopOutcome: Equatable {
 /// Root routing for onboarding and the collection home.
 @MainActor
 final class AppCoordinator: ObservableObject {
-  @Published var screen: AppScreen = .welcome
+  @Published var screen: AppScreen = .welcome {
+    didSet {
+      guard oldValue == .home, screen != .home else { return }
+      pendingAccountSensingNavigationID = nil
+      if !accountSheetPresented, accountSheetUntilDismissed { accountSheetUntilDismissed = false }
+    }
+  }
   @Published var welcomeAboutSensingPresented = false {
     didSet { if welcomeAboutSensingPresented { welcomeAboutSensingUntilDismissed = true } }
   }
   @Published var welcomeAboutSensingUntilDismissed = false
-  @Published var accountSheetUntilDismissed = false
+  @Published var accountSheetUntilDismissed = false {
+    didSet {
+      guard !accountSheetUntilDismissed, let requestID = pendingAccountSensingNavigationID else { return }
+      defer { pendingAccountSensingNavigationID = nil }
+      guard screen == .home, !accountSheetPresented,
+        requestID == sensingCoordinator.sensingNavigationRequestID else { return }
+      scanPresented = true
+    }
+  }
+  @Published private var pendingAccountSensingNavigationID: UUID?
+  private var sensingNavigationObservation: AnyCancellable?
   @Published var homeEventCodeSheetUntilDismissed = false
   @Published var walletAddress: String?
   /// The address from this process's live connector session, if any — the
@@ -213,7 +233,7 @@ final class AppCoordinator: ObservableObject {
   @Published private var stopAlertHandoffRouteID: UUID?
 
   var canPresentRootEventSigningKeyFailure: Bool {
-    !scanPresented && stopAlertHandoffRouteID == nil
+    !scanPresented && pendingAccountSensingNavigationID == nil && stopAlertHandoffRouteID == nil
   }
 
   func scanRouteDidDisappear(_ routeID: UUID) {
@@ -243,7 +263,6 @@ final class AppCoordinator: ObservableObject {
   @Published private(set) var stopConfirmSnapshot: SensingStopConfirmSnapshot?
   @Published private(set) var stopOutcome: SensingStopOutcome?
   @Published private(set) var sealedSnapshot: SensingSealedSnapshot?
-  @Published private(set) var proofCollectedSnapshot: ProofCollectedSnapshot?
   @Published var selectedProof: Proof?
   #if DEBUG
   /// Frame 09's display-only sample. It never enters ProofStore or a
@@ -252,7 +271,10 @@ final class AppCoordinator: ObservableObject {
   #endif
   @Published var accountSheetPresented = false {
     didSet {
-      if accountSheetPresented { accountSheetUntilDismissed = true }
+      if accountSheetPresented, !oldValue {
+        pendingAccountSensingNavigationID = nil
+        accountSheetUntilDismissed = true
+      }
       if oldValue, !accountSheetPresented {
         cancelPendingJoinAttempt()
       }
@@ -482,10 +504,12 @@ final class AppCoordinator: ObservableObject {
       // UI tests run without a real CoreBluetooth daemon. Keep their existing
       // onboarding contract deterministic while production and normal Debug
       // launches continue to wait for the real authorization callback.
-      let bluetoothOffFixture = ProcessInfo.processInfo.arguments.contains(
-        "-beid-bluetooth-off-fixture"
-      )
-      self.permissionEvaluation = { bluetoothOffFixture ? .poweredOff : .granted }
+      let arguments = ProcessInfo.processInfo.arguments
+      let bluetoothOffFixture = arguments.contains("-beid-bluetooth-off-fixture")
+      let bluetoothDeniedFixture = arguments.contains("-beid-bluetooth-denied-fixture")
+      self.permissionEvaluation = {
+        bluetoothDeniedFixture ? .denied : bluetoothOffFixture ? .poweredOff : .granted
+      }
     } else {
       self.permissionEvaluation = permissionEvaluation
     }
@@ -512,6 +536,13 @@ final class AppCoordinator: ObservableObject {
     self.sensingCoordinator.onProofCollected = { [weak self] proof in
       self?.proofStore.add(proof)
     }
+    self.sensingCoordinator.onPeersVerifiedChanged = { [weak self] proofId, peersVerified in
+      self?.proofStore.updatePeersVerified(for: proofId, to: peersVerified)
+    }
+    sensingNavigationObservation = sensingCoordinator.$sensingNavigationRequestID.sink { [weak self] requestID in
+      guard let self, let pendingID = self.pendingAccountSensingNavigationID, pendingID != requestID else { return }
+      self.pendingAccountSensingNavigationID = nil
+    }
     bluetoothStateObservation = bluetoothMonitor.$state.sink { [weak self] state in
       guard let self, self.screen == .bluetoothDenied,
         state == .granted || state == .poweredOff else { return }
@@ -521,6 +552,12 @@ final class AppCoordinator: ObservableObject {
     if hasCompletedOnboardingPersisted {
       restoreAfterOnboarding()
     }
+    #if DEBUG
+    let captureArguments = ProcessInfo.processInfo.arguments
+    if captureArguments.contains("-beid-ui-test"), captureArguments.contains("-beid-now-capture") {
+      screen = .home
+    }
+    #endif
   }
 
   deinit {
@@ -545,13 +582,12 @@ final class AppCoordinator: ObservableObject {
     return userDefaults.bool(forKey: Self.hasCompletedOnboardingKey)
   }
 
-  /// Same launch-argument gate as `hasCompletedOnboardingPersisted` above,
-  /// applied to the default `ProofStore` instead of the onboarding flag —
-  /// beid#244. `#if DEBUG` means Release builds (which never receive
-  /// `-beid-ui-test`) cannot reach this regardless of the argument check.
+  /// Reset the default store for independent UI-test launches (beid#244).
+  /// Use `-beid-keep-store` on a relaunch to skip the reset and fixture seeding.
   private var shouldResetProofStoreForUITesting: Bool {
     #if DEBUG
-    return ProcessInfo.processInfo.arguments.contains("-beid-ui-test")
+    let arguments = ProcessInfo.processInfo.arguments
+    return arguments.contains("-beid-ui-test") && !arguments.contains("-beid-keep-store")
     #else
     return false
     #endif
@@ -593,7 +629,20 @@ final class AppCoordinator: ObservableObject {
       peersVerified: 4, eventCode: "ACTIVE-EVENT"
     ))
     if isEvents {
-      sensingCoordinator.injectHomeRecordingForUITesting()
+      if arguments.contains("-beid-now-capture-sealed"),
+         let record = proofStore.proofs.first(where: { $0.eventCode == "ACTIVE-EVENT" }) {
+        // Presentation-only sample: this does not exercise signing or STOP.
+        homeDiscoveryHeldAfterStop = true
+        stoppedSessionRecordID = record.id
+        sealedSnapshot = SensingSealedSnapshot(
+          recordID: record.id,
+          event: EventSession(id: "ACTIVE-EVENT", name: record.eventName, venue: nil),
+          aggregate: nil, detectedDeviceCount: record.peersVerified,
+          firstSightingAt: nil, sealedAt: record.date, isDemo: true
+        )
+      } else {
+        sensingCoordinator.injectHomeRecordingForUITesting()
+      }
     }
     #endif
   }
@@ -671,6 +720,8 @@ final class AppCoordinator: ObservableObject {
       ? "International Community Gathering and Technology Festival Tokyo 2026"
       : "ETH Tokyo 2026"
     let starts: [TimeInterval] = [1_774_486_920, 1_774_498_500, 1_774_510_200]
+    let reportID = UUID(uuidString: "00000000-0000-4000-8000-000000000639")!
+    let linkObservedWindow = hasReport && arguments.contains("-beid-report-delivery-time-observed-window")
     let deviceCounts = [23, 18, 31]
     for (index, start) in starts.enumerated() {
       let proof = Proof(
@@ -690,14 +741,15 @@ final class AppCoordinator: ObservableObject {
         )
       } else if hasReport || index < 2 {
         sensingCoordinator.injectEventDetailSnapshotForUITesting(
-          proofId: proof.id, deviceCount: deviceCounts[index], windowIndex: Int64(start / 900)
+          proofId: proof.id, deviceCount: deviceCounts[index], windowIndex: Int64(start / 900),
+          reportID: linkObservedWindow && index == 0 ? reportID : nil
         )
       }
     }
 
     if hasReport {
       let record = ReportSubmissionRecord(
-        id: UUID(uuidString: "00000000-0000-4000-8000-000000000639")!,
+        id: reportID,
         eventCode: eventCode,
         endpoint: "https://example.invalid/observations",
         receiptPublicKeyHex: String(repeating: "a", count: 64),
@@ -712,6 +764,15 @@ final class AppCoordinator: ObservableObject {
       )
       do {
         try reportSubmissionStore.add(record)
+        let hasDeliveryTime = arguments.contains("-beid-record-delivery-time-fixture")
+        if hasDeliveryTime ||
+            arguments.contains("-beid-record-legacy-delivery-time-fixture") {
+          try reportSubmissionStore.storeReceipt(
+            for: record.id,
+            signedReceiptHex: String(repeating: "ab", count: 24),
+            sentAt: hasDeliveryTime ? Date(timeIntervalSince1970: 1_774_487_280) : nil
+          )
+        }
       } catch {
         assertionFailure("Unable to seed isolated Event Detail submission fixture: \(error)")
       }
@@ -821,6 +882,14 @@ final class AppCoordinator: ObservableObject {
     canonicalEventIdHex: String? = nil,
     lookupErrorCode: String? = nil
   ) -> EventCodeJoinError? {
+    joinEventFromPostOnboardingSheet(
+      code: rawCode, canonicalEventIdHex: canonicalEventIdHex, lookupErrorCode: lookupErrorCode, fromAccount: true
+    )
+  }
+
+  private func joinEventFromPostOnboardingSheet(
+    code rawCode: String, canonicalEventIdHex: String?, lookupErrorCode: String?, fromAccount: Bool
+  ) -> EventCodeJoinError? {
     if let error = attemptJoinEvent(
       code: rawCode,
       canonicalEventIdHex: canonicalEventIdHex,
@@ -828,7 +897,7 @@ final class AppCoordinator: ObservableObject {
     ) {
       return error
     }
-    startSensingAfterSuccessfulJoin()
+    startSensingAfterSuccessfulJoin(waitForAccountDismissal: fromAccount && accountSheetPresented)
     return nil
   }
 
@@ -836,7 +905,11 @@ final class AppCoordinator: ObservableObject {
   /// sheet, Account sheet, Rejoin): v1.1 has no separate start-sensing
   /// button, so the join itself must start sensing and show the sensing
   /// screen from the Now tab.
-  private func startSensingAfterSuccessfulJoin() {
+  private func startSensingAfterSuccessfulJoin(waitForAccountDismissal: Bool = false) {
+    // Start the session now. The Account sheet's onDismiss owns the push
+    // when the native sheet would still cover the sensing controls.
+    let requestID = waitForAccountDismissal && screen == .home && !scanPresented ? UUID() : nil
+    pendingAccountSensingNavigationID = requestID
     homeDiscoveryHeldAfterStop = false
     stopOutcome = nil
     homeEventCodeSheetPresented = false
@@ -844,10 +917,9 @@ final class AppCoordinator: ObservableObject {
     accountSheetPresented = false
     nowEventRegistration = nil
     sealedSnapshot = nil
-    proofCollectedSnapshot = nil
     selectedHomeTab = .now
-    sensingCoordinator.startSensing()
-    scanPresented = true
+    sensingCoordinator.startSensing(navigationRequestID: requestID)
+    if requestID == nil { scanPresented = true }
   }
 
   /// Best-effort code -> canonical registry Event ID lookup, via the
@@ -1014,15 +1086,22 @@ final class AppCoordinator: ObservableObject {
   /// Same composition as `joinEventResolvingCanonicalId`, for the
   /// account-sheet join surface.
   func joinEventFromAccountSheetResolvingCanonicalId(code: String) async -> JoinAttemptOutcome {
+    await joinEventFromPostOnboardingSheetResolvingCanonicalId(code: code, fromAccount: true)
+  }
+
+  private func joinEventFromPostOnboardingSheetResolvingCanonicalId(
+    code: String, fromAccount: Bool
+  ) async -> JoinAttemptOutcome {
     joinAttemptGeneration += 1
     let generation = joinAttemptGeneration
     let lookup = await lookUpCanonicalEventId(forCode: code)
     guard generation == joinAttemptGeneration else { return .superseded }
     return .completed(
-      joinEventFromAccountSheet(
+      joinEventFromPostOnboardingSheet(
         code: code,
         canonicalEventIdHex: lookup.eventIdHex,
-        lookupErrorCode: lookup.errorCode
+        lookupErrorCode: lookup.errorCode,
+        fromAccount: fromAccount
       )
     )
   }
@@ -1030,8 +1109,7 @@ final class AppCoordinator: ObservableObject {
   /// Home's 04b entry has its own sheet flag so the Account sheet cannot
   /// race to present its private wrapper for the same coordinator binding.
   func joinEventFromHomeResolvingCanonicalId(code: String) async -> JoinAttemptOutcome {
-    // The shared success path closes the home code sheet and starts sensing.
-    await joinEventFromAccountSheetResolvingCanonicalId(code: code)
+    await joinEventFromPostOnboardingSheetResolvingCanonicalId(code: code, fromAccount: false)
   }
 
   /// Manual rescue from the nearby-event scan surface. It preserves the same
@@ -1269,6 +1347,7 @@ final class AppCoordinator: ObservableObject {
   }
 
   /// Starts only discovery while Now's root is visible and interactive.
+  /// An Account JOIN awaiting sheet dismissal still owns its refusal reason.
   /// Joining owns its own in-flight evidence; leaving that phase must not
   /// clear a candidate before the permission completion consumes it.
   func updateHomeStandby(isVisible: Bool, isSceneActive: Bool) {
@@ -1278,10 +1357,12 @@ final class AppCoordinator: ObservableObject {
     if homeDiscoveryHeldAfterStop && !isIdle {
       homeDiscoveryHeldAfterStop = false
     }
-    let isEnabled = isVisible && isSceneActive && screen == .home
+    let gateIsOpen = isVisible && isSceneActive && screen == .home
       && selectedHomeTab == .now && !scanPresented && !accountSheetPresented
-      && !homeEventCodeSheetPresented && !homeBluetoothIsOff && isIdle && !sensingCoordinator.isAdvertising
+      && pendingAccountSensingNavigationID == nil
+      && !homeEventCodeSheetPresented && !homeBluetoothIsOff && !sensingCoordinator.isAdvertising
       && !homeDiscoveryHeldAfterStop
+    let isEnabled = gateIsOpen && isIdle
     if isEnabled && !homeStandbyDiscoveryActive {
       homeStandbyDiscoveryActive = true
       #if DEBUG
@@ -1291,9 +1372,10 @@ final class AppCoordinator: ObservableObject {
       #else
       sensingCoordinator.startHomeStandbyDiscovery()
       #endif
-    } else if !isEnabled && homeStandbyDiscoveryActive {
-      homeStandbyDiscoveryActive = false
-      if isIdle { sensingCoordinator.stopNearbyEventDiscovery() }
+    } else if !isEnabled {
+      let wasActive = homeStandbyDiscoveryActive
+      if wasActive { homeStandbyDiscoveryActive = false }
+      sensingCoordinator.reconcileHomeStandbyDiscoveryStop(wasActive: wasActive, gateIsOpen: gateIsOpen)
     }
     // Same projection the Now tab renders: a card whose JOIN control is
     // disabled (no registration-verified event) must not stop the timer.
@@ -1321,7 +1403,6 @@ final class AppCoordinator: ObservableObject {
     homeDiscoveryHeldAfterStop = false
     stopOutcome = nil
     sealedSnapshot = nil
-    proofCollectedSnapshot = nil
     nowEventRegistration = homeRegistration(for: card)
     sensingCoordinator.joinNearbyEvent(card: card, clockPreflight: clockPreflight)
     scanPresented = true
@@ -1371,7 +1452,6 @@ final class AppCoordinator: ObservableObject {
     selectedHomeTab = .now
     stopConfirmSnapshot = nil
     sealedSnapshot = nil
-    proofCollectedSnapshot = nil
     #if DEBUG
     proofDetailScreenshotPresentation = nil
     let arguments = ProcessInfo.processInfo.arguments
@@ -1463,7 +1543,6 @@ final class AppCoordinator: ObservableObject {
     stoppedSessionRecordID = nil
     stopConfirmSnapshot = nil
     sealedSnapshot = nil
-    proofCollectedSnapshot = nil
     cancelPendingJoinAttempt()
     scanPresented = false
     sensingCoordinator.stopNearbyEventDiscovery()
@@ -1494,7 +1573,7 @@ final class AppCoordinator: ObservableObject {
   /// Returning with Back never calls this method. Only an explicit stop
   /// requests confirmation for the current participation.
   func requestScanClose() {
-    guard sealedSnapshot == nil, proofCollectedSnapshot == nil,
+    guard sealedSnapshot == nil,
       stopConfirmSnapshot == nil, stopOutcome == nil else { return }
     let event: EventSession
     switch sensingCoordinator.phase {
@@ -1601,28 +1680,15 @@ final class AppCoordinator: ObservableObject {
     selectedHomeTab = .now
   }
 
-  /// DONE advances from the sealed frame to persistent frame 07. The record
-  /// is looked up again so its fields come from the actual stored Proof.
+  /// Close the sealed screen without saving or signing the record again.
   func doneWithSealedRecord() {
-    guard let sealedSnapshot, let recordID = sealedSnapshot.recordID else { return }
-    guard let proof = proofStore.proof(withId: recordID) else {
-      // A record removed since finalization cannot support frame 07's claim.
-      self.sealedSnapshot = nil
-      scanPresented = false
-      return
+    guard scanPresented, let recordID = sealedSnapshot?.recordID else { return }
+    if !proofStore.hasPersistedProof(withId: recordID) {
+      sealedSnapshot = nil
+      stoppedSessionRecordID = nil
     }
-    proofCollectedSnapshot = ProofCollectedSnapshot(
-      proof: proof,
-      detectedPeerCount: sealedSnapshot.detectedDeviceCount,
-      observedWindowCount: sealedSnapshot.aggregate.map { Int($0.windowCount) }
-    )
-  }
-
-  func viewCollectionAfterProofCollected() {
-    guard proofCollectedSnapshot != nil else { return }
-    proofCollectedSnapshot = nil
     scanPresented = false
-    selectedHomeTab = .records
+    selectedHomeTab = .now
   }
 
   // MARK: - Item detail

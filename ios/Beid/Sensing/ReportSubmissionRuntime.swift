@@ -184,7 +184,7 @@ private final class DefaultReportSubmissionRetryScheduler: ReportSubmissionRetry
 
 func submissionOperatorOrigin(_ endpoint: String) -> String? {
   guard let url = URLComponents(string: endpoint),
-        let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
+        let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty,
         scheme == "https" || scheme == "http" else { return nil }
   let port = url.port ?? (scheme == "https" ? 443 : 80)
   return "\(scheme)://\(host):\(port)"
@@ -308,6 +308,7 @@ final class ReportSubmissionRetryController {
 
 @MainActor
 protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
+  var hasSendingPermission: Bool { get }
   var onFirstUploadNoticeRequired: (() -> Void)? { get set }
   func continueAfterFirstUploadNotice()
   var onEventSigningKeyFailure: ((EventSigningKeyFailure) -> Void)? { get set }
@@ -345,6 +346,7 @@ protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
 }
 
 extension WindowReportSubmissionRuntimeProtocol {
+  var hasSendingPermission: Bool { true }
   var onFirstUploadNoticeRequired: (() -> Void)? {
     get { nil }
     set {}
@@ -396,6 +398,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   private static let firstUploadNoticeKey = "firstUploadNotice.continued.v1_1"
   private let hasViewedFirstUploadNotice: () -> Bool
   private let markFirstUploadNoticeViewed: () -> Void
+  var hasSendingPermission: Bool { hasViewedFirstUploadNotice() }
   private var firstUploadNoticeRequested = false
   var onFirstUploadNoticeRequired: (() -> Void)? {
     didSet {
@@ -871,7 +874,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         Self.log.error("Skipped a persisted submission with invalid queue metadata")
         continue
       }
-      guard hasViewedFirstUploadNotice() else {
+      guard hasSendingPermission else {
         firstUploadNoticeRequested = true
         onFirstUploadNoticeRequired?()
         return
@@ -958,6 +961,10 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     let observePostStage = postStageObserverForTesting
     observePostStage?(.beforePost)
     #endif
+    // Sample the device wall clock at dispatch of each POST. A verified 201
+    // ties this attempt to new acceptance. A failed attempt, a 200 replay,
+    // or receipt recovery cannot establish the original send time.
+    let postSentAt = Date()
     client.submit(observation: stored, configuration: configuration) { [weak self] result in
       #if DEBUG
       if let observePostStage {
@@ -981,14 +988,15 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
           return
         }
         #endif
-        self.persistAcceptedReceipt(receipt, for: record)
+        self.persistAcceptedReceipt(receipt, for: record, sentAt: result.statusCode == 201 ? postSentAt : nil)
       }
     }
   }
 
   private func persistAcceptedReceipt(
     _ receipt: ExportedKotlinPackages.org.levarac.parallax.submission.AcceptanceReceipt,
-    for record: ReportSubmissionRecord
+    for record: ReportSubmissionRecord,
+    sentAt: Date? = nil
   ) {
     var shouldDrain = false
     defer {
@@ -1000,7 +1008,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         for: record.id,
         signedReceiptHex: Data(
           bytesFromKotlinByteArray: receipt.signedBytes.toByteArray()
-        ).hexString
+        ).hexString,
+        sentAt: sentAt
       )
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
       shouldDrain = true

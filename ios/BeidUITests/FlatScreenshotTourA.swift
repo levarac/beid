@@ -86,6 +86,9 @@ final class FlatScreenshotTourA: XCTestCase {
     XCTAssertTrue(paste.exists)
     XCTAssertEqual(paste.label, "Paste event code")
     XCTAssertTrue(app.buttons["Join event"].exists)
+
+    app.navigationBars["Enter event code"].buttons["Cancel"].tap()
+    app.navigationBars["Account"].buttons["Done"].assertHittable()
   }
 
   func testShot_13b_Error() {
@@ -112,7 +115,7 @@ final class FlatScreenshotTourA: XCTestCase {
     app.launchArguments = ["-beid-ui-test"]
     if let frame { app.launchArguments.append(frame) }
     XCTContext.runActivity(named: "Launch event-code fixture") { _ in
-      app.launch()
+      app.launchBeid()
     }
 
     XCTContext.runActivity(named: "Open Bluetooth permission and reach Now") { _ in
@@ -138,7 +141,10 @@ final class FlatScreenshotTourA: XCTestCase {
       }
       XCTAssertTrue(joinEvent.exists, "Account's Join event row was not reachable")
       joinEvent.tap()
-      XCTAssertTrue(app.staticTexts["eventCode.title"].waitForExistence(timeout: 5))
+      let bar = app.navigationBars["Enter event code"]
+      bar.staticTexts["Enter event code"].assertExists()
+      bar.buttons["Cancel"].assertHittable()
+      XCTAssertFalse(app.staticTexts["eventCode.title"].exists)
     }
   }
 
@@ -154,7 +160,7 @@ final class FlatScreenshotTourA: XCTestCase {
     if bluetoothOff {
       app.launchArguments.append("-beid-bluetooth-off-fixture")
     }
-    app.launch()
+    app.launchBeid()
   }
 
   private func showBluetoothPermission() {
@@ -268,7 +274,7 @@ final class FlatScreenshotTourA: XCTestCase {
 
   private func assertSendingCapability(setting: String, expected: String) {
     app.launchArguments = ["-beid-ui-test", "-beid-about-sending", setting]
-    app.launch()
+    app.launchBeid()
     app.buttons["welcome.howItWorks"].tap()
     let scroll = app.scrollViews["aboutSensing.scroll"]
     XCTAssertTrue(scroll.waitForExistence(timeout: 5))
@@ -286,9 +292,9 @@ final class FlatScreenshotTourA: XCTestCase {
 
   private func assertExplainerCopy() {
     assertContainsText("Choose your event", message: "The explanation must require explicit event selection")
-    assertContainsText("beid looks for nearby events. Tap your event’s card or row to join.")
-    assertContainsText("Private by design")
-    assertContainsText("Devices exchange rotating anonymous IDs, not names or wallet addresses.")
+    assertContainsText("beid looks for nearby events. Tap Join for your event.")
+    assertContainsText("IDs made for each event")
+    assertContainsText("Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event.")
     assertContainsText("Keep beid open")
     assertContainsText("Keep the app open while sensing. Tap STOP SENSING when you want to finish.")
   }
@@ -371,7 +377,7 @@ final class FlatScreenshotTourA: XCTestCase {
 
   private func openAboutSensing() {
     app.launchArguments = ["-beid-ui-test"]
-    app.launch()
+    app.launchBeid()
 
     let getStarted = app.buttons["Continue"]
     XCTAssertTrue(getStarted.waitForExistence(timeout: 5))

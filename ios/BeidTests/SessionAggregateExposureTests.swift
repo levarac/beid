@@ -22,11 +22,14 @@ final class SessionAggregateExposureTests: XCTestCase {
     let clock = { now }
     let id = DetectionFixture.displayId(device: 0)
     coordinator.startSensing(eventCode: "TEST-EXPIRY")
+    XCTAssertNil(coordinator.recentlyDetectedDeviceCount(at: clock()))
     coordinator.handleDetection(enin: 6_000_000, rpid: "peer", detectedDisplayId: id, observedAt: clock())
     now += 299
     XCTAssertEqual(coordinator.currentlyDetectedDisplayIDs(at: clock()), [id])
+    XCTAssertEqual(coordinator.recentlyDetectedDeviceCount(at: clock()), 1)
     now += 1
     XCTAssertTrue(coordinator.currentlyDetectedDisplayIDs(at: clock()).isEmpty)
+    XCTAssertEqual(coordinator.recentlyDetectedDeviceCount(at: clock()), 0)
     XCTAssertEqual(coordinator.devicesVerified, 1)
     XCTAssertEqual(coordinator.sessionAggregate?.deviceCount, 1)
     XCTAssertEqual(coordinator.sessionAggregate?.windowCount, 1)
@@ -53,6 +56,7 @@ final class SessionAggregateExposureTests: XCTestCase {
     XCTAssertEqual(coordinator.sessionAggregate?.deviceCount, 2)
     coordinator.reset()
     XCTAssertTrue(coordinator.currentlyDetectedDisplayIDs(at: start + 20).isEmpty)
+    XCTAssertNil(coordinator.recentlyDetectedDeviceCount(at: start + 20))
   }
 
   func testHeardDeviceWithUnusableRSSIStillRefreshesItsDisplayLifetime() {

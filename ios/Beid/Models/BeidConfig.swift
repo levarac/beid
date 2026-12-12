@@ -1,47 +1,18 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
-import BeidSharedKit
 import Foundation
 
 /// Centralized, app-wide protocol/UX constants — see
 /// `docs/specs/scan-slice2-redesign.md` §4.4.
 enum BeidConfig {
-  /// Distinct devices that must be present **in one ENIN window** before
-  /// `SensingCoordinator` auto-transitions `.eventFound → .recording`
-  /// (D3, background-capable, zero-tap).
-  ///
-  /// Counted from the window's proximity identifiers, which do not rotate
-  /// inside a window, so this needs no display id and survives a total
-  /// Barnard B003 outage — see
-  /// `SensingCoordinator.hasEnoughCoPresentDevicesToConfirm`. It asks whether
-  /// enough devices were here *at once*, which is a stricter question than a
-  /// session-wide device total, and a different one from the
-  /// `devicesVerified` figure that lands in the signed proof.
-  ///
-  /// The old wording here said "mutual-sensing peer observations". None of
-  /// those three words survived: the app cannot tell whether a peer sensed it
-  /// back, and this counts devices rather than observations (beid#154).
-  ///
-  /// The base value (`3`) now comes from
-  /// `BeidSharedKit.sensing.defaultEventConfirmThreshold` (beid#231 item 3) —
-  /// see that constant's doc comment for its provenance and what it does not
-  /// settle. This property still owns the DEBUG-only overrides below, which
-  /// wrap the shared value rather than replace it.
   #if DEBUG
-  /// Test-only override, checked ahead of the `-beid-threshold-override`
-  /// launch argument below. Exists because some threshold values (e.g. `1`,
-  /// the edge case where `SENSING` moves straight through `EVENT_FOUND` to
-  /// `RECORDING` in a single detection) are otherwise reachable only by
-  /// relaunching the process with that launch argument, which a single
-  /// `XCTestCase` sharing a process with every other test cannot do. `nil`
-  /// (the default) defers to the launch-argument/`3` resolution below. This
-  /// is process-global mutable state — a test that sets it must reset it to
-  /// `nil` in `addTeardownBlock`, or it leaks into every test that runs
-  /// afterward in the same process.
+  /// Tests can exercise a higher threshold to observe the detecting phase.
+  /// Restore the previous value after each test.
   static var eventConfirmThresholdOverrideForTesting: Int?
   #endif
 
+  /// One other device using the same event code starts recording on iOS.
   static var eventConfirmThreshold: Int {
     #if DEBUG
     if let override = eventConfirmThresholdOverrideForTesting {
@@ -54,7 +25,7 @@ enum BeidConfig {
       return override
     }
     #endif
-    return Int(BeidSharedKit.sensing.defaultEventConfirmThreshold)
+    return 1
   }
 
   // MARK: - Radar node signal strength (beid#652)

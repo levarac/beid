@@ -176,11 +176,11 @@ final class CorruptStoreQuarantineTests: XCTestCase {
     }
 
     let bindingStore = BindingRecordStore(fileURL: bindingURL)
-    bindingStore.add(makeBindingRecord())
+    XCTAssertFalse(bindingStore.add(makeBindingRecord()))
     XCTAssertTrue(bindingStore.isPersistenceSuspended)
     XCTAssertNotNil(bindingStore.persistenceSuspensionReason)
     XCTAssertNil(bindingStore.quarantinedFileURL)
-    XCTAssertEqual(bindingStore.records.count, 1)
+    XCTAssertTrue(bindingStore.records.isEmpty, "An unreadable binding store cannot publish a saved binding")
 
     let selfProofStore = SelfProofStore(fileURL: selfProofsURL)
     selfProofStore.add(makeSelfProofRecord())

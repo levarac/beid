@@ -11,31 +11,35 @@
 
 > ### What beid does
 >
-> beid records that a person was physically present at an event. It does this without identities:
-> two phones running beid near each other exchange rotating identifiers over Bluetooth Low Energy
-> and each signs an observation that the other was nearby. When enough mutual observations
-> accumulate, the app writes an attendance record into the user's local collection.
+> Nearby phones running beid exchange identifiers over Bluetooth Low Energy: one that rotates
+> every five minutes and a short one that stays the same for the event. Any Bluetooth device in
+> range can read them while beid is sensing at an event. Each phone can keep a local Record of the
+> devices it detected during an event.
 >
-> ### Why this app needs a second device
+> ### What the app can detect
 >
-> **The core feature cannot be exercised by one device alone.** That is not a limitation we can
-> work around — it is the product. A record only exists because a *different* phone observed this
-> one. A single phone with no peer nearby will correctly show the "sensing" state and produce no
-> record, which is the honest result rather than a failure.
+> A single phone stays on the sensing screen when it has no nearby peers. A phone starts
+> recording as soon as it detects one other phone using the same event code. Two phones
+> in total are enough. A local Record describes what that phone detected. A public mutual
+> relation requires accepted observations in both directions in the same event, definition
+> and time window. These observations identify devices and do not establish who attended.
 >
 > <VIDEO — 添付してからこの段落を使う。動画がまだ無いなら、この段落ごと削る。>
-> We have attached a video showing the complete flow between two devices at a real event:
-> joining, mutual sensing, the record appearing, and the record's detail.
+> The attached video shows two nearby phones joining the event and detecting each other.
 >
 > ### What you can verify on one device
 >
 > 1. Launch the app. No account, no sign-up, and no wallet is required to proceed.
 > 2. Onboarding asks for Bluetooth permission. Grant it.
-> 3. On the home screen, tap "Sense Event". The app starts scanning. With no other beid device
->    nearby it stays on the sensing screen — this is the expected result described above.
-> 4. Alternatively, enter the event code below to join a registered event directly. The app
->    verifies the event against a public registry before joining, so this also demonstrates the
->    network and verification path. It will still not produce a record without a nearby peer.
+> 3. On the Now tab, beid listens for nearby events over Bluetooth. With no venue nearby it reads
+>    "Listening." and, after about 30 seconds, "Not found yet." with an "Enter event code" button.
+>    Nothing is joined or recorded at this point.
+> 4. Tap "Enter event code" (or open Account, the person icon at the top right, then tap "Join event"),
+>    enter the event code below and tap "Join event". The app verifies the event against a public
+>    registry before joining, so this also demonstrates the network and verification path. It then
+>    shows the "Sensing" screen ("Listening for nearby devices…") and, with no other beid device
+>    nearby, stays there, the expected result described above. It will still not produce a record
+>    without a nearby peer.
 >
 > Event code: **<CODE>** (valid through <DATE>; contact us if it has lapsed and we will reissue)
 >
@@ -46,23 +50,23 @@
 > which routinely runs for hours while the phone is in a pocket. If the app stopped when
 > backgrounded, it would record nothing, which is its only function.
 >
-> ### Wallet (MetaMask)
->
-> Connecting a crypto wallet is **optional** and is used for exactly one thing: signing an
-> attendance record so it is bound to a key the user controls. The app sells nothing, holds no
-> funds, initiates no transfers, and contains no in-app purchases or cryptocurrency exchange.
-> Users who do not have a wallet use the event-code path above and are never blocked.
->
 > ### Data
 >
 > While a user takes part in an event, the app uploads signed proximity observations to the
 > event's report server, named by the event's published definition. An observation carries a
-> per-event pseudonymous key, the rotating Bluetooth identifiers the device heard, the event
-> identifier and the time window. It carries no name, account, email, phone number, device
-> identifier, wallet address or location coordinates, and it is not used for tracking or
-> advertising. The server keeps accepted observations so anyone can verify the event's
-> attendance record later. Other outbound requests read public event definitions and verify an
-> event code.
+> per-event pseudonymous signing key, the observing device's own short-lived rotating Bluetooth
+> identifier, the short-lived identifiers it heard from other devices, the event identifier, the
+> observation time, the five-minute window number, a digest of the event definition and a
+> per-event commitment (a salted hash made once per session). It carries no name, account,
+> email, phone number, hardware or advertising identifier, wallet address or location
+> coordinates, and it is not used for tracking or advertising. The server keeps accepted
+> observations so anyone can verify the devices’ published observations later. Other outbound
+> requests only read public data. The app asks the Levarac observation operator to look up an
+> event code (or its hash) and to return the event's public definition. It reads the event's
+> public registration record from the Sepolia test network through two public RPC providers,
+> PublicNode and 1RPC, which receive the event identifier and the device's IP address. Before
+> sensing, it also sends a HEAD request to the operator and reads only the HTTP Date header, to
+> check the phone's clock. In Organizer tools, when an organizer pastes or scans a venue link, the app downloads the venue pack from the https address in that link, and that host receives the device's IP address.
 >
 > ### Contact
 >

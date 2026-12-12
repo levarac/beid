@@ -376,8 +376,15 @@ the same name shadows them.
   path defined by `scripts/ci_change_filter.py`. Other iOS-affecting paths or failed
   classification select full mode. A `ci:full-ui` label in the event payload
   selects the full UI suite. Merge groups, main pushes, nightly runs and manual
-  dispatches select full mode. A main push can credit a completed full merge-queue
-  run on the identical commit, as described in `docs/delivery-ci.md`. With the main merge
+  dispatches select full mode. On release/1.1.0 full-mode PRs and merge groups,
+  the UI gate is the checked-in list in `ios/ci/release-ui-gate.json`. All
+  unit tests run. The release-only `ci:gate-ui` label requests the gate with
+  two UI shards even on smoke paths. An explicit `ci:full-ui` label, nightly runs, and manual
+  runs retain the complete UI inventory. A main push can credit a completed full merge-queue
+  run on the identical commit. On a retry, the queue's aggregate can accept
+  jobs that passed on an earlier attempt of the same run together with jobs
+  that passed on retry. The main push can credit that combined result, as
+  described in `docs/delivery-ci.md`. With the main merge
   queue (active), the merge step is to add the PR to the queue; the queue's
   completed full-mode `iOS simulator` pass on the exact merge result satisfies
   the merge requirement. The queue lane never skips for paths. For a full run
@@ -500,8 +507,8 @@ and architecture must match before extraction; permissions/symlinks survive tar.
 **Compare proposed UI test selection** uses full-run artifacts to compare a
 screen-based candidate list with observed UI failures. Its JSON is advisory.
 The aggregate requires every needed job to succeed, the UI shard union to equal
-the runtime enumeration without duplicates, and every enumerated test to be
-checked. Anything not on the per-environment skip list must pass. The four iPhone
+the selected UI inventory without duplicates, and every enumerated test to be
+checked. Anything not on the per-environment skip list must pass. The six iPhone
 UI exclusions in `scripts/ios-ui-iphone-skips.txt` and the Debug Simulator unit
 exclusions in `scripts/ios-unit-debug-simulator-skips.txt` must exist and report
 Skipped; a listed test that passes is a stale-list failure. Structured results and
@@ -512,7 +519,7 @@ results are never cached. A payload
 label `ci:full-ui` selects the full UI suite; merge groups, main pushes,
 nightly (03:23 UTC, separate concurrency group) and manual runs are full.
 The xcresult tree must prove exactly the smoke list Passed in smoke mode and
-every enumerated non-exempt UI case Passed in full mode. Summary counts and per-bundle
+every selected non-exempt UI case Passed in full mode. Summary counts and per-bundle
 durations come from xcresult Test Case nodes, summed without suite totals.
 With the main merge queue (active), add the PR to the queue to merge. Its
 full-mode `iOS simulator` pass on the exact merge result satisfies the merge
@@ -525,7 +532,7 @@ runs; merge groups always run the lane in full mode.
 `swift build -c release` and `swift test`. Both report on every PR head,
 including drafts, with `opened`, `synchronize`, `reopened`, and
 `ready_for_review`; iOS also receives `labeled` and `closed`. Only adding
-`ci:full-ui` requests tests. Closing or merging the PR cancels its outstanding iOS run. Neither has
+`ci:full-ui` or, on a `release/1.1.0` PR, `ci:gate-ui` requests tests. The full-suite label takes precedence when both are present. Closing or merging the PR cancels its outstanding iOS run. Neither has
 a PR workflow path filter, so the required contexts are always created.
 Each workflow has its own small classification
 job (**Classify paths for iOS lane**, **Classify paths for lab CLI lane**) that

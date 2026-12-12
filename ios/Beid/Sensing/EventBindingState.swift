@@ -37,6 +37,8 @@ enum EventBindingState: Equatable {
 /// this immediately to pick failure copy, then discards it.
 enum BindingCompletionResult: Equatable {
   case bound(BindingRecord)
+  /// Verification succeeded and the local write failed. The attempt can be retried.
+  case persistenceFailed
   /// The wallet signature is ERC-6492-shaped (ends with the 32-byte magic
   /// suffix) — beid does not support smart-contract wallets yet (beid#359).
   /// Retrying can never succeed for this reason; the caller must not imply

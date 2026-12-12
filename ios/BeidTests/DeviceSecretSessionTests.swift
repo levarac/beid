@@ -13,6 +13,15 @@ import XCTest
 
 @MainActor
 final class DeviceSecretSessionTests: XCTestCase {
+  private let changedKeyWarning = """
+    This device's signing key changed, so part of an earlier session couldn't be signed. \
+    Unsigned observations won't be sent. Any Record from that session stays in Records on this device.
+    """
+  private let unverifiableKeyWarning = """
+    Part of an earlier session couldn't be checked against this device's signing key, so it won't be signed or sent. \
+    Any Record from that session stays in Records on this device.
+    """
+
   func testUnreadablePendingCaptureStoreSuppressesCompletionNoticesUntilReloaded() throws {
     let directory = try makeDirectory()
     let submissionURL = directory.appendingPathComponent("submissions.json")
@@ -402,10 +411,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
     XCTAssertGreaterThan(keychain.readCount, reads)
-    XCTAssertEqual(
-      coordinator.eventSigningKeyFailure?.message,
-      "A record from an earlier session could not be checked and was discarded."
-    )
+    XCTAssertEqual(coordinator.eventSigningKeyFailure?.message, unverifiableKeyWarning)
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "NEXT")
     XCTAssertTrue(engine.isHoldingPermissionRequest)
@@ -972,10 +978,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
     XCTAssertNotNil(coordinator.eventSigningKeyFailure)
     XCTAssertNotEqual(coordinator.eventSigningKeyFailure, .unavailable)
-    XCTAssertEqual(
-      coordinator.eventSigningKeyFailure?.message,
-      "A record from an earlier session could not be saved because this device's signing key changed. It was discarded."
-    )
+    XCTAssertEqual(coordinator.eventSigningKeyFailure?.message, changedKeyWarning)
     let parent = try XCTUnwrap(ProofStore(fileURL: directory.appendingPathComponent("proofs.json")).proof(withId: proofId))
     XCTAssertTrue(parent.selfProofDiscardedForKeyChange)
     XCTAssertFalse(parent.signingKeyChangeNoticeAcknowledged)
@@ -1051,10 +1054,7 @@ final class DeviceSecretSessionTests: XCTestCase {
 
     XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
-    XCTAssertEqual(
-      coordinator.eventSigningKeyFailure?.message,
-      "A record from an earlier session could not be checked and was discarded."
-    )
+    XCTAssertEqual(coordinator.eventSigningKeyFailure?.message, unverifiableKeyWarning)
     let relaunched = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
     XCTAssertEqual(relaunched.eventSigningKeyFailure?.message, coordinator.eventSigningKeyFailure?.message)
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
@@ -1357,9 +1357,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertNotEqual(runtime.eventSigningKeyFailure, .unavailable)
     XCTAssertEqual(
       runtime.eventSigningKeyFailure?.message,
-      captureKeyIsMissing
-        ? "A record from an earlier session could not be checked and was discarded."
-        : "A record from an earlier session could not be saved because this device's signing key changed. It was discarded."
+      captureKeyIsMissing ? unverifiableKeyWarning : changedKeyWarning
     )
     XCTAssertNil(provider.completion)
     runtime.submitPending()

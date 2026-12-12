@@ -175,10 +175,39 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     tested and deleted, even on failure. Build-for-testing keeps Swift in
     Debug with `SWIFT_OPTIMIZATION_LEVEL=-O` and selects Release Kotlin/Native
     with `BEID_KMP_BUILD_TYPE=Release` for the Beid target's Gradle invocation.
-    Smoke runs the checked-in UI list and `BeidTests` minus the three deferred suites in `scripts/ios_ui_smoke.py`; full runs both complete bundles.
+    Smoke runs the checked-in UI list and `BeidTests` minus the three deferred suites in `scripts/ios_ui_smoke.py`; full runs all unit tests and the selected UI inventory.
     Deferred coverage paths, uncertain classifications, and the `ci:full-ui` label
     select full mode. Merge groups, main pushes, nightly and manual events
-    also select full mode. On `merge_group`, the optional
+    also select full mode. On release/1.1.0 pull requests in full mode and its
+    merge groups, the UI shards run the methods in
+    `ios/ci/release-ui-gate.json`. All unit tests run. The full compiled UI
+    inventory stays in the manifest and the aggregate verifies exact shard
+    membership against the checked-in gate. Add `ci:gate-ui` to a release PR
+    to request the 17 UI tests and all unit tests even on smoke or independent
+    paths. Gate runs use two UI shards and one unit job after the build.
+    On the first workflow attempt of a release/1.1.0 pull request running
+    the 17-test gate, a Class A failure can repeat its original lane once on a
+    new simulator in the same job. Class A means an app launch or termination
+    failure reported by the runner, a simulator boot failure with an explicit
+    boot diagnostic, or a test host stall reported before any test body
+    starts. Before the retry, the job uploads the original summary, test tree,
+    boot log and classification as `ios-original-<attempt>-<lane>`, writes an
+    `Original XCTest failure` warning and lists the first failures in the job
+    summary. The retry step accepts only a lane whose every failure is Class A;
+    the retry must pass with no failure diagnostics. The aggregate rechecks the
+    original classification, the new simulator, the run, the head and both
+    case inventories, and names recovered lanes in its message. A recovery
+    still counts as a first failure.
+
+    Assertion failures (`XCTAssert*`, `XCTUnwrap`, `XCTFail`), expectation
+    waits, test or step timeouts, hangs, Class B XCTest diagnostics, unknown
+    diagnostics and incomplete evidence never retry and fail the gate. Merge
+    groups, explicit full runs, main, nightly, manual and pre-TestFlight runs,
+    and every later workflow attempt fail on the first failure. There is no
+    Class B retry and no quarantine list.
+
+    An explicit `ci:full-ui` label (including when both labels are present),
+    main queue, nightly or manual full run covers the complete UI inventory. On `merge_group`, the optional
     classifier is skipped and the required iOS job always executes, including
     documentation-only changes. This reuses the existing non-PR condition and
     guarantees full-suite evidence for the merge result. The existing run-name
@@ -207,12 +236,15 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     absolute DerivedData/checkout references in `.xctestrun` are relocated.
     The matrix starts only after build finishes, has `fail-fast: false` and
     `max-parallel: 6`, and the iOS macOS jobs use the `xcode-27` label.
+    Both macOS jobs (build and test lanes) turn off Spotlight indexing with
+    `sudo -n mdutil -a -i off` as their first step and print `mdutil -a -s`;
+    the step takes no pull request input and only warns if it cannot run.
     The default `env.IOS_UI_SHARDS` value of `4` requests four UI jobs
     and one unit job after the build. They can start together when five
     macOS runners are free. A manual run of this workflow can choose 4 or 5
     UI jobs with `ui_shards`. Its matrix planner rejects other counts. The current weights put the
-    longest lane at 56m48s with two jobs and 37m55s with three. Three jobs
-    leave only 2m05s for XCTest overhead within the 40-minute test step.
+    longest lane at 56m48s with two jobs and 37m55s with three. Under the former
+    40-minute UI limit, three jobs left only 2m05s for XCTest overhead.
 
     The shared manifest generator, `scripts/ios_ui_smoke.py shards`, accepts
     counts from 2 through 5. The single-runner release nightly uses `--count 2`
@@ -223,8 +255,10 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     Methods missing from the table get a 20-second weight. Identifier ordering
     and the lowest shard index break ties, so every new
     test is assigned exactly once. Runtime UI enumeration must also equal the
-    current Swift source inventory. The four iPhone exclusions (portrait and
-    landscape Records navigation, the landscape primary flow, and system window resizing) in
+    current Swift source inventory. The six iPhone exclusions (portrait and
+    landscape Records navigation, the landscape primary flow, system window resizing, and
+    the Sensing side-by-side layout and system rotation tests, which need a window at
+    least 600 points wide) in
     `scripts/ios-ui-iphone-skips.txt` remain selected and must have result nodes;
     they must report their deliberate iPhone Skipped status. An unexecuted
     excluded case may omit duration (counted as zero); passed cases require it.
@@ -278,10 +312,14 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
 
     On the first attempt of an ordinary push to `main`, the planner looks up the
     latest run of this iOS workflow for the same commit on the repository's main
-    merge queue. It must have succeeded before the push run was created. One
-    queue attempt must show a successful build-for-testing, the unit lane, every
-    UI shard and the aggregate's execution-ledger check. The push aggregate
-    links to that attempt and the push starts no macOS jobs. An unsuccessful
+    merge queue. It must have succeeded before the push run was created. The
+    successful queue attempt's job list must show a passing build-for-testing,
+    unit lane, every UI shard and the aggregate's execution-ledger check.
+    When GitHub re-runs failed jobs, it lists retained successes with new job
+    IDs and the new attempt number. The queue aggregate never combines those
+    retained lanes with re-run lanes, so such an attempt does not pass and the
+    push executes the suite itself. The push aggregate links to the successful
+    queue attempt and the push starts no macOS jobs. An unsuccessful
     queue run, a different SHA, an older serial workflow, incomplete evidence
     or an unavailable API causes fresh execution. **Re-run all jobs** on the
     push also executes the suite. This takes effect on main after the release
@@ -320,14 +358,15 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     KMP script start/end, and the observed Swift compile window. That window
     includes overlapping/link work; `-showBuildTimingSummary` in `build.log`
     gives actual task durations. Job timeouts are 50 minutes for build/smoke and
-    55 per full test job, including diagnostic upload and cleanup. Step timeouts are 35 minutes for build (the Release Kotlin
+    55 per full test job, including diagnostic upload and cleanup. A release gate pull request's first attempt allows 115 minutes as containment for one Class A retry; the boot step has a 10-minute limit and structured result collection 5 minutes, so a stalled boot or collection ends early. Its p90 is not yet measured. Step timeouts are 35 minutes for build (the Release Kotlin
     framework alone takes about 12 minutes on `xcode-27`), 10 for smoke tests,
-    and 40 for each full-mode test lane, leaving time for evidence and cleanup.
-    UI shards plan at about 20 minutes of test-case time, but on 2026-11-25
-    single tests stalled for 2 to 5 minutes on hosted runners, and 30 minutes
-    was not enough for a shard with two stalls.
-    These are containment, not claimed speed; hosted full and smoke timing and
-    artifact portability still need measurement on the final SHA.
+    and 40 for the full-mode unit lane. PR #967's four UI shards each planned
+    about 28 minutes of test-case time. The 45-minute UI step limit is timeout
+    containment for slow hosted `xcode-27` runs like #965 ui-3 and #967 ui-4,
+    which hit 40 minutes on 2026-11-27, and leaves time for evidence and cleanup.
+    On 2026-11-25 single tests stalled for 2 to 5 minutes on hosted runners,
+    exhausting a 30-minute shard limit after two stalls. Hosted full and smoke
+    timing and artifact portability still need measurement on the final SHA.
 
     ### Hosted UI query timeouts
 
@@ -338,31 +377,15 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     test paths. Open the original result's activity log to identify the last
     started operation and record the query or screen in the issue.
 
-    For a release PR, the CI owner may retry a failed UI lane once on the
-    original full run. Before retrying, check that the run is complete at
-    attempt 1 on the current PR head. The build, unit lane and all other UI
-    lanes must be successful. Check that the failed lane has complete
-    structured results, its failed cases are outside the PR's changed code
-    paths, and every failure has the exact query-timeout message above.
-    Assertion failures, launch or termination errors, and missing or mixed
-    evidence follow the normal failure investigation.
-
-    Retain the first failing job link, manifest, structured result and raw
-    `.xcresult` under their original attempt-1 names. Save a copy of the first
-    failure artifacts with their SHA-256 digests before retrying, and confirm
-    the build products and successful lane evidence remain available in Actions.
-    Use **Re-run job** on the failed UI lane. To use the CLI, run
-    `gh run view RUN_ID --repo levarac/beid --attempt 1 --json jobs` and find
-    the failed lane's `databaseId` by its `name`. Pass that ID to
-    `gh run rerun RUN_ID --job FAILED_JOB_ID --repo levarac/beid`.
-    GitHub reuses the build's products and reruns the dependent checks. The
-    lane runs its full manifest on a fresh simulator with the existing limits.
-
-    Record the two job links, the first failed test IDs and both outcomes.
-    Require the retried lane and the normal aggregate check to pass. Keep a
-    passing retry visible as a recovery in #949 and leave it out of the
-    consecutive clean-run count. If the second attempt fails or is incomplete,
-    leave the run red and investigate the retained evidence.
+    The aggregate accepts evidence from exactly one workflow attempt. Every
+    lane, including the build, must come from the attempt being checked, so
+    **Re-run job** or **Re-run failed jobs** on one UI lane leaves the check
+    red. Before running the workflow again, retain the first failing job link,
+    manifest, structured result and raw `.xcresult` and save a copy with their
+    SHA-256 digests. Then select **Re-run all jobs**. Record a query timeout
+    that passes on the next attempt as a recovery in #949 and leave it out of
+    the consecutive clean-run count. Assertion failures, launch or termination
+    errors, and missing evidence follow the normal failure investigation.
 
     On pushes to `release/1.1.0`, `ios-release-cache-seed.yml` populates the
     Gradle distribution, KMP dependencies and SwiftPM checkouts with the same
@@ -485,6 +508,36 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   これは 2026-07-27 のオーナー判断による repository setting であり、
   上の KMP review gate を免除しない。KMP の independent review は作業上の
   gate、GitHub の approving review は merge button の設定で、別の条件である。
+
+### Offline report for saved full UI shards
+
+Run `python3 -m scripts.ios_lifecycle_report saved-job-directory` to write a
+JSON report to stdout. The command covers shards from the entire UI suite
+(`ui_scope: all`), including older full manifests without the scope field.
+
+Use a separate directory for each job. Save the Actions API job response as
+`job.json` and the timestamped job log as `job.log`. Save the API metadata for
+`ios-evidence-<attempt>-<shard>` as `structured.json` and its original
+download ZIP as `structured.zip`. For a failed job, also save the metadata
+and original ZIP for `ios-xcresult-<attempt>-<shard>` as `bundle.json` and
+`bundle.zip`. The ZIP bytes must match the digest in both the metadata and
+the job's upload log. Use the artifact ZIP download endpoint to retain those
+bytes. Downloading only the extracted files or repacking them loses this
+evidence.
+
+- `comparison_candidate` identifies a failed shard with a complete test
+  inventory and matching diagnostics in the summary and test tree. Every
+  failure must have the same app launch or termination signature from
+  `ios_first_failure.py`.
+- `ordinary_failure` retains failures with mixed diagnostics, assertions,
+  incomplete evidence, or an interrupted job.
+- `clean_shard` confirms a successful shard from its structured ZIP, with
+  every selected case passed or skipped as expected. A success with
+  insufficient evidence is `unverified`.
+
+The report includes the original job conclusion alongside the disposition.
+Exit zero indicates the command emitted a report. The archive is inspected
+in place and the command starts no tests or Actions jobs.
 
 ### Delivery security boundary
 

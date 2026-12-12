@@ -41,8 +41,8 @@ final class ProofDetailPresentationTests: XCTestCase {
         XCTAssertEqual(value.signature, "NOT AVAILABLE")
         XCTAssertFalse(value.isSealedOnDevice)
         let ladder = RecordSendingLadderPresentation(hasSelfProof: value.isSealedOnDevice, records: nil)
-        XCTAssertEqual(ladder.rungs[0].title, "RECORDED ON THIS DEVICE")
-        XCTAssertFalse(ladder.rungs[0].reached)
+        XCTAssertEqual(ladder.rungs[0].title, "ON THIS DEVICE")
+        XCTAssertTrue(ladder.rungs[0].reached)
       }
     }
   }
@@ -92,14 +92,9 @@ final class ProofDetailPresentationTests: XCTestCase {
     XCTAssertEqual(zero.withValue, "0 devices · 0 windows")
   }
 
-  func testRecordIDShorthandHasAFixedLiteralVectorOnBothScreens() {
+  func testRecordIDShorthandHasAFixedLiteralVector() {
     let id = UUID(uuidString: "9C410000-0000-4000-8000-00000000E2A7")!
     XCTAssertEqual(RecordIDDisplay.abbreviated(id), "9c41…e2a7")
-    let proof = Proof(id: id, eventName: "Event", date: Date(), peersVerified: 1)
-    let collected = ProofCollectedSnapshot(
-      proof: proof, detectedPeerCount: 1, observedWindowCount: nil
-    )
-    XCTAssertEqual(collected.shortRecordID, "9c41…e2a7")
   }
 
   private func makePresentation(

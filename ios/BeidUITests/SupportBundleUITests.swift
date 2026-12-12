@@ -8,7 +8,7 @@ final class SupportBundleUITests: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test"]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].tap()
     XCTAssertTrue(app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5))
     app.buttons["bluetooth.permission.continue"].tap()
