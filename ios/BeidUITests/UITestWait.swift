@@ -366,18 +366,37 @@ extension XCUIElement {
   /// Wait for the destination's scroll view before querying or scrolling its
   /// children. Existence alone does not mean a row can safely be tapped.
   func scrollToHittable(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-    let scrollView = app.scrollViews.firstMatch
-    scrollView.assertHittable(file: file, line: line)
+    app.scrollViews.firstMatch.assertHittable(file: file, line: line)
+    // On iPad, Records shows the list beside the detail and the list is the
+    // first scroll view, so pick the settled pane under the target before each
+    // gesture, waiting briefly while a transition is still moving. On iPhone,
+    // or while the target or window cannot be read, use the first scroll view.
+    var regularWidth: Bool?
+    func scrollView() -> XCUIElement {
+      if regularWidth == nil { regularWidth = app.regularWidthLayoutIfReadable }
+      guard regularWidth == true else { return app.scrollViews.firstMatch }
+      let deadline = Date().addingTimeInterval(3)
+      while let x = resolvedFrame?.midX {
+        if let pane = app.scrollView(spanning: x) { return pane }
+        guard Date() < deadline else { break }
+        Thread.sleep(forTimeInterval: 0.25)
+      }
+      return app.scrollViews.firstMatch
+    }
+    // A drag uses the frames read just before it, so it drags that same pane.
+    var measuredPane: XCUIElement?
     UITestWait.searchForHittable(
       observe: { observeSettling() },
       scrollFrames: {
-        let scrollFrame = scrollView.frame
+        let pane = scrollView()
+        measuredPane = pane
+        let scrollFrame = pane.frame
         let visible = app.visibleScrollFrame(for: scrollFrame)
         return visible.isEmpty ? nil : (visible, scrollFrame)
       },
-      swipeUp: { scrollView.swipeUp() },
+      swipeUp: { scrollView().swipeUp() },
       dragDown: { frames in
-        scrollView.drag(in: frames.visible, scrollFrame: frames.scroll, upward: false)
+        (measuredPane ?? scrollView()).drag(in: frames.visible, scrollFrame: frames.scroll, upward: false)
       }
     ) { resumeScroll, gestureCounts in
       assertHittable(
@@ -442,6 +461,9 @@ extension XCUIElement {
   }
 }
 
+/// The narrowest window that shows two panes side by side.
+private let regularWidthMinimum: CGFloat = 680
+
 extension XCUIApplication {
   /// CoreSimulator overrides OS_ACTIVITY_DT_MODE, so the app redirects its
   /// own standard streams in UI tests and keeps unified logging enabled.
@@ -455,6 +477,18 @@ extension XCUIApplication {
 
   func visibleScrollFrame(for scrollFrame: CGRect, ignoringBackgroundTabBar: Bool = false) -> CGRect {
     visibleScrollFrame(for: scrollFrame, ignoringBackgroundTabBar: ignoringBackgroundTabBar, timings: nil)
+  }
+
+  /// The tallest settled, hittable scroll view whose horizontal span holds
+  /// `x`, or nil while none is at rest. Reads never record a failure.
+  func scrollView(spanning x: CGFloat) -> XCUIElement? {
+    var best: (element: XCUIElement, height: CGFloat)?
+    for candidate in scrollViews.allElementsBoundByIndex {
+      guard let frame = candidate.resolvedFrame, frame.minX <= x, x <= frame.maxX,
+            frame.height > (best?.height ?? 0), candidate.isHittableOnceSettled else { continue }
+      best = (candidate, frame.height)
+    }
+    return best?.element
   }
 
   fileprivate func visibleScrollFrame(
@@ -524,7 +558,13 @@ extension XCUIApplication {
   var hasRegularWidthLayout: Bool {
     let window = windows.firstMatch
     window.assertExists()
-    return window.frame.width >= 680
+    return window.frame.width >= regularWidthMinimum
+  }
+
+  /// `hasRegularWidthLayout` without recording a failure: nil while the
+  /// window cannot be read.
+  var regularWidthLayoutIfReadable: Bool? {
+    windows.firstMatch.resolvedFrame.map { $0.width >= regularWidthMinimum }
   }
 
   var recordsTitle: XCUIElement {
@@ -541,10 +581,11 @@ extension XCUIApplication {
     scrollViews["records.events"].assertExists()
   }
 
-  func popRecordsDetail(file: StaticString = #filePath, line: UInt = #line) {
+  func popRecordsDetail(leaving source: XCUIElement? = nil, file: StaticString = #filePath, line: UInt = #line) {
     let back = navigationBars.buttons["BackButton"]
     back.assertHittable(file: file, line: line)
     back.tap()
+    source?.assertDisappears(file: file, line: line)
   }
 
   func returnToRecords(file: StaticString = #filePath, line: UInt = #line) {

@@ -224,10 +224,36 @@ final class AdaptiveContinuityUITests: XCTestCase {
     let window = app.windows.containing(.button, identifier: "scan.stop-sensing").firstMatch
     window.assertExists()
     let before = try readReceipt()
+    let resizeHandle = CGVector(dx: 0.995, dy: 0.995)
+    let corner = window.coordinate(withNormalizedOffset: resizeHandle)
+    addTeardownBlock { [weak self] in
+      guard let self else { return }
+      if self.app.state != .runningForeground { self.app.activate() }
+      let laidOutReceipt = self.matchingReceipt(timeout: UITestWait.timeout) { $0.hasLaidOutRoot }
+      guard let current = laidOutReceipt else {
+        let receipt = self.app.staticTexts["adaptive.receipt"]
+        let latest = receipt.exists ? receipt.value as? String : nil
+        self.attach("system-window-restore-receipt", latest ?? "No receipt read")
+        XCTFail("The scene size could not be read, so the iPad window was not restored")
+        return
+      }
+      guard current.sceneSizeDiffers(from: before, by: 10) else { return }
+
+      // The Stop button may already be gone. The diagnostics window is only 1 pt wide.
+      let resizedWindow = try XCTUnwrap(self.app.windows.allElementsBoundByIndex.first { $0.frame.width > 1 })
+      let resizedCorner = resizedWindow.coordinate(withNormalizedOffset: resizeHandle)
+      let destination = resizedCorner.withOffset(CGVector(
+        dx: before.sceneWidth - current.sceneWidth,
+        dy: before.sceneHeight - current.sceneHeight
+      ))
+      resizedCorner.press(forDuration: 0.5, thenDragTo: destination)
+      try self.waitForReceipt(failureMessage: "iPad window did not return within 10 pt of its original scene size") {
+        $0.hasLaidOutRoot && !$0.sceneSizeDiffers(from: before, by: 10)
+      }
+    }
     // iPad windowing exposes a bottom-trailing resize affordance. Attempt a
     // system gesture, independently of our UIWindow-frame test hook above.
-    window.coordinate(withNormalizedOffset: CGVector(dx: 0.995, dy: 0.995))
-      .press(forDuration: 0.5, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.75)))
+    corner.press(forDuration: 0.5, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.75)))
     if app.state != .runningForeground { app.activate() }
     guard let changed = matchingReceipt(timeout: 8, {
       $0.sceneSizeDiffers(from: before, by: 10)
@@ -434,7 +460,8 @@ final class AdaptiveContinuityUITests: XCTestCase {
 
   private func receiptText() throws -> String {
     let element = app.staticTexts["adaptive.receipt"]
-    return try XCTUnwrap(element.value as? String)
+    // Reading value from a missing element records a second, unrelated failure.
+    return try XCTUnwrap(element.exists ? element.value as? String : nil, "adaptive.receipt is missing")
   }
 
   private func displayedElapsedSeconds() throws -> Int {
@@ -452,20 +479,23 @@ final class AdaptiveContinuityUITests: XCTestCase {
   }
 
   @discardableResult
-  private func waitForReceipt(_ condition: @escaping (Receipt) -> Bool) throws -> Receipt {
+  private func waitForReceipt(
+    failureMessage: String = "No matching continuity receipt", _ condition: @escaping (Receipt) -> Bool
+  ) throws -> Receipt {
     app.staticTexts["adaptive.receipt"].assertExists()
     let match = matchingReceipt(timeout: UITestWait.timeout, condition)
     if match == nil {
       attach("adaptive-wait-failure-receipt", (try? receiptText()) ?? "No receipt read")
       attach("adaptive-wait-failure-hierarchy", app.debugDescription)
     }
-    return try XCTUnwrap(match, "No matching continuity receipt within \(UITestWait.timeout) seconds")
+    return try XCTUnwrap(match, "\(failureMessage) within \(UITestWait.timeout) seconds")
   }
 
   private func matchingReceipt(timeout: TimeInterval, _ condition: @escaping (Receipt) -> Bool) -> Receipt? {
     var match: Receipt?
     let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      guard let text = self.app.staticTexts["adaptive.receipt"].value as? String,
+      let receipt = self.app.staticTexts["adaptive.receipt"]
+      guard receipt.exists, let text = receipt.value as? String,
             let current = try? JSONDecoder().decode(Receipt.self, from: Data(text.utf8)), condition(current) else {
         return false
       }
