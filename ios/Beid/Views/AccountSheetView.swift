@@ -199,8 +199,10 @@ private struct ShareDiagnosticsSection: View {
         Text("When you turn sharing on or reopen the app with sharing enabled, beid sends the run ID to Levarac to check the trial dates. Your code’s secret key stays on this device.")
         Text("While sharing is on, beid sends temporary names and IDs for this run, detection and stop times, signal strength, Bluetooth read results, relay status, recording windows and when devices appear on or leave the radar.")
         Text("It also sends your device model, OS version, app build and source revision, clock offset and uncertainty, whether the app is in the foreground or background, and counts of missing events. Cloudflare handles your IP address when you connect.")
-        Text("Unsent data stays on this device for up to 24 hours. Turning sharing off clears it and ends your diagnostic ID. This device keeps a hash of the run ID to prevent reuse.")
-        Text("Levarac retains data it has received for 90 days from first receipt. To share again, ask support for a new code for the whole group. Everyone gets a new diagnostic ID and new temporary names.")
+        Text("Beid stops sending queued reports once they are 24 hours old. It removes expired files when the queue next runs, including when you reopen the app.")
+        Text("Turning sharing off clears pending reports and ends your diagnostic ID. An upload already in progress may still arrive. This device keeps a hash of the run ID to prevent reuse.")
+        Text("Turning sharing off does not delete reports on the server. Levarac schedules each batch for deletion 90 days after it first receives that batch.")
+        Text("Other phones can continue sharing. To rejoin, ask support for a new code for the whole group. The new trial uses new diagnostic IDs and temporary names.")
       }
       .foregroundStyle(DS.Color.textSecondary)
       if !diagnostics.canUpload {
