@@ -17,23 +17,34 @@ import kotlin.test.assertNull
 class NearbyEventBoundaryCharacterizationTest {
     @Test
     fun aHealthyEnvelopeHandoffAcrossAnEninBoundaryKeepsRegistryVerification() {
-        val store = verifiedStore(observedAt = 299_999L)
+        val definitionHash = "a".repeat(64)
+        val store = verifiedStore(observedAt = 299_999L, verifiedDefinitionHashHex = definitionHash)
+        val before = assertNotNull(store.snapshot.candidateAt(0))
+        assertEquals(NearbyEventRegistryStatus.REGISTERED_VIA_OPERATOR_LOOKUP, before.registryStatus)
+        assertEquals(NearbyEventReceiverState.REGISTRY_VERIFIED, before.receiverState)
+        assertEquals(definitionHash, before.verifiedDefinitionHashHex)
 
+        val observedAt = 300_001L
+        val rawContainerHex = "02"
         val update = recordNearbyEventRadioSelfVerifiedEnvelope(
             store = store,
             peripheralId = "venue",
             eventDisplayName = "Event",
             eventCodeHash = HASH.hexBytes(),
-            rawContainer = byteArrayOf(0x02),
+            rawContainer = rawContainerHex.hexBytes(),
             agreesWithRegistry = true,
             additionalNamesOmitted = false,
             additionalEventsOmitted = false,
-            observedAtEpochMillis = 300_001L,
+            observedAtEpochMillis = observedAt,
         )
 
+        assertEquals(true, update.acceptedHint)
         val candidate = assertNotNull(update.snapshot.candidateAt(0))
         assertEquals(NearbyEventRegistryStatus.REGISTERED_VIA_OPERATOR_LOOKUP, candidate.registryStatus)
         assertEquals(NearbyEventReceiverState.REGISTRY_VERIFIED, candidate.receiverState)
+        assertEquals(observedAt, candidate.lastSeenAtEpochMillis)
+        assertEquals(rawContainerHex, candidate.rawEnvelopeContainerHex)
+        assertEquals(definitionHash, candidate.verifiedDefinitionHashHex)
         assertNull(update.snapshot.nextRegistryRetryAtEpochMillis)
     }
 
@@ -66,7 +77,7 @@ class NearbyEventBoundaryCharacterizationTest {
         assertNull(expired.nextRegistryRetryAtEpochMillis)
     }
 
-    private fun verifiedStore(observedAt: Long): NearbyEventDiscoveryStore {
+    private fun verifiedStore(observedAt: Long, verifiedDefinitionHashHex: String? = null): NearbyEventDiscoveryStore {
         val store = createNearbyEventDiscoveryStore()
         recordNearbyEventRadioSelfVerifiedEnvelope(
             store, "venue", "Event", HASH.hexBytes(), byteArrayOf(0x01), false,
@@ -82,6 +93,7 @@ class NearbyEventBoundaryCharacterizationTest {
             verifiedDefinitionEventIdHex = EVENT_ID,
             verifiedDefinitionEventCodeHashHex = HASH,
             envelopeAgreesWithRegistry = true,
+            verifiedDefinitionHashHex = verifiedDefinitionHashHex,
         )
         return store
     }
