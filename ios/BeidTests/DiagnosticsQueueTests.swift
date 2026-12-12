@@ -250,6 +250,39 @@ final class DiagnosticsQueueTests: XCTestCase {
     XCTAssertNotEqual(old.id, new.id)
   }
 
+  func testRevocationStillBlocksReuseAfterMarkerFailureAndRestart() throws {
+    let files = ConsentRemovalFailure()
+    let queue = DiagnosticsQueue(directory: directory, fileManager: files)
+    try queue.enable(code: firstCode)
+    queue.record(.lifecycle(.foreground))
+    XCTAssertNotNil(queue.nextBatch())
+
+    files.failMarkerWrite = true
+    XCTAssertThrowsError(try queue.revoke())
+    XCTAssertFalse(queue.isEnabled)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    files.failMarkerWrite = false
+    try queue.revoke()
+    XCTAssertThrowsError(try queue.validatedTrial(code: firstCode))
+    let restarted = DiagnosticsQueue(directory: directory)
+    XCTAssertNil(restarted.nextBatch())
+    XCTAssertThrowsError(try restarted.enable(code: firstCode))
+    try restarted.enable(code: secondCode)
+    XCTAssertThrowsError(try DiagnosticsQueue(directory: directory).validatedTrial(code: firstCode))
+  }
+
+  func testCannotEnableWithoutDurableReuseProtection() throws {
+    let files = ConsentRemovalFailure()
+    files.failMarkerWrite = true
+    let queue = DiagnosticsQueue(directory: directory, fileManager: files)
+    XCTAssertThrowsError(try queue.enable(code: firstCode))
+    XCTAssertFalse(queue.isEnabled)
+    XCTAssertFalse(DiagnosticsQueue(directory: directory, fileManager: files).isEnabled)
+    files.failMarkerWrite = false
+    try queue.enable(code: firstCode)
+    XCTAssertTrue(DiagnosticsQueue(directory: directory).isEnabled)
+  }
+
   func testRevocationKeepsConsentOffAfterRestartWhenConsentFileCannotBeRemoved() throws {
     let fileManager = ConsentRemovalFailure()
     let queue = DiagnosticsQueue(directory: directory, fileManager: fileManager)
@@ -490,6 +523,22 @@ final class DiagnosticsQueueTests: XCTestCase {
 
 private final class ConsentRemovalFailure: FileManager, @unchecked Sendable {
   var failConsentRemoval = false
+  var failMarkerWrite = false
+
+  override func createDirectory(
+    at url: URL, withIntermediateDirectories createIntermediates: Bool,
+    attributes: [FileAttributeKey: Any]? = nil
+  ) throws {
+    if failMarkerWrite && url.pathExtension == "revoked" { throw CocoaError(.fileWriteOutOfSpace) }
+    try super.createDirectory(at: url, withIntermediateDirectories: createIntermediates, attributes: attributes)
+  }
+
+  override func moveItem(at source: URL, to destination: URL) throws {
+    if failMarkerWrite && destination.deletingLastPathComponent().pathExtension == "revoked" {
+      throw CocoaError(.fileWriteOutOfSpace)
+    }
+    try super.moveItem(at: source, to: destination)
+  }
 
   override func removeItem(at url: URL) throws {
     if failConsentRemoval && url.lastPathComponent == "consent.json" {

@@ -76,9 +76,21 @@ final class DiagnosticsQueue {
     return revokedDirectory.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined())
   }
 
-  private func markRevoked(_ trial: DiagnosticsTrial) throws {
+  // Reserve the hash while storage works. Both names block a new enrollment.
+  // Only the final name also prevents restoring an existing consent.
+  private func reservation(for trial: DiagnosticsTrial) -> URL {
+    marker(for: trial).appendingPathExtension("reserved")
+  }
+
+  private func reserve(_ trial: DiagnosticsTrial) throws {
+    let url = reservation(for: trial)
+    guard !files.fileExists(atPath: url.path) else { return }
     try prepareDirectory(revokedDirectory)
-    try write(Data(), to: marker(for: trial))
+    try write(Data(), to: url)
+  }
+
+  private func markRevoked(_ trial: DiagnosticsTrial) throws {
+    try files.moveItem(at: reservation(for: trial), to: marker(for: trial))
   }
 
   func alias(forRpid rpid: String) -> DiagnosticsAlias? { consent?.trial.alias(forRpid: rpid) }
@@ -104,6 +116,8 @@ final class DiagnosticsQueue {
       saved.monotonicOrigin >= 0,
       !files.fileExists(atPath: marker(for: saved.trial).path)
     {
+      // Earlier experimental builds saved consent without reserving its hash.
+      do { try reserve(saved.trial) } catch { return }
       let now = clock()
       // A reboot can move the local clock behind the previous origin.
       if now.monotonic < saved.monotonicOrigin {
@@ -121,7 +135,9 @@ final class DiagnosticsQueue {
 
   func validatedTrial(code: String) throws -> DiagnosticsTrial {
     guard let trial = DiagnosticsTrial(code: code) else { throw Failure.invalidTrialCode }
-    guard !files.fileExists(atPath: marker(for: trial).path), consent?.trial.runID != trial.runID else {
+    guard !files.fileExists(atPath: marker(for: trial).path),
+      !files.fileExists(atPath: reservation(for: trial).path), consent?.trial.runID != trial.runID
+    else {
       throw Failure.revokedTrial
     }
     return trial
@@ -132,7 +148,13 @@ final class DiagnosticsQueue {
     try revoke()
     try prepareDirectory(directory)
     let newConsent = Consent(trial: trial, debugID: UUID(), monotonicOrigin: clock().monotonic)
-    try persist(newConsent)
+    try reserve(trial)
+    do {
+      try persist(newConsent)
+    } catch {
+      try? removeIfPresent(reservation(for: trial))
+      throw error
+    }
     consent = newConsent
   }
 
