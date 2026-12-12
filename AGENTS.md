@@ -372,19 +372,17 @@ the same name shadows them.
   it even under those paths; a failed classification also runs it. It checks out the PR head explicitly and
   builds both bundles on a clean owned simulator. Smoke runs `ios/ci/ui-smoke-tests.txt`
   and `BeidTests` minus the three deferred suites in `scripts/ios_ui_smoke.py`.
-  PRs keep smoke only when every iOS-affecting changed path is a UI or CI-selection
-  path defined by `scripts/ci_change_filter.py`. Other iOS-affecting paths or failed
-  classification select full mode. A `ci:full-ui` label in the event payload
-  selects the full UI suite. Merge groups, main pushes, nightly runs and manual
-  dispatches select full mode. On release/1.1.0 full-mode PRs and merge groups,
-  the UI gate is the checked-in list in `ios/ci/release-ui-gate.json`. All
-  unit tests run. The release-only `ci:gate-ui` label requests the gate with
-  two UI shards even on smoke paths. An explicit `ci:full-ui` label, nightly runs, and manual
-  runs retain the complete UI inventory. A main push can credit a completed full merge-queue
-  run on the identical commit. On a retry, the queue's aggregate can accept
-  jobs that passed on an earlier attempt of the same run together with jobs
-  that passed on retry. The main push can credit that combined result, as
-  described in `docs/delivery-ci.md`. With the main merge
+  On PRs outside `release/1.1.0`, deferred-coverage paths and failed
+  classification select full mode. Release PRs default to smoke whenever
+  iOS runs. The release-only `ci:gate-ui` label requests all unit tests and
+  the 17 UI cases in `ios/ci/release-ui-gate.json` across two UI shards.
+  The release merge group requires that execution on its own SHA. A payload
+  label `ci:full-ui` requests the complete UI inventory. Main merge groups,
+  main pushes, nightly runs and manual dispatches also select the complete
+  inventory. A main push can credit a completed full merge-queue run on the
+  identical commit. The iOS aggregate requires the build and all tests from
+  one workflow attempt. A first-attempt release merge group can recover one
+  lane after all other original lanes pass. With the main merge
   queue (active), the merge step is to add the PR to the queue; the queue's
   completed full-mode `iOS simulator` pass on the exact merge result satisfies
   the merge requirement. The queue lane never skips for paths. For a full run
@@ -449,9 +447,20 @@ See [docs/delivery-ci.md](docs/delivery-ci.md) for the detailed PR CI and delive
 
 ### PR CI
 
-All three PR build workflows also trigger on `merge_group` with
-`types: [checks_requested]`, without workflow-level path filters. Required
-checks therefore report on the queue's merge result as well as on PR heads.
+The three PR build workflows trigger directly on `merge_group` with
+`types: [checks_requested]` outside `release/1.1.0`. The release branch uses
+`.github/workflows/release-merge-policy.yml`. It calls the repository and lab
+CLI checks for release PRs and groups, and the iOS workflow only for groups.
+Its `merge-policy` job checks required results and checked-out commits.
+Release PR iOS smoke runs independently. Release merge groups require a fresh
+run of the 17 release UI tests and all unit tests on the group SHA. Original
+merge-group lanes have a 55-minute limit. On attempt 1, exactly one failed
+original lane eligible for Class A recovery, with all other originals passing,
+permits one dedicated recovery job.
+The recovery job ceiling is 44 minutes and the recovery test step cap is
+34 minutes. The gate stays red for multiple failed originals or incomplete
+evidence.
+The operator manages the release ruleset separately.
 The PR workflow is `.github/workflows/pr-ci.yml`. Its changed-path classifier
 job and three named gates are:
 
@@ -495,7 +504,10 @@ row exists only for an active event.
 **Plan iOS test jobs**
 selects mode once from the event. **Build iOS test bundles** runs
 `build-for-testing` once, enumerates both compiled bundles, and in smoke mode
-runs the checked-in UI list and `BeidTests` minus the three deferred suites in that macOS job. Deferred coverage and uncertain changed paths select full mode.
+runs the checked-in UI list and `BeidTests` minus the three deferred suites in that macOS job.
+PRs targeting `release/1.1.0` default to smoke when iOS runs. Either `ci:gate-ui`
+or `ci:full-ui` requests full mode. On other PRs, deferred coverage
+and uncertain changed paths also select full mode.
 In full mode it uploads a tar of `Build/Products` (including `.xctestrun`), then
 **iOS full tests (${{ matrix.lane }})** runs a unit lane and duration-balanced UI
 lanes via `test-without-building`, each with fresh simulator/DerivedData/results.
@@ -504,6 +516,13 @@ for a same-revision comparison. The shared manifest generator accepts 2–5 part
 including the release nightly's two-part manifest on one runner. The default PR
 matrix requests five macOS test jobs including unit tests. Product SHA, Xcode build, SDK
 and architecture must match before extraction; permissions/symlinks survive tar.
+**Decide release merge-group recovery** runs after all original lanes on the
+first release group attempt, validates their independent evidence and grants
+one lane only when it is the sole failure and is eligible for Class A
+recovery. **Recover one release merge-group lane** restores the same products
+on a fresh simulator. It reports boot, test execution and result collection
+in separate steps. The aggregate independently checks the original results,
+decision and any recovery receipt before accepting coverage.
 **Compare proposed UI test selection** uses full-run artifacts to compare a
 screen-based candidate list with observed UI failures. Its JSON is advisory.
 The aggregate requires every needed job to succeed, the UI shard union to equal

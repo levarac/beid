@@ -215,6 +215,25 @@ class LifecycleReportTests(unittest.TestCase):
         self.save([TERMINATE])
         self.assert_candidate("terminate")
 
+    def add_skipped_release_group_original_steps(self):
+        # Full UI runs outside a release merge group skip these steps.
+        workflow = (Path(__file__).parents[2] / ".github/workflows/pr-ci-ios-macos.yml").read_text()
+        names = ("Delete release group original simulator", "Record original lane execution")
+        for name in names:
+            self.assertIn(f"- name: {name}\n", workflow)
+        self.job["steps"].extend({"name": name, "conclusion": "skipped"} for name in names)
+
+    def test_clean_shard_accepts_skipped_release_group_original_steps(self):
+        self.add_skipped_release_group_original_steps()
+        self.save()
+        report = self.report()
+        self.assertEqual(report["disposition"], "clean_shard", report.get("reason"))
+
+    def test_failed_shard_accepts_skipped_release_group_original_steps(self):
+        self.add_skipped_release_group_original_steps()
+        self.save([TERMINATE])
+        self.assert_candidate("terminate")
+
     def test_retry_coordination_requires_success_if_it_runs(self):
         for name in RETRY_COORDINATION_STEPS:
             for conclusion in ("failure", "cancelled"):

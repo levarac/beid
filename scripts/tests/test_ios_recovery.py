@@ -170,7 +170,8 @@ class VerifiedFolderTests(unittest.TestCase):
 class AggregateRecoveryTests(unittest.TestCase):
     """The aggregate CLI with one recovered lane in a two-shard release gate."""
 
-    def run_aggregate(self, attempts, *, event="pull_request", current_attempt=1, build_attempt=1, run_id="6"):
+    def run_aggregate(self, attempts, *, event="pull_request", base_ref="", current_attempt=1,
+                      build_attempt=1, run_id="6"):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             gate = root / "gate.json"
@@ -206,7 +207,8 @@ class AggregateRecoveryTests(unittest.TestCase):
             output = root / "summary.md"
             argv = ["ios_ui_smoke", "aggregate", "--event-name", event, "--full-ui-set", "release-gate",
                     "--needs-json", str(root / "needs.json"), "--evidence-root", str(evidence),
-                    "--attempt", str(current_attempt), "--sha", SHA, "--summary", str(output)]
+                    "--attempt", str(current_attempt), "--sha", SHA, "--summary", str(output),
+                    "--merge-group-base-ref", base_ref]
             with mock.patch.object(smoke, "RELEASE_GATE", gate), mock.patch.object(sys, "argv", argv), \
                     mock.patch.dict(os.environ, {"GITHUB_RUN_ID": run_id}), \
                     mock.patch("sys.stdout"), mock.patch("sys.stderr") as stderr:
@@ -236,11 +238,23 @@ class AggregateRecoveryTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("recovery on a later attempt", errors)
 
-    def test_merge_group_and_other_events_never_recover(self):
-        # Review S1: the merge queue is the merge gate itself.
+    def test_release_merge_group_rejects_legacy_in_job_recovery(self):
+        code, output, errors = self.run_aggregate({1: self.FIRST}, event="merge_group",
+                                                  base_ref="refs/heads/release/1.1.0")
+        self.assertEqual(code, 1)
+        self.assertIn("in-job retry", errors)
+
+    def test_release_merge_group_rejects_more_than_one_recovery(self):
+        two_recoveries = {**self.FIRST, "ui-2": "recovered"}
+        code, _, errors = self.run_aggregate({1: two_recoveries}, event="merge_group",
+                                             base_ref="refs/heads/release/1.1.0")
+        self.assertEqual(code, 1)
+        self.assertIn("more than one retry", errors)
+
+    def test_main_merge_group_and_other_events_never_recover(self):
         for event in ("merge_group", "push", "schedule", "workflow_dispatch"):
             with self.subTest(event=event):
-                code, _, errors = self.run_aggregate({1: self.FIRST}, event=event)
+                code, _, errors = self.run_aggregate({1: self.FIRST}, event=event, base_ref="refs/heads/main")
                 self.assertEqual(code, 1)
                 self.assertIn("unexpected retry", errors)
 
@@ -255,29 +269,37 @@ class WorkflowLimitTests(unittest.TestCase):
         self.workflow = workflow_data(IOS.read_text())
         self.tests = self.workflow["jobs"]["tests"]
 
-    def evaluate(self, template, event, attempt=1, scope="release-gate"):
+    def evaluate(self, template, event, attempt=1, scope="release-gate", base_ref=""):
         return render(template, event=event, ref="refs/pull/42/merge", attempt=attempt,
-                      bindings={"needs.plan.outputs.full_ui_set": scope, "matrix.lane": "ui-1"})
+                      bindings={"needs.plan.outputs.full_ui_set": scope, "matrix.lane": "ui-1",
+                                "github.event.merge_group.base_ref": base_ref})
 
-    def test_retry_and_longer_job_limit_only_on_a_gate_pull_requests_first_attempt(self):
-        # Review S1 and S4.
+    def test_retry_and_longer_job_limit_only_on_the_first_attempt_for_the_release_ui_selection(self):
         recoverable = self.tests["env"]["RECOVERABLE"]
         limit = self.tests["timeout-minutes"]
-        for event, attempt, scope, allowed in (("pull_request", 1, "release-gate", True),
-                                               ("pull_request", 2, "release-gate", False),
-                                               ("pull_request", 1, "all", False),
-                                               ("merge_group", 1, "release-gate", False),
-                                               ("schedule", 1, "all", False)):
-            with self.subTest(event=event, attempt=attempt, scope=scope):
-                self.assertEqual(self.evaluate(recoverable, event, attempt, scope), str(allowed))
-                self.assertEqual(int(self.evaluate(limit, event, attempt, scope)), 115 if allowed else 55)
+        release = "refs/heads/release/1.1.0"
+        for event, attempt, scope, base_ref, allowed in (
+            ("pull_request", 1, "release-gate", "", True),
+            ("pull_request", 2, "release-gate", "", False),
+            ("pull_request", 1, "all", "", False),
+            ("merge_group", 1, "release-gate", release, False),
+            ("merge_group", 2, "release-gate", release, False),
+            ("merge_group", 1, "all", release, False),
+            ("merge_group", 1, "release-gate", "refs/heads/main", False),
+            ("schedule", 1, "all", "", False),
+        ):
+            with self.subTest(event=event, attempt=attempt, scope=scope, base_ref=base_ref):
+                self.assertEqual(self.evaluate(recoverable, event, attempt, scope, base_ref), str(allowed))
+                self.assertEqual(int(self.evaluate(limit, event, attempt, scope, base_ref)), 115 if allowed else 55)
         retry = named_step(self.workflow, "tests", "Execute one isolated retry")
         self.assertIn("env.RECOVERABLE == 'true'", retry["if"])
         self.assertEqual(retry["timeout-minutes"],
                          named_step(self.workflow, "tests", "Execute full-mode test lane")["timeout-minutes"])
-        text = IOS.read_text()
-        self.assertEqual(text.count('[[ "$RECOVERABLE" == true ]]'), 1)
-        self.assertEqual(text.count('[[ "$code" == 65 && "$RECOVERABLE" == true ]]'), 1)
+        group_originals = self.tests["env"]["GROUP_ORIGINALS"]
+        self.assertEqual(self.evaluate(group_originals, "merge_group", base_ref=release), "True")
+        self.assertEqual(self.evaluate(group_originals, "merge_group", attempt=2, base_ref=release), "False")
+        self.assertEqual(self.evaluate(group_originals, "merge_group", base_ref="refs/heads/main"), "False")
+        self.assertEqual(self.evaluate(group_originals, "pull_request"), "False")
 
     def test_steps_that_can_hang_have_their_own_limits(self):
         # Review S4: a stalled boot or collection must not hold a macOS slot for the job limit.
