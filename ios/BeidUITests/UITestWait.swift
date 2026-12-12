@@ -366,18 +366,25 @@ extension XCUIElement {
   /// Wait for the destination's scroll view before querying or scrolling its
   /// children. Existence alone does not mean a row can safely be tapped.
   func scrollToHittable(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-    let scrollView = app.scrollViews.firstMatch
-    scrollView.assertHittable(file: file, line: line)
+    app.scrollViews.firstMatch.assertHittable(file: file, line: line)
+    // On iPad, pick the pane again before each gesture: the first scroll view
+    // can be the Records list beside the target, and right after a transition
+    // the target may not exist yet. On iPhone the first scroll view is the screen.
+    var regularWidth: Bool?
+    func scrollView() -> XCUIElement {
+      if regularWidth == nil { regularWidth = app.hasRegularWidthLayout }
+      return regularWidth == true ? app.scrollView(holding: self) : app.scrollViews.firstMatch
+    }
     UITestWait.searchForHittable(
       observe: { observeSettling() },
       scrollFrames: {
-        let scrollFrame = scrollView.frame
+        let scrollFrame = scrollView().frame
         let visible = app.visibleScrollFrame(for: scrollFrame)
         return visible.isEmpty ? nil : (visible, scrollFrame)
       },
-      swipeUp: { scrollView.swipeUp() },
+      swipeUp: { scrollView().swipeUp() },
       dragDown: { frames in
-        scrollView.drag(in: frames.visible, scrollFrame: frames.scroll, upward: false)
+        scrollView().drag(in: frames.visible, scrollFrame: frames.scroll, upward: false)
       }
     ) { resumeScroll, gestureCounts in
       assertHittable(
@@ -455,6 +462,24 @@ extension XCUIApplication {
 
   func visibleScrollFrame(for scrollFrame: CGRect, ignoringBackgroundTabBar: Bool = false) -> CGRect {
     visibleScrollFrame(for: scrollFrame, ignoringBackgroundTabBar: ignoringBackgroundTabBar, timings: nil)
+  }
+
+  /// The scroll view under `target`: the first scroll view unless it lies
+  /// beside the target (on iPad, Records shows the list beside the detail and
+  /// the list comes first), else the tallest settled, hittable scroll view
+  /// whose horizontal span holds the target. Reads never record a failure.
+  func scrollView(holding target: XCUIElement) -> XCUIElement {
+    let first = scrollViews.firstMatch
+    guard let targetFrame = target.resolvedFrame, let firstFrame = first.resolvedFrame else { return first }
+    let x = targetFrame.midX
+    if firstFrame.minX <= x && x <= firstFrame.maxX { return first }
+    var best: (element: XCUIElement, height: CGFloat)?
+    for candidate in scrollViews.allElementsBoundByIndex {
+      guard let frame = candidate.resolvedFrame, frame.minX <= x, x <= frame.maxX,
+            frame.height > (best?.height ?? 0), candidate.isHittableOnceSettled else { continue }
+      best = (candidate, frame.height)
+    }
+    return best?.element ?? first
   }
 
   fileprivate func visibleScrollFrame(

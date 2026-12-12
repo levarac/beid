@@ -234,6 +234,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
         let receipt = self.app.staticTexts["adaptive.receipt"]
         let latest = receipt.exists ? receipt.value as? String : nil
         self.attach("system-window-restore-receipt", latest ?? "No receipt read")
+        XCTFail("The scene size could not be read, so the iPad window was not restored")
         return
       }
       guard current.sceneSizeDiffers(from: before, by: 10) else { return }
@@ -459,7 +460,8 @@ final class AdaptiveContinuityUITests: XCTestCase {
 
   private func receiptText() throws -> String {
     let element = app.staticTexts["adaptive.receipt"]
-    return try XCTUnwrap(element.value as? String)
+    // Reading value from a missing element records a second, unrelated failure.
+    return try XCTUnwrap(element.exists ? element.value as? String : nil, "adaptive.receipt is missing")
   }
 
   private func displayedElapsedSeconds() throws -> Int {

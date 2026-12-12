@@ -53,7 +53,12 @@ final class FlatScreenshotTourC: XCTestCase {
     let top = stop.frame.minY
     let text = steady.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Keep the app open'")).firstMatch
     let before = text.frame.minY
-    steady.swipeUp(velocity: .slow)
+    // Regular-width panes scroll independently, so swipe the one that holds the text.
+    let steadyTarget = steady.hasRegularWidthLayout
+      ? steady.scrollViews.containing(NSPredicate(format: "label BEGINSWITH 'Keep the app open'")).firstMatch
+      : steady
+    steadyTarget.assertExists()
+    steadyTarget.swipeUp(velocity: .slow)
     Thread.sleep(forTimeInterval: 1)
     XCTAssertEqual(text.frame.minY, before, accuracy: 1, "a layout that fits must not scroll")
     XCTAssertEqual(stop.frame.minY, top, accuracy: 1)
