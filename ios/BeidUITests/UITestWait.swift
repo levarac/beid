@@ -541,10 +541,11 @@ extension XCUIApplication {
     scrollViews["records.events"].assertExists()
   }
 
-  func popRecordsDetail(file: StaticString = #filePath, line: UInt = #line) {
+  func popRecordsDetail(leaving source: XCUIElement? = nil, file: StaticString = #filePath, line: UInt = #line) {
     let back = navigationBars.buttons["BackButton"]
     back.assertHittable(file: file, line: line)
     back.tap()
+    source?.assertDisappears(file: file, line: line)
   }
 
   func returnToRecords(file: StaticString = #filePath, line: UInt = #line) {

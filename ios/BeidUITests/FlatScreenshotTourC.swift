@@ -16,10 +16,9 @@ final class FlatScreenshotTourC: XCTestCase {
   func testShot_05_Sensing() { capture("05") }
 
   /// TestFlight 331 reported empty space below the content after scrolling
-  /// the live Sensing screen up. Pins the settled bottom: the last control
-  /// (the "how sensing works" link) ends only the content padding (16 pt) and
-  /// the footer padding (8 pt) above the Stop control, and the steady layout
-  /// that fits the screen does not scroll at all.
+  /// the live Sensing screen up. Scrolling should leave only the content
+  /// padding (16 pt) and footer padding (8 pt) above Stop. When the content
+  /// fits, the last control stays fully visible and stationary.
   func testSensingScrollStopsAtTheContentEnd() throws {
     for code in ["05a", "05a3"] {
       let app = launchSensingFixture(code)
@@ -27,11 +26,25 @@ final class FlatScreenshotTourC: XCTestCase {
         format: "identifier == 'scan.first-time.about' OR identifier == 'scan.about'")).firstMatch
       let stop = app.buttons["scan.stop-sensing"]
       XCTAssertTrue(last.waitForExistence(timeout: 10) && stop.exists, code)
-      for _ in 0..<6 { app.swipeUp(velocity: .slow) }
+      let scroll = app.scrollViews.containing(.button, identifier: last.identifier).firstMatch
+      scroll.assertExists()
+      let viewport = app.visibleScrollFrame(for: scroll.frame, ignoringBackgroundTabBar: true)
+      let before = last.frame
+      let expectedGap: CGFloat = 24
+      let fits = !before.isEmpty && viewport.contains(before) && stop.frame.minY - before.maxY >= expectedGap
+      let swipeTarget = app.hasRegularWidthLayout ? scroll : app
+      for _ in 0..<6 { swipeTarget.swipeUp(velocity: .slow) }
       Thread.sleep(forTimeInterval: 2)
-      let gap = stop.frame.minY - last.frame.maxY
-      XCTAssertEqual(gap, 24, accuracy: 4,
-        "\(code): content ends \(gap) pt above the Stop control after scrolling to the bottom")
+      let after = last.frame
+      let gap = stop.frame.minY - after.maxY
+      if fits {
+        XCTAssertTrue(last.isHittable && !after.isEmpty && viewport.contains(after) && gap >= 0,
+                      "\(code): the last link must be fully visible above Stop")
+        XCTAssertEqual(after.minY, before.minY, accuracy: 1, "\(code): content that fits must stay in place")
+      } else {
+        XCTAssertEqual(gap, expectedGap, accuracy: 4,
+          "\(code): content ends \(gap) pt above the Stop control after scrolling to the bottom")
+      }
       app.terminate()
     }
 
@@ -208,10 +221,12 @@ final class FlatScreenshotTourC: XCTestCase {
     reportID.assertExists()
     XCTAssertTrue(reportID.label.contains(Self.linkedReportID), reportID.label)
     XCTAssertTrue(app.staticTexts["report-detail.status"].label.contains("PREPARED ON THIS DEVICE"))
-    XCTAssertTrue(app.descendants(matching: .any)["report-detail.delivery"].label.contains("NOT SENT"))
-    app.navigationBars.buttons.element(boundBy: 0).tap()
-    app.staticTexts["observation-detail.title"].assertExists()
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    let delivery = app.descendants(matching: .any)["report-detail.delivery"]
+    XCTAssertTrue(delivery.label.contains("NOT SENT"))
+    app.popRecordsDetail(leaving: delivery)
+    let observationTitle = app.staticTexts["observation-detail.title"]
+    observationTitle.assertExists()
+    app.popRecordsDetail(leaving: observationTitle)
     app.staticTexts["event-detail.heading"].assertExists()
 
     for ordinal in 1...3 {
@@ -313,9 +328,10 @@ final class FlatScreenshotTourC: XCTestCase {
     let args = ["-beid-report-links-701"] + fixture
     // Without a known window, the linked report opens standalone Report Detail.
     let app = launchEventDetailFixture(extraArguments: args)
-    let recordTime = recordDeliveryTime(in: app)
+    let recordTimeRow = recordDeliveryTimeRow(in: app)
+    let recordTime = recordTimeRow.label
     XCTAssertEqual(recordTime, "DELIVERY TIME, \(expected)")
-    app.navigationBars.buttons.firstMatch.tap()
+    app.popRecordsDetail(leaving: recordTimeRow)
     app.staticTexts["event-detail.heading"].assertExists()
     openReportDetail(app)
     let reportID = app.descendants(matching: .any)["report-detail.record-id"]
@@ -343,10 +359,10 @@ final class FlatScreenshotTourC: XCTestCase {
 
   private func assertRecordDeliveryTime(fixture: [String], expected: String) {
     let app = launchEventDetailFixture(extraArguments: ["-beid-report-links-701"] + fixture)
-    XCTAssertEqual(recordDeliveryTime(in: app), "DELIVERY TIME, \(expected)")
+    XCTAssertEqual(recordDeliveryTimeRow(in: app).label, "DELIVERY TIME, \(expected)")
   }
 
-  private func recordDeliveryTime(in app: XCUIApplication) -> String {
+  private func recordDeliveryTimeRow(in app: XCUIApplication) -> XCUIElement {
     let record = app.buttons["event-detail.proof.1"]
     record.scrollToHittable(in: app)
     record.tap()
@@ -355,7 +371,7 @@ final class FlatScreenshotTourC: XCTestCase {
     let time = detail.staticTexts.matching(identifier: "record.ladder.2")
       .matching(NSPredicate(format: "label BEGINSWITH %@", "DELIVERY TIME, ")).firstMatch
     time.scrollToHittable(in: app, within: detail)
-    return time.label
+    return time
   }
 
   func testRecordDetailKeepsLongEventNameAvailable() {
@@ -421,14 +437,29 @@ final class FlatScreenshotTourC: XCTestCase {
     record.scrollToHittable(in: app)
     record.tap()
     let session = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record.session.")).firstMatch
-    session.scrollToHittable(in: app)
+    scrollToRecordDetailElement(session, in: app)
     session.tap()
-    XCTAssertTrue(app.staticTexts["observation-detail.title"].waitForExistence(timeout: 5))
+    let observationTitle = app.staticTexts["observation-detail.title"]
+    XCTAssertTrue(observationTitle.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["View this session's record"].exists,
                    "Back already returns to the parent record")
-    app.navigationBars.buttons.firstMatch.tap()
+    app.popRecordsDetail(leaving: observationTitle)
     XCTAssertTrue(app.navigationBars["ETH Tokyo 2026"].waitForExistence(timeout: 5))
     app.scrollViews["proof.detail.content"].assertExists()
+  }
+
+  private func recordDetailPane(in app: XCUIApplication) -> XCUIElement? {
+    app.staticTexts["records.primary.title"].exists ? app.scrollViews["proof.detail.content"] : nil
+  }
+
+  private func scrollToRecordDetailElement(
+    _ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    if let pane = recordDetailPane(in: app) {
+      element.scrollToHittable(in: app, within: pane, file: file, line: line)
+    } else {
+      element.scrollToHittable(in: app, file: file, line: line)
+    }
   }
 
   func testIncompleteRecordExplainsKeyChangeAndKeepsSessionAndReportRoutes() {
@@ -519,31 +550,36 @@ final class FlatScreenshotTourC: XCTestCase {
   }
 
   private func assertRecordKeepsSessionAndReportRoutes(_ app: XCUIApplication) {
+    let detail = app.scrollViews["proof.detail.content"]
+    let swipeTarget = recordDetailPane(in: app) ?? app
     let recordID = app.staticTexts["Record ID 00000000-0000-4000-8000-000000000631"]
     XCTAssertTrue(recordID.exists)
     XCTAssertTrue(app.staticTexts["See each session"].exists)
     let report = app.buttons["proof-detail.report.\(Self.linkedReportID)"]
     // The linked report is above the ladder; return to the top before scrolling to it.
-    for _ in 0..<5 { app.swipeDown() }
-    report.scrollToHittable(in: app)
+    for _ in 0..<5 { swipeTarget.swipeDown() }
+    scrollToRecordDetailElement(report, in: app)
     let reportLabel = report.label
     report.tap()
     app.staticTexts["report-detail.heading"].assertExists()
     XCTAssertTrue(app.descendants(matching: .any)["report-detail.record-id"].label.contains(Self.linkedReportID))
     XCTAssertTrue(app.staticTexts["report-detail.status"].label.contains("PREPARED ON THIS DEVICE"))
-    XCTAssertTrue(app.descendants(matching: .any)["report-detail.delivery"].label.contains("NOT SENT"))
-    app.navigationBars.buttons.firstMatch.tap()
+    let delivery = app.descendants(matching: .any)["report-detail.delivery"]
+    XCTAssertTrue(delivery.label.contains("NOT SENT"))
+    app.popRecordsDetail(leaving: delivery)
+    detail.assertExists()
     for number in 1...3 {
       XCTAssertTrue(app.buttons["record.session.00000000-0000-4000-8000-00000000063\(number)"].exists)
     }
     let session = app.buttons["record.session.00000000-0000-4000-8000-000000000631"]
-    session.scrollToHittable(in: app)
+    scrollToRecordDetailElement(session, in: app)
     session.tap()
-    app.staticTexts["observation-detail.title"].assertExists()
+    let observationTitle = app.staticTexts["observation-detail.title"]
+    observationTitle.assertExists()
     XCTAssertFalse(app.staticTexts["observation-detail.unavailable"].exists)
-    app.navigationBars.buttons.firstMatch.tap()
-    app.scrollViews["proof.detail.content"].assertExists()
-    for _ in 0..<5 { app.swipeDown() }
+    app.popRecordsDetail(leaving: observationTitle)
+    detail.assertExists()
+    for _ in 0..<5 { swipeTarget.swipeDown() }
     XCTAssertTrue(recordID.exists)
     assertSignatureUnavailable(app)
     XCTAssertEqual(report.label, reportLabel)
@@ -559,7 +595,7 @@ final class FlatScreenshotTourC: XCTestCase {
       NSPredicate(format: "label == %@", "Devices heard: 23. Window 6. Mutual check not available yet.")
     ).firstMatch
     fullSigil.assertExists()
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.popRecordsDetail(leaving: app.scrollViews["proof.detail.content"])
     app.staticTexts["event-detail.heading"].assertExists()
 
     let session = app.buttons["event-detail.observation.1"]
@@ -609,7 +645,7 @@ final class FlatScreenshotTourC: XCTestCase {
       "Selected window 2 must include only the first two observed windows"
     )
     XCTAssertTrue(secondWindow.isSelected)
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.popRecordsDetail(leaving: secondWindow)
     app.staticTexts["event-detail.heading"].assertExists()
     record.scrollToHittable(in: app)
     record.tap()
@@ -725,7 +761,7 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTAssertTrue(report.label.contains("Report #1"), report.label)
     attachScreenshot("11-linked")
 
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.popRecordsDetail(leaving: report)
     XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
     openSession(2, in: app)
     for _ in 0..<3 { app.swipeUp() }
@@ -739,14 +775,16 @@ final class FlatScreenshotTourC: XCTestCase {
     let app = launchEventDetailFixture(extraArguments: [])
     openReportDetail(app)
     for _ in 0..<3 { app.swipeUp() }
-    XCTAssertTrue(app.staticTexts["OBSERVATIONS INCLUDED"].exists)
+    let observationsIncluded = app.staticTexts["OBSERVATIONS INCLUDED"]
+    XCTAssertTrue(observationsIncluded.exists)
     XCTAssertFalse(app.descendants(matching: .any)["report-detail.session"].exists)
     XCTAssertFalse(app.staticTexts["SESSION RECORD"].exists)
     XCTAssertFalse(app.buttons["report-detail.session-proof"].exists)
 
-    app.navigationBars.buttons.element(boundBy: 0).tap()
-    app.staticTexts["observation-detail.title"].assertExists()
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.popRecordsDetail(leaving: observationsIncluded)
+    let observationTitle = app.staticTexts["observation-detail.title"]
+    observationTitle.assertExists()
+    app.popRecordsDetail(leaving: observationTitle)
     app.staticTexts["event-detail.heading"].assertExists()
     let proof = app.buttons["event-detail.proof.1"]
     for _ in 0..<5 where !proof.isHittable { app.swipeUp() }

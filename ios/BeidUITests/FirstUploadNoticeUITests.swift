@@ -184,8 +184,11 @@ final class FirstUploadNoticeUITests: XCTestCase {
     }
     attach("first-upload-record-before")
     await assertQuiet(receiver)
-    app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["firstUpload.fixture.recheck"].tap()
+    app.returnToRecords()
+    detail.assertDisappears()
+    let recheck = app.buttons["firstUpload.fixture.recheck"]
+    recheck.assertHittable()
+    recheck.tap()
     requireNotice(app)
     continueNotice(app)
     assertAccepted(app)

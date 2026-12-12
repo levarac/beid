@@ -36,17 +36,23 @@ final class FlatScreenshotTourB: XCTestCase {
     record.assertHittable()
     capture("background-06-records")
     record.tap()
-    app.scrollViews["proof.detail.content"].assertExists()
+    let recordDetail = app.scrollViews["proof.detail.content"]
+    recordDetail.assertExists()
     capture("background-07-record-detail")
-    app.navigationBars.buttons.firstMatch.tap()
+    app.returnToRecords()
+    recordDetail.assertDisappears()
     app.selectRecordsGrouping("By event")
     let event = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.past-event.")).firstMatch
     event.assertHittable()
     event.tap()
-    app.staticTexts["event-detail.heading"].assertExists()
+    let eventDetail = app.staticTexts["event-detail.heading"]
+    eventDetail.assertExists()
     capture("background-08-event-detail")
-    app.navigationBars.buttons.firstMatch.tap()
-    app.tabButton("Now").tap()
+    app.returnToRecords()
+    eventDetail.assertDisappears()
+    let now = app.tabButton("Now")
+    now.assertHittable()
+    now.tap()
     capture("background-09-now-return")
   }
 
