@@ -64,9 +64,18 @@ cases first at `:266-273`, ahead of `return ELIGIBLE` at `:283`.
 | --- | --- |
 | tappable | `verifiedJoin != nil` — shared |
 | `eventIdHex` | `verifiedJoin?.eventIdHex` — shared |
-| validity window | `candidate.definitionValidFromEpochSeconds` / `...ValidUntil...` — shared candidate |
+| `displayValidFromEpochSeconds` / `displayValidUntilEpochSeconds` | `candidate.definitionValidFromEpochSeconds` / `...ValidUntil...` when `verifiedJoin != nil`, otherwise `nil` (`SensingView.swift:78-83`) |
 
-One source of truth: the shared answer.
+`SensingCoordinator.swift:2760-2763` passes the verified window to shared and
+publishes the rebuilt snapshot at `:2476`. `SensingView.swift:169` passes that
+snapshot to the card projection, which reads each candidate at `:67`.
+`NearbyEventDiscovery.kt:752-753` sets both bounds on the registry record or
+clears them if registration fails. The snapshot builds candidates from retained
+sources (`:910-927`) and copies the bounds at `:938-939`. Losing the last source
+to TTL or eviction drops the candidate (`:884-887`, `:619-624`); session reset
+clears sources and bounds (`SensingCoordinator.swift:2669-2671`, `NearbyEventDiscovery.kt:829-830`).
+The shared join result gates display and supplies the event ID. The candidate
+snapshot supplies the displayed bounds.
 
 **inputs that determine the observable — Android**
 (`android/app/src/main/kotlin/org/levarac/beid/sensing/NearbyEventDiscoverySession.kt:385-397`,
