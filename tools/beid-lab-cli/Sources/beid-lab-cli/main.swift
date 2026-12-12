@@ -72,7 +72,7 @@ do {
       "timeoutSeconds": .double(options.timeoutSeconds),
       "log": options.logPath.map { .string($0) } ?? .null,
       "bundleId": .string(LabBundle.identifier),
-      "barnard": .string("0.9.2"),
+      "barnard": .string("0.10.0"),
     ])
 
   // One of the three, each owning its own radio and its own finish.
