@@ -202,6 +202,8 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     identities, step outcomes, exact compiled inventories, and allowed skips.
     Three passing originals grant zero retries. Exactly one eligible Class A
     original and two passing originals grant one retry for the failed lane.
+    The decision and aggregate each require exactly one
+    `ios-original-<attempt>-<lane>` diagnostic artifact for the failed lane.
     Multiple failed lanes, an unclassified or nonrecoverable failure, or
     missing, duplicate, cancelled or inconsistent evidence grant zero retries
     and leave the gate red. The decision is retained as

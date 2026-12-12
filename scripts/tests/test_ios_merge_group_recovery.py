@@ -39,6 +39,10 @@ def passed_tree(lane):
     return payload
 
 
+def failure_artifact(lane):
+    return f"ios-original-1-{lane}"
+
+
 class GroupEvidenceTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -67,6 +71,10 @@ class GroupEvidenceTests(unittest.TestCase):
     def original(self, lane, kind="passed", /, **overrides):
         folder = self.originals / f"ios-evidence-1-{lane}"
         folder.mkdir(exist_ok=True)
+        name = failure_artifact(lane)
+        self.names = [artifact for artifact in self.names if artifact != name]
+        if kind != "passed":
+            self.names.append(name)
         for name in ("test-tree.json", "test-summary.json", "test-first-failures.json"):
             (folder / name).unlink(missing_ok=True)
         record = {"schema": 1, "run_id": RUN, "run_attempt": 1, "sha": SHA, "lane": lane,
@@ -92,6 +100,7 @@ class GroupEvidenceTests(unittest.TestCase):
 
     def failed_tests(self, lane):
         folder = self.original(lane, test_exit="65", classification="success", failure_upload="success")
+        self.names.append(failure_artifact(lane))
         diagnostic = "Failed to terminate org.levarac.beid:42"
         write_json(folder, "test-tree.json", lane_tree((LANES[lane], "Failed")))
         write_json(folder, "test-summary.json", summary("Failed", [(LANES[lane], diagnostic)]))
@@ -184,6 +193,27 @@ class GroupEvidenceTests(unittest.TestCase):
         self.assertIn("all 3 cases accounted for", output)
         self.assertEqual(smoke.result_cases(json.loads(
             (self.originals / "ios-evidence-1-ui-1" / "test-tree.json").read_text()))[0][1], "Failed")
+
+    def test_decision_requires_one_failed_lane_diagnostic_artifact(self):
+        self.original("ui-1", "boot")
+        name = failure_artifact("ui-1")
+        other_names = [artifact for artifact in self.names if artifact != name] + [failure_artifact("ui-2")]
+        for count in (0, 2):
+            with self.subTest(count=count):
+                self.names = other_names + [name] * count
+                decision = self.decide()
+                self.assertEqual(decision["disposition"], "invalid-originals")
+                self.assertIsNone(decision["grant"])
+
+    def test_aggregate_rechecks_failed_lane_diagnostic_artifact(self):
+        self.failed_tests("ui-1")
+        self.publish(self.decide())
+        name = failure_artifact("ui-1")
+        other_names = [artifact for artifact in self.names if artifact != name]
+        for count in (0, 2):
+            with self.subTest(count=count):
+                self.names = other_names + [name] * count
+                self.assert_red(r"invalid-originals.*ui-1")
 
     def test_two_eligible_failures_grant_nothing_in_either_arrival_order(self):
         self.original("ui-1", "boot")

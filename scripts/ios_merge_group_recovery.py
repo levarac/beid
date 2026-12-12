@@ -128,12 +128,18 @@ def decide(originals, artifact_names, manifest, needs, *, run_id, sha, attempt):
     actual_names = Counter(name for name in artifact_names if name.startswith(prefix))
     if expected_names != actual_names or originals.keys() != lanes.keys():
         problems.append("missing, duplicate or unexpected original artifacts")
+    failure_names = Counter(name for name in artifact_names if name.startswith(f"ios-original-{attempt}-"))
     for lane, selection in lanes.items():
         try:
-            record["originals"][lane] = inspect_original(originals[lane], lane, selection, skips, manifest, identity)
+            original = inspect_original(originals[lane], lane, selection, skips, manifest, identity)
         except INVALID_EVIDENCE as error:
             record["originals"][lane] = {"outcome": "invalid", "reason": str(error)}
             problems.append(f"{lane}: {error}")
+        else:
+            record["originals"][lane] = original
+            name = f"ios-original-{attempt}-{lane}"
+            if original["outcome"] == "failed" and failure_names[name] != 1:
+                problems.append(f"{lane}: expected exactly one {name} artifact")
     if problems:
         return {**record, "problems": problems}
     failed = [item for item in record["originals"].values() if item["outcome"] == "failed"]
