@@ -129,7 +129,7 @@ private struct NowHomeView: View {
 
   var body: some View {
     NavigationStack {
-      TimelineView(.periodic(from: .now, by: 1)) { context in
+      TimelineView(.periodic(from: PresentationTimeline.start(), by: 1)) { context in
         ScrollView {
           BeidLargeTitleContent(regularMaxWidth: DS.Layout.collectionContentMaxWidth) {
             VStack(alignment: .leading, spacing: DS.Space.l) {

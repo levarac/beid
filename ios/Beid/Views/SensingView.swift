@@ -541,6 +541,31 @@ extension EnvironmentValues {
   }
 }
 
+/// Start of the once-a-second `TimelineView` schedules: Now's root, the live
+/// sensing surface and the venue permit countdown.
+///
+/// The schedules start at `.now`, so every body evaluation builds a new
+/// schedule: SwiftUI renders the content again with a new date and registers
+/// the timeline with the always-on display service again. In UI-test launch
+/// mode (`-beid-ui-test`, Debug builds) the schedules start from one fixed
+/// instant, so a repeated evaluation keeps the schedule and the content date
+/// changes only on whole-second ticks. On hosted CI the push to the scan screen
+/// re-rendered the sensing surface pass after pass inside one Core Animation
+/// commit, each pass with a new schedule, and XCTest's UI queries timed out
+/// for minutes (beid#949).
+enum PresentationTimeline {
+  static func start() -> Date {
+    #if DEBUG
+    if fixedStartForUITests { return Date(timeIntervalSinceReferenceDate: 0) }
+    #endif
+    return .now
+  }
+
+  #if DEBUG
+  private static let fixedStartForUITests = ProcessInfo.processInfo.arguments.contains("-beid-ui-test")
+  #endif
+}
+
 struct SensingSessionSurface: View {
   @Environment(\.showsFirstSensingHint) private var showsFirstSensingHint
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -580,7 +605,7 @@ struct SensingSessionSurface: View {
   var onResume: () -> Void = {}
 
   var body: some View {
-    TimelineView(.periodic(from: .now, by: 1)) { timeline in
+    TimelineView(.periodic(from: PresentationTimeline.start(), by: 1)) { timeline in
       let now = sensing.sensingPresentationNow(timeline.date)
       GeometryReader { geometry in
         let layoutWidth = horizontalSizeClass == .regular

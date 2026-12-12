@@ -387,7 +387,7 @@ struct VenueSignedServingView: View {
       value: fixtureCode != nil ? "THU 10/15 18:00 JST" : Self.instantText(stopAt),
       identifier: "venue.until"
     )
-    TimelineView(.periodic(from: .now, by: 1)) { context in
+    TimelineView(.periodic(from: PresentationTimeline.start(), by: 1)) { context in
       permitRow("Time remaining", value: remainingText(at: context.date, until: stopAt), identifier: "venue.remaining")
     }
   }
