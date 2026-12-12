@@ -4,6 +4,17 @@
 import SwiftUI
 import UIKit
 
+private struct DiagnosticsEnvironmentKey: EnvironmentKey {
+  static let defaultValue: DiagnosticsController? = nil
+}
+
+extension EnvironmentValues {
+  var diagnosticsController: DiagnosticsController? {
+    get { self[DiagnosticsEnvironmentKey.self] }
+    set { self[DiagnosticsEnvironmentKey.self] = newValue }
+  }
+}
+
 /// Account screen 10. H1 removes all wallet rows in v1.1; Bluetooth,
 /// Organizer tools, privacy, support and the existing sensing routes remain.
 struct AccountSheetView: View {
@@ -14,6 +25,7 @@ struct AccountSheetView: View {
   }
 
   @EnvironmentObject private var coordinator: AppCoordinator
+  @Environment(\.diagnosticsController) private var diagnostics
   @Environment(\.dismiss) private var dismiss
   @State private var path: [Destination] = []
   @State private var supportShareItem: SupportShareItem?
@@ -41,6 +53,9 @@ struct AccountSheetView: View {
         // Account Join retains the existing event-code route.
         // Sensing ends through STOP SENSING in the details opened from Now.
         EventMembershipSections(sensingCoordinator: coordinator.sensingCoordinator)
+        if let diagnostics {
+          ShareDiagnosticsSection(diagnostics: diagnostics)
+        }
         // beid#466: export a frozen snapshot only after the user's action.
         Section {
           Button("Share support information") {
@@ -158,6 +173,107 @@ struct AccountSheetView: View {
   }
 
 
+}
+
+private struct ShareDiagnosticsSection: View {
+  @ObservedObject var diagnostics: DiagnosticsController
+  @State private var trialCode = ""
+  @State private var activation: Task<Void, Never>?
+  @State private var errorMessage: LocalizedStringKey?
+
+  var body: some View {
+    Section {
+      LabeledContent {
+        if diagnostics.isEnabled {
+          Text("On")
+        } else {
+          Text("Off")
+        }
+      } label: {
+        Text("Share diagnostics")
+      }
+      .accessibilityIdentifier("account.diagnostics.status")
+
+      Group {
+        Text("Levarac uses diagnostics to compare Bluetooth activity across devices in your group. Sharing is optional and starts off.")
+        Text("When you turn sharing on or reopen the app with sharing enabled, beid sends the run ID to Levarac to check the trial dates. Your code’s secret key stays on this device.")
+        Text("While sharing is on, beid sends temporary names and IDs for this run, detection and stop times, signal strength, Bluetooth read results, relay status, recording windows and when devices appear on or leave the radar.")
+        Text("It also sends your device model, OS version, app build and source revision, clock offset and uncertainty, whether the app is in the foreground or background, and counts of missing events. Cloudflare handles your IP address when you connect.")
+        Text("Beid stops sending queued reports once they are 24 hours old. It removes expired files when the queue next runs, including when you reopen the app.")
+        Text("Turning sharing off clears pending reports and ends your diagnostic ID. An upload already in progress may still arrive. This device keeps a hash of the run ID to prevent reuse.")
+        Text("Turning sharing off does not delete reports on the server. Levarac schedules each batch for deletion 90 days after it first receives that batch.")
+        Text("Other devices can continue sharing. To rejoin, ask support for a new code for the whole group. The new trial uses new diagnostic IDs and temporary names.")
+      }
+      .foregroundStyle(DS.Color.textSecondary)
+      if !diagnostics.canUpload {
+        Text("Uploads are unavailable in this build.")
+          .foregroundStyle(DS.Color.textSecondary)
+      }
+
+      if diagnostics.isEnabled {
+        Button("Turn off sharing", role: .destructive) { revoke() }
+          .accessibilityIdentifier("account.diagnostics.revoke")
+      } else if diagnostics.canUpload {
+        SecureField("Trial code", text: $trialCode)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .accessibilityIdentifier("account.diagnostics.trial-code")
+        Button("Turn on sharing") {
+          activation = Task { await enable() }
+        }
+          .disabled(trialCode.isEmpty || diagnostics.isChecking)
+          .accessibilityIdentifier("account.diagnostics.enable")
+      }
+      if let reason = diagnostics.stopReason {
+        Group {
+          switch reason {
+          case .unavailable: Text("Sharing stopped. The trial window couldn’t be verified.")
+          case .authorization: Text("Sharing stopped. This app build can’t send diagnostics.")
+          case .unknownTrial: Text("Sharing stopped. The trial code is no longer valid.")
+          case .expired: Text("Sharing stopped. The trial window has closed.")
+          case .limit: Text("Sharing stopped. The trial has reached its upload limit.")
+          case .cleanup: Text("Sharing stopped. Some diagnostics couldn’t be removed from this device.")
+          }
+        }
+        .foregroundStyle(DS.Color.textSecondary)
+        .accessibilityIdentifier("account.diagnostics.stop-reason")
+      }
+      if let errorMessage {
+        Text(errorMessage)
+          .foregroundStyle(DS.Color.textSecondary)
+          .accessibilityIdentifier("account.diagnostics.error")
+      }
+    }
+    .onDisappear {
+      activation?.cancel()
+      trialCode = ""
+    }
+  }
+
+  private func enable() async {
+    defer { trialCode = "" }
+    do {
+      try await diagnostics.enable(code: trialCode.trimmingCharacters(in: .whitespacesAndNewlines))
+      errorMessage = nil
+    } catch DiagnosticsQueue.Failure.inactiveTrial {
+      errorMessage = "The trial isn’t active. Check the time and code with support."
+    } catch DiagnosticsQueue.Failure.revokedTrial {
+      errorMessage = "This run has ended on this device. Ask support for a new code for the whole group."
+    } catch DiagnosticsQueue.Failure.invalidTrialCode {
+      errorMessage = "Enter the complete trial code."
+    } catch {
+      errorMessage = "Couldn’t turn on diagnostics. Try again."
+    }
+  }
+
+  private func revoke() {
+    do {
+      try diagnostics.revoke()
+      errorMessage = nil
+    } catch {
+      errorMessage = "Couldn’t finish clearing diagnostics."
+    }
+  }
 }
 
 private enum AccountSheetHitTarget {
