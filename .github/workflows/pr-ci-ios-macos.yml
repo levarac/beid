@@ -556,6 +556,7 @@ jobs:
         run: |
           set -euo pipefail
           # Materialize before reading: a parser failure must stop the test step.
+          source scripts/ios_ui_observation.sh "$SIMULATOR_UDID" smoke
           python3 -m scripts.ios_ui_smoke arguments --mode "$TEST_MODE" \
             > "$CI_OUTPUT_ROOT/test-arguments.txt"
           test_args=(SWIFT_OPTIMIZATION_LEVEL=-O)
@@ -844,6 +845,7 @@ jobs:
           XCTESTRUN: ${{ steps.products.outputs.xctestrun }}
         run: |
           set -euo pipefail
+          source scripts/ios_ui_observation.sh "$SIMULATOR_UDID" "$TEST_LANE"
           python3 -m scripts.ios_ui_smoke lane-arguments --lane "$TEST_LANE" \
             --manifest "$CI_OUTPUT_ROOT/manifest.json" > "$CI_OUTPUT_ROOT/test-arguments.txt"
           test_args=()
@@ -973,6 +975,7 @@ jobs:
             ${{ env.CI_OUTPUT_ROOT }}/test-*.json
             ${{ env.CI_OUTPUT_ROOT }}/manifest.json
             ${{ env.CI_OUTPUT_ROOT }}/test-boot.log
+            ${{ env.CI_OUTPUT_ROOT }}/uikit-observation.log
           if-no-files-found: error
           retention-days: 14
 
