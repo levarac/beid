@@ -49,11 +49,13 @@ fi
         for code in (0, 65):
             self.assertIn("unavailable", self.run_hook("ui-2", code, fail=True)["uikit-observation.log"])
 
-    def test_hosted_paths_and_launch_setting(self):
+    def test_hosted_paths_keep_quiet_app_streams(self):
         workflow = (ROOT / ".github/workflows/pr-ci-ios-macos.yml").read_text()
         for lane in ('smoke', '"$TEST_LANE"'):
             self.assertIn(f'source {HOOK} "$SIMULATOR_UDID" {lane}', workflow)
         self.assertIn("uikit-observation.log", workflow)
+        # Unredirected app stderr blocked the main thread on a saturated hosted runner.
         launch = (ROOT / "ios/BeidUITests/UITestWait.swift").read_text().split("func launchBeid() {", 1)[1].split("    launch()", 1)[0]
-        self.assertIn('bool(forKey: "UIObservationTrackingLoggingEnabled")', launch)
-        self.assertIn('launchEnvironment["AG_PRINT_CYCLES"] = "1"', launch)
+        self.assertIn("launchArguments.append(quietStreams)", launch)
+        self.assertNotIn("UIObservationTrackingLoggingEnabled", launch)
+        self.assertNotIn("AG_PRINT_CYCLES", launch)
