@@ -234,6 +234,10 @@ final class DiagnosticsQueue {
     return true
   }
 
+  func noteDroppedObservation() {
+    consent?.dropped += 1
+  }
+
   func nextBatch(sealingDraft: Bool = true) -> DiagnosticsQueuedBatch? {
     guard isEnabled else { return nil }
     if sealingDraft { seal() }

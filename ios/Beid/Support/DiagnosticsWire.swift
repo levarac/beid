@@ -5,7 +5,7 @@ import CryptoKit
 import Darwin
 import Foundation
 
-struct DiagnosticsAlias {
+struct DiagnosticsAlias: Equatable {
   fileprivate let hex: String
 }
 

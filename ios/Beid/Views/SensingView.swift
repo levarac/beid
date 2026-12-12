@@ -715,6 +715,7 @@ struct SensingSessionSurface: View {
   private func radarPane(at now: Date, width: CGFloat) -> some View {
     VStack(spacing: DS.Space.m) {
       let peers = radarPeers(at: now)
+      let visible = Set(peers.map(\.id))
       SensingRadarView(
         peers: peers,
         mutualDeviceCount: 0,
@@ -722,10 +723,8 @@ struct SensingSessionSurface: View {
         showsEdges: false,
         size: min(DS.Size.liveSessionRadarField, width)
       )
-      .onChange(of: Set(peers.map(\.id)), initial: true) { previous, current in
-        sensing.diagnostics?.recordRadarProjection(
-          from: previous == current ? [] : previous, to: current
-        )
+      .onChange(of: sensing.diagnostics?.radarProjection(for: visible), initial: true) {
+        sensing.diagnostics?.recordRadarProjection(visible)
       }
       .frame(maxWidth: .infinity)
       Text("HEARD IN THE LAST 5 MINUTES")

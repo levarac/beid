@@ -51,12 +51,15 @@ final class DiagnosticsController: ObservableObject {
   private let queue: DiagnosticsQueue
   private let upload: Upload?
   private var cadence: Task<Void, Never>?
+  private var clockRefresh: Task<Void, Never>?
+  private var lastRefreshStart: Int64?
   private var request: Task<Void, Never>?
   private var requestID: UUID?
   private var retryCount = 0
   private var retryAfter: TimeInterval = 0
   private var isForeground = false
   private var radarAliases: [String: (alias: DiagnosticsAlias, lastSeen: Int64)] = [:]
+  private var renderedAliases: [String: DiagnosticsAlias] = [:]
 
   init(queue: DiagnosticsQueue, enroll: Enroll? = nil, upload: Upload?) {
     self.queue = queue
@@ -159,10 +162,13 @@ final class DiagnosticsController: ObservableObject {
     isEnabled = false
     cadence?.cancel()
     cadence = nil
+    clockRefresh?.cancel()
+    clockRefresh = nil
+    lastRefreshStart = nil
     cancelUpload()
     retryCount = 0
     retryAfter = 0
-    radarAliases.removeAll()
+    resetRadarAssociations()
     try queue.revoke()
   }
 
@@ -170,9 +176,14 @@ final class DiagnosticsController: ObservableObject {
   func record(_ event: DiagnosticsObservation) -> Bool {
     let now = queue.now
     guard active(at: now), let enrollment else { return false }
-    guard let correction = queue.clockCorrection, correction.isUsable(at: now),
-      enrollment.contains(wall: now.wall, correction: correction)
-    else {
+    // Background BLE callbacks can run long after the foreground timer stops.
+    if !isForeground { refreshClockIfNeeded() }
+    guard let correction = queue.clockCorrection, correction.isUsable(at: now) else {
+      queue.seal()
+      queue.noteDroppedObservation()
+      return false
+    }
+    guard enrollment.contains(wall: now.wall, correction: correction) else {
       queue.seal()
       return false
     }
@@ -216,17 +227,31 @@ final class DiagnosticsController: ObservableObject {
     radarAliases[displayID] = (alias, wall)
   }
 
-  func recordRadarProjection(from previous: Set<String>, to current: Set<String>) {
-    guard isEnabled, isForeground else { return }
-    for displayID in current.subtracting(previous).sorted() {
-      if let alias = radarAliases[displayID]?.alias { record(.radarPeerRendered(alias)) }
+  // Display IDs stay on the device. A peer can rotate its alias without leaving the radar.
+  func radarProjection(for visible: Set<String>) -> [String: DiagnosticsAlias]? {
+    guard isEnabled, isForeground, queue.clockCorrection?.isUsable(at: queue.now) == true else { return nil }
+    var projection = [String: DiagnosticsAlias]()
+    for id in visible { projection[id] = radarAliases[id]?.alias }
+    return projection
+  }
+
+  func recordRadarProjection(_ visible: Set<String>) {
+    guard let projection = radarProjection(for: visible) else { return }
+    for id in renderedAliases.keys.sorted() {
+      guard let prior = renderedAliases[id], prior != projection[id] else { continue }
+      if record(.radarPeerRemoved(prior)) {
+        renderedAliases.removeValue(forKey: id)
+        if !visible.contains(id) { radarAliases.removeValue(forKey: id) }
+      }
     }
-    for displayID in previous.subtracting(current).sorted() {
-      if let alias = radarAliases.removeValue(forKey: displayID)?.alias { record(.radarPeerRemoved(alias)) }
+    for id in projection.keys.sorted() {
+      guard renderedAliases[id] == nil, let alias = projection[id] else { continue }
+      if record(.radarPeerRendered(alias)) { renderedAliases[id] = alias }
     }
   }
 
   func resetRadarAssociations() {
+    renderedAliases.removeAll()
     radarAliases.removeAll()
   }
 
@@ -265,23 +290,32 @@ final class DiagnosticsController: ObservableObject {
     guard isForeground, cadence == nil else { return }
     cadence = Task { [weak self] in
       guard !Task.isCancelled, self?.isEnabled == true, self?.isForeground == true else { return }
-      await self?.refreshClockIfNeeded()
+      self?.refreshClockIfNeeded()
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(30)) } catch { return }
         guard let self else { return }
         self.flush()
         guard self.isEnabled, self.isForeground else { return }
-        await self.refreshClockIfNeeded()
+        self.refreshClockIfNeeded()
       }
     }
   }
 
-  private func refreshClockIfNeeded() async {
+  private func refreshClockIfNeeded() {
+    guard clockRefresh == nil, let refreshClock, let generation = consentGeneration else { return }
     let now = queue.now
     if let correction = queue.clockCorrection, correction.isUsable(at: now),
       now.monotonic - correction.sampledAt.monotonic < 240_000
     { return }
-    await refreshClock?()
+    if let lastRefreshStart, now.monotonic - lastRefreshStart < 30_000 { return }
+    clockRefresh = Task { [weak self] in
+      guard let self, !Task.isCancelled, consentGeneration == generation else { return }
+      let start = queue.now
+      guard active(at: start) else { return }
+      lastRefreshStart = start.monotonic
+      await refreshClock()
+      if consentGeneration == generation { clockRefresh = nil }
+    }
   }
 
   private func activeBeforeDispatch() -> Bool { active(at: queue.now) }

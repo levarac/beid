@@ -379,6 +379,150 @@ final class DiagnosticsQueueTests: XCTestCase {
   }
 
   @MainActor
+  func testBackgroundDetectionsRefreshOnlyDuringConfirmedConsent() async throws {
+    let start: Int64 = 1_800_000_000_000
+    var now = DiagnosticsTimestamp(wall: start, monotonic: 0)
+    let queue = DiagnosticsQueue(directory: directory, clock: { now })
+    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+      DiagnosticsEnrollment(
+        started: start, ended: start + 900_000, uploadUntil: start + 900_000,
+        sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
+      )
+    }) { _ in 202 }
+    var refreshes = 0
+    let sampleRequested = expectation(description: "Refresh before the correction expires")
+    controller.refreshClock = {
+      refreshes += 1
+      if refreshes == 1 { sampleRequested.fulfill() }
+    }
+    let detection = DiagnosticsObservation.peerDetected(rpid: identity, rssi: -64)
+    XCTAssertFalse(controller.record(detection))
+    await Task.yield()
+    XCTAssertEqual(refreshes, 0)
+    try await controller.enable(code: firstCode)
+    XCTAssertTrue(controller.record(detection))
+    now = .init(wall: start + 240_000, monotonic: 240_000)
+    for _ in 0..<3 { XCTAssertTrue(controller.record(detection)) }
+    await fulfillment(of: [sampleRequested], timeout: 1)
+    now = .init(wall: start + 269_999, monotonic: 269_999)
+    XCTAssertTrue(controller.record(detection))
+    await Task.yield()
+    XCTAssertEqual(refreshes, 1, "A failed refresh must not make every callback retry")
+    try controller.revoke()
+    now = .init(wall: start + 330_000, monotonic: 330_000)
+    XCTAssertFalse(controller.record(detection))
+    await Task.yield()
+    XCTAssertEqual(refreshes, 1)
+  }
+
+  @MainActor
+  func testNoClockRequestDuringEnrollmentOrAfterOptOutBeforeDispatch() async throws {
+    let start: Int64 = 1_800_000_000_000
+    var now = DiagnosticsTimestamp(wall: start, monotonic: 0)
+    let queue = DiagnosticsQueue(directory: directory, clock: { now })
+    let detection = DiagnosticsObservation.peerDetected(rpid: identity, rssi: -64)
+    let unexpected = expectation(description: "Clock request outside confirmed sharing")
+    unexpected.isInverted = true
+    weak var checking: DiagnosticsController?
+    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+      XCTAssertEqual(checking?.isChecking, true)
+      XCTAssertEqual(checking?.record(detection), false)
+      await Task.yield()
+      return DiagnosticsEnrollment(
+        started: start, ended: start + 900_000, uploadUntil: start + 900_000,
+        sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
+      )
+    }) { _ in 202 }
+    checking = controller
+    controller.refreshClock = { unexpected.fulfill() }
+    try await controller.enable(code: firstCode)
+    now = .init(wall: start + 300_000, monotonic: 300_000)
+    XCTAssertFalse(controller.record(detection))
+    try controller.revoke()
+    await fulfillment(of: [unexpected], timeout: 0.1)
+  }
+
+  @MainActor
+  func testBackgroundRefreshCoalescesAndReportsMissedEventsAfterRecovery() async throws {
+    let start: Int64 = 1_800_000_000_000
+    var now = DiagnosticsTimestamp(wall: start, monotonic: 0)
+    let queue = DiagnosticsQueue(directory: directory, clock: { now })
+    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+      DiagnosticsEnrollment(
+        started: start, ended: start + 900_000, uploadUntil: start + 900_000,
+        sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
+      )
+    }) { _ in 202 }
+    var refreshes = 0
+    var pending: CheckedContinuation<Void, Never>?
+    let startedRefresh = expectation(description: "Stale sample starts a background refresh")
+    let finished = expectation(description: "A fresh correction reaches the queue")
+    controller.refreshClock = {
+      refreshes += 1
+      guard refreshes == 1 else { return }
+      await withCheckedContinuation { continuation in
+        pending = continuation
+        startedRefresh.fulfill()
+      }
+      queue.setClockCorrection(.init(sampledAt: now, offset: 0, uncertainty: 0))
+      finished.fulfill()
+    }
+    try await controller.enable(code: firstCode)
+    let detection = DiagnosticsObservation.peerDetected(rpid: identity, rssi: -64)
+    now = .init(wall: start + 300_000, monotonic: 300_000)
+    XCTAssertFalse(controller.record(detection))
+    await fulfillment(of: [startedRefresh], timeout: 1)
+    now = .init(wall: start + 331_000, monotonic: 331_000)
+    XCTAssertFalse(controller.record(detection))
+    await Task.yield()
+    XCTAssertEqual(refreshes, 1)
+    XCTAssertNil(queue.nextBatch())
+    pending?.resume()
+    await fulfillment(of: [finished], timeout: 1)
+    XCTAssertTrue(controller.record(detection))
+    let batch = try XCTUnwrap(queue.nextBatch())
+    XCTAssertEqual(try json(batch)["dropped_events"] as? Int, 2)
+    XCTAssertEqual(try events(batch).count, 1)
+    now = .init(wall: start + 900_000, monotonic: 900_000)
+    XCTAssertFalse(controller.record(detection))
+    await Task.yield()
+    XCTAssertEqual(refreshes, 1)
+    XCTAssertFalse(controller.isEnabled)
+  }
+
+  @MainActor
+  func testVisiblePeerRotationClosesTheRenderedAliasAndOpensItsReplacement() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in 202 }
+    controller.setForeground(true)
+    try await controller.enable(code: firstCode)
+    let displayID = "stable-local-display-id"
+    let visible: Set<String> = [displayID]
+    let replacement = "01" + String(repeating: "12", count: 16)
+    controller.recordLastDetection(displayID: displayID, rpid: identity, timestamp: Date(), reason: .detection)
+    let first = try XCTUnwrap(controller.radarProjection(for: visible))
+    controller.recordRadarProjection(visible)
+    controller.recordLastDetection(displayID: displayID, rpid: replacement, timestamp: Date(), reason: .detection)
+    XCTAssertNotEqual(first, try XCTUnwrap(controller.radarProjection(for: visible)))
+    controller.recordRadarProjection(visible)
+    controller.recordRadarProjection(visible)
+    controller.recordRadarProjection([])
+    let batch = try XCTUnwrap(queue.nextBatch())
+    let rows = try events(batch)
+    let aliases = rows.filter { $0["kind"] as? String == "last_detection_updated" }
+      .compactMap { $0["peer_alias"] as? String }
+    XCTAssertEqual(Set(aliases).count, 2)
+    let transitions = rows.filter { ($0["kind"] as? String)?.hasPrefix("radar_peer_") == true }
+    XCTAssertEqual(transitions.compactMap { $0["kind"] as? String }, [
+      "radar_peer_rendered", "radar_peer_removed", "radar_peer_rendered", "radar_peer_removed"
+    ])
+    XCTAssertEqual(transitions.compactMap { $0["peer_alias"] as? String }, aliases.flatMap { [$0, $0] })
+    let body = String(decoding: batch.body, as: UTF8.self)
+    for value in [displayID, identity, replacement] { XCTAssertFalse(body.contains(value)) }
+    try controller.revoke()
+  }
+
+  @MainActor
   func testSharedFixtureAndRadarTransitionsUseObservedAliasOnly() async throws {
     let now = DiagnosticsTimestamp(wall: 1_795_676_401_000, monotonic: 1_000)
     let queue = DiagnosticsQueue(directory: directory, clock: { now })
@@ -393,14 +537,14 @@ final class DiagnosticsQueueTests: XCTestCase {
     let displayID = "synthetic-stable-display-id"
     controller.setForeground(true)
     try await controller.enable(code: "11111111-1111-4111-8111-111111111111." + key)
-    controller.recordRadarProjection(from: [], to: ["unresolved"])
+    controller.recordRadarProjection(["unresolved"])
     controller.recordLastDetection(
       displayID: displayID, rpid: rpid, timestamp: Date(timeIntervalSince1970: 1_795_676_401),
       reason: .detection
     )
-    controller.recordRadarProjection(from: [], to: [displayID])
-    controller.recordRadarProjection(from: [displayID], to: [displayID])
-    controller.recordRadarProjection(from: [displayID], to: [])
+    controller.recordRadarProjection([displayID])
+    controller.recordRadarProjection([displayID])
+    controller.recordRadarProjection([])
 
     let batch = try XCTUnwrap(queue.nextBatch())
     let wireEvents = try events(batch)
