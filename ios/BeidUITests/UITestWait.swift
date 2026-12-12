@@ -465,11 +465,14 @@ extension XCUIElement {
 private let regularWidthMinimum: CGFloat = 680
 
 extension XCUIApplication {
-  /// CoreSimulator overrides OS_ACTIVITY_DT_MODE, so the app redirects its
-  /// own standard streams in UI tests and keeps unified logging enabled.
+  /// The hosted observation trace needs stderr for AttributeGraph cycle reports.
+  /// Other launches keep the standard streams quiet without disabling unified logging.
   func launchBeid() {
     let quietStreams = "-beid-ui-test-quiet-streams"
-    if !launchArguments.contains(quietStreams) {
+    // Only the hosted UI lanes opt their owned simulator into cycle diagnostics.
+    if UserDefaults.standard.bool(forKey: "UIObservationTrackingLoggingEnabled") {
+      launchEnvironment["AG_PRINT_CYCLES"] = "1"
+    } else if !launchArguments.contains(quietStreams) {
       launchArguments.append(quietStreams)
     }
     launch()
