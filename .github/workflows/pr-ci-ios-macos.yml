@@ -1331,16 +1331,18 @@ jobs:
           RELEASE_GROUP_FIRST_ATTEMPT: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0' && github.run_attempt == 1 }}
         run: |
           set -euo pipefail
-          group_args=()
+          set --
+          if [[ "$EVENT_NAME" == merge_group ]]; then
+            set -- --merge-group-base-ref "$MERGE_GROUP_BASE_REF"
+          fi
           if [[ "$RELEASE_GROUP_FIRST_ATTEMPT" == true ]]; then
-            group_args=(--group-evidence-root "$RUNNER_TEMP/ios-group")
+            set -- "$@" --group-evidence-root "$RUNNER_TEMP/ios-group"
           fi
           mkdir -p "$RUNNER_TEMP/ios-evidence"
           printf '%s\n' "$NEEDS_JSON" > "$RUNNER_TEMP/ios-needs.json"
           python3 -m scripts.ios_ui_smoke aggregate --event-name "$EVENT_NAME" --full-ui-set "$FULL_UI_SET" \
             --needs-json "$RUNNER_TEMP/ios-needs.json" --evidence-root "$RUNNER_TEMP/ios-evidence" \
-            --attempt "$GITHUB_RUN_ATTEMPT" --sha "$EXPECTED_SHA" --summary "$GITHUB_STEP_SUMMARY" \
-            --merge-group-base-ref "$MERGE_GROUP_BASE_REF" "${group_args[@]}"
+            --attempt "$GITHUB_RUN_ATTEMPT" --sha "$EXPECTED_SHA" --summary "$GITHUB_STEP_SUMMARY" "$@"
 
   selection-shadow:
     name: Compare proposed UI test selection

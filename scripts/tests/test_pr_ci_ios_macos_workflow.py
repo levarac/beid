@@ -9,6 +9,7 @@ import tempfile
 import textwrap
 import unittest
 
+from scripts.tests.test_merge_group_workflows import render
 from scripts.tests.workflow_yaml import named_step, workflow_data
 
 
@@ -65,6 +66,48 @@ def run_commands(text: str) -> str:
 
 
 class PrCiIosMacosWorkflowTest(unittest.TestCase):
+    def test_inherited_pr_evidence_uses_the_older_base_aggregate_cli(self):
+        workflow = workflow_data(workflow_text())
+        context = {
+            "event": "pull_request", "ref": "refs/pull/42/merge", "pr": 42,
+            "previous": '{"sha": "' + "b" * 40 + '"}',
+        }
+        checkout = next(step for step in workflow["jobs"]["ios-simulator"]["steps"] if step.get("id") == "checkout")
+        self.assertEqual(render(checkout["with"]["ref"], **context), "c" * 40)
+
+        ledger = named_step(workflow, "ios-simulator", "Verify all job results and execution ledger")
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            package = base / "scripts"
+            package.mkdir()
+            # Model the aggregate CLI before release merge-group recovery.
+            (package / "ios_ui_smoke.py").write_text(textwrap.dedent("""\
+                import argparse
+                import json
+                from pathlib import Path
+
+                parser = argparse.ArgumentParser()
+                aggregate = parser.add_subparsers(dest="command", required=True).add_parser("aggregate")
+                for key in ("event-name", "full-ui-set", "needs-json", "evidence-root", "attempt", "sha", "summary"):
+                    aggregate.add_argument("--" + key, required=True)
+                args = parser.parse_args()
+                needs = json.loads(Path(args.needs_json).read_text())
+                assert args.event_name == "pull_request"
+                assert needs["plan"]["outputs"]["previous"]
+                Path(args.summary).write_text(args.sha)
+                """), encoding="utf-8")
+            needs = {"plan": {"outputs": {"previous": context["previous"]}}}
+            summary = base / "summary.md"
+            result = subprocess.run(
+                ["bash", "-c", ledger["run"]], cwd=base, capture_output=True, text=True,
+                env={"PATH": os.environ["PATH"], "NEEDS_JSON": json.dumps(needs), "EVENT_NAME": "pull_request",
+                     "MERGE_GROUP_BASE_REF": "", "EXPECTED_SHA": "b" * 40, "RELEASE_GROUP_FIRST_ATTEMPT": "false",
+                     "RUNNER_TEMP": directory, "FULL_UI_SET": "all", "GITHUB_RUN_ATTEMPT": "1",
+                     "GITHUB_STEP_SUMMARY": str(summary)},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(summary.read_text(), "b" * 40)
+
     def test_macos_jobs_turn_off_spotlight_before_any_heavy_step(self):
         jobs = workflow_data(workflow_text())["jobs"]
         macos = {name: job for name, job in jobs.items()
