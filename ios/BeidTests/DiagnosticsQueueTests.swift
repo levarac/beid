@@ -13,6 +13,7 @@ final class DiagnosticsQueueTests: XCTestCase {
 
   override func tearDown() {
     try? FileManager.default.removeItem(at: directory)
+    try? FileManager.default.removeItem(at: directory.appendingPathExtension("revoked"))
     super.tearDown()
   }
 
@@ -56,6 +57,7 @@ final class DiagnosticsQueueTests: XCTestCase {
       controller.flush()
       await fulfillment(of: [attempted], timeout: 1)
       XCTAssertFalse(controller.isEnabled, "HTTP \(status)")
+      XCTAssertNotNil(controller.stopReason)
       XCTAssertNil(queue.nextBatch())
       XCTAssertFalse(DiagnosticsQueue(directory: location).isEnabled)
     }
@@ -115,7 +117,8 @@ final class DiagnosticsQueueTests: XCTestCase {
     await fulfillment(of: [uploadStarted], timeout: 1)
 
     try controller.revoke()
-    try controller.enable(code: firstCode)
+    XCTAssertThrowsError(try controller.enable(code: firstCode))
+    try controller.enable(code: secondCode)
     controller.record(.lifecycle(.foreground))
     let reopted = try XCTUnwrap(queue.nextBatch())
     await fulfillment(of: [uploadCancelled], timeout: 1)
@@ -136,7 +139,8 @@ final class DiagnosticsQueueTests: XCTestCase {
     let restarted = DiagnosticsQueue(directory: directory)
     XCTAssertFalse(restarted.isEnabled)
     XCTAssertNil(restarted.nextBatch())
-    try restarted.enable(code: firstCode)
+    XCTAssertThrowsError(try restarted.enable(code: firstCode))
+    try restarted.enable(code: secondCode)
     XCTAssertNil(restarted.nextBatch())
     restarted.record(.lifecycle(.foreground))
     let new = try XCTUnwrap(restarted.nextBatch())
@@ -160,7 +164,8 @@ final class DiagnosticsQueueTests: XCTestCase {
     XCTAssertFalse(restarted.isEnabled, "A cleanup error must not restore the revoked consent")
     XCTAssertNil(restarted.nextBatch(), "The previous trial's queued batch must stay offline")
 
-    try restarted.enable(code: firstCode)
+    XCTAssertThrowsError(try restarted.enable(code: firstCode))
+    try restarted.enable(code: secondCode)
     XCTAssertNil(restarted.nextBatch())
     restarted.record(.lifecycle(.foreground))
     let newBatch = try XCTUnwrap(restarted.nextBatch())
@@ -241,7 +246,7 @@ final class DiagnosticsQueueTests: XCTestCase {
   @MainActor
   func testSharedFixtureAndRadarTransitionsUseObservedAliasOnly() throws {
     let queue = DiagnosticsQueue(directory: directory)
-    let controller = DiagnosticsController(queue: queue, upload: nil)
+    let controller = DiagnosticsController(queue: queue) { _ in 202 }
     let key = (0...31).map { String(format: "%02x", $0) }.joined()
     let rpid = "01" + (240...255).map { String(format: "%02x", $0) }.joined()
     let displayID = "synthetic-stable-display-id"

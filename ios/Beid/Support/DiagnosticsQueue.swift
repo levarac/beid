@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import CryptoKit
 import Foundation
 
 struct DiagnosticsQueuedBatch: Equatable {
@@ -12,6 +13,8 @@ struct DiagnosticsQueuedBatch: Equatable {
 final class DiagnosticsQueue {
   enum Failure: Error {
     case invalidTrialCode
+    case revokedTrial
+    case uploadUnavailable
   }
 
   private struct Consent: Codable {
@@ -61,6 +64,19 @@ final class DiagnosticsQueue {
   var hasSealedBatch: Bool { !pending.isEmpty }
   private var consentURL: URL { directory.appendingPathComponent("consent.json") }
 
+  // Keep only the hash of the run ID, outside the queue erased on opt-out.
+  private var revokedDirectory: URL { directory.appendingPathExtension("revoked") }
+
+  private func marker(for trial: DiagnosticsTrial) -> URL {
+    let digest = SHA256.hash(data: Data(trial.runID.uuidString.utf8))
+    return revokedDirectory.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined())
+  }
+
+  private func markRevoked(_ trial: DiagnosticsTrial) throws {
+    try prepareDirectory(revokedDirectory)
+    try write(Data(), to: marker(for: trial))
+  }
+
   func alias(forRpid rpid: String) -> DiagnosticsAlias? { consent?.trial.alias(forRpid: rpid) }
 
   init(
@@ -80,7 +96,8 @@ final class DiagnosticsQueue {
     files = fileManager
     encoder.outputFormatting = [.sortedKeys]
     if let data = try? Data(contentsOf: consentURL),
-      let saved = try? JSONDecoder().decode(Consent.self, from: data)
+      let saved = try? JSONDecoder().decode(Consent.self, from: data),
+      !files.fileExists(atPath: marker(for: saved.trial).path)
     {
       consent = saved
       restoreBatches(for: saved.debugID)
@@ -90,22 +107,32 @@ final class DiagnosticsQueue {
 
   func enable(code: String) throws {
     guard let trial = DiagnosticsTrial(code: code) else { throw Failure.invalidTrialCode }
+    guard !files.fileExists(atPath: marker(for: trial).path), consent?.trial.runID != trial.runID else {
+      throw Failure.revokedTrial
+    }
     try revoke()
-    try files.createDirectory(at: directory, withIntermediateDirectories: true)
-    var storage = directory
-    var properties = URLResourceValues()
-    properties.isExcludedFromBackup = true
-    try storage.setResourceValues(properties)
+    try prepareDirectory(directory)
     let newConsent = Consent(trial: trial, debugID: UUID())
     try persist(newConsent)
     consent = newConsent
   }
 
+  private func prepareDirectory(_ directory: URL) throws {
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    var storage = directory
+    var properties = URLResourceValues()
+    properties.isExcludedFromBackup = true
+    try storage.setResourceValues(properties)
+  }
+
   func revoke() throws {
+    let previous = consent?.trial
     consent = nil
     draft = nil
     pending.removeAll()
     clockCorrection = nil
+    // A failed marker write must never prevent local cleanup.
+    let markerResult = Result { if let previous { try markRevoked(previous) } }
     // Remove the authority to restore the trial before removing its batches.
     do {
       try removeIfPresent(consentURL)
@@ -119,6 +146,7 @@ final class DiagnosticsQueue {
       throw error
     }
     try removeIfPresent(directory)
+    try markerResult.get()
   }
 
   func setClockCorrection(_ correction: DiagnosticsClockCorrection?) {

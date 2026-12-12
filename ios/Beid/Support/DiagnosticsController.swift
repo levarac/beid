@@ -8,6 +8,8 @@ import Foundation
 final class DiagnosticsController: ObservableObject {
   typealias Upload = @MainActor (Data) async throws -> Int
 
+  enum StopReason { case authorization, unknownTrial, expired, limit, cleanup }
+  @Published private(set) var stopReason: StopReason?
   @Published private(set) var isEnabled: Bool
   private let queue: DiagnosticsQueue
   private let upload: Upload?
@@ -22,13 +24,17 @@ final class DiagnosticsController: ObservableObject {
   init(queue: DiagnosticsQueue, upload: Upload?) {
     self.queue = queue
     self.upload = upload
-    isEnabled = queue.isEnabled
+    isEnabled = queue.isEnabled && upload != nil
+    if upload == nil && queue.isEnabled {
+      do { try queue.revoke() } catch { stopReason = .cleanup }
+    }
   }
 
   var canUpload: Bool { upload != nil }
   var consentGeneration: UUID? { queue.generation }
 
   func enable(code: String) throws {
+    guard canUpload else { throw DiagnosticsQueue.Failure.uploadUnavailable }
     guard !isEnabled else { return }
     do {
       try queue.enable(code: code)
@@ -36,11 +42,13 @@ final class DiagnosticsController: ObservableObject {
       isEnabled = queue.isEnabled
       throw error
     }
+    stopReason = nil
     isEnabled = true
     startCadence()
   }
 
   func revoke() throws {
+    stopReason = nil
     isEnabled = false
     cadence?.cancel()
     cadence = nil
@@ -141,16 +149,27 @@ final class DiagnosticsController: ObservableObject {
     requestID = id
     request = Task { [weak self] in
       guard self?.queue.generation == generation, self?.requestID == id, !Task.isCancelled else { return }
-      let retry: Bool
-      do {
-        let status = try await upload(batch.body)
-        retry = status == 429 || (500...599).contains(status)
-      } catch {
-        retry = true
-      }
+      let status = try? await upload(batch.body)
       guard let self, !Task.isCancelled, queue.generation == generation, requestID == id else { return }
       request = nil
       requestID = nil
+      let terminal: StopReason? = switch status {
+      case 401: .authorization
+      case 404: .unknownTrial
+      case 410: .expired
+      case 422: .limit
+      default: nil
+      }
+      if let terminal {
+        do {
+          try revoke()
+          stopReason = terminal
+        } catch {
+          stopReason = .cleanup
+        }
+        return
+      }
+      let retry = status.map { $0 == 429 || (500...599).contains($0) } ?? true
       if retry || !queue.removeBatch(batch.id) {
         retryCount = min(retryCount + 1, 8)
         let delay = TimeInterval(1 << retryCount)
