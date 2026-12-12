@@ -123,7 +123,7 @@ Deployment target is iOS 26.0 (see `ios/project.yml`).
 
 `project.yml` consumes
 [`levarac/barnard`](https://github.com/levarac/barnard) as a remote SwiftPM
-package pinned to the exact `0.9.2` release. The committed
+package pinned to the exact `0.10.0` release. The committed
 `Package.resolved` records the release's precise revision for reproducible
 builds. The pinned version agrees in `project.yml` and
 `Beid.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
