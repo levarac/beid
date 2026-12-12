@@ -2890,7 +2890,7 @@
     "Beid stops sending queued reports once they are 24 hours old. It removes expired files when the queue next runs, including when you reopen the app.": {},
     "Turning sharing off clears pending reports and ends your diagnostic ID. An upload already in progress may still arrive. This device keeps a hash of the run ID to prevent reuse.": {},
     "Turning sharing off does not delete reports on the server. Levarac schedules each batch for deletion 90 days after it first receives that batch.": {},
-    "Other phones can continue sharing. To rejoin, ask support for a new code for the whole group. The new trial uses new diagnostic IDs and temporary names.": {},
+    "Other devices can continue sharing. To rejoin, ask support for a new code for the whole group. The new trial uses new diagnostic IDs and temporary names.": {},
     "Uploads are unavailable in this build.": {},
     "Trial code": {
       "comment": "Placeholder for the operator-issued code that joins an optional diagnostics trial."
