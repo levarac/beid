@@ -15,10 +15,14 @@ private final class ReportSubmissionRuntimeSpy: WindowReportSubmissionRuntimePro
     let peerRpids: Set<String>
     let reporterRpid: String?
     let participantCommitment: Data?
+    let eventSigningPublicKey: Data?
   }
 
   var captures: [Capture] = []
   var submitPendingCallCount = 0
+  var onFirstUploadNoticeRequired: (() -> Void)?
+  var continueAfterFirstUploadNoticeCount = 0
+  func continueAfterFirstUploadNotice() { continueAfterFirstUploadNoticeCount += 1 }
   var onStop: (() -> Void)?
   private(set) var isStopped = false
 
@@ -45,7 +49,8 @@ private final class ReportSubmissionRuntimeSpy: WindowReportSubmissionRuntimePro
         enin: enin,
         peerRpids: peerRpids,
         reporterRpid: reporterRpid,
-        participantCommitment: participantCommitment
+        participantCommitment: participantCommitment,
+        eventSigningPublicKey: eventSigningPublicKey
       )
     )
   }
@@ -68,6 +73,22 @@ private final class ReportSubmissionRuntimeSpy: WindowReportSubmissionRuntimePro
 
 @MainActor
 final class ReportSubmissionWiringTests: XCTestCase {
+  func testFirstUploadNoticeIsForwardedAndOnlyContinueAdvancesRuntime() {
+    let runtime = ReportSubmissionRuntimeSpy()
+    let coordinator = makeIsolatedSensingCoordinator(for: self, reportSubmissionRuntime: runtime)
+    runtime.onFirstUploadNoticeRequired?()
+    XCTAssertTrue(coordinator.firstUploadNoticeRequested)
+    coordinator.dismissFirstUploadNotice()
+    XCTAssertFalse(coordinator.firstUploadNoticeRequested)
+    XCTAssertEqual(runtime.continueAfterFirstUploadNoticeCount, 0)
+    runtime.onFirstUploadNoticeRequired?()
+    coordinator.continueAfterFirstUploadNotice()
+    XCTAssertFalse(coordinator.firstUploadNoticeRequested)
+    XCTAssertEqual(runtime.continueAfterFirstUploadNoticeCount, 1)
+    let disabled = makeIsolatedSensingCoordinator(for: self)
+    XCTAssertFalse(disabled.firstUploadNoticeRequested)
+  }
+
   func testReturningToForegroundRetriesPendingSubmissionsWithoutStartingSensing() {
     let runtime = ReportSubmissionRuntimeSpy()
     let coordinator = makeIsolatedSensingCoordinator(for: self, reportSubmissionRuntime: runtime)
@@ -124,8 +145,10 @@ final class ReportSubmissionWiringTests: XCTestCase {
 
   func testWindowCloseCapturesLosslessInputsOnceAcrossForegroundAndBackgroundTriggers() {
     let runtime = ReportSubmissionRuntimeSpy()
+    let cryptography = DeterministicSensingCryptography()
     let coordinator = makeIsolatedSensingCoordinator(
       for: self,
+      sensingCryptography: cryptography,
       reportSubmissionRuntime: runtime
     )
     coordinator.useDemoEventMode = false
@@ -164,6 +187,7 @@ final class ReportSubmissionWiringTests: XCTestCase {
     XCTAssertEqual(runtime.captures.first?.enin, 7)
     XCTAssertEqual(runtime.captures.first?.peerRpids, expectedPeerRpids)
     XCTAssertEqual(runtime.captures.first?.reporterRpid, reporterRpid)
+    XCTAssertEqual(runtime.captures.first?.eventSigningPublicKey, cryptography.eventSigningPublicKeyResult)
     XCTAssertEqual(
       runtime.submitPendingCallCount,
       4,

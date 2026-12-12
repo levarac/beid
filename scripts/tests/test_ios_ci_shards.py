@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts.tests.test_ios_ui_smoke import ONE, TWO, tree
 
@@ -28,7 +29,7 @@ class ShardContractTest(unittest.TestCase):
         self.assertTrue(hasattr(self.tool, "shard_tests"), "duration-based sharding is missing")
         tests = [f"BeidUITests/FlowTests/test{i}" for i in range(12)]
         durations = {test: 10.0 for test in tests[:-1]}
-        for count in (4, 5):
+        for count in (2, 3, 4, 5):
             shards = self.tool.shard_tests(tests, durations, count)
             self.assertEqual(len(shards), count)
             self.assertEqual(shards, self.tool.shard_tests(list(reversed(tests)), durations, count))
@@ -38,8 +39,8 @@ class ShardContractTest(unittest.TestCase):
         for count in (0, 1, 6):
             with self.assertRaises(ValueError):
                 self.tool.shard_tests(tests, durations, count)
-        with self.assertRaises(ValueError):
-            self.tool.shard_tests([ONE, ONE], {}, 2)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.tool.shard_tests(tests + [tests[0]], {}, 4)
 
     def test_runtime_enumeration_requires_both_bundles_and_no_duplicates(self):
         self.assertTrue(hasattr(self.tool, "parse_enumeration"), "runtime enumeration is missing")
@@ -113,14 +114,15 @@ class ShardContractTest(unittest.TestCase):
             unit_suites.pop()
             enum.write_text(json.dumps(payload))
             result = subprocess.run([sys.executable, "-m", "scripts.ios_ui_smoke", "shards",
-                "--enumeration", str(enum), "--output", str(manifest), "--count", "3",
+                "--enumeration", str(enum), "--output", str(manifest), "--count", "4",
                 "--mode", "full", "--sha", "a" * 40], cwd=ROOT, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0, "stale unit skip list accepted")
 
     def test_duration_weights_must_be_finite_positive_numbers(self):
+        tests = [f"BeidUITests/FlowTests/test{i}" for i in range(4)]
         for value in (-1, 0, True, float("nan"), float("inf"), "20"):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                self.tool.shard_tests([ONE, TWO], {ONE: value}, 2)
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "invalid test duration"):
+                self.tool.shard_tests(tests, {tests[0]: value}, 4)
 
 
 class AggregateContractTest(unittest.TestCase):
@@ -147,6 +149,27 @@ class AggregateContractTest(unittest.TestCase):
 
     def test_happy_path(self):
         self.verify()
+
+    def test_gate_coverage_must_match_the_checked_in_list_and_the_event(self):
+        extra = "BeidUITests/FlowTests/testNightly"
+        self.manifest.update(ui_scope="release-gate", ui=[ONE, TWO, extra])
+        with tempfile.TemporaryDirectory() as directory:
+            gate = Path(directory) / "gate.json"
+            gate.write_text(json.dumps([ONE, TWO]))
+            with mock.patch.object(self.tool, "RELEASE_GATE", gate):
+                def verify_gate():
+                    return self.tool.validate_aggregate("merge_group", self.needs, self.manifest,
+                                                        self.evidence, "a" * 40, full_ui_set="release-gate")
+                self.assertIn("2 UI tests", verify_gate())
+                with self.assertRaisesRegex(ValueError, "coverage"):
+                    self.verify()
+                gate.write_text(json.dumps([ONE, extra]))
+                with self.assertRaisesRegex(ValueError, "shard union"):
+                    verify_gate()
+                for invalid in ([ONE, ONE], [ONE, "BeidUITests/FlowTests/testMissing"], []):
+                    gate.write_text(json.dumps(invalid))
+                    with self.assertRaises(ValueError):
+                        verify_gate()
 
     def add_ui_shards(self, total_count):
         for index in range(3, total_count + 1):
@@ -387,20 +410,35 @@ class AggregateContractTest(unittest.TestCase):
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
             return result, summary.read_text() if summary.exists() else ""
 
-    def test_aggregate_cli_combines_retried_shard_with_previous_lanes(self):
+    def test_aggregate_cli_accepts_one_complete_attempt(self):
+        self.add_ui_shards(4)
+        first = {"build": self.manifest, **self.evidence}
+        result, summary = self.run_aggregate_cli({1: first}, current_attempt=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("all 5 cases accounted for; BeidTests: 1 passed, 0 skipped", summary)
+
+    def test_aggregate_cli_never_combines_a_retried_lane_with_earlier_attempt_lanes(self):
+        # Re-run failed jobs keeps the build and passing lanes at attempt 1.
         self.add_ui_shards(4)
         first = {"build": self.manifest, **self.evidence}
         retry = {"ui-4": first.pop("ui-4")}
-        result, summary = self.run_aggregate_cli({1: first, 2: retry}, current_attempt=2)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("all 5 cases accounted for; BeidTests: 1 passed, 0 skipped", summary)
+        for build_attempt, error in ((1, "build evidence is from attempt 1, not attempt 2"),
+                                     (2, "missing evidence for build attempt 2")):
+            with self.subTest(build_attempt=build_attempt):
+                result, _ = self.run_aggregate_cli({1: first, 2: retry}, current_attempt=2,
+                                                   build_attempt=build_attempt)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(error, result.stderr)
+        rebuilt = {"build": self.manifest, "ui-4": retry["ui-4"]}
+        result, _ = self.run_aggregate_cli({1: first, 2: rebuilt}, current_attempt=2, build_attempt=2)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertRegex(result.stderr, r"evidence for (unit|ui-[123]) is from attempt 1, not attempt 2")
 
     def test_aggregate_cli_rejects_lane_missing_from_all_attempts(self):
         self.add_ui_shards(4)
         first = {"build": self.manifest, **self.evidence}
-        retry = {"ui-4": first.pop("ui-4")}
         del first["ui-3"]
-        result, _ = self.run_aggregate_cli({1: first, 2: retry}, current_attempt=2)
+        result, _ = self.run_aggregate_cli({1: first}, current_attempt=1)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("missing or extra lane artifacts", result.stderr)
 
@@ -416,7 +454,8 @@ class AggregateContractTest(unittest.TestCase):
         for payload, error in ((failed, "test did not pass: BeidUITests/FlowTests/testShard4: Failed"),
                                (None, "missing or extra lane artifacts")):
             with self.subTest(error=error):
-                result, _ = self.run_aggregate_cli({1: first, 2: {"ui-4": payload}}, current_attempt=2)
+                result, _ = self.run_aggregate_cli({1: first, 2: {**first, "ui-4": payload}}, current_attempt=2,
+                                                   build_attempt=2)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(error, result.stderr)
 
@@ -430,7 +469,7 @@ class AggregateContractTest(unittest.TestCase):
     def test_aggregate_cli_rejects_stale_evidence_after_build_rerun(self):
         first = {"build": self.manifest, **self.evidence}
         for missing, error in (("build", "missing evidence for build attempt 2"),
-                               ("ui-2", "evidence for ui-2 predates build attempt 2")):
+                               ("ui-2", "evidence for ui-2 is from attempt 1, not attempt 2")):
             with self.subTest(missing=missing):
                 latest = {lane: payload for lane, payload in first.items() if lane != missing}
                 result, _ = self.run_aggregate_cli({1: first, 2: latest}, current_attempt=2, build_attempt=2)

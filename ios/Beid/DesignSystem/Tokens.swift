@@ -58,14 +58,17 @@ enum DS {
     /// Label on an `actionInverse` fill. Library `ink`.
     static let labelOnActionInverse = SwiftUI.Color(.ink)
     /// Active / on. An indicator dot paired with a text label on the page
-    /// ground; text only on an ink ground (DESIGN.md §5). Library
-    /// `semantic/green`.
+    /// ground; text only on an ink ground (DESIGN.md §5). The one exception
+    /// is the Now state card, which may fill with it (`NowStateCard`,
+    /// DESIGN.md "Now guidance exception"); text on that fill is ink.
+    /// Library `semantic/green`.
     static let statusOn = SwiftUI.Color(.semanticGreen)
-    /// Verifying / pending. Same restriction as `statusOn`. Library
+    /// Verifying / pending; on the Now card, "your attention is needed".
+    /// Same restriction and exception as `statusOn`. Library
     /// `semantic/amber`.
     static let statusPending = SwiftUI.Color(.semanticAmber)
-    /// Destructive / off. Same restriction as `statusOn`. Library
-    /// `semantic/red`.
+    /// Destructive / off. Same restriction and exception as `statusOn`.
+    /// Library `semantic/red`.
     static let statusOff = SwiftUI.Color(.semanticRed)
   }
 
@@ -191,6 +194,8 @@ enum DS {
   // Readable-width limits for adaptive iPad layouts. Compact width keeps the
   // screen's existing edge-to-edge treatment; regular width uses these caps.
   enum Layout {
+    /// Space between an inline utility navigation bar and its content.
+    static let utilityContentTopInset: CGFloat = Space.m
     /// Maximum readable width for state screens and their primary CTA.
     static let stateContentMaxWidth: CGFloat = 600
     /// Maximum width for collection content in regular horizontal size classes.
@@ -201,6 +206,8 @@ enum DS {
     static let regularGridCardMinimumWidth: CGFloat = 260
     /// Minimum proof-card width for compact-width collection grids.
     static let compactGridCardMinimumWidth: CGFloat = 150
+    /// Minimum nearby event card width; Now computes its card columns from it.
+    static let nearbyCardMinimumWidth: CGFloat = 260
   }
 
   /// Measured against the 402 × 874 Flat 2b onboarding exports (nodes
@@ -312,9 +319,9 @@ enum DS {
       /// and — deliberately — whenever the requested line height is below
       /// the face's own: `lineSpacing` is additive and
       /// `NSParagraphStyle.lineSpacing` "is always nonnegative", so there is
-      /// no supported way to tighten a line box on iOS 17–25. On iOS 26+,
-      /// the full-style modifier uses `lineHeight(.exact(points:))` for
-      /// Display's 100% line height instead — see §6 and #661.
+      /// no supported way to tighten a line box this way. The full-style
+      /// modifier uses `lineHeight(.exact(points:))` for Display's 100% line
+      /// height instead — see §6 and #661.
       func lineSpacing(atPointSize pointSize: CGFloat) -> CGFloat {
         guard
           let lineHeight,
@@ -537,8 +544,8 @@ extension View {
   /// settings above. Prefer this modifier when a screen is being built to
   /// the Library.
   ///
-  /// Line height uses additive `lineSpacing` on iOS 17–25. On iOS 26+,
-  /// Display's 100% line height uses the exact-height API — see #661.
+  /// Line height uses additive `lineSpacing`; Display's 100% line height
+  /// uses the exact-height API — see #661.
   /// Tracking and line height scale with Dynamic Type: both are computed
   /// at the scaled point size, not the base size.
   func beidTextStyle(_ style: DS.Font.Style) -> some View {
@@ -568,9 +575,8 @@ private struct BeidTextStyleModifier: ViewModifier {
       .lineSpacing(style.lineSpacing(atPointSize: scaledSize))
       .textCase(style.isUppercase ? .uppercase : nil)
 
-    if #available(iOS 26.0, *), style.lineHeight == 1.0 {
-      // #661: align Display to the spec where iOS allows exact line height,
-      // unlike the iOS 26 glass branches removed by #630.
+    if style.lineHeight == 1.0 {
+      // #661: align Display to the spec with exact line height.
       styled.lineHeight(.exact(points: scaledSize))
     } else {
       styled

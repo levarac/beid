@@ -15,6 +15,14 @@ struct ReportDetailPresentation {
     )
   }
 
+  static func deliveryTime(for record: ReportSubmissionRecord) -> String {
+    guard !record.isTerminal, record.submissionState == .accepted, record.isReceiptStored,
+          let sentAt = record.sentAt else {
+      return String(localized: "NOT YET AVAILABLE")
+    }
+    return sentAt.formatted(date: .abbreviated, time: .shortened)
+  }
+
   let caption: String
   let delivery: String
   let receipt: String
@@ -104,7 +112,7 @@ struct ReportEvidenceSection: View {
         value: submissionOperatorOrigin(record.endpoint) ?? String(localized: "NOT YET AVAILABLE")
       )
       evidenceRow("DELIVERY", value: presentation.delivery, identifier: "\(identifierPrefix).delivery")
-      evidenceRow("DELIVERY TIME", value: String(localized: "NOT YET AVAILABLE"))
+      evidenceRow("DELIVERY TIME", value: ReportDetailPresentation.deliveryTime(for: record))
       evidenceRow("ACCEPTANCE RECEIPT", value: presentation.receipt, identifier: "\(identifierPrefix).receipt")
       evidenceRow("RECEIPT TIME", value: String(localized: "NOT YET AVAILABLE"))
       if presentation.showsPreparedAt {

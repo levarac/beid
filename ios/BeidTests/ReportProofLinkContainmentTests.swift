@@ -126,7 +126,7 @@ final class ReportProofLinkContainmentTests: XCTestCase {
       signingPublicKey: try XCTUnwrap(goldenData(fromHex: receiptKeyHex))
     )
     defer { server.stop() }
-    let endpoint = try await server.start(timeout: SubmissionTestWait.timeout)
+    let endpoint = try await server.start()
     let submissionFileURL = directory.appendingPathComponent("report-submissions.json")
     let linkFileURL = directory.appendingPathComponent("report-proof-links.json")
     let cryptography = SignatureInputRecordingCryptography(wrapping: TestSensingCryptography())
@@ -178,16 +178,27 @@ final class ReportProofLinkContainmentTests: XCTestCase {
     server.observePostStages(from: runtime)
     #endif
     _ = coordinator.stopSensing()
-    try await server.waitFor(postCount: 1, timeout: SubmissionTestWait.timeout)
 
     #if DEBUG
-    let postFinished = try await SubmissionTestWait.until(timeout: 60) { runtime.activeSubmissionCountForTesting == 0 }
+    // Window close signs the Observation, the POST is sent, and the operator's
+    // receipt is verified before the runtime drops the record from flight.
+    // Each step is real secp256k1 work, so wait for the runtime to have posted
+    // and settled rather than for a request inside a host-speed budget
+    // (beid#754). The guard only bounds a hang.
+    let postFinished = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      server.postCount >= 1 && runtime.activeSubmissionCountForTesting == 0
+    }
     guard postFinished else {
       throw StubOperatorError.submissionStateTimedOut(
-        expected: "original POST callback idle before relaunch",
+        expected: "original POST sent and its callback idle before relaunch",
         diagnostics: server.timeoutDiagnostics
       )
     }
+    XCTAssertEqual(
+      ReportSubmissionStore(fileURL: submissionFileURL).records.first?.submissionState,
+      .submitting,
+      "the receipt gate must leave the record SUBMITTING, so the relaunch has to GET the receipt"
+    )
     // Model process death only after the first receipt was verified but not persisted.
     runtime.stop()
     let relaunched = try makeRuntime(
@@ -197,9 +208,15 @@ final class ReportProofLinkContainmentTests: XCTestCase {
       bundleDirectory: directory
     )
     relaunched.submitPending()
-    try await server.waitFor(postCount: 1, getCount: 1, timeout: SubmissionTestWait.timeout)
-    try await waitForStoredSubmissionState(.accepted, at: submissionFileURL, server: server)
+    // The relaunched runtime GETs the receipt and verifies it again before it
+    // stores ACCEPTED; it settles with either outcome, so this needs no budget.
+    try await waitForSettledSubmissionState(
+      .accepted, at: submissionFileURL, runtime: relaunched, server: server
+    )
+    try await server.waitFor(postCount: 1, getCount: 1, timeout: 0)
     withExtendedLifetime(relaunched) {}
+    #else
+    try await server.waitFor(postCount: 1, timeout: SubmissionTestWait.timeout)
     #endif
     withExtendedLifetime(runtime) {}
     withExtendedLifetime(coordinator) {}
@@ -364,6 +381,7 @@ final class ReportProofLinkContainmentTests: XCTestCase {
     try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
       .write(to: bundleURL.appendingPathComponent("Info.plist"))
     return try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try XCTUnwrap(Bundle(url: bundleURL)),
       eventSigningCryptography: cryptography,
       definitionProvider: StaticEventDefinitionContextProvider(configuration: configuration),

@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: org.levarac.beid
   developmentLanguage: en
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "26.0"
 # The app version lives in Version.xcconfig and only there: a version bump
 # edits that one file. Every build configuration is based on it, so no target
 # below may set MARKETING_VERSION or CURRENT_PROJECT_VERSION itself (a target
@@ -42,6 +42,17 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -eu
+          # Hosted Debug/arm64 Simulator builds may reuse a verified Release export.
+          if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] &&
+             [ -n "${BEID_SWIFT_EXPORT_KEY:-}" ] && [ -n "${BEID_SWIFT_EXPORT_ENTRY:-}" ] &&
+             [ "$CONFIGURATION" = Debug ] &&
+             [ "$PLATFORM_NAME" = iphonesimulator ] && [ "$ARCHS" = arm64 ] &&
+             [ "${BEID_KMP_BUILD_TYPE:-}" = Release ] &&
+             python3 "$SRCROOT/../scripts/ios_swift_export_cache.py" install \
+               --entry "$BEID_SWIFT_EXPORT_ENTRY" --key "$BEID_SWIFT_EXPORT_KEY" --products "$BUILT_PRODUCTS_DIR"; then
+            echo "Restored Kotlin Swift Export"
+            exit 0
+          fi
           KMP_JAVA_HOME="$("$SRCROOT/../scripts/resolve_kmp_java_home.sh")"
           export JAVA_HOME="$KMP_JAVA_HOME"
           export PATH="$JAVA_HOME/bin:$PATH"
@@ -294,6 +305,10 @@ targets:
       - path: ../shared/src/commonTest/fixtures/vectors/positive/venue-current-lease-v1.json
         buildPhase: resources
       - path: BeidTests/Fixtures/venue-bundle-conformance
+        type: folder
+        buildPhase: resources
+      # Golden fixtures shared with the Kotlin port and the Android check (beid#999).
+      - path: ../shared/src/commonTest/fixtures/golden
         type: folder
         buildPhase: resources
       # The app's source tree, copied into the test bundle as a folder

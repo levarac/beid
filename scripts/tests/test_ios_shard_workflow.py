@@ -1,9 +1,14 @@
 """Pin the hosted graph, bounded concurrency, and artifact-only test jobs."""
 
-import re
+import json
+import os
+import subprocess
+import tempfile
 import unittest
 
-from scripts.tests.test_pr_ci_lane_skip import IOS, job_block
+from scripts.tests.test_merge_group_workflows import render
+from scripts.tests.test_pr_ci_lane_skip import IOS, ROOT, job_block
+from scripts.tests.workflow_yaml import named_step, workflow_data
 
 
 class ShardWorkflowTest(unittest.TestCase):
@@ -21,9 +26,35 @@ class ShardWorkflowTest(unittest.TestCase):
             self.assertIn("runs-on: xcode-27", job)
             self.assertIn('= "Xcode 27.2"', job)
         self.assertIn('item.get("name") == "iOS 27.0"', build)
-        self.assertIn("IOS_UI_SHARDS: '5'", text)
+        workflow = workflow_data(text)
+        self.assertEqual(workflow["env"]["IOS_UI_SHARDS"], "${{ inputs.ui_shards || '4' }}")
+        sizes = workflow["on"]["workflow_dispatch"]["inputs"]["ui_shards"]
+        self.assertEqual(sizes["type"], "choice")
+        self.assertEqual(sizes["options"][0], "4")
+        self.assertEqual(set(sizes["options"]), {"4", "5"})
+        self.assertIn("os.environ['IOS_UI_SHARDS']", job_block(IOS, "plan"))
+        self.assertIn('--count "$PLANNED_UI_SHARDS"', build)
+        self.assertIn("PLANNED_UI_SHARDS: ${{ needs.plan.outputs.ui_shards }}", build)
         self.assertIn("build-for-testing", build)
         self.assertNotIn("build-for-testing", tests)
+
+    def test_manual_matrix_rejects_two_and_three_and_accepts_four_and_five(self):
+        plan = named_step(workflow_data(IOS.read_text()), "plan", "Plan bounded test matrix")
+        for count in (2, 3, 4, 5):
+            with self.subTest(count=count), tempfile.NamedTemporaryFile(mode="r+") as output:
+                result = subprocess.run(
+                    ["bash", "-c", plan["run"]], cwd=ROOT, capture_output=True, text=True,
+                    env={**os.environ, "GITHUB_OUTPUT": output.name, "IOS_UI_SHARDS": str(count),
+                         "EVENT_NAME": "workflow_dispatch", "CHANGES_JSON": "{}"})
+                if count < 4:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("IOS_UI_SHARDS must be 4 or 5", result.stderr)
+                    self.assertEqual(output.read(), "")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    fields = dict(line.rstrip().split("=", 1) for line in output)
+                    self.assertEqual(json.loads(fields["matrix"])["lane"],
+                                     ["unit"] + [f"ui-{i + 1}" for i in range(count)])
 
     def test_release_kmp_is_scoped_to_the_debug_test_build(self):
         build = job_block(IOS, "build")
@@ -38,7 +69,7 @@ class ShardWorkflowTest(unittest.TestCase):
         text = IOS.read_text()
         aggregate = job_block(IOS, "ios-simulator")
         self.assertIn("    if: ${{ always() }}", aggregate)
-        self.assertIn("    name: iOS simulator\n", aggregate)
+        self.assertIn("          - iOS simulator\n", aggregate)
         self.assertIn("needs: [changes, plan, build, tests]", aggregate)
         self.assertIn("runs-on: ubuntu-24.04-arm", aggregate)
         self.assertIn("toJSON(needs)", aggregate)
@@ -90,29 +121,39 @@ class ShardWorkflowTest(unittest.TestCase):
         self.assertIn("--lane build", build)
         self.assertNotIn("simctl erase", text)
 
-    def test_long_steps_leave_time_for_evidence_and_cleanup(self):
-        for job, names in (("build", ("Build for testing", "Test without rebuilding")),
-                           ("tests", ("Execute full-mode test lane",))):
-            block = job_block(IOS, job)
-            job_limit = int(re.search(r"^    timeout-minutes: (\d+)$", block, re.M)[1])
-            step_limits = []
-            for name in names:
-                step = re.search(rf"^      - name: {re.escape(name)}\n(?:(?!      - ).*\n)*", block, re.M)[0]
-                limit = re.search(r"^        timeout-minutes: (\d+)$", step, re.M)
-                self.assertIsNotNone(limit, f"unbounded step: {name}")
-                step_limits.append(int(limit[1]))
-                self.assertGreater(step_limits[-1], 0)
-            self.assertLessEqual(sum(step_limits), job_limit - 5)
+    def test_build_steps_leave_time_for_evidence_and_cleanup(self):
+        workflow = workflow_data(IOS.read_text())
+        limits = [int(named_step(workflow, "build", name)["timeout-minutes"])
+                  for name in ("Build for testing", "Test without rebuilding")]
+        self.assertGreater(min(limits), 0)
+        self.assertLessEqual(sum(limits), int(workflow["jobs"]["build"]["timeout-minutes"]) - 5)
+
+    def test_full_mode_execute_timeout_for_each_lane(self):
+        workflow = workflow_data(IOS.read_text())
+        job_limit = workflow["jobs"]["tests"]["timeout-minutes"]
+        self.assertEqual(job_limit, "${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}")
+        self.assertEqual(named_step(workflow, "tests", "Execute one isolated retry")["timeout-minutes"],
+                         named_step(workflow, "tests", "Execute full-mode test lane")["timeout-minutes"])
+        step = named_step(workflow, "tests", "Execute full-mode test lane")
+        default = {"unit": 40, "ui-1": 45, "ui-2": 45, "ui-3": 45, "ui-4": 45}
+        for event, ref, lanes in (
+            ("pull_request", "refs/pull/42/merge", default),
+            ("workflow_dispatch", "refs/heads/release/1.1.0", {**default, "ui-5": 45}),
+        ):
+            for lane, expected in lanes.items():
+                with self.subTest(event=event, lane=lane):
+                    limit = render(step["timeout-minutes"], event=event, ref=ref, bindings={"matrix.lane": lane})
+                    self.assertEqual(int(limit), expected)
 
     def test_dependency_caches_have_exact_toolchain_and_lockfile_keys(self):
         build = job_block(IOS, "build")
         self.assertIn("name: Cache KMP dependencies", build, "missing dependency cache")
-        for token in ("~/.gradle/caches", "~/.gradle/wrapper", "~/.konan",
+        for token in ("~/.gradle/caches/modules-2/files-2.1", "~/.gradle/wrapper", "~/.konan/dependencies",
                       "android/gradle/*.toml", "android/gradle/wrapper/gradle-wrapper.properties",
                       "android/build.gradle.kts", "steps.toolchain.outputs.xcode",
                       "steps.toolchain.outputs.sdk", "steps.toolchain.outputs.jdk",
                       "runner.arch", "Package.resolved", "env.SPM_SOURCE_ROOT }}/checkouts",
-                      "env.SPM_SOURCE_ROOT }}/repositories", "!~/.gradle/caches/build-cache-*"):
+                      "env.SPM_SOURCE_ROOT }}/repositories", "beid-ios-kmp-v2-"):
             self.assertIn(token, build)
         self.assertNotIn("restore-keys:", build)
         # Test jobs consume same-run artifacts and have no cache at all.

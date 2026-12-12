@@ -116,7 +116,7 @@ enum EventSigningKeyFailure: String, Identifiable {
   var title: String {
     switch self {
     case .changed, .unverifiable:
-      return String(localized: "eventSigningKeyFailure.changed.title", defaultValue: "Earlier record discarded")
+      return String(localized: "eventSigningKeyFailure.changed.title", defaultValue: "Earlier session not fully signed")
     case .discardFailed:
       return String(
         localized: "eventSigningKeyFailure.discardFailed.title", defaultValue: "Earlier record update failed"
@@ -136,13 +136,18 @@ enum EventSigningKeyFailure: String, Identifiable {
     case .changed:
       return String(
         localized: "eventSigningKeyFailure.changed",
-        defaultValue:
-          "A record from an earlier session could not be saved because this device's signing key changed. It was discarded."
+        defaultValue: """
+          This device's signing key changed, so part of an earlier session couldn't be signed. \
+          Unsigned observations won't be sent. Any Record from that session stays in Records on this device.
+          """
       )
     case .unverifiable:
       return String(
         localized: "eventSigningKeyFailure.unverifiable",
-        defaultValue: "A record from an earlier session could not be checked and was discarded."
+        defaultValue: """
+          Part of an earlier session couldn't be checked against this device's signing key, so it won't be signed or sent. \
+          Any Record from that session stays in Records on this device.
+          """
       )
     case .discardFailed:
       return String(

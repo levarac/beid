@@ -136,6 +136,7 @@ final class WindowReportFinalizationTests: XCTestCase {
   /// `shouldConfirmEvent`/`applyScanDetection` never blessed — this test
   /// used to assert that (incorrect) behavior; it now asserts the fix.
   func testSessionThatOnlyReachesEventFoundReportsNothingOnReset() {
+    useThreePeerRecordingThreshold()
     let (coordinator, store) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-WINDOW-EVENTFOUND")
 
@@ -230,6 +231,8 @@ final class WindowReportFinalizationTests: XCTestCase {
   func testSessionThatNeverObservesAnyPeerReportsNothing() {
     let (coordinator, store) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-WINDOW-NO-PEERS")
+    XCTAssertEqual(coordinator.phase, .sensing)
+    XCTAssertNil(coordinator.currentProofID)
 
     coordinator.reset()
 
@@ -245,6 +248,7 @@ final class WindowReportFinalizationTests: XCTestCase {
   /// window; that new window, not the pre-confirmation one before it, must
   /// be the one that ends up signed.
   func testSessionThatCrossesTheThresholdExactlyAtAWindowBoundaryReportsOnlyTheCrossingWindow() {
+    useThreePeerRecordingThreshold()
     let (coordinator, store) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-WINDOW-BOUNDARY-CONFIRM")
 
@@ -294,6 +298,7 @@ final class WindowReportFinalizationTests: XCTestCase {
   /// onward, threaded through the signal-lost/resume cycle, ever produce a
   /// report.
   func testSignalLostAndResumeAfterConfirmationNeverRetroactivelySignsPreConfirmationWindows() {
+    useThreePeerRecordingThreshold()
     let (coordinator, store) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-WINDOW-SIGNAL-LOST-RESUME")
 
@@ -349,20 +354,7 @@ final class WindowReportFinalizationTests: XCTestCase {
     )
   }
 
-  /// The pre-existing threshold-of-1 edge case (reachable in production only
-  /// via DEBUG `-beid-threshold-override 1`; here via
-  /// `BeidConfig.eventConfirmThresholdOverrideForTesting`, since a single
-  /// `XCTestCase` cannot relaunch the process with a different launch
-  /// argument): `SENSING` can move straight through `EVENT_FOUND` to
-  /// `RECORDING` on the very first detection
-  /// (`BeidSharedKit.sensing.ScanDetectionResult`'s own doc comment).
-  /// Confirms the *same* detection that causes the double phase-move is the
-  /// one whose window is allowed to open and eventually sign — not a window
-  /// from before it (there is none) and not deferred to a later detection.
-  func testThresholdOfOneConfirmsOnTheFirstDetectionAndSignsThatSameWindow() {
-    BeidConfig.eventConfirmThresholdOverrideForTesting = 1
-    addTeardownBlock { BeidConfig.eventConfirmThresholdOverrideForTesting = nil }
-
+  func testFirstDetectionAtTheDefaultThresholdSignsThatSameWindow() {
     let (coordinator, store) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-WINDOW-THRESHOLD-OF-ONE")
 

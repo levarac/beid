@@ -6,3 +6,6 @@ BeidUITests/BeidIPadLayoutTests/testRecordCardsNavigateIndependentlyInLandscape
 BeidUITests/BeidIPadLayoutTests/testPrimaryFlowInLandscape
 # System window resizing needs a starting window at least 600 points wide; iPhone windows are narrower.
 BeidUITests/AdaptiveContinuityUITests/testSystemWindowResizeKeepsRecordingWhereSupported
+# The Sensing side-by-side layout needs a window at least 600 points wide; iPhone windows are narrower.
+BeidUITests/AdaptiveContinuityUITests/testSensingPanelArrangesRadarAndFactsWhileRecording
+BeidUITests/AdaptiveContinuityUITests/testSensingPanelSurvivesSystemRotationWhereSupported

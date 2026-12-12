@@ -213,7 +213,6 @@ enum SensingScreenshotFixture: String {
   case cantJoin = "05d"
   case stopConfirm = "05e"
   case sealed = "06"
-  case proofCollected = "07"
 
   static var selected: SensingScreenshotFixture? {
     let arguments = ProcessInfo.processInfo.arguments
@@ -237,13 +236,36 @@ enum SensingScreenshotFixture: String {
 /// always use the real sensing path (see README).
 @MainActor
 final class SensingCoordinator: ObservableObject {
-  @Published private(set) var phase: ScanPhase = .idle
   weak var diagnostics: DiagnosticsController? {
     didSet {
       keychainEngine?.onDebugEvent = { [weak self] event in
         // Barnard delivers debug events on the main queue.
         MainActor.assumeIsolated { self?.recordDiagnosticDebugEvent(event) }
       }
+    }
+  }
+  @Published private(set) var firstUploadNoticeRequested = false
+  private var firstUploadNoticeDeferredForSession = false
+  var hasReportSendingPermission: Bool { reportSubmissionRuntime?.hasSendingPermission ?? true }
+
+  func dismissFirstUploadNotice() {
+    if firstUploadNoticeRequested, phase != .idle {
+      firstUploadNoticeDeferredForSession = true
+    }
+    firstUploadNoticeRequested = false
+  }
+
+  func continueAfterFirstUploadNotice() {
+    firstUploadNoticeRequested = false
+    reportSubmissionRuntime?.continueAfterFirstUploadNotice()
+  }
+  @Published private(set) var phase: ScanPhase = .idle {
+    didSet {
+      guard phase == .idle else { return }
+      firstUploadNoticeDeferredForSession = false
+      let shouldStopHomeDiscovery = stopHomeStandbyDiscoveryOnIdle == true
+      stopHomeStandbyDiscoveryOnIdle = nil
+      if shouldStopHomeDiscovery { stopNearbyEventDiscovery() }
     }
   }
   @Published private(set) var isScanning = false
@@ -353,6 +375,12 @@ final class SensingCoordinator: ObservableObject {
     })
   }
 
+  /// Nil means no timestamped identified device has been observed this session.
+  func recentlyDetectedDeviceCount(at now: Date) -> Int? {
+    guard !detectedLastHeardAt.isEmpty else { return nil }
+    return currentlyDetectedDisplayIDs(at: now).count
+  }
+
   func isDetectedDeviceDimmed(_ id: String, at now: Date) -> Bool {
     guard let lastHeard = detectedLastHeardAt[id] else { return true }
     return now.timeIntervalSince(lastHeard) >= BeidConfig.detectedNowDimAfter
@@ -360,6 +388,14 @@ final class SensingCoordinator: ObservableObject {
   /// Read-only linkage to the Proof created at the recording threshold.
   /// A phase alone cannot establish that a durable Proof actually exists.
   var currentProofID: UUID? { activeProofId }
+
+  /// The one gate for saying the session's Record exists: the current Record is
+  /// stored on this device. A Record held only in memory (a failed save, or a
+  /// store that stopped writing) and a phase alone do not count.
+  var currentRecordIsStored: Bool {
+    guard let activeProofId, let proofStore else { return false }
+    return proofStore.hasPersistedProof(withId: activeProofId)
+  }
 
   #if DEBUG
   private var adaptiveContinuityMetrics = AdaptiveContinuityMetrics()
@@ -417,27 +453,31 @@ final class SensingCoordinator: ObservableObject {
     let elapsedSeconds: TimeInterval
     switch fixture {
     case .sensing:
-      let midpoint = ProcessInfo.processInfo.arguments.contains("-beid-sensing-window-midpoint")
-      elapsedSeconds = 25 * 60 + (midpoint ? 150 : 0)
+      elapsedSeconds = 25 * 60
     case .stopConfirm: elapsedSeconds = 25 * 60
     case .detecting: elapsedSeconds = 10
     case .detectingFirstTime: elapsedSeconds = 2 * 60
     case .detectingLong: elapsedSeconds = 24
     case .cantJoin: elapsedSeconds = 0
-    case .sealed, .proofCollected: elapsedSeconds = 30 * 60
+    case .sealed: elapsedSeconds = 30 * 60
     }
-    firstSightingAt = fixture == .cantJoin || fixture == .proofCollected ? nil : start
+    firstSightingAt = fixture == .cantJoin ? nil : start
     sensingScreenshotNow = start.addingTimeInterval(elapsedSeconds)
 
-    if fixture != .cantJoin && fixture != .proofCollected {
+    if fixture != .cantJoin {
       let peerCounts = fixture == .sensing || fixture == .stopConfirm || fixture == .sealed
         ? [1, 4, 6, 9, 8, 13]
         : [5]
+      // The last fixture window is the current wall-clock window, as live.
+      let currentWindow = Int(floor(
+        sensingScreenshotNow!.timeIntervalSince1970
+          / TimeInterval(ClockPreflightController.barnardEngineEninSeconds)))
+      let firstWindow = currentWindow - (peerCounts.count - 1)
       for (window, peerCount) in peerCounts.enumerated() {
         for peer in 0..<peerCount {
           let displayID = String(format: "%08x", peer + 1)
           _ = recordDeviceIdentity(
-            enin: 6_000_000 + window,
+            enin: firstWindow + window,
             rpid: "tour-rpid-\(window)-\(peer)",
             detectedDisplayId: displayID
           )
@@ -460,8 +500,6 @@ final class SensingCoordinator: ObservableObject {
     case .sensing, .stopConfirm, .sealed:
       recordingSurfaceReady = true
       phase = .recording(event: event, peersVerified: devicesVerified)
-    case .proofCollected:
-      phase = .idle
     case .detecting, .detectingLong, .detectingFirstTime:
       phase = .eventFound(event)
     case .cantJoin:
@@ -569,6 +607,9 @@ final class SensingCoordinator: ObservableObject {
 
   /// Display metadata for an already-linked UUID; absence is never an ENIN guess.
   func observedWindowIndex(forWindowID windowID: UUID) -> Int64? {
+    #if DEBUG
+    if let fixtureIndex = fixtureObservedWindowIndices[windowID] { return fixtureIndex }
+    #endif
     guard let reports = try? windowReportStore.persistedReportsForLedgerRecovery(),
           let report = reports.first(where: { $0.id == windowID }), report.enin >= 0
     else { return nil }
@@ -666,10 +707,14 @@ final class SensingCoordinator: ObservableObject {
   }
 
   #if DEBUG
+  private var fixtureObservedWindowIndices: [UUID: Int64] = [:]
+
   /// Uses the production shared reducer and snapshot store for screenshot
   /// fixtures. The initializer below routes these two frames to an isolated
   /// temporary snapshot file, never the participant's normal store.
-  func injectEventDetailSnapshotForUITesting(proofId: UUID, deviceCount: Int, windowIndex: Int64) {
+  func injectEventDetailSnapshotForUITesting(
+    proofId: UUID, deviceCount: Int, windowIndex: Int64, reportID: UUID? = nil
+  ) {
     let arguments = ProcessInfo.processInfo.arguments
     guard arguments.contains("-beid-ui-test"),
           arguments.contains("-beid-event-detail-frame-08") ||
@@ -688,6 +733,10 @@ final class SensingCoordinator: ObservableObject {
     )
     do {
       try sessionAggregateSnapshotStore.persist(aggregate: aggregate, proofId: proofId)
+      if let reportID {
+        // Observation Detail initially selects the last of the three fixture windows.
+        fixtureObservedWindowIndices[reportID] = windowIndex + 2
+      }
     } catch {
       assertionFailure("Unable to persist isolated Event Detail aggregate fixture: \(error)")
     }
@@ -1018,6 +1067,9 @@ final class SensingCoordinator: ObservableObject {
   /// that reason for issuing the capability late and then did not implement
   /// the guard the reason calls for.
   private var joinAttemptGeneration = 0
+  /// The optional navigation request follows a typed start through storage
+  /// admission and peer detection, until the request is abandoned or replaced.
+  @Published private(set) var sensingNavigationRequestID: UUID?
   /// The in-flight join-time registry read, cancelled when an attempt is
   /// abandoned rather than left to answer into a session that has moved on.
   private var joinRegistryRequest: (any EventIdentityVerificationRequest)?
@@ -1042,6 +1094,18 @@ final class SensingCoordinator: ObservableObject {
   /// `currentWindowEnin` so the self-proof layer (§2.2) is exercisable
   /// under demo mode too.
   private var demoWindowEnin = 0
+  private(set) var demoBarsFirstSightingAt: Date?
+
+  /// Synthetic window cursor for the chart only. Screenshot fixtures already
+  /// use wall-clock indices and must keep their frozen presentation.
+  var demoWindowBarsIndex: Int64? {
+    #if DEBUG
+    guard useDemoEventMode, sensingScreenshotFixture == nil else { return nil }
+    return Int64(demoWindowEnin)
+    #else
+    return nil
+    #endif
+  }
 
   // MARK: - Nearby event discovery state (B005 pre-join hints, gh#100 Stage 1)
   //
@@ -1092,6 +1156,8 @@ final class SensingCoordinator: ObservableObject {
   private var nearbyDiscoveryExpiryTask: Task<Void, Never>?
   /// Retains Home's request while a prior scan awaits its stopped callback.
   private var homeStandbyDiscoveryRequested = false
+  /// Tracks the latest standby gate decision while a join borrows its scan.
+  private var stopHomeStandbyDiscoveryOnIdle: Bool?
   /// True only while this coordinator has started a Central-only scan for
   /// the pre-join surface. Joining transfers the already-running scan to
   /// Barnard's automatic operation without stopping it; dismissing before a
@@ -1644,6 +1710,9 @@ final class SensingCoordinator: ObservableObject {
       self.rebuildSelfProofDiscardNotices()
       self.reconcileSelfProofCheckpointIfNeeded()
       self.logOwnerKeyRegenerationSignalsIfNeeded()
+      #if DEBUG
+      self.applyOwnerKeyFixturesForUITesting()
+      #endif
       self.isLedgerLoading = false
       self.reportSubmissionRuntime?.submitPending()
       let admission = self.admissionAfterLedgerLoad
@@ -1897,6 +1966,10 @@ final class SensingCoordinator: ObservableObject {
       Task { @MainActor in self.handle(event) }
     }
     reconcileSigningKeyChangeAcknowledgements()
+    self.reportSubmissionRuntime?.onFirstUploadNoticeRequired = { [weak self] in
+      guard let self, !self.firstUploadNoticeDeferredForSession else { return }
+      self.firstUploadNoticeRequested = true
+    }
     self.reportSubmissionRuntime?.isSigningKeyChangeAcknowledged = { [weak proofStore] eventCode in
       proofStore?.isSigningKeyChangeAcknowledged(forEventCode: eventCode) == true
     }
@@ -2311,8 +2384,8 @@ final class SensingCoordinator: ObservableObject {
     )
 
     // `result.confirmedEvent` is checked first, ahead of
-    // `transitionedToEventFound`: when both are true (the DEBUG
-    // `-beid-threshold-override 1` edge case — see `ScanDetectionResult`'s
+    // `transitionedToEventFound`: when both are true (the
+    // one-peer default — see `ScanDetectionResult`'s
     // doc comment), `phase` moves straight from `.sensing` to `.recording`
     // and is never published as `.eventFound` in between. Pre-#116, native
     // code published the intermediate `.eventFound` value first (via the
@@ -2804,6 +2877,7 @@ final class SensingCoordinator: ObservableObject {
   /// Calls the Barnard SDK's leave API (`BarnardEngine.leaveEvent`) to clear
   /// whichever manual or nearby join code is current.
   func leaveEvent() {
+    sensingNavigationRequestID = nil
     if joinedEventCode != nil { recordDiagnostic(.lifecycle(.left)) }
     invalidateEventIdentityVerification()
     admissionAfterLedgerLoad = nil
@@ -2858,23 +2932,27 @@ final class SensingCoordinator: ObservableObject {
     eventCode: String? = nil,
     eventIdHex: String? = nil,
     demoEvent: EventSession? = nil,
-    demoScenario: DemoScenario? = nil
+    demoScenario: DemoScenario? = nil,
+    navigationRequestID: UUID? = nil
   ) {
     #if DEBUG
     if AdaptiveLayoutUITestFixture.isEnabled() { adaptiveContinuityMetrics.starts += 1 }
     #endif
     let selectedEventCode = eventCode ?? joinedEventCode
     let canonicalEventIdHex = eventIdHex ?? joinedCanonicalEventIdHex
+    sensingNavigationRequestID = navigationRequestID
     guard prepareForSessionAdmission(retry: { [weak self] in
       self?.startSensing(eventCode: selectedEventCode, eventIdHex: canonicalEventIdHex,
-                         demoEvent: demoEvent, demoScenario: demoScenario)
+                         demoEvent: demoEvent, demoScenario: demoScenario,
+                         navigationRequestID: navigationRequestID)
     }) else { return }
     // No `?? "beid-demo-event"` any more (beid#410, gh#101). That fallback let
     // a host that had never joined anything start its radio on a hardcoded
     // event code — an ungated path with a built-in destination. The real path
     // below now starts nothing at all when no event has been selected, which
     // is the correct answer to "sense what?" with no answer.
-    resetSessionState()
+    firstUploadNoticeDeferredForSession = false
+    resetSessionState(keepingNavigationRequest: true)
     // Starting a session ends whatever event the previous one was joined to, so
     // the gate closes here (beid#437). Explicitly here rather than inside
     // `resetSessionState`, because that function is also how the *phase*
@@ -2900,7 +2978,8 @@ final class SensingCoordinator: ObservableObject {
       #if DEBUG
       selectedScenario = AdaptiveLayoutUITestFixture.extending(selectedScenario)
       #endif
-      runDemoScenario(selectedScenario, stepDelayNanos: demoStepDelayNanos)
+      runDemoScenario(selectedScenario, stepDelayNanos: demoStepDelayNanos, stopRoute: nil,
+                      navigationRequestID: navigationRequestID)
     } else {
       guard prepareDeviceSecret(suppressAcknowledgedOutage: true) else { return }
       engine.requestJoinPermissions { [weak self] canScan, canAdvertise in
@@ -2918,6 +2997,7 @@ final class SensingCoordinator: ObservableObject {
               outcome: "rejected_permission_denied"
             )
             self.stopParticipantRelay()
+            self.sensingNavigationRequestID = nil
             // Undo the optimistic `.sensing` set above. Without this the
             // screen keeps saying it is sensing over a radio that never
             // started — a reading a user cannot tell apart from sensing that
@@ -2931,6 +3011,7 @@ final class SensingCoordinator: ObservableObject {
           guard let selectedEventCode else {
             Self.log.error("Sensing was asked to start with no event selected; starting nothing.")
             self.stopParticipantRelay()
+            self.sensingNavigationRequestID = nil
             // Same reason as the refusal above: nothing was started, so the
             // screen must not keep claiming otherwise.
             self.phase = Self.payloadlessNativePhase(
@@ -3166,6 +3247,7 @@ final class SensingCoordinator: ObservableObject {
       // advertising. From this instant it is automatic-operation transport,
       // not a discovery-only scan this pre-join flow may later stop.
       homeStandbyDiscoveryRequested = false
+      stopHomeStandbyDiscoveryOnIdle = nil
       discoveryOnlyScanOwned = false
       engine.joinAndStart(context)
       recordDiagnostic(.lifecycle(.joined))
@@ -3367,12 +3449,14 @@ final class SensingCoordinator: ObservableObject {
       engine.stopAutomaticOperation()
     }
     resetSessionState()
-    phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStopSensing())
+    // The final submission check still belongs to the session being stopped.
     reportSubmissionRuntime?.submitPending()
+    phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStopSensing())
     return result
   }
 
-  private func resetSessionState() {
+  private func resetSessionState(keepingNavigationRequest: Bool = false) {
+    if !keepingNavigationRequest { sensingNavigationRequestID = nil }
     homeStandbyDiscoveryRequested = false
     reportSubmissionRuntime?.endSigningSession()
     storageAdmissionRetry = nil
@@ -3410,6 +3494,7 @@ final class SensingCoordinator: ObservableObject {
     firstWindowEnin = nil
     lastWindowEnin = nil
     demoWindowEnin = 0
+    demoBarsFirstSightingAt = nil
     demoWindowRpids = []
     clearDemoInterpreterState()
     currentWindowRpids = []
@@ -3574,15 +3659,69 @@ final class SensingCoordinator: ObservableObject {
   }
 
 #if DEBUG
+  /// Makes the two owner-key alerts reachable on a development build, where
+  /// neither can otherwise be provoked: they are set only by the startup
+  /// check in `logOwnerKeyRegenerationSignalsIfNeeded()`. Both states are the
+  /// ones that check sets, and `RootView` presents them unchanged.
+  ///
+  /// `-beid-owner-key-restored-fixture [notice]` shows the restoration
+  /// notice; the optional value is an `OwnerKeyRestorationNotice` raw value
+  /// and defaults to `identityWasReset`. It leaves the acknowledgement
+  /// fingerprint unset, so closing the notice writes nothing to
+  /// `UserDefaults` and cannot suppress a real notice on the same device.
+  ///
+  /// `-beid-owner-key-failure-fixture` shows the failure alert. "Try again"
+  /// runs the production `retryOwnerKeyOperation()`, which clears the alert
+  /// when the device's owner key is readable, as it does in production.
+  ///
+  /// Called once, right after the startup check inside `beginLedgerLoad`. It
+  /// runs after the check because the check clears a failure whenever the
+  /// key resolves, and it is not called from the retry path.
+  func applyOwnerKeyFixturesForUITesting() {
+    let arguments = ProcessInfo.processInfo.arguments
+    if let flagIndex = arguments.firstIndex(of: "-beid-owner-key-restored-fixture") {
+      let requested = arguments.indices.contains(flagIndex + 1)
+        ? OwnerKeyRestorationNotice(rawValue: arguments[flagIndex + 1]) : nil
+      ownerKeyRestorationNotice = requested ?? .identityWasReset
+      ownerKeyRestorationIdentityFingerprint = nil
+    }
+    if arguments.contains("-beid-owner-key-failure-fixture") {
+      ownerKeyOperationFailure = .unavailable
+    }
+  }
+
   /// Seeds the real pre-join surface with a representative gate refusal for
   /// UI-test runtime verification. This is deliberately an app-side fixture:
   /// it does not call Barnard, the registry, or any production join path.
+  ///
+  /// `-beid-join-refusal-fixture` alone shows the transport-timeout refusal.
+  /// Adding `-beid-storage-refusal-fixture` shows the storage refusal.
+  /// Adding `-beid-join-refusal-not-open-fixture` shows "Event not open",
+  /// which a development build cannot otherwise reach: it needs a registry
+  /// event whose join mode is not open.
   func injectJoinRefusalForUITesting() {
     guard ProcessInfo.processInfo.arguments.contains("-beid-join-refusal-fixture") else {
       return
     }
     if ProcessInfo.processInfo.arguments.contains("-beid-storage-refusal-fixture") {
       refuseSessionAdmissionForStorage(retry: { [weak self] in _ = self?.reset() })
+      return
+    }
+    if ProcessInfo.processInfo.arguments.contains("-beid-join-refusal-not-open-fixture") {
+      // The two values `joinGateDecision` hands to `refuseJoin` when the
+      // registry answered and the event's join mode is not open: the
+      // `definitionNotEligible` case (which decides the actions the screen
+      // offers) and the reason key `shared/` gives its verdict. `shared/`
+      // maps NOT_OPEN_ADMISSION to EVENT_NOT_ACTIVE
+      // (`eventJoinFailureReasonForJoinEligibility`); the key is read from
+      // that reason through the real `eventJoinFailureReasonKey`, not typed
+      // here.
+      joinRefusal = .definitionNotEligible
+      joinRefusalReasonKey = BeidSharedKit.event.eventJoinFailureReasonKey(
+        reason: ExportedKotlinPackages.org.levarac.beid.shared.event
+          .EventJoinFailureReason.EVENT_NOT_ACTIVE
+      )
+      phase = .idle
       return
     }
     joinRefusal = .registryReadFailed
@@ -3641,11 +3780,31 @@ final class SensingCoordinator: ObservableObject {
     let aggregate = fixtureAggregation.sessionAggregate
     sessionAggregate = aggregate
     devicesVerified = Int(aggregate.deviceCount)
+    if arguments.contains("-beid-now-capture-recent") {
+      let timestamp = sensingPresentationNow(Date())
+      for peer in 1...3 {
+        let id = "fixture-device-\(peer)"
+        detectedDisplayIDs.insert(id)
+        detectedLastHeardAt[id] = timestamp
+      }
+    }
     phase = .recording(event: event, peersVerified: devicesVerified)
     isScanning = true
     isAdvertising = true
+    if arguments.contains("-beid-now-capture-signal-lost") { simulateSignalLost() }
   }
 #endif
+
+  /// A join can borrow a standby scan until admission finishes. Remember the
+  /// gate while it does, so returning to idle can settle the scan even when
+  /// Now is offscreen.
+  func reconcileHomeStandbyDiscoveryStop(wasActive: Bool, gateIsOpen: Bool) {
+    if phase == .idle {
+      if wasActive { stopNearbyEventDiscovery() }
+    } else if discoveryOnlyScanOwned && (wasActive || stopHomeStandbyDiscoveryOnIdle != nil) {
+      stopHomeStandbyDiscoveryOnIdle = !gateIsOpen
+    }
+  }
 
   /// Ends the pre-join discovery session and stops the Central scan only when
   /// this flow started it. Once a join transfers scanning to `startAuto()`,
@@ -3653,6 +3812,7 @@ final class SensingCoordinator: ObservableObject {
   /// the joined session's automatic operation.
   func stopNearbyEventDiscovery() {
     homeStandbyDiscoveryRequested = false
+    stopHomeStandbyDiscoveryOnIdle = nil
     homeDemoEventAvailable = false
     let shouldStopOwnedScan = discoveryOnlyScanOwned && !isAdvertising
     discoveryOnlyScanOwned = false
@@ -3701,6 +3861,7 @@ final class SensingCoordinator: ObservableObject {
   /// display-only validity window is never join authority.
   func joinNearbyEvent(eventCodeHashHex: String) {
     guard case .idle = phase else { return }
+    sensingNavigationRequestID = nil
     guard prepareForSessionAdmission(retry: { [weak self] in
       self?.joinNearbyEvent(eventCodeHashHex: eventCodeHashHex)
     }) else { return }
@@ -4441,11 +4602,13 @@ final class SensingCoordinator: ObservableObject {
   /// drives the same transition through the same shared reducer via
   /// `applyPhaseDecision`).
   private func beginEventFoundSessionState(_ session: EventSession) -> Bool {
+    let navigationRequestID = sensingNavigationRequestID
     guard prepareForSessionAdmission(retry: { [weak self] in
-      self?.startSensing(eventCode: session.id, eventIdHex: session.canonicalEventIdHex)
+      self?.startSensing(eventCode: session.id, eventIdHex: session.canonicalEventIdHex,
+                         navigationRequestID: navigationRequestID)
     }) else { return false }
     let capturedPublicKey = activeEventSigningPublicKey
-    resetSessionState()
+    resetSessionState(keepingNavigationRequest: true)
     guard let eventSigningKey = capturedPublicKey ?? resolvedEventSigningPublicKey(eventCode: session.id) else { return false }
     activeEventSigningPublicKey = eventSigningKey
     guard let ownerKey = resolvedOwnerPublicKey() else { return false }
@@ -4597,7 +4760,8 @@ final class SensingCoordinator: ObservableObject {
   /// an unsupported smart-contract wallet; `.smartWalletUnsupported` if the
   /// wallet signature is ERC-6492-shaped (beid#359 — this must not collapse
   /// into the same reason a corrupt signature gets, since retrying can
-  /// never succeed for this reason, unlike the others).
+  /// never succeed for this reason, unlike the others). Returns
+  /// `.persistenceFailed` if verification succeeds but saving fails.
   ///
   /// Two checks guard against a `BindingRecord` whose stored
   /// `walletAddress` disagrees with what was actually signed (beid#316):
@@ -4698,7 +4862,10 @@ final class SensingCoordinator: ObservableObject {
       walletSignatureHex: walletSignatureHex,
       deviceSignature: deviceSignature
     )
-    bindingRecordStore.add(record)
+    guard bindingRecordStore.add(record) else {
+      Self.ledgerLog.error("Unable to persist the verified wallet binding")
+      return .persistenceFailed
+    }
     bindingState = .bound(record)
     pendingBindingMessage = nil
     return .bound(record)
@@ -5023,7 +5190,7 @@ final class SensingCoordinator: ObservableObject {
       observationReference = persisted.id.uuidString.lowercased()
       currentWindowObservationReference = observationReference
     } else {
-      let payload = windowReportPayload(
+      let payload = Self.windowReportPayload(
         eventCode: eventCode,
         enin: enin,
         peerRpids: closingPeerRpids,
@@ -5120,7 +5287,9 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  private func windowReportPayload(eventCode: String, enin: Int, peerRpids: Set<String>, commit: Data) -> Data {
+  // Static and internal only so the golden signed-message fixture rebuilds these
+  // exact bytes (GoldenSignedMessagesTests, beid#999). Pure; no state.
+  nonisolated static func windowReportPayload(eventCode: String, enin: Int, peerRpids: Set<String>, commit: Data) -> Data {
     var payload = Data(eventCode.utf8)
     payload.append(contentsOf: withUnsafeBytes(of: Int64(enin).bigEndian) { Array($0) })
     payload.append(commit)
@@ -5628,10 +5797,13 @@ final class SensingCoordinator: ObservableObject {
   private func runDemoScenario(
     _ scenario: DemoScenario,
     stepDelayNanos: UInt64,
-    stopRoute: ScanFlowContent.Route?
+    stopRoute: ScanFlowContent.Route?,
+    navigationRequestID: UUID? = nil
   ) {
+    sensingNavigationRequestID = navigationRequestID
     guard prepareForSessionAdmission(retry: { [weak self] in
-      self?.runDemoScenario(scenario, stepDelayNanos: stepDelayNanos, stopRoute: stopRoute)
+      self?.runDemoScenario(scenario, stepDelayNanos: stepDelayNanos, stopRoute: stopRoute,
+                            navigationRequestID: navigationRequestID)
     }) else { return }
     demoTask?.cancel()
     guard prepareDeviceSecret(prepareEngine: false) else { return }
@@ -5874,6 +6046,7 @@ final class SensingCoordinator: ObservableObject {
   private func observeOneDemoDevice(displayId: String?, rpid: String, enin: Int) -> Bool {
     #if DEBUG
     rememberFirstSighting(at: AdaptiveLayoutUITestFixture.observationTimestamp())
+    if demoBarsFirstSightingAt == nil { demoBarsFirstSightingAt = Date() }
     #endif
     demoDeviceSequence += 1
     demoWindowEnin = enin

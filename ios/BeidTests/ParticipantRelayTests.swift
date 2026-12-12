@@ -447,6 +447,7 @@ final class ParticipantRelayTests: XCTestCase {
   /// together, and a test reading only the stored side cannot tell a published
   /// closure from a forgotten one.
   func testAPhaseTransitionInsideTheJoinedEventLeavesTheGateOpen() throws {
+    useThreePeerRecordingThreshold()
     let relay = RecordingParticipantRelayControl()
     let coordinator = makeIsolatedSensingCoordinator(
       for: self,

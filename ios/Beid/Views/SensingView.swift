@@ -543,7 +543,15 @@ extension EnvironmentValues {
 
 struct SensingSessionSurface: View {
   @Environment(\.showsFirstSensingHint) private var showsFirstSensingHint
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @ScaledMetric(relativeTo: .largeTitle) private var factsMinimumWidth: CGFloat = 224
+  @ScaledMetric(relativeTo: .caption2) private var radarCaptionLineHeight: CGFloat = 16
+  /// One line of `Body/13` guidance: 13 pt at 1.4 line height, rounded up.
+  @ScaledMetric(relativeTo: .footnote) private var supportingTextLineHeight: CGFloat = 19
+  /// Measured status, event heading and venue subtitle above the panes.
+  @State private var panelHeaderHeight: CGFloat?
   @AppStorage("beid.sensing.firstTimeHintShown") private var hasShownFirstTimeHint = false
   enum Presentation: Equatable {
     case waiting
@@ -564,6 +572,9 @@ struct SensingSessionSurface: View {
   @ObservedObject var sensing: SensingCoordinator
   let event: EventSession?
   let presentation: Presentation
+  /// The session's Record is stored on this device (`currentRecordIsStored`).
+  /// Only the steady presentation says so, once.
+  var recordCreated: Bool = false
   var diagnosticCaption: String? = nil
   var onRetryVerification: () -> Void = {}
   var onResume: () -> Void = {}
@@ -575,79 +586,200 @@ struct SensingSessionSurface: View {
         let layoutWidth = horizontalSizeClass == .regular
           ? min(geometry.size.width, DS.Layout.stateContentMaxWidth) : geometry.size.width
         let contentWidth = max(0, layoutWidth - 2 * (DS.Space.pageMargin + DS.Space.m))
-        let radarSize = min(DS.Size.liveSessionRadarField, contentWidth)
-        let peers = radarPeers(at: now)
-        ScrollView {
+        // The native split needs a bounded height to keep its horizontal axis.
+        // Allow room for the radar and a caption wrapped to two lines.
+        let paneHeight = DS.Size.liveSessionRadarField + DS.Space.m + 2 * radarCaptionLineHeight
+        let arrangement = SensingPaneArrangement.resolve(
+          isRegularWidth: horizontalSizeClass == .regular,
+          isAccessibilityTextSize: dynamicTypeSize.isAccessibilitySize,
+          contentWidth: contentWidth,
+          columnMinimumWidth: max(DS.Size.liveSessionRadarField, factsMinimumWidth),
+          supportsIndependentScroll: Self.supportsIndependentScroll,
+          availableHeight: geometry.size.height,
+          headerHeight: panelHeaderHeight,
+          paneHeight: paneHeight,
+          minimumSupportingViewport: SensingPaneArrangement.minimumSupportingViewport(
+            textLineHeight: supportingTextLineHeight
+          )
+        )
+        if #available(iOS 27.1, *), arrangement == .independentScroll {
           BeidAdaptiveContent {
             VStack(alignment: .leading, spacing: DS.Space.m) {
-              BeidLiveSessionPanel {
+              livePanel {
+                arrangedPanes(at: now, columnWidth: contentWidth / 2)
+                  .frame(height: paneHeight)
+              }
+              ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.m) {
-                  Text(presentation == .signalLost ? LocalizedStringKey("Signal lost") : LocalizedStringKey("Sensing"))
-                    .beidTextStyle(DS.Font.Library.labelMono11)
-                    .foregroundStyle(DS.Color.textSecondaryOnInk)
-                  if presentation == .steady || presentation == .waiting || presentation == .signalLost {
-                    eventHeading
-                  } else {
-                    eventHeading.accessibilityIdentifier("scan.event-found")
-                  }
-                  if let eventSubtitle {
-                    Text(verbatim: eventSubtitle)
-                      .beidTextStyle(DS.Font.Library.body15)
-                      .foregroundStyle(DS.Color.textSecondaryOnInk)
-                  }
-                  SensingRadarView(
-                    peers: peers,
-                    mutualDeviceCount: 0,
-                    observedWindowCount: observedWindowCount ?? 0,
-                    showsEdges: false,
-                    size: radarSize,
-                    recordedWindowMarkDiameter: recordedWindowMarkDiameter(at: now, size: radarSize)
-                  )
-                  .onChange(of: Set(peers.map(\.id)), initial: true) { previous, current in
-                    sensing.diagnostics?.recordRadarProjection(
-                      from: previous == current ? [] : previous, to: current
-                    )
-                  }
-                  .frame(maxWidth: .infinity)
-                  Text("HEARD IN THE LAST 5 MINUTES")
-                    .beidTextStyle(DS.Font.Library.labelMono11)
-                    .foregroundStyle(DS.Color.textSecondaryOnInk)
-                    .frame(maxWidth: .infinity)
-                  if presentation == .waiting {
-                    Text("LOOKING FOR PEERS · STAY NEARBY")
-                      .beidTextStyle(DS.Font.Library.labelMono10)
-                      .foregroundStyle(DS.Color.textSecondaryOnInk)
-                      .fixedSize(horizontal: false, vertical: true)
-                      .accessibilityIdentifier("scan.detecting.caption")
-                  }
-                  metrics(at: now)
-                  SensingWindowBars(aggregate: sensing.sessionAggregate, firstSightingAt: sensing.firstSightingAt)
-                    .accessibilityHidden(true)
+                  supportingContent(at: now)
                 }
               }
-              .accessibilityIdentifier("scan.live-panel")
-
-              if let event, EventIdentityVerificationPresentation.forStatus(event.identityVerification) != nil {
-                BeidPanel {
-                  EventIdentityVerificationRow(status: event.identityVerification, onRetry: onRetryVerification)
-                }
-              }
-              if let diagnosticCaption {
-                Text(verbatim: diagnosticCaption)
-                  .beidTextStyle(DS.Font.Library.body13)
-                  .foregroundStyle(DS.Color.textSecondary)
-              }
-              footer(at: now)
-                .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, DS.Space.pageMargin)
             .padding(.vertical, DS.Space.m)
+          }
+        } else {
+          ScrollView {
+            BeidAdaptiveContent {
+              VStack(alignment: .leading, spacing: DS.Space.m) {
+                livePanel {
+                  laidOutPanes(at: now, contentWidth: contentWidth, sideBySide: arrangement != .stacked)
+                }
+                supportingContent(at: now)
+              }
+              .padding(.horizontal, DS.Space.pageMargin)
+              .padding(.vertical, DS.Space.m)
+            }
           }
         }
       }
     }
     .beidScreenBackground(DS.Color.surfaceCanvas)
     .accessibilityIdentifier("scan.sensing-session")
+  }
+
+  private static var supportsIndependentScroll: Bool {
+    if #available(iOS 27.1, *) { return true }
+    return false
+  }
+
+  private func livePanel<Content: View>(@ViewBuilder panes: () -> Content) -> some View {
+    BeidLiveSessionPanel {
+      VStack(alignment: .leading, spacing: DS.Space.m) {
+        // Both arrangements give the header the same width, so this height
+        // is valid for choosing between them without feeding back.
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+          HStack(spacing: DS.Space.s) {
+            Circle()
+              .fill(presentation == .signalLost ? DS.Color.statusPending : DS.Color.statusOn)
+              .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
+              .accessibilityHidden(true)
+            Text(presentation == .signalLost ? LocalizedStringKey("Signal lost") : LocalizedStringKey("Sensing"))
+              .beidTextStyle(DS.Font.Library.labelMono11)
+              .foregroundStyle(DS.Color.textSecondaryOnInk)
+          }
+          if presentation == .steady || presentation == .waiting || presentation == .signalLost {
+            eventHeading
+          } else {
+            eventHeading.accessibilityIdentifier("scan.event-found")
+          }
+          if let eventSubtitle {
+            Text(verbatim: eventSubtitle)
+              .beidTextStyle(DS.Font.Library.body15)
+              .foregroundStyle(DS.Color.textSecondaryOnInk)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeaderHeight = $0 }
+        panes()
+      }
+    }
+    .accessibilityIdentifier("scan.live-panel")
+  }
+
+  private func laidOutPanes(at now: Date, contentWidth: CGFloat, sideBySide: Bool) -> some View {
+    let layout = sideBySide
+      ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.m))
+    let paneWidth = sideBySide ? (contentWidth - DS.Space.l) / 2 : contentWidth
+    return layout {
+      radarPane(at: now, width: paneWidth)
+        .frame(width: paneWidth)
+      factsPane(at: now)
+        .frame(width: paneWidth, alignment: .leading)
+    }
+  }
+
+  @available(iOS 27.1, *)
+  private func arrangedPanes(at now: Date, columnWidth: CGFloat) -> some View {
+    // The outer Duo display is compact, so it uses the stack even when
+    // closed landscape would hide the secondary pane of a native split.
+    ArrangementView {
+      GeometryReader { geometry in
+        ScrollView {
+          radarPane(at: now, width: max(0, geometry.size.width - DS.Space.l / 2))
+            .padding(.trailing, DS.Space.l / 2)
+        }
+      }
+      .splitArrangementLayoutSize(idealWidth: columnWidth)
+    } secondary: {
+      ScrollView {
+        factsPane(at: now)
+          .padding(.leading, DS.Space.l / 2)
+      }
+      .splitArrangementLayoutSize(idealWidth: columnWidth)
+    }
+    .arrangementViewStyle(.split.axes(.horizontal))
+  }
+
+  private func radarPane(at now: Date, width: CGFloat) -> some View {
+    VStack(spacing: DS.Space.m) {
+      let peers = radarPeers(at: now)
+      SensingRadarView(
+        peers: peers,
+        mutualDeviceCount: 0,
+        observedWindowCount: observedWindowCount ?? 0,
+        showsEdges: false,
+        size: min(DS.Size.liveSessionRadarField, width)
+      )
+      .onChange(of: Set(peers.map(\.id)), initial: true) { previous, current in
+        sensing.diagnostics?.recordRadarProjection(
+          from: previous == current ? [] : previous, to: current
+        )
+      }
+      .frame(maxWidth: .infinity)
+      Text("HEARD IN THE LAST 5 MINUTES")
+        .beidTextStyle(DS.Font.Library.labelMono11)
+        .foregroundStyle(DS.Color.textSecondaryOnInk)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity)
+    }
+  }
+
+  private func factsPane(at now: Date) -> some View {
+    VStack(alignment: .leading, spacing: DS.Space.m) {
+      if presentation == .waiting {
+        Text("LOOKING FOR PEERS · STAY NEARBY")
+          .beidTextStyle(DS.Font.Library.labelMono10)
+          .foregroundStyle(DS.Color.textSecondaryOnInk)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("scan.detecting.caption")
+      }
+      Group {
+        if showsRecordCreated {
+          Text("RECORD CREATED · ANYTHING MORE ADDS TO IT")
+            .beidTextStyle(DS.Font.Library.labelMono10)
+            .foregroundStyle(DS.Color.textSecondaryOnInk)
+            .fixedSize(horizontal: false, vertical: true)
+            .transition(.opacity)
+            .accessibilityIdentifier("scan.record-created")
+        }
+      }
+      .animation(reduceMotion ? nil : DS.Motion.standard, value: showsRecordCreated)
+      metrics(at: now)
+      SensingWindowBars(
+        aggregate: sensing.sessionAggregate, now: now,
+        demoCurrentWindowIndex: sensing.demoWindowBarsIndex, firstSightingAt: sensing.demoBarsFirstSightingAt
+      )
+      .accessibilityHidden(true)
+    }
+  }
+
+  @ViewBuilder private func supportingContent(at now: Date) -> some View {
+    if let event, EventIdentityVerificationPresentation.forStatus(event.identityVerification) != nil {
+      BeidPanel {
+        EventIdentityVerificationRow(status: event.identityVerification, onRetry: onRetryVerification)
+      }
+    }
+    if let diagnosticCaption {
+      Text(verbatim: diagnosticCaption)
+        .beidTextStyle(DS.Font.Library.body13)
+        .foregroundStyle(DS.Color.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    footer(at: now)
+      .frame(maxWidth: .infinity)
   }
 
   private var eventHeading: some View {
@@ -658,6 +790,8 @@ struct SensingSessionSurface: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityAddTraits(.isHeader)
   }
+
+  private var showsRecordCreated: Bool { presentation == .steady && recordCreated }
 
   private var observedWindowCount: Int? {
     guard let aggregate = sensing.sessionAggregate else { return nil }
@@ -685,25 +819,6 @@ struct SensingSessionSurface: View {
     }
   }
 
-  private func recordedWindowMarkDiameter(at now: Date, size: CGFloat) -> CGFloat? {
-    guard let aggregate = sensing.sessionAggregate, aggregate.windowCount > 0,
-      let lastObservedWindow = aggregate.windowAt(index: aggregate.windowCount - 1)
-    else { return nil }
-
-    let duration = TimeInterval(ClockPreflightController.barnardEngineEninSeconds)
-    let seconds = now.timeIntervalSince1970
-    var index = lastObservedWindow.windowIndex
-    #if DEBUG
-    // Screenshot fixtures use synthetic window IDs alongside their frozen clock.
-    if sensing.sensingScreenshotFixture != nil {
-      index = Int64(floor(seconds / duration))
-    }
-    #endif
-    return SensingRadarProjection.recordedWindowMarkDiameter(
-      observedWindowIndex: index, secondsSince1970: seconds, windowDuration: duration, size: size
-    )
-  }
-
   private func metrics(at now: Date) -> some View {
     let elapsed = sensing.firstSightingAt.map { now.timeIntervalSince($0) } ?? 0
     let items = [
@@ -722,16 +837,26 @@ struct SensingSessionSurface: View {
           .fixedSize(horizontal: false, vertical: true)
         BeidSecondaryButton(title: "Try again", action: onResume)
       }
-      Group {
-        if presentation == .waiting {
-          Text("Keep the app open. Sensing starts when beid hears another device at this event.")
-        } else {
-          Text("Keep the app open nearby to help devices observe each other and keep signed records.")
+      VStack(alignment: .leading, spacing: DS.Space.s) {
+        if showsRecordCreated {
+          Text("You can stop or keep sensing.")
+            .beidTextStyle(DS.Font.Library.title16)
+            .foregroundStyle(DS.Color.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+            .transition(.opacity)
         }
+        Group {
+          if presentation == .waiting {
+            Text("Keep the app open. Sensing starts when beid hears another device at this event.")
+          } else {
+            Text("Keep the app open nearby to help devices observe each other and keep signed records.")
+          }
+        }
+        .beidTextStyle(DS.Font.Library.body13)
+        .foregroundStyle(DS.Color.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
       }
-      .beidTextStyle(DS.Font.Library.body13)
-      .foregroundStyle(DS.Color.textSecondary)
-      .fixedSize(horizontal: false, vertical: true)
+      .animation(reduceMotion ? nil : DS.Motion.standard, value: showsRecordCreated)
       if showsFirstSensingHint || presentation != .steady {
         NavigationLink {
           AboutSensingView()
@@ -752,6 +877,51 @@ struct SensingSessionSurface: View {
     }
   }
 
+}
+
+/// How the live Sensing panes use the available window.
+enum SensingPaneArrangement: Equatable {
+  /// Radar above facts, all in one shared scroll view.
+  case stacked
+  /// Radar beside facts, all in one shared scroll view.
+  case sideBySide
+  /// Radar beside facts in a native split (iOS 27.1+). The panel header stays
+  /// fixed; only the panes and the supporting content below the panel scroll.
+  case independentScroll
+
+  /// Vertical space the independent arrangement uses besides the header, the
+  /// panes and the supporting viewport: the outer vertical padding, the ink
+  /// panel's padding, the gap between header and panes, and the gap between
+  /// the panel and the supporting scroll view.
+  static let independentScrollChrome: CGFloat = 2 * DS.Space.m + 2 * DS.Space.m + DS.Space.m + DS.Space.m
+
+  /// The smallest supporting viewport that still shows guidance and a whole
+  /// control, such as Try again after a lost signal: two lines of guidance,
+  /// the stack spacing and one minimum hit target.
+  static func minimumSupportingViewport(textLineHeight: CGFloat) -> CGFloat {
+    2 * textLineHeight + DS.Space.m + DS.Size.minHitTarget
+  }
+
+  /// Chooses the arrangement. The independent arrangement is used only when
+  /// the measured header, the panes and a usable supporting viewport all fit;
+  /// an unmeasured header keeps the shared scroll view.
+  static func resolve(
+    isRegularWidth: Bool,
+    isAccessibilityTextSize: Bool,
+    contentWidth: CGFloat,
+    columnMinimumWidth: CGFloat,
+    supportsIndependentScroll: Bool,
+    availableHeight: CGFloat,
+    headerHeight: CGFloat?,
+    paneHeight: CGFloat,
+    minimumSupportingViewport: CGFloat
+  ) -> SensingPaneArrangement {
+    guard isRegularWidth, !isAccessibilityTextSize,
+          contentWidth >= 2 * columnMinimumWidth + DS.Space.l else { return .stacked }
+    guard supportsIndependentScroll, let headerHeight else { return .sideBySide }
+    let requiredHeight = independentScrollChrome + headerHeight + paneHeight + minimumSupportingViewport
+    return availableHeight >= requiredHeight ? .independentScroll : .sideBySide
+  }
 }
 
 struct SensingMetric: Identifiable {
@@ -785,32 +955,81 @@ struct SensingMetricsView: View {
   }
 }
 
-/// Six most recently observed windows. Each column represents one actual
-/// shared aggregate row; missing future slots stay a low neutral line.
-/// Gaps in ENIN indices are not filled as if observations happened there.
+/// The last six wall-clock windows, oldest on the left. A window without a
+/// detection stays a thin slot, so a gap is visible rather than skipped. The
+/// rightmost slot is the current wall-clock window (live) or the last
+/// observed window (sealed Record, which has no clock) and is the white one.
 struct SensingWindowBars: View {
-  let aggregate: BeidSharedKit.aggregation.SessionAggregate?
-  let firstSightingAt: Date?
-  var endsSession = false
+  static let slotCount = 6
 
-  private var peerCounts: [Int] {
-    guard let aggregate else { return [] }
-    return Array((0..<Int(aggregate.windowCount))
-      .compactMap { aggregate.windowAt(index: Int32($0)).map { Int($0.peerCount) } }
-      .suffix(6))
+  let aggregate: BeidSharedKit.aggregation.SessionAggregate?
+  /// The presentation clock. Nil only for the sealed view, where the last
+  /// observed window ends the bars.
+  var now: Date? = nil
+  var endsSession = false
+  var demoCurrentWindowIndex: Int64? = nil
+  var firstSightingAt: Date? = nil
+  var sealedDemo = false
+
+  /// ENIN window index of the rightmost slot, or nil when there is nothing
+  /// to anchor on.
+  static func endWindowIndex(now: Date?, lastObservedWindowIndex: Int64?) -> Int64? {
+    SensingWindowTimeline.endIndex(
+      now: now, lastObserved: lastObservedWindowIndex, demoCurrent: nil,
+      windowSeconds: TimeInterval(ClockPreflightController.barnardEngineEninSeconds)
+    )
+  }
+
+  /// Device count per slot, oldest first. Nil marks a window with no
+  /// detection. Exactly `slotCount` entries.
+  static func slotCounts(peerCountsByWindow: [Int64: Int], endWindowIndex: Int64) -> [Int?] {
+    (0..<slotCount).map { slot in
+      peerCountsByWindow[endWindowIndex - Int64(slotCount - 1 - slot)]
+    }
+  }
+
+  static func barHeight(peerCount: Int?) -> CGFloat {
+    min(40, DS.Space.xs + CGFloat(peerCount ?? 0) * 2)
+  }
+
+  private var peerCountsByWindow: [Int64: Int] {
+    guard let aggregate else { return [:] }
+    var counts: [Int64: Int] = [:]
+    for index in 0..<Int(aggregate.windowCount) {
+      if let window = aggregate.windowAt(index: Int32(index)) {
+        counts[Int64(window.windowIndex)] = Int(window.peerCount)
+      }
+    }
+    return counts
+  }
+
+  private var endWindowIndex: Int64? {
+    var last: Int64?
+    if let aggregate, aggregate.windowCount > 0 {
+      last = aggregate.windowAt(index: aggregate.windowCount - 1).map { Int64($0.windowIndex) }
+    }
+    return SensingWindowTimeline.endIndex(
+      now: now, lastObserved: last, demoCurrent: demoCurrentWindowIndex,
+      windowSeconds: TimeInterval(ClockPreflightController.barnardEngineEninSeconds)
+    )
   }
 
   var body: some View {
+    let end = endWindowIndex
+    let slots = end.map { Self.slotCounts(peerCountsByWindow: peerCountsByWindow, endWindowIndex: $0) }
+      ?? Array(repeating: nil, count: Self.slotCount)
     VStack(spacing: DS.Space.s) {
       GeometryReader { geometry in
         let barGap = DS.Size.observationChartBarGap
         HStack(alignment: .bottom, spacing: barGap) {
-          ForEach(0..<6, id: \.self) { index in
+          ForEach(0..<Self.slotCount, id: \.self) { slot in
             Rectangle()
-              .fill(color(at: index))
+              .fill(slot == Self.slotCount - 1 && end != nil
+                ? DS.Color.labelOnActionPrimary : DS.Color.strokeHairlineOnInk)
               .frame(
-                width: max(0, (geometry.size.width - barGap * 5) / 6),
-                height: height(at: index)
+                width: max(0, (geometry.size.width - barGap * CGFloat(Self.slotCount - 1))
+                  / CGFloat(Self.slotCount)),
+                height: Self.barHeight(peerCount: slots[slot])
               )
           }
         }
@@ -819,8 +1038,15 @@ struct SensingWindowBars: View {
       .frame(height: 40)
 
       HStack {
-        if let firstSightingAt {
-          Text(firstSightingAt.formatted(date: .omitted, time: .shortened))
+        if let end, let oldestStart = SensingWindowTimeline.oldestStart(
+          end: end,
+          firstObserved: aggregate?.windowAt(index: 0).map { Int64($0.windowIndex) },
+          firstSighting: firstSightingAt,
+          isDemo: demoCurrentWindowIndex != nil || sealedDemo,
+          windowSeconds: TimeInterval(ClockPreflightController.barnardEngineEninSeconds),
+          slotCount: Self.slotCount
+        ) {
+          Text(oldestStart.formatted(date: .omitted, time: .shortened))
             .foregroundStyle(DS.Color.textSecondaryOnInk)
         }
         Spacer()
@@ -833,16 +1059,9 @@ struct SensingWindowBars: View {
     .accessibilityLabel("window \(Int(aggregate?.windowCount ?? 0))")
   }
 
-  private func color(at index: Int) -> Color {
-    guard index < peerCounts.count else { return DS.Color.strokeHairlineOnInk }
-    return index == peerCounts.count - 1
-      ? DS.Color.labelOnActionPrimary
-      : DS.Color.strokeHairlineOnInk
-  }
-
-  private func height(at index: Int) -> CGFloat {
-    guard index < peerCounts.count else { return DS.Space.xs }
-    return min(40, DS.Space.xs + CGFloat(peerCounts[index]) * 2)
+  static func oldestWindowStart(endWindowIndex: Int64) -> Date {
+    let seconds = TimeInterval(ClockPreflightController.barnardEngineEninSeconds)
+    return Date(timeIntervalSince1970: TimeInterval(endWindowIndex - Int64(slotCount - 1)) * seconds)
   }
 }
 

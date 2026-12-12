@@ -482,6 +482,34 @@ final class EventCodeLookupJoinIntegrationTests: XCTestCase {
     XCTAssertEqual(coordinator.sensingCoordinator.joinedEventCode, "current")
   }
 
+  func testDismissedHomeLookupCannotReplaceTheActiveScanCodeSelection() async {
+    let coordinator = makeScanCodeEntryCoordinator()
+    let homeLookup = ContinuationRelay()
+    let abandonedID = "0x" + String(repeating: "aa", count: 32)
+    let currentID = "0x" + String(repeating: "bb", count: 32)
+    coordinator.resolveCanonicalEventIdHexOverride = { code in
+      let eventID = code == "abandoned" ? await homeLookup.suspend() : currentID
+      return .init(eventIdHex: eventID, errorCode: nil)
+    }
+
+    coordinator.homeEventCodeSheetPresented = true
+    async let abandoned = coordinator.joinEventFromHomeResolvingCanonicalId(code: "abandoned")
+    await homeLookup.waitUntilSuspended()
+    coordinator.homeEventCodeSheetPresented = false
+
+    coordinator.scanPresented = true
+    let current = await coordinator.joinEventFromScanFlowResolvingCanonicalId(code: "current")
+    await homeLookup.resume(returning: abandonedID)
+    let late = await abandoned
+
+    XCTAssertEqual(current, .completed(nil))
+    XCTAssertEqual(late, .superseded)
+    XCTAssertEqual(coordinator.sensingCoordinator.joinedEventCode, "current")
+    XCTAssertEqual(coordinator.sensingCoordinator.joinedCanonicalEventIdHex, currentID)
+    XCTAssertTrue(coordinator.scanPresented)
+    XCTAssertFalse(coordinator.homeEventCodeSheetPresented)
+  }
+
   private func makeScanCodeEntryCoordinator() -> AppCoordinator {
     let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
     sensing.useDemoEventMode = false

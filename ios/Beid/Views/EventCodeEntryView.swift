@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import BeidSharedKit
+#if DEBUG
+import notify
+#endif
 import SwiftUI
 import UIKit
 
@@ -130,6 +133,18 @@ struct EventCodeEntryView: View {
 
   private var isSubmitting: Bool { submission.isSubmitting }
 
+  private var usesSheetTitle: Bool {
+    mode == .accountSheet || mode == .home
+  }
+
+  private var contentTopInset: CGFloat {
+    switch mode {
+    case .accountSheet, .home: DS.Layout.utilityContentTopInset
+    case .onboarding: Layout.rootTitleTop
+    case .scanFlow: Layout.pushedTitleTop
+    }
+  }
+
   var body: some View {
     ZStack {
       DS.Color.surfaceCanvas.ignoresSafeArea()
@@ -138,19 +153,21 @@ struct EventCodeEntryView: View {
         VStack(spacing: 0) {
           ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-              title
+              if !usesSheetTitle {
+                title
+              }
 
               Text("If your event is not listed, ask the organizer for its event code and paste it here.")
                 .beidTextStyle(DS.Font.Library.body15)
                 .foregroundStyle(DS.Color.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, Layout.subtitleTop)
+                .padding(.top, usesSheetTitle ? 0 : Layout.subtitleTop)
 
               codeEntry
                 .padding(.top, Layout.fieldTop)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, mode == .onboarding ? Layout.rootTitleTop : Layout.pushedTitleTop)
+            .padding(.top, contentTopInset)
             .padding(.horizontal, DS.Space.pageMargin)
           }
           .scrollDismissesKeyboard(.interactively)
@@ -169,7 +186,7 @@ struct EventCodeEntryView: View {
               .accessibilityIdentifier("eventCode.join")
 
             #if DEBUG
-            if EventCodeEntryProgressFixture.isEnabled {
+            if EventCodeEntryProgressFixture.isEnabled && !EventCodeEntryProgressFixture.isLayoutTest {
               EventCodeEntryProgressFixtureControls(resubmit: submit)
             }
             #endif
@@ -190,6 +207,7 @@ struct EventCodeEntryView: View {
       codeFieldFocused = !isScreenshotFixture
       #if DEBUG
       if EventCodeEntryProgressFixture.isEnabled {
+        EventCodeEntryProgressFixture.shared.installLayoutTestControl()
         // Suspend the real generation-owned lookup, with no transport.
         coordinator.resolveCanonicalEventIdHexOverride = { _ in
           await EventCodeEntryProgressFixture.shared.lookup()
@@ -396,11 +414,26 @@ private final class EventCodeEntryProgressFixture: ObservableObject {
     return arguments.contains("-beid-ui-test") && arguments.contains("-beid-code-entry-progress-fixture")
   }
 
+  static var isLayoutTest: Bool {
+    ProcessInfo.processInfo.arguments.contains("-beid-code-entry-layout-fixture")
+  }
+
   @Published private(set) var receipt = "submissions=0 resumed=0"
   private(set) var completionError: EventCodeJoinError?
   private var submissions = 0
   private var resumed = 0
   private var pending: [CheckedContinuation<Void, Never>] = []
+  private var layoutTestNotification: Int32?
+
+  /// Let screenshot tests resolve the fixture without drawing test buttons over the form.
+  func installLayoutTestControl() {
+    guard Self.isLayoutTest, layoutTestNotification == nil else { return }
+    var token: Int32 = 0
+    let status = notify_register_dispatch("org.levarac.beid.ui-test.event-code.fail", &token, .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.complete(error: .joinFailed) }
+    }
+    if status == 0 { layoutTestNotification = token }
+  }
 
   func lookup() async -> AppCoordinator.CanonicalEventIdLookup {
     submissions += 1

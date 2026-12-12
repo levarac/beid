@@ -16,21 +16,21 @@ Also check the event's validity window (its start and end time). Outside it, joi
 
 **The event code and the Event ID are different strings.** The app takes the event code. `beid-lab-cli --event-id` takes the Event ID. Mixing them up does not produce an error; it produces a run in which nobody is detected (see the lab CLI README).
 
-**At least four participating devices.** A device records only after it has verified three others ([`defaultEventConfirmThreshold = 3`](../shared/src/commonMain/kotlin/org/levarac/beid/shared/sensing/EventConfirmThreshold.kt)), so three phones sense each other but never reach recording. Venue devices do not count; a Mac running `beid-lab-cli participate` does.
+**Two participating devices.** An iPhone starts recording when it detects one other device using the same event code. A lone iPhone keeps sensing. A venue-only broadcaster does not count; a Mac running `beid-lab-cli participate` does.
 
 **The same build on every device.** A mixed set of builds can fail silently. Read out the build number on each device before starting.
 
 ## 1. Join on iPhone
 
 1. Install Beid (the current TestFlight build, or your own development build).
-2. Open Collection → Sense Event → Enter event code, type `<EVENT_CODE>`, and tap Join event.
+2. On the Now tab, wait until it reads "Not found yet." (about 30 seconds with no joinable event nearby) and tap Enter event code, type `<EVENT_CODE>`, and tap Join event. To skip the wait, open Account (the person icon at the top right) → Join event instead.
 3. If the device is already in another event, leave it first, then join.
 
 ## 2. Broadcast as the venue (one iPhone)
 
 1. On the iPhone that will act as the venue, open Account → Venue broadcast → Scan QR code and scan the venue QR.
 2. Check that the Event ID it shows equals `<EVENT_ID>`.
-3. While it broadcasts, other devices show a nearby-event card in Sense Event and can join from there instead of typing the code.
+3. While it broadcasts, other devices show a nearby-event card on the Now tab and can tap Join there instead of typing the code.
 
 Showing the QR on a computer screen is not a broadcast. The broadcast comes from the iPhone that imported the QR.
 
@@ -75,7 +75,7 @@ cd tools/beid-lab-cli
 
 ## 4. Check mutual sensing
 
-1. Put the joined devices (two or more iPhones, or iPhones plus a Mac) near each other with Beid in the foreground, and wait a few minutes. Two or more devices are enough to see the detected count rise, but a Record is created and submitted only with four or more participants.
+1. Put the joined devices (two or more iPhones, or iPhones plus a Mac) near each other with Beid in the foreground, and wait a few minutes. The first same-event peer starts recording on iPhone. Stop sensing to finalize the local Record. Public mutual evidence requires both devices to submit observations of each other in the same window.
 2. On iPhone, the count of detected participants should rise. On the Mac, the JSON log should show lines for detected peers.
 3. If nothing is detected, check in this order: every device joined the same event (the Event ID matches), Bluetooth is granted, Beid is in the foreground, and all devices run the same build.
 

@@ -15,27 +15,53 @@ final class FlatScreenshotTourC: XCTestCase {
 
   func testShot_05_Sensing() { capture("05") }
 
-  func testSensingDrawsRecordedWindowMarkAtMidpoint() throws {
-    let app = launchSensingFixture("05", extraArguments: ["-beid-sensing-window-midpoint"])
-    SensingVisualOracle.assertInitialMetrics(in: app, test: self, name: "05-window-midpoint", expected: ("13", "27:30"))
-    let radar = app.descendants(matching: .any)["sensing.radar"]
-    XCTAssertTrue(radar.isHittable)
-    let image = try XCTUnwrap(radar.screenshot().image.cgImage)
-    // At halfway the white mark overlays the middle guide (233.12pt on a
-    // 362pt field). Sample its top arc, well away from the center glyph.
-    let centerX = CGFloat(image.width) / 2
-    let topArcY = CGFloat(image.height) * (1 - 233.12 / 362) / 2
-    let sample = try XCTUnwrap(image.cropping(to: CGRect(x: centerX - 12, y: topArcY - 4, width: 24, height: 8).integral))
-    var pixels = [UInt8](repeating: 0, count: sample.width * sample.height)
-    let rendered = pixels.withUnsafeMutableBytes { buffer -> Bool in
-      guard let context = CGContext(data: buffer.baseAddress, width: sample.width, height: sample.height,
-        bitsPerComponent: 8, bytesPerRow: sample.width, space: CGColorSpaceCreateDeviceGray(),
-        bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-      context.draw(sample, in: CGRect(x: 0, y: 0, width: sample.width, height: sample.height))
-      return true
+  /// TestFlight 331 reported empty space below the content after scrolling
+  /// the live Sensing screen up. Scrolling should leave only the content
+  /// padding (16 pt) and footer padding (8 pt) above Stop. When the content
+  /// fits, the last control stays fully visible and stationary.
+  func testSensingScrollStopsAtTheContentEnd() throws {
+    for code in ["05a", "05a3"] {
+      let app = launchSensingFixture(code)
+      let last = app.descendants(matching: .any).matching(NSPredicate(
+        format: "identifier == 'scan.first-time.about' OR identifier == 'scan.about'")).firstMatch
+      let stop = app.buttons["scan.stop-sensing"]
+      XCTAssertTrue(last.waitForExistence(timeout: 10) && stop.exists, code)
+      let scroll = app.scrollViews.containing(.button, identifier: last.identifier).firstMatch
+      scroll.assertExists()
+      let viewport = app.visibleScrollFrame(for: scroll.frame, ignoringBackgroundTabBar: true)
+      let before = last.frame
+      let expectedGap: CGFloat = 24
+      let fits = !before.isEmpty && viewport.contains(before) && stop.frame.minY - before.maxY >= expectedGap
+      let swipeTarget = app.hasRegularWidthLayout ? scroll : app
+      for _ in 0..<6 { swipeTarget.swipeUp(velocity: .slow) }
+      Thread.sleep(forTimeInterval: 2)
+      let after = last.frame
+      let gap = stop.frame.minY - after.maxY
+      if fits {
+        XCTAssertTrue(last.isHittable && !after.isEmpty && viewport.contains(after) && gap >= 0,
+                      "\(code): the last link must be fully visible above Stop")
+        XCTAssertEqual(after.minY, before.minY, accuracy: 1, "\(code): content that fits must stay in place")
+      } else {
+        XCTAssertEqual(gap, expectedGap, accuracy: 4,
+          "\(code): content ends \(gap) pt above the Stop control after scrolling to the bottom")
+      }
+      app.terminate()
     }
-    XCTAssertTrue(rendered)
-    XCTAssertGreaterThanOrEqual(pixels.filter { $0 >= 120 }.count, 12, "The middle arc must be brighter than its guide")
+
+    let steady = launchSensingFixture("05")
+    let stop = steady.buttons["scan.stop-sensing"]
+    let top = stop.frame.minY
+    let text = steady.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Keep the app open'")).firstMatch
+    let before = text.frame.minY
+    // Regular-width panes scroll independently, so swipe the one that holds the text.
+    let steadyTarget = steady.hasRegularWidthLayout
+      ? steady.scrollViews.containing(NSPredicate(format: "label BEGINSWITH 'Keep the app open'")).firstMatch
+      : steady
+    steadyTarget.assertExists()
+    steadyTarget.swipeUp(velocity: .slow)
+    Thread.sleep(forTimeInterval: 1)
+    XCTAssertEqual(text.frame.minY, before, accuracy: 1, "a layout that fits must not scroll")
+    XCTAssertEqual(stop.frame.minY, top, accuracy: 1)
   }
 
   func testShot_05a_Detecting() { capture("05a") }
@@ -45,7 +71,7 @@ final class FlatScreenshotTourC: XCTestCase {
   func testDetectingCaptionOnlyAppearsAfterJoinBeforeAnyPhoneIsHeard() {
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture"]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -70,21 +96,6 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTAssertFalse(heard.staticTexts["scan.detecting.caption"].exists)
     XCTAssertTrue(heard.staticTexts["DEVICES HEARD"].exists)
     XCTAssertTrue(heard.staticTexts["ELAPSED"].exists)
-  }
-
-  func testShot_05e_StopConfirm() {
-    let app = launchSensingFixture("05e")
-    SensingVisualOracle.assertInitialMetrics(in: app, test: self, name: "05e-before-stop", expected: ("13", "25:00"))
-    app.buttons["scan.stop-sensing"].assertHittable()
-    app.buttons["scan.stop-sensing"].tap()
-    let alert = app.alerts["Stop sensing?"]
-    XCTAssertTrue(alert.waitForExistence(timeout: 5))
-    XCTAssertTrue(alert.buttons["Cancel"].exists)
-    XCTAssertTrue(alert.buttons["Stop sensing"].exists)
-    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-    attachment.name = "05e"
-    attachment.lifetime = .keepAlways
-    add(attachment)
   }
 
   func testSensingHeaderAndFirstTimeExplanationMatchTheApprovedFrames() {
@@ -117,12 +128,15 @@ final class FlatScreenshotTourC: XCTestCase {
       app.buttons["home.open-details"].assertHittable()
       app.buttons["home.open-details"].tap()
       app.descendants(matching: .any)["scan.sensing-session"].assertExists()
+      app.staticTexts["ETH Tokyo 2026"].assertExists()
+      if code == "05a3" { app.buttons["scan.first-time.about"].assertExists() }
       XCTAssertFalse(app.descendants(matching: .any)["scan.sealed"].exists)
       app.terminate()
     }
   }
 
   func testShot_06_Sealed() { capture("06") }
+
   func testSensingGuidanceRemainsReachableAfterScrolling() {
     let app = launchSensingFixture("05a3")
     SensingVisualOracle.assertPostScrollGuidance(in: app, test: self, name: "05a3-fixture")
@@ -143,7 +157,7 @@ final class FlatScreenshotTourC: XCTestCase {
       if firstLaunch {
         app.launchArguments += ["-beid.sensing.firstTimeHintShown", "NO"]
       }
-      app.launch()
+      app.launchBeid()
       app.buttons["Continue"].assertHittable()
       app.buttons["Continue"].tap()
       app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -178,33 +192,31 @@ final class FlatScreenshotTourC: XCTestCase {
       app.terminate()
     }
   }
-  func testShot_07_ProofCollected() { capture("07") }
   func testShot_09_ProofDetail() { capture("09") }
 
-  func testCollectedRecordKeepsItsIDAndDisclosureRoute() {
-    let app = launchCollectedRecordForCopyAssertions()
-    let recordID = app.staticTexts["proof-collected.record-id"]
-    XCTAssertEqual(recordID.label, "Record ID 42110000-0000-4000-8000-000000000000")
-    XCTAssertTrue(app.buttons["View records"].exists)
+  func testRecordDetailKeepsItsIDAndDisclosureRoute() {
+    let app = launchSensingFixture("09")
+    let detail = app.scrollViews["proof.detail.content"]
+    detail.assertExists()
+    let recordID = app.staticTexts["Record ID 9C410000-0000-4000-8000-00000000E2A7"]
+    recordID.assertExists()
+    let eventName = app.buttons["record.event-name.disclosure"]
+    eventName.scrollToHittable(in: app, within: detail)
+    eventName.tap()
+    detail.staticTexts.matching(identifier: "record.event-name.disclosure")
+      .matching(NSPredicate(format: "label == %@", "ETH Tokyo 2026")).firstMatch.assertExists()
+    app.staticTexts["DATE"].assertExists()
+    app.staticTexts["WITH"].assertExists()
+    app.staticTexts["Signed and kept on this device"].scrollToHittable(in: app, within: detail)
 
-    let disclosure = app.buttons["proof-collected.whatWeSend"]
-    disclosure.assertHittable()
-    let disclosureLabel = disclosure.label
+    let disclosure = app.buttons["record.detail.what-we-send"]
+    disclosure.scrollToHittable(in: app, within: detail)
+    XCTAssertTrue(disclosure.label.localizedCaseInsensitiveContains("what we send"))
     disclosure.tap()
     app.descendants(matching: .any)["whatWeSend.firstRow"].assertExists()
     app.navigationBars.buttons.firstMatch.assertHittable()
     app.navigationBars.buttons.firstMatch.tap()
-    recordID.assertExists()
-
-    XCTAssertTrue(
-      disclosureLabel.localizedCaseInsensitiveContains("what we send"),
-      "The general disclosure must say WHAT WE SEND; got: \(disclosureLabel)"
-    )
-    let title = app.staticTexts.matching(
-      NSPredicate(format: "label CONTAINS[c] %@", "collected")
-    ).firstMatch
-    title.assertExists()
-    XCTAssertEqual(title.label.replacingOccurrences(of: "\n", with: " "), "Record collected")
+    detail.assertExists()
   }
 
   func testEventDetailShowsOneRecordWithoutLosingSessions() {
@@ -214,10 +226,12 @@ final class FlatScreenshotTourC: XCTestCase {
     reportID.assertExists()
     XCTAssertTrue(reportID.label.contains(Self.linkedReportID), reportID.label)
     XCTAssertTrue(app.staticTexts["report-detail.status"].label.contains("PREPARED ON THIS DEVICE"))
-    XCTAssertTrue(app.descendants(matching: .any)["report-detail.delivery"].label.contains("NOT SENT"))
-    app.navigationBars.buttons.element(boundBy: 0).tap()
-    app.staticTexts["observation-detail.title"].assertExists()
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    let delivery = app.descendants(matching: .any)["report-detail.delivery"]
+    XCTAssertTrue(delivery.label.contains("NOT SENT"))
+    app.popRecordsDetail(leaving: delivery)
+    let observationTitle = app.staticTexts["observation-detail.title"]
+    observationTitle.assertExists()
+    app.popRecordsDetail(leaving: observationTitle)
     app.staticTexts["event-detail.heading"].assertExists()
 
     for ordinal in 1...3 {
@@ -251,32 +265,118 @@ final class FlatScreenshotTourC: XCTestCase {
 
   func testRecordDetailSeparatesLocalRecordFromExternalResults() {
     let app = launchEventDetailFixture(extraArguments: ["-beid-report-links-701"])
+    XCTContext.runActivity(named: "Open the first Record from Event Detail") { _ in
+      let record = app.buttons["event-detail.proof.1"]
+      record.scrollToHittable(in: app)
+      record.tap()
+      app.scrollViews["proof.detail.content"].assertExists()
+    }
+    XCTContext.runActivity(named: "Check the local record and signature state") { _ in
+      XCTAssertTrue(app.navigationBars["ETH Tokyo 2026"].exists)
+      XCTAssertTrue(app.staticTexts["Kept on this device, not signed"].exists)
+      XCTAssertFalse(app.staticTexts["record.incomplete.title"].exists)
+      XCTAssertFalse(app.staticTexts["record.incomplete.reason"].exists)
+      assertSignatureUnavailable(app)
+      XCTAssertFalse(app.staticTexts["STATUS"].exists)
+      XCTAssertFalse(app.staticTexts["Bound to wallet"].exists)
+      XCTAssertFalse(app.buttons["Connect wallet"].exists)
+      XCTAssertFalse(app.staticTexts["VERIFIED"].exists)
+    }
+
+    XCTContext.runActivity(named: "Check record evidence rows") { _ in
+      let expectedTitles = ["ON THIS DEVICE", "DELIVERY TO EVENT OPERATOR", "OPERATOR RECEIPT", "THIRD-PARTY RESULT"]
+      for (index, expected) in expectedTitles.enumerated() {
+        // Match the exposed row identifier and title, excluding its detail text.
+        let rung = app.staticTexts.matching(identifier: "record.ladder.\(index + 1)")
+          .matching(NSPredicate(format: "label == %@", expected)).firstMatch
+        rung.scrollToHittable(in: app)
+        XCTAssertEqual(rung.label, expected)
+      }
+    }
+    XCTContext.runActivity(named: "Check unavailable external results") { _ in
+      let receipt = app.staticTexts.matching(NSPredicate(format: "label == %@", "No receipt yet")).firstMatch
+      receipt.assertExists()
+      let result = app.staticTexts.matching(identifier: "record.ladder.4")
+        .matching(NSPredicate(format: "label == %@", "NOT YET AVAILABLE")).firstMatch
+      result.assertExists()
+    }
+  }
+
+  func testRecordDetailShowsObservedDeliveryTime() {
+    let sentAt = Date(timeIntervalSince1970: 1_774_487_280)
+    assertRecordDeliveryTime(
+      fixture: ["-beid-record-delivery-time-fixture"],
+      expected: sentAt.formatted(date: .abbreviated, time: .shortened)
+    )
+  }
+
+  func testDeliveryTimeMatchesAcrossRecordReportAndObservationDetails() {
+    let sentAt = Date(timeIntervalSince1970: 1_774_487_280)
+    assertDeliveryTimeAcrossDetails(
+      fixture: ["-beid-record-delivery-time-fixture"],
+      expected: sentAt.formatted(date: .abbreviated, time: .shortened)
+    )
+  }
+
+  func testRecordDetailShowsUnavailableDeliveryTimeForLegacyReceipt() {
+    assertDeliveryTimeAcrossDetails(
+      fixture: ["-beid-record-legacy-delivery-time-fixture"],
+      expected: "NOT YET AVAILABLE"
+    )
+  }
+
+  func testRecordDetailShowsUnavailableDeliveryTimeForPendingReport() {
+    assertDeliveryTimeAcrossDetails(fixture: [], expected: "NOT YET AVAILABLE")
+  }
+
+  private func assertDeliveryTimeAcrossDetails(fixture: [String], expected: String) {
+    let args = ["-beid-report-links-701"] + fixture
+    // Without a known window, the linked report opens standalone Report Detail.
+    let app = launchEventDetailFixture(extraArguments: args)
+    let recordTimeRow = recordDeliveryTimeRow(in: app)
+    let recordTime = recordTimeRow.label
+    XCTAssertEqual(recordTime, "DELIVERY TIME, \(expected)")
+    app.popRecordsDetail(leaving: recordTimeRow)
+    app.staticTexts["event-detail.heading"].assertExists()
+    openReportDetail(app)
+    let reportID = app.descendants(matching: .any)["report-detail.record-id"]
+    XCTAssertTrue(reportID.label.contains(Self.linkedReportID), reportID.label)
+    let reportTime = sharedDeliveryTime(in: app)
+    app.terminate()
+
+    // With the same report mapped to a window, its evidence appears in Observation Detail.
+    let observation = launchEventDetailFixture(extraArguments: args + ["-beid-report-delivery-time-observed-window"])
+    openSession(1, in: observation)
+    let observedReportID = observation.descendants(matching: .any)["session-report.record-id"]
+    observedReportID.scrollToHittable(in: observation)
+    XCTAssertTrue(observedReportID.label.contains(Self.linkedReportID), observedReportID.label)
+    let observationTime = sharedDeliveryTime(in: observation)
+    XCTAssertEqual([reportTime, observationTime], [recordTime, recordTime],
+                   "Delivery time in Report and Observation details must match Record detail")
+  }
+
+  private func sharedDeliveryTime(in app: XCUIApplication) -> String {
+    let row = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "DELIVERY TIME, ")).firstMatch
+    row.scrollToHittable(in: app)
+    return row.label
+  }
+
+  private func assertRecordDeliveryTime(fixture: [String], expected: String) {
+    let app = launchEventDetailFixture(extraArguments: ["-beid-report-links-701"] + fixture)
+    XCTAssertEqual(recordDeliveryTimeRow(in: app).label, "DELIVERY TIME, \(expected)")
+  }
+
+  private func recordDeliveryTimeRow(in app: XCUIApplication) -> XCUIElement {
     let record = app.buttons["event-detail.proof.1"]
     record.scrollToHittable(in: app)
     record.tap()
-    app.scrollViews["proof.detail.content"].assertExists()
-    XCTAssertTrue(app.navigationBars["ETH Tokyo 2026"].exists)
-    XCTAssertTrue(app.staticTexts["RECORDED ON THIS DEVICE"].exists)
-    XCTAssertFalse(app.staticTexts["record.incomplete.title"].exists)
-    XCTAssertFalse(app.staticTexts["record.incomplete.reason"].exists)
-    assertSignatureUnavailable(app)
-    XCTAssertFalse(app.staticTexts["STATUS"].exists)
-    XCTAssertFalse(app.staticTexts["Bound to wallet"].exists)
-    XCTAssertFalse(app.buttons["Connect wallet"].exists)
-    XCTAssertFalse(app.staticTexts["VERIFIED"].exists)
-
-    let expectedTitles = ["RECORDED ON THIS DEVICE", "SENT TO ORGANIZER", "ACCEPTED", "THIRD-PARTY RESULT"]
-    for (index, expected) in expectedTitles.enumerated() {
-      // Match the exposed row identifier and title, excluding its detail text.
-      let rung = app.staticTexts.matching(identifier: "record.ladder.\(index + 1)")
-        .matching(NSPredicate(format: "label == %@", expected)).firstMatch
-      rung.scrollToHittable(in: app)
-      XCTAssertEqual(rung.label, expected)
-    }
-    let unavailableResults = app.staticTexts.matching(
-      NSPredicate(format: "label == %@", "NOT YET AVAILABLE")
-    )
-    XCTAssertGreaterThanOrEqual(unavailableResults.count, 2)
+    let detail = app.scrollViews["proof.detail.content"]
+    detail.assertExists()
+    let time = detail.staticTexts.matching(identifier: "record.ladder.2")
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "DELIVERY TIME, ")).firstMatch
+    time.scrollToHittable(in: app, within: detail)
+    return time
   }
 
   func testRecordDetailKeepsLongEventNameAvailable() {
@@ -342,14 +442,29 @@ final class FlatScreenshotTourC: XCTestCase {
     record.scrollToHittable(in: app)
     record.tap()
     let session = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record.session.")).firstMatch
-    session.scrollToHittable(in: app)
+    scrollToRecordDetailElement(session, in: app)
     session.tap()
-    XCTAssertTrue(app.staticTexts["observation-detail.title"].waitForExistence(timeout: 5))
+    let observationTitle = app.staticTexts["observation-detail.title"]
+    XCTAssertTrue(observationTitle.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["View this session's record"].exists,
                    "Back already returns to the parent record")
-    app.navigationBars.buttons.firstMatch.tap()
+    app.popRecordsDetail(leaving: observationTitle)
     XCTAssertTrue(app.navigationBars["ETH Tokyo 2026"].waitForExistence(timeout: 5))
     app.scrollViews["proof.detail.content"].assertExists()
+  }
+
+  private func recordDetailPane(in app: XCUIApplication) -> XCUIElement? {
+    app.staticTexts["records.primary.title"].exists ? app.scrollViews["proof.detail.content"] : nil
+  }
+
+  private func scrollToRecordDetailElement(
+    _ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    if let pane = recordDetailPane(in: app) {
+      element.scrollToHittable(in: app, within: pane, file: file, line: line)
+    } else {
+      element.scrollToHittable(in: app, file: file, line: line)
+    }
   }
 
   func testIncompleteRecordExplainsKeyChangeAndKeepsSessionAndReportRoutes() {
@@ -377,7 +492,7 @@ final class FlatScreenshotTourC: XCTestCase {
                    "This recording could not be signed because its signing key changed or could not be verified. The record is kept on this device.")
     XCTAssertTrue(app.windows.firstMatch.frame.contains(reason.frame))
     assertSignatureUnavailable(app)
-    app.staticTexts["RECORDED ON THIS DEVICE"].scrollToHittable(in: app)
+    app.staticTexts["Kept on this device. Signing didn't complete."].scrollToHittable(in: app)
     attachScreenshot(legacyBinding ? "09-incomplete-legacy-binding" : "09-incomplete-record")
     assertRecordKeepsSessionAndReportRoutes(app)
     XCTAssertEqual(reason.label,
@@ -398,7 +513,7 @@ final class FlatScreenshotTourC: XCTestCase {
     assertSignatureUnavailable(app)
     XCTAssertFalse(app.staticTexts["record.incomplete.title"].exists)
     XCTAssertFalse(app.staticTexts["record.incomplete.reason"].exists)
-    let rung = app.staticTexts["RECORDED ON THIS DEVICE"]
+    let rung = app.staticTexts["ON THIS DEVICE"]
     rung.scrollToHittable(in: app)
     if !app.hasRegularWidthLayout {
       // Reproduce a fling that leaves the rung behind the navigation bar.
@@ -412,7 +527,7 @@ final class FlatScreenshotTourC: XCTestCase {
       XCTAssertFalse(rung.isHittable)
       XCTAssertLessThan(rung.frame.maxY, navigationBar.frame.maxY, "The rung must start above the readable area.")
       rung.scrollToHittable(in: app)
-      XCTAssertEqual(rung.label, "RECORDED ON THIS DEVICE")
+      XCTAssertEqual(rung.label, "ON THIS DEVICE")
     }
     attachScreenshot("09-legacy-binding")
     assertRecordKeepsSessionAndReportRoutes(app)
@@ -425,7 +540,7 @@ final class FlatScreenshotTourC: XCTestCase {
     app.staticTexts["NOT AVAILABLE"].scrollToHittable(in: app)
     XCTAssertEqual(app.staticTexts["NOT AVAILABLE"].label, "NOT AVAILABLE")
     XCTAssertFalse(app.staticTexts["Self-signed on device"].exists)
-    XCTAssertFalse(app.staticTexts["SEALED ON THIS DEVICE"].exists)
+    XCTAssertFalse(app.staticTexts["Signed and kept on this device"].exists)
     assertNoWalletOrBindingPresentation(app)
   }
 
@@ -440,31 +555,36 @@ final class FlatScreenshotTourC: XCTestCase {
   }
 
   private func assertRecordKeepsSessionAndReportRoutes(_ app: XCUIApplication) {
+    let detail = app.scrollViews["proof.detail.content"]
+    let swipeTarget = recordDetailPane(in: app) ?? app
     let recordID = app.staticTexts["Record ID 00000000-0000-4000-8000-000000000631"]
     XCTAssertTrue(recordID.exists)
     XCTAssertTrue(app.staticTexts["See each session"].exists)
     let report = app.buttons["proof-detail.report.\(Self.linkedReportID)"]
     // The linked report is above the ladder; return to the top before scrolling to it.
-    for _ in 0..<5 { app.swipeDown() }
-    report.scrollToHittable(in: app)
+    for _ in 0..<5 { swipeTarget.swipeDown() }
+    scrollToRecordDetailElement(report, in: app)
     let reportLabel = report.label
     report.tap()
     app.staticTexts["report-detail.heading"].assertExists()
     XCTAssertTrue(app.descendants(matching: .any)["report-detail.record-id"].label.contains(Self.linkedReportID))
     XCTAssertTrue(app.staticTexts["report-detail.status"].label.contains("PREPARED ON THIS DEVICE"))
-    XCTAssertTrue(app.descendants(matching: .any)["report-detail.delivery"].label.contains("NOT SENT"))
-    app.navigationBars.buttons.firstMatch.tap()
+    let delivery = app.descendants(matching: .any)["report-detail.delivery"]
+    XCTAssertTrue(delivery.label.contains("NOT SENT"))
+    app.popRecordsDetail(leaving: delivery)
+    detail.assertExists()
     for number in 1...3 {
       XCTAssertTrue(app.buttons["record.session.00000000-0000-4000-8000-00000000063\(number)"].exists)
     }
     let session = app.buttons["record.session.00000000-0000-4000-8000-000000000631"]
-    session.scrollToHittable(in: app)
+    scrollToRecordDetailElement(session, in: app)
     session.tap()
-    app.staticTexts["observation-detail.title"].assertExists()
+    let observationTitle = app.staticTexts["observation-detail.title"]
+    observationTitle.assertExists()
     XCTAssertFalse(app.staticTexts["observation-detail.unavailable"].exists)
-    app.navigationBars.buttons.firstMatch.tap()
-    app.scrollViews["proof.detail.content"].assertExists()
-    for _ in 0..<5 { app.swipeDown() }
+    app.popRecordsDetail(leaving: observationTitle)
+    detail.assertExists()
+    for _ in 0..<5 { swipeTarget.swipeDown() }
     XCTAssertTrue(recordID.exists)
     assertSignatureUnavailable(app)
     XCTAssertEqual(report.label, reportLabel)
@@ -480,7 +600,7 @@ final class FlatScreenshotTourC: XCTestCase {
       NSPredicate(format: "label == %@", "Devices heard: 23. Window 6. Mutual check not available yet.")
     ).firstMatch
     fullSigil.assertExists()
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.popRecordsDetail(leaving: app.scrollViews["proof.detail.content"])
     app.staticTexts["event-detail.heading"].assertExists()
 
     let session = app.buttons["event-detail.observation.1"]
@@ -530,7 +650,7 @@ final class FlatScreenshotTourC: XCTestCase {
       "Selected window 2 must include only the first two observed windows"
     )
     XCTAssertTrue(secondWindow.isSelected)
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.popRecordsDetail(leaving: secondWindow)
     app.staticTexts["event-detail.heading"].assertExists()
     record.scrollToHittable(in: app)
     record.tap()
@@ -538,36 +658,30 @@ final class FlatScreenshotTourC: XCTestCase {
     fullSigil.assertExists()
   }
 
-  func testStoredRecordArtworkAnnouncesMutualityAsUnavailable() {
-    let app = launchObservationFixture()
-    let record = app.buttons["event-detail.proof.1"]
-    record.scrollToHittable(in: app)
-    record.tap()
-    app.scrollViews["proof.detail.content"].assertExists()
-    let artwork = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "Devices heard: 23. Window 6. Mutual check not available yet.")
-    ).firstMatch
-    artwork.assertExists()
-    XCTAssertTrue(
-      artwork.label.localizedCaseInsensitiveContains("mutual check not available yet"),
-      "A device record cannot announce mutual confirmation as a measured zero"
-    )
-    XCTAssertFalse(artwork.label.localizedCaseInsensitiveContains("0 mutual"))
-  }
-
   func testDisclosureDescribesASignatureWithoutPresenceClaims() {
-    let app = launchCollectedRecordForCopyAssertions()
-    app.buttons["proof-collected.whatWeSend"].assertHittable()
-    app.buttons["proof-collected.whatWeSend"].tap()
+    let app = launchSensingFixture("09")
+    let disclosure = app.buttons["record.detail.what-we-send"]
+    disclosure.scrollToHittable(in: app, within: app.scrollViews["proof.detail.content"])
+    disclosure.tap()
     app.descendants(matching: .any)["whatWeSend.firstRow"].assertExists()
     let scroll = app.scrollViews["whatWeSend.scroll"]
     scroll.assertExists()
+    for title in ["A fingerprint of the event’s details", "A random record ID"] {
+      let row = app.descendants(matching: .any).matching(
+        NSPredicate(format: "label BEGINSWITH %@", title)
+      ).firstMatch
+      XCTAssertTrue(row.exists, "What we send must list: \(title)")
+    }
     let signatureTitle = "A signature from this device"
     let signature = app.descendants(matching: .any).matching(
       NSPredicate(format: "label BEGINSWITH %@ AND label != %@", signatureTitle, signatureTitle)
     ).firstMatch
     for _ in 0..<6 where !signature.isHittable { scroll.swipeUp() }
     signature.assertHittable()
+    XCTAssertTrue(
+      signature.label.localizedCaseInsensitiveContains("public key"),
+      "The signature row must name the public key that checks it; got: \(signature.label)"
+    )
     XCTAssertFalse(
       signature.label.localizedCaseInsensitiveContains("proves"),
       "The signature description must explain a signed record without a proves claim; got: \(signature.label)"
@@ -652,39 +766,12 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTAssertTrue(report.label.contains("Report #1"), report.label)
     attachScreenshot("11-linked")
 
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.popRecordsDetail(leaving: report)
     XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
     openSession(2, in: app)
     for _ in 0..<3 { app.swipeUp() }
     XCTAssertFalse(app.staticTexts["OTHER STORED REPORTS"].exists)
     XCTAssertFalse(app.buttons["observation-detail.report.\(Self.linkedReportID)"].exists)
-  }
-
-  func testLinkedProofDetailFromEventDetailListsItsReport() {
-    let app = XCUIApplication()
-    app.launchArguments = ["-beid-ui-test", "-beid-event-detail-frame-08", "-beid-report-links-701"]
-    app.launch()
-    let getStarted = app.buttons["Continue"]
-    getStarted.assertExists()
-    getStarted.tap()
-    let allowBluetooth = app.buttons["bluetooth.permission.continue"]
-    allowBluetooth.assertExists()
-    allowBluetooth.tap()
-    app.openRecordsByEvent()
-    let event = app.buttons["home.past-event.ETHTOKYO2026"]
-    event.assertExists()
-    event.tap()
-    app.staticTexts["event-detail.heading"].assertHittable()
-
-    let proof = app.buttons["event-detail.proof.1"]
-    proof.scrollToHittable(in: app)
-    proof.tap()
-    let detail = app.scrollViews["proof.detail.content"]
-    detail.staticTexts["FROM REPORTS"].scrollToHittable(in: app, within: detail)
-    let report = app.buttons["proof-detail.report.\(Self.linkedReportID)"]
-    XCTAssertTrue(report.exists)
-    XCTAssertTrue(report.label.contains("Report #1"), report.label)
-    attachScreenshot("09-linked")
   }
 
   /// The same report without a link row is every pre-#701 record: 12 shows
@@ -693,14 +780,16 @@ final class FlatScreenshotTourC: XCTestCase {
     let app = launchEventDetailFixture(extraArguments: [])
     openReportDetail(app)
     for _ in 0..<3 { app.swipeUp() }
-    XCTAssertTrue(app.staticTexts["OBSERVATIONS INCLUDED"].exists)
+    let observationsIncluded = app.staticTexts["OBSERVATIONS INCLUDED"]
+    XCTAssertTrue(observationsIncluded.exists)
     XCTAssertFalse(app.descendants(matching: .any)["report-detail.session"].exists)
     XCTAssertFalse(app.staticTexts["SESSION RECORD"].exists)
     XCTAssertFalse(app.buttons["report-detail.session-proof"].exists)
 
-    app.navigationBars.buttons.element(boundBy: 0).tap()
-    app.staticTexts["observation-detail.title"].assertExists()
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.popRecordsDetail(leaving: observationsIncluded)
+    let observationTitle = app.staticTexts["observation-detail.title"]
+    observationTitle.assertExists()
+    app.popRecordsDetail(leaving: observationTitle)
     app.staticTexts["event-detail.heading"].assertExists()
     let proof = app.buttons["event-detail.proof.1"]
     for _ in 0..<5 where !proof.isHittable { app.swipeUp() }
@@ -709,20 +798,6 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
     for _ in 0..<3 { app.swipeUp() }
     XCTAssertFalse(app.staticTexts["FROM REPORTS"].exists)
-  }
-
-  private func launchCollectedRecordForCopyAssertions() -> XCUIApplication {
-    let app = XCUIApplication()
-    app.launchArguments = ["-beid-ui-test", "-beid-sensing-shot", "07"]
-    app.launch()
-    app.buttons["Continue"].assertHittable()
-    app.buttons["Continue"].tap()
-    app.buttons["bluetooth.permission.continue"].assertHittable()
-    app.buttons["bluetooth.permission.continue"].tap()
-    app.buttons["home.demo.join"].assertHittable()
-    app.buttons["home.demo.join"].tap()
-    app.staticTexts["proof-collected.record-id"].assertExists()
-    return app
   }
 
   private func assertFromReportsListsTheLinkedReport(
@@ -772,19 +847,27 @@ final class FlatScreenshotTourC: XCTestCase {
   private func launchPastEvent(arguments: [String]) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = arguments
-    app.launch()
-    let getStarted = app.buttons["Continue"]
-    XCTAssertTrue(getStarted.waitForExistence(timeout: 10))
-    getStarted.tap()
-    let allowBluetooth = app.buttons["bluetooth.permission.continue"]
-    XCTAssertTrue(allowBluetooth.waitForExistence(timeout: 10))
-    allowBluetooth.tap()
-    XCTAssertTrue(app.buttons["home.demo.join"].waitForExistence(timeout: 10))
-    app.openRecordsByEvent()
-    let event = app.buttons["home.past-event.ETHTOKYO2026"]
-    XCTAssertTrue(event.waitForExistence(timeout: 10))
-    event.tap()
-    XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
+    XCTContext.runActivity(named: "Launch past-event fixture") { _ in
+      app.launchBeid()
+    }
+    XCTContext.runActivity(named: "Complete onboarding and reach Now") { _ in
+      let getStarted = app.buttons["Continue"]
+      XCTAssertTrue(getStarted.waitForExistence(timeout: 10))
+      getStarted.tap()
+      let allowBluetooth = app.buttons["bluetooth.permission.continue"]
+      XCTAssertTrue(allowBluetooth.waitForExistence(timeout: 10))
+      allowBluetooth.tap()
+      XCTAssertTrue(app.buttons["home.demo.join"].waitForExistence(timeout: 10))
+    }
+    XCTContext.runActivity(named: "Open Records by event") { _ in
+      app.openRecordsByEvent()
+    }
+    XCTContext.runActivity(named: "Open the fixture Event Detail") { _ in
+      let event = app.buttons["home.past-event.ETHTOKYO2026"]
+      XCTAssertTrue(event.waitForExistence(timeout: 10))
+      event.tap()
+      XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
+    }
     return app
   }
 
@@ -800,7 +883,7 @@ final class FlatScreenshotTourC: XCTestCase {
   ) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test", "-beid-sensing-shot", code] + extraArguments
-    app.launch()
+    app.launchBeid()
 
     let getStarted = app.buttons["Continue"]
     XCTAssertTrue(getStarted.waitForExistence(timeout: 10), file: file, line: line)
@@ -820,7 +903,7 @@ final class FlatScreenshotTourC: XCTestCase {
 
   private func capture(_ code: String, file: StaticString = #filePath, line: UInt = #line) {
     let app = launchSensingFixture(code, file: file, line: line)
-    if ["05", "05a", "05a2", "05a3", "05e", "06"].contains(code) {
+    if ["05", "05a", "05a2", "05a3", "06"].contains(code) {
       XCTAssertFalse(app.staticTexts["MUTUAL"].exists, file: file, line: line)
       XCTAssertTrue(app.staticTexts["DEVICES HEARD"].exists, file: file, line: line)
       XCTAssertTrue(app.staticTexts["ELAPSED"].exists, file: file, line: line)
@@ -828,18 +911,7 @@ final class FlatScreenshotTourC: XCTestCase {
     if code == "06" {
       XCTAssertTrue(app.staticTexts["DONE · YOU CAN CLOSE THE APP"].exists, file: file, line: line)
     }
-    if code == "07" {
-      XCTAssertTrue(app.buttons["View records"].exists, file: file, line: line)
-      let recordID = app.staticTexts["proof-collected.record-id"]
-      XCTAssertTrue(recordID.exists, file: file, line: line)
-      XCTAssertEqual(
-        recordID.label,
-        "Record ID 42110000-0000-4000-8000-000000000000",
-        file: file, line: line
-      )
-      XCTAssertGreaterThan(recordID.frame.width, 100, file: file, line: line)
-      XCTAssertEqual(app.staticTexts["proof-collected.status"].label, "SEALED", file: file, line: line)
-    } else if code == "09" {
+    if code == "09" {
       XCTAssertTrue(app.scrollViews["proof.detail.content"].exists, file: file, line: line)
       XCTAssertTrue(app.staticTexts["Self-signed on device"].exists, file: file, line: line)
       assertNoWalletOrBindingPresentation(app)
@@ -860,7 +932,7 @@ final class FlatScreenshotTourC: XCTestCase {
     add(attachment)
     let values: [String: (heard: String, elapsed: String)] = [
       "05": ("13", "25:00"), "05a": ("5", "0:10"), "05a2": ("5", "0:24"),
-      "05a3": ("5", "2:00"), "05e": ("13", "25:00"), "06": ("13", "30:00")
+      "05a3": ("5", "2:00"), "06": ("13", "30:00")
     ]
     if let expected = values[code] {
       SensingVisualOracle.assertInitialMetrics(in: app, test: self, name: code, expected: expected,

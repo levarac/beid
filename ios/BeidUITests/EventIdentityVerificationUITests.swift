@@ -14,7 +14,7 @@ final class EventIdentityVerificationUITests: XCTestCase {
   }
 
   func testDemoEventSuppressesIdentityVerificationRow() {
-    app.launchControlledDemo()
+    app.launchControlledDemo(extraArguments: ["-beid-threshold-override", "3"])
 
     app.buttons["Continue"].tap()
     XCTAssertTrue(app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5))

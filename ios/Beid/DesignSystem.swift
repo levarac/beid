@@ -28,15 +28,24 @@ struct BeidScreen<Content: View, Footer: View>: View {
       DS.Color.surfaceCanvas
         .ignoresSafeArea()
 
+      // The content scrolls above the pinned footer, so large text or a
+      // short window never pushes the recovery action out of the window.
       BeidAdaptiveContent {
         VStack(spacing: DS.Space.l) {
-          Spacer(minLength: 20)
-          content
-          Spacer(minLength: 20)
+          GeometryReader { geometry in
+            ScrollView {
+              VStack(spacing: DS.Space.l) {
+                Spacer(minLength: DS.Space.l)
+                content
+                Spacer(minLength: DS.Space.l)
+              }
+              .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+              .padding(.horizontal, DS.Space.pageMargin)
+            }
+          }
           footer
+            .padding(.horizontal, DS.Space.pageMargin)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, DS.Space.pageMargin)
         .padding(.bottom, 28)
       }
     }
@@ -60,8 +69,12 @@ struct BeidHeroHeader: View {
       Text(title)
         .font(DS.Font.screenTitle)
         .multilineTextAlignment(.center)
-        .lineLimit(2)
-        .minimumScaleFactor(0.82)
+        // Up to three lines, then scale down rather than break inside a word
+        // ("Bluetoot/h") or truncate at accessibility sizes; the screen scrolls.
+        .lineLimit(3)
+        .minimumScaleFactor(0.5)
+        .allowsTightening(true)
+        .fixedSize(horizontal: false, vertical: true)
 
       if let subtitle {
         Text(subtitle)
@@ -384,18 +397,6 @@ extension BeidEmptyState where Actions == EmptyView {
   }
 }
 
-extension ToolbarContent {
-  /// Being removed under #730 (the OS's bar glass stays); no new call may be added.
-  @ToolbarContentBuilder
-  func beidWithoutSharedBackground() -> some ToolbarContent {
-    if #available(iOS 26, *) {
-      self.sharedBackgroundVisibility(.hidden)
-    } else {
-      self
-    }
-  }
-}
-
 extension View {
   /// A screen's state color also owns the backing exposed by native transitions.
   /// This does not change the app's single Light appearance (DESIGN.md §14).
@@ -437,21 +438,14 @@ private struct BeidScreenBackground: ViewModifier {
   let updatesBacking: Bool
 
   func body(content: Content) -> some View {
-    navigationBackground(content)
+    content
+      .containerBackground(color, for: .navigation)
       .background(color.ignoresSafeArea())
       .background {
         if updatesBacking {
           BeidBackingView(color: UIColor(color)).frame(width: 0, height: 0)
         }
       }
-  }
-
-  @ViewBuilder private func navigationBackground(_ content: Content) -> some View {
-    if #available(iOS 18, *) {
-      content.containerBackground(color, for: .navigation)
-    } else {
-      content
-    }
   }
 }
 

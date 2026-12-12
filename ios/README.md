@@ -117,8 +117,7 @@ preserved. Choosing `--keep-simulator-state` is explicit acknowledgment that
 existing app state may contaminate the result; use `--erase-simulator` before
 interpreting a failure.
 
-Deployment target is iOS 17.0 (bumped from the barnard example's 16.0 —
-`navigationDestination(item:)` for the item-detail push requires it).
+Deployment target is iOS 26.0 (see `ios/project.yml`).
 
 ## Barnard SDK dependency
 
@@ -285,9 +284,8 @@ cards or text-only stand-ins.
 
 `05 Sensing → 06a Event Found → 06b Recording`. The proof lands in
 `ProofStore` when recording starts. Recording stays live as the peer count
-grows. On confirmed stop, successful finalization shows 06 Sealed; DONE
-advances to persistent 07 Proof Collected, whose View records action
-returns to 04 home.
+grows. On confirmed stop, successful finalization shows 06 Sealed. Done
+returns to Now with discovery held. The saved Record is available in Records.
 
 Release configurations, including TestFlight and App Store archives, always
 report `useDemoEventMode == false` and ignore attempts to enable it. A future
@@ -296,21 +294,30 @@ reviewed release mechanism. Walkthroughs run from Debug builds, including on
 the Simulator, remain available without letting fabricated proof data enter
 the shipping sensing path.
 
-The collection home's “Sense Event” action starts a discovery-only Barnard
-scan while the full-screen `ScanFlowView` is in its pre-join state. This uses
-`startScan()` / `stopScan()` rather than joining or starting automatic
-operation: the flow stops only the scan it owns, and a successful verified
-join transfers cleanly into automatic operation. After beid#410,
-`AppCoordinator.startScan()` had called `startSensing()` with no selected
-event; the new registry gate correctly started nothing, so the action had
-become a no-op. Discovery-only scanning restores the button's intended
-walk-up meaning and feeds the existing shared discovery, deduplication,
-expiry, and registry-promotion pipeline. Nearby cards then issue a fresh
-`RegistryVerifiedJoinContext` from the current candidate snapshot at tap time;
-manual event-code entry remains available as the operator-lookup rescue path.
-Simulator Debug continues into the scripted DemoEvent from this entry point,
-because it has no BLE radio; that exception never calls Barnard and does not
-exist in Release builds.
+There is no “Sense Event” button in this version. The Now tab starts a
+discovery-only Barnard scan by itself: while Now is on screen, no session is
+active and Bluetooth is on, `AppCoordinator.updateHomeStandby` calls
+`SensingCoordinator.startHomeStandbyDiscovery()`, which reaches
+`startNearbyEventDiscovery()`. That is `EventJoinControlling.startDiscoveryScan()`
+/ `stopDiscoveryScan()` (Barnard's `startScan()` / `stopScan()`), not joining or
+starting automatic operation: the flow stops only the scan it owns, and a
+successful verified join transfers cleanly into automatic operation. The
+user-facing entry is Now itself, which reads “Listening.” and, after about 30
+seconds without a joinable event, “Not found yet.” with an “Enter event code”
+button; Account > “Join event” opens the same code entry while no session is
+active. `AppCoordinator.startScan()` ends in the same
+`startNearbyEventDiscovery()`; its only caller is `joinDemoEventFromHome()`, the
+demo event's JOIN control, which exists only in demo mode and never in Release
+builds. After beid#410 a `startScan()` that called `startSensing()` with no
+selected event started nothing, because the registry gate correctly refused,
+which is why the old “Sense Event” action had become a no-op; discovery-only
+scanning restores the walk-up meaning and feeds the existing shared discovery,
+deduplication, expiry, and registry-promotion pipeline. Nearby cards then issue
+a fresh `RegistryVerifiedJoinContext` from the current candidate snapshot at tap
+time; manual event-code entry remains available as the operator-lookup rescue
+path. Simulator Debug continues into the scripted DemoEvent from the demo
+event's JOIN, because it has no BLE radio; that exception never calls Barnard
+and does not exist in Release builds.
 
 When demo mode is off — including in every Release build — `startSensing()`
 instead asks for permissions and then, only if this host's own registry read
@@ -326,12 +333,11 @@ not a `BarnardIdentity`; the production initializer injects
 `BarnardSensingCryptography`. When an event is found, the coordinator obtains
 the per-event signing public key through `eventSigningPublicKey(eventCode:)`,
 whose production adapter forwards to
-`BarnardIdentity.signingPublicKey(eventCode:)`. Real BLE detections currently
-transition `.sensing → .eventFound` on the first detection, count distinct
-**devices**, and move to `.recording` when
-`BeidConfig.eventConfirmThreshold` is reached. That threshold is an app-wide
-constant today rather than an organizer-provided event setting; see "Runtime
-boundaries and remaining gaps".
+`BarnardIdentity.signingPublicKey(eventCode:)`. On iOS the first BLE detection of another
+participant using the same event code moves the app directly from
+`.sensing` to `.recording`. A phone alone keeps sensing. A higher DEBUG
+threshold exercises the intermediate `.eventFound` phase before recording.
+The threshold is fixed for all events on this build.
 
 Devices are counted by `detectedDisplayId`, not by the proximity identifier
 the detection also carries. The proximity identifier rotates every ENIN
@@ -348,24 +354,15 @@ surfaced separately as `SensingCoordinator.unidentifiedRpidCount`.
 
 **Confirming an event and counting devices are deliberately two different
 questions.** `eventConfirmThreshold` decides only whether to *start
-recording*; it asserts nothing. The assertions live in the per-window
-reports, each of which records exactly who was present together in that
-window, independently of how confirmation was reached. That separation is
-what makes the gate safe to satisfy two ways:
+recording*; it asserts nothing. Each signed window reports the identifiers
+this phone detected. A public mutual relation requires both devices to report
+each other in the same event, definition and time window. A local Record can
+therefore exist when only one phone detected the other.
 
-- **Co-presence** — enough distinct proximity identifiers **within the
-  current ENIN window**. Needs no display id, so a total B003 outage cannot
-  stop a real event from being recorded. Sound for the same reason
-  `WindowReport.peerCount` is: identifiers do not rotate inside a window.
-- **Distinct devices** — `devicesVerified` reaching the threshold. Covers
-  sparse-but-real settings the first arm alone would decline to record: a
-  hallway, a booth, an arrival trickle, where three real devices pass by one
-  at a time and never overlap.
-
-Neither arm accumulates: the window set is cleared at every boundary, and the
-device count is keyed on the non-rotating display id. **A single lingering
-device satisfies neither**, however long it stays — that is the property this
-whole change exists to establish.
+The gate can count distinct rotating identifiers within one window, including
+peers without a readable display ID. It can also count stable, event-scoped
+display IDs across the session. When a test requires multiple peers, one
+lingering device still counts only once across windows.
 
 If every display-id read fails, the session still records, with
 `devicesVerified` at 0 and `unidentifiedRpidCount` above 0. The proof then
@@ -460,7 +457,7 @@ Account and manual event-code entry presented as sheets. Stored event groups
 open Event Detail; individual records open Record detail (`ItemDetailView`).
 
 The Now flow presents sensing, Event Found, Recording, Signal Lost, stop
-confirmation, and the sealed/Record collected outcomes. These are flow
+confirmation, and the sealed outcome. These are flow
 states and presentations, not a numbered list of independent root screens.
 Wallet-connect and wallet-signing UI are absent from v1.1.
 

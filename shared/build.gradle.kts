@@ -50,6 +50,8 @@ kotlin {
         getByName("androidHostTest") {
             dependencies {
                 implementation("junit:junit:4.13.2")
+                // Independent secp256k1 reference for Secp256k1DifferentialTest only.
+                implementation("org.bouncycastle:bcprov-jdk18on:1.80")
             }
         }
     }

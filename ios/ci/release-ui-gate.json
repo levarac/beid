@@ -1,0 +1,19 @@
+[
+  "BeidUITests/ContinuousSensingIndicatorUITests/testHomeResumesContinuousSensingThroughDetails",
+  "BeidUITests/EventMembershipUITests/testAccountSheetJoinDismissesCodeEntryAndShowsSensing",
+  "BeidUITests/EventMembershipUITests/testClosingPendingCodeEntryIgnoresLateSuccessAndFailure",
+  "BeidUITests/EventMembershipUITests/testCodeLookupPendingLocksInputAndDuplicateButtonSubmits",
+  "BeidUITests/EventMembershipUITests/testCodeLookupSuccessUsesTheExistingScanFlowRouteOnce",
+  "BeidUITests/EventMembershipUITests/testNativeBackLeavesBothScanCodeEntryRoutesUsable",
+  "BeidUITests/FirstUploadNoticeUITests/testBackgroundAndRelaunchKeepTheGateUntilContinue",
+  "BeidUITests/FirstUploadNoticeUITests/testCloseKeepsThePreparedReportAndAllowsARepeatNotice",
+  "BeidUITests/FirstUploadNoticeUITests/testFirstNoticeExplainsUploadAndContinueSendsSavedBytes",
+  "BeidUITests/FlatScreenshotTourB/testShot_04b_Empty",
+  "BeidUITests/NearbyJoinUITests/testOnlyJoinButtonJoinsItsVerifiedEventExactlyOnce",
+  "BeidUITests/NearbyJoinUITests/testUnverifiedNearbyCardIsVisibleButCannotJoin",
+  "BeidUITests/NowNavigationUITests/testDemoStartsOnlyAfterJoinAndSavesARecordInRecords",
+  "BeidUITests/NowNavigationUITests/testRecordsGridHasOneAttendancePerEventAndKeepsSessions",
+  "BeidUITests/RecordingBindingSheetUITests/testConfirmedStopAfterSaveFailureExplainsNoSavedRecordAndOffersNextAction",
+  "BeidUITests/RecordingBindingSheetUITests/testConfirmedStopDuringDetectingRemainsNormalCancellation",
+  "BeidUITests/RecordingBindingSheetUITests/testConfirmedStopWithNilSignaturePreservesUnsignedLocalRecordWithoutNewOutcome"
+]

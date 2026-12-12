@@ -65,6 +65,35 @@ def run_commands(text: str) -> str:
 
 
 class PrCiIosMacosWorkflowTest(unittest.TestCase):
+    def test_macos_jobs_turn_off_spotlight_before_any_heavy_step(self):
+        jobs = workflow_data(workflow_text())["jobs"]
+        macos = {name: job for name, job in jobs.items()
+                 if str(job.get("runs-on", "")).startswith("xcode")}
+        self.assertEqual(set(macos), {"build", "tests"})
+        heavy = ("actions/checkout", "actions/setup-java", "xcodebuild", "simctl",
+                 "gradlew", "xcodegen")
+        for name, job in macos.items():
+            steps = job["steps"]
+            first = steps[0]
+            self.assertEqual(first.get("name"), "Turn off Spotlight indexing", name)
+            self.assertIn("mdutil -a -i off", first["run"], name)
+            self.assertIn("mdutil -a -s", first["run"], name)
+            self.assertIn("::warning", first["run"], name)
+            self.assertNotIn("continue-on-error", first, name)
+            self.assertTrue(first["run"].rstrip().endswith("exit 0"), name)
+            self.assertLessEqual(int(first["timeout-minutes"]), 2, name)
+            self.assertNotIn("${{", first["run"], name)
+            self.assertNotIn("./", first["run"], name)
+            self.assertNotIn("env", first, name)
+            self.assertFalse(any(word in first.get("uses", "") + first["run"]
+                                 for word in heavy), name)
+
+    def test_xcodegen_drift_checks_the_lab_plist_and_generated_project(self):
+        script = step_data(workflow_text(), "Verify XcodeGen pin and generated project")["run"]
+        target = "git status --porcelain -- Beid.xcodeproj Lab/Info.plist"
+        self.assertIn(f'if [[ -n "$({target})" ]]; then', script)
+        self.assertIn(f"{target} >&2", script)
+
     def test_distribution_is_available_before_the_xcode_build(self):
         steps = workflow_data(workflow_text())["jobs"]["build"]["steps"]
         names = [step.get("name") for step in steps]
@@ -205,8 +234,12 @@ class PrCiIosMacosWorkflowTest(unittest.TestCase):
         self.assertEqual(mode["id"], "test-mode")
         self.assertIn('python3 -m scripts.ios_ui_smoke mode', mode["run"])
         self.assertIn('"$GITHUB_EVENT_PATH"', mode["run"])
-        self.assertEqual(data["jobs"]["changes"]["outputs"]["ios_full"],
-                         "${{ steps.classify.outputs.ios_full }}")
+        for key in ("ios", "ios_full"):
+            setting = data["jobs"]["changes"]["outputs"][key]
+            self.assertIn("github.event.pull_request.base.ref == 'release/1.1.0'", setting)
+            self.assertIn("'ci:gate-ui'", setting)
+            self.assertIn("'ci:full-ui'", setting)
+            self.assertIn(f"&& 'true' || steps.classify.outputs.{key}", setting)
         for requirement in ("needs.changes.result == 'success'",
                             "needs.changes.outputs.error == 'false'",
                             "needs.changes.outputs.ios_full == 'false'"):

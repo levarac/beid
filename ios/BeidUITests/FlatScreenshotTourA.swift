@@ -86,6 +86,9 @@ final class FlatScreenshotTourA: XCTestCase {
     XCTAssertTrue(paste.exists)
     XCTAssertEqual(paste.label, "Paste event code")
     XCTAssertTrue(app.buttons["Join event"].exists)
+
+    app.navigationBars["Enter event code"].buttons["Cancel"].tap()
+    app.navigationBars["Account"].buttons["Done"].assertHittable()
   }
 
   func testShot_13b_Error() {
@@ -111,27 +114,38 @@ final class FlatScreenshotTourA: XCTestCase {
   private func openAccountEventCodeEntry(frame: String? = nil) {
     app.launchArguments = ["-beid-ui-test"]
     if let frame { app.launchArguments.append(frame) }
-    app.launch()
-
-    app.buttons["Continue"].tap()
-    let allowBluetooth = app.buttons["bluetooth.permission.continue"]
-    XCTAssertTrue(allowBluetooth.waitForExistence(timeout: 5))
-    allowBluetooth.tap()
-
-    let account = app.buttons["home.account"]
-    XCTAssertTrue(account.waitForExistence(timeout: 5))
-    account.tap()
-
-    let joinEvent = app.buttons["Join event"]
-    let list = app.collectionViews.firstMatch
-    var attempts = 0
-    while !joinEvent.exists && attempts < 6 {
-      list.swipeUp()
-      attempts += 1
+    XCTContext.runActivity(named: "Launch event-code fixture") { _ in
+      app.launchBeid()
     }
-    XCTAssertTrue(joinEvent.exists, "Account's Join event row was not reachable")
-    joinEvent.tap()
-    XCTAssertTrue(app.staticTexts["eventCode.title"].waitForExistence(timeout: 5))
+
+    XCTContext.runActivity(named: "Open Bluetooth permission and reach Now") { _ in
+      app.buttons["Continue"].tap()
+      let allowBluetooth = app.buttons["bluetooth.permission.continue"]
+      XCTAssertTrue(allowBluetooth.waitForExistence(timeout: 5))
+      allowBluetooth.tap()
+    }
+
+    XCTContext.runActivity(named: "Open Account") { _ in
+      let account = app.buttons["home.account"]
+      XCTAssertTrue(account.waitForExistence(timeout: 5))
+      account.tap()
+    }
+
+    XCTContext.runActivity(named: "Open Join event from Account") { _ in
+      let joinEvent = app.buttons["Join event"]
+      let list = app.collectionViews.firstMatch
+      var attempts = 0
+      while !joinEvent.exists && attempts < 6 {
+        list.swipeUp()
+        attempts += 1
+      }
+      XCTAssertTrue(joinEvent.exists, "Account's Join event row was not reachable")
+      joinEvent.tap()
+      let bar = app.navigationBars["Enter event code"]
+      bar.staticTexts["Enter event code"].assertExists()
+      bar.buttons["Cancel"].assertHittable()
+      XCTAssertFalse(app.staticTexts["eventCode.title"].exists)
+    }
   }
 
   private func keepScreenshot(named name: String) {
@@ -146,7 +160,7 @@ final class FlatScreenshotTourA: XCTestCase {
     if bluetoothOff {
       app.launchArguments.append("-beid-bluetooth-off-fixture")
     }
-    app.launch()
+    app.launchBeid()
   }
 
   private func showBluetoothPermission() {
@@ -213,18 +227,22 @@ final class FlatScreenshotTourA: XCTestCase {
 
   func testEventCodeGuidanceSupportsPasteWithoutAShortCodeExample() {
     openAccountEventCodeEntry()
-    assertExactText(
-      "If your event is not listed, ask the organizer for its event code and paste it here.",
-      message: "Event code entry must describe organizer-supplied paste input"
-    )
-    let field = app.textFields["Event code"]
-    XCTAssertTrue(field.waitForExistence(timeout: 5))
-    XCTAssertEqual(field.placeholderValue, "Paste event code")
-    XCTAssertTrue(app.buttons["eventCode.paste"].exists)
-    XCTAssertFalse(app.buttons["Connect wallet instead"].exists)
-    XCTAssertTrue(app.buttons["Cancel"].exists)
-    app.buttons["Cancel"].tap()
-    XCTAssertTrue(app.buttons["account.aboutSensing"].waitForExistence(timeout: 5))
+    XCTContext.runActivity(named: "Check event-code guidance and paste controls") { _ in
+      assertExactText(
+        "If your event is not listed, ask the organizer for its event code and paste it here.",
+        message: "Event code entry must describe organizer-supplied paste input"
+      )
+      let field = app.textFields["Event code"]
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      XCTAssertEqual(field.placeholderValue, "Paste event code")
+      XCTAssertTrue(app.buttons["eventCode.paste"].exists)
+      XCTAssertFalse(app.buttons["Connect wallet instead"].exists)
+      XCTAssertTrue(app.buttons["Cancel"].exists)
+    }
+    XCTContext.runActivity(named: "Cancel event-code entry and return to Account") { _ in
+      app.buttons["Cancel"].tap()
+      XCTAssertTrue(app.buttons["account.aboutSensing"].waitForExistence(timeout: 5))
+    }
   }
 
   func testWelcomeExplanationReportsUnavailableSendingDetails() {
@@ -256,7 +274,7 @@ final class FlatScreenshotTourA: XCTestCase {
 
   private func assertSendingCapability(setting: String, expected: String) {
     app.launchArguments = ["-beid-ui-test", "-beid-about-sending", setting]
-    app.launch()
+    app.launchBeid()
     app.buttons["welcome.howItWorks"].tap()
     let scroll = app.scrollViews["aboutSensing.scroll"]
     XCTAssertTrue(scroll.waitForExistence(timeout: 5))
@@ -274,9 +292,9 @@ final class FlatScreenshotTourA: XCTestCase {
 
   private func assertExplainerCopy() {
     assertContainsText("Choose your event", message: "The explanation must require explicit event selection")
-    assertContainsText("beid looks for nearby events. Tap your event’s card or row to join.")
-    assertContainsText("Private by design")
-    assertContainsText("Devices exchange rotating anonymous IDs, not names or wallet addresses.")
+    assertContainsText("beid looks for nearby events. Tap Join for your event.")
+    assertContainsText("IDs made for each event")
+    assertContainsText("Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event.")
     assertContainsText("Keep beid open")
     assertContainsText("Keep the app open while sensing. Tap STOP SENSING when you want to finish.")
   }
@@ -359,7 +377,7 @@ final class FlatScreenshotTourA: XCTestCase {
 
   private func openAboutSensing() {
     app.launchArguments = ["-beid-ui-test"]
-    app.launch()
+    app.launchBeid()
 
     let getStarted = app.buttons["Continue"]
     XCTAssertTrue(getStarted.waitForExistence(timeout: 5))

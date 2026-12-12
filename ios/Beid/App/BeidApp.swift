@@ -7,11 +7,24 @@ import UIKit
 
 @main
 struct BeidApp: App {
-  @StateObject private var coordinator = AppCoordinator()
+  @StateObject private var coordinator: AppCoordinator
   @StateObject private var diagnostics = DiagnosticsController.live()
   @Environment(\.scenePhase) private var scenePhase
+  #if DEBUG && targetEnvironment(simulator)
+  private let firstUploadFixture: FirstUploadNoticeUITestFixture?
+  #endif
 
   init() {
+    #if DEBUG && targetEnvironment(simulator)
+    if UITestStandardStreams.shouldRedirect(arguments: ProcessInfo.processInfo.arguments) {
+      UITestStandardStreams.redirectToNull()
+    }
+    let fixture = FirstUploadNoticeUITestFixture.fromLaunchEnvironment()
+    firstUploadFixture = fixture
+    _coordinator = StateObject(wrappedValue: fixture?.coordinator ?? AppCoordinator())
+    #else
+    _coordinator = StateObject(wrappedValue: AppCoordinator())
+    #endif
     DeviceSecretKeychainStore.removeLegacyUserDefaultsCopy(from: .standard)
     let appearance = UINavigationBarAppearance()
     appearance.configureWithOpaqueBackground()
@@ -28,23 +41,55 @@ struct BeidApp: App {
 
   var body: some Scene {
     WindowGroup {
-      RootView()
-        .environmentObject(coordinator)
-        .environment(\.diagnosticsController, diagnostics)
-        .onAppear {
-          coordinator.sensingCoordinator.diagnostics = diagnostics
-          coordinator.clockPreflight.diagnostics = diagnostics
-        }
-        .onChange(of: scenePhase, initial: true) { _, phase in
-          if phase == .active { diagnostics.setForeground(true) }
-          if phase == .background { diagnostics.setForeground(false) }
-        }
-        .onOpenURL { url in
-          MetaMaskConnector.shared.handle(url: url)
-        }
+      #if DEBUG && targetEnvironment(simulator)
+      if let firstUploadFixture {
+        FirstUploadNoticeUITestRoot(fixture: firstUploadFixture)
+      } else {
+        appRoot
+      }
+      #else
+      appRoot
+      #endif
     }
   }
+
+  private var appRoot: some View {
+    RootView()
+      .environmentObject(coordinator)
+      .environment(\.diagnosticsController, diagnostics)
+      .onAppear {
+        coordinator.sensingCoordinator.diagnostics = diagnostics
+        coordinator.clockPreflight.diagnostics = diagnostics
+      }
+      .onChange(of: scenePhase, initial: true) { _, phase in
+        if phase == .active { diagnostics.setForeground(true) }
+        if phase == .background { diagnostics.setForeground(false) }
+      }
+      .onOpenURL { url in
+        MetaMaskConnector.shared.handle(url: url)
+      }
+  }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+enum UITestStandardStreams {
+  static func shouldRedirect(arguments: [String]) -> Bool {
+    arguments.contains("-beid-ui-test-quiet-streams")
+  }
+
+  static func redirectToNull() {
+    let descriptor = Darwin.open("/dev/null", O_WRONLY | O_CLOEXEC)
+    guard descriptor >= 0 else { return }
+    defer {
+      if descriptor != STDOUT_FILENO && descriptor != STDERR_FILENO {
+        _ = Darwin.close(descriptor)
+      }
+    }
+    _ = Darwin.dup2(descriptor, STDOUT_FILENO)
+    _ = Darwin.dup2(descriptor, STDERR_FILENO)
+  }
+}
+#endif
 
 private extension DiagnosticsController {
   static func live() -> DiagnosticsController {

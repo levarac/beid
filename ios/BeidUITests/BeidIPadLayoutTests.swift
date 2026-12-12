@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import notify
 import XCTest
 import UIKit
 
@@ -17,6 +18,11 @@ final class BeidIPadLayoutTests: XCTestCase {
   }
 
   func testPrimaryFlowInLandscape() throws {
+    // Decided before rotating or launching (beid#878), so a skip leaves the
+    // device as the next case expects; checked again on the launched window.
+    if !UITestLayoutLimits.appCanBecomeWiderThanTall {
+      throw XCTSkip("The current window did not become wider than tall")
+    }
     XCUIDevice.shared.orientation = .landscapeLeft
     try capturePrimaryFlow(orientation: "landscape")
   }
@@ -29,12 +35,400 @@ final class BeidIPadLayoutTests: XCTestCase {
     try captureRecordNavigation(orientation: .landscapeLeft, name: "landscape")
   }
 
+  func testRecordsSplitRetainsSelectionAndSessionAcrossCollapse() {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    openFixtureRecords(["-beid-adaptive-continuity"])
+    app.staticTexts["adaptive.receipt"].assertExists()
+
+    let startsWithBothPanes = app.hasRegularWidthLayout
+    let layouts = startsWithBothPanes ? ["compact", "regular"] : ["compact"]
+    if startsWithBothPanes {
+      app.staticTexts["Select a record"].assertHittable()
+    }
+    XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
+    let proof = recordTile(named: "DevCon Bangkok 2025")
+    proof.scrollToHittable(in: app, within: app.scrollViews["records.grid"])
+    let recordID = String(proof.identifier.dropFirst("records.record.".count))
+    proof.tap()
+    app.scrollViews["proof.detail.content"].assertExists()
+
+    for width in layouts {
+      changeRecordsLayout(width)
+      let identity = app.staticTexts["Record ID \(recordID)"]
+      identity.scrollToHittable(in: app, within: app.scrollViews["proof.detail.content"])
+      XCTAssertEqual(identity.label, "Record ID \(recordID)")
+    }
+
+    if !startsWithBothPanes { app.returnToRecords() }
+    app.selectRecordsGrouping("By event")
+    let event = app.buttons["home.past-event.DEVCON-BANGKOK"]
+    event.scrollToHittable(in: app, within: app.scrollViews["records.events"])
+    event.tap()
+    let session = app.buttons["event-detail.observation.2"]
+    let eventDetail = app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch
+    session.scrollToHittable(in: app, within: eventDetail)
+    session.tap()
+    let heading = app.staticTexts["observation-detail.title"]
+    heading.assertHittable()
+    let expectedTime = Date(timeIntervalSince1970: 1_763_467_200).formatted(date: .omitted, time: .shortened)
+    let sessionOrdinal = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Session 2 ·")).firstMatch
+    sessionOrdinal.assertExists()
+    XCTAssertEqual(heading.label, expectedTime)
+
+    for width in layouts {
+      changeRecordsLayout(width)
+      heading.assertHittable()
+      XCTAssertEqual(heading.label, expectedTime)
+      sessionOrdinal.assertExists()
+      XCTAssertTrue(app.navigationBars["DevCon Bangkok 2025"].exists)
+    }
+    let back = app.navigationBars["DevCon Bangkok 2025"].buttons["BackButton"]
+    back.assertHittable()
+    back.tap()
+    XCTAssertEqual(app.staticTexts["event-detail.heading"].label, "DevCon Bangkok 2025")
+    session.scrollToHittable(in: app, within: eventDetail)
+    XCTAssertFalse(heading.exists)
+  }
+
+  func testRecordsGridUsesOneColumnAtNarrowWidthAndAccessibilitySize() {
+    openFixtureRecords(["-beid-adaptive-continuity"])
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+
+    changeRecordsLayout("compact")
+    let (first, second) = firstRecordTileFrames()
+    XCTAssertLessThanOrEqual(min(first.maxX, second.maxX), max(first.minX, second.minX),
+                             "The two cards should occupy separate columns")
+    XCTAssertLessThan(max(first.minY, second.minY), min(first.maxY, second.maxY),
+                      "The default text size must allow two cards on the same row before narrowing")
+    changeRecordsLayout("records-narrow")
+    XCTAssertLessThan(app.scrollViews["records.grid"].frame.width, 350)
+    assertFirstRecordTilesStacked()
+
+    openFixtureRecords([
+      "-beid-adaptive-continuity",
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ])
+    changeRecordsLayout("compact")
+    assertFirstRecordTilesStacked()
+  }
+
+  /// Nearby candidate cards take columns from Now's usable width (beid#894).
+  /// The wide check runs only where the window can hold two cards; every
+  /// device then narrows its own window, so iPhone still checks one column.
+  func testNowNearbyCardsUseComputedColumnsAndKeepTheirOrder() {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    launchToNow(["-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture", "-beid-adaptive-continuity"])
+    let first = app.buttons["home.nearby.join.9adc61d60dda843e"]
+    let second = app.buttons["home.nearby.additional.eba7269617297b3b"]
+    let width = layoutWidth()
+    capture(named: "now-nearby-full")
+
+    // Two 260-point cards and the 24-point gutter need 544 points after
+    // Now's horizontal margins (20 each in regular width, 16 in compact).
+    if min(width - 40, 960) >= 2 * 260 + 24 {
+      assertNearbyCards(first, second, columns: .several, windowWidth: width)
+      capture(named: "now-nearby-wide")
+    }
+    inLandscapeWhereSupported { width in
+      self.assertNearbyCards(first, second, columns: .several, windowWidth: width)
+      self.capture(named: "now-nearby-landscape")
+    }
+    let narrow = changeLayout("narrow")
+    assertNearbyCards(first, second, columns: .one, windowWidth: narrow)
+    capture(named: "now-nearby-narrow")
+
+    _ = notify_post("org.levarac.beid.ui-test.adaptive.restore")
+    app.terminate()
+    launchToNow([
+      "-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture", "-beid-adaptive-continuity",
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ])
+    assertNearbyCards(first, second, columns: .one, windowWidth: layoutWidth())
+    capture(named: "now-nearby-accessibility")
+  }
+
+  /// After Stop, Now's completion actions stay in the readable column, in
+  /// order, at every width and at accessibility text sizes (beid#894).
+  func testNowRecordSavedKeepsCompletionActionsInReadableColumn() {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    launchToNow(["-beid-home-frame-04", "-beid-now-capture-sealed", "-beid-adaptive-continuity"])
+    assertNowCompletionActions(windowWidth: layoutWidth())
+    capture(named: "now-saved-full")
+    inLandscapeWhereSupported { width in
+      self.assertNowCompletionActions(windowWidth: width)
+      self.capture(named: "now-saved-landscape")
+    }
+    assertNowCompletionActions(windowWidth: changeLayout("narrow"))
+    capture(named: "now-saved-narrow")
+
+    _ = notify_post("org.levarac.beid.ui-test.adaptive.restore")
+    app.terminate()
+    launchToNow([
+      "-beid-home-frame-04", "-beid-now-capture-sealed", "-beid-adaptive-continuity",
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ])
+    assertNowCompletionActions(windowWidth: layoutWidth())
+    capture(named: "now-saved-accessibility")
+  }
+
+  /// Record saved places the Sigil beside the facts when both fit, and stacks
+  /// them in the readable column otherwise. Done stays in the navigation bar.
+  func testRecordSavedPlacesSigilBesideFactsWhenTheyFit() {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    launchSealedRecord([])
+    // Regular width, and the panel (capped at 960, less 2 × (24 + 16) of
+    // margins) holds the 300-point Sigil, the 24-point gutter and 260 points
+    // of facts. A narrower regular window, like any compact one, stacks.
+    let wide = layoutSizeClass() == "regular" && min(layoutWidth(), 960) - 80 >= 300 + 24 + 260
+    assertSealedArrangement(sideBySide: wide)
+    capture(named: "record-saved-full")
+    inLandscapeWhereSupported { width in
+      // A landscape iPad window is regular and wider than portrait.
+      self.assertSealedArrangement(sideBySide: min(width, 960) - 80 >= 300 + 24 + 260)
+      self.capture(named: "record-saved-landscape")
+    }
+    changeLayout("narrow")
+    assertSealedArrangement(sideBySide: false)
+    capture(named: "record-saved-narrow")
+
+    _ = notify_post("org.levarac.beid.ui-test.adaptive.restore")
+    app.terminate()
+    launchSealedRecord([
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ])
+    assertSealedArrangement(sideBySide: false)
+    capture(named: "record-saved-accessibility")
+  }
+
+  private enum NearbyColumns { case one, several }
+
+  private func assertNearbyCards(
+    _ first: XCUIElement, _ second: XCUIElement, columns: NearbyColumns, windowWidth: CGFloat,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let also = app.staticTexts["ALSO NEARBY"]
+    first.scrollToHittable(in: app, file: file, line: line)
+    let firstFrame = first.frame
+    XCTAssertEqual(first.label, "Join Sample gathering", file: file, line: line)
+    second.scrollToHittable(in: app, file: file, line: line)
+    XCTAssertEqual(second.label, "Join Second sample event", file: file, line: line)
+    // Order survives every arrangement: the primary card, then ALSO NEARBY.
+    XCTAssertLessThan(first.frame.maxY, also.frame.minY, file: file, line: line)
+    XCTAssertLessThan(also.frame.maxY, second.frame.minY, file: file, line: line)
+    XCTAssertEqual(first.frame.minX, second.frame.minX, accuracy: 1, file: file, line: line)
+    XCTAssertEqual(firstFrame.width, second.frame.width, accuracy: 1, file: file, line: line)
+    switch columns {
+    case .several:
+      XCTAssertLessThan(firstFrame.width, windowWidth / 2,
+                        "A wide Now must give each nearby card one computed column", file: file, line: line)
+    case .one:
+      XCTAssertGreaterThan(firstFrame.width, windowWidth * 0.6,
+                           "A narrow or large-text Now uses one column", file: file, line: line)
+    }
+  }
+
+  private func assertNowCompletionActions(
+    windowWidth: CGFloat, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let view = app.buttons["home.saved.view-record"]
+    let look = app.buttons["home.look-for-events"]
+    let what = app.buttons["home.saved.what-was-sent"]
+    for action in [view, look, what] {
+      action.scrollToHittable(in: app, file: file, line: line)
+      XCTAssertLessThanOrEqual(action.frame.maxX, windowWidth + 1, file: file, line: line)
+    }
+    XCTAssertLessThan(view.frame.maxY, look.frame.minY, file: file, line: line)
+    XCTAssertLessThan(look.frame.maxY, what.frame.minY, file: file, line: line)
+    XCTAssertEqual(view.frame.minX, look.frame.minX, accuracy: 1, file: file, line: line)
+    // The readable state column is 600 points (DS.Layout.stateContentMaxWidth).
+    XCTAssertLessThanOrEqual(view.frame.width, 600 + 1, file: file, line: line)
+    XCTAssertEqual(view.frame.width, look.frame.width, accuracy: 1, file: file, line: line)
+  }
+
+  private func assertSealedArrangement(
+    sideBySide: Bool, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    app.descendants(matching: .any)["scan.sealed"].firstMatch.assertExists(file: file, line: line)
+    let done = app.buttons["Done"]
+    done.assertHittable(file: file, line: line)
+    let title = app.staticTexts["ETH Tokyo 2026"].firstMatch
+    title.assertExists(file: file, line: line)
+    // Return to the top after an earlier check scrolled down.
+    for _ in 0..<3 where !title.isHittableOnceSettled { app.scrollViews.firstMatch.swipeDown() }
+    let heard = app.staticTexts["DEVICES HEARD"].firstMatch
+    heard.assertExists(file: file, line: line)
+    let titleFrame = title.frame
+    let heardFrame = heard.frame
+    // DS.Size.sensingSealedSigil is 300 points; the gutter is DS.Space.l.
+    if sideBySide {
+      XCTAssertGreaterThanOrEqual(heardFrame.minX, titleFrame.minX + 300 + 24 - 1,
+                                  "Facts must sit beside the Sigil when both fit", file: file, line: line)
+      XCTAssertLessThan(heardFrame.minY, titleFrame.maxY + 32 + 300, file: file, line: line)
+    } else {
+      XCTAssertEqual(heardFrame.minX, titleFrame.minX, accuracy: 1,
+                     "Facts must share the column's leading edge when stacked", file: file, line: line)
+      XCTAssertGreaterThanOrEqual(heardFrame.minY, titleFrame.maxY + 300, file: file, line: line)
+    }
+    app.staticTexts["DONE · YOU CAN CLOSE THE APP"].scrollToHittable(in: app, file: file, line: line)
+    app.staticTexts["scan.sealed.explainer"].scrollToHittable(in: app, file: file, line: line)
+    done.assertHittable(file: file, line: line)
+  }
+
+  /// Rotates a device whose app can become wider than tall, runs the check
+  /// with the landscape width, and returns to portrait before the caller's
+  /// next layout command, whose restore frame is the portrait window's.
+  private func inLandscapeWhereSupported(_ check: (CGFloat) -> Void) {
+    guard UITestLayoutLimits.appCanBecomeWiderThanTall else { return }
+    let portrait = layoutWidth()
+    XCUIDevice.shared.orientation = .landscapeLeft
+    defer {
+      XCUIDevice.shared.orientation = .portrait
+      _ = waitForLayoutWidth { abs($0 - portrait) < 1 }
+    }
+    guard let landscape = waitForLayoutWidth({ $0 > portrait + 10 }) else {
+      XCTFail("The window did not become wider after rotating to landscape")
+      return
+    }
+    check(landscape)
+  }
+
+  private func waitForLayoutWidth(_ condition: @escaping (CGFloat) -> Bool) -> CGFloat? {
+    var width: CGFloat?
+    let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let fields = self.receiptFields(), let value = fields["width"] as? Double,
+            let root = fields["rootWidth"] as? Double, abs(value - root) < 1, condition(value) else { return false }
+      width = value
+      return true
+    }, object: nil)
+    return XCTWaiter.wait(for: [changed], timeout: UITestWait.timeout) == .completed ? width : nil
+  }
+
+  private func launchToNow(_ arguments: [String]) {
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = ["-beid-ui-test"] + arguments
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.tabButton("Now").assertExists()
+  }
+
+  private func launchSealedRecord(_ arguments: [String]) {
+    launchToNow(["-beid-sensing-shot", "06", "-beid-adaptive-continuity"] + arguments)
+    // At accessibility sizes the demo card sits below the fold on iPhone.
+    app.buttons["home.demo.join"].scrollToHittable(in: app)
+    app.buttons["home.demo.join"].tap()
+    app.descendants(matching: .any)["scan.sealed"].assertExists()
+  }
+
+  /// The app window's laid-out width, read from the layout receipt rather
+  /// than the XCTest window list, which also holds the receipt's window.
+  private func layoutWidth() -> CGFloat {
+    var width: CGFloat = 0
+    let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let fields = self.receiptFields(), let value = fields["width"] as? Double,
+            let root = fields["rootWidth"] as? Double, value > 0, abs(value - root) < 1 else { return false }
+      width = value
+      return true
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [laidOut], timeout: UITestWait.timeout), .completed)
+    return width
+  }
+
+  private func layoutSizeClass() -> String {
+    _ = layoutWidth()
+    return receiptFields()?["sizeClass"] as? String ?? ""
+  }
+
+  @discardableResult
+  private func changeLayout(_ command: String) -> CGFloat {
+    let before = layoutWidth()
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.adaptive.\(command)"), 0)
+    var width: CGFloat = 0
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let fields = self.receiptFields(), fields["command"] as? String == command,
+            let value = fields["width"] as? Double, let root = fields["rootWidth"] as? Double,
+            abs(value - root) < 1, value < before - 10 || command != "narrow" else { return false }
+      width = value
+      return true
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: UITestWait.timeout), .completed)
+    return width
+  }
+
+  private func receiptFields() -> [String: Any]? {
+    guard let value = app.staticTexts["adaptive.receipt"].value as? String else { return nil }
+    return try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any]
+  }
+
+  private func openFixtureRecords(_ arguments: [String]) {
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = ["-beid-ui-test", "-beid-home-frame-04"] + arguments
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.tabButton("Records").assertHittable()
+    app.tabButton("Records").tap()
+    app.scrollViews["records.grid"].assertHittable()
+  }
+
+  private func changeRecordsLayout(_ command: String) {
+    let receipt = app.staticTexts["adaptive.receipt"]
+    receipt.assertExists()
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.adaptive.\(command)"), 0)
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let value = receipt.value as? String,
+            let fields = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any],
+            fields["command"] as? String == command else { return false }
+      if command == "records-narrow" {
+        guard let width = fields["width"] as? Double,
+              let root = fields["rootWidth"] as? Double else { return false }
+        return abs(width - root) < 1 && width < 350 && fields["sizeClass"] as? String == "compact"
+      }
+      return fields["sizeClass"] as? String == command
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: UITestWait.timeout), .completed)
+  }
+
+  private func recordTile(named event: String) -> XCUIElement {
+    app.scrollViews["records.grid"].buttons.matching(NSPredicate(format: "label == %@", "Record for \(event)")).firstMatch
+  }
+
+  private func assertFirstRecordTilesStacked() {
+    let (first, second) = firstRecordTileFrames()
+    XCTAssertEqual(first.minX, second.minX, accuracy: 1)
+    XCTAssertLessThanOrEqual(min(first.maxY, second.maxY), max(first.minY, second.minY))
+  }
+
+  private func firstRecordTileFrames() -> (CGRect, CGRect) {
+    let cards = app.scrollViews["records.grid"].buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "records.record.")
+    )
+    let first = cards.element(boundBy: 0)
+    let second = cards.element(boundBy: 1)
+    first.assertExists()
+    second.assertExists()
+    let frames = (first.frame, second.frame)
+    XCTAssertFalse(frames.0.isEmpty)
+    XCTAssertFalse(frames.1.isEmpty)
+    return frames
+  }
+
   private func captureRecordNavigation(orientation: UIDeviceOrientation, name: String) throws {
+    // A width the device can never give the app skips before launching
+    // (beid#878). The ratio check needs the launched window, because a
+    // width limit says only what the window cannot exceed.
+    if UITestLayoutLimits.appWindowCannotReach(width: 680) {
+      throw XCTSkip("Requires regular width and at least 600 points for the wide Records checks")
+    }
     let initialOrientation = XCUIDevice.shared.orientation
     defer { XCUIDevice.shared.orientation = initialOrientation }
     XCUIDevice.shared.orientation = orientation
     app.launchArguments = ["-beid-ui-test", "-beid-home-frame-04"]
-    app.launch()
+    app.launchBeid()
     // The geometry under test, not the hardware family, selects this coverage.
     // A Duo inner display can qualify; a narrow iPad window cannot.
     let viewport = app.windows.firstMatch.frame
@@ -64,7 +458,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     let expectedTitles = Dictionary(uniqueKeysWithValues: titles.map { ("Record for \($0)", $0) })
     let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "records.record."))
     captureRecordState("records-\(name)-initial")
-    let heading = app.navigationBars.staticTexts["Records"]
+    let heading = app.recordsTitle
     assertVisibleInWindow(heading)
 
     // Observe two distinct, simultaneously visible cards before any scrolling.
@@ -113,12 +507,13 @@ final class BeidIPadLayoutTests: XCTestCase {
       XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
       XCTAssertEqual(navigation.staticTexts[title].label, title)
       let fullID = app.staticTexts["Record ID \(recordID)"]
-      fullID.scrollToHittable(in: app)
+      fullID.scrollToHittable(in: app, within: app.scrollViews["proof.detail.content"])
       XCTAssertEqual(fullID.label, "Record ID \(recordID)")
-      let back = navigation.buttons.firstMatch
+      let back = navigation.buttons["records.detail.back"]
       assertVisibleInWindow(back)
       captureRecordState("record-\(name)-\(index)-detail")
       back.tap()
+      app.staticTexts["Select a record"].assertHittable()
       XCTAssertTrue(grid.waitForExistence(timeout: 5))
       assertVisibleInWindow(heading)
       for original in selectedCards {
@@ -167,7 +562,7 @@ final class BeidIPadLayoutTests: XCTestCase {
       "-beid.sensing.firstTimeHintShown", "NO",
       "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue
     ]
-    app.launchControlledDemo(extraArguments: fitArguments)
+    app.launchControlledDemo(extraArguments: fitArguments + ["-beid-threshold-override", "3"])
     let viewport = app.windows.firstMatch.frame
     if orientation == "landscape", viewport.width <= viewport.height {
       throw XCTSkip("The current window did not become wider than tall")
@@ -222,8 +617,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     }
     capture(named: "recording-\(orientation)")
 
-    // CLOSE confirms the real Proof, DONE advances through persistent 07,
-    // then View records dismisses to Home.
+    // A confirmed stop shows the seal. Done returns to Now before opening Records.
     app.buttons["scan.stop-sensing"].tap()
     XCTAssertTrue(app.staticTexts["Stop sensing?"].waitForExistence(timeout: 5))
     capture(named: "stop-confirm-\(orientation)")
@@ -234,13 +628,14 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.buttons["scan.stop-sensing"].tap()
     XCTAssertTrue(app.staticTexts["Stop sensing?"].waitForExistence(timeout: 5))
     app.alerts.buttons["Stop sensing"].tap()
-    XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+    let done = app.buttons["Done"]
+    done.assertHittable()
     capture(named: "sealed-\(orientation)")
-    app.buttons["Done"].tap()
-    XCTAssertTrue(app.buttons["View records"].waitForExistence(timeout: 5))
-    assertProofCollectedHeader()
-    capture(named: "proof-collected-\(orientation)")
-    app.buttons["View records"].tap()
+    app.staticTexts["scan.sealed.explainer"].scrollToHittable(in: app)
+    done.assertHittable()
+    closeSealAndAssertQuietNow()
+    capture(named: "now-after-stop-\(orientation)")
+    app.tabButton("Records").tap()
 
     XCTAssertTrue(app.scrollViews["records.grid"].waitForExistence(timeout: 5))
     capture(named: "collection-with-proof-\(orientation)")
@@ -250,9 +645,10 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.buttons["event-detail.proof.1"].tap()
     XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
     capture(named: "proof-detail-\(orientation)")
-    app.navigationBars.buttons.firstMatch.tap()
+    assertSavedRecordIdentityAndSeal()
+    app.popRecordsDetail()
     XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
-    app.navigationBars.buttons.firstMatch.tap()
+    app.returnToRecords()
     app.scrollViews["records.events"].assertExists()
     app.selectRecordsGrouping("All records")
     XCTAssertTrue(app.scrollViews["records.grid"].waitForExistence(timeout: 5))
@@ -282,13 +678,19 @@ final class BeidIPadLayoutTests: XCTestCase {
     navigateToCollectionWithProof()
     openFirstProof()
 
-    XCTAssertFalse(app.staticTexts["record.incomplete.title"].exists)
-    XCTAssertFalse(app.staticTexts["record.incomplete.reason"].exists)
-    app.staticTexts["SEALED ON THIS DEVICE"].scrollToHittable(in: app)
-    XCTAssertTrue(app.staticTexts["SEALED ON THIS DEVICE"].exists)
-    XCTAssertTrue(app.staticTexts["Self-signed on device"].exists)
-    XCTAssertFalse(app.staticTexts["Verified"].exists)
-    XCTAssertFalse(app.staticTexts["Bound to wallet"].exists)
+    XCTContext.runActivity(named: "Check that the record is complete") { _ in
+      XCTAssertFalse(app.staticTexts["record.incomplete.title"].exists)
+      XCTAssertFalse(app.staticTexts["record.incomplete.reason"].exists)
+    }
+    XCTContext.runActivity(named: "Find the local seal on Record Detail") { _ in
+      app.staticTexts["Signed and kept on this device"].scrollToHittable(in: app)
+      XCTAssertTrue(app.staticTexts["Signed and kept on this device"].exists)
+    }
+    XCTContext.runActivity(named: "Check the local signature and external status") { _ in
+      XCTAssertTrue(app.staticTexts["Self-signed on device"].exists)
+      XCTAssertFalse(app.staticTexts["Verified"].exists)
+      XCTAssertFalse(app.staticTexts["Bound to wallet"].exists)
+    }
   }
 
   /// D1 forbids numeric mutual counts anywhere on Record Detail, including
@@ -297,12 +699,12 @@ final class BeidIPadLayoutTests: XCTestCase {
     navigateToCollectionWithProof()
     openFirstProof()
 
-    assertRecordDetailHidesNumericMutualCount(firstRung: "SEALED ON THIS DEVICE")
+    assertRecordDetailHidesNumericMutualCount()
   }
 
   func testRecordDetailHidesNumericMutualCountWithMeasuredSnapshot() {
     app.launchArguments = ["-beid-ui-test", "-beid-observation-frame-11"]
-    app.launch()
+    app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
     app.buttons["bluetooth.permission.continue"].assertHittable()
@@ -312,7 +714,8 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.buttons["home.past-event.ETHTOKYO2026"].tap()
     app.staticTexts["event-detail.heading"].assertExists()
     let record = app.buttons["event-detail.proof.1"]
-    record.scrollToHittable(in: app)
+    let eventDetail = app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch
+    record.scrollToHittable(in: app, within: eventDetail)
     record.tap()
     app.scrollViews["proof.detail.content"].assertExists()
 
@@ -321,13 +724,13 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.descendants(matching: .any).matching(NSPredicate(
       format: "label == %@", "Devices heard: 23. Window 6. Mutual check not available yet."
     )).firstMatch.assertExists()
-    assertRecordDetailHidesNumericMutualCount(firstRung: "RECORDED ON THIS DEVICE")
+    assertRecordDetailHidesNumericMutualCount()
   }
 
   private func assertRecordDetailHidesNumericMutualCount(
-    firstRung: String, file: StaticString = #filePath, line: UInt = #line
+    file: StaticString = #filePath, line: UInt = #line
   ) {
-    let titles = [firstRung, "SENT TO ORGANIZER", "ACCEPTED", "THIRD-PARTY RESULT"]
+    let titles = ["ON THIS DEVICE", "DELIVERY TO EVENT OPERATOR", "OPERATOR RECEIPT", "THIRD-PARTY RESULT"]
     let scroll = app.scrollViews["proof.detail.content"]
     scroll.assertExists(file: file, line: line)
     scroll.buttons["record.event-name.disclosure"].assertHittable(file: file, line: line)
@@ -403,14 +806,14 @@ final class BeidIPadLayoutTests: XCTestCase {
     openFirstProof()
 
     let sessions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record.session."))
-    sessions.firstMatch.scrollToHittable(in: app)
+    sessions.firstMatch.scrollToHittable(in: app, within: app.scrollViews["proof.detail.content"])
     XCTAssertEqual(
       sessions.count, 1,
       "The second launch must retain one session; an extra route means the first launch's record leaked"
     )
     sessions.firstMatch.tap()
     XCTAssertTrue(app.staticTexts["observation-detail.title"].waitForExistence(timeout: 5))
-    app.navigationBars.buttons.firstMatch.tap()
+    app.popRecordsDetail()
     XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
   }
 
@@ -451,38 +854,50 @@ final class BeidIPadLayoutTests: XCTestCase {
   /// `.recording` begins without a wallet presentation. Used by both the
   /// Recording-screen test above and `navigateToCollectionWithProof` below.
   private func reachRecordingScreen() {
-    app.launchControlledDemo()
+    XCTContext.runActivity(named: "Launch controlled demo") { _ in
+      app.launchControlledDemo(extraArguments: ["-beid-threshold-override", "3"])
+    }
 
-    app.buttons["Continue"].tap()
-    XCTAssertTrue(
-      app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5),
-      "Expected Bluetooth permission after Get Started.\n\(app.debugDescription)"
-    )
-    app.buttons["bluetooth.permission.continue"].tap()
+    XCTContext.runActivity(named: "Complete onboarding and reach Now") { _ in
+      app.buttons["Continue"].tap()
+      XCTAssertTrue(
+        app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5),
+        "Expected Bluetooth permission after Get Started.\n\(app.debugDescription)"
+      )
+      app.buttons["bluetooth.permission.continue"].tap()
+    }
 
-    let senseEvent = app.buttons["home.demo.join"]
-    XCTAssertTrue(
-      senseEvent.waitForExistence(timeout: 5),
-      "Expected Home after allowing Bluetooth.\n\(app.debugDescription)"
-    )
-    senseEvent.tap()
-    app.advanceDemo(to: .sensing)
-    XCTAssertTrue(
-      app.descendants(matching: .any)["scan.sensing"].waitForExistence(timeout: 30),
-      "Expected the transient sensing screen after Scan.\n\(app.debugDescription)"
-    )
-    app.advanceDemo(to: .eventFound)
-    XCTAssertTrue(
-      app.staticTexts["scan.event-found"].waitForExistence(timeout: 30),
-      "Expected the transient event-found screen after sensing.\n\(app.debugDescription)"
-    )
+    XCTContext.runActivity(named: "Join the demo event from Now") { _ in
+      let senseEvent = app.buttons["home.demo.join"]
+      XCTAssertTrue(
+        senseEvent.waitForExistence(timeout: 5),
+        "Expected Home after allowing Bluetooth.\n\(app.debugDescription)"
+      )
+      senseEvent.tap()
+    }
+    XCTContext.runActivity(named: "Advance controlled demo to Sensing") { _ in
+      app.advanceDemo(to: .sensing)
+      XCTAssertTrue(
+        app.descendants(matching: .any)["scan.sensing"].waitForExistence(timeout: 30),
+        "Expected the transient sensing screen after Scan.\n\(app.debugDescription)"
+      )
+    }
+    XCTContext.runActivity(named: "Advance controlled demo to Event Found") { _ in
+      app.advanceDemo(to: .eventFound)
+      XCTAssertTrue(
+        app.staticTexts["scan.event-found"].waitForExistence(timeout: 30),
+        "Expected the transient event-found screen after sensing.\n\(app.debugDescription)"
+      )
+    }
 
-    app.advanceDemo(to: .recording)
-    XCTAssertTrue(
-      app.buttons["Simulate Signal Lost"].waitForExistence(timeout: 30),
-      "Expected recording after Event Found.\n\(app.debugDescription)"
-    )
-    dismissBindingSheetToReachLiveRecording()
+    XCTContext.runActivity(named: "Advance controlled demo to Recording") { _ in
+      app.advanceDemo(to: .recording)
+      XCTAssertTrue(
+        app.buttons["Simulate Signal Lost"].waitForExistence(timeout: 30),
+        "Expected recording after Event Found.\n\(app.debugDescription)"
+      )
+      dismissBindingSheetToReachLiveRecording()
+    }
   }
 
   private func assertSensingFooterVisibleInPortrait() {
@@ -520,41 +935,57 @@ final class BeidIPadLayoutTests: XCTestCase {
   /// already exercises, without its screenshot/orientation concerns.
   private func navigateToCollectionWithProof() {
     reachRecordingScreen()
-    app.buttons["scan.stop-sensing"].tap()
-    XCTAssertTrue(app.staticTexts["Stop sensing?"].waitForExistence(timeout: 5))
-    app.alerts.buttons["Stop sensing"].tap()
-    XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
-    app.buttons["Done"].tap()
-    XCTAssertTrue(app.buttons["View records"].waitForExistence(timeout: 5))
-    assertProofCollectedHeader()
-    app.buttons["View records"].tap()
+    XCTContext.runActivity(named: "Stop sensing and confirm the stop") { _ in
+      app.buttons["scan.stop-sensing"].tap()
+      XCTAssertTrue(app.staticTexts["Stop sensing?"].waitForExistence(timeout: 5))
+      app.alerts.buttons["Stop sensing"].tap()
+    }
+    XCTContext.runActivity(named: "Close the seal and return to quiet Now") { _ in
+      closeSealAndAssertQuietNow()
+    }
+    XCTContext.runActivity(named: "Open Records using the tab bar") { _ in
+      app.tabButton("Records").tap()
 
-    XCTAssertTrue(
-      app.scrollViews["records.grid"].waitForExistence(timeout: 5),
-      "Expected Records after ending recording.\n\(app.debugDescription)"
-    )
+      XCTAssertTrue(
+        app.scrollViews["records.grid"].waitForExistence(timeout: 5),
+        "Expected Records after ending recording.\n\(app.debugDescription)"
+      )
+    }
   }
 
   /// Opens the DemoEvent proof `navigateToCollectionWithProof` just left on
   /// Collection, and waits for Proof Detail to appear.
   private func openFirstProof() {
-    app.openRecordsByEvent()
-    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ETHGlobal Tokyo")).firstMatch.tap()
-    XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
-    app.buttons["event-detail.proof.1"].tap()
-    XCTAssertTrue(
-      app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5),
-      "Expected Proof Detail after opening the DemoEvent proof.\n\(app.debugDescription)"
-    )
+    XCTContext.runActivity(named: "Open Records by event and select the demo event") { _ in
+      app.openRecordsByEvent()
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ETHGlobal Tokyo")).firstMatch.tap()
+      XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
+    }
+    XCTContext.runActivity(named: "Open the demo Record Detail") { _ in
+      app.buttons["event-detail.proof.1"].tap()
+      XCTAssertTrue(
+        app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5),
+        "Expected Proof Detail after opening the DemoEvent proof.\n\(app.debugDescription)"
+      )
+    }
   }
 
-  private func assertProofCollectedHeader() {
-    let recordID = app.staticTexts["proof-collected.record-id"]
-    XCTAssertTrue(recordID.waitForExistence(timeout: 5))
-    XCTAssertTrue(recordID.label.hasPrefix("Record ID "))
+  private func closeSealAndAssertQuietNow() {
+    app.buttons["Done"].assertHittable()
+    app.buttons["Done"].tap()
+    app.staticTexts["home.stopped.title"].assertExists()
+    app.buttons["home.saved.view-record"].assertExists()
+    app.buttons["home.look-for-events"].assertExists()
+    XCTAssertFalse(app.buttons["View records"].exists)
+    XCTAssertFalse(app.staticTexts["home.listening"].exists)
+  }
+
+  private func assertSavedRecordIdentityAndSeal() {
+    let recordID = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Record ID ")).firstMatch
+    recordID.scrollToHittable(in: app)
     XCTAssertEqual(recordID.label.count, "Record ID ".count + 36, "VoiceOver needs the full UUID")
-    XCTAssertGreaterThan(recordID.frame.width, 100, "The visible record label must not truncate")
-    XCTAssertEqual(app.staticTexts["proof-collected.status"].label, "SEALED")
+    assertVisibleInWindow(recordID)
+    app.staticTexts["Signed and kept on this device"].scrollToHittable(in: app)
   }
 
   private func assertWelcomeLayout(named name: String) {

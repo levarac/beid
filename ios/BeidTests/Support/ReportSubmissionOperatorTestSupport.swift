@@ -178,6 +178,7 @@ enum TestSecp256k1 {
 /// a valid COSE AcceptanceReceipt from that body, so the normal test runs the
 /// same URLSession/shared-client/runtime/store path as production.
 final class StubOperatorServer {
+  private static let loopbackHost = "127.0.0.1"
   private let listener: NWListener
   private let queue = DispatchQueue(label: "beid.tests.stub-operator")
   private let lock = NSLock()
@@ -201,6 +202,7 @@ final class StubOperatorServer {
   private var _postBodies: [Data] = []
   private var _requestPaths: [String] = []
   private var holdResponses: Bool
+  private let holdSuccessfulPostResponses: Bool
   private var heldResponses: [(NWConnection, Data)] = []
   private var activeRequests = 0
   private var maximumActiveRequests = 0
@@ -216,6 +218,8 @@ final class StubOperatorServer {
   private var expectedAttemptCount = 0
   private var expectedPostAttemptCount = 0
   private var expectedGetAttemptCount = 0
+  private var completedPostAttemptCount = 0
+  private var completedGetAttemptCount = 0
   private var firstClientAttempt: ClientEvent?
   private var firstExpectedAttempt: ClientEvent?
   private var firstExpectedPostCompletion: ClientEvent?
@@ -377,8 +381,13 @@ final class StubOperatorServer {
       }
       if matches {
         lastExpectedEvent = sample
-        if sample.method == "POST", sample.phase == "completed", firstExpectedPostCompletion == nil {
-          firstExpectedPostCompletion = sample
+        if sample.phase == "completed" {
+          if sample.method == "POST" {
+            completedPostAttemptCount += 1
+            if firstExpectedPostCompletion == nil { firstExpectedPostCompletion = sample }
+          } else if sample.method == "GET" {
+            completedGetAttemptCount += 1
+          }
         }
       }
       clientEvents.append(sample)
@@ -394,6 +403,7 @@ final class StubOperatorServer {
     signingPublicKey: Data,
     transientPostFailures: Int = 0,
     holdResponses: Bool = false,
+    holdSuccessfulPostResponses: Bool = false,
     terminalPostFailures: Int = 0,
     terminalStatus: Int = 422,
     port: NWEndpoint.Port = .any
@@ -405,10 +415,14 @@ final class StubOperatorServer {
     self.terminalPostFailures = terminalPostFailures
     self.terminalStatus = terminalStatus
     self.holdResponses = holdResponses
-    listener = try NWListener(using: .tcp, on: port)
+    self.holdSuccessfulPostResponses = holdSuccessfulPostResponses
+    let parameters = NWParameters.tcp
+    // Bind the loopback address advertised to the client, including when a test reuses a port.
+    parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(Self.loopbackHost), port: port)
+    listener = try NWListener(using: parameters)
   }
 
-  func start(timeout: TimeInterval? = nil) async throws -> URL {
+  func start() async throws -> URL {
     clientSubscription = ExportedKotlinPackages.org.levarac.parallax.submission
       .observeIosSubmissionTransportForTesting { [weak self] in self?.recordClientEvent($0) }
     listener.stateUpdateHandler = { [weak self] state in
@@ -434,33 +448,22 @@ final class StubOperatorServer {
     }
     listener.start(queue: queue)
 
-    if let timeout {
-      let ready = try await SubmissionTestWait.until(timeout: timeout) {
-        let status = self.lock.withLock { (self.isReady, self.startupError) }
-        if let error = status.1 { throw error }
-        return status.0 && self.listener.port.map { $0.rawValue != 0 } == true
+    let ready = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      let status = self.lock.withLock {
+        (ready: self.isReady, error: self.startupError, cancelled: self.isCancelled)
       }
-      guard ready, let port = listener.port else {
-        throw StubOperatorError.startTimedOut(diagnostics: "after \(timeout)s; \(diagnostics)")
+      if let error = status.error { throw error }
+      if status.cancelled {
+        throw StubOperatorError.startTimedOut(diagnostics: "listener cancelled; \(self.diagnostics)")
       }
-      let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port.rawValue)"))
-      lock.withLock { returnedURL = url }
-      return url
+      return status.ready && self.listener.port.map { $0.rawValue != 0 } == true
     }
-
-    for _ in 0..<100 {
-      let status = lock.withLock { (isReady, startupError) }
-      if let error = status.1 {
-        throw error
-      }
-      if status.0, let port = listener.port, port.rawValue != 0 {
-        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port.rawValue)"))
-        lock.withLock { returnedURL = url }
-        return url
-      }
-      try await Task.sleep(nanoseconds: 10_000_000)
+    guard ready, let port = listener.port else {
+      throw StubOperatorError.startTimedOut(diagnostics: "listener did not settle; \(diagnostics)")
     }
-    throw StubOperatorError.startTimedOut(diagnostics: diagnostics)
+    let url = try XCTUnwrap(URL(string: "http://\(Self.loopbackHost):\(port.rawValue)"))
+    lock.withLock { returnedURL = url }
+    return url
   }
 
   func stop() {
@@ -474,10 +477,10 @@ final class StubOperatorServer {
 
   func stopAndWait() async throws {
     stop()
-    for _ in 0..<100 {
-      if lock.withLock({ isCancelled }) { return }
-      try await Task.sleep(nanoseconds: 10_000_000)
+    let cancelled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      self.lock.withLock { self.isCancelled }
     }
+    if cancelled { return }
     throw StubOperatorError.requestTimedOut(diagnostics: "listener did not release its port; \(timeoutDiagnostics)")
   }
 
@@ -488,7 +491,7 @@ final class StubOperatorServer {
   ) async throws {
     if let timeout {
       if try await SubmissionTestWait.until(timeout: timeout, {
-        self.postCount >= expectedPosts && (expectedGets.map { self.getCount >= $0 } ?? true)
+        self.hasRequests(postCount: expectedPosts, getCount: expectedGets)
       }) { return }
       let progress = lock.withLock {
         connectionCount == 0 ? "no connection arrived" : "connection arrived but expected requests did not complete"
@@ -499,11 +502,8 @@ final class StubOperatorServer {
       )
     }
 
-    // Window close first resolves the definition, verifies the signed
-    // Observation, persists it, and dispatches the KMP coroutine. None of that
-    // is covered by the transport's four-second HTTP timeout. Start the
-    // request-arrival budget only after the matching transport attempts exist.
-    // Use the same bounded preparation budget as durable receipt verification.
+    // A queued capture may still be resolving its definition or preparing an
+    // Observation. The stub has no way to observe an abort before transport.
     let attempted = try await SubmissionTestWait.until {
       self.lock.withLock {
         self.expectedPostAttemptCount >= expectedPosts &&
@@ -515,12 +515,43 @@ final class StubOperatorServer {
         diagnostics: "phase=attempt-scheduling; after \(SubmissionTestWait.timeout)s; \(timeoutDiagnostics)"
       )
     }
-    if try await SubmissionTestWait.until(timeout: 10, {
-      self.postCount >= expectedPosts && (expectedGets.map { self.getCount >= $0 } ?? true)
-    }) { return }
+    // Each matching transport attempt completes even if it fails to reach the
+    // stub. A held response still lets the test proceed as soon as it arrives.
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      self.lock.withLock {
+        (self._postCount >= expectedPosts && self._getCount >= (expectedGets ?? 0)) ||
+          (self.completedPostAttemptCount >= expectedPosts && self.completedGetAttemptCount >= (expectedGets ?? 0))
+      }
+    }
+    if settled, hasRequests(postCount: expectedPosts, getCount: expectedGets) { return }
     throw StubOperatorError.requestTimedOut(
-      diagnostics: "phase=request-arrival; after 10s; \(timeoutDiagnostics)"
+      diagnostics: "phase=request-arrival; expected POST>=\(expectedPosts), GET>=\(expectedGets ?? 0); \(timeoutDiagnostics)"
     )
+  }
+
+  #if DEBUG
+  /// For a triggered submission, the runtime can also settle before the
+  /// requested transport count is reached. Check the count at either boundary.
+  @MainActor
+  func waitFor(
+    postCount expectedPosts: Int,
+    getCount expectedGets: Int? = nil,
+    whileSubmitting runtime: ReportSubmissionRuntime
+  ) async throws {
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      self.hasRequests(postCount: expectedPosts, getCount: expectedGets) ||
+        runtime.activeSubmissionCountForTesting == 0
+    }
+    if settled, hasRequests(postCount: expectedPosts, getCount: expectedGets) { return }
+    let phase = settled ? "runtime-settled" : "runtime-in-flight"
+    throw StubOperatorError.requestTimedOut(
+      diagnostics: "phase=\(phase); expected POST>=\(expectedPosts), GET>=\(expectedGets ?? 0); \(timeoutDiagnostics)"
+    )
+  }
+  #endif
+
+  private func hasRequests(postCount: Int, getCount: Int?) -> Bool {
+    lock.withLock { _postCount >= postCount && _getCount >= (getCount ?? 0) }
   }
 
   private func accept(_ connection: NWConnection) {
@@ -612,7 +643,7 @@ final class StubOperatorServer {
     headers += "Content-Length: \(response.body.count)\r\nConnection: close\r\n\r\n"
     var wire = Data(headers.utf8)
     wire.append(response.body)
-    if holdResponses {
+    if holdResponses || (holdSuccessfulPostResponses && response.status == 201) {
       heldResponses.append((connection, wire))
     } else {
       send(wire, on: connection)
@@ -727,6 +758,44 @@ func waitForStoredSubmissionState(
   )
 }
 
+#if DEBUG
+/// Waits for `runtime` to settle, then requires `expected` in the store.
+///
+/// The runtime adds a record to its in-flight set before it posts or looks
+/// up a receipt, and removes it only after it has handled the answer: the
+/// verified receipt is stored, or the failure is recorded. "Nothing in flight"
+/// therefore means the outcome is final, whichever it is. Waiting for that,
+/// instead of polling for `expected` under a fixed budget, keeps a passing run
+/// independent of how long receipt verification takes on the host (beid#754),
+/// and a wrong outcome fails as soon as the runtime settles.
+@MainActor
+func waitForSettledSubmissionState(
+  _ expected: ReportSubmissionState,
+  at fileURL: URL,
+  runtime: ReportSubmissionRuntime,
+  server: StubOperatorServer
+) async throws {
+  let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+    runtime.activeSubmissionCountForTesting == 0
+  }
+  let state = ReportSubmissionStore(fileURL: fileURL).records.first?.submissionState
+  guard settled else {
+    throw StubOperatorError.submissionStateTimedOut(
+      expected: expected.rawValue,
+      diagnostics: "runtime still had a submission in flight after the \(SubmissionTestWait.hangGuard)s hang guard; " +
+        "last state \(state?.rawValue ?? "no record"); \(server.timeoutDiagnostics)"
+    )
+  }
+  guard state == expected else {
+    throw StubOperatorError.submissionSettledInWrongState(
+      expected: expected.rawValue,
+      actual: state?.rawValue ?? "no record",
+      diagnostics: server.diagnostics
+    )
+  }
+}
+#endif
+
 @MainActor
 func waitForSubmissionJoin(_ coordinator: SensingCoordinator, eventIdHex: String) async throws {
   if try await SubmissionTestWait.until({
@@ -749,6 +818,7 @@ enum StubOperatorError: Error, CustomStringConvertible {
   case startTimedOut(diagnostics: String)
   case requestTimedOut(diagnostics: String)
   case submissionStateTimedOut(expected: String, diagnostics: String)
+  case submissionSettledInWrongState(expected: String, actual: String, diagnostics: String)
   case joinedStateTimedOut(expected: String, actual: String?, refusal: String)
 
   var description: String {
@@ -759,6 +829,8 @@ enum StubOperatorError: Error, CustomStringConvertible {
       return "stub operator request timeout: \(diagnostics)"
     case let .submissionStateTimedOut(expected, diagnostics):
       return "submission state timeout: expected \(expected); \(diagnostics)"
+    case let .submissionSettledInWrongState(expected, actual, diagnostics):
+      return "submission settled in the wrong state: expected \(expected), got \(actual); \(diagnostics)"
     case let .joinedStateTimedOut(expected, actual, refusal):
       return "join timeout: expected \(expected), actual \(actual ?? "nil"), refusal \(refusal)"
     }

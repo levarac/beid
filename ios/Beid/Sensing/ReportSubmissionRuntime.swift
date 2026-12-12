@@ -184,7 +184,7 @@ private final class DefaultReportSubmissionRetryScheduler: ReportSubmissionRetry
 
 func submissionOperatorOrigin(_ endpoint: String) -> String? {
   guard let url = URLComponents(string: endpoint),
-        let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
+        let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty,
         scheme == "https" || scheme == "http" else { return nil }
   let port = url.port ?? (scheme == "https" ? 443 : 80)
   return "\(scheme)://\(host):\(port)"
@@ -308,6 +308,9 @@ final class ReportSubmissionRetryController {
 
 @MainActor
 protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
+  var hasSendingPermission: Bool { get }
+  var onFirstUploadNoticeRequired: (() -> Void)? { get set }
+  func continueAfterFirstUploadNotice()
   var onEventSigningKeyFailure: ((EventSigningKeyFailure) -> Void)? { get set }
   var onRecoveryDeviceKeyRead: (() -> Void)? { get set }
   var onSigningKeyChange: ((String, EventSigningDiscardReason) -> Void)? { get set }
@@ -343,6 +346,12 @@ protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
 }
 
 extension WindowReportSubmissionRuntimeProtocol {
+  var hasSendingPermission: Bool { true }
+  var onFirstUploadNoticeRequired: (() -> Void)? {
+    get { nil }
+    set {}
+  }
+  func continueAfterFirstUploadNotice() {}
   var onRecoveryDeviceKeyRead: (() -> Void)? {
     get { nil }
     set {}
@@ -386,6 +395,23 @@ extension WindowReportSubmissionRuntimeProtocol {
 /// shared HTTPS client. It does not alter the legacy WindowReport or ledger.
 @MainActor
 final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
+  private static let firstUploadNoticeKey = "firstUploadNotice.continued.v1_1"
+  private let hasViewedFirstUploadNotice: () -> Bool
+  private let markFirstUploadNoticeViewed: () -> Void
+  var hasSendingPermission: Bool { hasViewedFirstUploadNotice() }
+  private var firstUploadNoticeRequested = false
+  var onFirstUploadNoticeRequired: (() -> Void)? {
+    didSet {
+      if firstUploadNoticeRequested { onFirstUploadNoticeRequired?() }
+    }
+  }
+
+  func continueAfterFirstUploadNotice() {
+    guard firstUploadNoticeRequested else { return }
+    markFirstUploadNoticeViewed()
+    firstUploadNoticeRequested = false
+    submitPendingOnNaturalTrigger()
+  }
   /// A fresh key read ends the acknowledged outage even if later recovery
   /// work cannot finish. Cached active-session snapshots do not end it.
   var onRecoveryDeviceKeyRead: (() -> Void)?
@@ -478,6 +504,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     retryScheduler: any ReportSubmissionRetryScheduler,
     now: @escaping () -> TimeInterval,
     retryJitter: @escaping () -> Double,
+    hasViewedFirstUploadNotice: @escaping () -> Bool,
+    markFirstUploadNoticeViewed: @escaping () -> Void,
     allowInsecureLoopbackForTests: Bool
   ) {
     self.eventSigningCryptography = eventSigningCryptography
@@ -491,9 +519,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     self.client = client
     self.retryController = ReportSubmissionRetryController(scheduler: retryScheduler, now: now, jitter: retryJitter)
     self.allowInsecureLoopbackForTests = allowInsecureLoopbackForTests
+    self.hasViewedFirstUploadNotice = hasViewedFirstUploadNotice
+    self.markFirstUploadNoticeViewed = markFirstUploadNoticeViewed
   }
 
   static func makeIfEnabled(
+    hasViewedFirstUploadNotice: (() -> Bool)? = nil,
     bundle: Bundle = .main,
     eventSigningCryptography: any SensingCryptography,
     definitionProvider: (any EventDefinitionContextProvider)? = nil,
@@ -502,6 +533,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     retryScheduler: (any ReportSubmissionRetryScheduler)? = nil,
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     retryJitter: @escaping () -> Double = { Double.random(in: 0...1) },
+    markFirstUploadNoticeViewed: (() -> Void)? = nil,
+    noticeDefaults: UserDefaults = .standard,
     allowInsecureLoopbackForTests: Bool = false
   ) -> ReportSubmissionRuntime? {
     guard isEnabled(bundle: bundle), let definitionProvider else { return nil }
@@ -514,6 +547,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       retryScheduler: retryScheduler ?? DefaultReportSubmissionRetryScheduler(),
       now: now,
       retryJitter: retryJitter,
+      hasViewedFirstUploadNotice: hasViewedFirstUploadNotice ?? {
+        noticeDefaults.bool(forKey: firstUploadNoticeKey)
+      },
+      markFirstUploadNoticeViewed: markFirstUploadNoticeViewed ?? {
+        noticeDefaults.set(true, forKey: firstUploadNoticeKey)
+      },
       allowInsecureLoopbackForTests: allowInsecureLoopbackForTests
     )
   }
@@ -835,6 +874,11 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         Self.log.error("Skipped a persisted submission with invalid queue metadata")
         continue
       }
+      guard hasSendingPermission else {
+        firstUploadNoticeRequested = true
+        onFirstUploadNoticeRequired?()
+        return
+      }
       guard retryController.beginAttempt(operatorOrigin: origin, allowEarlyProbe: allowEarlyProbe) else { continue }
       inFlight.insert(record.id)
       if record.submissionState == .submitting {
@@ -917,6 +961,10 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     let observePostStage = postStageObserverForTesting
     observePostStage?(.beforePost)
     #endif
+    // Sample the device wall clock at dispatch of each POST. A verified 201
+    // ties this attempt to new acceptance. A failed attempt, a 200 replay,
+    // or receipt recovery cannot establish the original send time.
+    let postSentAt = Date()
     client.submit(observation: stored, configuration: configuration) { [weak self] result in
       #if DEBUG
       if let observePostStage {
@@ -940,14 +988,15 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
           return
         }
         #endif
-        self.persistAcceptedReceipt(receipt, for: record)
+        self.persistAcceptedReceipt(receipt, for: record, sentAt: result.statusCode == 201 ? postSentAt : nil)
       }
     }
   }
 
   private func persistAcceptedReceipt(
     _ receipt: ExportedKotlinPackages.org.levarac.parallax.submission.AcceptanceReceipt,
-    for record: ReportSubmissionRecord
+    for record: ReportSubmissionRecord,
+    sentAt: Date? = nil
   ) {
     var shouldDrain = false
     defer {
@@ -959,7 +1008,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         for: record.id,
         signedReceiptHex: Data(
           bytesFromKotlinByteArray: receipt.signedBytes.toByteArray()
-        ).hexString
+        ).hexString,
+        sentAt: sentAt
       )
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
       shouldDrain = true

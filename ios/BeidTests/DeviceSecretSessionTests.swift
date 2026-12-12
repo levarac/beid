@@ -13,6 +13,15 @@ import XCTest
 
 @MainActor
 final class DeviceSecretSessionTests: XCTestCase {
+  private let changedKeyWarning = """
+    This device's signing key changed, so part of an earlier session couldn't be signed. \
+    Unsigned observations won't be sent. Any Record from that session stays in Records on this device.
+    """
+  private let unverifiableKeyWarning = """
+    Part of an earlier session couldn't be checked against this device's signing key, so it won't be signed or sent. \
+    Any Record from that session stays in Records on this device.
+    """
+
   func testUnreadablePendingCaptureStoreSuppressesCompletionNoticesUntilReloaded() throws {
     let directory = try makeDirectory()
     let submissionURL = directory.appendingPathComponent("submissions.json")
@@ -31,6 +40,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let provider = DelayedDeviceSecretDefinitionProvider()
     let bundle = try enabledBundle(in: directory)
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: bundle, eventSigningCryptography: makeCryptography(keychain), definitionProvider: provider, store: unreadable
     ))
     defer { runtime.stop() }
@@ -47,6 +57,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertEqual(reloaded.pendingCaptures.map(\.id), [capture.id])
     XCTAssertTrue(reloaded.signingKeyChangeEventCodes.isEmpty)
     let resumed = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: bundle, eventSigningCryptography: makeCryptography(keychain), definitionProvider: provider, store: reloaded
     ))
     defer { resumed.stop() }
@@ -292,6 +303,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     _ = try seedCapture(in: store, publicKey: blockParentWrite ? publicKey : nil)
     keychain.storedData = Data(repeating: 0x42, count: 32)
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: store
     ))
@@ -399,10 +411,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
     XCTAssertGreaterThan(keychain.readCount, reads)
-    XCTAssertEqual(
-      coordinator.eventSigningKeyFailure?.message,
-      "A record from an earlier session could not be checked and was discarded."
-    )
+    XCTAssertEqual(coordinator.eventSigningKeyFailure?.message, unverifiableKeyWarning)
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "NEXT")
     XCTAssertTrue(engine.isHoldingPermissionRequest)
@@ -430,6 +439,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let store = ReportSubmissionStore(fileURL: directory.appendingPathComponent("submissions.json"))
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
       definitionProvider: provider, store: store, allowInsecureLoopbackForTests: true
     ))
@@ -574,6 +584,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
     let reloaded = ReportSubmissionStore(fileURL: fileURL)
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: reloaded
     ))
@@ -611,6 +622,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     runtime.stop()
     let relaunchedStore = ReportSubmissionStore(fileURL: fileURL)
     let relaunchedRuntime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: relaunchedStore
     ))
@@ -633,6 +645,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let capture = try seedCapture(in: store, publicKey: publicKey)
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
       definitionProvider: provider, store: store
     ))
@@ -676,6 +689,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let store = ReportSubmissionStore(fileURL: directory.appendingPathComponent("submissions.json"))
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
       definitionProvider: provider, store: store
     ))
@@ -734,6 +748,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let capture = try seedCapture(in: store, publicKey: publicKey)
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
       definitionProvider: provider, store: store
     ))
@@ -768,6 +783,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     try Data("unreadable".utf8).write(to: directory.appendingPathComponent("submissions.exclusions.json"))
     let store = ReportSubmissionStore(fileURL: fileURL)
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: store
     ))
@@ -794,6 +810,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     keychain.storedData = Data(repeating: 0x42, count: 32)
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
       definitionProvider: provider, store: store
     ))
@@ -860,6 +877,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     keychain.readResults = [.failure(errSecInteractionNotAllowed)]
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
       definitionProvider: provider, store: store
     ))
@@ -885,6 +903,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let provider = DelayedDeviceSecretDefinitionProvider()
     let store = ReportSubmissionStore(fileURL: directory.appendingPathComponent("submissions.json"))
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
       definitionProvider: provider, store: store
     ))
@@ -959,10 +978,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
     XCTAssertNotNil(coordinator.eventSigningKeyFailure)
     XCTAssertNotEqual(coordinator.eventSigningKeyFailure, .unavailable)
-    XCTAssertEqual(
-      coordinator.eventSigningKeyFailure?.message,
-      "A record from an earlier session could not be saved because this device's signing key changed. It was discarded."
-    )
+    XCTAssertEqual(coordinator.eventSigningKeyFailure?.message, changedKeyWarning)
     let parent = try XCTUnwrap(ProofStore(fileURL: directory.appendingPathComponent("proofs.json")).proof(withId: proofId))
     XCTAssertTrue(parent.selfProofDiscardedForKeyChange)
     XCTAssertFalse(parent.signingKeyChangeNoticeAcknowledged)
@@ -1038,10 +1054,7 @@ final class DeviceSecretSessionTests: XCTestCase {
 
     XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
-    XCTAssertEqual(
-      coordinator.eventSigningKeyFailure?.message,
-      "A record from an earlier session could not be checked and was discarded."
-    )
+    XCTAssertEqual(coordinator.eventSigningKeyFailure?.message, unverifiableKeyWarning)
     let relaunched = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
     XCTAssertEqual(relaunched.eventSigningKeyFailure?.message, coordinator.eventSigningKeyFailure?.message)
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
@@ -1074,6 +1087,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let store = ReportSubmissionStore(fileURL: directory.appendingPathComponent("submissions.json"))
     _ = try seedCapture(in: store, publicKey: publicKey)
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: store
     ))
@@ -1112,6 +1126,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     _ = try seedCapture(in: store, publicKey: publicKey)
     keychain.storedData = Data(repeating: 0x42, count: 32)
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: store
     ))
@@ -1127,6 +1142,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let reloaded = ReportSubmissionStore(fileURL: fileURL)
     _ = try seedCapture(in: reloaded, publicKey: publicKey)
     let relaunched = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: reloaded
     ))
@@ -1156,6 +1172,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     ))
     try store.removePendingCapture(id: capture.id)
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: ReportSubmissionStore(fileURL: fileURL)
     ))
@@ -1181,6 +1198,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let fileURL = directory.appendingPathComponent("submissions.json")
     let store = ReportSubmissionStore(fileURL: fileURL)
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: store
     ))
@@ -1211,6 +1229,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     _ = try seedCapture(in: store, publicKey: publicKey, eventCode: "OTHER")
     keychain.storedData = Data(repeating: 0x42, count: 32)
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: store
     ))
@@ -1241,6 +1260,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     keychain.readResults = [.failure(errSecInteractionNotAllowed)]
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: provider, store: store
     ))
@@ -1278,6 +1298,7 @@ final class DeviceSecretSessionTests: XCTestCase {
       ))
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: provider, store: store, allowInsecureLoopbackForTests: true
     ))
@@ -1320,6 +1341,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     if !captureKeyIsMissing { keychain.storedData = Data(repeating: 0x42, count: 32) }
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: provider, store: store
     ))
@@ -1335,14 +1357,13 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertNotEqual(runtime.eventSigningKeyFailure, .unavailable)
     XCTAssertEqual(
       runtime.eventSigningKeyFailure?.message,
-      captureKeyIsMissing
-        ? "A record from an earlier session could not be checked and was discarded."
-        : "A record from an earlier session could not be saved because this device's signing key changed. It was discarded."
+      captureKeyIsMissing ? unverifiableKeyWarning : changedKeyWarning
     )
     XCTAssertNil(provider.completion)
     runtime.submitPending()
     XCTAssertEqual(notices, 1)
     let relaunched = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: ReportSubmissionStore(fileURL: fileURL)
     ))
@@ -1460,6 +1481,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     keychain.storedData = Data(repeating: 0x42, count: 32)
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: provider, store: runtimeStore
     ))
@@ -1505,6 +1527,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let store = ReportSubmissionStore(fileURL: fileURL)
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: provider, store: store
     ))
@@ -1832,6 +1855,7 @@ final class DeviceSecretSessionTests: XCTestCase {
       ))
     let store = ReportSubmissionStore(fileURL: directory.appendingPathComponent("submissions.json"))
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
       definitionProvider: provider, store: store, allowInsecureLoopbackForTests: true
     ))
@@ -1872,6 +1896,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let publicKey = try makeCryptography(InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32)))
       .eventSigningPublicKey(eventCode: "PREVIOUS")
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try enabledBundle(in: directory), eventSigningCryptography: makeCryptography(keychain),
       definitionProvider: provider, store: store
     ))

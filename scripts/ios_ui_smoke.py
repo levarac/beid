@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -16,6 +17,7 @@ from scripts.run_local_tests import parse_xcresult_tests, validate_xcresult_summ
 
 IDENTIFIER = re.compile(r"BeidUITests/[A-Za-z_]\w*/test\w+")
 DEFAULT_LIST = Path("ios/ci/ui-smoke-tests.txt")
+RELEASE_GATE = Path("ios/ci/release-ui-gate.json")
 DEFAULT_DURATIONS = Path("scripts/ios-ui-durations.json")
 IPHONE_SKIPS = Path("scripts/ios-ui-iphone-skips.txt")
 UNIT_SKIPS = Path("scripts/ios-unit-debug-simulator-skips.txt")
@@ -64,6 +66,18 @@ def parse_enumeration(payload):
 
     walk(payload["values"])
     return {bundle: unique_tests(items, bundle) for bundle, items in tests.items()}
+
+
+def selected_full_ui(inventory, scope):
+    if scope == "all":
+        return inventory
+    if scope != "release-gate":
+        raise ValueError(f"unknown UI coverage: {scope}")
+    gate = unique_tests(json.loads(RELEASE_GATE.read_text()), "BeidUITests")
+    missing = set(gate) - set(inventory)
+    if missing:
+        raise ValueError(f"release UI gate absent from compiled suite: {sorted(missing)}")
+    return gate
 
 
 def shard_tests(tests, durations, count):
@@ -188,7 +202,8 @@ def latest_evidence(root, current_attempt):
     return latest
 
 
-def validate_aggregate(event, needs, manifest, evidence, sha):
+def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_ui_set="all", recoveries=None,
+                       attempt=None, run_id=None):
     if needs.get("plan", {}).get("result") != "success":
         raise ValueError("test plan did not succeed")
     plan = needs["plan"].get("outputs", {})
@@ -198,6 +213,35 @@ def validate_aggregate(event, needs, manifest, evidence, sha):
             raise ValueError("classifier skip has inconsistent job results")
         return "Classifier skip: no iOS-affecting changes."
     mode = plan.get("mode")
+    scope = full_ui_set if mode == "full" else "all"
+    if plan.get("previous"):
+        if scope == "release-gate":
+            raise ValueError("release gate requires directly executed evidence")
+        previous = json.loads(plan["previous"])
+        changes = needs.get("changes", {})
+        if not isinstance(previous, dict):
+            raise ValueError("invalid prior iOS evidence")
+        source = previous.get("source_event", "pull_request")
+        pr_reuse = (event == source == "pull_request" and changes.get("result") == "success"
+                    and changes.get("outputs", {}).get("error") == "false"
+                    and changes.get("outputs", {}).get("ios") == "true")
+        queue_reuse = (event == "push" and ref == "refs/heads/main" and source == "merge_group"
+                       and mode == "full" and previous.get("sha") == sha and changes.get("result") == "skipped")
+        if (not (pr_reuse or queue_reuse) or mode not in ("smoke", "full")
+                or previous.get("mode") != mode or plan.get("run") != "false"
+                or any(needs.get(job, {}).get("result") != "skipped" for job in ("build", "tests"))
+                or manifest is not None or evidence or not re.fullmatch("[a-f0-9]{40}", previous["sha"])
+                or type(previous["run_id"]) is not int or previous["run_id"] <= 0
+                or type(previous["attempt"]) is not int or previous["attempt"] < 1
+                or previous["attempt"] != 1 and previous["sha"] != sha):
+            raise ValueError("inconsistent prior iOS execution evidence")
+        origin = "merge_group " if queue_reuse else ""
+        message = (f"{mode} check for {sha} uses execution at {previous['sha']} "
+                   f"({origin}run {previous['run_id']}, attempt {previous['attempt']}).")
+        if previous.get("conclusion") != "success":
+            raise ValueError(f"Prior iOS check did not pass. {message} "
+                             "Select Re-run all jobs for a fresh plan and test execution.")
+        return message
     if plan.get("run") != "true" or mode not in ("full", "smoke"):
         raise ValueError("missing or invalid test plan")
     for job in ("build", "tests") if mode == "full" else ("build",):
@@ -207,6 +251,8 @@ def validate_aggregate(event, needs, manifest, evidence, sha):
         raise ValueError("smoke must execute in one macOS job")
     if not isinstance(manifest, dict) or manifest.get("sha") != sha or manifest.get("mode") != mode:
         raise ValueError("manifest head or mode mismatch")
+    if manifest.get("ui_scope", "all") != scope:
+        raise ValueError("unexpected UI coverage for this event")
     unit = unique_tests(manifest.get("unit"), "BeidTests")
     ui = unique_tests(manifest.get("ui"), "BeidUITests")
     unit_skips = validate_unit_skips(manifest.get("unit_skips"), unit)
@@ -218,19 +264,36 @@ def validate_aggregate(event, needs, manifest, evidence, sha):
         unit_skips = [test for test in unit_skips if test in unit]
         lanes = {"build": unit + manifest["smoke"]}
     else:
+        ui = selected_full_ui(ui, scope)
         ui_lanes = ui_shard_lanes(manifest.get("shards"))
+        if scope == "release-gate" and len(ui_lanes) != 2:
+            raise ValueError("release UI gate requires exactly two shards")
         if Counter(test for shard in ui_lanes.values() for test in shard) != Counter(ui):
             raise ValueError("UI shard union has a gap or duplicate")
         lanes = {"unit": unit, **ui_lanes}
     if evidence.keys() != lanes.keys():
         raise ValueError(f"missing or extra lane artifacts: expected={sorted(lanes)}, actual={sorted(evidence)}")
     all_cases = []
+    recoveries = recoveries or {}
+    # Only the first attempt of a pull request's 18-test release gate may
+    # recover; merge queues, full, nightly and delivery runs fail first time.
+    if recoveries and (scope != "release-gate" or event != "pull_request" or attempt != 1
+                       or not recoveries.keys() <= lanes.keys()):
+        raise ValueError("unexpected retry outside the first attempt of a release gate pull request")
     for lane, expected in lanes.items():
-        all_cases.extend(validate_lane(expected, evidence[lane], skips + unit_skips))
+        if lane in recoveries:
+            from scripts.ios_recovery import verified_folder
+            all_cases.extend(verified_folder(recoveries[lane], expected, skips + unit_skips,
+                                             run_id=run_id, sha=sha))
+        else:
+            all_cases.extend(validate_lane(expected, evidence[lane], skips + unit_skips))
     executed = [identifier for identifier, result, _ in all_cases if result == "Passed"]
     if mode == "full" and set(executed) - set(unit) != set(ui) - set(skips):
         raise ValueError("executed iPhone UI union mismatch")
-    return (f"{mode}: all {len(all_cases)} cases accounted for; "
+    coverage = f" (release gate, {len(ui)} UI tests)" if scope == "release-gate" else ""
+    if recoveries:
+        coverage += f" (first failures retained, recovered lanes: {', '.join(sorted(recoveries))})"
+    return (f"{mode}{coverage}: all {len(all_cases)} cases accounted for; "
             f"BeidTests: {len(unit) - len(unit_skips)} passed, {len(unit_skips)} skipped.")
 
 
@@ -399,6 +462,8 @@ def main() -> int:
     aggregate.add_argument("--attempt", type=int, required=True)
     aggregate.add_argument("--sha", required=True)
     aggregate.add_argument("--summary", type=Path, required=True)
+    for child in (shards, aggregate):
+        child.add_argument("--full-ui-set", choices=("all", "release-gate"))
     for command in ("arguments", "verify"):
         child = sub.add_parser(command)
         child.add_argument("--mode", required=True)
@@ -436,10 +501,12 @@ def main() -> int:
             smoke = parse_smoke_list(DEFAULT_LIST.read_text())
             validate_sources(smoke, Path("ios/BeidUITests"))
             duration_data = json.loads(args.durations.read_text())
-            manifest = {"sha": args.sha, "mode": args.mode,
+            scope = (args.full_ui_set or "all") if args.mode == "full" else "all"
+            selected = selected_full_ui(enumerated["BeidUITests"], scope)
+            manifest = {"sha": args.sha, "mode": args.mode, "ui_scope": scope,
                         "unit": enumerated["BeidTests"], "ui": enumerated["BeidUITests"],
                         "iphone_skips": skips, "unit_skips": unit_skips, "smoke": smoke,
-                        "shards": shard_tests(enumerated["BeidUITests"], duration_data["seconds"], args.count)}
+                        "shards": shard_tests(selected, duration_data["seconds"], args.count)}
             args.output.write_text(json.dumps(manifest, indent=2) + "\n")
             return 0
         if args.command in ("lane-arguments", "verify-lane"):
@@ -486,22 +553,51 @@ def main() -> int:
                     raise ValueError("missing or invalid build attempt")
                 if "build" not in latest or latest["build"][0] != build_attempt:
                     raise ValueError(f"missing evidence for build attempt {build_attempt}")
+                if build_attempt != args.attempt:
+                    raise ValueError(f"build evidence is from attempt {build_attempt}, not attempt {args.attempt}; "
+                                     "select Re-run all jobs")
 
             # Select folders before reading results so missing or failed evidence
             # from the latest attempt cannot be replaced by an older success.
-            evidence, manifest = {}, None
+            # One verdict uses one attempt: lanes retained from an earlier
+            # attempt are never combined with lanes executed in this one.
+            evidence, manifest, recoveries = {}, None, {}
             for lane, (attempt, folder) in latest.items():
-                # Rerunning the build also reruns all jobs that depend on it.
-                if attempt < build_attempt:
-                    raise ValueError(f"evidence for {lane} predates build attempt {build_attempt}")
+                if attempt != args.attempt:
+                    raise ValueError(f"evidence for {lane} is from attempt {attempt}, not attempt {args.attempt}; "
+                                     "select Re-run all jobs")
                 if lane == "build":
                     manifest = json.loads((folder / "manifest.json").read_text())
+                    # Old build artifacts lack the scope field. New artifacts
+                    # must bind both complete inventories to the built bundles.
+                    if args.full_ui_set is not None or "ui_scope" in manifest:
+                        compiled = parse_enumeration(json.loads((folder / "enumerated-tests.json").read_text()))
+                        if (compiled["BeidTests"] != unique_tests(manifest["unit"], "BeidTests")
+                                or compiled["BeidUITests"] != unique_tests(manifest["ui"], "BeidUITests")):
+                            raise ValueError("manifest differs from the compiled test inventory")
+                if (folder / "test-recovery.json").exists():
+                    # Recovery exists only within the first attempt of a run.
+                    if args.attempt != 1 or not (folder / "test-first-failures.json").is_file():
+                        raise ValueError("missing first failure or recovery on a later attempt")
+                    recoveries[lane] = folder
+                    evidence[lane] = None
+                elif (folder / "test-first-failures.json").exists():
+                    raise ValueError("first failure has no validated recovery")
                 if (folder / "test-tree.json").exists():
                     evidence[lane] = json.loads((folder / "test-tree.json").read_text())
-            message = validate_aggregate(args.event_name, needs, manifest, evidence, args.sha)
+            message = validate_aggregate(args.event_name, needs, manifest, evidence, args.sha,
+                                         ref=os.environ.get("GITHUB_REF"), full_ui_set=args.full_ui_set or "all",
+                                         recoveries=recoveries, attempt=args.attempt,
+                                         run_id=os.environ.get("GITHUB_RUN_ID"))
             print(message)
             with args.summary.open("a", encoding="utf-8") as output:
                 output.write(f"\n### iOS simulator aggregate\n\n{message}\n")
+                previous = needs["plan"]["outputs"].get("previous")
+                if args.event_name == "push" and previous:
+                    source = json.loads(previous)
+                    run_url = (f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+                               f"/actions/runs/{source['run_id']}/attempts/{source['attempt']}")
+                    output.write(f"\n[Full merge-queue execution]({run_url})\n")
             return 0
         tests = parse_smoke_list(args.list.read_text(encoding="utf-8"))
         if args.command == "arguments":
@@ -526,6 +622,9 @@ def main() -> int:
                 print(line.strip())
         return 0
     except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+        if args.command == "aggregate" and str(error).startswith("Prior iOS check did not pass."):
+            with args.summary.open("a", encoding="utf-8") as output:
+                output.write(f"\n{error}\n")
         print(f"iOS UI evidence failed: {error}", file=sys.stderr)
         return 1
 

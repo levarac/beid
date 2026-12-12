@@ -1,0 +1,24 @@
+{
+  "sha": "cccccccccccccccccccccccccccccccccccccccc",
+  "mode": "full",
+  "ui_scope": "all",
+  "arch": "arm64",
+  "xcode": "Xcode 27.2",
+  "sdk": "27.2",
+  "unit": ["BeidTests/RecordsTests/testLoad"],
+  "ui": [
+    "BeidUITests/RecordsTests/testOpen",
+    "BeidUITests/RecordsTests/testReopen",
+    "BeidUITests/RecordsTests/testTabletLayout",
+    "BeidUITests/AccountTests/testSettings"
+  ],
+  "iphone_skips": ["BeidUITests/RecordsTests/testTabletLayout"],
+  "shards": [
+    [
+      "BeidUITests/RecordsTests/testOpen",
+      "BeidUITests/RecordsTests/testReopen",
+      "BeidUITests/RecordsTests/testTabletLayout"
+    ],
+    ["BeidUITests/AccountTests/testSettings"]
+  ]
+}
