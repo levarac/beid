@@ -21,6 +21,8 @@ final class DiagnosticsQueue {
   private struct Consent: Codable {
     let trial: DiagnosticsTrial
     let debugID: UUID
+    // Local only. A new trial must not expose the same boot-relative clock.
+    var monotonicOrigin: Int64
     var nextSequence: Int64 = 1
     var dropped: Int64 = 0
   }
@@ -98,12 +100,19 @@ final class DiagnosticsQueue {
     files = fileManager
     encoder.outputFormatting = [.sortedKeys]
     if let data = try? Data(contentsOf: consentURL),
-      let saved = try? JSONDecoder().decode(Consent.self, from: data),
+      var saved = try? JSONDecoder().decode(Consent.self, from: data),
+      saved.monotonicOrigin >= 0,
       !files.fileExists(atPath: marker(for: saved.trial).path)
     {
+      let now = clock()
+      // A reboot can move the local clock behind the previous origin.
+      if now.monotonic < saved.monotonicOrigin {
+        saved.monotonicOrigin = now.monotonic
+        try? persist(saved)
+      }
       consent = saved
       restoreBatches(for: saved.debugID)
-      prune(now: clock().wall, incomingBytes: 0)
+      prune(now: now.wall, incomingBytes: 0)
     }
   }
 
@@ -122,7 +131,7 @@ final class DiagnosticsQueue {
     let trial = try validatedTrial(code: code)
     try revoke()
     try prepareDirectory(directory)
-    let newConsent = Consent(trial: trial, debugID: UUID())
+    let newConsent = Consent(trial: trial, debugID: UUID(), monotonicOrigin: clock().monotonic)
     try persist(newConsent)
     consent = newConsent
   }
@@ -172,8 +181,10 @@ final class DiagnosticsQueue {
     if let correction = clockCorrection, !correction.isUsable(at: timestamp) {
       setClockCorrection(nil)
     }
+    guard timestamp.monotonic >= current.monotonicOrigin else { return false }
+    let elapsed = timestamp.monotonic - current.monotonicOrigin
     guard let event = DiagnosticsWireEvent(
-      observation, sequence: current.nextSequence, timestamp: timestamp, trial: current.trial
+      observation, sequence: current.nextSequence, wall: timestamp.wall, elapsed: elapsed, trial: current.trial
     ), let encodedEvent = try? encoder.encode(event) else { return false }
     if let draft,
       timestamp.needsNewAnchor(relativeTo: draft.wire.anchor) || !draft.fits(eventSize: encodedEvent.count, limit: batchByteLimit)
@@ -184,7 +195,7 @@ final class DiagnosticsQueue {
     if draft == nil {
       let batch = DiagnosticsWireBatch(
         runID: current.trial.runID, debugID: current.debugID, metadata: metadata,
-        anchor: timestamp, correction: clockCorrection, droppedEvents: current.dropped
+        anchor: timestamp, elapsed: elapsed, correction: clockCorrection, droppedEvents: current.dropped
       )
       guard let envelope = try? encoder.encode(batch) else { return false }
       // Reserve space for the largest nonnegative count after queue eviction.

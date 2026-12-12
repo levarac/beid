@@ -132,10 +132,10 @@ struct DiagnosticsWireEvent: Encodable {
   private var last_seen_ms: Int64?
   private var reason: String?
 
-  init?(_ observation: DiagnosticsObservation, sequence: Int64, timestamp: DiagnosticsTimestamp, trial: DiagnosticsTrial) {
+  init?(_ observation: DiagnosticsObservation, sequence: Int64, wall: Int64, elapsed: Int64, trial: DiagnosticsTrial) {
     self.seq = sequence
-    self.wall_ms = timestamp.wall
-    self.monotonic_ms = timestamp.monotonic
+    self.wall_ms = wall
+    self.monotonic_ms = elapsed
     kind = ""
     switch observation {
     case .lifecycle(let lifecycle):
@@ -178,7 +178,8 @@ struct DiagnosticsMetadata {
 
 struct DiagnosticsWireBatch: Encodable {
   struct Clock: Encodable {
-    let timestamp: DiagnosticsTimestamp
+    let wall: Int64
+    let elapsed: Int64
     let correction: DiagnosticsClockCorrection?
 
     private enum CodingKeys: String, CodingKey {
@@ -187,8 +188,8 @@ struct DiagnosticsWireBatch: Encodable {
 
     func encode(to encoder: Encoder) throws {
       var values = encoder.container(keyedBy: CodingKeys.self)
-      try values.encode(timestamp.wall, forKey: .wall_ms)
-      try values.encode(timestamp.monotonic, forKey: .monotonic_ms)
+      try values.encode(wall, forKey: .wall_ms)
+      try values.encode(elapsed, forKey: .monotonic_ms)
       try values.encode(correction?.offset, forKey: .offset_ms)
       try values.encode(correction?.uncertainty, forKey: .uncertainty_ms)
     }
@@ -199,6 +200,7 @@ struct DiagnosticsWireBatch: Encodable {
   let debugID: UUID
   let metadata: DiagnosticsMetadata
   let anchor: DiagnosticsTimestamp
+  let elapsed: Int64
   let correction: DiagnosticsClockCorrection?
   var droppedEvents: Int64
   var events: [DiagnosticsWireEvent] = []
@@ -217,7 +219,7 @@ struct DiagnosticsWireBatch: Encodable {
     try values.encode(metadata.osVersion, forKey: .os_version)
     try values.encode(metadata.appBuild, forKey: .app_build)
     try values.encode(metadata.sourceSHA, forKey: .source_sha)
-    try values.encode(Clock(timestamp: anchor, correction: correction), forKey: .clock_sync)
+    try values.encode(Clock(wall: anchor.wall, elapsed: elapsed, correction: correction), forKey: .clock_sync)
     try values.encode(droppedEvents, forKey: .dropped_events)
     try values.encode(events, forKey: .events)
   }
