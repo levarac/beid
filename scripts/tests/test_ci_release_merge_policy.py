@@ -201,3 +201,20 @@ class ReleaseMergePolicyTest(unittest.TestCase):
                          "|| (github.event_name == 'merge_group' && needs.ios.result != 'success') }}")
         verify = named_step(caller, "merge-policy", "Verify release check results")
         self.assertEqual(verify["env"]["POLICY_JOB_STATUS"], "${{ job.status }}")
+
+    def test_reopened_pr_uses_workflow_policy_source_and_verifies_the_pr_checkout(self):
+        caller = workflow_data((WORKFLOWS / "release-merge-policy.yml").read_text())
+        source = named_step(caller, "merge-policy", "Check out policy source")
+        tested = named_step(caller, "merge-policy", "Check out tested revision")
+        verify = named_step(caller, "merge-policy", "Verify release check results")
+        self.assertEqual(source["with"]["ref"], "${{ github.workflow_sha }}")
+        self.assertEqual(tested["with"]["ref"], "${{ github.event.pull_request.head.sha || github.sha }}")
+        self.assertNotEqual(source["with"]["path"], tested["with"]["path"])
+        self.assertEqual(verify["working-directory"], source["with"]["path"])
+        self.assertEqual(verify["env"]["POLICY_CHECKOUT_SHA"], "${{ steps." + tested["id"] + ".outputs.commit }}")
+
+        event = {**self.event("pull_request"), "action": "reopened"}
+        receipts = self.receipts("pull_request")
+        self.assertIn(PR_HEAD, self.verify("pull_request", receipts, event=event))
+        with self.assertRaisesRegex(ValueError, "policy checkout differs"):
+            self.verify("pull_request", receipts, event=event, checkout_sha=EVENT_SHA)

@@ -51,14 +51,23 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check out policy source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: policy-source
+          persist-credentials: false
+      - name: Check out tested revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        id: tested-revision
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: tested-revision
           persist-credentials: false
       - name: Verify release check results
+        working-directory: policy-source
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           POLICY_JOB_STATUS: ${{ job.status }}
-        run: |
-          POLICY_CHECKOUT_SHA="$(git rev-parse --verify HEAD)"
-          POLICY_CHECKOUT_SHA="$POLICY_CHECKOUT_SHA" python3 -m scripts.ci_release_merge_policy
+          POLICY_CHECKOUT_SHA: ${{ steps.tested-revision.outputs.commit }}
+        run: python3 -m scripts.ci_release_merge_policy

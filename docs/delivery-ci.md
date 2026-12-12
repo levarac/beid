@@ -513,8 +513,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   checks and the lab CLI check at the PR head. iOS smoke reports separately.
   Merge groups require those same checks plus verified results for all unit tests
   and the 17 release UI tests on `merge_group.head_sha`. The policy checks it
-  against `github.sha` and the observed checked-out commits. It accepts only explicit
-  path skips backed by successful classification and requires the lab CLI
+  against `github.sha` and the observed checked-out commits. The verifier runs
+  from the workflow revision and checks the tested revision separately. It
+  accepts only explicit path skips backed by successful classification and requires the lab CLI
   and iOS checks to run for every group. Configure the ruleset separately
   with GitHub Actions as the check source and code-owner approval for CI changes.
   The PR trigger does not include `edited`, because title or body edits would
