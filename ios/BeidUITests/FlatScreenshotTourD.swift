@@ -26,6 +26,20 @@ final class FlatScreenshotTourD: XCTestCase {
     app.buttons["home.account"].assertHittable()
   }
 
+  func testAccountHidesTrialEnrollmentWhenUploadIsUnavailable() {
+    openAccount()
+    let list = app.collectionViews.firstMatch
+    let unavailable = app.staticTexts["Uploads are unavailable in this build."]
+    for _ in 0..<6 {
+      if unavailable.isHittable { break }
+      list.swipeUp()
+    }
+    XCTAssertTrue(unavailable.isHittable)
+    XCTAssertFalse(app.descendants(matching: .any)["account.diagnostics.trial-code"].exists)
+    XCTAssertFalse(app.buttons["account.diagnostics.enable"].exists)
+    XCTAssertFalse(app.buttons["account.diagnostics.revoke"].exists)
+  }
+
   func testAccountPushedScreenUsesNativeBackInTheSameBar() {
     openAccount()
     let accountBar = app.navigationBars["Account"]

@@ -4,11 +4,48 @@
 import Combine
 import Foundation
 
+struct DiagnosticsEnrollment {
+  let started: Int64
+  let ended: Int64
+  let uploadUntil: Int64
+  let sample: DiagnosticsClockCorrection
+
+  func contains(wall: Int64, correction: DiagnosticsClockCorrection) -> Bool {
+    let (utc, overflow) = wall.addingReportingOverflow(correction.offset)
+    guard !overflow, utc >= started, utc < ended, correction.uncertainty >= 0 else { return false }
+    return utc - started >= correction.uncertainty && ended - utc > correction.uncertainty
+  }
+
+  // The accepted interval must contain the whole clock uncertainty range.
+  // The monotonic delta keeps a wall-clock adjustment from extending consent.
+  func remaining(at now: DiagnosticsTimestamp) -> Int64? {
+    guard started > 0, started < ended, ended <= 9_007_199_254_740_991,
+      ended - started <= 28_800_000, uploadUntil >= ended, uploadUntil - ended <= 86_400_000,
+      sample.uncertainty >= 0, sample.uncertainty < 28_800_000,
+      now.monotonic >= sample.sampledAt.monotonic, !now.needsNewAnchor(relativeTo: sample.sampledAt)
+    else { return nil }
+    let elapsed = now.monotonic - sample.sampledAt.monotonic
+    let (anchor, overflow) = sample.sampledAt.wall.addingReportingOverflow(sample.offset)
+    guard !overflow, anchor > 0, anchor <= ended, elapsed < ended - anchor else { return nil }
+    let utc = anchor + elapsed
+    guard utc - sample.uncertainty >= started, utc + sample.uncertainty < ended else { return nil }
+    return ended - utc - sample.uncertainty
+  }
+}
+
 @MainActor
 final class DiagnosticsController: ObservableObject {
   typealias Upload = @MainActor (Data) async throws -> Int
 
-  enum StopReason { case authorization, unknownTrial, expired, limit, cleanup }
+  typealias Enroll = @MainActor (UUID) async throws -> DiagnosticsEnrollment
+
+  enum StopReason { case authorization, unknownTrial, expired, limit, cleanup, unavailable }
+  @Published private(set) var isChecking = false
+  var refreshClock: (@MainActor () async -> Void)?
+  private let enroll: Enroll?
+  private var enrollment: DiagnosticsEnrollment?
+  private var checkID: UUID?
+  private var deadline: Task<Void, Never>?
   @Published private(set) var stopReason: StopReason?
   @Published private(set) var isEnabled: Bool
   private let queue: DiagnosticsQueue
@@ -21,33 +58,103 @@ final class DiagnosticsController: ObservableObject {
   private var isForeground = false
   private var radarAliases: [String: (alias: DiagnosticsAlias, lastSeen: Int64)] = [:]
 
-  init(queue: DiagnosticsQueue, upload: Upload?) {
+  init(queue: DiagnosticsQueue, enroll: Enroll? = nil, upload: Upload?) {
     self.queue = queue
     self.upload = upload
-    isEnabled = queue.isEnabled && upload != nil
-    if upload == nil && queue.isEnabled {
+    self.enroll = enroll
+    isEnabled = false
+    guard let runID = queue.runID else { return }
+    guard canUpload else {
       do { try queue.revoke() } catch { stopReason = .cleanup }
+      return
+    }
+    // A restored queue may not record or drain until its grant is rechecked.
+    let id = beginCheck()
+    Task { [weak self] in
+      guard let self, checkID == id else { return }
+      do {
+        try await activate(runID: runID, code: nil, id: id)
+      } catch {
+        guard queue.runID == runID, !isEnabled else { return }
+        stop(.unavailable)
+      }
     }
   }
 
-  var canUpload: Bool { upload != nil }
-  var consentGeneration: UUID? { queue.generation }
+  var canUpload: Bool { upload != nil && enroll != nil }
+  var consentGeneration: UUID? { isEnabled ? queue.generation : nil }
 
-  func enable(code: String) throws {
+  private func beginCheck() -> UUID {
+    let id = UUID()
+    checkID = id
+    isChecking = true
+    return id
+  }
+
+  func enable(code: String) async throws {
     guard canUpload else { throw DiagnosticsQueue.Failure.uploadUnavailable }
-    guard !isEnabled else { return }
-    do {
-      try queue.enable(code: code)
-    } catch {
-      isEnabled = queue.isEnabled
-      throw error
+    guard !isEnabled, !isChecking else { return }
+    let trial = try queue.validatedTrial(code: code)
+    try await activate(runID: trial.runID, code: code, id: beginCheck())
+  }
+
+  private func activate(runID: UUID, code: String?, id: UUID) async throws {
+    defer {
+      if id == checkID {
+        checkID = nil
+        isChecking = false
+      }
     }
+    guard let enroll else { throw DiagnosticsQueue.Failure.uploadUnavailable }
+    let approval = try await enroll(runID)
+    try Task.checkCancellation()
+    guard checkID == id, let remaining = approval.remaining(at: queue.now) else {
+      throw DiagnosticsQueue.Failure.inactiveTrial
+    }
+    if let code { try queue.enable(code: code) }
+    guard queue.runID == runID else { throw DiagnosticsQueue.Failure.inactiveTrial }
+    enrollment = approval
+    queue.setClockCorrection(approval.sample)
     stopReason = nil
     isEnabled = true
+    deadline = Task { [weak self] in
+      do {
+        let lead = min(15_000, remaining / 2)
+        try await Task.sleep(for: .milliseconds(remaining - lead))
+        self?.flush()
+        try await Task.sleep(for: .milliseconds(lead))
+        if !Task.isCancelled { self?.stop(.expired) }
+      } catch { return }
+    }
     startCadence()
+    if isForeground { drain() }
+  }
+
+  private func stop(_ reason: StopReason) {
+    do {
+      try revoke()
+      stopReason = reason
+    } catch {
+      stopReason = .cleanup
+    }
+  }
+
+  private func active(at time: DiagnosticsTimestamp) -> Bool {
+    guard isEnabled else { return false }
+    guard enrollment?.remaining(at: time) != nil else {
+      queue.seal()
+      stop(.expired)
+      return false
+    }
+    return true
   }
 
   func revoke() throws {
+    checkID = nil
+    isChecking = false
+    deadline?.cancel()
+    deadline = nil
+    enrollment = nil
     stopReason = nil
     isEnabled = false
     cadence?.cancel()
@@ -59,10 +166,32 @@ final class DiagnosticsController: ObservableObject {
     try queue.revoke()
   }
 
-  func record(_ event: DiagnosticsObservation) {
-    guard isEnabled else { return }
-    queue.record(event)
+  @discardableResult
+  func record(_ event: DiagnosticsObservation) -> Bool {
+    let now = queue.now
+    guard active(at: now), let enrollment else { return false }
+    guard let correction = queue.clockCorrection, correction.isUsable(at: now),
+      enrollment.contains(wall: now.wall, correction: correction)
+    else {
+      queue.seal()
+      return false
+    }
+    if case .lastDetectionUpdated(_, let wall, _) = event,
+      wall > now.wall || !enrollment.contains(wall: wall, correction: correction)
+    {
+      queue.seal()
+      return false
+    }
+    // The receiver reconstructs UTC from the batch anchor and the monotonic delta.
+    // A small wall-clock adjustment can put that time outside the trial.
+    if let anchor = queue.draftAnchor,
+      !enrollment.contains(wall: anchor.wall + (now.monotonic - anchor.monotonic), correction: correction)
+    {
+      queue.seal()
+    }
+    let accepted = queue.record(event, at: now)
     if isForeground && queue.hasSealedBatch { drain() }
+    return accepted
   }
 
   func recordLastDetection(
@@ -74,6 +203,10 @@ final class DiagnosticsController: ObservableObject {
       return
     }
     let wall = Int64(timestamp.timeIntervalSince1970 * 1_000)
+    guard record(.lastDetectionUpdated(alias, wall: wall, reason: reason)) else {
+      radarAliases.removeValue(forKey: displayID)
+      return
+    }
     // This short-lived association stays in memory with the live radar.
     if radarAliases[displayID] == nil, radarAliases.count >= 512,
       let oldest = radarAliases.min(by: { $0.value.lastSeen < $1.value.lastSeen })?.key
@@ -81,7 +214,6 @@ final class DiagnosticsController: ObservableObject {
       radarAliases.removeValue(forKey: oldest)
     }
     radarAliases[displayID] = (alias, wall)
-    record(.lastDetectionUpdated(alias, wall: wall, reason: reason))
   }
 
   func recordRadarProjection(from previous: Set<String>, to current: Set<String>) {
@@ -118,7 +250,7 @@ final class DiagnosticsController: ObservableObject {
   }
 
   func flush() {
-    guard isEnabled else { return }
+    guard active(at: queue.now) else { return }
     queue.seal()
     drain()
   }
@@ -132,16 +264,30 @@ final class DiagnosticsController: ObservableObject {
   private func startCadence() {
     guard isForeground, cadence == nil else { return }
     cadence = Task { [weak self] in
+      guard !Task.isCancelled, self?.isEnabled == true, self?.isForeground == true else { return }
+      await self?.refreshClockIfNeeded()
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(30)) } catch { return }
         guard let self else { return }
         self.flush()
+        guard self.isEnabled, self.isForeground else { return }
+        await self.refreshClockIfNeeded()
       }
     }
   }
 
+  private func refreshClockIfNeeded() async {
+    let now = queue.now
+    if let correction = queue.clockCorrection, correction.isUsable(at: now),
+      now.monotonic - correction.sampledAt.monotonic < 240_000
+    { return }
+    await refreshClock?()
+  }
+
+  private func activeBeforeDispatch() -> Bool { active(at: queue.now) }
+
   private func drain() {
-    guard request == nil, let upload, let generation = queue.generation,
+    guard active(at: queue.now), request == nil, let upload, let generation = queue.generation,
       ProcessInfo.processInfo.systemUptime >= retryAfter,
       let batch = queue.nextBatch(sealingDraft: false)
     else { return }
@@ -149,6 +295,7 @@ final class DiagnosticsController: ObservableObject {
     requestID = id
     request = Task { [weak self] in
       guard self?.queue.generation == generation, self?.requestID == id, !Task.isCancelled else { return }
+      guard self?.activeBeforeDispatch() == true else { return }
       let status = try? await upload(batch.body)
       guard let self, !Task.isCancelled, queue.generation == generation, requestID == id else { return }
       request = nil
@@ -161,12 +308,7 @@ final class DiagnosticsController: ObservableObject {
       default: nil
       }
       if let terminal {
-        do {
-          try revoke()
-          stopReason = terminal
-        } catch {
-          stopReason = .cleanup
-        }
+        stop(terminal)
         return
       }
       let retry = status.map { $0 == 429 || (500...599).contains($0) } ?? true
@@ -203,8 +345,28 @@ final class DiagnosticsTransport: NSObject, URLSessionTaskDelegate {
   }
 
   func upload(_ body: Data) async throws -> Int {
+    try await post(body, to: endpoint).1.statusCode
+  }
+
+  struct Window: Decodable {
+    let started_ms: Int64
+    let ended_ms: Int64
+    let upload_until_ms: Int64
+  }
+
+  func check(_ runID: UUID) async throws -> (Window, String) {
+    let body = try JSONEncoder().encode(["run_id": runID.uuidString.lowercased()])
+    let url = endpoint.deletingLastPathComponent().appendingPathComponent("enrollment")
+    let (data, response) = try await post(body, to: url)
+    guard response.statusCode == 200, let date = response.value(forHTTPHeaderField: "Date") else {
+      throw DiagnosticsQueue.Failure.inactiveTrial
+    }
+    return (try JSONDecoder().decode(Window.self, from: data), date)
+  }
+
+  private func post(_ body: Data, to url: URL) async throws -> (Data, HTTPURLResponse) {
     try Task.checkCancellation()
-    var request = URLRequest(url: endpoint, timeoutInterval: 15)
+    var request = URLRequest(url: url, timeoutInterval: 15)
     request.httpMethod = "POST"
     request.httpBody = body
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -216,9 +378,9 @@ final class DiagnosticsTransport: NSObject, URLSessionTaskDelegate {
     config.urlCache = nil
     let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     defer { session.invalidateAndCancel() }
-    let (_, response) = try await session.data(for: request)
+    let (data, response) = try await session.data(for: request)
     guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-    return response.statusCode
+    return (data, response)
   }
 
   func urlSession(

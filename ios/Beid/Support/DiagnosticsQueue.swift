@@ -15,6 +15,7 @@ final class DiagnosticsQueue {
     case invalidTrialCode
     case revokedTrial
     case uploadUnavailable
+    case inactiveTrial
   }
 
   private struct Consent: Codable {
@@ -57,7 +58,8 @@ final class DiagnosticsQueue {
   private var consent: Consent?
   private var pending: [StoredBatch] = []
   private var draft: Draft?
-  private var clockCorrection: DiagnosticsClockCorrection?
+  private(set) var clockCorrection: DiagnosticsClockCorrection?
+  var draftAnchor: DiagnosticsTimestamp? { draft?.wire.anchor }
 
   var isEnabled: Bool { consent != nil }
   var generation: UUID? { consent?.debugID }
@@ -105,11 +107,19 @@ final class DiagnosticsQueue {
     }
   }
 
-  func enable(code: String) throws {
+  var runID: UUID? { consent?.trial.runID }
+  var now: DiagnosticsTimestamp { clock() }
+
+  func validatedTrial(code: String) throws -> DiagnosticsTrial {
     guard let trial = DiagnosticsTrial(code: code) else { throw Failure.invalidTrialCode }
     guard !files.fileExists(atPath: marker(for: trial).path), consent?.trial.runID != trial.runID else {
       throw Failure.revokedTrial
     }
+    return trial
+  }
+
+  func enable(code: String) throws {
+    let trial = try validatedTrial(code: code)
     try revoke()
     try prepareDirectory(directory)
     let newConsent = Consent(trial: trial, debugID: UUID())
@@ -156,9 +166,9 @@ final class DiagnosticsQueue {
   }
 
   @discardableResult
-  func record(_ observation: DiagnosticsObservation) -> Bool {
+  func record(_ observation: DiagnosticsObservation, at instant: DiagnosticsTimestamp? = nil) -> Bool {
     guard let current = consent else { return false }
-    let timestamp = clock()
+    let timestamp = instant ?? clock()
     if let correction = clockCorrection, !correction.isUsable(at: timestamp) {
       setClockCorrection(nil)
     }

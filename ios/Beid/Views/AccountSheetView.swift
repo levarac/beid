@@ -178,6 +178,7 @@ struct AccountSheetView: View {
 private struct ShareDiagnosticsSection: View {
   @ObservedObject var diagnostics: DiagnosticsController
   @State private var trialCode = ""
+  @State private var activation: Task<Void, Never>?
   @State private var errorMessage: LocalizedStringKey?
 
   var body: some View {
@@ -193,8 +194,15 @@ private struct ShareDiagnosticsSection: View {
       }
       .accessibilityIdentifier("account.diagnostics.status")
 
-      Text("Share Bluetooth detection and stop times, temporary IDs from this diagnostic run, and your device model and app version with Levarac’s diagnostic server. Data expires after 90 days and is automatically deleted. You can stop sharing at any time.")
-        .foregroundStyle(DS.Color.textSecondary)
+      Group {
+        Text("Levarac uses diagnostics to compare Bluetooth activity across devices in your group. Sharing is optional and starts off.")
+        Text("When you turn sharing on or reopen the app with sharing enabled, beid sends the run ID to Levarac to check the trial dates. Your code’s secret key stays on this device.")
+        Text("While sharing is on, beid sends temporary names and IDs for this run, detection and stop times, signal strength, Bluetooth read results, relay status, recording windows and when devices appear on or leave the radar.")
+        Text("It also sends your device model, OS version, app build and source revision, clock offset and uncertainty, whether the app is in the foreground or background, and counts of missing events. Cloudflare handles your IP address when you connect.")
+        Text("Unsent data stays on this device for up to 24 hours. Turning sharing off clears it and ends your diagnostic ID. This device keeps a hash of the run ID to prevent reuse.")
+        Text("Levarac retains data it has received for 90 days from first receipt. To share again, ask support for a new code for the whole group. Everyone gets a new diagnostic ID and new temporary names.")
+      }
+      .foregroundStyle(DS.Color.textSecondary)
       if !diagnostics.canUpload {
         Text("Uploads are unavailable in this build.")
           .foregroundStyle(DS.Color.textSecondary)
@@ -203,14 +211,30 @@ private struct ShareDiagnosticsSection: View {
       if diagnostics.isEnabled {
         Button("Turn off sharing", role: .destructive) { revoke() }
           .accessibilityIdentifier("account.diagnostics.revoke")
-      } else {
+      } else if diagnostics.canUpload {
         SecureField("Trial code", text: $trialCode)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
           .accessibilityIdentifier("account.diagnostics.trial-code")
-        Button("Turn on sharing") { enable() }
-          .disabled(trialCode.isEmpty)
+        Button("Turn on sharing") {
+          activation = Task { await enable() }
+        }
+          .disabled(trialCode.isEmpty || diagnostics.isChecking)
           .accessibilityIdentifier("account.diagnostics.enable")
+      }
+      if let reason = diagnostics.stopReason {
+        Group {
+          switch reason {
+          case .unavailable: Text("Sharing stopped. The trial window couldn’t be verified.")
+          case .authorization: Text("Sharing stopped. This app build can’t send diagnostics.")
+          case .unknownTrial: Text("Sharing stopped. The trial code is no longer valid.")
+          case .expired: Text("Sharing stopped. The trial window has closed.")
+          case .limit: Text("Sharing stopped. The trial has reached its upload limit.")
+          case .cleanup: Text("Sharing stopped. Some diagnostics couldn’t be removed from this device.")
+          }
+        }
+        .foregroundStyle(DS.Color.textSecondary)
+        .accessibilityIdentifier("account.diagnostics.stop-reason")
       }
       if let errorMessage {
         Text(errorMessage)
@@ -218,14 +242,21 @@ private struct ShareDiagnosticsSection: View {
           .accessibilityIdentifier("account.diagnostics.error")
       }
     }
-    .onDisappear { trialCode = "" }
+    .onDisappear {
+      activation?.cancel()
+      trialCode = ""
+    }
   }
 
-  private func enable() {
+  private func enable() async {
     defer { trialCode = "" }
     do {
-      try diagnostics.enable(code: trialCode.trimmingCharacters(in: .whitespacesAndNewlines))
+      try await diagnostics.enable(code: trialCode.trimmingCharacters(in: .whitespacesAndNewlines))
       errorMessage = nil
+    } catch DiagnosticsQueue.Failure.inactiveTrial {
+      errorMessage = "The trial isn’t active. Check the time and code with support."
+    } catch DiagnosticsQueue.Failure.revokedTrial {
+      errorMessage = "This run has ended on this device. Ask support for a new code for the whole group."
     } catch DiagnosticsQueue.Failure.invalidTrialCode {
       errorMessage = "Enter the complete trial code."
     } catch {

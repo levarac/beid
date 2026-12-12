@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BeidSharedKit
 import Darwin
 import SwiftUI
 import UIKit
@@ -60,6 +61,9 @@ struct BeidApp: App {
       .onAppear {
         coordinator.sensingCoordinator.diagnostics = diagnostics
         coordinator.clockPreflight.diagnostics = diagnostics
+        diagnostics.refreshClock = { [weak clock = coordinator.clockPreflight] in
+          await clock?.check(force: true)
+        }
       }
       .onChange(of: scenePhase, initial: true) { _, phase in
         if phase == .active { diagnostics.setForeground(true) }
@@ -118,8 +122,23 @@ private extension DiagnosticsController {
       origin: bundle.object(forInfoDictionaryKey: "BeidDiagnosticsOrigin") as? String,
       writeToken: bundle.object(forInfoDictionaryKey: "BeidDiagnosticsWriteToken") as? String
     )
-    return DiagnosticsController(queue: queue, upload: transport.map { transport in
-      { body in try await transport.upload(body) }
-    })
+    guard let transport else { return DiagnosticsController(queue: queue, upload: nil) }
+    return DiagnosticsController(queue: queue, enroll: { runID in
+      let before = DiagnosticsTimestamp.now()
+      let (window, header) = try await transport.check(runID)
+      let after = DiagnosticsTimestamp.now()
+      guard let sample = BeidSharedKit.clock.clockOffsetSampleFromHttpDate(
+        requestWallMillis: before.wall, requestMonotonicMillis: before.monotonic,
+        responseMonotonicMillis: after.monotonic, dateHeader: header
+      ) else { throw DiagnosticsQueue.Failure.inactiveTrial }
+      let width = sample.highMillis - sample.lowMillis
+      return DiagnosticsEnrollment(
+        started: window.started_ms, ended: window.ended_ms, uploadUntil: window.upload_until_ms,
+        sample: DiagnosticsClockCorrection(
+          sampledAt: .init(wall: sample.wallAtMillis, monotonic: sample.monotonicAtMillis),
+          offset: -(sample.lowMillis + width / 2), uncertainty: (width + 1) / 2
+        )
+      )
+    }, upload: { body in try await transport.upload(body) })
   }
 }
