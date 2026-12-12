@@ -251,6 +251,8 @@ final class DiagnosticsController: ObservableObject {
   }
 
   func resetRadarAssociations() {
+    // Close visible aliases before the view can lose them. Opt-out disables recording before reset.
+    recordRadarProjection([])
     renderedAliases.removeAll()
     radarAliases.removeAll()
   }

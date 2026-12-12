@@ -491,6 +491,56 @@ final class DiagnosticsQueueTests: XCTestCase {
   }
 
   @MainActor
+  func testSessionResetClosesEachRenderedRadarAliasExactlyOnce() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in 202 }
+    controller.setForeground(true)
+    try await controller.enable(code: firstCode)
+    for (id, byte) in [("a", "11"), ("b", "22"), ("hidden", "33")] {
+      controller.recordLastDetection(
+        displayID: id, rpid: "01" + String(repeating: byte, count: 16), timestamp: Date(), reason: .detection
+      )
+    }
+    controller.recordRadarProjection(["a", "b"])
+    // The display has not yet rendered this replacement alias when sensing stops.
+    controller.recordLastDetection(displayID: "a", rpid: identity, timestamp: Date(), reason: .detection)
+    controller.resetRadarAssociations()
+    controller.recordRadarProjection([])
+    controller.resetRadarAssociations()
+
+    let rows = try events(XCTUnwrap(queue.nextBatch()))
+    let rendered = rows.filter { $0["kind"] as? String == "radar_peer_rendered" }
+      .compactMap { $0["peer_alias"] as? String }
+    let removed = rows.filter { $0["kind"] as? String == "radar_peer_removed" }
+      .compactMap { $0["peer_alias"] as? String }
+    XCTAssertEqual(Set(rendered).count, 2)
+    XCTAssertEqual(removed, rendered)
+    XCTAssertTrue(controller.isEnabled)
+    try controller.revoke()
+  }
+
+  @MainActor
+  func testSessionResetAfterOptOutCannotCarryRemovalsIntoAnotherTrial() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in 202 }
+    controller.setForeground(true)
+    try await controller.enable(code: firstCode)
+    controller.recordLastDetection(displayID: "a", rpid: identity, timestamp: Date(), reason: .detection)
+    controller.recordRadarProjection(["a"])
+    XCTAssertEqual(try events(XCTUnwrap(queue.nextBatch())).last?["kind"] as? String, "radar_peer_rendered")
+    try controller.revoke()
+    controller.resetRadarAssociations()
+    XCTAssertFalse(controller.isEnabled)
+    XCTAssertNil(queue.nextBatch())
+
+    try await controller.enable(code: secondCode)
+    controller.resetRadarAssociations()
+    controller.recordRadarProjection([])
+    XCTAssertNil(queue.nextBatch())
+    try controller.revoke()
+  }
+
+  @MainActor
   func testVisiblePeerRotationClosesTheRenderedAliasAndOpensItsReplacement() async throws {
     let queue = DiagnosticsQueue(directory: directory)
     let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in 202 }
