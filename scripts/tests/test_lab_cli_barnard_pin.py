@@ -33,6 +33,12 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(cli, version)
         self.assertEqual(40, len(revision))
 
+    def test_run_start_reports_the_resolved_barnard_version(self):
+        source = REPO_ROOT / "tools/beid-lab-cli/Sources/beid-lab-cli/main.swift"
+        version, _ = checker.cli_resolved(REPO_ROOT)
+        run_start = source.read_text(encoding="utf-8").split(".runStart,", 1)[1].split("])", 1)[0]
+        self.assertIn(f'"barnard": .string("{version}")', run_start)
+
     def test_a_version_under_another_package_is_not_mistaken_for_barnard(self):
         with sandbox() as root:
             path = root / checker.PROJECT_YML
@@ -60,6 +66,11 @@ class ReadingTest(unittest.TestCase):
                 checker.cli_pin(root)
 
 
+def next_patch(version: str) -> str:
+    prefix, patch = version.rsplit(".", 1)
+    return f"{prefix}.{int(patch) + 1}"
+
+
 class MainTest(unittest.TestCase):
     def test_the_real_tree_agrees(self):
         self.assertEqual(0, run(REPO_ROOT))
@@ -67,19 +78,21 @@ class MainTest(unittest.TestCase):
     def test_a_bumped_app_pin_is_caught(self):
         with sandbox() as root:
             path = root / checker.PROJECT_YML
-            path.write_text(
-                path.read_text(encoding="utf-8").replace("exactVersion: 0.9.2", "exactVersion: 0.9.3"),
-                encoding="utf-8",
-            )
+            old = checker.project_pin(root)
+            new = next_patch(old)
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text.replace(f"exactVersion: {old}", f"exactVersion: {new}"), encoding="utf-8")
+            self.assertEqual(new, checker.project_pin(root))
             self.assertEqual(1, run(root))
 
     def test_a_bumped_cli_pin_is_caught(self):
         with sandbox() as root:
             path = root / checker.CLI_PACKAGE
-            path.write_text(
-                path.read_text(encoding="utf-8").replace('exact: "0.9.2"', 'exact: "0.9.3"'),
-                encoding="utf-8",
-            )
+            old = checker.cli_pin(root)
+            new = next_patch(old)
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text.replace(f'exact: "{old}"', f'exact: "{new}"'), encoding="utf-8")
+            self.assertEqual(new, checker.cli_pin(root))
             self.assertEqual(1, run(root))
 
     def test_a_stale_resolved_file_is_caught(self):
