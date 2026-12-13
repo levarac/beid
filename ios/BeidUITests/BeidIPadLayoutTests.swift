@@ -36,14 +36,20 @@ final class BeidIPadLayoutTests: XCTestCase {
   }
 
   func testRecordsGridSigilSummaryIsAnAccessibilityValue() {
-    launchSealedRecord(["-beid-adaptive-continuity"])
+    launchToNow(["-beid-home-frame-04", "-beid-adaptive-continuity"])
+    app.buttons["home.demo.join"].assertHittable()
+    app.buttons["home.demo.join"].tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    app.buttons["scan.stop-sensing"].tap()
+    app.alerts.buttons["Stop sensing"].assertHittable()
+    app.alerts.buttons["Stop sensing"].tap()
     app.buttons["Done"].assertHittable()
     app.buttons["Done"].tap()
     app.staticTexts["home.stopped.title"].assertExists()
     app.buttons["home.saved.view-record"].assertExists()
     app.tabButton("Records").tap()
 
-    let tile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "records.record.")).firstMatch
+    let tile = app.buttons.matching(NSPredicate(format: "label == %@", "Record for ETHGlobal Tokyo")).firstMatch
     tile.assertExists()
     XCTContext.runActivity(named: "iPad Records grid Sigil accessibility") { activity in
       let attachment = XCTAttachment(string: "label: \(tile.label)\nvalue: \(String(describing: tile.value))")
