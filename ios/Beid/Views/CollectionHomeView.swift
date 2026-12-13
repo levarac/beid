@@ -1093,6 +1093,11 @@ private struct RecordsHomeView: View {
       defaultValue: "Record for \(proof.eventName)",
       comment: "Opens the saved participation record for the named event."
     ))
+    .accessibilityValue(RecordSigilSlot.accessibilitySummary(
+      input: sensing.sigilInput(forProofId: proof.id),
+      placement: .recordsGrid,
+      isDeviceRecord: true
+    ) ?? "")
     .accessibilityAddTraits(selection == .record(proof.id) ? .isSelected : [])
     .accessibilityIdentifier("records.record.\(proof.id.uuidString)")
   }
@@ -1103,30 +1108,49 @@ private struct RecordsHomeView: View {
         if let proof = group.first {
           // v1.1 has one Attendance record per event, with multiple stored sessions.
           let recordCount = 1
+          let usesStack = UIDevice.current.userInterfaceIdiom == .pad && dynamicTypeSize.isAccessibilitySize
+          let eventTitle = Text(verbatim: proof.eventName).beidTextStyle(DS.Font.Library.title17)
+          let sessionCaption = Text(String(
+            localized: "home.past.sessionCaption",
+            defaultValue: "\(proof.date.formatted(.dateTime.month(.abbreviated).day())) · \(group.count) sessions",
+            comment: "Latest saved session date and count of stored sessions for this event."
+          ))
+            .beidTextStyle(DS.Font.Library.labelMono10)
+            .foregroundStyle(DS.Color.textSecondary)
+          let eventAction = Text(String(
+            localized: "records.event.recordAction",
+            defaultValue: "\(recordCount) records →",
+            comment: "Number of participation records for this event; opens event details, including its stored sessions."
+          ))
+            .beidTextStyle(DS.Font.Library.labelMono10Tight)
+          let sigil = RecordSigilSlot(
+            input: sensing.sigilInput(forProofId: proof.id), placement: .homePastRow, isDeviceRecord: true
+          )
           Button {
             select(.event(proof.id))
           } label: {
-            HStack(spacing: DS.Space.m) {
-              RecordSigilSlot(
-                input: sensing.sigilInput(forProofId: proof.id), placement: .homePastRow, isDeviceRecord: true
-              )
-              VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text(verbatim: proof.eventName).beidTextStyle(DS.Font.Library.title17)
-                Text(String(
-                  localized: "home.past.sessionCaption",
-                  defaultValue: "\(proof.date.formatted(.dateTime.month(.abbreviated).day())) · \(group.count) sessions",
-                  comment: "Latest saved session date and count of stored sessions for this event."
-                ))
-                  .beidTextStyle(DS.Font.Library.labelMono10)
-                  .foregroundStyle(DS.Color.textSecondary)
+            Group {
+              if usesStack {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                  sigil
+                  eventTitle
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                  sessionCaption.fixedSize(horizontal: false, vertical: true)
+                  eventAction.fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, minHeight: DS.Size.listRowMinHeight, alignment: .leading)
+              } else {
+                HStack(spacing: DS.Space.m) {
+                  sigil
+                  VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    eventTitle
+                    sessionCaption
+                  }
+                  Spacer(minLength: 0)
+                  eventAction
+                }
               }
-              Spacer(minLength: 0)
-              Text(String(
-                localized: "records.event.recordAction",
-                defaultValue: "\(recordCount) records →",
-                comment: "Number of participation records for this event; opens event details, including its stored sessions."
-              ))
-              .beidTextStyle(DS.Font.Library.labelMono10Tight)
             }
             .frame(minHeight: DS.Size.listRowMinHeight)
             .contentShape(Rectangle())

@@ -103,6 +103,25 @@ struct RecordSigilSlot: View {
     return .sigil(input)
   }
 
+  /// Accessibility text for the exact Sigil layout drawn by a placement.
+  /// A neutral ring and an unsuccessful layout have no artwork to describe.
+  static func accessibilitySummary(
+    input: BeidSharedKit.sigil.SigilInput?,
+    placement: RecordSigilPlacement,
+    isDeviceRecord: Bool
+  ) -> String? {
+    guard case let .sigil(input) = artwork(for: input) else { return nil }
+    let layout = BeidSharedKit.sigil.layoutSigil(
+      input: input,
+      size: Double(placement.size),
+      ground: placement.sigilGround
+    )
+    guard !SigilDrawing.isAccessibilityHidden(for: layout) else { return nil }
+    return isDeviceRecord
+      ? SigilDrawing.recordAccessibilitySummary(for: layout)
+      : SigilDrawing.accessibilitySummary(for: layout)
+  }
+
   let input: BeidSharedKit.sigil.SigilInput?
   let placement: RecordSigilPlacement
   var isDeviceRecord = false

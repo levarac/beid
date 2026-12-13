@@ -39,6 +39,8 @@ final class DiagnosticsController: ObservableObject {
 
   typealias Enroll = @MainActor (UUID) async throws -> DiagnosticsEnrollment
 
+  private static let finalFlushLead: Int64 = 15_000
+
   enum StopReason { case authorization, unknownTrial, expired, limit, cleanup, unavailable }
   @Published private(set) var isChecking = false
   var refreshClock: (@MainActor () async -> Void)?
@@ -159,7 +161,7 @@ final class DiagnosticsController: ObservableObject {
     isEnabled = true
     deadline = Task { [weak self] in
       do {
-        let lead = min(15_000, remaining / 2)
+        let lead = min(Self.finalFlushLead, remaining / 2)
         try await Task.sleep(for: .milliseconds(remaining - lead))
         self?.flush()
         try await Task.sleep(for: .milliseconds(lead))
@@ -239,6 +241,53 @@ final class DiagnosticsController: ObservableObject {
     let accepted = queue.record(event, at: now)
     if isForeground && queue.hasSealedBatch { drain() }
     return accepted
+  }
+
+  @discardableResult
+  func recordSelfAlias(
+    payload: Data, generatedAt: Date, rotationStartedAt: Date, rotationEndsAt: Date
+  ) -> Bool {
+    let timestamp = queue.now
+    guard active(at: timestamp), let enrollment,
+      let correction = queue.clockCorrection, correction.isUsable(at: timestamp),
+      let rotationStart = Self.milliseconds(rotationStartedAt),
+      let rotationEnd = Self.milliseconds(rotationEndsAt),
+      let generated = Self.milliseconds(generatedAt),
+      rotationStart < rotationEnd, rotationEnd - rotationStart <= 3_600_000,
+      let consentStart = queue.consentStartedAt, consentStart >= 0,
+      generated >= consentStart, generated >= rotationStart, generated < rotationEnd,
+      generated <= timestamp.wall,
+      timestamp.wall - generated <= rotationEnd - rotationStart,
+      enrollment.contains(wall: generated, correction: correction),
+      enrollment.contains(wall: timestamp.wall, correction: correction)
+    else { return false }
+
+    let (startWithoutOffset, startOverflow) = enrollment.started.subtractingReportingOverflow(correction.offset)
+    let (lowerBound, lowerOverflow) = startWithoutOffset.addingReportingOverflow(correction.uncertainty)
+    let (endWithoutOffset, endOverflow) = enrollment.ended.subtractingReportingOverflow(correction.offset)
+    let (upperBound, upperOverflow) = endWithoutOffset.subtractingReportingOverflow(correction.uncertainty)
+    guard !startOverflow, !lowerOverflow, !endOverflow, !upperOverflow else { return false }
+
+    let validFrom = max(rotationStart, consentStart, lowerBound)
+    // Leave room for the final scheduled flush before the run expires.
+    // Never extend a claim past the rotation or send a future consent window.
+    let margin = Self.finalFlushLead + 2 * enrollment.sample.uncertainty
+    guard upperBound > margin else { return false }
+    let validUntil = min(rotationEnd, upperBound - margin)
+    guard validFrom <= generated, generated < validUntil, validUntil > validFrom else { return false }
+
+    let accepted = queue.recordSelfAlias(
+      payload: payload, rotationStart: rotationStart,
+      validFrom: validFrom, validUntil: validUntil, at: timestamp
+    )
+    if accepted, isForeground && queue.hasSealedBatch { drain() }
+    return accepted
+  }
+
+  private static func milliseconds(_ date: Date) -> Int64? {
+    let value = date.timeIntervalSince1970 * 1_000
+    guard value.isFinite, value >= 0, value < Double(Int64.max) else { return nil }
+    return Int64(value.rounded(.towardZero))
   }
 
   func recordLastDetection(
@@ -365,7 +414,12 @@ final class DiagnosticsController: ObservableObject {
   private func drain() {
     guard active(at: queue.now), request == nil, let upload, let generation = queue.generation,
       ProcessInfo.processInfo.systemUptime >= retryAfter,
-      let batch = queue.nextBatch(sealingDraft: false)
+      // The earliest possible server time comes from the verified enrollment
+      // anchor plus elapsed monotonic time, less its uncertainty.
+      let enrollment, let remaining = enrollment.remaining(at: queue.now),
+      let batch = queue.nextBatch(
+        sealingDraft: false, throughUTC: enrollment.ended - remaining - 2 * enrollment.sample.uncertainty
+      )
     else { return }
     let id = UUID()
     requestID = id

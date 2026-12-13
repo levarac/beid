@@ -68,6 +68,31 @@ final class RecordSigilPresentationTests: XCTestCase {
     }
   }
 
+  func testAccessibilitySummaryUsesTheRenderedPlacementLayout() {
+    let input = BeidSharedKit.sigil.createSigilInput(windowCount: 3)
+    XCTAssertTrue(BeidSharedKit.sigil.addSigilPresence(
+      input: input, peerKey: "heard", windowIndex: 0, presence: 1
+    ))
+    let layout = BeidSharedKit.sigil.layoutSigil(
+      input: input,
+      size: Double(RecordSigilPlacement.recordsGrid.size),
+      ground: RecordSigilPlacement.recordsGrid.sigilGround
+    )
+
+    XCTAssertEqual(
+      RecordSigilSlot.accessibilitySummary(input: input, placement: .recordsGrid, isDeviceRecord: true),
+      SigilDrawing.recordAccessibilitySummary(for: layout)
+    )
+  }
+
+  func testAccessibilitySummaryOmitsNeutralRing() {
+    XCTAssertNil(RecordSigilSlot.accessibilitySummary(
+      input: nil,
+      placement: .recordsGrid,
+      isDeviceRecord: true
+    ))
+  }
+
   // MARK: - No data keeps the ring
 
   func testNoInputDrawsTheNeutralRingAndAnInputDrawsTheSigil() {

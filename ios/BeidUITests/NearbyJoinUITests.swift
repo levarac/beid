@@ -508,7 +508,14 @@ final class NowNavigationUITests: XCTestCase {
     let tile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "records.record.")).firstMatch
     tile.assertExists()
     // The tile intentionally replaces its children's labels with the event action.
+    attachAccessibilitySnapshot(tile, name: "Records grid tile")
     XCTAssertEqual(tile.label, "Record for ETHGlobal Tokyo")
+    let value = tile.value as? String
+    XCTAssertNotNil(value?.range(
+      of: #"Devices heard: \d+\. Window \d+\. Mutual check not available yet\."#, options: .regularExpression
+    ), "The tile should expose its rendered artwork summary as its value")
+    XCTAssertEqual(value?.components(separatedBy: "Devices heard:").count, 2,
+                   "The tile should expose the artwork summary exactly once")
     assertNoNumericMutualLabel(in: app.scrollViews["records.grid"])
   }
 
@@ -517,6 +524,7 @@ final class NowNavigationUITests: XCTestCase {
     app.selectRecordsGrouping("By event")
     let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.past-event.")).firstMatch
     row.assertExists()
+    attachAccessibilitySnapshot(row, name: "Records grouped event row")
     XCTAssertNotNil(row.label.range(
       of: #"Devices heard: \d+\. Window \d+\. Mutual check not available yet\."#, options: .regularExpression
     ))
@@ -542,6 +550,14 @@ final class NowNavigationUITests: XCTestCase {
     app.staticTexts["home.stopped.title"].assertExists()
     app.buttons["home.saved.view-record"].assertExists()
     app.tabButton("Records").tap()
+  }
+
+  private func attachAccessibilitySnapshot(_ element: XCUIElement, name: String) {
+    XCTContext.runActivity(named: name) { activity in
+      let attachment = XCTAttachment(string: "label: \(element.label)\nvalue: \(String(describing: element.value))")
+      attachment.lifetime = .keepAlways
+      activity.add(attachment)
+    }
   }
 
   private func launchSealedDemoRecord() {

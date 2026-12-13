@@ -108,6 +108,7 @@ enum DiagnosticsDetectionReason: String {
 
 enum DiagnosticsObservation {
   case lifecycle(DiagnosticsLifecycle)
+  case selfAlias(DiagnosticsAlias, validFrom: Int64, validUntil: Int64)
   case peerDetected(rpid: String, rssi: Int)
   case rssiUpdated(rpid: String, rssi: Int)
   case gattReadFinished(DiagnosticsCharacteristic, DiagnosticsOutcome)
@@ -129,6 +130,8 @@ struct DiagnosticsWireEvent: Encodable {
   private var window: Int?
   private var alias_kind: String?
   private var peer_alias: String?
+  private var valid_from_ms: Int64?
+  private(set) var valid_until_ms: Int64?
   private var last_seen_ms: Int64?
   private var reason: String?
 
@@ -140,6 +143,11 @@ struct DiagnosticsWireEvent: Encodable {
     switch observation {
     case .lifecycle(let lifecycle):
       kind = lifecycle.rawValue
+    case .selfAlias(let alias, let validFrom, let validUntil):
+      kind = "self_alias"
+      setAlias(alias)
+      valid_from_ms = validFrom
+      valid_until_ms = validUntil
     case .peerDetected(let rpid, let rssi), .rssiUpdated(let rpid, let rssi):
       if case .peerDetected = observation { kind = "peer_detected" } else { kind = "rssi_updated" }
       guard let alias = trial.alias(forRpid: rpid) else { return nil }
