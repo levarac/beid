@@ -419,9 +419,37 @@ final class FlatScreenshotTourC: XCTestCase {
       attachment.name = "record-detail-long-event-name-\(category.rawValue)"
       attachment.lifetime = .keepAlways
       add(attachment)
+      if category.isAccessibilityCategory {
+        assertRecordDetailKeyValueRowsStack(in: app, within: content)
+      }
       app.swipeUp()
       XCTAssertTrue(app.navigationBars[eventName].exists)
       app.terminate()
+    }
+  }
+
+  private func assertRecordDetailKeyValueRowsStack(
+    in app: XCUIApplication,
+    within content: XCUIElement
+  ) {
+    let rows = [
+      ("RECORD ID", "Record ID 00000000-0000-4000-8000-000000000631"),
+      ("DATE", Date(timeIntervalSince1970: 1_774_486_920).formatted(date: .abbreviated, time: .omitted)),
+      ("METHOD", "Bluetooth sensing"),
+      ("SIGNATURE", "NOT AVAILABLE"),
+      ("WITH", "See each session")
+    ]
+    for (labelText, valueText) in rows {
+      let label = content.staticTexts[labelText]
+      let value = content.staticTexts[valueText]
+      label.scrollToHittable(in: app, within: content)
+      value.scrollToHittable(in: app, within: content)
+      XCTAssertTrue(label.exists, "Missing separate Record detail label: \(labelText)")
+      XCTAssertTrue(value.exists, "Missing separate Record detail value: \(valueText)")
+      XCTAssertLessThan(
+        label.frame.maxY, value.frame.minY,
+        "At accessibility text sizes, \(labelText) must appear above its separate value."
+      )
     }
   }
 
