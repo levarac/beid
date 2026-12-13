@@ -169,7 +169,7 @@ final class NowNavigationUITests: XCTestCase {
         "Sensing paused.", app.otherElements["home.live-panel"]
       ),
       (
-        "bluetooth-off", ["-beid-home-frame-04b", "-beid-now-bluetooth-off-fixture"], "Listening.",
+        "bluetooth-off", ["-beid-home-frame-04b", "-beid-now-bluetooth-off-fixture"], "Listening paused.",
         app.staticTexts["home.bluetooth.warning"]
       )
     ]
@@ -382,9 +382,13 @@ final class NowNavigationUITests: XCTestCase {
          (.textClipped, "code-entry", _, "Not found yet."),
          (.textClipped, "paused", _, "Sensing paused."):
       return "The Display/46 headline wraps vertically and displays every word and punctuation at both sizes."
-    case (.sufficientElementDescription, "listening", _, "Listening."),
-         (.sufficientElementDescription, "bluetooth-off", _, "Listening."):
-      return "Listening. is the plain-language state heading; it is exposed as text with the header trait."
+    case (.sufficientElementDescription, "listening", _, "Listening."):
+      return "Listening. is the plain-language listening state heading; it is exposed as text with the header trait."
+    case (.sufficientElementDescription, "bluetooth-off", _, "Listening paused."):
+      return "Listening paused. names the standby state while Bluetooth is off; it is exposed as text with the header trait."
+    case (.textClipped, "bluetooth-off", "default", "Listening paused."),
+         (.textClipped, "bluetooth-off", "accessibility-xxxl", "Listening paused."):
+      return "The Display/46 headline wraps vertically and displays every word and punctuation at both sizes."
     case (.textClipped, "listening", "default", "HOW SENSING WORKS"),
          (.textClipped, "bluetooth-off", "default", "HOW SENSING WORKS"):
       return "The entire help title and arrow fit on the default-size row."
@@ -504,7 +508,14 @@ final class NowNavigationUITests: XCTestCase {
     let tile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "records.record.")).firstMatch
     tile.assertExists()
     // The tile intentionally replaces its children's labels with the event action.
+    attachAccessibilitySnapshot(tile, name: "Records grid tile")
     XCTAssertEqual(tile.label, "Record for ETHGlobal Tokyo")
+    let value = tile.value as? String
+    XCTAssertNotNil(value?.range(
+      of: #"Devices heard: \d+\. Window \d+\. Mutual check not available yet\."#, options: .regularExpression
+    ), "The tile should expose its rendered artwork summary as its value")
+    XCTAssertEqual(value?.components(separatedBy: "Devices heard:").count, 2,
+                   "The tile should expose the artwork summary exactly once")
     assertNoNumericMutualLabel(in: app.scrollViews["records.grid"])
   }
 
@@ -513,6 +524,7 @@ final class NowNavigationUITests: XCTestCase {
     app.selectRecordsGrouping("By event")
     let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.past-event.")).firstMatch
     row.assertExists()
+    attachAccessibilitySnapshot(row, name: "Records grouped event row")
     XCTAssertNotNil(row.label.range(
       of: #"Devices heard: \d+\. Window \d+\. Mutual check not available yet\."#, options: .regularExpression
     ))
@@ -538,6 +550,14 @@ final class NowNavigationUITests: XCTestCase {
     app.staticTexts["home.stopped.title"].assertExists()
     app.buttons["home.saved.view-record"].assertExists()
     app.tabButton("Records").tap()
+  }
+
+  private func attachAccessibilitySnapshot(_ element: XCUIElement, name: String) {
+    XCTContext.runActivity(named: name) { activity in
+      let attachment = XCTAttachment(string: "label: \(element.label)\nvalue: \(String(describing: element.value))")
+      attachment.lifetime = .keepAlways
+      activity.add(attachment)
+    }
   }
 
   private func launchSealedDemoRecord() {
@@ -880,7 +900,7 @@ final class NowNavigationUITests: XCTestCase {
 
   func testBluetoothOffPausesStandbyAndShowsStatusRow() {
     launchHome(["-beid-now-bluetooth-off-fixture"])
-    XCTAssertTrue(app.staticTexts["Listening."].exists)
+    XCTAssertTrue(app.staticTexts["Listening paused."].exists)
     let warning = app.staticTexts["home.bluetooth.warning"]
     XCTAssertTrue(warning.waitForExistence(timeout: 5))
     XCTAssertTrue(warning.label.contains("Bluetooth is off"))

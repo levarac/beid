@@ -242,6 +242,23 @@ final class SensingCoordinator: ObservableObject {
         // Barnard delivers debug events on the main queue.
         MainActor.assumeIsolated { self?.recordDiagnosticDebugEvent(event) }
       }
+      keychainEngine?.onB002ReadResponse = { [weak self] response in
+        // The peripheral delegate runs on the main queue. Do not enqueue the
+        // raw payload for later delivery under a different consent.
+        MainActor.assumeIsolated {
+          guard let self, !self.useDemoEventMode, let diagnostics = self.diagnostics,
+            diagnostics.isEnabled, response.formatVersion == 1
+          else { return }
+          // Use the generation interval, even if dispatch crossed a boundary.
+          // A continuation's responseValue contains just a suffix.
+          let length = TimeInterval(ClockPreflightController.barnardEngineEninSeconds)
+          let start = Date(timeIntervalSince1970: TimeInterval(response.generationEnin) * length)
+          diagnostics.recordSelfAlias(
+            payload: response.payload, generatedAt: response.generatedAt,
+            rotationStartedAt: start, rotationEndsAt: start.addingTimeInterval(length)
+          )
+        }
+      }
     }
   }
   @Published private(set) var firstUploadNoticeRequested = false
@@ -713,7 +730,8 @@ final class SensingCoordinator: ObservableObject {
   /// fixtures. The initializer below routes these two frames to an isolated
   /// temporary snapshot file, never the participant's normal store.
   func injectEventDetailSnapshotForUITesting(
-    proofId: UUID, deviceCount: Int, windowIndex: Int64, reportID: UUID? = nil
+    proofId: UUID, deviceCount: Int, windowIndex: Int64, reportID: UUID? = nil,
+    includeSigilPresence: Bool = false
   ) {
     let arguments = ProcessInfo.processInfo.arguments
     guard arguments.contains("-beid-ui-test"),
@@ -731,8 +749,24 @@ final class SensingCoordinator: ObservableObject {
     let aggregate = BeidSharedKit.aggregation.aggregateObservationsForSession(
       input: input, windowsPerBand: 4
     )
+    let presence = includeSigilPresence ? BeidSharedKit.sigil.createSigilPresenceSession() : nil
+    if let presence {
+      let tokenCount = Int(BeidSharedKit.sigil.sigilPresenceTokensNeeded(
+        session: presence, observations: input
+      ))
+      for index in 0..<tokenCount {
+        let added = BeidSharedKit.sigil.addSigilPresenceToken(
+          session: presence, observations: input,
+          token: String(format: "%032lx", index + 1)
+        )
+        precondition(added, "Unable to prepare isolated Event Detail Sigil fixture")
+      }
+    }
     do {
       try sessionAggregateSnapshotStore.persist(aggregate: aggregate, proofId: proofId)
+      if let presence {
+        try sigilPresenceStore.persist(session: presence, observations: input, proofId: proofId)
+      }
       if let reportID {
         // Observation Detail initially selects the last of the three fixture windows.
         fixtureObservedWindowIndices[reportID] = windowIndex + 2

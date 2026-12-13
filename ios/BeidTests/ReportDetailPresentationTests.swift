@@ -65,7 +65,72 @@ final class ReportDetailPresentationTests: XCTestCase {
     XCTAssertEqual(unsigned.localStatus, "Kept on this device, not signed")
     XCTAssertNil(unsigned.deliveryStatus)
     XCTAssertEqual(incomplete.localStatus, "Kept on this device. Signing didn't complete.")
-    XCTAssertNil(incomplete.deliveryStatus)
+    XCTAssertEqual(
+      incomplete.deliveryStatus,
+      "Submission stopped for 1 report. Your Record is kept on this device. This app can't resend stopped reports."
+    )
+    XCTAssertTrue(incomplete.additionalDeliveryStatuses.isEmpty)
+  }
+
+  func testRecordLadderShowsTerminallyStoppedReportCount() {
+    let stopped = record(id: UUID(), state: .submitting, terminalError: "local-error")
+    let presentation = RecordSendingLadderPresentation(hasSelfProof: true, records: [
+      record(state: .accepted, receipt: "ab"),
+      stopped,
+      record(id: UUID(), state: .prepared)
+    ])
+
+    XCTAssertEqual(
+      presentation.deliveryStatus,
+      "Submission stopped for 1 of 3 reports. Your Record is kept on this device. This app can't resend stopped reports."
+    )
+    XCTAssertEqual(
+      RecordSendingLadderPresentation.stoppedReportCount(records: [stopped, stopped]), 1,
+      "A grouped report ID must be counted once."
+    )
+    XCTAssertEqual(
+      RecordSendingLadderPresentation.stoppedReportMarker(records: [stopped, stopped]),
+      "Submission stopped for 1 report"
+    )
+
+    let secondStopped = record(id: UUID(), state: .submitting, terminalError: "local-error")
+    let multipleStopped = RecordSendingLadderPresentation(hasSelfProof: true, records: [
+      record(state: .accepted, receipt: "ab"), stopped, secondStopped,
+      record(id: UUID(), state: .prepared)
+    ])
+    XCTAssertEqual(
+      multipleStopped.deliveryStatus,
+      "Submission stopped for 2 of 4 reports. Your Record is kept on this device. This app can't resend stopped reports."
+    )
+    XCTAssertNil(RecordSendingLadderPresentation.stoppedReportCount(records: nil))
+    XCTAssertNil(RecordSendingLadderPresentation.stoppedReportMarker(records: []))
+  }
+
+  func testRecordLadderKeepsPermissionAndStoppedStatusesTogether() {
+    let stopped = record(id: UUID(), state: .submitting, terminalError: "local-error")
+    let presentation = RecordSendingLadderPresentation(hasSelfProof: true, records: [
+      record(state: .accepted, receipt: "ab"), stopped, record(id: UUID(), state: .prepared)
+    ], hasSendingPermission: false)
+
+    XCTAssertEqual(presentation.deliveryStatus, "Waiting for permission to send")
+    XCTAssertEqual(
+      presentation.additionalDeliveryStatuses,
+      ["Submission stopped for 1 of 3 reports. Your Record is kept on this device. This app can't resend stopped reports."]
+    )
+  }
+
+  func testSingleStoppedReportUsesSingularDetailAndMarker() {
+    let stopped = record(state: .prepared, terminalError: "local-error")
+    let presentation = RecordSendingLadderPresentation(hasSelfProof: false, records: [stopped])
+
+    XCTAssertEqual(
+      presentation.deliveryStatus,
+      "Submission stopped for 1 report. Your Record is kept on this device. This app can't resend stopped reports."
+    )
+    XCTAssertEqual(
+      RecordSendingLadderPresentation.stoppedReportMarker(records: [stopped]),
+      "Submission stopped for 1 report"
+    )
   }
 
   func testRecordLadderKeepsPartialAndUnavailableDeliveryPending() {
