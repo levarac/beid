@@ -85,6 +85,13 @@ final class FlatScreenshotTourC: XCTestCase {
     let caption = app.staticTexts["scan.detecting.caption"]
     caption.scrollToHittable(in: app)
     XCTAssertEqual(caption.label, "LOOKING FOR PEERS · STAY NEARBY")
+    let radar = app.descendants(matching: .any).matching(identifier: "sensing.radar").firstMatch
+    let heardMetric = app.staticTexts["DEVICES HEARD"]
+    let elapsedMetric = app.staticTexts["ELAPSED"]
+    radar.assertHittable()
+    XCTAssertEqual(radar.label, "0 devices heard in the last 5 minutes")
+    heardMetric.assertHittable()
+    elapsedMetric.assertHittable()
     XCTAssertFalse(app.staticTexts["MUTUAL"].exists)
     XCTAssertFalse(app.staticTexts["DETECTED"].exists)
     app.buttons["scan.stop-sensing"].assertHittable()
