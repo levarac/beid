@@ -30,6 +30,8 @@ final class DiagnosticsPayloadTests: XCTestCase {
 
     let rpid = "01" + (240...255).map { String(format: "%02x", $0) }.joined()
     let alias = try XCTUnwrap(queue.alias(forRpid: rpid))
+    let ownRpid = "01" + (0..<16).map { String(format: "%02x", $0) }.joined()
+    let ownAlias = try XCTUnwrap(queue.alias(forRpid: ownRpid))
     let lifecycle: [DiagnosticsLifecycle] = [
       .advertisingStarted, .advertisingStopped, .scanStarted, .scanStopped,
       .joined, .left, .stopRequested, .stopConfirmed, .relayEnabled, .relayDisabled, .foreground, .background,
@@ -47,6 +49,7 @@ final class DiagnosticsPayloadTests: XCTestCase {
       .lastDetectionUpdated(alias, wall: base.wall + 13, reason: .rssiUpdate),
       .radarPeerRendered(alias),
       .radarPeerRemoved(alias),
+      .selfAlias(ownAlias, validFrom: base.wall, validUntil: base.wall + 25),
     ]
 
     for observation in observations {
@@ -55,7 +58,7 @@ final class DiagnosticsPayloadTests: XCTestCase {
     }
 
     now = DiagnosticsTimestamp(wall: now.wall + 1, monotonic: now.monotonic + 1)
-    let batch = try XCTUnwrap(queue.nextBatch())
+    let batch = try XCTUnwrap(queue.nextBatch(throughUTC: now.wall))
     var encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: batch.body) as? [String: Any])
     let expected = try loadFixture()
 

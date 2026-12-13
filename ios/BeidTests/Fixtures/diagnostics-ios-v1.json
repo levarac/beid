@@ -186,6 +186,16 @@
       "kind": "radar_peer_removed",
       "alias_kind": "b002_rpid_v1",
       "peer_alias": "2c4fa415c500b5fd66ae13a75e9efa13291453df3bb9bcd4331c670c78c47055"
+    },
+    {
+      "seq": 25,
+      "wall_ms": 1795676400025,
+      "monotonic_ms": 25,
+      "kind": "self_alias",
+      "alias_kind": "b002_rpid_v1",
+      "peer_alias": "e8fc94d290c0496291cbf31aaecbc2f90f712e8639fc361418144bd25d07180a",
+      "valid_from_ms": 1795676400000,
+      "valid_until_ms": 1795676400025
     }
   ]
 }
