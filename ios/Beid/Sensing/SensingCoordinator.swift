@@ -242,6 +242,23 @@ final class SensingCoordinator: ObservableObject {
         // Barnard delivers debug events on the main queue.
         MainActor.assumeIsolated { self?.recordDiagnosticDebugEvent(event) }
       }
+      keychainEngine?.onB002ReadResponse = { [weak self] response in
+        // The peripheral delegate runs on the main queue. Do not enqueue the
+        // raw payload for later delivery under a different consent.
+        MainActor.assumeIsolated {
+          guard let self, !self.useDemoEventMode, let diagnostics = self.diagnostics,
+            diagnostics.isEnabled, response.formatVersion == 1
+          else { return }
+          // Use the generation interval, even if dispatch crossed a boundary.
+          // A continuation's responseValue contains just a suffix.
+          let length = TimeInterval(ClockPreflightController.barnardEngineEninSeconds)
+          let start = Date(timeIntervalSince1970: TimeInterval(response.generationEnin) * length)
+          diagnostics.recordSelfAlias(
+            payload: response.payload, generatedAt: response.generatedAt,
+            rotationStartedAt: start, rotationEndsAt: start.addingTimeInterval(length)
+          )
+        }
+      }
     }
   }
   @Published private(set) var firstUploadNoticeRequested = false
