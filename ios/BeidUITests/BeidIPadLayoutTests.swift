@@ -457,6 +457,18 @@ final class BeidIPadLayoutTests: XCTestCase {
     let titles = ["DeFi Summit Singapore", "ETH Denver 2025", "DevCon Bangkok 2025", "ETH Tokyo 2026"]
     let expectedTitles = Dictionary(uniqueKeysWithValues: titles.map { ("Record for \($0)", $0) })
     let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "records.record."))
+    let firstCard = cards.firstMatch
+    XCTContext.runActivity(named: "iPad Records grid tile accessibility") { activity in
+      let attachment = XCTAttachment(string: "label: \(firstCard.label)\nvalue: \(String(describing: firstCard.value))")
+      attachment.lifetime = .keepAlways
+      activity.add(attachment)
+    }
+    let value = firstCard.value as? String
+    XCTAssertNotNil(value?.range(
+      of: #"Devices heard: \d+\. Window \d+\. Mutual check not available yet\."#, options: .regularExpression
+    ), "The iPad tile should expose its rendered artwork summary as its value")
+    XCTAssertEqual(value?.components(separatedBy: "Devices heard:").count, 2,
+                   "The iPad tile should expose the artwork summary exactly once")
     captureRecordState("records-\(name)-initial")
     let heading = app.recordsTitle
     assertVisibleInWindow(heading)

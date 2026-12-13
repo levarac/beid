@@ -1087,6 +1087,11 @@ private struct RecordsHomeView: View {
       defaultValue: "Record for \(proof.eventName)",
       comment: "Opens the saved participation record for the named event."
     ))
+    .accessibilityValue(RecordSigilSlot.accessibilitySummary(
+      input: sensing.sigilInput(forProofId: proof.id),
+      placement: .recordsGrid,
+      isDeviceRecord: true
+    ) ?? "")
     .accessibilityAddTraits(selection == .record(proof.id) ? .isSelected : [])
     .accessibilityIdentifier("records.record.\(proof.id.uuidString)")
   }
