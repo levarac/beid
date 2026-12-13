@@ -4476,6 +4476,7 @@
     "Record you were there.": {},
     "Nearby devices say hello to each other, and keep a note anyone can verify.": {},
     "Listening for nearby devices…": {},
+    "Listening paused.": {},
     "Keep the app open. Sensing starts when beid hears another device at this event.": {},
     "Keep the app open nearby to help devices observe each other and keep signed records.": {},
     "beid uses Bluetooth to find nearby events and hear nearby devices. Turn it on for beid in Settings.": {},

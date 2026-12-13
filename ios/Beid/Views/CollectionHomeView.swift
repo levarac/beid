@@ -277,7 +277,13 @@ private struct NowHomeView: View {
       }
       let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
       let hasJoinable = nearby.cards.contains { $0.joinActionEventCodeHashHex != nil }
-      stateHeading(offersCode ? "Not found yet." : (hasJoinable ? "Event found." : "Listening."))
+      stateHeading(
+        offersCode
+          ? "Not found yet."
+          : (hasJoinable
+            ? "Event found."
+            : (coordinator.homeBluetoothIsOff ? "Listening paused." : "Listening."))
+      )
       if coordinator.homeBluetoothIsOff {
         bluetoothWarning
       } else if !hasJoinable {
