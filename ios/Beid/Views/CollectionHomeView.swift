@@ -1097,7 +1097,7 @@ private struct RecordsHomeView: View {
         if let proof = group.first {
           // v1.1 has one Attendance record per event, with multiple stored sessions.
           let recordCount = 1
-          let usesStack = dynamicTypeSize.isAccessibilitySize
+          let usesStack = UIDevice.current.userInterfaceIdiom == .pad && dynamicTypeSize.isAccessibilitySize
           let eventTitle = Text(verbatim: proof.eventName).beidTextStyle(DS.Font.Library.title17)
           let sessionCaption = Text(String(
             localized: "home.past.sessionCaption",
@@ -1112,27 +1112,33 @@ private struct RecordsHomeView: View {
             comment: "Number of participation records for this event; opens event details, including its stored sessions."
           ))
             .beidTextStyle(DS.Font.Library.labelMono10Tight)
+          let sigil = RecordSigilSlot(
+            input: sensing.sigilInput(forProofId: proof.id), placement: .homePastRow, isDeviceRecord: true
+          )
           Button {
             select(.event(proof.id))
           } label: {
-            HStack(spacing: DS.Space.m) {
-              RecordSigilSlot(
-                input: sensing.sigilInput(forProofId: proof.id), placement: .homePastRow, isDeviceRecord: true
-              )
+            Group {
               if usesStack {
-                AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs)) {
-                  eventTitle.fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                  sigil
+                  eventTitle
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                   sessionCaption.fixedSize(horizontal: false, vertical: true)
                   eventAction.fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: DS.Size.listRowMinHeight, alignment: .leading)
               } else {
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                  eventTitle
-                  sessionCaption
+                HStack(spacing: DS.Space.m) {
+                  sigil
+                  VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    eventTitle
+                    sessionCaption
+                  }
+                  Spacer(minLength: 0)
+                  eventAction
                 }
-                Spacer(minLength: 0)
-                eventAction
               }
             }
             .frame(minHeight: DS.Size.listRowMinHeight)

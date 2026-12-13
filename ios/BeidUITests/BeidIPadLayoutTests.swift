@@ -53,6 +53,37 @@ final class BeidIPadLayoutTests: XCTestCase {
     let eventName = "International Community Gathering and Technology Festival Tokyo 2026"
     let event = app.buttons["home.past-event.ETHTOKYO2026"]
     event.assertExists()
+    let titleElement = app.staticTexts[eventName].firstMatch
+    let captionElement = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "3 sessions")).firstMatch
+    let actionElement = app.staticTexts["1 record →"].firstMatch
+    titleElement.assertExists()
+    captionElement.assertExists()
+    actionElement.assertExists()
+    let titleFrame = titleElement.frame
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertGreaterThanOrEqual(
+        titleFrame.width, event.frame.width - 4,
+        "At iPad accessibility sizes, the event title must use the full row width: title=\(titleFrame), row=\(event.frame)"
+      )
+      XCTAssertLessThanOrEqual(titleFrame.maxY, captionElement.frame.minY + 1, "The caption follows the complete title")
+      XCTAssertLessThanOrEqual(captionElement.frame.maxY, actionElement.frame.minY + 1, "The action follows the caption")
+      // Preserve the original geometry gate: this ceiling rejects the RED
+      // one-character-per-line layout while allowing normal multiline wrapping.
+      XCTAssertLessThan(
+        event.frame.height, 600,
+        "The long event name must wrap across the sidebar width instead of one character at a time. Frame: \(event.frame)"
+      )
+    } else {
+      XCTAssertGreaterThan(
+        titleFrame.minX, event.frame.minX,
+        "On iPhone, the title stays beside the Sigil: title=\(titleFrame), row=\(event.frame)"
+      )
+      XCTAssertLessThan(
+        titleFrame.width, event.frame.width - 4,
+        "The iPhone title does not become a full-width stacked row: title=\(titleFrame), row=\(event.frame)"
+      )
+      XCTAssertLessThanOrEqual(titleFrame.maxY, captionElement.frame.minY + 1, "The caption follows the title")
+    }
     let label = event.label.lowercased()
     let title = label.range(of: eventName.lowercased())
     let dateText = Date(timeIntervalSince1970: 1_774_486_920)
@@ -69,13 +100,6 @@ final class BeidIPadLayoutTests: XCTestCase {
       XCTAssertLessThan(date.lowerBound, sessions.lowerBound, "The date precedes the session count")
       XCTAssertLessThan(sessions.lowerBound, action.lowerBound, "The action follows the title and date")
     }
-    // On iPad this fixture measured a 288pt row at Accessibility Extra Large;
-    // 600pt allows multiline wrapping while rejecting the 1095.5pt baseline.
-    XCTAssertLessThan(
-      event.frame.height, 600,
-      "The long event name must wrap across the sidebar width instead of one character at a time. Frame: \(event.frame)"
-    )
-
     let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     screenshot.name = "by-event-sidebar-accessibility-extra-large"
     screenshot.lifetime = .keepAlways
