@@ -841,6 +841,7 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     XCTAssertNil(ports.installedPermit)
     XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
 
+    let callsBeforeLateResult = ports.calls
     if stage == .importing {
       XCTAssertTrue(ports.completeImport(id: pendingID, with: .imported(renewed)))
     } else {
@@ -848,6 +849,8 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     }
     await renewalTask.value
 
+    XCTAssertEqual(ports.calls, callsBeforeLateResult,
+                   "the late result must not evaluate, install, or clear after cancellation")
     XCTAssertEqual(viewModel.status, .idle, "the late result must not authorize broadcasting")
     XCTAssertEqual(viewModel.radio.state, .stopped)
     XCTAssertNil(ports.installedPermit, "the renewal permit must not be installed in the background")
@@ -857,12 +860,27 @@ final class VenueSignedServingViewModelTests: XCTestCase {
                    "late renewal must preserve the durable artifact and paired refresh source")
 
     let callsBeforeForeground = ports.calls.count
+    let previousRequestIDs = ports.calls.compactMap { call -> Int? in
+      switch call {
+      case .importing(let id, _, _), .evaluating(let id, _, _): return id
+      case .installing, .clearing: return nil
+      }
+    }
+    let expectedForegroundEvaluationID = try XCTUnwrap(previousRequestIDs.last) + 1
     let foregroundPermit = fixture.permit()
     ports.evaluationReplies = [.immediate(.permitted(foregroundPermit))]
     await viewModel.sceneWillEnterForeground()
 
-    XCTAssertEqual(ports.calls.count, callsBeforeForeground + 1,
-                   "foreground return must freshly evaluate the original selection")
+    XCTAssertEqual(
+      Array(ports.calls.dropFirst(callsBeforeForeground)),
+      [
+        .evaluating(id: expectedForegroundEvaluationID, identity: fixture.identity,
+                    clock: .available(unixSeconds: now + 240)),
+        .installing(container: foregroundPermit.container,
+                    stopAtUnixSeconds: foregroundPermit.stopAtUnixSeconds),
+      ],
+      "foreground return must evaluate the original selection before installing its current permit"
+    )
     XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
     XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 300)
     XCTAssertEqual(viewModel.status, .serving(displayName: foregroundPermit.displayName,
