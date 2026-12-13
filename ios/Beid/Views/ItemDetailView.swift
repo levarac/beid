@@ -244,22 +244,22 @@ struct ItemDetailView: View {
     let layout = usesStack
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
       : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: DS.Space.m))
-    return VStack(spacing: 0) {
-      layout {
-        Text(verbatim: label)
-          .beidTextStyle(DS.Font.Library.labelMono10)
-          .foregroundStyle(DS.Color.textSecondary)
-          .fixedSize(horizontal: false, vertical: true)
-        if !usesStack { Spacer(minLength: DS.Space.s) }
-        Text(verbatim: value)
-          .beidTextStyle(valueStyle)
-          .foregroundStyle(DS.Color.textPrimary)
-          .multilineTextAlignment(usesStack ? .leading : .trailing)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityLabel(accessibilityValue ?? value)
-      }
-      .frame(maxWidth: .infinity, minHeight: DS.Size.keyValueRowMinHeight, alignment: .leading)
-      .padding(.vertical, usesStack ? DS.Space.xs : 0)
+    return layout {
+      Text(verbatim: label)
+        .beidTextStyle(DS.Font.Library.labelMono10)
+        .foregroundStyle(DS.Color.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+      if !usesStack { Spacer(minLength: DS.Space.s) }
+      Text(verbatim: value)
+        .beidTextStyle(valueStyle)
+        .foregroundStyle(DS.Color.textPrimary)
+        .multilineTextAlignment(usesStack ? .leading : .trailing)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel(accessibilityValue ?? value)
+    }
+    .frame(maxWidth: .infinity, minHeight: DS.Size.keyValueRowMinHeight, alignment: .leading)
+    .padding(.vertical, usesStack ? DS.Space.xs : 0)
+    .overlay(alignment: .top) {
       Rectangle()
         .fill(DS.Color.strokeHairline)
         .frame(height: DS.Size.hairline)
