@@ -2887,7 +2887,7 @@
     "Share diagnostics": {
       "comment": "Title of the opt-in diagnostics section in Account."
     },
-    "When you turn sharing on or reopen the app with sharing on, beid sends only the run ID to Levarac to check the trial dates. Your code’s secret key stays on this device. If sharing pauses, beid repeats this check when you return to the app and every 30 seconds while it’s open.": {},
+    "When you turn sharing on or reopen the app with sharing on, beid sends the run ID to Levarac to check the trial dates. Your code’s secret key stays on this device. If sharing pauses, beid repeats this check when you return to the app and every 30 seconds while it’s open.": {},
     "Reports expire 24 hours after the first event in each report. Beid never sends expired reports. It deletes them the next time it checks for reports, including when you reopen the app.": {},
     "Paused": {
       "comment": "Diagnostic sharing is paused while the app waits for the server to confirm a saved trial."

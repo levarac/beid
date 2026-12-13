@@ -259,6 +259,78 @@ final class DiagnosticsQueueTests: XCTestCase {
     XCTAssertEqual(attempts, 3)
   }
 
+  func testLegacyConsentUsesOriginalReservationTimeInsteadOfRestartTime() throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    try queue.enable(code: firstCode)
+    let file = directory.appendingPathComponent("consent.json")
+    var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    XCTAssertNotNil(saved.removeValue(forKey: "enabledAtWall"))
+    try JSONSerialization.data(withJSONObject: saved).write(to: file)
+    let now = DiagnosticsTimestamp.now()
+    let restored = DiagnosticsQueue(directory: directory, clock: {
+      .init(wall: now.wall + 31 * 3_600_000, monotonic: 0)
+    })
+    XCTAssertTrue(restored.isEnabled)
+    XCTAssertGreaterThan(restored.verificationTimeRemaining, .zero)
+    XCTAssertLessThanOrEqual(restored.verificationTimeRemaining, .seconds(3_601))
+    let later = DiagnosticsQueue(directory: directory, clock: {
+      .init(wall: now.wall + 33 * 3_600_000, monotonic: 0)
+    })
+    XCTAssertEqual(later.verificationTimeRemaining, .zero)
+  }
+
+  @MainActor
+  func testRestoredConsentExpiresAt32HoursWithoutAnotherRequestAfterReboot() async throws {
+    let start: Int64 = 1_800_000_000_000
+    var now = DiagnosticsTimestamp(wall: start, monotonic: 10_000)
+    let original = DiagnosticsQueue(directory: directory, clock: { now })
+    try original.enable(code: firstCode)
+    now = .init(wall: start + 115_200_000 - 60_000, monotonic: 100)
+    let queue = DiagnosticsQueue(directory: directory, clock: { now })
+    let offline = expectation(description: "Last check before the local deadline")
+    var attempts = 0
+    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+      attempts += 1
+      if attempts == 1 { offline.fulfill() }
+      throw URLError(.badServerResponse)
+    }) { _ in XCTFail("Sent after local expiry"); return 202 }
+    controller.setForeground(true)
+    await fulfillment(of: [offline], timeout: 1)
+    XCTAssertTrue(controller.isPaused)
+    controller.setForeground(false)
+    now = .init(wall: start + 115_200_000, monotonic: 101)
+    controller.setForeground(true)
+    XCTAssertEqual(attempts, 1)
+    XCTAssertEqual(controller.stopReason, .expired)
+    XCTAssertFalse(controller.isPaused)
+    XCTAssertFalse(DiagnosticsQueue(directory: directory, clock: { now }).isEnabled)
+    XCTAssertThrowsError(try queue.enable(code: firstCode))
+    try controller.revoke()
+  }
+
+  @MainActor
+  func testTrialCheckCannotReactivateConsentPastLocalDeadline() async throws {
+    let start: Int64 = 1_800_000_000_000
+    var now = DiagnosticsTimestamp(wall: start, monotonic: 0)
+    let queue = DiagnosticsQueue(directory: directory, clock: { now })
+    try queue.enable(code: firstCode)
+    let checked = expectation(description: "Reply arrived at the deadline")
+    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+      now = .init(wall: start + 115_200_000, monotonic: 115_200_000)
+      checked.fulfill()
+      return DiagnosticsEnrollment(
+        started: now.wall - 60_000, ended: now.wall + 60_000, uploadUntil: now.wall + 120_000,
+        sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
+      )
+    }) { _ in XCTFail("Unexpected upload"); return 202 }
+    controller.setForeground(true)
+    await fulfillment(of: [checked], timeout: 1)
+    XCTAssertEqual(controller.stopReason, .expired)
+    XCTAssertFalse(controller.isEnabled)
+    XCTAssertFalse(queue.isEnabled)
+    try controller.revoke()
+  }
+
   @MainActor
   func testExplicitTrialRejectionStillRevokesRestoredConsent() async throws {
     let queue = DiagnosticsQueue(directory: directory)

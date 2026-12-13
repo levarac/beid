@@ -206,7 +206,7 @@ private struct ShareDiagnosticsSection: View {
 
       Group {
         Text("Levarac uses diagnostics to compare Bluetooth activity across devices in your group. Sharing is optional and starts off.")
-        Text("When you turn sharing on or reopen the app with sharing on, beid sends only the run ID to Levarac to check the trial dates. Your code’s secret key stays on this device. If sharing pauses, beid repeats this check when you return to the app and every 30 seconds while it’s open.")
+        Text("When you turn sharing on or reopen the app with sharing on, beid sends the run ID to Levarac to check the trial dates. Your code’s secret key stays on this device. If sharing pauses, beid repeats this check when you return to the app and every 30 seconds while it’s open.")
         Text("While sharing is on, beid sends temporary names and IDs for this run, detection and stop times, signal strength, Bluetooth read results, relay status, recording windows and when devices appear on or leave the radar.")
         Text("It also sends your device model, OS version, app build and source revision, clock offset and uncertainty, whether the app is in the foreground or background, and counts of missing events. Cloudflare handles your IP address when you connect.")
         Text("Reports expire 24 hours after the first event in each report. Beid never sends expired reports. It deletes them the next time it checks for reports, including when you reopen the app.")

@@ -82,10 +82,12 @@ final class DiagnosticsController: ObservableObject {
 
   private func verifyRestoredTrial() {
     guard isPaused, isForeground, let runID = queue.runID else { return }
+    guard verificationStillAllowed() else { return }
     verification = Task { [weak self, verificationRetryDelay] in
       while !Task.isCancelled {
         do {
           guard let self, isForeground, isPaused, queue.runID == runID else { return }
+          guard verificationStillAllowed() else { return }
           queue.pruneExpiredBatches()
           try await activate(runID: runID, code: nil, id: beginCheck())
           return
@@ -94,10 +96,19 @@ final class DiagnosticsController: ObservableObject {
           return
         } catch {
           // Network and clock failures tell us nothing about whether the trial ended.
-          do { try await Task.sleep(for: verificationRetryDelay) } catch { return }
+          guard !Task.isCancelled, let remaining = self?.queue.verificationTimeRemaining else { return }
+          do { try await Task.sleep(for: min(remaining, verificationRetryDelay)) } catch { return }
         }
       }
     }
+  }
+
+  private func verificationStillAllowed() -> Bool {
+    guard queue.verificationTimeRemaining > .zero else {
+      stop(.expired)
+      return false
+    }
+    return true
   }
 
   private func cancelVerification() {
@@ -135,6 +146,7 @@ final class DiagnosticsController: ObservableObject {
     let approval = try await enroll(runID)
     try Task.checkCancellation()
     guard checkID == id else { throw CancellationError() }
+    if code == nil && !verificationStillAllowed() { return }
     guard let remaining = approval.remaining(at: queue.now) else {
       if code == nil { throw URLError(.badServerResponse) }
       throw DiagnosticsQueue.Failure.inactiveTrial

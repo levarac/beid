@@ -23,6 +23,8 @@ final class DiagnosticsQueue {
     let debugID: UUID
     // Local only. A new trial must not expose the same boot-relative clock.
     var monotonicOrigin: Int64
+    // Unlike the wire clock origin, this local timestamp survives a reboot.
+    var enabledAtWall: Int64?
     var nextSequence: Int64 = 1
     var dropped: Int64 = 0
   }
@@ -116,6 +118,13 @@ final class DiagnosticsQueue {
       saved.monotonicOrigin >= 0,
       !files.fileExists(atPath: marker(for: saved.trial).path)
     {
+      // Older grants lack a wall time. Their original reservation was made at opt-in,
+      // before the first consent write. Never start a new 32-hour window on restore.
+      if saved.enabledAtWall == nil {
+        let created = try? reservation(for: saved.trial).resourceValues(forKeys: [.creationDateKey]).creationDate
+        saved.enabledAtWall = created.map { Int64($0.timeIntervalSince1970 * 1_000) } ?? -1
+        try? persist(saved)
+      }
       // Earlier experimental builds saved consent without reserving its hash.
       do { try reserve(saved.trial) } catch { return }
       let now = clock()
@@ -133,6 +142,16 @@ final class DiagnosticsQueue {
   var runID: UUID? { consent?.trial.runID }
   var now: DiagnosticsTimestamp { clock() }
 
+  var verificationTimeRemaining: Duration {
+    let now = clock()
+    guard let consent, let start = consent.enabledAtWall, start >= 0,
+      now.wall >= start, now.monotonic >= consent.monotonicOrigin
+    else { return .zero }
+    let age = max(now.wall - start, now.monotonic - consent.monotonicOrigin)
+    // At most eight hours of capture followed by 24 hours for delivery.
+    return .milliseconds(max(0, 32 * 60 * 60 * 1_000 - age))
+  }
+
   func validatedTrial(code: String) throws -> DiagnosticsTrial {
     guard let trial = DiagnosticsTrial(code: code) else { throw Failure.invalidTrialCode }
     guard !files.fileExists(atPath: marker(for: trial).path),
@@ -147,7 +166,10 @@ final class DiagnosticsQueue {
     let trial = try validatedTrial(code: code)
     try revoke()
     try prepareDirectory(directory)
-    let newConsent = Consent(trial: trial, debugID: UUID(), monotonicOrigin: clock().monotonic)
+    let now = clock()
+    let newConsent = Consent(
+      trial: trial, debugID: UUID(), monotonicOrigin: now.monotonic, enabledAtWall: now.wall
+    )
     try reserve(trial)
     do {
       try persist(newConsent)
