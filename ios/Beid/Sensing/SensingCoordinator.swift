@@ -2893,7 +2893,9 @@ final class SensingCoordinator: ObservableObject {
     joinRegistryRequest?.cancel()
     joinRegistryRequest = nil
     joinRefusal = nil
-    engine.leaveJoinedEvent()
+    if engine.currentJoinedEventCode() != nil {
+      engine.leaveJoinedEvent()
+    }
     stopParticipantRelay()
     joinedEventCode = engine.currentJoinedEventCode()
     joinedCanonicalEventIdHex = nil
@@ -3447,6 +3449,11 @@ final class SensingCoordinator: ObservableObject {
     if stopEngine {
       discoveryOnlyScanOwned = false
       engine.stopAutomaticOperation()
+      // An explicit Stop ends Barnard participation, not only scan/advertise.
+      // Keep the selected code and canonical id locally so the user can rejoin
+      // the same event without typing it again. Reset's `stopEngine: false`
+      // path still keeps the existing engine join in place.
+      engine.leaveJoinedEvent()
     }
     resetSessionState()
     // The final submission check still belongs to the session being stopped.
