@@ -2154,8 +2154,10 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   discovery-only scan that joins and records nothing
   (`ios/Beid/Navigation/AppCoordinator.swift:1353-1373`,
   `ios/Beid/Sensing/SensingCoordinator.swift:3545,3564`). Until a joinable
-  event appears Now reads "Listening."; after about 30 seconds it reads
-  "Not found yet." and shows the `Enter event code` button
+  event appears Now reads "Listening."; when Bluetooth is off, it reads
+  "Listening paused.". After about 30 seconds of active listening without a
+  joinable event, it reads "Not found yet." and shows the
+  `Enter event code` button
   (`ios/Beid/Views/CollectionHomeView.swift:283,337`,
   `ios/Beid/Navigation/HomeStandbyState.swift:26-27`). Account >
   `Join event` opens the same code entry whenever no session is active
@@ -3574,3 +3576,4 @@ retry on its details button; the 30-second fallback says it is still listening.
 - The listening and code-entry strips keep the status and elapsed time in a row when both fit.
   When they need more room, the status wraps and the timer follows below it.
 - 2026-12-10 Now #916: fill the state card with amber (signal loss, 30-second code fallback) and red (Bluetooth off) alongside the green saved state; the 2pt outlines and the 12% amber row could not be told apart from a distance, and venue staff need to read the state across a room. Ink text on every semantic fill; Android is a separate owner's scope.
+- 2026-12-13 Now #930: during standby with Bluetooth off, label the waiting headline "Listening paused." so it reflects that discovery has paused; retain the Bluetooth warning and the separate "Not found yet." and "Event found." states.
