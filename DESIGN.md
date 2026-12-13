@@ -1713,9 +1713,10 @@ and deliberately omitted empty sections are not empty-state layouts.
   distinct linked report IDs across the event's sessions; each SESSIONS row
   marks only reports linked to that session. Count report IDs, never event
   names; omit a marker when report status is unavailable. This state does not
-  use color. Record detail states the stopped and total report counts and that the
-  Record is kept on this device; it preserves a simultaneous permission
-  message. Pending or accepted reports alone have no stopped marker, and Now
+  use color. Record detail states the stopped and total report counts, that the
+  Record is kept on this device, and that this app can't resend stopped reports.
+  It preserves a simultaneous permission message. Pending or accepted reports
+  alone have no stopped marker, and Now
   stays unchanged. Per-proof wallet-signature states
   (`notRequested` / `connecting` / `awaitingApproval` / `signed` /
   `deferred` / `rejected` / `failed`) exist as of 2026-07-12 but are

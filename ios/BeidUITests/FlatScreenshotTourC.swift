@@ -320,7 +320,7 @@ final class FlatScreenshotTourC: XCTestCase {
     let stopFixture = app.buttons["stopped-report.fixture.stop"]
     stopFixture.scrollToHittable(in: app, within: detail)
     stopFixture.tap()
-    let status = "Submission stopped for 1 report. Your Record is kept on this device."
+    let status = "Submission stopped for 1 report. Your Record is kept on this device. This app can't resend stopped reports."
     let stoppedStatus = app.staticTexts.matching(identifier: "record.ladder.2")
       .matching(NSPredicate(format: "label == %@", status)).firstMatch
     XCTAssertTrue(stoppedStatus.waitForExistence(timeout: 5))

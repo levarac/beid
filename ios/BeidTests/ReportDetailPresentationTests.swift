@@ -67,7 +67,7 @@ final class ReportDetailPresentationTests: XCTestCase {
     XCTAssertEqual(incomplete.localStatus, "Kept on this device. Signing didn't complete.")
     XCTAssertEqual(
       incomplete.deliveryStatus,
-      "Submission stopped for 1 report. Your Record is kept on this device."
+      "Submission stopped for 1 report. Your Record is kept on this device. This app can't resend stopped reports."
     )
     XCTAssertTrue(incomplete.additionalDeliveryStatuses.isEmpty)
   }
@@ -82,7 +82,7 @@ final class ReportDetailPresentationTests: XCTestCase {
 
     XCTAssertEqual(
       presentation.deliveryStatus,
-      "Submission stopped for 1 of 3 reports. Your Record is kept on this device."
+      "Submission stopped for 1 of 3 reports. Your Record is kept on this device. This app can't resend stopped reports."
     )
     XCTAssertEqual(
       RecordSendingLadderPresentation.stoppedReportCount(records: [stopped, stopped]), 1,
@@ -91,6 +91,16 @@ final class ReportDetailPresentationTests: XCTestCase {
     XCTAssertEqual(
       RecordSendingLadderPresentation.stoppedReportMarker(records: [stopped, stopped]),
       "Submission stopped for 1 report"
+    )
+
+    let secondStopped = record(id: UUID(), state: .submitting, terminalError: "local-error")
+    let multipleStopped = RecordSendingLadderPresentation(hasSelfProof: true, records: [
+      record(state: .accepted, receipt: "ab"), stopped, secondStopped,
+      record(id: UUID(), state: .prepared)
+    ])
+    XCTAssertEqual(
+      multipleStopped.deliveryStatus,
+      "Submission stopped for 2 of 4 reports. Your Record is kept on this device. This app can't resend stopped reports."
     )
     XCTAssertNil(RecordSendingLadderPresentation.stoppedReportCount(records: nil))
     XCTAssertNil(RecordSendingLadderPresentation.stoppedReportMarker(records: []))
@@ -105,7 +115,7 @@ final class ReportDetailPresentationTests: XCTestCase {
     XCTAssertEqual(presentation.deliveryStatus, "Waiting for permission to send")
     XCTAssertEqual(
       presentation.additionalDeliveryStatuses,
-      ["Submission stopped for 1 of 3 reports. Your Record is kept on this device."]
+      ["Submission stopped for 1 of 3 reports. Your Record is kept on this device. This app can't resend stopped reports."]
     )
   }
 
@@ -115,7 +125,7 @@ final class ReportDetailPresentationTests: XCTestCase {
 
     XCTAssertEqual(
       presentation.deliveryStatus,
-      "Submission stopped for 1 report. Your Record is kept on this device."
+      "Submission stopped for 1 report. Your Record is kept on this device. This app can't resend stopped reports."
     )
     XCTAssertEqual(
       RecordSendingLadderPresentation.stoppedReportMarker(records: [stopped]),

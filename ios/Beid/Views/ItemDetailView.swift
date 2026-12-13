@@ -370,8 +370,8 @@ struct RecordSendingLadderPresentation {
   ) -> String {
     let format = String(
       localized: "record.stoppedReports.detail",
-      defaultValue: "Submission stopped for %#@total@",
-      comment: "Record delivery status. The total report count controls singular or plural wording; the stopped count is terminal local state, not an operator verdict."
+      defaultValue: "Submission stopped for %#@total@. Your Record is kept on this device. This app can't resend stopped reports.",
+      comment: "Record delivery status. The total report count controls singular or plural wording. This app cannot resend terminally stopped reports. This is local state, not an operator verdict."
     )
     return String.localizedStringWithFormat(format, count, total)
   }
