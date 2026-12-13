@@ -302,6 +302,98 @@ final class FlatScreenshotTourC: XCTestCase {
     }
   }
 
+  func testStoppedReportMarkerAndDetailStatusAppearInRecords() {
+    let app = launchStoppedReportFixture()
+
+    XCTAssertFalse(app.staticTexts["Submission stopped for 1 report"].exists)
+
+    let event = app.buttons["home.past-event.ETHTOKYO2026"]
+    XCTAssertTrue(event.waitForExistence(timeout: 5))
+    XCTAssertFalse(event.label.contains("Submission stopped for 1 report"), event.label)
+    event.tap()
+
+    let record = app.buttons["event-detail.proof.1"]
+    XCTAssertTrue(record.waitForExistence(timeout: 5))
+    record.tap()
+    let detail = app.scrollViews["proof.detail.content"]
+    detail.assertExists()
+    let stopFixture = app.buttons["stopped-report.fixture.stop"]
+    stopFixture.scrollToHittable(in: app, within: detail)
+    stopFixture.tap()
+    let status = "Submission stopped for 1 report. Your Record is kept on this device."
+    let stoppedStatus = app.staticTexts.matching(identifier: "record.ladder.2")
+      .matching(NSPredicate(format: "label == %@", status)).firstMatch
+    XCTAssertTrue(stoppedStatus.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["RECEIPT UNAVAILABLE"].exists)
+
+    app.returnToRecords()
+    detail.assertDisappears()
+    let eventDetailHeading = app.staticTexts["event-detail.heading"]
+    eventDetailHeading.assertExists()
+    app.returnToRecords()
+    eventDetailHeading.assertDisappears()
+    let recordsList = app.scrollViews["records.events"]
+    recordsList.assertHittable()
+    event.assertHittable()
+    let rowLabel = event.label
+    let stoppedMarker = "Submission stopped for 1 report"
+    let artworkSummary = "Devices heard: 31. Window 3. Mutual check not available yet."
+    XCTAssertEqual(rowLabel.components(separatedBy: stoppedMarker).count - 1, 1, rowLabel)
+    XCTAssertEqual(rowLabel.components(separatedBy: artworkSummary).count - 1, 1, rowLabel)
+    guard let statusRange = rowLabel.range(of: stoppedMarker),
+          let artworkRange = rowLabel.range(of: artworkSummary) else {
+      XCTFail("Stopped group label must include status and artwork summary: \(rowLabel)")
+      return
+    }
+    XCTAssertLessThan(statusRange.lowerBound, artworkRange.lowerBound, rowLabel)
+    XCTAssertTrue(rowLabel.contains("ETH Tokyo 2026"), rowLabel)
+    XCTAssertTrue(rowLabel.contains("1 record →"), rowLabel)
+
+    app.selectRecordsGrouping("All records")
+    app.scrollViews["records.grid"].assertExists()
+    let tile = app.buttons["records.record.00000000-0000-4000-8000-000000000633"]
+    tile.assertExists()
+    XCTAssertEqual(tile.label, "Record for ETH Tokyo 2026")
+    let tileValue = tile.value as? String ?? ""
+    XCTAssertEqual(tileValue.components(separatedBy: stoppedMarker).count - 1, 1, tileValue)
+    XCTAssertEqual(tileValue.components(separatedBy: artworkSummary).count - 1, 1, tileValue)
+    guard let tileStatusRange = tileValue.range(of: stoppedMarker),
+          let tileArtworkRange = tileValue.range(of: artworkSummary) else {
+      XCTFail("Stopped grid tile value must include status and artwork summary: \(tileValue)")
+      return
+    }
+    XCTAssertLessThan(tileStatusRange.lowerBound, tileArtworkRange.lowerBound, tileValue)
+
+    tile.tap()
+    let latestRecordDetail = app.scrollViews["proof.detail.content"]
+    latestRecordDetail.assertExists()
+    app.staticTexts["Record ID 00000000-0000-4000-8000-000000000633"].assertExists()
+    XCTAssertFalse(stoppedStatus.exists, "The latest session must not inherit the older session's report status")
+    let stoppedSession = app.buttons["record.session.00000000-0000-4000-8000-000000000631"]
+    stoppedSession.scrollToHittable(in: app, within: latestRecordDetail)
+    XCTAssertTrue(stoppedSession.label.contains(stoppedMarker), stoppedSession.label)
+    stoppedSession.tap()
+
+    let observation = app.scrollViews.containing(.staticText, identifier: "observation-detail.title").firstMatch
+    observation.assertExists()
+    XCTAssertTrue(app.staticTexts["Stopped"].exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Submission stopped")).firstMatch.exists)
+    let sessionRecordLink = app.buttons["View this session's record"]
+    sessionRecordLink.scrollToHittable(in: app, within: observation)
+    sessionRecordLink.tap()
+    let selectedSessionDetail = app.scrollViews["proof.detail.content"]
+    selectedSessionDetail.assertExists()
+    let selectedSessionStatus = app.staticTexts.matching(identifier: "record.ladder.2")
+      .matching(NSPredicate(format: "label == %@", status)).firstMatch
+    XCTAssertTrue(selectedSessionStatus.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["RECEIPT UNAVAILABLE"].exists)
+    app.staticTexts["Record ID 00000000-0000-4000-8000-000000000631"].assertExists()
+
+    app.tabButton("Now").tap()
+    XCTAssertFalse(app.staticTexts["Submission stopped for 1 report"].exists)
+    XCTAssertFalse(app.otherElements["home.unsent-notice"].exists)
+  }
+
   func testRecordDetailShowsObservedDeliveryTime() {
     let sentAt = Date(timeIntervalSince1970: 1_774_487_280)
     assertRecordDeliveryTime(
@@ -866,6 +958,23 @@ final class FlatScreenshotTourC: XCTestCase {
 
   private func launchEventDetailFixture(extraArguments: [String]) -> XCUIApplication {
     launchPastEvent(arguments: ["-beid-ui-test", "-beid-event-detail-frame-08"] + extraArguments)
+  }
+
+  private func launchStoppedReportFixture() -> XCUIApplication {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-beid-ui-test", "-beid-event-detail-frame-08", "-beid-stopped-report-899-fixture"
+    ]
+    app.launchBeid()
+    let getStarted = app.buttons["Continue"]
+    XCTAssertTrue(getStarted.waitForExistence(timeout: 10))
+    getStarted.tap()
+    let allowBluetooth = app.buttons["bluetooth.permission.continue"]
+    XCTAssertTrue(allowBluetooth.waitForExistence(timeout: 10))
+    allowBluetooth.tap()
+    XCTAssertTrue(app.buttons["home.demo.join"].waitForExistence(timeout: 10))
+    app.openRecordsByEvent()
+    return app
   }
 
   private func launchObservationFixture() -> XCUIApplication {
