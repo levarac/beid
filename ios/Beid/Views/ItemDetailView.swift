@@ -213,6 +213,15 @@ struct ItemDetailView: View {
             sensing: coordinator.sensingCoordinator
           )
 
+          #if DEBUG
+          if coordinator.isStoppedReport899UITestFixture {
+            Button("Stop report fixture") {
+              coordinator.stopReport899FixtureForUITesting()
+            }
+            .accessibilityIdentifier("stopped-report.fixture.stop")
+          }
+          #endif
+
           RecordEvidenceLadder(
             proof: proof, hasSelfProof: presentation.isSealedOnDevice,
             sensing: coordinator.sensingCoordinator,
@@ -221,7 +230,13 @@ struct ItemDetailView: View {
           )
           .padding(.top, DS.Space.m)
 
-          sessionRoutes
+          RecordSessionRoutes(
+            proof: proof,
+            proofStore: coordinator.proofStore,
+            submissionStore: coordinator.reportSubmissionStore,
+            linkStore: coordinator.reportProofLinkStore,
+            sensing: coordinator.sensingCoordinator
+          )
             .padding(.top, DS.Space.l)
             .padding(.bottom, DS.Space.l)
         }
@@ -266,24 +281,52 @@ struct ItemDetailView: View {
     }
   }
 
-  private var sessionRoutes: some View {
+}
+
+/// Each row stays scoped to one stored session. Observing the report stores
+/// lets a stop completed elsewhere update only the session that owns its link.
+private struct RecordSessionRoutes: View {
+  let proof: Proof
+  @ObservedObject var proofStore: ProofStore
+  @ObservedObject var submissionStore: ReportSubmissionStore
+  @ObservedObject var linkStore: ReportProofLinkStore
+  @ObservedObject var sensing: SensingCoordinator
+
+  var body: some View {
     VStack(alignment: .leading, spacing: DS.Space.s) {
       Text("SESSIONS").beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(DS.Color.textSecondary)
-      ForEach(Array(EventGrouping.orderedSessions(for: proof, in: coordinator.proofStore.proofs).enumerated()), id: \.element.id) { index, session in
+      ForEach(Array(EventGrouping.orderedSessions(for: proof, in: proofStore.proofs).enumerated()), id: \.element.id) { index, session in
+        let marker = stoppedReportMarker(for: session)
+        let date = session.date.formatted(date: .abbreviated, time: .shortened)
         NavigationLink {
           ObservationDetailView(
             proof: session, sessionNumber: index + 1,
-            aggregate: coordinator.sensingCoordinator.sessionAggregateSnapshot(forProofId: session.id),
+            aggregate: sensing.sessionAggregateSnapshot(forProofId: session.id),
             showsSessionRecordLink: session.id != proof.id
           )
         } label: {
-          Text(verbatim: session.date.formatted(date: .abbreviated, time: .shortened))
-            .beidTextStyle(DS.Font.Library.title15)
-            .frame(maxWidth: .infinity, minHeight: DS.Size.sessionRowMinHeight, alignment: .leading)
+          VStack(alignment: .leading, spacing: DS.Space.xs) {
+            Text(verbatim: date).beidTextStyle(DS.Font.Library.title15)
+            if let marker {
+              Text(verbatim: marker)
+                .beidTextStyle(DS.Font.Library.labelMono10Tight)
+                .foregroundStyle(DS.Color.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+          .frame(maxWidth: .infinity, minHeight: DS.Size.sessionRowMinHeight, alignment: .leading)
         }
+        .accessibilityLabel(Text(verbatim: [SessionDisplay.title(index + 1), date, marker].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("record.session.\(session.id.uuidString)")
       }
     }
+  }
+
+  private func stoppedReportMarker(for session: Proof) -> String? {
+    guard case .success(let reports) = ReportProofLinkPresentation.readReports(
+      for: session, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
+    ) else { return nil }
+    return RecordSendingLadderPresentation.stoppedReportMarker(records: reports.map(\.record))
   }
 }
 
@@ -301,8 +344,37 @@ struct RecordSendingLadderPresentation {
   let rungs: [Rung]
   let localStatus: String
   let deliveryStatus: String?
+  let additionalDeliveryStatuses: [String]
 
   static var noReceiptStatus: String { String(localized: "No receipt yet") }
+
+  /// Counts distinct terminal report IDs; nil means the report links or
+  /// submission status could not be read, not that no report stopped.
+  static func stoppedReportCount(records: [ReportSubmissionRecord]?) -> Int? {
+    guard let records else { return nil }
+    return Set(records.filter(\.isTerminal).map(\.id)).count
+  }
+
+  static func stoppedReportMarker(records: [ReportSubmissionRecord]?) -> String? {
+    guard let count = stoppedReportCount(records: records), count > 0 else { return nil }
+    let format = String(
+      localized: "record.stoppedReports.marker",
+      defaultValue: "Submission stopped for %#@reports@",
+      comment: "Record tile or grouped row marker for the number of reports whose local submission has stopped terminally."
+    )
+    return String.localizedStringWithFormat(format, count)
+  }
+
+  private static func stoppedReportDetail(
+    count: Int, total: Int
+  ) -> String {
+    let format = String(
+      localized: "record.stoppedReports.detail",
+      defaultValue: "Submission stopped for %#@total@. Your Record is kept on this device. This app can't resend stopped reports.",
+      comment: "Record delivery status. The total report count controls singular or plural wording. This app cannot resend terminally stopped reports. This is local state, not an operator verdict."
+    )
+    return String.localizedStringWithFormat(format, count, total)
+  }
 
   init(
     hasSelfProof: Bool, records: [ReportSubmissionRecord]?,
@@ -329,9 +401,14 @@ struct RecordSendingLadderPresentation {
     } else {
       deliveryTitle = String(localized: "DELIVERY TO EVENT OPERATOR")
     }
-    deliveryStatus = !hasSendingPermission && records.contains(where: \.isPendingSubmission)
-      ? String(localized: "Waiting for permission to send")
-      : nil
+    let waitingForPermission = !hasSendingPermission && records.contains(where: \.isPendingSubmission)
+      ? String(localized: "Waiting for permission to send") : nil
+    let stoppedCount = Self.stoppedReportCount(records: records) ?? 0
+    let reportCount = Set(records.map(\.id)).count
+    deliveryStatus = waitingForPermission ?? (stoppedCount > 0
+      ? Self.stoppedReportDetail(count: stoppedCount, total: reportCount) : nil)
+    additionalDeliveryStatuses = waitingForPermission != nil && stoppedCount > 0
+      ? [Self.stoppedReportDetail(count: stoppedCount, total: reportCount)] : []
     rungs = [
       Rung(number: 1, title: String(localized: "ON THIS DEVICE"), reached: true),
       Rung(number: 2, title: deliveryTitle, reached: allReceived),
@@ -380,6 +457,11 @@ private struct RecordEvidenceLadder: View {
               .accessibilityIdentifier("record.ladder.\(rung.number).title")
             if rung.number == 2, let status = presentation.deliveryStatus {
               Text(verbatim: status).beidTextStyle(DS.Font.Library.body13)
+            }
+            if rung.number == 2 {
+              ForEach(Array(presentation.additionalDeliveryStatuses.enumerated()), id: \.offset) { _, status in
+                Text(verbatim: status).beidTextStyle(DS.Font.Library.body13)
+              }
             }
             rungDetails(rung.number, localStatus: presentation.localStatus, reports: reports)
           }
