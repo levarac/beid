@@ -45,6 +45,8 @@ final class DiagnosticsController: ObservableObject {
   private let enroll: Enroll?
   private var enrollment: DiagnosticsEnrollment?
   private var checkID: UUID?
+  private let verificationRetryDelay: Duration
+  private var verification: Task<Void, Never>?
   private var deadline: Task<Void, Never>?
   @Published private(set) var stopReason: StopReason?
   @Published private(set) var isEnabled: Bool
@@ -61,27 +63,48 @@ final class DiagnosticsController: ObservableObject {
   private var radarAliases: [String: (alias: DiagnosticsAlias, lastSeen: Int64)] = [:]
   private var renderedAliases: [String: DiagnosticsAlias] = [:]
 
-  init(queue: DiagnosticsQueue, enroll: Enroll? = nil, upload: Upload?) {
+  init(
+    queue: DiagnosticsQueue, enroll: Enroll? = nil,
+    verificationRetryDelay: Duration = .seconds(30), upload: Upload?
+  ) {
+    self.verificationRetryDelay = verificationRetryDelay
     self.queue = queue
     self.upload = upload
     self.enroll = enroll
     isEnabled = false
-    guard let runID = queue.runID else { return }
-    guard canUpload else {
+    if queue.isEnabled && !canUpload {
       do { try queue.revoke() } catch { stopReason = .cleanup }
-      return
     }
-    // A restored queue may not record or drain until its grant is rechecked.
-    let id = beginCheck()
-    Task { [weak self] in
-      guard let self, checkID == id else { return }
-      do {
-        try await activate(runID: runID, code: nil, id: id)
-      } catch {
-        guard queue.runID == runID, !isEnabled else { return }
-        stop(.unavailable)
+  }
+
+  // Saved consent permits a trial check only. Nothing may record or drain until it succeeds.
+  var isPaused: Bool { queue.isEnabled && !isEnabled }
+
+  private func verifyRestoredTrial() {
+    guard isPaused, isForeground, let runID = queue.runID else { return }
+    verification = Task { [weak self, verificationRetryDelay] in
+      while !Task.isCancelled {
+        do {
+          guard let self, isForeground, isPaused, queue.runID == runID else { return }
+          queue.pruneExpiredBatches()
+          try await activate(runID: runID, code: nil, id: beginCheck())
+          return
+        } catch DiagnosticsQueue.Failure.inactiveTrial {
+          if !Task.isCancelled { self?.stop(.unavailable) }
+          return
+        } catch {
+          // Network and clock failures tell us nothing about whether the trial ended.
+          do { try await Task.sleep(for: verificationRetryDelay) } catch { return }
+        }
       }
     }
+  }
+
+  private func cancelVerification() {
+    verification?.cancel()
+    verification = nil
+    checkID = nil
+    isChecking = false
   }
 
   var canUpload: Bool { upload != nil && enroll != nil }
@@ -96,7 +119,7 @@ final class DiagnosticsController: ObservableObject {
 
   func enable(code: String) async throws {
     guard canUpload else { throw DiagnosticsQueue.Failure.uploadUnavailable }
-    guard !isEnabled, !isChecking else { return }
+    guard !isEnabled, !isPaused, !isChecking else { return }
     let trial = try queue.validatedTrial(code: code)
     try await activate(runID: trial.runID, code: code, id: beginCheck())
   }
@@ -111,7 +134,9 @@ final class DiagnosticsController: ObservableObject {
     guard let enroll else { throw DiagnosticsQueue.Failure.uploadUnavailable }
     let approval = try await enroll(runID)
     try Task.checkCancellation()
-    guard checkID == id, let remaining = approval.remaining(at: queue.now) else {
+    guard checkID == id else { throw CancellationError() }
+    guard let remaining = approval.remaining(at: queue.now) else {
+      if code == nil { throw URLError(.badServerResponse) }
       throw DiagnosticsQueue.Failure.inactiveTrial
     }
     if let code { try queue.enable(code: code) }
@@ -153,8 +178,7 @@ final class DiagnosticsController: ObservableObject {
   }
 
   func revoke() throws {
-    checkID = nil
-    isChecking = false
+    cancelVerification()
     deadline?.cancel()
     deadline = nil
     enrollment = nil
@@ -235,13 +259,13 @@ final class DiagnosticsController: ObservableObject {
     return projection
   }
 
+  // Hiding the radar ends the display interval, not the underlying sensing session.
   func recordRadarProjection(_ visible: Set<String>) {
     guard let projection = radarProjection(for: visible) else { return }
     for id in renderedAliases.keys.sorted() {
       guard let prior = renderedAliases[id], prior != projection[id] else { continue }
       if record(.radarPeerRemoved(prior)) {
         renderedAliases.removeValue(forKey: id)
-        if !visible.contains(id) { radarAliases.removeValue(forKey: id) }
       }
     }
     for id in projection.keys.sorted() {
@@ -264,6 +288,10 @@ final class DiagnosticsController: ObservableObject {
   func setForeground(_ active: Bool) {
     guard isForeground != active else { return }
     isForeground = active
+    if isPaused {
+      if active { verifyRestoredTrial() } else { cancelVerification() }
+      return
+    }
     guard isEnabled else { return }
     if active {
       record(.lifecycle(.foreground))
@@ -394,10 +422,19 @@ final class DiagnosticsTransport: NSObject, URLSessionTaskDelegate {
     let body = try JSONEncoder().encode(["run_id": runID.uuidString.lowercased()])
     let url = endpoint.deletingLastPathComponent().appendingPathComponent("enrollment")
     let (data, response) = try await post(body, to: url)
-    guard response.statusCode == 200, let date = response.value(forHTTPHeaderField: "Date") else {
-      throw DiagnosticsQueue.Failure.inactiveTrial
+    try Self.validateCheckStatus(response.statusCode)
+    guard let date = response.value(forHTTPHeaderField: "Date") else {
+      throw URLError(.badServerResponse)
     }
     return (try JSONDecoder().decode(Window.self, from: data), date)
+  }
+
+  static func validateCheckStatus(_ status: Int) throws {
+    switch status {
+    case 200: return
+    case 401, 404, 410: throw DiagnosticsQueue.Failure.inactiveTrial
+    default: throw URLError(.badServerResponse)
+    }
   }
 
   private func post(_ body: Data, to url: URL) async throws -> (Data, HTTPURLResponse) {

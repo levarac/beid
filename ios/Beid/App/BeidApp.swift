@@ -130,7 +130,7 @@ private extension DiagnosticsController {
       guard let sample = BeidSharedKit.clock.clockOffsetSampleFromHttpDate(
         requestWallMillis: before.wall, requestMonotonicMillis: before.monotonic,
         responseMonotonicMillis: after.monotonic, dateHeader: header
-      ) else { throw DiagnosticsQueue.Failure.inactiveTrial }
+      ) else { throw URLError(.badServerResponse) }
       let width = sample.highMillis - sample.lowMillis
       return DiagnosticsEnrollment(
         started: window.started_ms, ended: window.ended_ms, uploadUntil: window.upload_until_ms,

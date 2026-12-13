@@ -723,7 +723,9 @@ struct SensingSessionSurface: View {
         showsEdges: false,
         size: min(DS.Size.liveSessionRadarField, width)
       )
-      .onChange(of: sensing.diagnostics?.radarProjection(for: visible), initial: true) {
+      .onAppear { sensing.diagnostics?.recordRadarProjection(visible) }
+      .onDisappear { sensing.diagnostics?.recordRadarProjection([]) }
+      .onChange(of: sensing.diagnostics?.radarProjection(for: visible)) {
         sensing.diagnostics?.recordRadarProjection(visible)
       }
       .frame(maxWidth: .infinity)

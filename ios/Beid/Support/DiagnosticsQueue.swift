@@ -301,6 +301,10 @@ final class DiagnosticsQueue {
     }
   }
 
+  func pruneExpiredBatches() {
+    prune(now: clock().wall, incomingBytes: 0)
+  }
+
   private func prune(now: Int64, incomingBytes: Int) {
     let currentCount = pending.count
     var bytes = pending.reduce(incomingBytes, { $0 + $1.batch.body.count })

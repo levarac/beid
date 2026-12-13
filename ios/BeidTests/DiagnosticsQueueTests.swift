@@ -123,6 +123,162 @@ final class DiagnosticsQueueTests: XCTestCase {
   }
 
   @MainActor
+  func testOfflineRestoreWaitsForConfirmationThenSendsTheOriginalReport() async throws {
+    let original = DiagnosticsQueue(directory: directory)
+    try original.enable(code: firstCode)
+    original.record(.lifecycle(.foreground))
+    let report = try XCTUnwrap(original.nextBatch())
+    let queue = DiagnosticsQueue(directory: directory)
+    let offline = expectation(description: "First verification failed")
+    let uploaded = expectation(description: "Original report sent after confirmation")
+    var attempts = 0
+    var sent = [Data]()
+    let controller = DiagnosticsController(queue: queue, enroll: { id in
+      XCTAssertEqual(id, original.runID)
+      attempts += 1
+      if attempts == 1 {
+        offline.fulfill()
+        throw URLError(.notConnectedToInternet)
+      }
+      return try await Self.activeTrial(id)
+    }) { bytes in
+      sent.append(bytes)
+      uploaded.fulfill()
+      return 202
+    }
+    controller.setForeground(true)
+    await fulfillment(of: [offline], timeout: 1)
+    XCTAssertFalse(controller.isEnabled)
+    XCTAssertNil(controller.consentGeneration)
+    XCTAssertFalse(controller.record(.lifecycle(.foreground)))
+    controller.flush()
+    XCTAssertTrue(sent.isEmpty)
+    XCTAssertEqual(queue.generation, original.generation)
+    XCTAssertEqual(DiagnosticsQueue(directory: directory).nextBatch(), report)
+
+    controller.setForeground(false)
+    controller.setForeground(true)
+    await fulfillment(of: [uploaded], timeout: 1)
+    XCTAssertEqual(attempts, 2)
+    XCTAssertEqual(controller.consentGeneration, original.generation)
+    XCTAssertEqual(sent, [report.body])
+    try controller.revoke()
+  }
+
+  @MainActor
+  func testPausedRestorePrunesAtFirstEventPlus24HoursAndAllowsOptOut() async throws {
+    var wall: Int64 = 1_800_000_000_000
+    let queue = DiagnosticsQueue(directory: directory, clock: { .init(wall: wall, monotonic: wall) })
+    try queue.enable(code: firstCode)
+    queue.record(.lifecycle(.foreground))
+    wall += 1_000
+    queue.seal()
+    let first = expectation(description: "Check while offline")
+    let second = expectation(description: "Recheck while still offline")
+    var attempts = 0
+    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+      attempts += 1
+      (attempts == 1 ? first : second).fulfill()
+      throw URLError(.timedOut)
+    }) { _ in XCTFail("Sent without confirmation"); return 202 }
+    controller.setForeground(true)
+    await fulfillment(of: [first], timeout: 1)
+    XCTAssertTrue(queue.hasSealedBatch)
+    controller.setForeground(false)
+    wall += 86_399_000
+    controller.setForeground(true)
+    await fulfillment(of: [second], timeout: 1)
+    XCTAssertFalse(queue.hasSealedBatch)
+    XCTAssertTrue(queue.isEnabled)
+    XCTAssertFalse(controller.isEnabled)
+    try controller.revoke()
+    XCTAssertFalse(DiagnosticsQueue(directory: directory).isEnabled)
+    XCTAssertThrowsError(try queue.enable(code: firstCode))
+  }
+
+  func testOnlyExplicitEnrollmentRejectionsEndTheTrial() throws {
+    try DiagnosticsTransport.validateCheckStatus(200)
+    for status in [401, 404, 410] {
+      XCTAssertThrowsError(try DiagnosticsTransport.validateCheckStatus(status)) { error in
+        guard case DiagnosticsQueue.Failure.inactiveTrial = error else { return XCTFail("Expected rejection") }
+      }
+    }
+    for status in [302, 429, 500, 503] {
+      XCTAssertThrowsError(try DiagnosticsTransport.validateCheckStatus(status)) { error in
+        XCTAssertEqual((error as? URLError)?.code, .badServerResponse)
+      }
+    }
+  }
+
+  @MainActor
+  func testPausedTrialRetriesOnlyInForegroundAndCannotResumeAfterOptOut() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    try queue.enable(code: firstCode)
+    queue.record(.lifecycle(.foreground))
+    queue.seal()
+    let offline = expectation(description: "Offline before leaving the app")
+    var leaveApp: (() -> Void)?
+    let retrying = expectation(description: "Timed retry after returning to the app")
+    let finished = expectation(description: "Delayed response after opt-out")
+    var response: CheckedContinuation<Void, Never>?
+    var attempts = 0
+    let controller = DiagnosticsController(queue: queue, enroll: { id in
+      attempts += 1
+      if attempts == 1 {
+        leaveApp?()
+        offline.fulfill()
+      }
+      if attempts < 3 { throw URLError(.timedOut) }
+      await withCheckedContinuation { continuation in
+        response = continuation
+        retrying.fulfill()
+      }
+      finished.fulfill()
+      return try await Self.activeTrial(id)
+    }, verificationRetryDelay: .milliseconds(10)) { _ in XCTFail("Sent after opt-out"); return 202 }
+
+    XCTAssertTrue(controller.isPaused)
+    XCTAssertEqual(attempts, 0)
+    leaveApp = { [weak controller] in controller?.setForeground(false) }
+    controller.setForeground(true)
+    await fulfillment(of: [offline], timeout: 1)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(attempts, 1)
+    controller.setForeground(true)
+    await fulfillment(of: [retrying], timeout: 1)
+    XCTAssertTrue(controller.isPaused)
+    XCTAssertFalse(controller.record(.lifecycle(.foreground)))
+    try controller.revoke()
+    XCTAssertFalse(queue.hasSealedBatch)
+    XCTAssertFalse(DiagnosticsQueue(directory: directory).isEnabled)
+    response?.resume()
+    await fulfillment(of: [finished], timeout: 1)
+    XCTAssertFalse(controller.isPaused)
+    XCTAssertFalse(controller.isEnabled)
+    XCTAssertNil(controller.consentGeneration)
+    XCTAssertEqual(attempts, 3)
+  }
+
+  @MainActor
+  func testExplicitTrialRejectionStillRevokesRestoredConsent() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    try queue.enable(code: firstCode)
+    queue.record(.lifecycle(.foreground))
+    queue.seal()
+    let checked = expectation(description: "Server rejected trial")
+    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+      checked.fulfill()
+      throw DiagnosticsQueue.Failure.inactiveTrial
+    }) { _ in XCTFail("Sent after rejection"); return 202 }
+    controller.setForeground(true)
+    await fulfillment(of: [checked], timeout: 1)
+    XCTAssertFalse(controller.isEnabled)
+    XCTAssertFalse(queue.hasSealedBatch)
+    XCTAssertFalse(DiagnosticsQueue(directory: directory).isEnabled)
+    XCTAssertThrowsError(try queue.enable(code: firstCode))
+  }
+
+  @MainActor
   func testUnavailableUploadCannotActivateOrRestoreConsent() async throws {
     let queue = DiagnosticsQueue(directory: directory)
     let unavailable = DiagnosticsController(queue: queue, upload: nil)
@@ -488,6 +644,30 @@ final class DiagnosticsQueueTests: XCTestCase {
     await Task.yield()
     XCTAssertEqual(refreshes, 1)
     XCTAssertFalse(controller.isEnabled)
+  }
+
+  @MainActor
+  func testLeavingAndReopeningRadarRendersTheSamePeerWithoutAnotherDetection() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in 202 }
+    controller.setForeground(true)
+    try await controller.enable(code: firstCode)
+    controller.recordLastDetection(displayID: "a", rpid: identity, timestamp: Date(), reason: .detection)
+    controller.recordRadarProjection(["a"])
+    controller.recordRadarProjection([])
+    controller.recordRadarProjection([])
+    controller.recordRadarProjection(["a"])
+    controller.recordRadarProjection(["a"])
+    controller.resetRadarAssociations()
+    controller.recordRadarProjection(["a"])
+
+    let rows = try events(XCTUnwrap(queue.nextBatch()))
+    XCTAssertEqual(rows.compactMap { $0["kind"] as? String }, [
+      "last_detection_updated", "radar_peer_rendered", "radar_peer_removed",
+      "radar_peer_rendered", "radar_peer_removed"
+    ])
+    XCTAssertEqual(Set(rows.compactMap { $0["peer_alias"] as? String }).count, 1)
+    try controller.revoke()
   }
 
   @MainActor
