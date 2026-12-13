@@ -1097,6 +1097,21 @@ private struct RecordsHomeView: View {
         if let proof = group.first {
           // v1.1 has one Attendance record per event, with multiple stored sessions.
           let recordCount = 1
+          let usesStack = dynamicTypeSize.isAccessibilitySize
+          let eventTitle = Text(verbatim: proof.eventName).beidTextStyle(DS.Font.Library.title17)
+          let sessionCaption = Text(String(
+            localized: "home.past.sessionCaption",
+            defaultValue: "\(proof.date.formatted(.dateTime.month(.abbreviated).day())) · \(group.count) sessions",
+            comment: "Latest saved session date and count of stored sessions for this event."
+          ))
+            .beidTextStyle(DS.Font.Library.labelMono10)
+            .foregroundStyle(DS.Color.textSecondary)
+          let eventAction = Text(String(
+            localized: "records.event.recordAction",
+            defaultValue: "\(recordCount) records →",
+            comment: "Number of participation records for this event; opens event details, including its stored sessions."
+          ))
+            .beidTextStyle(DS.Font.Library.labelMono10Tight)
           Button {
             select(.event(proof.id))
           } label: {
@@ -1104,23 +1119,21 @@ private struct RecordsHomeView: View {
               RecordSigilSlot(
                 input: sensing.sigilInput(forProofId: proof.id), placement: .homePastRow, isDeviceRecord: true
               )
-              VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text(verbatim: proof.eventName).beidTextStyle(DS.Font.Library.title17)
-                Text(String(
-                  localized: "home.past.sessionCaption",
-                  defaultValue: "\(proof.date.formatted(.dateTime.month(.abbreviated).day())) · \(group.count) sessions",
-                  comment: "Latest saved session date and count of stored sessions for this event."
-                ))
-                  .beidTextStyle(DS.Font.Library.labelMono10)
-                  .foregroundStyle(DS.Color.textSecondary)
+              if usesStack {
+                AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs)) {
+                  eventTitle.fixedSize(horizontal: false, vertical: true)
+                  sessionCaption.fixedSize(horizontal: false, vertical: true)
+                  eventAction.fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, minHeight: DS.Size.listRowMinHeight, alignment: .leading)
+              } else {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                  eventTitle
+                  sessionCaption
+                }
+                Spacer(minLength: 0)
+                eventAction
               }
-              Spacer(minLength: 0)
-              Text(String(
-                localized: "records.event.recordAction",
-                defaultValue: "\(recordCount) records →",
-                comment: "Number of participation records for this event; opens event details, including its stored sessions."
-              ))
-              .beidTextStyle(DS.Font.Library.labelMono10Tight)
             }
             .frame(minHeight: DS.Size.listRowMinHeight)
             .contentShape(Rectangle())

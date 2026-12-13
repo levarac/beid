@@ -35,6 +35,57 @@ final class BeidIPadLayoutTests: XCTestCase {
     try captureRecordNavigation(orientation: .landscapeLeft, name: "landscape")
   }
 
+  func testByEventSidebarKeepsLongTitleAndActionReadableAtAccessibilitySize() {
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = [
+      "-beid-ui-test",
+      "-beid-event-detail-frame-08",
+      "-beid-long-record-name-fixture",
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraLarge.rawValue
+    ]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.openRecordsByEvent()
+
+    let eventName = "International Community Gathering and Technology Festival Tokyo 2026"
+    let event = app.buttons["home.past-event.ETHTOKYO2026"]
+    event.assertExists()
+    let label = event.label.lowercased()
+    let title = label.range(of: eventName.lowercased())
+    let dateText = Date(timeIntervalSince1970: 1_774_486_920)
+      .formatted(.dateTime.month(.abbreviated).day()).lowercased()
+    let date = label.range(of: dateText)
+    let sessions = label.range(of: "3 sessions")
+    let action = label.range(of: "1 record →")
+    XCTAssertNotNil(title, "The complete event title must remain in the sidebar row label: \(label)")
+    XCTAssertNotNil(date, "The session date must remain in the row label: \(label)")
+    XCTAssertNotNil(sessions, "The saved session count must remain in the row label: \(label)")
+    XCTAssertNotNil(action, "The event action must remain in the row label: \(label)")
+    if let title, let date, let sessions, let action {
+      XCTAssertLessThan(title.lowerBound, date.lowerBound, "The title precedes the date")
+      XCTAssertLessThan(date.lowerBound, sessions.lowerBound, "The date precedes the session count")
+      XCTAssertLessThan(sessions.lowerBound, action.lowerBound, "The action follows the title and date")
+    }
+    // On iPad this fixture measured a 288pt row at Accessibility Extra Large;
+    // 600pt allows multiline wrapping while rejecting the 1095.5pt baseline.
+    XCTAssertLessThan(
+      event.frame.height, 600,
+      "The long event name must wrap across the sidebar width instead of one character at a time. Frame: \(event.frame)"
+    )
+
+    let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    screenshot.name = "by-event-sidebar-accessibility-extra-large"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    let hierarchy = XCTAttachment(string: app.debugDescription)
+    hierarchy.name = "by-event-sidebar-accessibility-extra-large-hierarchy"
+    hierarchy.lifetime = .keepAlways
+    add(hierarchy)
+  }
+
   func testRecordsSplitRetainsSelectionAndSessionAcrossCollapse() {
     defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
     openFixtureRecords(["-beid-adaptive-continuity"])
