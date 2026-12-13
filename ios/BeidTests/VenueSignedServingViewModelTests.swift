@@ -874,6 +874,7 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     XCTAssertEqual(
       Array(ports.calls.dropFirst(callsBeforeForeground)),
       [
+        .clearing,
         .evaluating(id: expectedForegroundEvaluationID, identity: fixture.identity,
                     clock: .available(unixSeconds: now + 240)),
         .installing(container: foregroundPermit.container,
