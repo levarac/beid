@@ -141,6 +141,16 @@ class PrivacyLabelsMatchManifestTest(unittest.TestCase):
     def test_the_table_and_the_manifest_declare_the_same_collected_data(self) -> None:
         self.assertEqual(differences(self.manifest, self.labels), [])
 
+    def test_opt_in_diagnostics_are_linked_for_app_functionality_only(self) -> None:
+        expected = {
+            "type": "NSPrivacyCollectedDataTypeOtherDiagnosticData",
+            "linked": True,
+            "tracking": False,
+            "purposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+        }
+        for rows, _ in (self.manifest, self.labels):
+            self.assertIn(expected, rows)
+
     def test_both_sides_are_read_and_not_empty(self) -> None:
         """A parser that finds nothing would make the comparison pass for free."""
         self.assertGreaterEqual(len(self.manifest[0]), 1)
