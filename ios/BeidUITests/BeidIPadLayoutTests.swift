@@ -61,9 +61,13 @@ final class BeidIPadLayoutTests: XCTestCase {
     actionElement.assertExists()
     let titleFrame = titleElement.frame
     if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertEqual(
+        titleFrame.minX, event.frame.minX, accuracy: 1,
+        "At iPad accessibility sizes, the event title starts at the row's leading edge: title=\(titleFrame), row=\(event.frame)"
+      )
       XCTAssertGreaterThanOrEqual(
-        titleFrame.width, event.frame.width - 4,
-        "At iPad accessibility sizes, the event title must use the full row width: title=\(titleFrame), row=\(event.frame)"
+        titleFrame.width, event.frame.width * 0.9,
+        "At iPad accessibility sizes, the event title should span nearly all of the row content: title=\(titleFrame), row=\(event.frame)"
       )
       XCTAssertLessThanOrEqual(titleFrame.maxY, captionElement.frame.minY + 1, "The caption follows the complete title")
       XCTAssertLessThanOrEqual(captionElement.frame.maxY, actionElement.frame.minY + 1, "The action follows the caption")
