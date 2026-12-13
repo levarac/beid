@@ -4,6 +4,38 @@
 import SwiftUI
 import UIKit
 
+private struct OptionalAccessibilityValue: ViewModifier {
+  let value: Text?
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if let value {
+      content.accessibilityValue(value)
+    } else {
+      content
+    }
+  }
+}
+
+private struct StoppedGroupAccessibilityLabel: ViewModifier {
+  let status: String?
+  let artworkSummary: String?
+  let eventName: String
+  let sessionCaption: String
+  let actionLabel: String
+  let accessibilityIdentifier: String
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if let status {
+      let parts = [status, artworkSummary, eventName, sessionCaption, actionLabel].compactMap { $0 }
+      content
+        .accessibilityLabel(Text(verbatim: parts.joined(separator: ", ")))
+        .accessibilityIdentifier(accessibilityIdentifier)
+    } else {
+      content
+    }
+  }
+}
+
 /// Now owns current participation; Records owns stored records and events.
 struct CollectionHomeView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
@@ -54,7 +86,10 @@ struct CollectionHomeView: View {
       nowContent
         .tabItem { Label("home.now.title", systemImage: "antenna.radiowaves.left.and.right") }
         .tag(HomeTab.now)
-      RecordsHomeView(proofStore: coordinator.proofStore, sensing: coordinator.sensingCoordinator)
+      RecordsHomeView(
+        proofStore: coordinator.proofStore, sensing: coordinator.sensingCoordinator,
+        submissionStore: coordinator.reportSubmissionStore, linkStore: coordinator.reportProofLinkStore
+      )
         .tabItem { Label("records.title", systemImage: "square.grid.2x2") }
         .tag(HomeTab.records)
     }
@@ -910,6 +945,18 @@ private struct NearbyCardColumns: Layout {
 }
 
 private struct RecordsHomeView: View {
+  private struct EventGroup: Identifiable {
+    let representative: Proof
+    let members: [Proof]
+    var id: UUID { representative.id }
+
+    init?(members: [Proof]) {
+      guard let representative = members.first else { return nil }
+      self.representative = representative
+      self.members = members
+    }
+  }
+
   private enum Grouping: Hashable {
     case allRecords, byEvent
   }
@@ -930,6 +977,8 @@ private struct RecordsHomeView: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @ObservedObject var proofStore: ProofStore
   @ObservedObject var sensing: SensingCoordinator
+  @ObservedObject var submissionStore: ReportSubmissionStore
+  @ObservedObject var linkStore: ReportProofLinkStore
   @State private var grouping: Grouping = .allRecords
   @State private var selection: Selection?
   @State private var columnVisibility = NavigationSplitViewVisibility.all
@@ -940,7 +989,10 @@ private struct RecordsHomeView: View {
   // The native split sidebar uses an inline centered toolbar title on iPad.
   // The regular-width pane keeps its title on the same leading edge as its content.
   private var showsPaneTitle: Bool { horizontalSizeClass == .regular }
-  private var eventGroups: [[Proof]] { EventGrouping.homeGroups(from: proofStore.proofs, activeEventCode: nil) }
+  private var eventGroups: [EventGroup] {
+    EventGrouping.homeGroups(from: proofStore.proofs, activeEventCode: nil)
+      .compactMap(EventGroup.init(members:))
+  }
   private var columns: [GridItem] {
     let minimum = horizontalSizeClass == .regular
       ? DS.Layout.regularGridCardMinimumWidth : DS.Layout.compactGridCardMinimumWidth
@@ -978,8 +1030,8 @@ private struct RecordsHomeView: View {
             eventList
           } else {
             LazyVGrid(columns: columns, alignment: .leading, spacing: DS.Space.l) {
-              ForEach(eventGroups.compactMap(\.first)) { proof in
-                recordTile(proof)
+              ForEach(eventGroups) { group in
+                recordTile(group.representative, group: group.members)
               }
             }
             .scrollTargetLayout()
@@ -1072,17 +1124,34 @@ private struct RecordsHomeView: View {
     compactColumn = .detail
   }
 
-  private func recordTile(_ proof: Proof) -> some View {
-    Button {
+  private func recordTile(_ proof: Proof, group: [Proof]) -> some View {
+    let stoppedMarker = stoppedReportMarker(for: group)
+    let sigilInput = sensing.sigilInput(forProofId: proof.id)
+    let artworkSummary = RecordSigilSlot.accessibilitySummary(
+      input: sigilInput,
+      placement: .recordsGrid,
+      isDeviceRecord: true
+    )
+    let accessibilityParts = [stoppedMarker, artworkSummary].compactMap { $0 }
+    let accessibilityValue = accessibilityParts.isEmpty
+      ? nil
+      : Text(verbatim: accessibilityParts.joined(separator: ", "))
+    return Button {
       select(.record(proof.id))
     } label: {
       VStack(alignment: .leading, spacing: DS.Space.s) {
         RecordSigilSlot(
-          input: sensing.sigilInput(forProofId: proof.id), placement: .recordsGrid, isDeviceRecord: true
+          input: sigilInput, placement: .recordsGrid, isDeviceRecord: true
         )
         Text(verbatim: proof.eventName)
           .beidTextStyle(DS.Font.Library.title17)
           .fixedSize(horizontal: false, vertical: true)
+        if let stoppedMarker {
+          Text(verbatim: stoppedMarker)
+            .beidTextStyle(DS.Font.Library.labelMono10Tight)
+            .foregroundStyle(DS.Color.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle())
@@ -1093,75 +1162,111 @@ private struct RecordsHomeView: View {
       defaultValue: "Record for \(proof.eventName)",
       comment: "Opens the saved participation record for the named event."
     ))
-    .accessibilityValue(RecordSigilSlot.accessibilitySummary(
-      input: sensing.sigilInput(forProofId: proof.id),
-      placement: .recordsGrid,
-      isDeviceRecord: true
-    ) ?? "")
+    .modifier(OptionalAccessibilityValue(value: accessibilityValue))
     .accessibilityAddTraits(selection == .record(proof.id) ? .isSelected : [])
     .accessibilityIdentifier("records.record.\(proof.id.uuidString)")
   }
 
   private var eventList: some View {
     LazyVStack(alignment: .leading, spacing: 0) {
-      ForEach(eventGroups, id: \.first?.id) { group in
-        if let proof = group.first {
-          // v1.1 has one Attendance record per event, with multiple stored sessions.
-          let recordCount = 1
-          let usesStack = UIDevice.current.userInterfaceIdiom == .pad && dynamicTypeSize.isAccessibilitySize
-          let eventTitle = Text(verbatim: proof.eventName).beidTextStyle(DS.Font.Library.title17)
-          let sessionCaption = Text(String(
-            localized: "home.past.sessionCaption",
-            defaultValue: "\(proof.date.formatted(.dateTime.month(.abbreviated).day())) · \(group.count) sessions",
-            comment: "Latest saved session date and count of stored sessions for this event."
-          ))
-            .beidTextStyle(DS.Font.Library.labelMono10)
-            .foregroundStyle(DS.Color.textSecondary)
-          let eventAction = Text(String(
-            localized: "records.event.recordAction",
-            defaultValue: "\(recordCount) records →",
-            comment: "Number of participation records for this event; opens event details, including its stored sessions."
-          ))
+      ForEach(eventGroups) { group in
+        let proof = group.representative
+        // v1.1 has one Attendance record per event, with multiple stored sessions.
+        let recordCount = 1
+        let usesStack = UIDevice.current.userInterfaceIdiom == .pad && dynamicTypeSize.isAccessibilitySize
+        let stoppedMarker = stoppedReportMarker(for: group.members)
+        let sigilInput = sensing.sigilInput(forProofId: proof.id)
+        let artworkSummary = RecordSigilSlot.accessibilitySummary(
+          input: sigilInput, placement: .homePastRow, isDeviceRecord: true
+        )
+        let sessionCaptionValue = String(
+          localized: "home.past.sessionCaption",
+          defaultValue: "\(proof.date.formatted(.dateTime.month(.abbreviated).day())) · \(group.members.count) sessions",
+          comment: "Latest saved session date and count of stored sessions for this event."
+        )
+        let actionValue = String(
+          localized: "records.event.recordAction",
+          defaultValue: "\(recordCount) records →",
+          comment: "Number of participation records for this event; opens event details, including its stored sessions."
+        )
+        let eventTitle = Text(verbatim: proof.eventName).beidTextStyle(DS.Font.Library.title17)
+        let sessionCaption = Text(verbatim: sessionCaptionValue)
+          .beidTextStyle(DS.Font.Library.labelMono10)
+          .foregroundStyle(DS.Color.textSecondary)
+        let eventAction = Text(verbatim: actionValue)
+          .beidTextStyle(DS.Font.Library.labelMono10Tight)
+        let markerText = stoppedMarker.map {
+          Text(verbatim: $0)
             .beidTextStyle(DS.Font.Library.labelMono10Tight)
-          let sigil = RecordSigilSlot(
-            input: sensing.sigilInput(forProofId: proof.id), placement: .homePastRow, isDeviceRecord: true
-          )
-          Button {
-            select(.event(proof.id))
-          } label: {
-            Group {
-              if usesStack {
+            .foregroundStyle(DS.Color.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        let sigil = RecordSigilSlot(
+          input: sigilInput, placement: .homePastRow, isDeviceRecord: true
+        )
+        Button {
+          select(.event(proof.id))
+        } label: {
+          Group {
+            if usesStack {
+              VStack(alignment: .leading, spacing: DS.Space.xs) {
+                sigil
+                eventTitle
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .fixedSize(horizontal: false, vertical: true)
+                sessionCaption.fixedSize(horizontal: false, vertical: true)
+                if let markerText { markerText }
+                eventAction.fixedSize(horizontal: false, vertical: true)
+              }
+              .frame(maxWidth: .infinity, minHeight: DS.Size.listRowMinHeight, alignment: .leading)
+            } else {
+              HStack(spacing: DS.Space.m) {
+                sigil
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
-                  sigil
                   eventTitle
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                  sessionCaption.fixedSize(horizontal: false, vertical: true)
-                  eventAction.fixedSize(horizontal: false, vertical: true)
+                  sessionCaption
+                  if let markerText { markerText }
                 }
-                .frame(maxWidth: .infinity, minHeight: DS.Size.listRowMinHeight, alignment: .leading)
-              } else {
-                HStack(spacing: DS.Space.m) {
-                  sigil
-                  VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    eventTitle
-                    sessionCaption
-                  }
-                  Spacer(minLength: 0)
-                  eventAction
-                }
+                Spacer(minLength: 0)
+                eventAction
               }
             }
-            .frame(minHeight: DS.Size.listRowMinHeight)
-            .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(selection == .event(proof.id) ? .isSelected : [])
-          .accessibilityIdentifier("home.past-event.\(proof.eventCode ?? proof.id.uuidString)")
-          Divider()
+          .frame(minHeight: DS.Size.listRowMinHeight)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modifier(StoppedGroupAccessibilityLabel(
+          status: stoppedMarker,
+          artworkSummary: artworkSummary,
+          eventName: proof.eventName,
+          sessionCaption: sessionCaptionValue,
+          actionLabel: actionValue,
+          accessibilityIdentifier: "home.past-event.\(proof.eventCode ?? proof.id.uuidString)"
+        ))
+        .accessibilityAddTraits(selection == .event(proof.id) ? .isSelected : [])
+        .accessibilityIdentifier("home.past-event.\(proof.eventCode ?? proof.id.uuidString)")
+        Divider()
+      }
+    }
+  }
+
+  /// Reads only reports explicitly linked to these Proof IDs. Unreadable
+  /// link or submission state omits the marker instead of inferring a zero.
+  private func stoppedReportMarker(for proofs: [Proof]) -> String? {
+    var linkedRecords: [UUID: ReportSubmissionRecord] = [:]
+    for proof in proofs {
+      guard case .success(let reports) = ReportProofLinkPresentation.readReports(
+        for: proof, submissionStore: submissionStore,
+        linkStore: linkStore, proofStore: proofStore
+      ) else { return nil }
+      for report in reports {
+        if report.record.isTerminal || linkedRecords[report.record.id] == nil {
+          linkedRecords[report.record.id] = report.record
         }
       }
     }
+    return RecordSendingLadderPresentation.stoppedReportMarker(records: Array(linkedRecords.values))
   }
 }
 
