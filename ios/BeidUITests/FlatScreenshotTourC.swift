@@ -391,9 +391,6 @@ final class FlatScreenshotTourC: XCTestCase {
       let content = app.scrollViews["proof.detail.content"]
       XCTAssertTrue(content.waitForExistence(timeout: 5))
       XCTAssertTrue(app.navigationBars[eventName].exists)
-      if category.isAccessibilityCategory {
-        assertRecordDetailKeyValueRowsStack(in: app, within: content)
-      }
       let disclosure = app.buttons["record.event-name.disclosure"]
       disclosure.scrollToHittable(in: app)
       disclosure.tap()
@@ -422,6 +419,9 @@ final class FlatScreenshotTourC: XCTestCase {
       attachment.name = "record-detail-long-event-name-\(category.rawValue)"
       attachment.lifetime = .keepAlways
       add(attachment)
+      if category.isAccessibilityCategory {
+        assertRecordDetailKeyValueRowsStack(in: app, within: content)
+      }
       app.swipeUp()
       XCTAssertTrue(app.navigationBars[eventName].exists)
       app.terminate()
