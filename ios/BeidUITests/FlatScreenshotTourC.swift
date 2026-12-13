@@ -254,6 +254,12 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTAssertFalse(app.staticTexts["NO REPORTS YET"].exists)
     XCTAssertFalse(app.staticTexts["OTHER STORED REPORTS"].exists)
     XCTAssertFalse(app.buttons["event-detail.report.\(Self.linkedReportID)"].exists)
+    let session = app.buttons["event-detail.observation.1"]
+    XCTAssertTrue(session.waitForExistence(timeout: 5))
+    XCTAssertTrue(
+      session.label.contains("NO REPORTS LINKED TO THIS SESSION"),
+      "VoiceOver should scope the empty linked-report state to this session; got: \(session.label)"
+    )
     openSession(1, in: app)
     let report = app.buttons["observation-detail.unassigned-report.\(Self.linkedReportID)"]
     report.scrollToHittable(in: app)
