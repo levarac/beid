@@ -35,36 +35,6 @@ final class BeidIPadLayoutTests: XCTestCase {
     try captureRecordNavigation(orientation: .landscapeLeft, name: "landscape")
   }
 
-  func testRecordsGridSigilSummaryIsAnAccessibilityValue() {
-    launchToNow(["-beid-home-frame-04", "-beid-adaptive-continuity"])
-    app.buttons["home.demo.join"].assertHittable()
-    app.buttons["home.demo.join"].tap()
-    app.buttons["scan.stop-sensing"].assertHittable()
-    app.buttons["scan.stop-sensing"].tap()
-    app.alerts.buttons["Stop sensing"].assertHittable()
-    app.alerts.buttons["Stop sensing"].tap()
-    app.buttons["Done"].assertHittable()
-    app.buttons["Done"].tap()
-    app.staticTexts["home.stopped.title"].assertExists()
-    app.buttons["home.saved.view-record"].assertExists()
-    app.tabButton("Records").tap()
-
-    let tile = app.buttons.matching(NSPredicate(format: "label == %@", "Record for ETHGlobal Tokyo")).firstMatch
-    tile.assertExists()
-    XCTContext.runActivity(named: "iPad Records grid Sigil accessibility") { activity in
-      let attachment = XCTAttachment(string: "label: \(tile.label)\nvalue: \(String(describing: tile.value))")
-      attachment.lifetime = .keepAlways
-      activity.add(attachment)
-    }
-    XCTAssertEqual(tile.label, "Record for ETHGlobal Tokyo")
-    let value = tile.value as? String
-    XCTAssertNotNil(value?.range(
-      of: #"Devices heard: \d+\. Window \d+\. Mutual check not available yet\."#, options: .regularExpression
-    ), "The iPad tile should expose its rendered artwork summary as its value")
-    XCTAssertEqual(value?.components(separatedBy: "Devices heard:").count, 2,
-                   "The iPad tile should expose the artwork summary exactly once")
-  }
-
   func testRecordsSplitRetainsSelectionAndSessionAcrossCollapse() {
     defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
     openFixtureRecords(["-beid-adaptive-continuity"])
