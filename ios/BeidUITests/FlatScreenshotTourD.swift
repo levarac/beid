@@ -599,6 +599,25 @@ final class FlatScreenshotTourD: XCTestCase {
     XCTAssertTrue(app.staticTexts["ETH Tokyo 2026"].exists)
   }
 
+  func testVenueTimingRowsScrollFullyAboveStopAndRemainHittable() {
+    openVenue(frame: "14b")
+    let stop = app.buttons["Stop broadcasting"]
+    let until = app.staticTexts["venue.until"]
+    let remaining = app.staticTexts["venue.remaining"]
+
+    stop.assertHittable()
+    scrollVenueDetailsTo(remaining, above: stop)
+
+    for row in [until, remaining] {
+      XCTAssertTrue(row.isHittable, "\(row.identifier) must be hittable after scrolling")
+      XCTAssertLessThanOrEqual(row.frame.maxY, stop.frame.minY,
+                               "the full \(row.identifier) row must be above Stop")
+    }
+    XCTAssertLessThanOrEqual(until.frame.maxY, remaining.frame.minY,
+                             "UNTIL must remain before REMAINING")
+    attachScreenshot("14b-scrolled-until-remaining-above-stop")
+  }
+
   func testVenueInvalidSignatureAnotherEventAndExpiredPackCannotStart() {
     for (frame, reason) in [
       ("14e-signature", "This pack's signature or event details did not check out."),
