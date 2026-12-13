@@ -186,6 +186,17 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
   }
 
+  func testConfirmedStopLeavesJoinedEvent() {
+    let engine = RecordingEventJoinControl()
+    engine.currentEventCode = "EVENT-CODE"
+    let coordinator = makeIsolatedSensingCoordinator(for: self, eventJoinControl: engine)
+
+    coordinator.stopSensing()
+
+    XCTAssertEqual(engine.leaveJoinedEventCallCount, 1)
+    XCTAssertNil(engine.currentEventCode)
+  }
+
   func testDemoSequenceReachesRecordingPhaseAtThreshold() async {
     let coordinator = makeIsolatedSensingCoordinator(for: self)
     let event = EventSession(id: "TEST-EVENT", name: "Test Event", venue: nil)

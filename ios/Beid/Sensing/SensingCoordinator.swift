@@ -3447,6 +3447,10 @@ final class SensingCoordinator: ObservableObject {
     if stopEngine {
       discoveryOnlyScanOwned = false
       engine.stopAutomaticOperation()
+      // An explicit Stop ends participation, not only the radio's automatic
+      // scan and advertise work. Keep reset's `stopEngine: false` path joined
+      // for callers that are replacing the sensing session in place.
+      leaveEvent()
     }
     resetSessionState()
     // The final submission check still belongs to the session being stopped.
