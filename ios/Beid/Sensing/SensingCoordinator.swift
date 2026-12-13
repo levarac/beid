@@ -3447,10 +3447,11 @@ final class SensingCoordinator: ObservableObject {
     if stopEngine {
       discoveryOnlyScanOwned = false
       engine.stopAutomaticOperation()
-      // An explicit Stop ends participation, not only the radio's automatic
-      // scan and advertise work. Keep reset's `stopEngine: false` path joined
-      // for callers that are replacing the sensing session in place.
-      leaveEvent()
+      // An explicit Stop ends Barnard participation, not only scan/advertise.
+      // Keep the selected code and canonical id locally so the user can rejoin
+      // the same event without typing it again. Reset's `stopEngine: false`
+      // path still keeps the existing engine join in place.
+      engine.leaveJoinedEvent()
     }
     resetSessionState()
     // The final submission check still belongs to the session being stopped.
