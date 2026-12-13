@@ -169,7 +169,7 @@ final class NowNavigationUITests: XCTestCase {
         "Sensing paused.", app.otherElements["home.live-panel"]
       ),
       (
-        "bluetooth-off", ["-beid-home-frame-04b", "-beid-now-bluetooth-off-fixture"], "Listening.",
+        "bluetooth-off", ["-beid-home-frame-04b", "-beid-now-bluetooth-off-fixture"], "Listening paused.",
         app.staticTexts["home.bluetooth.warning"]
       )
     ]
@@ -382,9 +382,10 @@ final class NowNavigationUITests: XCTestCase {
          (.textClipped, "code-entry", _, "Not found yet."),
          (.textClipped, "paused", _, "Sensing paused."):
       return "The Display/46 headline wraps vertically and displays every word and punctuation at both sizes."
-    case (.sufficientElementDescription, "listening", _, "Listening."),
-         (.sufficientElementDescription, "bluetooth-off", _, "Listening."):
-      return "Listening. is the plain-language state heading; it is exposed as text with the header trait."
+    case (.sufficientElementDescription, "listening", _, "Listening."):
+      return "Listening. is the plain-language listening state heading; it is exposed as text with the header trait."
+    case (.sufficientElementDescription, "bluetooth-off", _, "Listening paused."):
+      return "Listening paused. names the standby state while Bluetooth is off; it is exposed as text with the header trait."
     case (.textClipped, "listening", "default", "HOW SENSING WORKS"),
          (.textClipped, "bluetooth-off", "default", "HOW SENSING WORKS"):
       return "The entire help title and arrow fit on the default-size row."
