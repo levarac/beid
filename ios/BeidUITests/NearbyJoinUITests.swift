@@ -386,6 +386,9 @@ final class NowNavigationUITests: XCTestCase {
       return "Listening. is the plain-language listening state heading; it is exposed as text with the header trait."
     case (.sufficientElementDescription, "bluetooth-off", _, "Listening paused."):
       return "Listening paused. names the standby state while Bluetooth is off; it is exposed as text with the header trait."
+    case (.textClipped, "bluetooth-off", "default", "Listening paused."),
+         (.textClipped, "bluetooth-off", "accessibility-xxxl", "Listening paused."):
+      return "The Display/46 headline wraps vertically and displays every word and punctuation at both sizes."
     case (.textClipped, "listening", "default", "HOW SENSING WORKS"),
          (.textClipped, "bluetooth-off", "default", "HOW SENSING WORKS"):
       return "The entire help title and arrow fit on the default-size row."
