@@ -106,6 +106,7 @@ struct ProofDetailPresentation {
 /// The native NavigationStack owns the back button and interactive pop.
 struct ItemDetailView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let proof: Proof
   var presentationOverride: ProofDetailPresentation? = nil
 
@@ -239,19 +240,26 @@ struct ItemDetailView: View {
     valueStyle: DS.Font.Style = DS.Font.Library.title15,
     accessibilityValue: String? = nil
   ) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
-      Text(verbatim: label)
-        .beidTextStyle(DS.Font.Library.labelMono10)
-        .foregroundStyle(DS.Color.textSecondary)
-      Spacer(minLength: DS.Space.s)
-      Text(verbatim: value)
-        .beidTextStyle(valueStyle)
-        .foregroundStyle(DS.Color.textPrimary)
-        .multilineTextAlignment(.trailing)
-        .accessibilityLabel(accessibilityValue ?? value)
-    }
-    .frame(minHeight: DS.Size.keyValueRowMinHeight)
-    .overlay(alignment: .top) {
+    let usesStack = dynamicTypeSize.isAccessibilitySize
+    let layout = usesStack
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: DS.Space.m))
+    return VStack(spacing: 0) {
+      layout {
+        Text(verbatim: label)
+          .beidTextStyle(DS.Font.Library.labelMono10)
+          .foregroundStyle(DS.Color.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+        if !usesStack { Spacer(minLength: DS.Space.s) }
+        Text(verbatim: value)
+          .beidTextStyle(valueStyle)
+          .foregroundStyle(DS.Color.textPrimary)
+          .multilineTextAlignment(usesStack ? .leading : .trailing)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityLabel(accessibilityValue ?? value)
+      }
+      .frame(maxWidth: .infinity, minHeight: DS.Size.keyValueRowMinHeight, alignment: .leading)
+      .padding(.vertical, usesStack ? DS.Space.xs : 0)
       Rectangle()
         .fill(DS.Color.strokeHairline)
         .frame(height: DS.Size.hairline)
