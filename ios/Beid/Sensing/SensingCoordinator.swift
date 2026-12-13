@@ -2893,7 +2893,9 @@ final class SensingCoordinator: ObservableObject {
     joinRegistryRequest?.cancel()
     joinRegistryRequest = nil
     joinRefusal = nil
-    engine.leaveJoinedEvent()
+    if engine.currentJoinedEventCode() != nil {
+      engine.leaveJoinedEvent()
+    }
     stopParticipantRelay()
     joinedEventCode = engine.currentJoinedEventCode()
     joinedCanonicalEventIdHex = nil
