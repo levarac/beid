@@ -3,6 +3,7 @@ xcuserdata/
 *.xcodeproj/project.xcworkspace/xcuserdata/
 build/
 DerivedData/
+.xcodebuildmcp/DerivedData/
 .gradle/
 .kotlin/
 local.properties
