@@ -1,6 +1,10 @@
 [
   {
+    "language": "ja",
+    "text": "Stop sensing の後の動きと、Records・Now の表示を見直した確認用ビルドです。前回のビルド 337 からの変更:\n- 2 台で同じイベントに参加し、片方で Stop sensing を確定すると、もう片方のレーダーでその端末が 30 秒ほどで薄くなり、5 分以内に消えるか\n- Now の待ち受け中に Bluetooth をオフにすると、検知が止まっていることが見出しで分かるか\n- 報告の送信が止まった記録があるとき、Records でそのことが分かるか\n- イベントの詳細で、報告がひとつも結び付いていないセッションに、そのことの説明が出るか\n- いちばん大きい文字サイズで、iPad の Records の左の一覧で長いイベント名が読めるか。記録の詳細で、項目名の下に値が並んで読めるか\n- VoiceOver で Records のタイルを選ぶと、記録の紋様（Sigil）の説明が読み上げられるか\n- Bluetooth のライブラリを更新しました。Now での検知から記録の保存まで、今までどおり動くか\n- Account の Share diagnostics は、このビルドでは送信先が設定されていないため、確認の対象外です"
+  },
+  {
     "language": "en-US",
-    "text": "This build sends your signed attendance observations to the event's server while you take part, as Android already does. Join the test event from the nearby card, keep the app in front and the screen unlocked for about ten minutes next to the other test phones, and check that Recording starts and the record grows. Tell us if the app says it could not send, or if anything looks different from the last build."
+    "text": "A check build for what happens after Stop sensing and for the Records and Now displays. Changes since build 337:\n- With two phones in the same event, confirm Stop sensing on one. On the other phone's radar, that phone dims within about 30 seconds and disappears within five minutes\n- While Now is on standby, turning Bluetooth off shows in the heading that detection has stopped\n- When report submission has stopped for a record, Records says so\n- In Event detail, a session with no linked reports explains that\n- At the largest text size, long event titles are readable in the iPad Records sidebar, and Record detail shows each value under its label\n- With VoiceOver, a Records grid tile reads a summary of its Sigil\n- The Bluetooth library is updated. Check that detection on Now through saving a Record works as before\n- Share diagnostics in Account has no destination in this build and is not part of this check"
   }
 ]
