@@ -28,6 +28,27 @@ final class DiagnosticsQueueTests: XCTestCase {
     super.tearDown()
   }
 
+  func testSharingPreferenceDoesNotFollowRestoredAppData() throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    try queue.setOptedIn(true)
+    XCTAssertTrue(DiagnosticsQueue(directory: directory).isOptedIn)
+    // Simulate a restore by copying only entries included in the app backup.
+    let files = FileManager.default
+    let restoredRoot = temporaryRoot.appendingPathComponent("restore")
+    let entries = try files.contentsOfDirectory(
+      at: temporaryRoot, includingPropertiesForKeys: [.isExcludedFromBackupKey]
+    )
+    try files.createDirectory(at: restoredRoot, withIntermediateDirectories: true)
+    for item in entries {
+      let flags = try item.resourceValues(forKeys: [.isExcludedFromBackupKey])
+      if flags.isExcludedFromBackup != true {
+        try files.copyItem(at: item, to: restoredRoot.appendingPathComponent(item.lastPathComponent))
+      }
+    }
+    let restored = DiagnosticsQueue(directory: restoredRoot.appendingPathComponent("diagnostics"))
+    XCTAssertFalse(restored.isOptedIn)
+  }
+
   func testFreshInstallStartsWithConsentOff() {
     let queue = DiagnosticsQueue(directory: directory)
 

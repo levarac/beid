@@ -79,8 +79,9 @@ final class DiagnosticsQueue {
   var generation: UUID? { consent?.debugID }
   var hasSealedBatch: Bool { !pending.isEmpty }
   private var consentURL: URL { directory.appendingPathComponent("consent.json") }
-  // The user's choice survives deletion of the current run's capture files.
-  private var optInURL: URL { directory.appendingPathExtension("opt-in") }
+  // Keep the choice across periods on this installation only. The marker
+  // directory survives queue deletion and is excluded from device backups.
+  private var optInURL: URL { revokedDirectory.appendingPathComponent("opt-in") }
   private var fallbackOptOutURL: URL { revokedDirectory.appendingPathComponent("opted-out") }
   var isOptedIn: Bool {
     !files.fileExists(atPath: fallbackOptOutURL.path) && (try? Data(contentsOf: optInURL)) == Data([1])
@@ -88,7 +89,7 @@ final class DiagnosticsQueue {
 
   func setOptedIn(_ optedIn: Bool) throws {
     if optedIn {
-      try files.createDirectory(at: directory.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try prepareDirectory(revokedDirectory)
       try write(Data([1]), to: optInURL)
       try removeIfPresent(fallbackOptOutURL)
     } else {
@@ -108,7 +109,7 @@ final class DiagnosticsQueue {
   }
 
   // Outside the queue erased on opt-out. Run markers contain a hashed ID
-  // and, for automatically issued runs, an expiration time.
+  // and, for hourly runs, an expiration time.
   private var revokedDirectory: URL { directory.appendingPathExtension("revoked") }
 
   private func marker(for trial: DiagnosticsTrial) -> URL {
