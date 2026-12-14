@@ -776,6 +776,127 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     }
   }
 
+  func testForegroundAfterLateRenewalImportReevaluatesOriginalPermit() async throws {
+    try await assertForegroundAfterLateRenewalIsReevaluated(at: .importing)
+  }
+
+  func testForegroundAfterLateRenewalEvaluationReevaluatesOriginalPermit() async throws {
+    try await assertForegroundAfterLateRenewalIsReevaluated(at: .evaluating)
+  }
+
+  private func assertForegroundAfterLateRenewalIsReevaluated(at stage: RenewalPendingStage) async throws {
+    resetOwnershipHarness()
+    let fileURL = temporaryStoreURL()
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    store = VenuePublicArtifactStore(fileURL: fileURL)
+
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    let currentPermit = fixture.permit()
+    let renewedIdentity = VenueArtifactIdentity(
+      eventIdHex: fixture.identity.eventIdHex,
+      definitionSequence: fixture.identity.definitionSequence,
+      bundleDigestHex: String(repeating: "c", count: 64)
+    )
+    let latePermit = VenueServingContractTestFactory.permit(
+      identity: renewedIdentity, container: fixture.container, displayName: "Late renewal",
+      payloadDigestHex: "late", currentEnin: 6_000_001,
+      startAtUnixSeconds: now, stopAtUnixSeconds: now + 1_200)
+    let renewed = VenueImportedBundle(
+      identity: renewedIdentity, publicArtifact: replacementArtifact,
+      broadcastUntilUnixSeconds: now + 1_500
+    )
+
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300)))]
+    ports.evaluationReplies = [.immediate(.permitted(currentPermit))]
+    await supply(viewModel)
+    await viewModel.startBroadcasting()
+    XCTAssertTrue(ports.installedPermit === currentPermit)
+    XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+    XCTAssertEqual(viewModel.status, .serving(displayName: currentPermit.displayName,
+                                               stopAtUnixSeconds: currentPermit.stopAtUnixSeconds))
+
+    let stored = try XCTUnwrap(VenuePublicArtifactStore(fileURL: fileURL).record)
+    let bundleSource = URL(string: "https://venue.example/bundle")!
+    let handoffSource = URL(string: "https://venue.example/handoff")!
+    XCTAssertEqual(stored.artifact, fixture.artifact)
+    XCTAssertEqual(stored.refreshSource, .paired(bundle: bundleSource, handoff: handoffSource))
+
+    acquisition.replies = [.artifact(replacementArtifact)]
+    ports.importReplies = stage == .importing
+      ? [.deferred]
+      : [.immediate(.imported(renewed))]
+    ports.evaluationReplies = [.deferred]
+    clockReading = .available(unixSeconds: now + 240)
+    let callCount = ports.calls.count
+    let fire = try XCTUnwrap(renewal.takeQueuedFire())
+    let renewalTask = Task { await fire() }
+    await ports.waitForCallCount(callCount + (stage == .importing ? 1 : 2))
+    let pendingID = try XCTUnwrap(stage == .importing
+      ? ports.pendingImportIDs.first
+      : ports.pendingEvaluationIDs.first)
+
+    viewModel.sceneDidEnterBackground()
+    XCTAssertEqual(viewModel.status, .idle)
+    XCTAssertEqual(viewModel.radio.state, .stopped)
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+
+    let callsBeforeLateResult = ports.calls
+    if stage == .importing {
+      XCTAssertTrue(ports.completeImport(id: pendingID, with: .imported(renewed)))
+    } else {
+      XCTAssertTrue(ports.completeEvaluation(id: pendingID, with: .permitted(latePermit)))
+    }
+    await renewalTask.value
+
+    XCTAssertEqual(ports.calls, callsBeforeLateResult,
+                   "the late result must not evaluate, install, or clear after cancellation")
+    XCTAssertEqual(viewModel.status, .idle, "the late result must not authorize broadcasting")
+    XCTAssertEqual(viewModel.radio.state, .stopped)
+    XCTAssertNil(ports.installedPermit, "the renewal permit must not be installed in the background")
+    XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 300)
+    XCTAssertEqual(VenuePublicArtifactStore(fileURL: fileURL).record, stored,
+                   "late renewal must preserve the durable artifact and paired refresh source")
+
+    let callsBeforeForeground = ports.calls.count
+    let previousRequestIDs = ports.calls.compactMap { call -> Int? in
+      switch call {
+      case .importing(let id, _, _), .evaluating(let id, _, _): return id
+      case .installing, .clearing: return nil
+      }
+    }
+    let expectedForegroundEvaluationID = try XCTUnwrap(previousRequestIDs.last) + 1
+    let foregroundPermit = fixture.permit()
+    ports.evaluationReplies = [.immediate(.permitted(foregroundPermit))]
+    await viewModel.sceneWillEnterForeground()
+
+    XCTAssertEqual(
+      Array(ports.calls.dropFirst(callsBeforeForeground)),
+      [
+        .clearing,
+        .evaluating(id: expectedForegroundEvaluationID, identity: fixture.identity,
+                    clock: .available(unixSeconds: now + 240)),
+        .installing(container: foregroundPermit.container,
+                    stopAtUnixSeconds: foregroundPermit.stopAtUnixSeconds),
+      ],
+      "foreground return must evaluate the original selection before installing its current permit"
+    )
+    XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 300)
+    XCTAssertEqual(viewModel.status, .serving(displayName: foregroundPermit.displayName,
+                                               stopAtUnixSeconds: foregroundPermit.stopAtUnixSeconds))
+    XCTAssertEqual(foregroundPermit.identity, currentPermit.identity)
+    XCTAssertEqual(foregroundPermit.stopAtUnixSeconds, currentPermit.stopAtUnixSeconds)
+    XCTAssertFalse(foregroundPermit === currentPermit,
+                   "foreground must authorize a newly returned permit, not the old object")
+    XCTAssertTrue(ports.installedPermit === foregroundPermit,
+                  "only the fresh permit for the original identity may authorize broadcasting")
+    XCTAssertEqual(expiry.scheduledStopAt, foregroundPermit.stopAtUnixSeconds)
+    XCTAssertEqual(VenuePublicArtifactStore(fileURL: fileURL).record, stored)
+    viewModel.stop()
+  }
+
   private enum RenewalPendingStage { case importing, evaluating }
 
   private func assertLateRenewalIsDiscarded(

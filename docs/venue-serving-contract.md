@@ -28,10 +28,13 @@ The authoritative declarations are in
 `ios/Beid/Sensing/VenueBundleVerification.swift`.
 
 - `VenueBundleVerifying.importBundle` takes the two public byte sequences and
-  has no clock parameter. An opaque `VenueImportedBundle` represents identity
-  verification, not a presently usable or fully validated envelope schedule.
-  Its public source bytes can be stored, but must be imported again on restart.
-  The receipt is not Codable and has no public/memberwise initializer.
+  has no clock parameter. Production import verifies the bundle identity and
+  the complete signed schedule before returning an opaque `VenueImportedBundle`
+  receipt. That successful import is not present-tense serving authorization:
+  only a fresh `evaluate` against the current clock can issue the current-lease
+  permit that authorizes broadcasting. The public source bytes can be stored,
+  but must be imported and evaluated again on restart. The receipt is not
+  Codable and has no public/memberwise initializer.
 - A receipt has **no display name**: EventDefinitionV1 does not contain one.
   Only a `VenueServePermit` gets a display name from SDK-verified B005 bytes.
 - `evaluate` takes a receipt and `VenueClockReading`. An available reading is
