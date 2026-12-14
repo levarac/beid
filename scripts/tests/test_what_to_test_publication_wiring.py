@@ -91,6 +91,7 @@ def run_post_xcodebuild(checkout: Path, branch: str) -> subprocess.CompletedProc
             "CI_PRIMARY_REPOSITORY_PATH": str(checkout),
             "CI_APP_STORE_SIGNED_APP_PATH": str(signed),
             "CI_BRANCH": branch,
+            "CI_XCODEBUILD_ACTION": "build",  # Isolate notes selection from archive validation.
         },
         capture_output=True, text=True, check=False,
     )

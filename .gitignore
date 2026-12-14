@@ -15,6 +15,9 @@ local.properties
 # WalletConnect (Reown) project ID — see ios/Secrets.example.plist
 ios/Beid/Secrets.plist
 
+# Xcode Cloud release checkout provenance
+/ios/DiagnosticsCI.xcconfig
+
 # xcodemake build-acceleration cache (tool-generated, machine-local)
 ios/Makefile
 ios/xcodemake_*.log

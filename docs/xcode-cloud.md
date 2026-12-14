@@ -263,6 +263,38 @@ file is App Store release copy, not the internal TestFlight tester notes.
 Changing or uploading `release_notes.json` is not evidence that testers have
 received a build.
 
+### Opt-in diagnostics on Beid Release archives
+
+Only Beid Release sets `BEID_DIAGNOSTICS_ORIGIN` and
+`BEID_DIAGNOSTICS_WRITE_TOKEN` in `ios/project.yml`. The marker is public,
+write-only and recoverable. It grants neither read access nor proof of identity.
+Generate it once per reviewed configuration with `secrets.token_hex(32)` in an
+offline edit that writes directly to the setting without logging it. Never put
+a reader credential or trial code there. Run `scripts/xcodegen_generate_checked.sh`
+from the repository root with XcodeGen 2.45.3 and its presets. Commit the
+generated project alongside the YAML. No workflow variables need provisioning.
+
+On `release/*`, post-clone validates `CI_COMMIT` against HEAD and writes the
+ignored `ios/DiagnosticsCI.xcconfig` before regeneration. Only Beid Release maps
+its value to `BEID_DIAGNOSTICS_SOURCE_SHA`. Other branches clear the include.
+Remove a leftover generated include before building Release locally.
+
+Before generating notes, the archive hook checks the processed app under
+`CI_ARCHIVE_PATH/Products/Applications`. It requires the exact origin, the
+reviewed marker digest, the checkout SHA and the actual bundle build number.
+For a re-signed export, unpack the IPA into an empty directory and run this
+from the repository root at the exact cut commit (see
+[Apple's environment reference](https://developer.apple.com/documentation/xcode/environment-variable-reference)).
+
+```sh
+python3 scripts/ios_diagnostics.py verify "$CUT_SHA" "$UNPACKED_IPA/Payload"
+```
+
+Compare the SHA-256 of the marker's ASCII bytes (no newline), build number
+and source SHA with the archive result. Hold delivery on a mismatch. Pass
+only those three fields to the receiver. Each archive needs its own allowlist
+entry. Wait for server readback and separate authorization before a real trial.
+
 ### First `release/1.0.0` checklist
 
 - [ ] Set and confirm `MARKETING_VERSION` in `ios/Version.xcconfig` is
@@ -309,9 +341,10 @@ executable):
   `AGENTS.md`) and the generated `.xcodeproj` is committed for local-dev
   convenience — if someone edits `project.yml` without regenerating and
   committing the result, this step catches the drift immediately instead of
-  silently building a stale/wrong project on Xcode Cloud.
+  silently building a stale/wrong project on Xcode Cloud. The script writes
+  the git height after generation because XcodeGen rewrites the source plist.
   **Upgrading XcodeGen on purpose**: bump `ci_scripts/XCODEGEN_VERSION`,
-  then run `cd ios && xcodegen generate` locally with a matching XcodeGen
+  then run `scripts/xcodegen_generate_checked.sh` from the root with a matching XcodeGen
   install and commit the resulting `Beid.xcodeproj` diff in the same PR —
   otherwise the guard fails on the very next Xcode Cloud run for the "right"
   reason (real drift between the pinned generator's output and what's

@@ -40,8 +40,22 @@ targets:
       - name: Build BeidSharedKit
         shell: /bin/sh
         basedOnDependencyAnalysis: false
+        showEnvVars: false
         script: |
           set -eu
+          unset BEID_DIAGNOSTICS_WRITE_TOKEN
+          # An ignored include left in a reused checkout must never identify a local build.
+          if [ "$CONFIGURATION" = Release ] && [ -f "$SRCROOT/DiagnosticsCI.xcconfig" ]; then
+            case "${CI_XCODE_CLOUD:-}:${CI_BRANCH:-}" in
+              TRUE:release/*) ;;
+              *) echo "error: stale DiagnosticsCI.xcconfig outside Xcode Cloud Release" >&2; exit 1 ;;
+            esac
+            if [ -z "${CI_COMMIT:-}" ] || [ "$CI_COMMIT" != "${BEID_DIAGNOSTICS_SOURCE_SHA:-}" ] ||
+               [ "$CI_COMMIT" != "$(git -C "$SRCROOT" rev-parse HEAD)" ]; then
+              echo "error: stale diagnostics checkout" >&2
+              exit 1
+            fi
+          fi
           # Hosted Debug/arm64 Simulator builds may reuse a verified Release export.
           if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] &&
              [ -n "${BEID_SWIFT_EXPORT_KEY:-}" ] && [ -n "${BEID_SWIFT_EXPORT_ENTRY:-}" ] &&
@@ -212,6 +226,10 @@ targets:
           - "-lecies"
       configs:
         Release:
+          # Public write-only marker. Never put a reader credential here.
+          BEID_DIAGNOSTICS_ORIGIN: "https://diagnostics.levarac.org"
+          BEID_DIAGNOSTICS_SOURCE_SHA: "$(BEID_DIAGNOSTICS_CI_SHA)"
+          BEID_DIAGNOSTICS_WRITE_TOKEN: "159b3ab22629a63f74d42b51ccb21d2f225d9beda094e9f0a4ed39428b18b39e"
           # Runner-only indirection: empty under Xcode Cloud, explicit in GHA.
           PROVISIONING_PROFILE_SPECIFIER: "$(BEID_PROVISIONING_PROFILE)"
   BeidMetaMaskSupport:
