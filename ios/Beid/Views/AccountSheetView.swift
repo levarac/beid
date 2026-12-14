@@ -177,111 +177,118 @@ struct AccountSheetView: View {
 
 private struct ShareDiagnosticsSection: View {
   @ObservedObject var diagnostics: DiagnosticsController
-  @State private var trialCode = ""
   @State private var activation: Task<Void, Never>?
-  @State private var errorMessage: LocalizedStringKey?
+  @State private var enableFailed = false
 
   var body: some View {
     Section {
-      LabeledContent {
-        if diagnostics.isEnabled {
-          Text("On")
-        } else if diagnostics.isPaused {
-          Text("Paused")
-        } else {
-          Text("Off")
-        }
-      } label: {
-        Text("Share diagnostics")
-      }
-      .accessibilityIdentifier("account.diagnostics.status")
+      disclosure
 
-      if diagnostics.isPaused {
-        if diagnostics.isChecking {
-          Text("Beid is checking the trial with Levarac. It won’t record or send diagnostics until Levarac confirms the trial.")
-        } else {
-          Text("Beid couldn’t reach Levarac’s server or verify its reply. Until the server confirms it, beid won’t record or send diagnostics. Pending reports stay on this device. Turning sharing off deletes them right away.")
-        }
+      Toggle(isOn: Binding(
+        get: { diagnostics.isOptedIn },
+        set: setSharing
+      )) {
+        Text("Share diagnostics", comment: "Account switch for sending optional diagnostics to Levarac.")
       }
+      .disabled(!diagnostics.canUpload && !diagnostics.isOptedIn)
+      .accessibilityIdentifier("account.diagnostics.toggle")
 
-      Group {
-        Text("Levarac uses diagnostics to compare Bluetooth activity across devices in your group. Sharing is optional and starts off.")
-        Text("When you turn sharing on or reopen the app with sharing on, beid sends the run ID to Levarac to check the trial dates. Your code’s secret key stays on this device. If sharing pauses, beid repeats this check when you return to the app and every 30 seconds while it’s open.")
-        Text("While sharing is on, beid sends temporary names and IDs for this run, detection and stop times, signal strength, Bluetooth read results, relay status, recording windows and when devices appear on or leave the radar.")
-        Text("It also sends your device model, OS version, app build and source revision, clock offset and uncertainty, whether the app is in the foreground or background, and counts of missing events. Cloudflare handles your IP address when you connect.")
-        Text("Reports expire 24 hours after the first event in each report. Beid never sends expired reports. It deletes them the next time it checks for reports, including when you reopen the app.")
-        Text("Turning sharing off clears pending reports and ends your diagnostic ID. An upload already in progress may still arrive. This device keeps a hash of the run ID to prevent reuse.")
-        Text("Turning sharing off does not delete reports on the server. Levarac schedules each batch for deletion 90 days after it first receives that batch.")
-        Text("Other devices can continue sharing. To rejoin, ask support for a new code for the whole group. The new trial uses new diagnostic IDs and temporary names.")
-      }
-      .foregroundStyle(DS.Color.textSecondary)
-      if !diagnostics.canUpload {
-        Text("Uploads are unavailable in this build.")
-          .foregroundStyle(DS.Color.textSecondary)
-      }
+      status
+        .foregroundStyle(DS.Color.textSecondary)
+        .accessibilityIdentifier("account.diagnostics.status")
 
-      if diagnostics.isEnabled || diagnostics.isPaused {
-        Button("Turn off sharing", role: .destructive) { revoke() }
-          .accessibilityIdentifier("account.diagnostics.revoke")
-      } else if diagnostics.canUpload {
-        SecureField("Trial code", text: $trialCode)
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
-          .accessibilityIdentifier("account.diagnostics.trial-code")
-        Button("Turn on sharing") {
-          activation = Task { await enable() }
-        }
-          .disabled(trialCode.isEmpty || diagnostics.isChecking)
-          .accessibilityIdentifier("account.diagnostics.enable")
-      }
-      if let reason = diagnostics.stopReason {
-        Group {
-          switch reason {
-          case .unavailable: Text("Sharing stopped. The trial window couldn’t be verified.")
-          case .authorization: Text("Sharing stopped. This app build can’t send diagnostics.")
-          case .unknownTrial: Text("Sharing stopped. The trial code is no longer valid.")
-          case .expired: Text("Sharing stopped. The trial window has closed.")
-          case .limit: Text("Sharing stopped. The trial has reached its upload limit.")
-          case .cleanup: Text("Sharing stopped. Some diagnostics couldn’t be removed from this device.")
-          }
-        }
+      reason
         .foregroundStyle(DS.Color.textSecondary)
         .accessibilityIdentifier("account.diagnostics.stop-reason")
-      }
-      if let errorMessage {
-        Text(errorMessage)
-          .foregroundStyle(DS.Color.textSecondary)
-          .accessibilityIdentifier("account.diagnostics.error")
-      }
-    }
-    .onDisappear {
-      activation?.cancel()
-      trialCode = ""
     }
   }
 
-  private func enable() async {
-    defer { trialCode = "" }
-    do {
-      try await diagnostics.enable(code: trialCode.trimmingCharacters(in: .whitespacesAndNewlines))
-      errorMessage = nil
-    } catch DiagnosticsQueue.Failure.inactiveTrial {
-      errorMessage = "The trial isn’t active. Check the time and code with support."
-    } catch DiagnosticsQueue.Failure.revokedTrial {
-      errorMessage = "This run has ended on this device. Ask support for a new code for the whole group."
-    } catch DiagnosticsQueue.Failure.invalidTrialCode {
-      errorMessage = "Enter the complete trial code."
-    } catch {
-      errorMessage = "Couldn’t turn on diagnostics. Try again."
+  private var disclosure: some View {
+    Group {
+      Text("Sharing is optional and starts off. Levarac compares reports from devices with sharing on to understand what those devices observed over Bluetooth.")
+      Text("While sharing is on, beid periodically asks Levarac for a key, even when reports are paused. Everyone sharing in the same one-hour period gets the same key. Periods start on the hour in UTC. Levarac can use it to match temporary names to the Bluetooth IDs it receives. Levarac schedules the key for deletion 24 hours after the period ends. Cloudflare backups can restore it for up to 30 more days.")
+        .accessibilityIdentifier("account.diagnostics.disclosure")
+      Text("Beid sends a diagnostic ID, temporary names for its own Bluetooth IDs and when each is valid, and temporary names for nearby devices’ Bluetooth IDs, even if those devices have sharing off. It reports when you join or leave an event, when scanning or broadcasting starts or stops, and when you tap Stop. Reports include when nearby devices appear or disappear, signal strength, Bluetooth read results, and details about relays, recording and the radar.")
+      Text("Beid also sends the device model, system version, app build and version of its code, how far the device clock is off and how certain that estimate is, whether the app is in use or in the background, and counts of missed events. Cloudflare handles your IP address when you connect.")
+      Text("Sharing continues until you turn it off. Each hourly period uses new diagnostic IDs and temporary names. Unsent reports expire on this device when the period ends or 24 hours after their first recorded event, whichever comes first.")
+      Text("Turning sharing off clears pending reports and your diagnostic ID from this device. If sharing was active in the current period, turning it back on takes effect in the next period. For each period you shared in, beid keeps a hash of the period ID on this device for at least a day. Beid checks for expired hashes to remove when it registers for a later period. A report already being sent may still arrive. Levarac schedules reports for deletion 90 days after receiving them.")
+    }
+    .foregroundStyle(DS.Color.textSecondary)
+  }
+
+  @ViewBuilder
+  private var status: some View {
+    if !diagnostics.isOptedIn {
+      Text(String(
+        localized: "account.diagnostics.off",
+        defaultValue: "Off",
+        comment: "Account status when diagnostics sharing is turned off."
+      ))
+    } else if diagnostics.isEnabled {
+      Text("On, sharing", comment: "Account status when diagnostics sharing is active.")
+    } else {
+      Text("On, no reports right now", comment: "Account status when diagnostics sharing is on but temporarily paused.")
     }
   }
 
-  private func revoke() {
-    do {
-      try diagnostics.revoke()
-      errorMessage = nil
-    } catch {
-      errorMessage = "Couldn’t finish clearing diagnostics."
+  @ViewBuilder
+  private var reason: some View {
+    if case .cleanup? = diagnostics.stopReason {
+      Text("Some diagnostics couldn’t be removed from this device.")
+    } else if diagnostics.isOptedIn && !diagnostics.isEnabled {
+      pauseReason
+    } else if !diagnostics.canUpload {
+      Text("Diagnostics sharing is unavailable in this build.")
+    } else if enableFailed {
+      Text("Couldn’t turn on diagnostics. Try again.")
+    }
+  }
+
+  @ViewBuilder
+  private var pauseReason: some View {
+    if let resumeTime = diagnostics.resumeTime {
+      Text(String(
+        localized: "account.diagnostics.resumeTime",
+        defaultValue: "Sharing resumes at \(resumeTime.formatted(date: .omitted, time: .shortened)).",
+        comment: "The local time when sharing can resume after turning it off and back on in the same period."
+      ))
+    } else {
+      switch diagnostics.stopReason {
+      case .authorization: Text("This app build can’t send diagnostics.")
+      case .idle: Text("Levarac isn’t collecting diagnostics right now.")
+      case .unknownTrial: Text("Levarac stopped accepting reports for this period.")
+      case .expired: Text("This sharing period ended.")
+      case .limit: Text("This sharing period is full.")
+      case .unavailable: Text("Beid couldn’t reach Levarac or check its reply.")
+      case .cleanup, nil:
+        if diagnostics.isChecking {
+          Text("Checking with Levarac.")
+        } else {
+          Text("Waiting to check with Levarac.")
+        }
+      }
+    }
+  }
+
+  private func setSharing(_ isOn: Bool) {
+    activation?.cancel()
+    activation = nil
+    enableFailed = false
+    if isOn {
+      // The switch records a persistent preference even if Account closes immediately.
+      activation = Task {
+        do {
+          try Task.checkCancellation()
+          try await diagnostics.enable()
+        } catch is CancellationError {
+          // A later switch action can cancel this request.
+        } catch {
+          if !Task.isCancelled { enableFailed = !diagnostics.isOptedIn }
+        }
+      }
+    } else {
+      // The controller publishes cleanup failures while leaving sharing off.
+      try? diagnostics.revoke()
     }
   }
 }

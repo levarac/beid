@@ -123,9 +123,9 @@ private extension DiagnosticsController {
       writeToken: bundle.object(forInfoDictionaryKey: "BeidDiagnosticsWriteToken") as? String
     )
     guard let transport else { return DiagnosticsController(queue: queue, upload: nil) }
-    return DiagnosticsController(queue: queue, enroll: { runID in
+    return DiagnosticsController(queue: queue, enroll: {
       let before = DiagnosticsTimestamp.now()
-      let (window, header) = try await transport.check(runID)
+      guard let (window, header) = try await transport.enroll() else { return nil }
       let after = DiagnosticsTimestamp.now()
       guard let sample = BeidSharedKit.clock.clockOffsetSampleFromHttpDate(
         requestWallMillis: before.wall, requestMonotonicMillis: before.monotonic,
@@ -133,7 +133,7 @@ private extension DiagnosticsController {
       ) else { throw URLError(.badServerResponse) }
       let width = sample.highMillis - sample.lowMillis
       return DiagnosticsEnrollment(
-        started: window.started_ms, ended: window.ended_ms, uploadUntil: window.upload_until_ms,
+        trial: window.trial, started: window.started, ended: window.ended, uploadUntil: window.uploadUntil,
         sample: DiagnosticsClockCorrection(
           sampledAt: .init(wall: sample.wallAtMillis, monotonic: sample.monotonicAtMillis),
           offset: -(sample.lowMillis + width / 2), uncertainty: (width + 1) / 2

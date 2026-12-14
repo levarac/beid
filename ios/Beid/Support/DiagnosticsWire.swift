@@ -9,17 +9,21 @@ struct DiagnosticsAlias: Equatable {
   fileprivate let hex: String
 }
 
-struct DiagnosticsTrial: Codable {
+struct DiagnosticsTrial: Codable, Equatable {
   let runID: UUID
   private let key: Data
 
   init?(code: String) {
     let parts = code.split(separator: ".", omittingEmptySubsequences: false)
-    guard parts.count == 2, let runID = UUID(uuidString: String(parts[0])),
-      runID.uuidString.lowercased() == parts[0], parts[1].count == 64,
-      parts[1] == parts[1].lowercased(), let key = Self.hexBytes(parts[1])
+    guard parts.count == 2 else { return nil }
+    self.init(runID: String(parts[0]), keyHex: String(parts[1]))
+  }
+
+  init?(runID: String, keyHex: String) {
+    guard let id = UUID(uuidString: runID), id.uuidString.lowercased() == runID,
+      keyHex.utf8.count == 64, keyHex == keyHex.lowercased(), let key = Self.hexBytes(keyHex[...])
     else { return nil }
-    self.runID = runID
+    self.runID = id
     self.key = key
   }
 
