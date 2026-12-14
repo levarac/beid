@@ -199,7 +199,7 @@ final class ReportDetailPresentationTests: XCTestCase {
     XCTAssertEqual(progress.receivedCount, 1)
     XCTAssertEqual(ReportProgressPresentation(records: [records[1]]).summary, "PREPARED ON THIS DEVICE")
     XCTAssertEqual(ReportProgressPresentation(records: [records[2]]).summary, "STATUS UNAVAILABLE")
-    XCTAssertEqual(ReportProgressPresentation(records: []).summary, "NO LINKED REPORTS")
+    XCTAssertEqual(ReportProgressPresentation(records: []).summary, "NO REPORTS LINKED TO THIS SESSION")
   }
 
   func testStoppedWindowDoesNotContributeReceiptSuccess() {

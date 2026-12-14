@@ -940,12 +940,12 @@
         }
       }
     },
-    "NO LINKED REPORTS": {
+    "NO REPORTS LINKED TO THIS SESSION": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NO LINKED REPORTS"
+            "value": "NO REPORTS LINKED TO THIS SESSION"
           }
         }
       }
