@@ -29,12 +29,20 @@ final class FlatScreenshotTourD: XCTestCase {
   func testAccountHidesTrialEnrollmentWhenUploadIsUnavailable() {
     openAccount()
     let list = app.collectionViews.firstMatch
-    let unavailable = app.staticTexts["Uploads are unavailable in this build."]
-    for _ in 0..<6 {
-      if unavailable.isHittable { break }
-      list.swipeUp()
-    }
+    let disclosure = app.staticTexts["account.diagnostics.disclosure"]
+    for _ in 0..<6 where !disclosure.isHittable { list.swipeUp() }
+    XCTAssertTrue(disclosure.isHittable)
+    XCTAssertTrue(disclosure.label.contains("match temporary names to the Bluetooth IDs"))
+
+    let unavailable = app.staticTexts["account.diagnostics.stop-reason"]
+    for _ in 0..<6 where !unavailable.isHittable { list.swipeUp() }
     XCTAssertTrue(unavailable.isHittable)
+    XCTAssertEqual(unavailable.label, "Diagnostics sharing is unavailable in this build.")
+    let toggle = app.switches["account.diagnostics.toggle"]
+    XCTAssertTrue(toggle.exists)
+    XCTAssertFalse(toggle.isEnabled)
+    XCTAssertEqual(toggle.value as? String, "0")
+    XCTAssertEqual(app.staticTexts["account.diagnostics.status"].label, "Off")
     XCTAssertFalse(app.descendants(matching: .any)["account.diagnostics.trial-code"].exists)
     XCTAssertFalse(app.buttons["account.diagnostics.enable"].exists)
     XCTAssertFalse(app.buttons["account.diagnostics.revoke"].exists)

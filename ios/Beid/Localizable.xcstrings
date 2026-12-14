@@ -1806,7 +1806,6 @@
     "Off": {
       "comment": "Status label shown next to a colored dot when Bluetooth is powered off."
     },
-    "On": {},
     "On-device first": {},
     "ownerKeyRestoration.dismiss": {
       "comment": "Button that closes an owner-key restoration warning after the user has read it.",
@@ -2951,27 +2950,53 @@
       }
     },
     "Share diagnostics": {
-      "comment": "Title of the opt-in diagnostics section in Account."
+      "comment": "Account switch for sending optional diagnostics to Levarac."
     },
-    "When you turn sharing on or reopen the app with sharing on, beid sends the run ID to Levarac to check the trial dates. Your code’s secret key stays on this device. If sharing pauses, beid repeats this check when you return to the app and every 30 seconds while it’s open.": {},
-    "Reports expire 24 hours after the first event in each report. Beid never sends expired reports. It deletes them the next time it checks for reports, including when you reopen the app.": {},
-    "Paused": {
-      "comment": "Diagnostic sharing is paused while the app waits for the server to confirm a saved trial."
+    "Sharing is optional and starts off. Levarac compares reports from devices with sharing on to understand what those devices observed over Bluetooth.": {},
+    "When sharing is on, beid asks Levarac for the key for the current period. Periods last one hour and start on the hour in UTC. Everyone sharing in a period gets the same key. Levarac can use it to match temporary names to the Bluetooth IDs it receives. Levarac schedules the key for deletion 24 hours after the period ends.": {},
+    "Beid sends a diagnostic ID and temporary names for Bluetooth IDs it sees, including those of nearby devices with sharing off. Beid also sends when it sees nearby devices or stops seeing them, signal strength, Bluetooth read results, and details about relays, recording and the radar.": {},
+    "Beid also sends the device model, system version, app build and version of its code, how far the device clock is off and how certain that estimate is, whether the app is in use or in the background, and counts of missed events. Cloudflare handles your IP address when you connect.": {},
+    "Sharing continues until you turn it off. Each period uses new diagnostic IDs and temporary names. Unsent reports expire on this device when the period ends or 24 hours after their first recorded event, whichever comes first.": {},
+    "Turning sharing off clears pending reports and your diagnostic ID from this device. If sharing was active in the current period, turning it back on takes effect in the next period. Beid keeps a hash of the period ID to remember which period you stopped sharing in. A report already being sent may still arrive. Levarac schedules reports for deletion 90 days after receiving them.": {},
+    "account.diagnostics.off": {
+      "comment": "Account status when diagnostics sharing is turned off.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
     },
-    "Beid couldn’t reach Levarac’s server or verify its reply. Until the server confirms it, beid won’t record or send diagnostics. Pending reports stay on this device. Turning sharing off deletes them right away.": {},
-    "Beid is checking the trial with Levarac. It won’t record or send diagnostics until Levarac confirms the trial.": {},
-    "Turning sharing off clears pending reports and ends your diagnostic ID. An upload already in progress may still arrive. This device keeps a hash of the run ID to prevent reuse.": {},
-    "Turning sharing off does not delete reports on the server. Levarac schedules each batch for deletion 90 days after it first receives that batch.": {},
-    "Other devices can continue sharing. To rejoin, ask support for a new code for the whole group. The new trial uses new diagnostic IDs and temporary names.": {},
-    "Uploads are unavailable in this build.": {},
-    "Trial code": {
-      "comment": "Placeholder for the operator-issued code that joins an optional diagnostics trial."
+    "On, sharing": {
+      "comment": "Account status when diagnostics sharing is active."
     },
-    "Turn on sharing": {},
-    "Turn off sharing": {},
-    "Enter the complete trial code.": {},
+    "On, not sending right now": {
+      "comment": "Account status when diagnostics sharing is on but temporarily paused."
+    },
+    "Some diagnostics couldn’t be removed from this device.": {},
+    "Diagnostics sharing is unavailable in this build.": {},
     "Couldn’t turn on diagnostics. Try again.": {},
-    "Couldn’t finish clearing diagnostics.": {},
+    "account.diagnostics.resumeTime": {
+      "comment": "The local time when sharing can resume after turning it off and back on in the same period.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing resumes at %@."
+          }
+        }
+      }
+    },
+    "This app build can’t send diagnostics.": {},
+    "Levarac isn’t collecting diagnostics right now.": {},
+    "Levarac stopped accepting reports for this period.": {},
+    "This sharing period ended.": {},
+    "This sharing period is full.": {},
+    "Beid couldn’t reach Levarac or check its reply.": {},
+    "Checking with Levarac.": {},
+    "Waiting to check with Levarac.": {},
     "Share support information": {},
     "Includes app version, recent states and failure reasons from this app session. Choose who to share it with.": {},
     "Off · Fix": {

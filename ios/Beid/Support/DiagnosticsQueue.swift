@@ -25,6 +25,9 @@ final class DiagnosticsQueue {
     var monotonicOrigin: Int64
     // Unlike the wire clock origin, this local timestamp survives a reboot.
     var enabledAtWall: Int64?
+    // From the verified server clock. Legacy code grants do not have this budget.
+    var captureBudget: Int64?
+    var uploadUntilUTC: Int64?
     var nextSequence: Int64 = 1
     var dropped: Int64 = 0
     // The consent marker contains only rotation boundaries. No radio IDs.
@@ -69,11 +72,43 @@ final class DiagnosticsQueue {
   var draftAnchor: DiagnosticsTimestamp? { draft?.wire.anchor }
 
   var isEnabled: Bool { consent != nil }
+  var enrolledTrial: DiagnosticsTrial? {
+    guard consent?.captureBudget != nil else { return nil }
+    return consent?.trial
+  }
   var generation: UUID? { consent?.debugID }
   var hasSealedBatch: Bool { !pending.isEmpty }
   private var consentURL: URL { directory.appendingPathComponent("consent.json") }
+  // The user's choice survives deletion of the current run's capture files.
+  private var optInURL: URL { directory.appendingPathExtension("opt-in") }
+  private var fallbackOptOutURL: URL { revokedDirectory.appendingPathComponent("opted-out") }
+  var isOptedIn: Bool {
+    !files.fileExists(atPath: fallbackOptOutURL.path) && (try? Data(contentsOf: optInURL)) == Data([1])
+  }
 
-  // Keep only the hash of the run ID, outside the queue erased on opt-out.
+  func setOptedIn(_ optedIn: Bool) throws {
+    if optedIn {
+      try files.createDirectory(at: directory.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try write(Data([1]), to: optInURL)
+      try removeIfPresent(fallbackOptOutURL)
+    } else {
+      do {
+        try removeIfPresent(optInURL)
+      } catch {
+        do {
+          try truncatePermission(at: optInURL)
+        } catch {
+          // Persist the opt-out even if the preference file itself is immutable.
+          try prepareDirectory(revokedDirectory)
+          try write(Data(), to: fallbackOptOutURL)
+          throw error
+        }
+      }
+    }
+  }
+
+  // Outside the queue erased on opt-out. Run markers contain a hashed ID
+  // and, for automatically issued runs, an expiration time.
   private var revokedDirectory: URL { directory.appendingPathExtension("revoked") }
 
   private func marker(for trial: DiagnosticsTrial) -> URL {
@@ -87,11 +122,29 @@ final class DiagnosticsQueue {
     marker(for: trial).appendingPathExtension("reserved")
   }
 
-  private func reserve(_ trial: DiagnosticsTrial) throws {
+  private func reserve(_ trial: DiagnosticsTrial, uploadUntilUTC: Int64?) throws {
     let url = reservation(for: trial)
     guard !files.fileExists(atPath: url.path) else { return }
     try prepareDirectory(revokedDirectory)
-    try write(Data(), to: url)
+    let retirement = uploadUntilUTC.map { Data(String($0).utf8) } ?? Data()
+    try write(retirement, to: url)
+  }
+
+  // Use the verified new window as the time source. Legacy markers have no
+  // expiration and stay reserved. A rolling marker survives its upload grace.
+  func pruneRetiredRuns(beforeUTC: Int64, current: DiagnosticsTrial) {
+    let entries = (try? files.contentsOfDirectory(at: revokedDirectory, includingPropertiesForKeys: nil)) ?? []
+    let currentHash = marker(for: current).lastPathComponent
+    for entry in entries {
+      let marker = entry.pathExtension == "reserved" ? entry.deletingPathExtension() : entry
+      let name = marker.lastPathComponent
+      guard name != currentHash, name.utf8.count == 64,
+        name.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+        let expiry = try? String(contentsOf: entry, encoding: .utf8),
+        let expiryUTC = Int64(expiry), expiryUTC > 0, expiryUTC < beforeUTC
+      else { continue }
+      try? removeIfPresent(entry)
+    }
   }
 
   private func markRevoked(_ trial: DiagnosticsTrial) throws {
@@ -160,7 +213,7 @@ final class DiagnosticsQueue {
         try? persist(saved)
       }
       // Earlier experimental builds saved consent without reserving its hash.
-      do { try reserve(saved.trial) } catch { return }
+      do { try reserve(saved.trial, uploadUntilUTC: saved.uploadUntilUTC) } catch { return }
       let now = clock()
       // A reboot can move the local clock behind the previous origin.
       if now.monotonic < saved.monotonicOrigin {
@@ -182,29 +235,38 @@ final class DiagnosticsQueue {
       now.wall >= start, now.monotonic >= consent.monotonicOrigin
     else { return .zero }
     let age = max(now.wall - start, now.monotonic - consent.monotonicOrigin)
-    // At most eight hours of capture followed by 24 hours for delivery.
-    return .milliseconds(max(0, 32 * 60 * 60 * 1_000 - age))
+    // Old code grants allowed eight hours of capture and 24 hours for delivery.
+    let budget = consent.captureBudget ?? 32 * 60 * 60 * 1_000
+    return .milliseconds(max(0, budget - age))
+  }
+
+  func enable(code: String) throws {
+    guard let trial = DiagnosticsTrial(code: code) else { throw Failure.invalidTrialCode }
+    try enable(trial: trial, captureBudget: nil, uploadUntilUTC: nil)
   }
 
   func validatedTrial(code: String) throws -> DiagnosticsTrial {
     guard let trial = DiagnosticsTrial(code: code) else { throw Failure.invalidTrialCode }
-    guard !files.fileExists(atPath: marker(for: trial).path),
-      !files.fileExists(atPath: reservation(for: trial).path), consent?.trial.runID != trial.runID
-    else {
-      throw Failure.revokedTrial
-    }
+    try requireUnused(trial)
     return trial
   }
 
-  func enable(code: String) throws {
-    let trial = try validatedTrial(code: code)
+  private func requireUnused(_ trial: DiagnosticsTrial) throws {
+    guard !files.fileExists(atPath: marker(for: trial).path),
+      !files.fileExists(atPath: reservation(for: trial).path), consent?.trial.runID != trial.runID
+    else { throw Failure.revokedTrial }
+  }
+
+  func enable(trial: DiagnosticsTrial, captureBudget: Int64?, uploadUntilUTC: Int64?) throws {
+    try requireUnused(trial)
     try revoke()
     try prepareDirectory(directory)
     let now = clock()
     let newConsent = Consent(
-      trial: trial, debugID: UUID(), monotonicOrigin: now.monotonic, enabledAtWall: now.wall
+      trial: trial, debugID: UUID(), monotonicOrigin: now.monotonic,
+      enabledAtWall: now.wall, captureBudget: captureBudget, uploadUntilUTC: uploadUntilUTC
     )
-    try reserve(trial)
+    try reserve(trial, uploadUntilUTC: uploadUntilUTC)
     do {
       try persist(newConsent)
     } catch {
@@ -231,19 +293,27 @@ final class DiagnosticsQueue {
     // A failed marker write must never prevent local cleanup.
     let markerResult = Result { if let previous { try markRevoked(previous) } }
     // Remove the authority to restore the trial before removing its batches.
+    let consentResult = Result { try removePermission(at: consentURL) }
+    try removeIfPresent(directory)
+    try consentResult.get()
+    try markerResult.get()
+  }
+
+  private func removePermission(at url: URL) throws {
     do {
-      try removeIfPresent(consentURL)
+      try removeIfPresent(url)
     } catch {
-      // The directory can refuse unlinking even when the file is writable.
-      // Empty the consent record so a restart cannot decode the old grant.
-      let file = try FileHandle(forWritingTo: consentURL)
-      defer { try? file.close() }
-      try file.truncate(atOffset: 0)
-      try file.synchronize()
+      // Unlink can fail while an existing file is still writable.
+      try truncatePermission(at: url)
       throw error
     }
-    try removeIfPresent(directory)
-    try markerResult.get()
+  }
+
+  private func truncatePermission(at url: URL) throws {
+    let file = try FileHandle(forWritingTo: url)
+    defer { try? file.close() }
+    try file.truncate(atOffset: 0)
+    try file.synchronize()
   }
 
   func setClockCorrection(_ correction: DiagnosticsClockCorrection?) {

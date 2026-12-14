@@ -6,22 +6,25 @@ import XCTest
 @testable import Beid
 
 final class DiagnosticsQueueTests: XCTestCase {
-  private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  private let temporaryRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  private var directory: URL { temporaryRoot.appendingPathComponent("diagnostics") }
   private let firstCode = "11111111-1111-4111-8111-111111111111." + String(repeating: "ab", count: 32)
   private let secondCode = "22222222-2222-4222-8222-222222222222." + String(repeating: "cd", count: 32)
   private let identity = "01" + String(repeating: "ef", count: 16)
 
-  private static func activeTrial(_: UUID) async throws -> DiagnosticsEnrollment {
-    let now = DiagnosticsTimestamp.now()
+  private func trial(_ code: String? = nil) throws -> DiagnosticsTrial {
+    try XCTUnwrap(DiagnosticsTrial(code: code ?? firstCode))
+  }
+
+  private func activeTrial(at now: DiagnosticsTimestamp = .now(), code: String? = nil) throws -> DiagnosticsEnrollment {
     return DiagnosticsEnrollment(
-      started: now.wall - 60_000, ended: now.wall + 60_000, uploadUntil: now.wall + 120_000,
+      trial: try trial(code), started: now.wall - 60_000, ended: now.wall + 60_000, uploadUntil: now.wall + 120_000,
       sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
     )
   }
 
   override func tearDown() {
-    try? FileManager.default.removeItem(at: directory)
-    try? FileManager.default.removeItem(at: directory.appendingPathExtension("revoked"))
+    try? FileManager.default.removeItem(at: temporaryRoot)
     super.tearDown()
   }
 
@@ -35,39 +38,60 @@ final class DiagnosticsQueueTests: XCTestCase {
   }
 
   @MainActor
-  func testEnrollmentChecksOnlyRunIDAndStopsAtCorrectedEnd() async throws {
+  func testEnrollmentWithoutCodeRollsOverAtCorrectedEnd() async throws {
     var now = DiagnosticsTimestamp(wall: 1_800_000_000_000, monotonic: 1_000)
+    let period: Int64 = 3_600_000
     let start = now.wall + 60_000
     let queue = DiagnosticsQueue(directory: directory, clock: { now })
-    var requests = [UUID]()
-    var uploads = 0
-    let controller = DiagnosticsController(queue: queue, enroll: { run in
-      requests.append(run)
+    let first = try trial()
+    let second = try trial(secondCode)
+    var enrollments = 0
+    let rolledOver = expectation(description: "Enrolled in the next period")
+    let controller = DiagnosticsController(queue: queue, enroll: {
+      enrollments += 1
+      let secondPeriod = enrollments > 1
+      let currentStart = secondPeriod ? start + period : start
+      if secondPeriod { rolledOver.fulfill() }
       return DiagnosticsEnrollment(
-        started: start, ended: start + 60_000, uploadUntil: start + 120_000,
+        trial: secondPeriod ? second : first,
+        started: currentStart, ended: currentStart + period,
+        uploadUntil: currentStart + period + 86_400_000,
         sample: .init(sampledAt: now, offset: 60_000, uncertainty: 0)
       )
-    }) { _ in uploads += 1; return 202 }
-    try await controller.enable(code: firstCode)
-    XCTAssertEqual(requests.map { $0.uuidString.lowercased() }, [String(firstCode.prefix(36))])
-    controller.record(.lifecycle(.foreground))
-    let valid = try XCTUnwrap(queue.nextBatch())
-    XCTAssertEqual(try events(valid).count, 1)
-    let clock = try XCTUnwrap(json(valid)["clock_sync"] as? [String: Any])
+    }) { _ in XCTFail("The expired batch must never be sent"); return 202 }
+
+    XCTAssertFalse(controller.isOptedIn)
+    XCTAssertFalse(controller.isEnabled)
+    try await controller.enable()
+    XCTAssertEqual(enrollments, 1)
+    XCTAssertTrue(controller.isOptedIn)
+    XCTAssertTrue(controller.isEnabled)
+    XCTAssertEqual(queue.runID, first.runID)
+    XCTAssertTrue(controller.record(.lifecycle(.foreground)))
+    let original = try XCTUnwrap(queue.nextBatch())
+    XCTAssertEqual(try events(original).count, 1)
+    let clock = try XCTUnwrap(json(original)["clock_sync"] as? [String: Any])
     XCTAssertEqual(clock["offset_ms"] as? Int64, 60_000)
+
     controller.flush()
-    now = .init(wall: now.wall + 60_000, monotonic: now.monotonic + 60_000)
-    controller.record(.lifecycle(.background))
+    now = .init(wall: now.wall + period, monotonic: now.monotonic + period)
+    XCTAssertFalse(controller.record(.lifecycle(.background)))
     await Task.yield()
-    XCTAssertEqual(uploads, 0)
+    XCTAssertTrue(controller.isOptedIn)
     XCTAssertFalse(controller.isEnabled)
     XCTAssertFalse(queue.isEnabled)
     XCTAssertNil(queue.nextBatch())
-    do {
-      try await controller.enable(code: firstCode)
-      XCTFail("Revoked code was reused")
-    } catch DiagnosticsQueue.Failure.revokedTrial {}
-    XCTAssertEqual(requests.count, 1)
+
+    controller.setForeground(true)
+    await fulfillment(of: [rolledOver], timeout: 1)
+    XCTAssertTrue(controller.isOptedIn)
+    XCTAssertTrue(controller.isEnabled)
+    XCTAssertEqual(queue.runID, second.runID)
+    XCTAssertTrue(controller.record(.lifecycle(.foreground)))
+    let newReport = try XCTUnwrap(queue.nextBatch())
+    XCTAssertNotEqual(try json(original)["debug_id"] as? String, try json(newReport)["debug_id"] as? String)
+    XCTAssertEqual(try events(newReport).count, 1)
+    try controller.revoke()
   }
 
   @MainActor
@@ -75,13 +99,13 @@ final class DiagnosticsQueueTests: XCTestCase {
     var now = DiagnosticsTimestamp(wall: 1_800_000_000_000, monotonic: 1_000)
     let start = now.wall + 60_000
     let queue = DiagnosticsQueue(directory: directory, clock: { now })
-    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+    let controller = DiagnosticsController(queue: queue, enroll: {
       DiagnosticsEnrollment(
-        started: start, ended: start + 600_000, uploadUntil: start + 600_000,
+        trial: try self.trial(), started: start, ended: start + 600_000, uploadUntil: start + 600_000,
         sample: .init(sampledAt: now, offset: 60_000, uncertainty: 0)
       )
     }) { _ in 202 }
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     controller.record(.lifecycle(.foreground))
     controller.recordLastDetection(
       displayID: "stale", rpid: identity, timestamp: Date(timeIntervalSince1970: 1_799_999_999),
@@ -103,29 +127,39 @@ final class DiagnosticsQueueTests: XCTestCase {
   }
 
   @MainActor
-  func testBadEnrollmentNeverCreatesConsent() async throws {
+  func testBadEnrollmentNeverActivatesTheQueue() async throws {
     let now = DiagnosticsTimestamp(wall: 1_800_000_000_000, monotonic: 1_000)
     let queue = DiagnosticsQueue(directory: directory, clock: { now })
-    for (from, end, upload) in [(1, 100, 100), (-100, 0, 100), (0, 80, 79), (0, 28_800_001, 28_800_001)] {
-      let controller = DiagnosticsController(queue: queue, enroll: { _ in
+    for (from, end, upload) in [(1, 100, 100), (-100, 0, 100), (0, 80, 79), (0, 3_600_001, 3_600_001)] {
+      let controller = DiagnosticsController(queue: queue, enroll: {
         DiagnosticsEnrollment(
-          started: now.wall + Int64(from), ended: now.wall + Int64(end), uploadUntil: now.wall + Int64(upload),
-          sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
+          trial: try self.trial(), started: now.wall + Int64(from), ended: now.wall + Int64(end),
+          uploadUntil: now.wall + Int64(upload), sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
         )
       }) { _ in XCTFail("Unexpected upload"); return 202 }
-      do {
-        try await controller.enable(code: firstCode)
-        XCTFail("Invalid or inactive enrollment")
-      } catch {}
+      try await controller.enable()
+      XCTAssertTrue(controller.isOptedIn)
+      XCTAssertFalse(controller.isEnabled)
       XCTAssertFalse(queue.isEnabled)
       XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+      try controller.revoke()
     }
+  }
+
+  @MainActor
+  private func startSharing(_ queue: DiagnosticsQueue) async throws {
+    let controller = DiagnosticsController(queue: queue, enroll: { try self.activeTrial(at: queue.now) }) { _ in
+      XCTFail("Unexpected upload while setting up restored sharing")
+      return 202
+    }
+    try await controller.enable()
+    XCTAssertTrue(controller.isEnabled)
   }
 
   @MainActor
   func testOfflineRestoreWaitsForConfirmationThenSendsTheOriginalReport() async throws {
     let original = DiagnosticsQueue(directory: directory)
-    try original.enable(code: firstCode)
+    try await startSharing(original)
     original.record(.lifecycle(.foreground))
     let report = try XCTUnwrap(original.nextBatch())
     let queue = DiagnosticsQueue(directory: directory)
@@ -133,21 +167,24 @@ final class DiagnosticsQueueTests: XCTestCase {
     let uploaded = expectation(description: "Original report sent after confirmation")
     var attempts = 0
     var sent = [Data]()
-    let controller = DiagnosticsController(queue: queue, enroll: { id in
-      XCTAssertEqual(id, original.runID)
+    let controller = DiagnosticsController(queue: queue, enroll: {
+      XCTAssertEqual(queue.runID, original.runID)
       attempts += 1
       if attempts == 1 {
         offline.fulfill()
         throw URLError(.notConnectedToInternet)
       }
-      return try await Self.activeTrial(id)
+      return try self.activeTrial()
     }) { bytes in
       sent.append(bytes)
       uploaded.fulfill()
       return 202
     }
+    XCTAssertTrue(controller.isOptedIn)
+    XCTAssertTrue(controller.isPaused)
     controller.setForeground(true)
     await fulfillment(of: [offline], timeout: 1)
+    XCTAssertTrue(controller.isOptedIn)
     XCTAssertFalse(controller.isEnabled)
     XCTAssertNil(controller.consentGeneration)
     XCTAssertFalse(controller.record(.lifecycle(.foreground)))
@@ -166,17 +203,17 @@ final class DiagnosticsQueueTests: XCTestCase {
   }
 
   @MainActor
-  func testPausedRestorePrunesAtFirstEventPlus24HoursAndAllowsOptOut() async throws {
+  func testOfflineRestoreDropsExpiredRunAndAllowsOptOut() async throws {
     var wall: Int64 = 1_800_000_000_000
     let queue = DiagnosticsQueue(directory: directory, clock: { .init(wall: wall, monotonic: wall) })
-    try queue.enable(code: firstCode)
+    try await startSharing(queue)
     queue.record(.lifecycle(.foreground))
     wall += 1_000
     queue.seal()
     let first = expectation(description: "Check while offline")
     let second = expectation(description: "Recheck while still offline")
     var attempts = 0
-    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+    let controller = DiagnosticsController(queue: queue, enroll: {
       attempts += 1
       (attempts == 1 ? first : second).fulfill()
       throw URLError(.timedOut)
@@ -185,35 +222,23 @@ final class DiagnosticsQueueTests: XCTestCase {
     await fulfillment(of: [first], timeout: 1)
     XCTAssertTrue(queue.hasSealedBatch)
     controller.setForeground(false)
-    wall += 86_399_000
+    wall += 59_000
     controller.setForeground(true)
     await fulfillment(of: [second], timeout: 1)
     XCTAssertFalse(queue.hasSealedBatch)
-    XCTAssertTrue(queue.isEnabled)
+    XCTAssertFalse(queue.isEnabled)
     XCTAssertFalse(controller.isEnabled)
+    XCTAssertTrue(controller.isOptedIn)
     try controller.revoke()
+    XCTAssertFalse(controller.isOptedIn)
     XCTAssertFalse(DiagnosticsQueue(directory: directory).isEnabled)
     XCTAssertThrowsError(try queue.enable(code: firstCode))
-  }
-
-  func testOnlyExplicitEnrollmentRejectionsEndTheTrial() throws {
-    try DiagnosticsTransport.validateCheckStatus(200)
-    for status in [401, 404, 410] {
-      XCTAssertThrowsError(try DiagnosticsTransport.validateCheckStatus(status)) { error in
-        guard case DiagnosticsQueue.Failure.inactiveTrial = error else { return XCTFail("Expected rejection") }
-      }
-    }
-    for status in [302, 429, 500, 503] {
-      XCTAssertThrowsError(try DiagnosticsTransport.validateCheckStatus(status)) { error in
-        XCTAssertEqual((error as? URLError)?.code, .badServerResponse)
-      }
-    }
   }
 
   @MainActor
   func testPausedTrialRetriesOnlyInForegroundAndCannotResumeAfterOptOut() async throws {
     let queue = DiagnosticsQueue(directory: directory)
-    try queue.enable(code: firstCode)
+    try await startSharing(queue)
     queue.record(.lifecycle(.foreground))
     queue.seal()
     let offline = expectation(description: "Offline before leaving the app")
@@ -222,7 +247,7 @@ final class DiagnosticsQueueTests: XCTestCase {
     let finished = expectation(description: "Delayed response after opt-out")
     var response: CheckedContinuation<Void, Never>?
     var attempts = 0
-    let controller = DiagnosticsController(queue: queue, enroll: { id in
+    let controller = DiagnosticsController(queue: queue, enroll: {
       attempts += 1
       if attempts == 1 {
         leaveApp?()
@@ -234,7 +259,7 @@ final class DiagnosticsQueueTests: XCTestCase {
         retrying.fulfill()
       }
       finished.fulfill()
-      return try await Self.activeTrial(id)
+      return try self.activeTrial()
     }, verificationRetryDelay: .milliseconds(10)) { _ in XCTFail("Sent after opt-out"); return 202 }
 
     XCTAssertTrue(controller.isPaused)
@@ -254,8 +279,10 @@ final class DiagnosticsQueueTests: XCTestCase {
     response?.resume()
     await fulfillment(of: [finished], timeout: 1)
     XCTAssertFalse(controller.isPaused)
+    XCTAssertFalse(controller.isOptedIn)
     XCTAssertFalse(controller.isEnabled)
     XCTAssertNil(controller.consentGeneration)
+    XCTAssertFalse(queue.isEnabled)
     XCTAssertEqual(attempts, 3)
   }
 
@@ -280,74 +307,96 @@ final class DiagnosticsQueueTests: XCTestCase {
   }
 
   @MainActor
-  func testRestoredConsentExpiresAt32HoursWithoutAnotherRequestAfterReboot() async throws {
+  func testRestoredRunCannotReactivatePastItsLocalDeadlineAfterReboot() async throws {
     let start: Int64 = 1_800_000_000_000
     var now = DiagnosticsTimestamp(wall: start, monotonic: 10_000)
     let original = DiagnosticsQueue(directory: directory, clock: { now })
-    try original.enable(code: firstCode)
-    now = .init(wall: start + 115_200_000 - 60_000, monotonic: 100)
+    try await startSharing(original)
+    original.record(.lifecycle(.foreground))
+    original.seal()
+    now = .init(wall: start + 60_000, monotonic: 100)
     let queue = DiagnosticsQueue(directory: directory, clock: { now })
-    let offline = expectation(description: "Last check before the local deadline")
-    var attempts = 0
-    let controller = DiagnosticsController(queue: queue, enroll: { _ in
-      attempts += 1
-      if attempts == 1 { offline.fulfill() }
-      throw URLError(.badServerResponse)
+    let checked = expectation(description: "Attempted enrollment after reboot")
+    let controller = DiagnosticsController(queue: queue, enroll: {
+      checked.fulfill()
+      // Even if the receiver reused the same run ID, expired local consent
+      // must not permit it to revive the saved reports or install ID.
+      return try self.activeTrial(at: now)
     }) { _ in XCTFail("Sent after local expiry"); return 202 }
+
     controller.setForeground(true)
-    await fulfillment(of: [offline], timeout: 1)
+    await fulfillment(of: [checked], timeout: 1)
+    XCTAssertTrue(controller.isOptedIn)
+    XCTAssertFalse(controller.isEnabled)
     XCTAssertTrue(controller.isPaused)
-    controller.setForeground(false)
-    now = .init(wall: start + 115_200_000, monotonic: 101)
-    controller.setForeground(true)
-    XCTAssertEqual(attempts, 1)
-    XCTAssertEqual(controller.stopReason, .expired)
-    XCTAssertFalse(controller.isPaused)
-    XCTAssertFalse(DiagnosticsQueue(directory: directory, clock: { now }).isEnabled)
+    XCTAssertFalse(queue.isEnabled)
+    XCTAssertNil(queue.nextBatch())
     XCTAssertThrowsError(try queue.enable(code: firstCode))
     try controller.revoke()
   }
 
   @MainActor
-  func testTrialCheckCannotReactivateConsentPastLocalDeadline() async throws {
+  func testEnrollmentResponseCannotReviveRestoredRunAfterItsLocalDeadline() async throws {
     let start: Int64 = 1_800_000_000_000
     var now = DiagnosticsTimestamp(wall: start, monotonic: 0)
     let queue = DiagnosticsQueue(directory: directory, clock: { now })
-    try queue.enable(code: firstCode)
-    let checked = expectation(description: "Reply arrived at the deadline")
-    let controller = DiagnosticsController(queue: queue, enroll: { _ in
-      now = .init(wall: start + 115_200_000, monotonic: 115_200_000)
+    try await startSharing(queue)
+    let checked = expectation(description: "Response arrived after expiry")
+    let restored = DiagnosticsController(queue: queue, enroll: {
+      now = .init(wall: start + 60_000, monotonic: 60_000)
       checked.fulfill()
-      return DiagnosticsEnrollment(
-        started: now.wall - 60_000, ended: now.wall + 60_000, uploadUntil: now.wall + 120_000,
-        sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
-      )
+      return try self.activeTrial(at: now)
     }) { _ in XCTFail("Unexpected upload"); return 202 }
-    controller.setForeground(true)
+
+    restored.setForeground(true)
     await fulfillment(of: [checked], timeout: 1)
-    XCTAssertEqual(controller.stopReason, .expired)
-    XCTAssertFalse(controller.isEnabled)
+    XCTAssertTrue(restored.isOptedIn)
+    XCTAssertFalse(restored.isEnabled)
     XCTAssertFalse(queue.isEnabled)
-    try controller.revoke()
+    XCTAssertThrowsError(try queue.enable(code: firstCode))
+    try restored.revoke()
   }
 
   @MainActor
-  func testExplicitTrialRejectionStillRevokesRestoredConsent() async throws {
+  func testIdleEnrollmentDropsTheRestoredRunAndKeepsOptIn() async throws {
     let queue = DiagnosticsQueue(directory: directory)
-    try queue.enable(code: firstCode)
+    try await startSharing(queue)
     queue.record(.lifecycle(.foreground))
     queue.seal()
-    let checked = expectation(description: "Server rejected trial")
-    let controller = DiagnosticsController(queue: queue, enroll: { _ in
-      checked.fulfill()
-      throw DiagnosticsQueue.Failure.inactiveTrial
-    }) { _ in XCTFail("Sent after rejection"); return 202 }
+    let idle = expectation(description: "Receiver reports idle")
+    let controller = DiagnosticsController(queue: queue, enroll: {
+      idle.fulfill()
+      return nil
+    }) { _ in
+      XCTFail("Sent while collection was idle")
+      return 202
+    }
+    XCTAssertTrue(controller.isOptedIn)
     controller.setForeground(true)
-    await fulfillment(of: [checked], timeout: 1)
+    await fulfillment(of: [idle], timeout: 1)
+    XCTAssertTrue(controller.isOptedIn)
+    XCTAssertTrue(controller.isPaused)
     XCTAssertFalse(controller.isEnabled)
+    XCTAssertEqual(controller.stopReason, .idle)
     XCTAssertFalse(queue.hasSealedBatch)
     XCTAssertFalse(DiagnosticsQueue(directory: directory).isEnabled)
     XCTAssertThrowsError(try queue.enable(code: firstCode))
+
+    let checked = expectation(description: "Relaunch enrolls with saved opt-in")
+    let relaunched = DiagnosticsController(queue: DiagnosticsQueue(directory: directory), enroll: {
+      checked.fulfill()
+      return try self.activeTrial(code: self.secondCode)
+    }) { _ in XCTFail("Idle reports survived relaunch"); return 202 }
+    XCTAssertTrue(relaunched.isOptedIn)
+    XCTAssertFalse(relaunched.isEnabled)
+    relaunched.setForeground(true)
+    await fulfillment(of: [checked], timeout: 1)
+    XCTAssertTrue(relaunched.isEnabled)
+    try relaunched.revoke()
+
+    let optedOut = DiagnosticsController(queue: DiagnosticsQueue(directory: directory), upload: nil)
+    XCTAssertFalse(optedOut.isOptedIn)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
   }
 
   @MainActor
@@ -355,38 +404,68 @@ final class DiagnosticsQueueTests: XCTestCase {
     let queue = DiagnosticsQueue(directory: directory)
     let unavailable = DiagnosticsController(queue: queue, upload: nil)
     do {
-      try await unavailable.enable(code: firstCode)
+      try await unavailable.enable()
       XCTFail("Enabled without an uploader")
     } catch DiagnosticsQueue.Failure.uploadUnavailable {}
     XCTAssertFalse(unavailable.isEnabled)
     XCTAssertFalse(queue.isEnabled)
 
-    try queue.enable(code: secondCode)
+    try await startSharing(queue)
     queue.record(.lifecycle(.foreground))
     queue.seal()
     let restored = DiagnosticsController(queue: DiagnosticsQueue(directory: directory), upload: nil)
     XCTAssertFalse(restored.isEnabled)
+    XCTAssertTrue(restored.isOptedIn)
     XCTAssertFalse(DiagnosticsQueue(directory: directory).isEnabled)
+    try restored.revoke()
+  }
+
+  @MainActor
+  func testLegacyCodeConsentResetsToOffAndPurgesPendingReports() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    try queue.enable(code: firstCode)
+    queue.record(.lifecycle(.foreground))
+    queue.seal()
+    XCTAssertTrue(queue.hasSealedBatch)
+
+    let restored = DiagnosticsController(queue: DiagnosticsQueue(directory: directory), enroll: {
+      XCTFail("Legacy consent must not trigger enrollment")
+      return try self.activeTrial()
+    }) { _ in XCTFail("Legacy consent must not upload"); return 202 }
+    restored.setForeground(true)
+    restored.flush()
+    await Task.yield()
+    XCTAssertFalse(restored.isOptedIn)
+    XCTAssertFalse(restored.isEnabled)
+    XCTAssertNil(restored.consentGeneration)
+    let cleanedQueue = DiagnosticsQueue(directory: directory)
+    XCTAssertFalse(cleanedQueue.isEnabled)
+    XCTAssertNil(cleanedQueue.nextBatch())
   }
 
   @MainActor
   func testTerminalRejectionsStopSharingAndPurgeQueuedData() async throws {
-    for status in [401, 404, 410, 422] {
+    let statuses: [(Int, DiagnosticsController.StopReason)] = [
+      (401, .authorization), (404, .unknownTrial), (410, .expired), (422, .limit)
+    ]
+    for (status, reason) in statuses {
       let location = directory.appendingPathComponent(String(status))
       let queue = DiagnosticsQueue(directory: location)
       let attempted = expectation(description: "Received response")
-      let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in
+      let controller = DiagnosticsController(queue: queue, enroll: { try self.activeTrial() }) { _ in
         attempted.fulfill()
         return status
       }
-      try await controller.enable(code: firstCode)
+      try await controller.enable()
       controller.record(.lifecycle(.foreground))
       controller.flush()
       await fulfillment(of: [attempted], timeout: 1)
       XCTAssertFalse(controller.isEnabled, "HTTP \(status)")
-      XCTAssertNotNil(controller.stopReason)
+      XCTAssertTrue(controller.isOptedIn)
+      XCTAssertEqual(controller.stopReason, reason)
       XCTAssertNil(queue.nextBatch())
       XCTAssertFalse(DiagnosticsQueue(directory: location).isEnabled)
+      try controller.revoke()
     }
   }
 
@@ -407,14 +486,14 @@ final class DiagnosticsQueueTests: XCTestCase {
     let queue = DiagnosticsQueue(directory: directory)
     let uploadCalled = expectation(description: "Upload called without current consent")
     uploadCalled.isInverted = true
-    let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in
+    let controller = DiagnosticsController(queue: queue, enroll: { try self.activeTrial() }) { _ in
       uploadCalled.fulfill()
       return 202
     }
     controller.setForeground(true)
     controller.record(.lifecycle(.foreground))
     controller.flush()
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     controller.record(.lifecycle(.background))
     controller.flush()
     try controller.revoke()
@@ -424,11 +503,53 @@ final class DiagnosticsQueueTests: XCTestCase {
   }
 
   @MainActor
+  func testOptOutDuringInitialEnrollmentDiscardsItsResponse() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    let enrollmentStarted = expectation(description: "Initial enrollment started")
+    var response: CheckedContinuation<Void, Never>?
+    let controller = DiagnosticsController(queue: queue, enroll: {
+      await withCheckedContinuation { continuation in
+        response = continuation
+        enrollmentStarted.fulfill()
+      }
+      return try self.activeTrial()
+    }) { _ in XCTFail("Uploaded after opting out"); return 202 }
+
+    let enabling = Task { try await controller.enable() }
+    await fulfillment(of: [enrollmentStarted], timeout: 1)
+    XCTAssertTrue(controller.isOptedIn)
+    XCTAssertTrue(controller.isChecking)
+    XCTAssertFalse(controller.isEnabled)
+    XCTAssertFalse(controller.record(.lifecycle(.foreground)))
+
+    try controller.revoke()
+    response?.resume()
+    do {
+      try await enabling.value
+    } catch is CancellationError {}
+    XCTAssertFalse(controller.isChecking)
+    XCTAssertFalse(controller.isOptedIn)
+    XCTAssertFalse(controller.isEnabled)
+    XCTAssertNil(controller.consentGeneration)
+    XCTAssertNil(queue.nextBatch())
+
+    let relaunched = DiagnosticsController(queue: DiagnosticsQueue(directory: directory), enroll: {
+      XCTFail("Enrollment attempted after relaunch with sharing off")
+      return nil
+    }) { _ in XCTFail("Uploaded after relaunch with sharing off"); return 202 }
+    relaunched.setForeground(true)
+    await Task.yield()
+    XCTAssertFalse(relaunched.isOptedIn)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+  }
+
+  @MainActor
   func testOfflineRevocationCancelsInFlightUploadAndCannotTouchNewConsent() async throws {
     let queue = DiagnosticsQueue(directory: directory)
     let uploadStarted = expectation(description: "Offline upload began")
     let uploadCancelled = expectation(description: "In-flight upload task cancelled")
-    let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in
+    var currentCode = firstCode
+    let controller = DiagnosticsController(queue: queue, enroll: { try self.activeTrial(code: currentCode) }) { _ in
       uploadStarted.fulfill()
       do {
         try await Task.sleep(for: .seconds(30))
@@ -438,17 +559,21 @@ final class DiagnosticsQueueTests: XCTestCase {
         throw error
       }
     }
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     controller.record(.lifecycle(.foreground))
     controller.flush()
     await fulfillment(of: [uploadStarted], timeout: 1)
 
     try controller.revoke()
-    do {
-      try await controller.enable(code: firstCode)
-      XCTFail("Revoked trial must stay off")
-    } catch DiagnosticsQueue.Failure.revokedTrial {}
-    try await controller.enable(code: secondCode)
+    try await controller.enable()
+    XCTAssertTrue(controller.isOptedIn)
+    XCTAssertFalse(controller.isEnabled, "Revoked trial must stay off")
+    XCTAssertNil(queue.nextBatch())
+    XCTAssertNotNil(controller.resumeTime)
+    try controller.revoke()
+    currentCode = secondCode
+    try await controller.enable()
+    XCTAssertTrue(controller.isEnabled)
     controller.record(.lifecycle(.foreground))
     let reopted = try XCTUnwrap(queue.nextBatch())
     await fulfillment(of: [uploadCancelled], timeout: 1)
@@ -551,6 +676,24 @@ final class DiagnosticsQueueTests: XCTestCase {
     XCTAssertEqual(try events(next).first?["seq"] as? Int, 2)
   }
 
+  func testSealedBatchExpires24HoursAfterTheFirstEvent() throws {
+    let start: Int64 = 1_800_000_000_000
+    var wall = start
+    let queue = DiagnosticsQueue(directory: directory, clock: { .init(wall: wall, monotonic: wall) })
+    try queue.enable(code: firstCode)
+    queue.record(.lifecycle(.foreground))
+    wall += 1_000
+    queue.seal()
+    XCTAssertTrue(queue.hasSealedBatch)
+
+    wall = start + 86_399_999
+    queue.pruneExpiredBatches()
+    XCTAssertTrue(queue.hasSealedBatch)
+    wall += 1
+    queue.pruneExpiredBatches()
+    XCTAssertFalse(queue.hasSealedBatch)
+  }
+
   func testBatchByteLimitQueueCapacityAndAgeEvictOldest() throws {
     var now: Int64 = 1_795_676_400_000
     let queue = DiagnosticsQueue(
@@ -611,9 +754,9 @@ final class DiagnosticsQueueTests: XCTestCase {
     let start: Int64 = 1_800_000_000_000
     var now = DiagnosticsTimestamp(wall: start, monotonic: 0)
     let queue = DiagnosticsQueue(directory: directory, clock: { now })
-    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+    let controller = DiagnosticsController(queue: queue, enroll: {
       DiagnosticsEnrollment(
-        started: start, ended: start + 900_000, uploadUntil: start + 900_000,
+        trial: try self.trial(), started: start, ended: start + 900_000, uploadUntil: start + 900_000,
         sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
       )
     }) { _ in 202 }
@@ -627,7 +770,7 @@ final class DiagnosticsQueueTests: XCTestCase {
     XCTAssertFalse(controller.record(detection))
     await Task.yield()
     XCTAssertEqual(refreshes, 0)
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     XCTAssertTrue(controller.record(detection))
     now = .init(wall: start + 240_000, monotonic: 240_000)
     for _ in 0..<3 { XCTAssertTrue(controller.record(detection)) }
@@ -652,18 +795,18 @@ final class DiagnosticsQueueTests: XCTestCase {
     let unexpected = expectation(description: "Clock request outside confirmed sharing")
     unexpected.isInverted = true
     weak var checking: DiagnosticsController?
-    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+    let controller = DiagnosticsController(queue: queue, enroll: {
       XCTAssertEqual(checking?.isChecking, true)
       XCTAssertEqual(checking?.record(detection), false)
       await Task.yield()
       return DiagnosticsEnrollment(
-        started: start, ended: start + 900_000, uploadUntil: start + 900_000,
+        trial: try self.trial(), started: start, ended: start + 900_000, uploadUntil: start + 900_000,
         sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
       )
     }) { _ in 202 }
     checking = controller
     controller.refreshClock = { unexpected.fulfill() }
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     now = .init(wall: start + 300_000, monotonic: 300_000)
     XCTAssertFalse(controller.record(detection))
     try controller.revoke()
@@ -675,9 +818,9 @@ final class DiagnosticsQueueTests: XCTestCase {
     let start: Int64 = 1_800_000_000_000
     var now = DiagnosticsTimestamp(wall: start, monotonic: 0)
     let queue = DiagnosticsQueue(directory: directory, clock: { now })
-    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+    let controller = DiagnosticsController(queue: queue, enroll: {
       DiagnosticsEnrollment(
-        started: start, ended: start + 900_000, uploadUntil: start + 900_000,
+        trial: try self.trial(), started: start, ended: start + 900_000, uploadUntil: start + 900_000,
         sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
       )
     }) { _ in 202 }
@@ -695,7 +838,7 @@ final class DiagnosticsQueueTests: XCTestCase {
       queue.setClockCorrection(.init(sampledAt: now, offset: 0, uncertainty: 0))
       finished.fulfill()
     }
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     let detection = DiagnosticsObservation.peerDetected(rpid: identity, rssi: -64)
     now = .init(wall: start + 300_000, monotonic: 300_000)
     XCTAssertFalse(controller.record(detection))
@@ -721,9 +864,9 @@ final class DiagnosticsQueueTests: XCTestCase {
   @MainActor
   func testLeavingAndReopeningRadarRendersTheSamePeerWithoutAnotherDetection() async throws {
     let queue = DiagnosticsQueue(directory: directory)
-    let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in 202 }
+    let controller = DiagnosticsController(queue: queue, enroll: { try self.activeTrial() }) { _ in 202 }
     controller.setForeground(true)
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     controller.recordLastDetection(displayID: "a", rpid: identity, timestamp: Date(), reason: .detection)
     controller.recordRadarProjection(["a"])
     controller.recordRadarProjection([])
@@ -745,9 +888,9 @@ final class DiagnosticsQueueTests: XCTestCase {
   @MainActor
   func testSessionResetClosesEachRenderedRadarAliasExactlyOnce() async throws {
     let queue = DiagnosticsQueue(directory: directory)
-    let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in 202 }
+    let controller = DiagnosticsController(queue: queue, enroll: { try self.activeTrial() }) { _ in 202 }
     controller.setForeground(true)
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     for (id, byte) in [("a", "11"), ("b", "22"), ("hidden", "33")] {
       controller.recordLastDetection(
         displayID: id, rpid: "01" + String(repeating: byte, count: 16), timestamp: Date(), reason: .detection
@@ -774,9 +917,10 @@ final class DiagnosticsQueueTests: XCTestCase {
   @MainActor
   func testSessionResetAfterOptOutCannotCarryRemovalsIntoAnotherTrial() async throws {
     let queue = DiagnosticsQueue(directory: directory)
-    let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in 202 }
+    var currentCode = firstCode
+    let controller = DiagnosticsController(queue: queue, enroll: { try self.activeTrial(code: currentCode) }) { _ in 202 }
     controller.setForeground(true)
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     controller.recordLastDetection(displayID: "a", rpid: identity, timestamp: Date(), reason: .detection)
     controller.recordRadarProjection(["a"])
     XCTAssertEqual(try events(XCTUnwrap(queue.nextBatch())).last?["kind"] as? String, "radar_peer_rendered")
@@ -785,7 +929,9 @@ final class DiagnosticsQueueTests: XCTestCase {
     XCTAssertFalse(controller.isEnabled)
     XCTAssertNil(queue.nextBatch())
 
-    try await controller.enable(code: secondCode)
+    currentCode = secondCode
+    try await controller.enable()
+    XCTAssertTrue(controller.isEnabled)
     controller.resetRadarAssociations()
     controller.recordRadarProjection([])
     XCTAssertNil(queue.nextBatch())
@@ -795,9 +941,9 @@ final class DiagnosticsQueueTests: XCTestCase {
   @MainActor
   func testVisiblePeerRotationClosesTheRenderedAliasAndOpensItsReplacement() async throws {
     let queue = DiagnosticsQueue(directory: directory)
-    let controller = DiagnosticsController(queue: queue, enroll: Self.activeTrial) { _ in 202 }
+    let controller = DiagnosticsController(queue: queue, enroll: { try self.activeTrial() }) { _ in 202 }
     controller.setForeground(true)
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     let displayID = "stable-local-display-id"
     let visible: Set<String> = [displayID]
     let replacement = "01" + String(repeating: "12", count: 16)
@@ -827,18 +973,19 @@ final class DiagnosticsQueueTests: XCTestCase {
   @MainActor
   func testSharedFixtureAndRadarTransitionsUseObservedAliasOnly() async throws {
     let now = DiagnosticsTimestamp(wall: 1_795_676_401_000, monotonic: 1_000)
+    let key = (0...31).map { String(format: "%02x", $0) }.joined()
+    let trial = try trial("11111111-1111-4111-8111-111111111111." + key)
     let queue = DiagnosticsQueue(directory: directory, clock: { now })
-    let controller = DiagnosticsController(queue: queue, enroll: { _ in
+    let controller = DiagnosticsController(queue: queue, enroll: {
       DiagnosticsEnrollment(
-        started: now.wall - 60_000, ended: now.wall + 60_000, uploadUntil: now.wall + 120_000,
+        trial: trial, started: now.wall - 60_000, ended: now.wall + 60_000, uploadUntil: now.wall + 120_000,
         sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
       )
     }) { _ in 202 }
-    let key = (0...31).map { String(format: "%02x", $0) }.joined()
     let rpid = "01" + (240...255).map { String(format: "%02x", $0) }.joined()
     let displayID = "synthetic-stable-display-id"
     controller.setForeground(true)
-    try await controller.enable(code: "11111111-1111-4111-8111-111111111111." + key)
+    try await controller.enable()
     controller.recordRadarProjection(["unresolved"])
     controller.recordLastDetection(
       displayID: displayID, rpid: rpid, timestamp: Date(timeIntervalSince1970: 1_795_676_401),
@@ -987,7 +1134,10 @@ private final class ConsentRemovalFailure: FileManager, @unchecked Sendable {
   }
 
   override func removeItem(at url: URL) throws {
-    if failConsentRemoval && url.lastPathComponent == "consent.json" {
+    // Refuse recursive deletion too, otherwise the parent removal bypasses
+    // the fixture and the restart never encounters the revoked file.
+    if failConsentRemoval && (url.lastPathComponent == "consent.json"
+      || fileExists(atPath: url.appendingPathComponent("consent.json").path)) {
       throw CocoaError(.fileWriteNoPermission)
     }
     try super.removeItem(at: url)

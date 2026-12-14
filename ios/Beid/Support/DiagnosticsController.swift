@@ -5,6 +5,7 @@ import Combine
 import Foundation
 
 struct DiagnosticsEnrollment {
+  let trial: DiagnosticsTrial
   let started: Int64
   let ended: Int64
   let uploadUntil: Int64
@@ -20,8 +21,8 @@ struct DiagnosticsEnrollment {
   // The monotonic delta keeps a wall-clock adjustment from extending consent.
   func remaining(at now: DiagnosticsTimestamp) -> Int64? {
     guard started > 0, started < ended, ended <= 9_007_199_254_740_991,
-      ended - started <= 28_800_000, uploadUntil >= ended, uploadUntil - ended <= 86_400_000,
-      sample.uncertainty >= 0, sample.uncertainty < 28_800_000,
+      ended - started <= 3_600_000, uploadUntil >= ended, uploadUntil - ended <= 86_400_000,
+      sample.uncertainty >= 0, sample.uncertainty < 3_600_000,
       now.monotonic >= sample.sampledAt.monotonic, !now.needsNewAnchor(relativeTo: sample.sampledAt)
     else { return nil }
     let elapsed = now.monotonic - sample.sampledAt.monotonic
@@ -37,11 +38,13 @@ struct DiagnosticsEnrollment {
 final class DiagnosticsController: ObservableObject {
   typealias Upload = @MainActor (Data) async throws -> Int
 
-  typealias Enroll = @MainActor (UUID) async throws -> DiagnosticsEnrollment
+  typealias Enroll = @MainActor () async throws -> DiagnosticsEnrollment?
 
   private static let finalFlushLead: Int64 = 15_000
 
-  enum StopReason { case authorization, unknownTrial, expired, limit, cleanup, unavailable }
+  enum StopReason { case authorization, unknownTrial, expired, limit, cleanup, unavailable, idle }
+  @Published private(set) var isOptedIn: Bool
+  @Published private(set) var resumeTime: Date?
   @Published private(set) var isChecking = false
   var refreshClock: (@MainActor () async -> Void)?
   private let enroll: Enroll?
@@ -49,6 +52,7 @@ final class DiagnosticsController: ObservableObject {
   private var checkID: UUID?
   private let verificationRetryDelay: Duration
   private var verification: Task<Void, Never>?
+  private var nextEnrollmentAt: Int64?
   private var deadline: Task<Void, Never>?
   @Published private(set) var stopReason: StopReason?
   @Published private(set) var isEnabled: Bool
@@ -73,44 +77,41 @@ final class DiagnosticsController: ObservableObject {
     self.queue = queue
     self.upload = upload
     self.enroll = enroll
+    isOptedIn = queue.isOptedIn
     isEnabled = false
-    if queue.isEnabled && !canUpload {
+    // A grant from the code flow was never consent to share across runs.
+    if !isOptedIn || (queue.isEnabled && queue.enrolledTrial == nil) {
       do { try queue.revoke() } catch { stopReason = .cleanup }
+    } else if !canUpload {
+      dropRun(.unavailable)
     }
   }
 
-  // Saved consent permits a trial check only. Nothing may record or drain until it succeeds.
-  var isPaused: Bool { queue.isEnabled && !isEnabled }
+  // Saved preference permits enrollment. No capture or drain until it succeeds.
+  var isPaused: Bool { isOptedIn && !isEnabled }
+  var canUpload: Bool { upload != nil && enroll != nil }
+  var consentGeneration: UUID? { isEnabled ? queue.generation : nil }
 
-  private func verifyRestoredTrial() {
-    guard isPaused, isForeground, let runID = queue.runID else { return }
-    guard verificationStillAllowed() else { return }
-    verification = Task { [weak self, verificationRetryDelay] in
-      while !Task.isCancelled {
-        do {
-          guard let self, isForeground, isPaused, queue.runID == runID else { return }
-          guard verificationStillAllowed() else { return }
-          queue.pruneExpiredBatches()
-          try await activate(runID: runID, code: nil, id: beginCheck())
-          return
-        } catch DiagnosticsQueue.Failure.inactiveTrial {
-          if !Task.isCancelled { self?.stop(.unavailable) }
-          return
-        } catch {
-          // Network and clock failures tell us nothing about whether the trial ended.
-          guard !Task.isCancelled, let remaining = self?.queue.verificationTimeRemaining else { return }
-          do { try await Task.sleep(for: min(remaining, verificationRetryDelay)) } catch { return }
-        }
-      }
-    }
+  func enable() async throws {
+    guard canUpload else { throw DiagnosticsQueue.Failure.uploadUnavailable }
+    guard !isOptedIn else { return }
+    try queue.setOptedIn(true)
+    isOptedIn = true
+    startVerification(onEnable: true)
+    await verification?.value
   }
 
-  private func verificationStillAllowed() -> Bool {
-    guard queue.verificationTimeRemaining > .zero else {
-      stop(.expired)
-      return false
+  private func startVerification(after delay: Duration = .zero, onEnable: Bool = false) {
+    guard isPaused, canUpload, verification == nil, isForeground || onEnable else { return }
+    let now = queue.now.monotonic
+    let wait = max(delay, .milliseconds(max(0, (nextEnrollmentAt ?? now) - now)))
+    verification = Task { [weak self] in
+      do {
+        if wait > .zero { try await Task.sleep(for: wait) }
+        try Task.checkCancellation()
+      } catch { return }
+      await self?.verifyEnrollment()
     }
-    return true
   }
 
   private func cancelVerification() {
@@ -120,43 +121,93 @@ final class DiagnosticsController: ObservableObject {
     isChecking = false
   }
 
-  var canUpload: Bool { upload != nil && enroll != nil }
-  var consentGeneration: UUID? { isEnabled ? queue.generation : nil }
-
-  private func beginCheck() -> UUID {
+  private func verifyEnrollment() async {
+    guard let enroll else { return }
     let id = UUID()
     checkID = id
     isChecking = true
-    return id
-  }
-
-  func enable(code: String) async throws {
-    guard canUpload else { throw DiagnosticsQueue.Failure.uploadUnavailable }
-    guard !isEnabled, !isPaused, !isChecking else { return }
-    let trial = try queue.validatedTrial(code: code)
-    try await activate(runID: trial.runID, code: code, id: beginCheck())
-  }
-
-  private func activate(runID: UUID, code: String?, id: UUID) async throws {
     defer {
-      if id == checkID {
+      if checkID == id {
+        verification = nil
         checkID = nil
         isChecking = false
+        startVerification(after: verificationRetryDelay)
       }
     }
-    guard let enroll else { throw DiagnosticsQueue.Failure.uploadUnavailable }
-    let approval = try await enroll(runID)
-    try Task.checkCancellation()
-    guard checkID == id else { throw CancellationError() }
-    if code == nil && !verificationStillAllowed() { return }
-    guard let remaining = approval.remaining(at: queue.now) else {
-      if code == nil { throw URLError(.badServerResponse) }
-      throw DiagnosticsQueue.Failure.inactiveTrial
+
+    expireSavedRunIfNeeded()
+    if queue.isEnabled { queue.pruneExpiredBatches() }
+
+    do {
+      let approval = try await enroll()
+      guard checkID == id, !Task.isCancelled else { return }
+      receiveEnrollment(approval)
+    } catch let rejection as DiagnosticsTransport.EnrollmentRejection {
+      guard checkID == id, !Task.isCancelled else { return }
+      switch rejection {
+      case .authorization: dropRun(.authorization)
+      case .expired: dropRun(.expired)
+      case .limit: dropRun(.limit)
+      }
+    } catch DiagnosticsQueue.Failure.inactiveTrial {
+      if checkID == id, !Task.isCancelled { dropRun(.expired) }
+    } catch {
+      guard checkID == id, !Task.isCancelled else { return }
+      expireSavedRunIfNeeded()
+      if stopReason != .cleanup { stopReason = .unavailable }
     }
-    if let code { try queue.enable(code: code) }
-    guard queue.runID == runID else { throw DiagnosticsQueue.Failure.inactiveTrial }
+  }
+
+  private func receiveEnrollment(_ approval: DiagnosticsEnrollment?) {
+    // The saved grant can expire while the enrollment request is in flight.
+    expireSavedRunIfNeeded()
+    guard let approval else {
+      dropRun(.idle)
+      return
+    }
+    guard let remaining = approval.remaining(at: queue.now) else {
+      if stopReason == nil { stopReason = .unavailable }
+      return
+    }
+
+    queue.pruneRetiredRuns(beforeUTC: approval.started, current: approval.trial)
+
+    // A relaunch can resume only the original run and key. A new run must
+    // reserve its own ID and start with an empty queue.
+    if queue.enrolledTrial != approval.trial {
+      if queue.isEnabled { dropRun(.expired) }
+      do {
+        try queue.enable(
+          trial: approval.trial, captureBudget: remaining + 2 * approval.sample.uncertainty,
+          uploadUntilUTC: approval.uploadUntil
+        )
+      } catch DiagnosticsQueue.Failure.revokedTrial {
+        resumeTime = Date(timeIntervalSince1970: Double(approval.ended) / 1_000)
+        waitForNextRun(approval, remaining: remaining)
+        stopReason = .expired
+        return
+      } catch {
+        stopReason = .cleanup
+        return
+      }
+    }
+
+    activate(approval)
+  }
+
+  private func expireSavedRunIfNeeded() {
+    if queue.isEnabled && queue.verificationTimeRemaining <= .zero { dropRun(.expired) }
+  }
+
+  private func activate(_ approval: DiagnosticsEnrollment) {
+    guard let remaining = approval.remaining(at: queue.now) else {
+      dropRun(.expired)
+      return
+    }
     enrollment = approval
     queue.setClockCorrection(approval.sample)
+    nextEnrollmentAt = nil
+    resumeTime = nil
     stopReason = nil
     isEnabled = true
     deadline = Task { [weak self] in
@@ -172,9 +223,24 @@ final class DiagnosticsController: ObservableObject {
     if isForeground { drain() }
   }
 
+  private func waitForNextRun(_ approval: DiagnosticsEnrollment, remaining: Int64) {
+    // Wait until even the latest plausible boundary has passed before retrying.
+    nextEnrollmentAt = queue.now.monotonic + remaining + 2 * approval.sample.uncertainty
+  }
+
   private func stop(_ reason: StopReason) {
+    if let enrollment, let remaining = enrollment.remaining(at: queue.now) {
+      waitForNextRun(enrollment, remaining: remaining)
+    }
+    dropRun(reason)
+    startVerification()
+  }
+
+  private func dropRun(_ reason: StopReason) {
+    resetRun()
+    resumeTime = nil
     do {
-      try revoke()
+      try queue.revoke()
       stopReason = reason
     } catch {
       stopReason = .cleanup
@@ -193,10 +259,25 @@ final class DiagnosticsController: ObservableObject {
 
   func revoke() throws {
     cancelVerification()
+    isOptedIn = false
+    nextEnrollmentAt = nil
+    resumeTime = nil
+    stopReason = nil
+    resetRun()
+    let preferenceResult = Result { try queue.setOptedIn(false) }
+    do {
+      try queue.revoke()
+      try preferenceResult.get()
+    } catch {
+      stopReason = .cleanup
+      throw error
+    }
+  }
+
+  private func resetRun() {
     deadline?.cancel()
     deadline = nil
     enrollment = nil
-    stopReason = nil
     isEnabled = false
     cadence?.cancel()
     cadence = nil
@@ -207,7 +288,6 @@ final class DiagnosticsController: ObservableObject {
     retryCount = 0
     retryAfter = 0
     resetRadarAssociations()
-    try queue.revoke()
   }
 
   @discardableResult
@@ -350,7 +430,7 @@ final class DiagnosticsController: ObservableObject {
     guard isForeground != active else { return }
     isForeground = active
     if isPaused {
-      if active { verifyRestoredTrial() } else { cancelVerification() }
+      if active { startVerification() } else { cancelVerification() }
       return
     }
     guard isEnabled else { return }
@@ -378,7 +458,7 @@ final class DiagnosticsController: ObservableObject {
   }
 
   private func startCadence() {
-    guard isForeground, cadence == nil else { return }
+    guard isEnabled, isForeground, cadence == nil else { return }
     cadence = Task { [weak self] in
       guard !Task.isCancelled, self?.isEnabled == true, self?.isForeground == true else { return }
       self?.refreshClockIfNeeded()
@@ -459,8 +539,9 @@ final class DiagnosticsController: ObservableObject {
 final class DiagnosticsTransport: NSObject, URLSessionTaskDelegate {
   private let endpoint: URL
   private let writeToken: String
+  private let protocolClasses: [AnyClass]?
 
-  init?(origin: String?, writeToken: String?) {
+  init?(origin: String?, writeToken: String?, protocolClasses: [AnyClass]? = nil) {
     guard let origin, var url = URLComponents(string: origin),
       url.scheme == "https", let host = url.host, !host.isEmpty,
       url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
@@ -472,6 +553,7 @@ final class DiagnosticsTransport: NSObject, URLSessionTaskDelegate {
     guard let endpoint = url.url else { return nil }
     self.endpoint = endpoint
     self.writeToken = writeToken
+    self.protocolClasses = protocolClasses
   }
 
   func upload(_ body: Data) async throws -> Int {
@@ -479,26 +561,48 @@ final class DiagnosticsTransport: NSObject, URLSessionTaskDelegate {
   }
 
   struct Window: Decodable {
-    let started_ms: Int64
-    let ended_ms: Int64
-    let upload_until_ms: Int64
-  }
+    let trial: DiagnosticsTrial
+    let started: Int64
+    let ended: Int64
+    let uploadUntil: Int64
 
-  func check(_ runID: UUID) async throws -> (Window, String) {
-    let body = try JSONEncoder().encode(["run_id": runID.uuidString.lowercased()])
-    let url = endpoint.deletingLastPathComponent().appendingPathComponent("enrollment")
-    let (data, response) = try await post(body, to: url)
-    try Self.validateCheckStatus(response.statusCode)
-    guard let date = response.value(forHTTPHeaderField: "Date") else {
-      throw URLError(.badServerResponse)
+    private enum CodingKeys: String, CodingKey {
+      case runID = "run_id"
+      case key
+      case started = "started_ms"
+      case ended = "ended_ms"
+      case uploadUntil = "upload_until_ms"
     }
-    return (try JSONDecoder().decode(Window.self, from: data), date)
+
+    init(from decoder: Decoder) throws {
+      let values = try decoder.container(keyedBy: CodingKeys.self)
+      let runID = try values.decode(String.self, forKey: .runID)
+      let keyHex = try values.decode(String.self, forKey: .key)
+      guard let trial = DiagnosticsTrial(runID: runID, keyHex: keyHex) else {
+        throw URLError(.badServerResponse)
+      }
+      self.trial = trial
+      started = try values.decode(Int64.self, forKey: .started)
+      ended = try values.decode(Int64.self, forKey: .ended)
+      uploadUntil = try values.decode(Int64.self, forKey: .uploadUntil)
+    }
   }
 
-  static func validateCheckStatus(_ status: Int) throws {
-    switch status {
-    case 200: return
-    case 401, 404, 410: throw DiagnosticsQueue.Failure.inactiveTrial
+  enum EnrollmentRejection: Error { case authorization, expired, limit }
+
+  func enroll() async throws -> (window: Window, date: String)? {
+    let url = endpoint.deletingLastPathComponent().appendingPathComponent("enrollment")
+    let (data, response) = try await post(Data(), to: url)
+    switch response.statusCode {
+    case 200:
+      guard let date = response.value(forHTTPHeaderField: "Date"),
+        let window = try? JSONDecoder().decode(Window.self, from: data)
+      else { throw URLError(.badServerResponse) }
+      return (window, date)
+    case 204: return nil
+    case 401: throw EnrollmentRejection.authorization
+    case 410: throw EnrollmentRejection.expired
+    case 422: throw EnrollmentRejection.limit
     default: throw URLError(.badServerResponse)
     }
   }
@@ -515,6 +619,7 @@ final class DiagnosticsTransport: NSObject, URLSessionTaskDelegate {
     config.httpShouldSetCookies = false
     config.urlCredentialStorage = nil
     config.urlCache = nil
+    if let protocolClasses { config.protocolClasses = protocolClasses }
     let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     defer { session.invalidateAndCancel() }
     let (data, response) = try await session.data(for: request)
