@@ -206,12 +206,12 @@ private struct ShareDiagnosticsSection: View {
   private var disclosure: some View {
     Group {
       Text("Sharing is optional and starts off. Levarac compares reports from devices with sharing on to understand what those devices observed over Bluetooth.")
-      Text("When sharing is on, beid asks Levarac for the key for the current period. Periods last one hour and start on the hour in UTC. Everyone sharing in a period gets the same key. Levarac can use it to match temporary names to the Bluetooth IDs it receives. Levarac schedules the key for deletion 24 hours after the period ends.")
+      Text("While sharing is on, beid periodically asks Levarac for a key, even when reports are paused. Everyone sharing in the same one-hour period gets the same key. Periods start on the hour in UTC. Levarac can use it to match temporary names to the Bluetooth IDs it receives. Levarac schedules the key for deletion 24 hours after the period ends. Cloudflare backups can restore it for up to 30 more days.")
         .accessibilityIdentifier("account.diagnostics.disclosure")
-      Text("Beid sends a diagnostic ID and temporary names for Bluetooth IDs it sees, including those of nearby devices with sharing off. Beid also sends when it sees nearby devices or stops seeing them, signal strength, Bluetooth read results, and details about relays, recording and the radar.")
+      Text("Beid sends a diagnostic ID, temporary names for its own Bluetooth IDs and when each is valid, and temporary names for nearby devices’ Bluetooth IDs, even if those devices have sharing off. It reports when you join or leave an event, when scanning or broadcasting starts or stops, and when you tap Stop. Reports include when nearby devices appear or disappear, signal strength, Bluetooth read results, and details about relays, recording and the radar.")
       Text("Beid also sends the device model, system version, app build and version of its code, how far the device clock is off and how certain that estimate is, whether the app is in use or in the background, and counts of missed events. Cloudflare handles your IP address when you connect.")
-      Text("Sharing continues until you turn it off. Each period uses new diagnostic IDs and temporary names. Unsent reports expire on this device when the period ends or 24 hours after their first recorded event, whichever comes first.")
-      Text("Turning sharing off clears pending reports and your diagnostic ID from this device. If sharing was active in the current period, turning it back on takes effect in the next period. Beid keeps a hash of the period ID to remember which period you stopped sharing in. A report already being sent may still arrive. Levarac schedules reports for deletion 90 days after receiving them.")
+      Text("Sharing continues until you turn it off. Each hourly period uses new diagnostic IDs and temporary names. Unsent reports expire on this device when the period ends or 24 hours after their first recorded event, whichever comes first.")
+      Text("Turning sharing off clears pending reports and your diagnostic ID from this device. If sharing was active in the current period, turning it back on takes effect in the next period. For each period you shared in, beid keeps a hash of the period ID on this device for at least a day. Beid checks for expired hashes to remove when it registers for a later period. A report already being sent may still arrive. Levarac schedules reports for deletion 90 days after receiving them.")
     }
     .foregroundStyle(DS.Color.textSecondary)
   }
@@ -227,7 +227,7 @@ private struct ShareDiagnosticsSection: View {
     } else if diagnostics.isEnabled {
       Text("On, sharing", comment: "Account status when diagnostics sharing is active.")
     } else {
-      Text("On, not sending right now", comment: "Account status when diagnostics sharing is on but temporarily paused.")
+      Text("On, no reports right now", comment: "Account status when diagnostics sharing is on but temporarily paused.")
     }
   }
 

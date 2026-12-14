@@ -33,6 +33,8 @@ final class FlatScreenshotTourD: XCTestCase {
     for _ in 0..<6 where !disclosure.isHittable { list.swipeUp() }
     XCTAssertTrue(disclosure.isHittable)
     XCTAssertTrue(disclosure.label.contains("match temporary names to the Bluetooth IDs"))
+    XCTAssertTrue(disclosure.label.contains("even when reports are paused"))
+    XCTAssertTrue(disclosure.label.contains("up to 30 more days"))
 
     let unavailable = app.staticTexts["account.diagnostics.stop-reason"]
     for _ in 0..<6 where !unavailable.isHittable { list.swipeUp() }

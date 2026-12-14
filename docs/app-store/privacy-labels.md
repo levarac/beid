@@ -17,7 +17,7 @@ Google Play は Android（v1.2）の範囲で、[Data safety 回答案](../googl
 | Other Data Types | `NSPrivacyCollectedDataTypeOtherDataTypes` | Yes | No | `NSPrivacyCollectedDataTypePurposeAppFunctionality` | 案 | 観測した回転 ID の集合（近接の証拠）。`shared/src/commonMain/kotlin/org/levarac/parallax/observation/MutualSensingObservation.kt:55,63-65`、`ios/Beid/Sensing/ReportSubmissionRuntime.swift:746,756`（B3） |
 | User ID | `NSPrivacyCollectedDataTypeUserID` | Yes | No | `NSPrivacyCollectedDataTypePurposeAppFunctionality` | 案（D2） | イベントごとの署名公開鍵（observer、`MutualSensingObservation.kt:78,89`、導出 `ios/Beid/Sensing/SensingCryptography.swift:138-140`）、自分の回転 ID（subject、`:80,91`）、参加コミットメント（`:57,68-70`、生成 `ios/Beid/Sensing/SensingCoordinator.swift:4541-4542`）（B3）。診断の共有中は時間枠ごとにアプリが発行するランダムな診断 ID（`DiagnosticsQueue.swift` の `enable(trial:captureBudget:uploadUntilUTC:)`、`DiagnosticsWire.swift` の `debug_id`）も含む。Levarac はサポート記録との照合で利用者に結び付けられる |
 | Other Usage Data | `NSPrivacyCollectedDataTypeOtherUsageData` | Yes | No | `NSPrivacyCollectedDataTypePurposeAppFunctionality` | 案 | どのイベントのどの時間窓かの記録。event ID（context、`MutualSensingObservation.kt:77,88`）、観測時刻（`:79,90`、`ReportSubmissionRuntime.swift:610,753`）、ENIN（`:54,62`）（B3） |
-| Diagnostics → Other Diagnostic Data | `NSPrivacyCollectedDataTypeOtherDiagnosticData` | Yes | No | `NSPrivacyCollectedDataTypePurposeAppFunctionality` | 案 | 利用者が診断の共有を有効にした期間に限り、端末間の検出や停止の不具合を調べる。時間枠ごとの仮名、端末とアプリの情報、観測時刻、通信と画面表示の状態を Levarac が突き合わせる。Levarac は同じ時間枠に共有する全端末に共通の鍵を渡すため、受け取った Bluetooth ID と仮名を照合できる。`ios/Beid/Support/DiagnosticsWire.swift` |
+| Diagnostics → Other Diagnostic Data | `NSPrivacyCollectedDataTypeOtherDiagnosticData` | Yes | No | `NSPrivacyCollectedDataTypePurposeAppFunctionality` | 案 | 利用者が診断の共有を有効にした期間に限り、端末間の検出や停止の不具合を調べる。Levarac は診断 ID と、自端末の Bluetooth ID の仮名とその有効期間、近くの端末の Bluetooth ID の仮名を照合する。共有をオフにしている近くの端末の仮名も含む。端末とアプリの情報、観測時刻、通信と画面表示の状態も突き合わせる。Levarac は同じ時間枠に共有する全端末に共通の鍵を渡すため、受け取った Bluetooth ID と仮名を照合できる。`ios/Beid/Support/DiagnosticsWire.swift` |
 
 ### 全体の宣言
 
@@ -58,9 +58,9 @@ Google Play は Android（v1.2）の範囲で、[Data safety 回答案](../googl
 
 ### 診断を追加したことによる変更
 
-- D1・D4・D5 に関して、診断は GPS、連絡先、検索履歴を収集しない。端末間の対応を調べるため、時間枠の ID、端末ごとの診断 ID、仮名、時刻、信号強度、読み取り結果、画面の表示状態を使う。これらをユーザーに紐づくデータとして扱う。
-- D2・D3 の従来の判断はイベントの観測データに対するもの。共有は初期状態でオフ。オンにすると、アプリは Levarac から現在の時間枠と共通の鍵を受け取る。時間枠は UTC の毎正時に切り替わり、診断 ID と仮名も変わる。オフにすると端末の送信待ちデータと診断 ID を消し、時間枠の ID のハッシュを端末に残す。同じ時間枠でオンに戻しても、共有の再開は次の時間枠から。
-- D6・D7 の operator と診断の宛先は別。診断は Levarac の受信サービスに送り、Cloudflare が通信時に IP アドレスを扱い、短時間のリクエスト数を制限する。Levarac は時間枠の終了から 24 時間後に共通の鍵を、各レポートの初回受信から 90 日後にそのレポートを削除するよう設定する。Parallax の diagnostics/wrangler.jsonc では呼び出しログとトレースを無効にし、削除処理の失敗などを記録する設定にしている。配備先での設定、保管期限と削除、受信先の運用は別途確認する。以前の operator の確認だけでは判断できない。
+- D1・D4・D5 に関して、診断は GPS、連絡先、検索履歴を収集しない。端末間の対応を調べるため、時間枠の ID、端末ごとの診断 ID、自端末の Bluetooth ID の仮名とその有効期間、近くの端末の Bluetooth ID の仮名（共有をオフにしている端末も含む）、時刻、信号強度、読み取り結果、画面の表示状態を使う。イベントへの参加と退出、スキャンと発信の開始と終了、停止ボタンを押した時刻も送る。これらをユーザーに紐づくデータとして扱う。
+- D2・D3 の従来の判断はイベントの観測データに対するもの。共有は初期状態でオフ。オンの間はレポートの送信が一時停止していても、アプリは現在の時間枠と共通の鍵を Levarac に定期的に問い合わせる。時間枠は UTC の毎正時に切り替わり、診断 ID と仮名も変わる。オフにすると端末の送信待ちデータと診断 ID を消す。共有した各時間枠の ID のハッシュは端末に 1 日以上残し、その後の共有登録時に古いものを消す。同じ時間枠でオンに戻しても、共有の再開は次の時間枠から。
+- D6・D7 の operator と診断の宛先は別。診断は Levarac の受信サービスに送り、Cloudflare が通信時に IP アドレスを扱い、短時間のリクエスト数を制限する。Levarac は時間枠の終了から 24 時間後に共通の鍵を、各レポートの初回受信から 90 日後にそのレポートを削除するよう設定する。鍵の削除後も、最長 30 日間は Cloudflare のバックアップから鍵を復元できる。Parallax の diagnostics/wrangler.jsonc では呼び出しログとトレースを無効にし、削除処理の失敗などを記録する設定にしている。配備先での設定、保管期限と削除、受信先の運用は別途確認する。以前の operator の確認だけでは判断できない。
 
 ## 入力の前に残る作業
 
