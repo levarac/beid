@@ -24,6 +24,9 @@ echo "=== ci_post_clone ==="
 echo "CI_BRANCH: ${CI_BRANCH:-}"
 echo "CI_PULL_REQUEST_NUMBER: ${CI_PULL_REQUEST_NUMBER:-}"
 
+# Clear stale provenance on every checkout, including non-release workflows.
+python3 "$CI_PRIMARY_REPOSITORY_PATH/scripts/ios_diagnostics.py" prepare
+
 # --- beid#491 git-height plist injection: begin ---
 # Ship the git height INSIDE the bundle so the in-app version row can render
 # "{MARKETING_VERSION} ({git height}+{CFBundleVersion})". The height is a
@@ -70,13 +73,6 @@ if [[ ! -f "$INFO_PLIST_PATH" ]]; then
   echo "whose version row cannot show the git height." >&2
   exit 1
 fi
-# Idempotent: Set updates an existing key, Add creates it on the first run.
-# The type is `string` on purpose -- an <integer> comes back as an NSNumber and
-# the app's `as? String` read would fall through to the "local" branch.
-if ! /usr/libexec/PlistBuddy -c "Set :BeidGitHeight $GIT_HEIGHT" "$INFO_PLIST_PATH" 2>/dev/null; then
-  /usr/libexec/PlistBuddy -c "Add :BeidGitHeight string $GIT_HEIGHT" "$INFO_PLIST_PATH"
-fi
-echo "Info.plist $INFO_PLIST_PATH BeidGitHeight: $(/usr/libexec/PlistBuddy -c "Print :BeidGitHeight" "$INFO_PLIST_PATH")"
 # --- beid#491 git-height plist injection: end ---
 
 XCODEGEN_VERSION="$(cat ci_scripts/XCODEGEN_VERSION)"
@@ -116,10 +112,19 @@ echo "Regenerating Beid.xcodeproj from project.yml..."
 
 if [[ -n "$(git status --porcelain -- Beid.xcodeproj)" ]]; then
   echo "error: Beid.xcodeproj is out of sync with project.yml." >&2
-  echo "Run 'cd ios && xcodegen generate' locally and commit the result." >&2
+  echo "Run scripts/xcodegen_generate_checked.sh at the repository root and commit the result." >&2
   git status --porcelain -- Beid.xcodeproj >&2
   exit 1
 fi
 
 echo "Beid.xcodeproj is in sync with project.yml."
+
+# XcodeGen regenerates Info.plist. Inject the height only after generation.
+# Idempotent: Set updates an existing key, Add creates it on the first run.
+# The type is `string` on purpose -- an <integer> comes back as an NSNumber and
+# the app's `as? String` read would fall through to the "local" branch.
+if ! /usr/libexec/PlistBuddy -c "Set :BeidGitHeight $GIT_HEIGHT" "$INFO_PLIST_PATH" 2>/dev/null; then
+  /usr/libexec/PlistBuddy -c "Add :BeidGitHeight string $GIT_HEIGHT" "$INFO_PLIST_PATH"
+fi
+echo "Info.plist $INFO_PLIST_PATH BeidGitHeight: $(/usr/libexec/PlistBuddy -c "Print :BeidGitHeight" "$INFO_PLIST_PATH")"
 exit 0
