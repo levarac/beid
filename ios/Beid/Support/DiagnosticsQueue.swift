@@ -27,6 +27,8 @@ final class DiagnosticsQueue {
     var enabledAtWall: Int64?
     var nextSequence: Int64 = 1
     var dropped: Int64 = 0
+    // The consent marker contains only rotation boundaries. No radio IDs.
+    var selfAliasRotationStarts: [Int64]?
   }
 
   private struct StoredBatch {
@@ -35,6 +37,7 @@ final class DiagnosticsQueue {
     let firstSequence: Int64
     let eventCount: Int
     let previouslyDropped: Int64
+    let releaseAfterUTC: Int64?
   }
 
   private struct Draft {
@@ -96,6 +99,37 @@ final class DiagnosticsQueue {
   }
 
   func alias(forRpid rpid: String) -> DiagnosticsAlias? { consent?.trial.alias(forRpid: rpid) }
+
+  var consentStartedAt: Int64? { consent?.enabledAtWall }
+
+  func recordSelfAlias(
+    payload: Data, rotationStart: Int64, validFrom: Int64, validUntil: Int64, at timestamp: DiagnosticsTimestamp
+  ) -> Bool {
+    guard let current = consent, payload.count == 17, payload.first == 1,
+      validFrom > 0, validUntil > validFrom,
+      !(current.selfAliasRotationStarts ?? []).contains(rotationStart),
+      (current.selfAliasRotationStarts ?? []).count < 4_096
+    else { return false }
+
+    let rpid = payload.map { String(format: "%02x", $0) }.joined()
+    guard let alias = alias(forRpid: rpid) else { return false }
+    // Keep this delayed batch separate so ordinary events can drain immediately.
+    seal()
+    guard record(.selfAlias(alias, validFrom: validFrom, validUntil: validUntil), at: timestamp)
+    else { return false }
+
+    // `record` mutates the current consent sequence. Add the marker to that fresh
+    // state so the next normal batch seal persists both in one allocation.
+    guard var updated = consent else { return false }
+    updated.selfAliasRotationStarts = (updated.selfAliasRotationStarts ?? []) + [rotationStart]
+    consent = updated
+    guard seal() else {
+      consent?.selfAliasRotationStarts?.removeAll { $0 == rotationStart }
+      saveConsent()
+      return false
+    }
+    return true
+  }
 
   init(
     directory: URL, metadata: DiagnosticsMetadata = .init(),
@@ -260,12 +294,14 @@ final class DiagnosticsQueue {
     consent?.dropped += 1
   }
 
-  func nextBatch(sealingDraft: Bool = true) -> DiagnosticsQueuedBatch? {
+  func nextBatch(sealingDraft: Bool = true, throughUTC: Int64 = .min) -> DiagnosticsQueuedBatch? {
     guard isEnabled else { return nil }
     if sealingDraft { seal() }
     let now = clock().wall
     prune(now: now, incomingBytes: 0)
-    return pending.first { now - $0.createdAt < maxAgeMilliseconds }?.batch
+    return pending.first { entry in
+      now - entry.createdAt < maxAgeMilliseconds && (entry.releaseAfterUTC ?? .min) <= throughUTC
+    }?.batch
   }
 
   @discardableResult
@@ -281,21 +317,22 @@ final class DiagnosticsQueue {
     }
   }
 
-  func seal() {
-    guard var batch = draft?.wire, let first = batch.events.first else { return }
+  @discardableResult
+  func seal() -> Bool {
+    guard var batch = draft?.wire, let first = batch.events.first else { return false }
     draft = nil
-    guard consent != nil else { return }
+    guard consent != nil else { return false }
     let now = clock().wall
     guard now - batch.anchor.wall < maxAgeMilliseconds,
       let estimated = try? encoder.encode(batch), estimated.count <= queueByteLimit
     else {
       consent?.dropped += Int64(batch.events.count)
       saveConsent()
-      return
+      return false
     }
     let reserved = String(Int64.max).count - String(batch.droppedEvents).count
     prune(now: now, incomingBytes: estimated.count + reserved)
-    guard var updated = consent else { return }
+    guard var updated = consent else { return false }
     batch.droppedEvents = updated.dropped
     do {
       let body = try encoder.encode(batch)
@@ -305,21 +342,26 @@ final class DiagnosticsQueue {
         updated.dropped += Int64(batch.events.count)
         consent = updated
         saveConsent()
-        return
+        return false
       }
       // Persist the allocation before a new batch can survive a crash.
       try persist(updated)
       try write(body, to: batchURL(batch.batchID))
       pending.append(StoredBatch(
         batch: DiagnosticsQueuedBatch(id: batch.batchID, body: body), createdAt: batch.anchor.wall,
-        firstSequence: first.seq, eventCount: batch.events.count, previouslyDropped: batch.droppedEvents
+        firstSequence: first.seq, eventCount: batch.events.count, previouslyDropped: batch.droppedEvents,
+        releaseAfterUTC: Self.releaseTime(
+          ends: batch.events.compactMap(\.valid_until_ms), offset: batch.correction?.offset
+        )
       ))
       updated.dropped = 0
       consent = updated
       saveConsent()
+      return true
     } catch {
       consent?.dropped += Int64(batch.events.count)
       saveConsent()
+      return false
     }
   }
 
@@ -367,9 +409,22 @@ final class DiagnosticsQueue {
       else { return nil }
       return StoredBatch(
         batch: DiagnosticsQueuedBatch(id: id, body: data), createdAt: wall, firstSequence: first,
-        eventCount: events.count, previouslyDropped: dropped
+        eventCount: events.count, previouslyDropped: dropped,
+        releaseAfterUTC: Self.releaseTime(
+          ends: events.filter { $0["kind"] as? String == "self_alias" }.map { $0["valid_until_ms"] as? Int64 ?? .max },
+          offset: clock["offset_ms"] as? Int64
+        )
       )
     }.sorted { $0.firstSequence < $1.firstSequence }
+  }
+
+  // An opt-out must still be able to discard a name covering any future time.
+  // Recompute the same deadline from the sealed bytes on restart.
+  private static func releaseTime(ends: [Int64], offset: Int64?) -> Int64? {
+    guard let end = ends.max() else { return nil }
+    guard let offset, end > 0, end <= 9_007_199_254_740_991 else { return .max }
+    let (utc, overflow) = end.addingReportingOverflow(offset)
+    return overflow ? .max : utc
   }
 
   private func batchURL(_ id: UUID) -> URL {

@@ -194,7 +194,11 @@ final class FlatScreenshotTourB: XCTestCase {
         for size in [[], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]] {
           let fixture = off ? ["-beid-now-bluetooth-off-fixture"] : []
           launchHome(arguments: fixture + extra + size)
-          let heading = app.staticTexts[extra.isEmpty ? "Listening." : (off ? "Sensing paused." : "Sensing.")]
+          let heading = app.staticTexts[
+            extra.isEmpty
+              ? (off ? "Listening paused." : "Listening.")
+              : (off ? "Sensing paused." : "Sensing.")
+          ]
           XCTAssertTrue(heading.waitForExistence(timeout: 5))
           let warning = app.staticTexts["home.bluetooth.warning"]
           XCTAssertEqual(warning.exists, off)

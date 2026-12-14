@@ -72,7 +72,7 @@ struct ReportProgressPresentation {
   init(records: [ReportSubmissionRecord]) {
     receivedCount = records.filter { !$0.isTerminal && $0.submissionState == .accepted && $0.isReceiptStored }.count
     if records.isEmpty {
-      summary = String(localized: "NO LINKED REPORTS")
+      summary = String(localized: "NO REPORTS LINKED TO THIS SESSION")
     } else if records.count == 1, let record = records.first {
       summary = ReportDetailPresentation(record: record).caption
     } else {

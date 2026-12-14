@@ -15,6 +15,10 @@ final class KeychainSensingEngine: EventJoinControlling, ParticipantRelayControl
     didSet { engine?.onDebugEvent = onDebugEvent }
   }
 
+  var onB002ReadResponse: ((BarnardB002ReadResponse) -> Void)? {
+    didSet { engine?.onB002ReadResponse = onB002ReadResponse }
+  }
+
   private let store: DeviceSecretKeychainStore
   private var storage: ResolvedDeviceSecretStorage?
   private var engine: BarnardEngine?
@@ -29,10 +33,12 @@ final class KeychainSensingEngine: EventJoinControlling, ParticipantRelayControl
 
   func prepare(storage resolved: ResolvedDeviceSecretStorage) {
     guard storage != resolved else { return }
+    engine?.onB002ReadResponse = nil
     engine?.stopAutomaticOperation()
     let engine = BarnardEngine(keyStorage: resolved)
     engine.onEvent = onEvent
     engine.onDebugEvent = onDebugEvent
+    engine.onB002ReadResponse = onB002ReadResponse
     self.engine = engine
     storage = resolved
   }

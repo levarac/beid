@@ -35,6 +35,85 @@ final class BeidIPadLayoutTests: XCTestCase {
     try captureRecordNavigation(orientation: .landscapeLeft, name: "landscape")
   }
 
+  func testByEventSidebarKeepsLongTitleAndActionReadableAtAccessibilitySize() {
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = [
+      "-beid-ui-test",
+      "-beid-event-detail-frame-08",
+      "-beid-long-record-name-fixture",
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraLarge.rawValue
+    ]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.openRecordsByEvent()
+
+    let eventName = "International Community Gathering and Technology Festival Tokyo 2026"
+    let event = app.buttons["home.past-event.ETHTOKYO2026"]
+    event.assertExists()
+    let titleElement = app.staticTexts[eventName].firstMatch
+    let captionElement = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "3 sessions")).firstMatch
+    let actionElement = app.staticTexts["1 record →"].firstMatch
+    titleElement.assertExists()
+    captionElement.assertExists()
+    actionElement.assertExists()
+    let titleFrame = titleElement.frame
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertEqual(
+        titleFrame.minX, event.frame.minX, accuracy: 1,
+        "At iPad accessibility sizes, the event title starts at the row's leading edge: title=\(titleFrame), row=\(event.frame)"
+      )
+      XCTAssertGreaterThanOrEqual(
+        titleFrame.width, event.frame.width * 0.9,
+        "At iPad accessibility sizes, the event title should span nearly all of the row content: title=\(titleFrame), row=\(event.frame)"
+      )
+      XCTAssertLessThanOrEqual(titleFrame.maxY, captionElement.frame.minY + 1, "The caption follows the complete title")
+      XCTAssertLessThanOrEqual(captionElement.frame.maxY, actionElement.frame.minY + 1, "The action follows the caption")
+      // Preserve the original geometry gate: this ceiling rejects the RED
+      // one-character-per-line layout while allowing normal multiline wrapping.
+      XCTAssertLessThan(
+        event.frame.height, 600,
+        "The long event name must wrap across the sidebar width instead of one character at a time. Frame: \(event.frame)"
+      )
+    } else {
+      XCTAssertGreaterThan(
+        titleFrame.minX, event.frame.minX,
+        "On iPhone, the title stays beside the Sigil: title=\(titleFrame), row=\(event.frame)"
+      )
+      XCTAssertLessThan(
+        titleFrame.width, event.frame.width - 4,
+        "The iPhone title does not become a full-width stacked row: title=\(titleFrame), row=\(event.frame)"
+      )
+      XCTAssertLessThanOrEqual(titleFrame.maxY, captionElement.frame.minY + 1, "The caption follows the title")
+    }
+    let label = event.label.lowercased()
+    let title = label.range(of: eventName.lowercased())
+    let dateText = Date(timeIntervalSince1970: 1_774_486_920)
+      .formatted(.dateTime.month(.abbreviated).day()).lowercased()
+    let date = label.range(of: dateText)
+    let sessions = label.range(of: "3 sessions")
+    let action = label.range(of: "1 record →")
+    XCTAssertNotNil(title, "The complete event title must remain in the sidebar row label: \(label)")
+    XCTAssertNotNil(date, "The session date must remain in the row label: \(label)")
+    XCTAssertNotNil(sessions, "The saved session count must remain in the row label: \(label)")
+    XCTAssertNotNil(action, "The event action must remain in the row label: \(label)")
+    if let title, let date, let sessions, let action {
+      XCTAssertLessThan(title.lowerBound, date.lowerBound, "The title precedes the date")
+      XCTAssertLessThan(date.lowerBound, sessions.lowerBound, "The date precedes the session count")
+      XCTAssertLessThan(sessions.lowerBound, action.lowerBound, "The action follows the title and date")
+    }
+    let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    screenshot.name = "by-event-sidebar-accessibility-extra-large"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    let hierarchy = XCTAttachment(string: app.debugDescription)
+    hierarchy.name = "by-event-sidebar-accessibility-extra-large-hierarchy"
+    hierarchy.lifetime = .keepAlways
+    add(hierarchy)
+  }
+
   func testRecordsSplitRetainsSelectionAndSessionAcrossCollapse() {
     defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
     openFixtureRecords(["-beid-adaptive-continuity"])

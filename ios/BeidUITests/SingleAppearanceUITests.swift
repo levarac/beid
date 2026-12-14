@@ -124,7 +124,7 @@ final class SingleAppearanceUITests: XCTestCase {
         { self.app.staticTexts["RECORD SAVED"] }, green
       ),
       (
-        "bluetooth-off", ["-beid-home-frame-04b", "-beid-now-bluetooth-off-fixture"], "Listening.",
+        "bluetooth-off", ["-beid-home-frame-04b", "-beid-now-bluetooth-off-fixture"], "Listening paused.",
         { self.app.staticTexts["home.bluetooth.warning"] }, red
       ),
     ]
