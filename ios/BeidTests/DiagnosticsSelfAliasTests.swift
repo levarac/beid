@@ -24,7 +24,7 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
       rotationStartedAt: date(interval.lowerBound), rotationEndsAt: date(interval.upperBound)
     ), "An unverified installation must not derive or buffer a self alias")
 
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     try controller.revoke()
     XCTAssertFalse(controller.recordSelfAlias(
       payload: validPayload, generatedAt: date(start + 100_000),
@@ -39,7 +39,7 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
     let queue = makeQueue(clock: clock, directory: directory)
     let controller = makeController(queue: queue, clock: clock)
     defer { try? controller.revoke() }
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     let interval = rotation(start: start, end: start + 300_000)
     clock.value = .init(wall: start + 120_000, monotonic: 120_000)
 
@@ -73,7 +73,7 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
       offset: 1_000, uncertainty: 200
     )
     defer { try? controller.revoke() }
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     clock.value = .init(wall: start + 120_000, monotonic: 120_000)
 
     XCTAssertFalse(queue.recordSelfAlias(
@@ -91,16 +91,13 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
   }
 
   func testSelfAliasDeduplicatesPerRotationAcrossRestartAndAllowsNextRotation() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      try? FileManager.default.removeItem(at: directory)
-      try? FileManager.default.removeItem(at: directory.appendingPathExtension("revoked"))
-    }
+    let directory = temporaryDirectory()
+    defer { remove(directory) }
     let clock = ClockBox(.init(wall: start + 100_000, monotonic: 100_000))
     let queue = makeQueue(clock: clock, directory: directory)
     let controller = makeController(queue: queue, clock: clock)
     defer { try? controller.revoke() }
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     let first = rotation(start: start, end: start + 300_000)
     clock.value = .init(wall: start + 120_000, monotonic: 120_000)
     XCTAssertTrue(controller.recordSelfAlias(
@@ -118,6 +115,7 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
     let restored = makeController(queue: restoredQueue, clock: clock)
     restored.setForeground(true)
     for _ in 0..<20 where restored.isPaused { await Task.yield() }
+    XCTAssertTrue(restored.isOptedIn)
     XCTAssertTrue(restored.isEnabled, "Restored consent must be rechecked before diagnostics resume")
     clock.value = .init(wall: start + 140_000, monotonic: 140_000)
     XCTAssertFalse(restored.recordSelfAlias(
@@ -141,7 +139,7 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
     let queue = makeQueue(clock: clock, directory: directory)
     let controller = makeController(queue: queue, clock: clock)
     defer { try? controller.revoke() }
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     let interval = rotation(start: start, end: start + 300_000)
     clock.value = .init(wall: start + 110_000, monotonic: 110_000)
 
@@ -179,14 +177,15 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
       let queue = makeQueue(clock: clock, directory: directory)
       let trialStart = start
       var uploads = [Data]()
-      let controller = DiagnosticsController(queue: queue, enroll: { _ in
+      let controller = DiagnosticsController(queue: queue, enroll: {
         DiagnosticsEnrollment(
+          trial: try XCTUnwrap(DiagnosticsTrial(code: self.firstCode)),
           started: trialStart, ended: trialStart + 900_000, uploadUntil: trialStart + 900_000,
           sample: .init(sampledAt: clock.value, offset: 10_000, uncertainty: 100)
         )
       }) { data in uploads.append(data); return 202 }
       defer { try? controller.revoke() }
-      try await controller.enable(code: firstCode)
+      try await controller.enable()
       XCTAssertTrue(controller.recordSelfAlias(
         payload: validPayload, generatedAt: date(start + 100_000),
         rotationStartedAt: date(start), rotationEndsAt: date(start + 300_000)
@@ -210,7 +209,7 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
     let clock = ClockBox(.init(wall: start + 100_000, monotonic: 100_000))
     let queue = makeQueue(clock: clock, directory: directory)
     let controller = makeController(queue: queue, clock: clock, offset: 1_000)
-    try await controller.enable(code: firstCode)
+    try await controller.enable()
     XCTAssertTrue(controller.recordSelfAlias(
       payload: validPayload, generatedAt: date(clock.value.wall),
       rotationStartedAt: date(start), rotationEndsAt: date(start + 300_000)
@@ -232,11 +231,8 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
     Data([UInt8(1)] + (240...255).map { UInt8($0) })
   }
 
-  private func makeQueue(clock: ClockBox, directory: URL? = nil) -> DiagnosticsQueue {
-    DiagnosticsQueue(
-      directory: directory ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
-      clock: { clock.value }
-    )
+  private func makeQueue(clock: ClockBox, directory: URL) -> DiagnosticsQueue {
+    DiagnosticsQueue(directory: directory, clock: { clock.value })
   }
 
   private func makeController(
@@ -246,9 +242,9 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
   ) -> DiagnosticsController {
     let start = trialStart ?? self.start
     let end = trialEnd ?? start + 900_000
-    return DiagnosticsController(queue: queue, enroll: { _ in
+    return DiagnosticsController(queue: queue, enroll: {
       DiagnosticsEnrollment(
-        started: start, ended: end, uploadUntil: end,
+        trial: try XCTUnwrap(DiagnosticsTrial(code: self.firstCode)), started: start, ended: end, uploadUntil: end,
         sample: .init(sampledAt: clock.value, offset: offset, uncertainty: uncertainty)
       )
     }) { _ in 202 }
@@ -263,12 +259,11 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
   }
 
   private func temporaryDirectory() -> URL {
-    FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("diagnostics")
   }
 
   private func remove(_ directory: URL) {
-    try? FileManager.default.removeItem(at: directory)
-    try? FileManager.default.removeItem(at: directory.appendingPathExtension("revoked"))
+    try? FileManager.default.removeItem(at: directory.deletingLastPathComponent())
   }
 
   private func hex(_ payload: Data) -> String {

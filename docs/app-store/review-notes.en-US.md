@@ -52,21 +52,24 @@
 >
 > ### Data
 >
-> While a user takes part in an event, the app uploads signed proximity observations to the
-> event's report server, named by the event's published definition. An observation carries a
-> per-event pseudonymous signing key, the observing device's own short-lived rotating Bluetooth
-> identifier, the short-lived identifiers it heard from other devices, the event identifier, the
-> observation time, the five-minute window number, a digest of the event definition and a
-> per-event commitment (a salted hash made once per session). It carries no name, account,
-> email, phone number, hardware or advertising identifier, wallet address or location
-> coordinates, and it is not used for tracking or advertising. The server keeps accepted
-> observations so anyone can verify the devices’ published observations later. Other outbound
-> requests only read public data. The app asks the Levarac observation operator to look up an
-> event code (or its hash) and to return the event's public definition. It reads the event's
-> public registration record from the Sepolia test network through two public RPC providers,
-> PublicNode and 1RPC, which receive the event identifier and the device's IP address. Before
-> sensing, it also sends a HEAD request to the operator and reads only the HTTP Date header, to
-> check the phone's clock. In Organizer tools, when an organizer pastes or scans a venue link, the app downloads the venue pack from the https address in that link, and that host receives the device's IP address.
+> During events, beid uploads signed observations to the report server named in the event
+> definition. The server publishes accepted observations for verification. Each includes
+> a per-event signing public key, the phone’s rotating Bluetooth ID and those it heard, the
+> event ID, time, five-minute window number, definition digest and a session’s salted
+> commitment. They omit names, accounts, contact details, hardware and advertising IDs,
+> wallet addresses and coordinates. They are not used for tracking or advertising.
+>
+> Account → Share diagnostics is off by default. When on, beid requests an hourly key from
+> Levarac and uploads a random diagnostic ID, temporary names for its own Bluetooth IDs
+> with validity periods and for nearby IDs, event and Bluetooth activity, timing, signal
+> strength, device model, OS version and app build. Levarac can match names to IDs it receives.
+> Nearby IDs include those of devices with sharing off. Turning sharing off clears pending
+> reports on this device. Levarac schedules report deletion 90 days after receipt.
+>
+> The Levarac operator looks up event codes or hashes, returns public event definitions and
+> answers HEAD requests for clock checks. PublicNode and 1RPC receive the event ID and IP
+> address for Sepolia registration lookups. In Organizer tools, scanning or pasting a venue
+> link downloads the pack over HTTPS and exposes the IP address to that host.
 >
 > ### Contact
 >
