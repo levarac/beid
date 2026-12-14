@@ -1553,7 +1553,8 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\n# Hosted Debug/arm64 Simulator builds may reuse a verified Release export.\nif [ \"${GITHUB_ACTIONS:-}\" = true ] && [ \"${RUNNER_ENVIRONMENT:-}\" = github-hosted ] &&\n   [ -n \"${BEID_SWIFT_EXPORT_KEY:-}\" ] && [ -n \"${BEID_SWIFT_EXPORT_ENTRY:-}\" ] &&\n   [ \"$CONFIGURATION\" = Debug ] &&\n   [ \"$PLATFORM_NAME\" = iphonesimulator ] && [ \"$ARCHS\" = arm64 ] &&\n   [ \"${BEID_KMP_BUILD_TYPE:-}\" = Release ] &&\n   python3 \"$SRCROOT/../scripts/ios_swift_export_cache.py\" install \\\n     --entry \"$BEID_SWIFT_EXPORT_ENTRY\" --key \"$BEID_SWIFT_EXPORT_KEY\" --products \"$BUILT_PRODUCTS_DIR\"; then\n  echo \"Restored Kotlin Swift Export\"\n  exit 0\nfi\nKMP_JAVA_HOME=\"$(\"$SRCROOT/../scripts/resolve_kmp_java_home.sh\")\"\nexport JAVA_HOME=\"$KMP_JAVA_HOME\"\nexport PATH=\"$JAVA_HOME/bin:$PATH\"\necho \"Using KMP JDK: $JAVA_HOME\"\n\"$JAVA_HOME/bin/java\" -version\ncd \"$SRCROOT/../android\"\n# Select the Kotlin build type without changing Swift's Xcode configuration.\nCONFIGURATION=\"${BEID_KMP_BUILD_TYPE:-$CONFIGURATION}\" \\\n  ./gradlew :shared:embedSwiftExportForXcode --no-daemon\n";
+			shellScript = "set -eu\nunset BEID_DIAGNOSTICS_WRITE_TOKEN\n# An ignored include left in a reused checkout must never identify a local build.\nif [ \"$CONFIGURATION\" = Release ] && [ -f \"$SRCROOT/DiagnosticsCI.xcconfig\" ]; then\n  case \"${CI_XCODE_CLOUD:-}:${CI_BRANCH:-}\" in\n    TRUE:release/*) ;;\n    *) echo \"error: stale DiagnosticsCI.xcconfig outside Xcode Cloud Release\" >&2; exit 1 ;;\n  esac\n  if [ -z \"${CI_COMMIT:-}\" ] || [ \"$CI_COMMIT\" != \"${BEID_DIAGNOSTICS_SOURCE_SHA:-}\" ] ||\n     [ \"$CI_COMMIT\" != \"$(git -C \"$SRCROOT\" rev-parse HEAD)\" ]; then\n    echo \"error: stale diagnostics checkout\" >&2\n    exit 1\n  fi\nfi\n# Hosted Debug/arm64 Simulator builds may reuse a verified Release export.\nif [ \"${GITHUB_ACTIONS:-}\" = true ] && [ \"${RUNNER_ENVIRONMENT:-}\" = github-hosted ] &&\n   [ -n \"${BEID_SWIFT_EXPORT_KEY:-}\" ] && [ -n \"${BEID_SWIFT_EXPORT_ENTRY:-}\" ] &&\n   [ \"$CONFIGURATION\" = Debug ] &&\n   [ \"$PLATFORM_NAME\" = iphonesimulator ] && [ \"$ARCHS\" = arm64 ] &&\n   [ \"${BEID_KMP_BUILD_TYPE:-}\" = Release ] &&\n   python3 \"$SRCROOT/../scripts/ios_swift_export_cache.py\" install \\\n     --entry \"$BEID_SWIFT_EXPORT_ENTRY\" --key \"$BEID_SWIFT_EXPORT_KEY\" --products \"$BUILT_PRODUCTS_DIR\"; then\n  echo \"Restored Kotlin Swift Export\"\n  exit 0\nfi\nKMP_JAVA_HOME=\"$(\"$SRCROOT/../scripts/resolve_kmp_java_home.sh\")\"\nexport JAVA_HOME=\"$KMP_JAVA_HOME\"\nexport PATH=\"$JAVA_HOME/bin:$PATH\"\necho \"Using KMP JDK: $JAVA_HOME\"\n\"$JAVA_HOME/bin/java\" -version\ncd \"$SRCROOT/../android\"\n# Select the Kotlin build type without changing Swift's Xcode configuration.\nCONFIGURATION=\"${BEID_KMP_BUILD_TYPE:-$CONFIGURATION}\" \\\n  ./gradlew :shared:embedSwiftExportForXcode --no-daemon\n";
+			showEnvVarsInLog = 0;
 		};
 		F2B6B1CB58EACE18BFC50F4D /* Build BeidSharedKit */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -2313,6 +2314,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				BEID_DIAGNOSTICS_ORIGIN = "https://diagnostics.levarac.org";
+				BEID_DIAGNOSTICS_SOURCE_SHA = "$(BEID_DIAGNOSTICS_CI_SHA)";
+				BEID_DIAGNOSTICS_WRITE_TOKEN = 159b3ab22629a63f74d42b51ccb21d2f225d9beda094e9f0a4ed39428b18b39e;
 				BEID_ETHERSCAN_API_KEY = "";
 				BEID_EVENT_CODE_HASH_LOOKUP_URL_TEMPLATE = "https://parallax-observation-operator.levarac.workers.dev/v1/events/by-code-hash/{hash}";
 				BEID_EVENT_CODE_LOOKUP_URL_TEMPLATE = "https://parallax-observation-operator.levarac.workers.dev/v1/events/by-code/{code}";
