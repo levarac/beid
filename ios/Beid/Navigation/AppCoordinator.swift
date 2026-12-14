@@ -657,6 +657,25 @@ final class AppCoordinator: ObservableObject {
   #if DEBUG
   @Published private var pendingRecordClockOffset: TimeInterval = 0
   private static let pendingFixtureCreatedAt = Date(timeIntervalSince1970: 1_800_000_000)
+  private static let stoppedReport899FixtureID = UUID(uuidString: "00000000-0000-4000-8000-000000000639")!
+  private static let stoppedReport899LinkedProofID = UUID(uuidString: "00000000-0000-4000-8000-000000000631")!
+  private static let stoppedReport899RepresentativeProofID = UUID(uuidString: "00000000-0000-4000-8000-000000000633")!
+
+  var isStoppedReport899UITestFixture: Bool {
+    let arguments = ProcessInfo.processInfo.arguments
+    return arguments.contains("-beid-ui-test") && arguments.contains("-beid-stopped-report-899-fixture")
+  }
+
+  func stopReport899FixtureForUITesting() {
+    guard isStoppedReport899UITestFixture else { return }
+    do {
+      try reportSubmissionStore.markTerminalFailure(
+        for: Self.stoppedReport899FixtureID, code: "local-terminal-error"
+      )
+    } catch {
+      assertionFailure("Unable to stop isolated report fixture: \(error)")
+    }
+  }
 
   func advancePendingRecordClockForUITesting(by seconds: TimeInterval) {
     guard isPendingRecordFixture else { return }
@@ -713,6 +732,7 @@ final class AppCoordinator: ObservableObject {
     let hasReport = arguments.contains("-beid-event-detail-frame-08")
     let noReports = arguments.contains("-beid-event-detail-frame-08c")
     let observationDetail = arguments.contains("-beid-observation-frame-11")
+    let hasStoppedReport = arguments.contains("-beid-stopped-report-899-fixture")
     guard hasReport || noReports || observationDetail else { return }
 
     let eventCode = "ETHTOKYO2026"
@@ -720,7 +740,7 @@ final class AppCoordinator: ObservableObject {
       ? "International Community Gathering and Technology Festival Tokyo 2026"
       : "ETH Tokyo 2026"
     let starts: [TimeInterval] = [1_774_486_920, 1_774_498_500, 1_774_510_200]
-    let reportID = UUID(uuidString: "00000000-0000-4000-8000-000000000639")!
+    let reportID = Self.stoppedReport899FixtureID
     let linkObservedWindow = hasReport && arguments.contains("-beid-report-delivery-time-observed-window")
     let deviceCounts = [23, 18, 31]
     for (index, start) in starts.enumerated() {
@@ -742,7 +762,11 @@ final class AppCoordinator: ObservableObject {
       } else if hasReport || index < 2 {
         sensingCoordinator.injectEventDetailSnapshotForUITesting(
           proofId: proof.id, deviceCount: deviceCounts[index], windowIndex: Int64(start / 900),
-          reportID: linkObservedWindow && index == 0 ? reportID : nil
+          reportID: linkObservedWindow && index == 0 ? reportID : nil,
+          includeSigilPresence: hasStoppedReport && (
+            proof.id == Self.stoppedReport899LinkedProofID
+              || proof.id == Self.stoppedReport899RepresentativeProofID
+          )
         )
       }
     }
@@ -778,11 +802,11 @@ final class AppCoordinator: ObservableObject {
       }
       // beid#701: links the report to Session 1 only, in the isolated link
       // file every UI-test launch gets. Sessions 2 and 3 stay unlinked.
-      if arguments.contains("-beid-report-links-701") {
+      if arguments.contains("-beid-report-links-701") || hasStoppedReport {
         do {
           try reportProofLinkStore.add(
             windowId: record.id,
-            proofId: UUID(uuidString: "00000000-0000-4000-8000-000000000631")!
+            proofId: Self.stoppedReport899LinkedProofID
           )
         } catch {
           assertionFailure("Unable to seed isolated report-to-proof link fixture: \(error)")

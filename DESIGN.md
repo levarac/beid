@@ -1705,9 +1705,19 @@ and deliberately omitted empty sections are not empty-state layouts.
   `DS.Artwork.proofCardGradient(seed:)` (§5), rendered as a centered
   circular avatar — adopted as of the 04 Collection Home redesign
   (`docs/specs/collection-redesign.md`); no longer scaffold debt.
-- States: default only. No "collected" checkmark or peer-count row on the
-  card face as of the 04 redesign — peers-verified stays visible on
-  `ItemDetailView` only. Per-proof wallet-signature states
+- States: default and terminally stopped submissions. No "collected"
+  checkmark or peer-count row on the card face as of the 04 redesign —
+  peers-verified stays visible on `ItemDetailView` only. When one or more
+  linked reports stop terminally, Records shows a text marker with the
+  distinct stopped report count. Grouped event rows and grid tiles count
+  distinct linked report IDs across the event's sessions; each SESSIONS row
+  marks only reports linked to that session. Count report IDs, never event
+  names; omit a marker when report status is unavailable. This state does not
+  use color. Record detail states the stopped and total report counts, that the
+  Record is kept on this device, and that this app can't resend stopped reports.
+  It preserves a simultaneous permission message. Pending or accepted reports
+  alone have no stopped marker, and Now
+  stays unchanged. Per-proof wallet-signature states
   (`notRequested` / `connecting` / `awaitingApproval` / `signed` /
   `deferred` / `rejected` / `failed`) exist as of 2026-07-12 but are
   surfaced in `ItemDetailView`, not on the grid card itself — keeps the card
@@ -2144,8 +2154,10 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   discovery-only scan that joins and records nothing
   (`ios/Beid/Navigation/AppCoordinator.swift:1353-1373`,
   `ios/Beid/Sensing/SensingCoordinator.swift:3545,3564`). Until a joinable
-  event appears Now reads "Listening."; after about 30 seconds it reads
-  "Not found yet." and shows the `Enter event code` button
+  event appears Now reads "Listening."; when Bluetooth is off, it reads
+  "Listening paused.". After about 30 seconds of active listening without a
+  joinable event, it reads "Not found yet." and shows the
+  `Enter event code` button
   (`ios/Beid/Views/CollectionHomeView.swift:283,337`,
   `ios/Beid/Navigation/HomeStandbyState.swift:26-27`). Account >
   `Join event` opens the same code entry whenever no session is active
@@ -2881,9 +2893,11 @@ Kept unchanged:
 The on-screen item is **Record**; its full name is **participation record**.
 Code identifiers and actual cryptographic proofs retain their existing names.
 One event has one Attendance entry, with its stored sessions still accessible.
-The entry opens the earliest stored session by default; the Record screen names
-that selected session and uses only its own UUID, artwork, binding and reports.
-A later session's receipt must never upgrade the other sessions.
+The Records grid opens the newest stored session by default. Its SESSIONS list
+marks only sessions that own stopped reports. The selected session is named,
+and its delivery status uses only its linked reports. Its detail uses that
+session's UUID, artwork and binding. A later session's receipt must never
+upgrade the other sessions.
 
 Record detail separates local sealing, the actual report destination, a stored
 operator acceptance receipt, reproducible external material and a third-party
@@ -3435,6 +3449,8 @@ inventory evidence. Naming remains governed by §12.
 | 2026-11-26 | **Single completion** ([beid#898](https://github.com/levarac/beid/issues/898)): keep the sealed ink card in frame 06, return to Now on Done, and retire the separate frame 07. Record detail retains the ID and disclosure. | Adopted — maintainer decision and deviation from the two-screen Figma flow |
 | 2026-12-11 | **Shipped 1.1 differs from the screen specification on purpose** (maintainer decision): where the 1.1 app and the 1.1 screen specification disagree, the shipped behavior is the intended one. Design adjustments are made in code and recorded in this file; the specification follows later. Recorded: the Account sheet's `.large` detent and the one-step "Stop sensing?" alert (§11), no separate frame 07 after Stop, with Now carrying `View record` and `WHAT WE SEND` (§11), the Welcome subtitle "Nearby devices say hello…" (§15), `ReportDetailView` kept as the report-only fallback (§11). The organizer tile is out of scope, and the wallet set is out until 2.0. The specification's items that the app does not build are listed in §11, "Screen-specification items not in 1.1" | Adopted — maintainer decision |
 | 2026-12-11 | **Record created mark** (maintainer decision): once the first device is heard and the session's Record is stored, Now and Sensing details say "RECORD CREATED" and that anything more adds to it, so a person who sees only one device knows the Record already exists and that stopping is fine. The claim stops at devices having observed each other; it does not change with the count and has no goal or progress. The gate is `SensingCoordinator.currentRecordIsStored` (persisted Record, not the recording phase). Now gains one `checkmark.circle.fill` row (a second narrow exception to §12's no-icons rule, with an opacity-only entrance and none under Reduce Motion); Sensing details are text only. The instruction "Stay nearby. Keep the app open." becomes "You can stop or keep sensing." once the Record exists, with its reason sentence unchanged. The accessibility rule in §13 that quoted a cumulative recording sentence for VoiceOver is trimmed to its principle: the sentence was not in the code and used words §15 forbids | Adopted — maintainer decision |
+| 2026-12-14 | **By-event row at iPad accessibility sizes**: stack the Sigil above the full-width event title, followed by the session caption and action. Keep the regular-size layout and the iPhone row unchanged. | Adopted |
+| 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
 
 ### D. Deprecated patterns
 
@@ -3560,3 +3576,4 @@ retry on its details button; the 30-second fallback says it is still listening.
 - The listening and code-entry strips keep the status and elapsed time in a row when both fit.
   When they need more room, the status wraps and the timer follows below it.
 - 2026-12-10 Now #916: fill the state card with amber (signal loss, 30-second code fallback) and red (Bluetooth off) alongside the green saved state; the 2pt outlines and the 12% amber row could not be told apart from a distance, and venue staff need to read the state across a room. Ink text on every semantic fill; Android is a separate owner's scope.
+- 2026-12-13 Now #930: during standby with Bluetooth off, label the waiting headline "Listening paused." so it reflects that discovery has paused; retain the Bluetooth warning and the separate "Not found yet." and "Event found." states.

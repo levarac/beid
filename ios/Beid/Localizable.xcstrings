@@ -534,6 +534,72 @@
         }
       }
     },
+    "record.stoppedReports.detail": {
+      "comment": "Record delivery status. The total report count controls singular or plural wording. This app cannot resend terminally stopped reports. This is local state, not an operator verdict.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Submission stopped for %#@total@"
+          },
+          "substitutions": {
+            "total": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%1$lld report. Your Record is kept on this device. This app can't resend stopped reports."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%1$lld of %2$lld reports. Your Record is kept on this device. This app can't resend stopped reports."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "record.stoppedReports.marker": {
+      "comment": "Record tile or grouped row marker for the number of reports whose local submission has stopped terminally.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Submission stopped for %#@reports@"
+          },
+          "substitutions": {
+            "reports": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg report"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg reports"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "record.selectedWindow": {
       "localizations": {
         "en": {
@@ -874,12 +940,12 @@
         }
       }
     },
-    "NO LINKED REPORTS": {
+    "NO REPORTS LINKED TO THIS SESSION": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NO LINKED REPORTS"
+            "value": "NO REPORTS LINKED TO THIS SESSION"
           }
         }
       }
@@ -4476,6 +4542,7 @@
     "Record you were there.": {},
     "Nearby devices say hello to each other, and keep a note anyone can verify.": {},
     "Listening for nearby devices…": {},
+    "Listening paused.": {},
     "Keep the app open. Sensing starts when beid hears another device at this event.": {},
     "Keep the app open nearby to help devices observe each other and keep signed records.": {},
     "beid uses Bluetooth to find nearby events and hear nearby devices. Turn it on for beid in Settings.": {},
