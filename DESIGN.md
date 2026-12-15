@@ -25,16 +25,16 @@ Android's coverage gets stated here.]**
 2026-07-10 Ken ratified the palette direction, the tone thesis, all four
 motifs, and the locale set (see §C decision log). Remaining `PROPOSAL` tags
 mark the values still genuinely undecided (type ramp choice, exact secondary
-hex values, CTA sentence-case grandfathering). Structural and enforcement
-rules carry no tag and are not pending.
+hex values). Structural and enforcement rules carry no tag and are not
+pending.
 
 > **Annotation 2026-09-22 (owner decision, beid#627).** Flat 2b was
 > adopted ([decision record](docs/decisions/issue-627-flat-2b.md)). The
 > ratified palette direction is superseded (§5), and the type ramp
-> PROPOSAL is superseded by Flat 2b's bundled families (§6). CTA sentence
-> case is still `PROPOSAL` (#24; Open item 1). The tone thesis, the four
-> motifs and the Japanese term decision were not overturned, although the
-> locale set has since narrowed to `en` only (§15).
+> PROPOSAL is superseded by Flat 2b's bundled families (§6).
+> The tone thesis, the four motifs and the Japanese term decision were
+> not overturned, although the locale set has since narrowed to `en` only
+> (§15).
 
 **Flat 2b (2026-09-22).** Where this document says "Superseded
 2026-09-22", the old rule is quoted verbatim with its provenance and the
@@ -981,9 +981,8 @@ Flat 2b rules:
   13 value, 11 time, 10 tight) are deliberately not uppercased: they carry
   addresses, times and IDs, and an EIP-55 address encodes its checksum in
   the letter case of its hex digits, so uppercasing one is a correctness
-  bug, not a style choice (#629). Whether buttons are uppercase is still
-  open — §15, #24, Open item 1 (D-627); #629 uppercases no string that
-  exists today, so #24 is untouched.
+  bug, not a style choice (#629). See §15 for button wording and §12
+  for the display style of in-content text controls.
 - **Tabular figures (#629, 2026-09-23):** `Display/Number 40` only. Those
   are the digits that change while someone is watching them, and
   proportional digits make the figure jitter sideways as it counts. DM Mono
@@ -1805,9 +1804,8 @@ and deliberately omitted empty sections are not empty-state layouts.
   diverges here on purpose, per its own kdoc: `BeidStatusPill(label:
   String, tone: Tone)` where `Tone` is `Active`/`Paused`/`Neutral`/`Sealed`
   and carries **no string** — the caller supplies `label` via
-  `stringResource`. The kdoc states why: baking English label strings into
-  a Kotlin enum (as iOS's `State` does) would bake §15's still-unratified
-  sentence-case decision (#24) into the component. `Neutral`/`Sealed` are
+  `stringResource`. This keeps English wording out of the Kotlin
+  enum. See §15 for the current rule. `Neutral`/`Sealed` are
   Android-only tones added for `RecordsScreen`'s three-state signature
   pill (beid#121) — Android added tones iOS's `State` enum doesn't have,
   not the reverse.]**
@@ -2044,7 +2042,7 @@ and deliberately omitted empty sections are not empty-state layouts.
 > `WelcomeScreen`/`EventJoinScreen`/`ManualEventCodeScreen`).
 
 - Purpose: The one main action per screen ("Continue", "Enter event
-  code", "Try Again", "Done"). A convention, not a reusable component
+  code", "Try again", "Done"). A convention, not a reusable component
   (yet). **[Android's actual CTA strings for this same role are "Get
   Started" (`welcome_get_started`) and "Join event"
   (`event_join_button`) — not "Sense Event", which iOS no longer has
@@ -2067,8 +2065,8 @@ and deliberately omitted empty sections are not empty-state layouts.
   tint to fall back to).]**
 - *Flat 2b (2026-09-22): the accent-map tint is superseded. The Flat 2b
   primary button is `Button/Primary`: an `ink` pill with a `bg` label, one
-  per screen, 0.8 opacity when pressed (spec §7; §5, #628). Capitalization
-  of its label is open (§15, #24).* Its tokens since #628 (2026-09-23):
+  per screen, 0.8 opacity when pressed (spec §7; §5, #628). Its English label
+  uses sentence case (§15).* Its tokens since #628 (2026-09-23):
   `actionPrimary` / `labelOnActionPrimary`, `DS.Radius.pill`,
   `DS.Size.primaryButtonMinHeight` (56) and, for Size=Small,
   `DS.Size.compactPrimaryButtonMinHeight` (52) /
@@ -3038,37 +3036,20 @@ lives in `AGENTS.md`.
   neutral; Android's `RecordDetailScreen` already practices the
   no-overclaiming half of this rule concretely — see §10's "Detail meta
   row" note on its deliberate never-"Verified" wording.]**
-- Grammar: sentence case everywhere, including buttons (the Title Case
-  "Sense Event" button that this clause once grandfathered no longer
-  exists; new CTAs use sentence case —
-  `PROPOSAL — Ken ratification pending`). No exclamation marks. Present
-  tense. Second person only when instructing. **[Platform-neutral
-  principle, still `PROPOSAL` — see #24's dedicated treatment in
-  `docs/decisions/issue-339-design-md-android-scope.md`. Android has no
-  string that mirrors iOS's former "Sense Event" grandfather clause (its
-  own equivalent CTA is "Join event," already sentence case — verified
-  `strings.xml`), and Android's own current CTAs already mix Title Case
-  ("Get Started", "Leave Event", "Open Settings") and sentence case ("Join
-  event", "Enter event code") exactly the way #24 describes for iOS — this
-  is not a new problem Android introduces, it is the same undecided rule
-  producing the same mixing pattern on both platforms independently.]**
-- *Flat 2b annotation (2026-09-22,
-  [D-627](docs/decisions/issue-627-flat-2b.md)): mono labels (DM Mono, §6)
-  are **uppercase** by spec; that part of Flat 2b is adopted. Buttons stay
-  under the sentence-case `PROPOSAL` above, which is still open (#24).
-  **Open item 1:** the nav text controls (`← EVENTS`, `CLOSE`) are both
-  labels and controls, so the two rules meet there; also undecided is
-  whether uppercase lives in the English source strings or in a style
-  transform. Not settled here.* *Flat 2b v2 (2026-10-15, beid#730): the
-  navigation half of open item 1 is gone — bar items are OS-standard with
-  sentence-case titles (§12). The in-content text controls (`COPY`,
-  `OPEN →`) still meet both rules, and that part stays open.*
+- Grammar: Use sentence case throughout the English UI, including button
+  labels such as "Join event" and "Enter event code". Keep proper names
+  and acronyms in their usual case. Navigation titles follow §12.
+- In-content text controls still use the uppercase DM Mono style (§6,
+  §12). For example, "Copy" and "Open" appear as `COPY` and `OPEN →`.
+  The uppercase style applies to the displayed label.
+- No exclamation marks. Use present tense. Use second person only when
+  instructing.
 - Error formula: what happened + why + one action. Model:
   "beid lost the connection to {event}. Move closer and try again." +
-  "Try Again". **[Platform-neutral principle; Android
+  "Try again". **[Platform-neutral principle; Android
   has no screen dedicated to this exact formula yet — see §11's note on
   the scan-flow recovery branch, whose actual button reads "Resume," not
-  "Try Again."]**
+  "Try again."]**
 - CTAs are verb-first and specific: "Stop sensing"
   (`ios/Beid/Views/ScanFlowView.swift:79`), "Open Settings"
   (`ios/Beid/Views/BluetoothDeniedView.swift:17`), "Enter event code"
@@ -3451,6 +3432,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-11 | **Record created mark** (maintainer decision): once the first device is heard and the session's Record is stored, Now and Sensing details say "RECORD CREATED" and that anything more adds to it, so a person who sees only one device knows the Record already exists and that stopping is fine. The claim stops at devices having observed each other; it does not change with the count and has no goal or progress. The gate is `SensingCoordinator.currentRecordIsStored` (persisted Record, not the recording phase). Now gains one `checkmark.circle.fill` row (a second narrow exception to §12's no-icons rule, with an opacity-only entrance and none under Reduce Motion); Sensing details are text only. The instruction "Stay nearby. Keep the app open." becomes "You can stop or keep sensing." once the Record exists, with its reason sentence unchanged. The accessibility rule in §13 that quoted a cumulative recording sentence for VoiceOver is trimmed to its principle: the sentence was not in the code and used words §15 forbids | Adopted — maintainer decision |
 | 2026-12-14 | **By-event row at iPad accessibility sizes**: stack the Sigil above the full-width event title, followed by the session caption and action. Keep the regular-size layout and the iPhone row unchanged. | Adopted |
 | 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
+| 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 
 ### D. Deprecated patterns
 
