@@ -50,13 +50,7 @@ final class FlatScreenshotTourD: XCTestCase {
     XCTAssertFalse(app.buttons["account.diagnostics.revoke"].exists)
   }
 
-  func testAccountPushedScreenUsesNativeBackInTheSameBar() {
-    openAccount()
-    let accountBar = app.navigationBars["Account"]
-    XCTAssertTrue(accountBar.waitForExistence(timeout: 5))
-    let originalFrame = accountBar.frame
-    app.buttons["Organizer tools"].tap()
-    app.buttons["organizer.venueBroadcast"].assertHittable()
+  private func assertNativeBackToAccount(accountBar: XCUIElement, originalFrame: CGRect) {
     let bar = app.navigationBars["Organizer tools"]
     XCTAssertTrue(bar.staticTexts["Organizer tools"].exists)
     XCTAssertFalse(app.staticTexts["Organizer"].exists, "The navigation title is the page title")
@@ -99,7 +93,9 @@ final class FlatScreenshotTourD: XCTestCase {
   func testAccountSheetKeepsItsHeightWhenOpeningOrganizerTools() throws {
     openAccount()
     let accountBar = app.navigationBars["Account"]
+    XCTAssertTrue(accountBar.waitForExistence(timeout: 5))
     accountBar.buttons["Done"].assertHittable()
+    let originalFrame = accountBar.frame
     let window = app.windows.firstMatch
     let viewport = window.frame
     let accountSheet = try accountSheetFrame(in: window)
@@ -135,6 +131,8 @@ final class FlatScreenshotTourD: XCTestCase {
     geometry.name = "Account sheet frames"
     geometry.lifetime = .keepAlways
     add(geometry)
+
+    assertNativeBackToAccount(accountBar: accountBar, originalFrame: originalFrame)
   }
 
   func testAccountRemovesWalletRowsEvenWithLegacyConnectedFixture() {

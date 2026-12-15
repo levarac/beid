@@ -13,8 +13,6 @@ final class FlatScreenshotTourC: XCTestCase {
     continueAfterFailure = false
   }
 
-  func testShot_05_Sensing() { capture("05") }
-
   /// TestFlight 331 reported empty space below the content after scrolling
   /// the live Sensing screen up. Scrolling should leave only the content
   /// padding (16 pt) and footer padding (8 pt) above Stop. When the content
@@ -108,6 +106,8 @@ final class FlatScreenshotTourC: XCTestCase {
   func testSensingHeaderAndFirstTimeExplanationMatchTheApprovedFrames() {
     for code in ["05", "05a3"] {
       let app = launchSensingFixture(code)
+      // Check the initial frame before navigation can change the metrics.
+      if code == "05" { capture(code, in: app) }
       let status = app.navigationBars.staticTexts.matching(
         NSPredicate(format: "label ==[c] %@", "Sensing")
       ).firstMatch
@@ -1052,7 +1052,12 @@ final class FlatScreenshotTourC: XCTestCase {
   }
 
   private func capture(_ code: String, file: StaticString = #filePath, line: UInt = #line) {
-    let app = launchSensingFixture(code, file: file, line: line)
+    capture(code, in: launchSensingFixture(code, file: file, line: line), file: file, line: line)
+  }
+
+  private func capture(
+    _ code: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+  ) {
     if ["05", "05a", "05a2", "05a3", "06"].contains(code) {
       XCTAssertFalse(app.staticTexts["MUTUAL"].exists, file: file, line: line)
       XCTAssertTrue(app.staticTexts["DEVICES HEARD"].exists, file: file, line: line)

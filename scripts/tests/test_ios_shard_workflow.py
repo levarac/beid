@@ -12,7 +12,7 @@ from scripts.tests.workflow_yaml import named_step, workflow_data
 
 
 class ShardWorkflowTest(unittest.TestCase):
-    def test_full_build_precedes_one_wave_of_test_jobs(self):
+    def test_full_build_precedes_bounded_test_matrix(self):
         text = IOS.read_text()
         self.assertIn("  tests:\n", text, "missing full-mode matrix")
         build, tests = job_block(IOS, "build"), job_block(IOS, "tests")
@@ -27,10 +27,11 @@ class ShardWorkflowTest(unittest.TestCase):
             self.assertIn('= "Xcode 27.2"', job)
         self.assertIn('item.get("name") == "iOS 27.0"', build)
         workflow = workflow_data(text)
-        self.assertEqual(workflow["env"]["IOS_UI_SHARDS"], "${{ inputs.ui_shards || '4' }}")
+        self.assertEqual(workflow["env"]["IOS_UI_SHARDS"], "${{ inputs.ui_shards || '5' }}")
         sizes = workflow["on"]["workflow_dispatch"]["inputs"]["ui_shards"]
         self.assertEqual(sizes["type"], "choice")
-        self.assertEqual(sizes["options"][0], "4")
+        self.assertEqual(sizes["default"], "5")
+        self.assertEqual(sizes["options"][0], sizes["default"])
         self.assertEqual(set(sizes["options"]), {"4", "5"})
         self.assertIn("os.environ['IOS_UI_SHARDS']", job_block(IOS, "plan"))
         self.assertIn('--count "$PLANNED_UI_SHARDS"', build)
@@ -135,12 +136,12 @@ class ShardWorkflowTest(unittest.TestCase):
         self.assertEqual(named_step(workflow, "tests", "Execute one isolated retry")["timeout-minutes"],
                          named_step(workflow, "tests", "Execute full-mode test lane")["timeout-minutes"])
         step = named_step(workflow, "tests", "Execute full-mode test lane")
-        default = {"unit": 40, "ui-1": 45, "ui-2": 45, "ui-3": 45, "ui-4": 45}
-        for event, ref, lanes in (
-            ("pull_request", "refs/pull/42/merge", default),
-            ("workflow_dispatch", "refs/heads/release/1.1.0", {**default, "ui-5": 45}),
+        default = {"unit": 40, "ui-1": 45, "ui-2": 45, "ui-3": 45, "ui-4": 45, "ui-5": 45}
+        for event, ref in (
+            ("pull_request", "refs/pull/42/merge"),
+            ("workflow_dispatch", "refs/heads/release/1.1.0"),
         ):
-            for lane, expected in lanes.items():
+            for lane, expected in default.items():
                 with self.subTest(event=event, lane=lane):
                     limit = render(step["timeout-minutes"], event=event, ref=ref, bindings={"matrix.lane": lane})
                     self.assertEqual(int(limit), expected)
