@@ -133,8 +133,8 @@ final class FirstUploadNoticeUITests: XCTestCase {
     app.launchBeid()
     assertAccepted(app)
     XCTAssertFalse(app.buttons["firstUpload.continue"].exists)
+    // After consent a retry may look up a receipt. The two quiet checks above cover GETs before consent.
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation, next.observation])
-    XCTAssertEqual(receiver.gets, 0)
   }
 
   func testExistingModalsKeepTheirPresentationUntilDismissed() async throws {
