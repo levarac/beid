@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections import Counter
 import json
 from pathlib import Path
+import subprocess
 import uuid
 
 from scripts.ios_first_failure import classify, classify_boot, summarize
@@ -73,14 +74,14 @@ def retry_plan(expected, skips, tree, summary):
 def verify_retry(expected, skips, tree, summary, second_tree, second_summary, plan):
     if retry_plan(expected, skips, tree, summary) != plan:
         raise ValueError("recovery request differs from the initial XCTest evidence")
-    return checked_retry(plan, skips, second_tree, second_summary)
+    return checked_pass(plan["selection"], skips, second_tree, second_summary)
 
 
-def checked_retry(plan, skips, second_tree, second_summary):
-    checked_summary(second_tree, second_summary, "Passed")
-    if second_summary.get("testFailures"):
-        raise ValueError("retry contains failure diagnostics")
-    return validate_lane(plan["selection"], second_tree, skips)
+def checked_pass(selection, skips, tree, summary):
+    checked_summary(tree, summary, "Passed")
+    if summary.get("testFailures"):
+        raise ValueError("passing result contains failure diagnostics")
+    return validate_lane(selection, tree, skips)
 
 
 def read_json(path):
@@ -120,14 +121,28 @@ def verified_folder(folder, expected, skips, *, run_id, sha):
     plan = receipt["plan"]
     if plan.get("category") != "A" or original_plan(folder, expected, skips, receipt["origin"]) != plan:
         raise ValueError("recovery selection or phase differs from original evidence")
-    return checked_retry(plan, skips, read_json(folder / "test-retry-tree.json"),
-                         read_json(folder / "test-retry-summary.json"))
+    return checked_pass(plan["selection"], skips, read_json(folder / "test-retry-tree.json"),
+                        read_json(folder / "test-retry-summary.json"))
+
+
+def test_command(folder, bundle, selection, xctestrun, device):
+    return ["xcodebuild", "-quiet", "test-without-building", "-xctestrun", xctestrun,
+            "-destination", f"platform=iOS Simulator,id={device}",
+            "-derivedDataPath", str(folder / "DerivedData"), "-resultBundlePath", str(bundle),
+            "-parallel-testing-enabled", "NO", "-maximum-concurrent-test-simulator-destinations", "1",
+            *(f"-only-testing:{test}" for test in selection)]
+
+
+def collect_retry(folder, bundle):
+    for kind, name in (("summary", "summary"), ("tests", "tree")):
+        with (folder / f"test-retry-{name}.json").open("wb") as output:
+            subprocess.run(["xcrun", "xcresulttool", "get", "test-results", kind, "--path", str(bundle), "--compact"],
+                           check=True, stdout=output, timeout=COLLECT_SECONDS)
 
 
 def main():
     import argparse
     import os
-    import subprocess
     import sys
     from scripts.ci_simulator import create_simulator
 
@@ -140,12 +155,12 @@ def main():
     sha = os.environ["EXPECTED_SHA"]
     manifest = read_json(folder / "manifest.json")
     expected, skips = lane_inventory(manifest, lane)
-    if (os.environ["GITHUB_EVENT_NAME"] != "pull_request" or os.environ["GITHUB_RUN_ATTEMPT"] != "1"
-            or manifest["sha"] != sha):
-        raise ValueError("recovery requires the exact pull request head and original workflow attempt")
+    event = os.environ["GITHUB_EVENT_NAME"]
+    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+    if event != "pull_request" or attempt != 1 or manifest["sha"] != sha:
+        raise ValueError("recovery requires the exact tested SHA and the first release workflow attempt")
     origin = os.environ["ORIGIN"]
     plan = original_plan(folder, expected, skips, origin)
-
     # Fresh result path and simulator; never offer more than one invocation.
     bundle = folder / "Retry.xcresult"
     with (folder / "test-retry-reserved.json").open("x") as output:
@@ -158,16 +173,8 @@ def main():
         print(f"udid={second}", file=output)
     subprocess.run(["xcrun", "simctl", "boot", second], check=True, timeout=BOOT_SECONDS)
     subprocess.run(["xcrun", "simctl", "bootstatus", second, "-b"], check=True, timeout=BOOT_SECONDS)
-    arguments = [f"-only-testing:{test}" for test in plan["selection"]]
-    result = subprocess.run(["xcodebuild", "-quiet", "test-without-building", "-xctestrun", os.environ["XCTESTRUN"],
-                             "-destination", f"platform=iOS Simulator,id={second}",
-                             "-derivedDataPath", str(folder / "DerivedData"),
-                             "-resultBundlePath", str(bundle), "-parallel-testing-enabled", "NO",
-                             "-maximum-concurrent-test-simulator-destinations", "1", *arguments])
-    for kind, name in (("summary", "summary"), ("tests", "tree")):
-        with (folder / f"test-retry-{name}.json").open("wb") as output:
-            subprocess.run(["xcrun", "xcresulttool", "get", "test-results", kind, "--path", str(bundle), "--compact"],
-                           check=True, stdout=output, timeout=COLLECT_SECONDS)
+    result = subprocess.run(test_command(folder, bundle, plan["selection"], os.environ["XCTESTRUN"], second))
+    collect_retry(folder, bundle)
     if result.returncode:
         sys.exit("isolated retry failed")
     receipt = {"plan": plan, "origin": origin, "original_device": first, "retry_device": second,

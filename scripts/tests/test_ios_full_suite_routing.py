@@ -21,6 +21,7 @@ from scripts.tests.test_pr_ci_lane_skip import ROOT, WORKFLOWS
 from scripts.tests.workflow_yaml import workflow_data
 
 IOS = "pr-ci-ios-macos.yml"
+RELEASE_POLICY = "release-merge-policy.yml"
 NIGHTLY = "release-ios-nightly.yml"
 CORE = "shared/src/commonMain/kotlin/Policy.kt"
 VIEW = "ios/Beid/Views/Home.swift"
@@ -270,7 +271,7 @@ class FullSuiteRoutingTests(unittest.TestCase):
         workflow = self.workflows[IOS][0]
         for paths, labels, expected in (
             ((VIEW,), ("ci:gate-ui",), 2), ((DOC,), ("ci:gate-ui",), 2),
-            ((VIEW,), ("ci:gate-ui", "ci:full-ui"), 4), ((CORE,), (), 2),
+            ((VIEW,), ("ci:gate-ui", "ci:full-ui"), 4),
         ):
             action = "labeled" if labels else "synchronize"
             event = Event("pull_request", paths, branch="release/1.1.0", action=action,
@@ -282,6 +283,19 @@ class FullSuiteRoutingTests(unittest.TestCase):
                 self.assertEqual(json.loads(ctx["needs.plan.outputs.matrix"])["lane"],
                                  ["unit"] + [f"ui-{i + 1}" for i in range(expected)])
                 self.assertEqual(ctx["steps.plan.outputs.ui_shards"], str(expected))
+
+    def test_release_pull_request_defaults_to_smoke_even_for_core_changes(self):
+        workflow = self.workflows[IOS][0]
+        for files in ((CORE,), (VIEW,), ()):
+            event = Event("pull_request", files, branch="release/1.1.0", action="opened")
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as folder:
+                ctx = sharded_plan(workflow, event, Path(folder))
+                self.assertEqual(ctx["needs.plan.outputs.mode"], "smoke")
+                self.assertEqual(ctx["needs.plan.outputs.run"], "true")
+
+    def test_release_group_runs_full_ios_once_through_the_policy(self):
+        event = Event("merge_group", (DOC,), branch="release/1.1.0", action="checks_requested")
+        self.assertEqual(full_executions(self.workflows, event), [(RELEASE_POLICY, "ios", IOS, "tests")])
 
     def test_manual_dispatch_with_each_shard_count(self):
         workflow = self.workflows[IOS][0]
@@ -297,22 +311,24 @@ class FullSuiteRoutingTests(unittest.TestCase):
             return Event("pull_request", paths, action=action, branch=branch, **kwargs)
 
         cases = [
-            ("opened core PR", pr(CORE, action="opened"), 1), ("core update", pr(CORE), 1),
-            ("reopened core PR", pr(CORE, action="reopened"), 1),
+            ("opened core PR", pr(CORE, action="opened"), 0), ("core update", pr(CORE), 0),
+            ("reopened core PR", pr(CORE, action="reopened"), 0),
             ("main core PR", pr(CORE, branch="main"), 1), ("main UI PR", pr(VIEW, branch="main"), 0),
-            ("UI PR", pr(VIEW), 0), ("mixed core and UI", pr(VIEW, CORE), 1),
+            ("UI PR", pr(VIEW), 0), ("mixed core and UI", pr(VIEW, CORE), 0),
             ("documentation PR", pr(DOC), 0), ("Android app PR", pr(ANDROID), 0),
             ("lab CLI PR", pr("tools/beid-lab-cli/Sources/Lab.swift"), 0),
-            ("build configuration PR", pr("android/build.gradle.kts"), 1),
-            ("unknown path", pr("unknown/input"), 1), ("failed classification", pr(), 1),
-            ("renamed or deleted documentation", pr(DOC, unsafe=True), 1),
+            ("build configuration PR", pr("android/build.gradle.kts"), 0),
+            ("unknown path", pr("unknown/input"), 0), ("failed classification", pr(), 0),
+            ("renamed or deleted documentation", pr(DOC, unsafe=True), 0),
             ("full-labelled UI", pr(VIEW, action="labeled", added_label="ci:full-ui", labels=("ci:full-ui",)), 1),
             ("UI update with existing full label and prior receipt", pr(VIEW, labels=("ci:full-ui",), receipt=True), 1),
             ("unrelated label", pr(CORE, action="labeled", added_label="triage", labels=("triage",)), 0),
             ("closed PR", pr(CORE, action="closed"), 0),
-            ("release gate requires fresh evidence on ready", pr(CORE, action="ready_for_review", receipt=True), 1),
-            ("ready without receipt", pr(CORE, action="ready_for_review"), 1),
-            ("release gate requires fresh evidence on synchronize", pr(CORE, DOC, receipt=True), 1),
+            ("release UI selection label requires fresh evidence on ready",
+             pr(CORE, action="ready_for_review", labels=("ci:gate-ui",), receipt=True), 1),
+            ("ready without receipt", pr(CORE, action="ready_for_review"), 0),
+            ("release UI selection label requires fresh evidence on synchronize",
+             pr(CORE, DOC, labels=("ci:gate-ui",), receipt=True), 1),
             ("main full receipt remains eligible", pr(CORE, DOC, branch="main", receipt=True), 0),
             ("queue on docs", Event("merge_group", (DOC,), action="checks_requested"), 1),
             ("main fresh push", Event("push", (CORE,)), 1), ("main push with queue receipt", Event("push", (CORE,), receipt=True), 0),

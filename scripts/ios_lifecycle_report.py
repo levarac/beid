@@ -24,6 +24,8 @@ ARCHIVE_STEPS = {"Archive failed UI test result", "Upload failed UI test result"
 FAILURE_REPORT_STEPS = {"Report original test failures", "Publish original failure evidence"}
 RETRY_COORDINATION_STEPS = {"Validate merge group retry eligibility", "Reserve the merge group retry"}
 RETRY_STEPS = {"Execute one isolated retry", "Delete retry simulator"}
+# Steps that run only for release merge-group originals; full UI shards skip them.
+RELEASE_GROUP_ORIGINAL_STEPS = {"Delete release group original simulator", "Record original lane execution"}
 REQUIRED_STEPS = {
     "Validate and restore test products", "Create shard-owned simulator", "Boot shard-owned simulator",
     "Upload shard test evidence", "Delete shard-owned simulator",
@@ -53,7 +55,7 @@ def inspect_job(job, log, report):
     expected.update(dict.fromkeys((TEST_STEP, VERIFY_STEP), (job["conclusion"],)))
     expected.update(dict.fromkeys(ARCHIVE_STEPS | (steps.keys() & FAILURE_REPORT_STEPS), failure_evidence_outcome))
     expected.update(dict.fromkeys(steps.keys() & RETRY_COORDINATION_STEPS, ("success", "skipped")))
-    expected.update(dict.fromkeys(steps.keys() & RETRY_STEPS, ("skipped",)))
+    expected.update(dict.fromkeys(steps.keys() & (RETRY_STEPS | RELEASE_GROUP_ORIGINAL_STEPS), ("skipped",)))
     require(expected.keys() <= steps.keys() and all(
         step["conclusion"] in expected.get(name, ("success",)) for name, step in steps.items()),
         "unexpected step outcomes")

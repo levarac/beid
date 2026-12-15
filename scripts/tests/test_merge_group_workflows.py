@@ -63,14 +63,21 @@ class MergeGroupWorkflowTest(unittest.TestCase):
         for name in NAMES:
             with self.subTest(workflow=name):
                 events = workflow_data((WORKFLOWS / name).read_text())["on"]
-                expected = {"pull_request", "push", "merge_group"}
+                expected = {"pull_request", "push", "merge_group", "workflow_call"}
                 if name != "pr-ci.yml":
                     expected.add("workflow_dispatch")
                 if name == "pr-ci-ios-macos.yml":
                     expected.add("schedule")
                 self.assertEqual(set(events), expected)
                 self.assertIn("merge_group", events)
-                self.assertEqual(events["merge_group"], {"types": ["checks_requested"]})
+                self.assertEqual(events["merge_group"], {
+                    "types": ["checks_requested"], "branches-ignore": ["release/1.1.0"],
+                })
+                self.assertEqual(events["pull_request"], {
+                    "types": ["opened", "synchronize", "reopened", "ready_for_review"] + (
+                        ["labeled", "closed"] if name == "pr-ci-ios-macos.yml" else []),
+                    **({} if name == "pr-ci-ios-macos.yml" else {"branches-ignore": ["release/1.1.0"]}),
+                })
 
     def test_required_context_names_remain_available(self):
         for workflow, jobs in {

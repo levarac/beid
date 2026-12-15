@@ -22,8 +22,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   変更パス判定、Android build、SwiftLint、Repository sanity の4ジョブを
   GitHub-hosted の Ubuntu で実行する。iOS シミュレータと lab CLI のビルド・テストは、
   それぞれ別の workflow が macOS で実行する。
-  All three PR build workflows accept `merge_group` without workflow-level
-  path filters. In `pr-ci.yml`, Determine changed paths compares the event's
+  The three PR build workflows accept `merge_group` directly outside
+  `release/1.1.0`. The release policy calls them for release merge groups.
+  These events have no workflow-level path filters. In `pr-ci.yml`, Determine changed paths compares the event's
   `merge_group.base_sha...head_sha` using the existing compare/classifier path.
   Android build and SwiftLint may skip only when successful classification
   proves them unaffected; Repository sanity always runs. Missing SHAs, API
@@ -100,8 +101,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     hosted iOS PR gate. `pull_request` includes `opened`, `synchronize`,
     `reopened`, `ready_for_review`, `labeled`, and `closed`, with no
     path filter or draft guard.
-    Adding `ci:full-ui` requests full coverage. Other label additions run only
-    an Ubuntu summary step in an isolated group, even when the PR already has
+    Adding `ci:full-ui` requests full coverage. On a release PR, adding
+    `ci:gate-ui` requests the 17-test release UI selection. Other label additions
+    run only an Ubuntu summary step in an isolated group, even when the PR already has
     `ci:full-ui`. Closing or merging a PR cancels its outstanding iOS run by
     entering the same PR-number concurrency group. Both inactive event types
     expand a single matrix row named `iOS simulator (inactive)`. Only active
@@ -176,42 +178,59 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     Debug with `SWIFT_OPTIMIZATION_LEVEL=-O` and selects Release Kotlin/Native
     with `BEID_KMP_BUILD_TYPE=Release` for the Beid target's Gradle invocation.
     Smoke runs the checked-in UI list and `BeidTests` minus the three deferred suites in `scripts/ios_ui_smoke.py`; full runs all unit tests and the selected UI inventory.
-    Deferred coverage paths, uncertain classifications, and the `ci:full-ui` label
-    select full mode. Merge groups, main pushes, nightly and manual events
-    also select full mode. On release/1.1.0 pull requests in full mode and its
-    merge groups, the UI shards run the methods in
+    Deferred coverage paths and uncertain classifications select full mode
+    outside release PRs. A release PR defaults to smoke when iOS runs.
+    The `ci:full-ui` label, merge groups, main pushes, nightly and manual events
+    select full mode. Release groups and release PRs with `ci:gate-ui` run the methods in
     `ios/ci/release-ui-gate.json`. All unit tests run. The full compiled UI
     inventory stays in the manifest and the aggregate verifies exact shard
-    membership against the checked-in gate. Add `ci:gate-ui` to a release PR
+    membership against the checked-in list. Add `ci:gate-ui` to a release PR
     to request the 17 UI tests and all unit tests even on smoke or independent
-    paths. Gate runs use two UI shards and one unit job after the build.
-    On the first workflow attempt of a release/1.1.0 pull request running
-    the 17-test gate, a Class A failure can repeat its original lane once on a
-    new simulator in the same job. Class A means an app launch or termination
+    paths. The release selection uses two UI shards and one unit job after the build.
+    On the first workflow attempt of a release gate PR, a Class A failure
+    can repeat its original lane once on a new simulator in the same job. Class A
+    means an app launch or termination
     failure reported by the runner, a simulator boot failure with an explicit
     boot diagnostic, or a test host stall reported before any test body
-    starts. Before the retry, the job uploads the original summary, test tree,
+    starts. Each failed lane uploads the available original summary, test tree,
     boot log and classification as `ios-original-<attempt>-<lane>`, writes an
     `Original XCTest failure` warning and lists the first failures in the job
-    summary. The retry step accepts only a lane whose every failure is Class A;
-    the retry must pass with no failure diagnostics. The aggregate rechecks the
-    original classification, the new simulator, the run, the head and both
-    case inventories, and names recovered lanes in its message. A recovery
-    still counts as a first failure.
+    summary. A recovery still counts as a first failure.
+
+    On attempt 1 of a `release/1.1.0` merge group, all three original lanes
+    finish before an Ubuntu job validates their manifests, run and simulator
+    identities, step outcomes, exact compiled inventories, and allowed skips.
+    Three passing originals grant zero retries. Exactly one eligible Class A
+    original and two passing originals grant one retry for the failed lane.
+    The decision and aggregate each require exactly one
+    `ios-original-<attempt>-<lane>` diagnostic artifact for the failed lane.
+    Multiple failed lanes, an unclassified or nonrecoverable failure, or
+    missing, duplicate, cancelled or inconsistent evidence grant zero retries
+    and leave the gate red. The decision is retained as
+    `ios-group-decision-<run>-<attempt>-<sha>`.
+
+    One dedicated `xcode-27` job can execute the grant. It validates the
+    products and the granted original again, runs the entire selected lane on
+    a fresh simulator, and uploads the separate
+    `ios-group-recovery-<run>-<attempt>-<sha>-<lane>` record. The aggregate
+    independently rederives the decision from the originals. A recovery
+    needs a successful job and one complete receipt matching the grant,
+    original evidence, run, attempt, SHA and entire selection. The job must
+    pass without failure diagnostics, including successful device cleanup
+    and evidence upload. The original evidence stays intact.
 
     Assertion failures (`XCTAssert*`, `XCTUnwrap`, `XCTFail`), expectation
     waits, test or step timeouts, hangs, Class B XCTest diagnostics, unknown
-    diagnostics and incomplete evidence never retry and fail the gate. Merge
-    groups, explicit full runs, main, nightly, manual and pre-TestFlight runs,
+    diagnostics and incomplete evidence fail the check without a retry. The main
+    merge queue, explicit full runs, nightly, manual and pre-TestFlight runs,
     and every later workflow attempt fail on the first failure. There is no
     Class B retry and no quarantine list.
 
     An explicit `ci:full-ui` label (including when both labels are present),
     main queue, nightly or manual full run covers the complete UI inventory. On `merge_group`, the optional
     classifier is skipped and the required iOS job always executes, including
-    documentation-only changes. This reuses the existing non-PR condition and
-    guarantees full-suite evidence for the merge result. The existing run-name
-    expression also displays full because only PR events can select smoke.
+    documentation-only changes. The main queue runs the complete inventory.
+    The release policy requires the 17 release UI tests and all unit tests.
     Mode is selected once from the event and its SHA-pinned changed paths.
     The summary records the selected mode, per-bundle counts and
     summed xcresult Test Case durations (numeric `durationInSeconds` or the
@@ -358,7 +377,23 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     KMP script start/end, and the observed Swift compile window. That window
     includes overlapping/link work; `-showBuildTimingSummary` in `build.log`
     gives actual task durations. Job timeouts are 50 minutes for build/smoke and
-    55 per full test job, including diagnostic upload and cleanup. A release gate pull request's first attempt allows 115 minutes as containment for one Class A retry; the boot step has a 10-minute limit and structured result collection 5 minutes, so a stalled boot or collection ends early. Its p90 is not yet measured. Step timeouts are 35 minutes for build (the Release Kotlin
+    55 per original full test job, including merge-group lanes and their
+    diagnostic upload and cleanup. A release gate PR's first attempt allows a
+    115-minute job ceiling for its in-job Class A retry. The original boot
+    step has a 10-minute limit and structured result collection 5 minutes.
+    The release recovery job ceiling is **44 minutes** and the release
+    recovery test step cap is **34 minutes**, twice the slowest observed
+    healthy UI test step (16m41s) rounded up. The dedicated job reports
+    `Boot recovery simulator` (10 minutes, matching the original boot step;
+    healthy hosted boots took up to 341 seconds), `Execute recovery test lane`
+    (34 minutes) and `Collect recovery structured results` (3 minutes) as
+    separate Actions steps. `Delete recovery simulator` has 3 minutes (a
+    successful deletion took 137 seconds). Setup, upload and cleanup also use the 44-minute
+    job budget. The serial build, original and recovery job ceilings alone
+    total 149 minutes, while the queue allows 120 minutes end to end.
+    Measure the slowest original lane, decision and aggregate, recovery
+    pickup and separate steps in the hosted re-trial.
+    Step timeouts are 35 minutes for build (the Release Kotlin
     framework alone takes about 12 minutes on `xcode-27`), 10 for smoke tests,
     and 40 for the full-mode unit lane. PR #967's four UI shards each planned
     about 28 minutes of test-case time. The 45-minute UI step limit is timeout
@@ -476,6 +511,21 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   in both directions, including whitespace and continued-line forms; an echo
   or comment mentioning it is not execution evidence. Trigger, head checkout, hosted runner and secret
   boundaries are guarded by the contract tests in `scripts/tests`.
+
+  **Release merge queue.** `release-merge-policy.yml` publishes the
+  `merge-policy` context for `release/1.1.0`. PRs require the four repository
+  checks and the lab CLI check at the PR head. iOS smoke reports separately.
+  Merge groups require those same checks plus verified results for all unit tests
+  and the 17 release UI tests on `merge_group.head_sha`. The policy checks it
+  against `github.sha` and the observed checked-out commits. The verifier runs
+  from the workflow revision and checks the tested revision separately. It
+  accepts only explicit path skips backed by successful classification and requires the lab CLI
+  and iOS checks to run for every group. Configure the ruleset separately
+  with GitHub Actions as the check source and code-owner approval for CI changes.
+  The PR trigger does not include `edited`, because title or body edits would
+  cancel an in-flight policy run. After retargeting a PR to `release/1.1.0`,
+  push a new commit or close and reopen the PR, then confirm that
+  `merge-policy` passed on its current head before enqueueing.
 
   To run the script tests or documentation checker locally, install PyYAML
   into the active Python environment (a virtual environment is suitable):
