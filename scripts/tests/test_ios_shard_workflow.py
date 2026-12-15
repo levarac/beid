@@ -12,7 +12,7 @@ from scripts.tests.workflow_yaml import named_step, workflow_data
 
 
 class ShardWorkflowTest(unittest.TestCase):
-    def test_full_build_precedes_one_wave_of_test_jobs(self):
+    def test_full_build_precedes_bounded_test_matrix(self):
         text = IOS.read_text()
         self.assertIn("  tests:\n", text, "missing full-mode matrix")
         build, tests = job_block(IOS, "build"), job_block(IOS, "tests")
@@ -27,10 +27,10 @@ class ShardWorkflowTest(unittest.TestCase):
             self.assertIn('= "Xcode 27.2"', job)
         self.assertIn('item.get("name") == "iOS 27.0"', build)
         workflow = workflow_data(text)
-        self.assertEqual(workflow["env"]["IOS_UI_SHARDS"], "${{ inputs.ui_shards || '4' }}")
         sizes = workflow["on"]["workflow_dispatch"]["inputs"]["ui_shards"]
         self.assertEqual(sizes["type"], "choice")
-        self.assertEqual(sizes["options"][0], "4")
+        self.assertEqual(sizes["default"], "5")
+        self.assertEqual(sizes["options"][0], sizes["default"])
         self.assertEqual(set(sizes["options"]), {"4", "5"})
         self.assertIn("os.environ['IOS_UI_SHARDS']", job_block(IOS, "plan"))
         self.assertIn('--count "$PLANNED_UI_SHARDS"', build)

@@ -226,7 +226,8 @@ def full_executions(workflows, event, *, nightly_run=None):
                     raise AssertionError("Full test execution must use the planner's matrix")
                 release_gate = (event.name in ("pull_request", "merge_group") and event.branch == "release/1.1.0"
                                 and "ci:full-ui" not in event.labels)
-                count = 2 if release_gate else int(event.ui_shards or "4")
+                default = 5 if event.name == "workflow_dispatch" else 4
+                count = 2 if release_gate else int(event.ui_shards or default)
                 expected = ["unit", *(f"ui-{i}" for i in range(1, count + 1))]
                 if json.loads(ctx["needs.plan.outputs.matrix"]) != {"lane": expected}:
                     raise AssertionError(f"The full matrix must execute each lane once: {expected}")

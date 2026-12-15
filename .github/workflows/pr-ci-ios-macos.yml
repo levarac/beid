@@ -42,7 +42,8 @@ on:
       ui_shards:
         description: Number of UI test jobs for this full run
         type: choice
-        options: ['4', '5']
+        default: '5'
+        options: ['5', '4']
   # 03:23 UTC avoids the busy top of the hour; scheduled workflows use main,
   # the default branch. Its separate group cannot cancel a main push.
   schedule:
@@ -59,8 +60,8 @@ env:
         !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') ||
         github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') &&
         'release-gate' || 'all' }}
-  # Four UI jobs plus the unit job fit within five available macOS slots.
-  IOS_UI_SHARDS: ${{ inputs.ui_shards || '4' }}
+  # Manual full runs use five UI jobs unless explicitly overridden. Other events keep four.
+  IOS_UI_SHARDS: ${{ inputs.ui_shards || (github.event_name == 'workflow_dispatch' && '5') || '4' }}
 
 concurrency:
   # A merged PR's ref changes to its base. Keep close in the PR's group;

@@ -239,18 +239,19 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     Both macOS jobs (build and test lanes) turn off Spotlight indexing with
     `sudo -n mdutil -a -i off` as their first step and print `mdutil -a -s`;
     the step takes no pull request input and only warns if it cannot run.
-    The default `env.IOS_UI_SHARDS` value of `4` requests four UI jobs
-    and one unit job after the build. They can start together when five
-    macOS runners are free. A manual run of this workflow can choose 4 or 5
-    UI jobs with `ui_shards`. Its matrix planner rejects other counts. The current weights put the
-    longest lane at 56m48s with two jobs and 37m55s with three. Under the former
-    40-minute UI limit, three jobs left only 2m05s for XCTest overhead.
+    Manual runs default to five UI jobs and one unit job. With five free
+    macOS runners, one of the six jobs waits for a slot. Choose four UI jobs
+    with `ui_shards` for a comparison. The matrix planner accepts only four
+    or five as inputs. Other full-suite events in this workflow keep four
+    UI jobs and one unit job. The release gate still uses two UI jobs.
 
     The shared manifest generator, `scripts/ios_ui_smoke.py shards`, accepts
     counts from 2 through 5. The single-runner release nightly uses `--count 2`
     to build its full-suite manifest. The generator balances methods longest-first using
-    `scripts/ios-ui-durations.json`. The weights use hosted iPhone
-    `test-tree.json` case durations. A new or changed test may use a projected
+    `scripts/ios-ui-durations.json`. The weights use the inclusive 75th
+    percentile of passing hosted iPhone case durations in `test-tree.json`
+    to account for slower runs. The table records the sample runs, skip
+    weights and estimates for consolidated cases. A new or changed test may use a projected
     weight until a hosted run measures it.
     Methods missing from the table get a 20-second weight. Identifier ordering
     and the lowest shard index break ties, so every new
