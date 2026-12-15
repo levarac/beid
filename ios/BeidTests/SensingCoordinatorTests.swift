@@ -252,7 +252,7 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertEqual(coordinator.phase, .idle, "no-op outside .recording")
   }
 
-  func testResumeSensingPreservesPeersVerifiedAcrossSignalLostCycle() async {
+  func testResumeSensingPreservesPeersVerifiedAcrossSignalLostCycle() async throws {
     let coordinator = makeIsolatedSensingCoordinator(for: self)
     let event = EventSession(id: "TEST-EVENT", name: "Test Event", venue: nil)
 
@@ -263,6 +263,7 @@ final class SensingCoordinatorTests: XCTestCase {
       XCTFail("expected .recording phase before signal loss")
       return
     }
+    let recordID = try XCTUnwrap(coordinator.currentProofID)
 
     coordinator.simulateSignalLost()
     guard case .signalLost(let frozenEvent, let frozenPeersVerified) = coordinator.phase else {
@@ -278,6 +279,7 @@ final class SensingCoordinatorTests: XCTestCase {
       return
     }
     XCTAssertEqual(resumedEvent, event)
+    XCTAssertEqual(coordinator.currentProofID, recordID)
     XCTAssertEqual(resumedPeersVerified, frozenPeersVerified, "resume continues in place, not a restart")
   }
 
