@@ -60,8 +60,8 @@ env:
         !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') ||
         github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') &&
         'release-gate' || 'all' }}
-  # Manual full runs use five UI jobs unless explicitly overridden. Other events keep four.
-  IOS_UI_SHARDS: ${{ inputs.ui_shards || (github.event_name == 'workflow_dispatch' && '5') || '4' }}
+  # Only a manual dispatch can request four. The release gate overrides this to two.
+  IOS_UI_SHARDS: ${{ inputs.ui_shards || '5' }}
 
 concurrency:
   # A merged PR's ref changes to its base. Keep close in the PR's group;
@@ -742,13 +742,13 @@ jobs:
     timeout-minutes: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}
     strategy:
       fail-fast: false
-      # The default starts one unit job and four UI jobs after the build.
+      # Five UI jobs and one unit job share five macOS slots, so one job waits.
       max-parallel: 6
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       TEST_LANE: ${{ matrix.lane }}
       EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      # One Class A retry: the 18-test release gate on a pull request, first attempt only.
+      # Allow one Class A retry only on the first attempt of a release gate pull request.
       RECOVERABLE: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
     steps:
       - name: Turn off Spotlight indexing

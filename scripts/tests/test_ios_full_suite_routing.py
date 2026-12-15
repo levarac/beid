@@ -226,8 +226,7 @@ def full_executions(workflows, event, *, nightly_run=None):
                     raise AssertionError("Full test execution must use the planner's matrix")
                 release_gate = (event.name in ("pull_request", "merge_group") and event.branch == "release/1.1.0"
                                 and "ci:full-ui" not in event.labels)
-                default = 5 if event.name == "workflow_dispatch" else 4
-                count = 2 if release_gate else int(event.ui_shards or default)
+                count = 2 if release_gate else int(event.ui_shards or "5")
                 expected = ["unit", *(f"ui-{i}" for i in range(1, count + 1))]
                 if json.loads(ctx["needs.plan.outputs.matrix"]) != {"lane": expected}:
                     raise AssertionError(f"The full matrix must execute each lane once: {expected}")
@@ -271,7 +270,7 @@ class FullSuiteRoutingTests(unittest.TestCase):
         workflow = self.workflows[IOS][0]
         for paths, labels, expected in (
             ((VIEW,), ("ci:gate-ui",), 2), ((DOC,), ("ci:gate-ui",), 2),
-            ((VIEW,), ("ci:gate-ui", "ci:full-ui"), 4), ((CORE,), (), 2),
+            ((VIEW,), ("ci:gate-ui", "ci:full-ui"), 5), ((CORE,), (), 2),
         ):
             action = "labeled" if labels else "synchronize"
             event = Event("pull_request", paths, branch="release/1.1.0", action=action,

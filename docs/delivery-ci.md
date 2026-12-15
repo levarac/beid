@@ -239,11 +239,11 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     Both macOS jobs (build and test lanes) turn off Spotlight indexing with
     `sudo -n mdutil -a -i off` as their first step and print `mdutil -a -s`;
     the step takes no pull request input and only warns if it cannot run.
-    Manual runs default to five UI jobs and one unit job. With five free
-    macOS runners, one of the six jobs waits for a slot. Choose four UI jobs
-    with `ui_shards` for a comparison. The matrix planner accepts only four
-    or five as inputs. Other full-suite events in this workflow keep four
-    UI jobs and one unit job. The release gate still uses two UI jobs.
+    The full UI suite defaults to five UI jobs and one unit job on every
+    event. With five macOS runners, one of the six jobs waits for a slot.
+    Only manual dispatch can select four UI jobs via `ui_shards` for a
+    same-revision comparison. The planner accepts only four or five as
+    inputs. The release gate still uses two UI jobs.
 
     The shared manifest generator, `scripts/ios_ui_smoke.py shards`, accepts
     counts from 2 through 5. The single-runner release nightly uses `--count 2`

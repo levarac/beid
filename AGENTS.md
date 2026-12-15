@@ -499,11 +499,11 @@ runs the checked-in UI list and `BeidTests` minus the three deferred suites in t
 In full mode it uploads a tar of `Build/Products` (including `.xctestrun`), then
 **iOS full tests (${{ matrix.lane }})** runs a unit lane and duration-balanced UI
 lanes via `test-without-building`, each with fresh simulator/DerivedData/results.
-Manual runs default to five UI jobs. Select four with `ui_shards` for a
-same-revision comparison. Other full-suite events in this workflow keep four UI jobs.
-The shared manifest generator accepts 2–5 partitions,
-including the release nightly's two-part manifest on one runner. The default PR
-matrix requests five macOS test jobs including unit tests. Product SHA, Xcode build, SDK
+The full UI suite defaults to five UI jobs and one unit job. With five macOS
+slots, one job waits. Only manual dispatch can select four UI jobs via
+`ui_shards`. The release gate uses two UI jobs. The shared manifest generator
+accepts 2–5 partitions, including the release nightly's two-part manifest on
+one runner. Product SHA, Xcode build, SDK
 and architecture must match before extraction; permissions/symlinks survive tar.
 **Compare proposed UI test selection** uses full-run artifacts to compare a
 screen-based candidate list with observed UI failures. Its JSON is advisory.
