@@ -2,24 +2,38 @@ package org.levarac.beid.shared.sensing
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
- * RED evidence for beid#231 item 3: `defaultEventConfirmThreshold` does not
- * exist yet, so this file fails to compile — that is the licensing failure
- * Step 2 of docs/kmp-shared-foundation.md requires before implementation
- * begins.
- *
- * This assertion is deliberately a literal-vs-live-read comparison, not a
- * native-vs-shared comparison: comparing two live reads of the same shared
- * symbol would stay green under any mutation of the constant's value, since
- * both sides move together. Only a hardcoded literal on one side can catch
- * that class of regression — see the platform-side tests for the same
- * pattern (`BeidConfigTest` on Android, `BeidConfigThresholdTests` on iOS).
+ * A literal pins the public default independently of native callers.
+ * The scan reducer also retains its separate, explicitly higher-threshold tests.
  */
 class EventConfirmThresholdTest {
 
     @Test
-    fun defaultThresholdIsThree() {
-        assertEquals(3, defaultEventConfirmThreshold)
+    fun defaultThresholdIsOne() {
+        assertEquals(1, defaultEventConfirmThreshold)
+    }
+
+    @Test
+    fun zeroPeersDoesNotConfirmAndFirstCoPresentPeerStartsRecording() {
+        val confirmedWithoutPeers = shouldConfirmScanEvent(
+            coPresentDeviceCount = 0,
+            distinctDeviceCount = 0,
+            eventConfirmThreshold = defaultEventConfirmThreshold,
+        )
+        assertFalse(confirmedWithoutPeers)
+
+        val firstDetection = applyScanDetection(
+            currentPhase = ScanPhaseKind.SENSING,
+            coPresentDeviceCount = 1,
+            distinctDeviceCount = 0,
+            distinctDeviceCountChanged = false,
+            eventConfirmThreshold = defaultEventConfirmThreshold,
+        )
+        assertTrue(firstDetection.transitionedToEventFound)
+        assertTrue(firstDetection.confirmedEvent)
+        assertEquals(ScanPhaseKind.RECORDING, firstDetection.resultingPhase)
     }
 }

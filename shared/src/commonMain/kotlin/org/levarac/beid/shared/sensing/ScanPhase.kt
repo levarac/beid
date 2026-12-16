@@ -81,10 +81,9 @@ public fun shouldConfirmScanEvent(
  * the native caller which side effect to run. The same detection can
  * legitimately cause two phase moves in one call: an unconditional
  * `SENSING -> EVENT_FOUND` immediately followed by threshold-confirm into
- * `RECORDING`, when the very first detection already meets the threshold
- * (reachable today only via the DEBUG `-beid-threshold-override 1` launch
- * argument) — in that case both [transitionedToEventFound] and
- * [confirmedEvent] are true and [resultingPhase] is `RECORDING`.
+ * `RECORDING`, when the very first detection already meets the threshold.
+ * In that case both [transitionedToEventFound] and [confirmedEvent] are true
+ * and [resultingPhase] is `RECORDING`.
  */
 public class ScanDetectionResult internal constructor(
     public val resultingPhase: ScanPhaseKind,

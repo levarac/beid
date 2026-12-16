@@ -157,6 +157,7 @@ class EventJoinCoordinator internal constructor(
     checkpointDispatcher: CoroutineDispatcher = Dispatchers.IO,
     checkpointPersistence: ((SessionCheckpoint) -> Unit)? = null,
     private val checkpointRuntimeOwner: SessionCheckpointRuntimeOwner = ProcessSessionCheckpointRuntimeOwner,
+    private val eventConfirmThreshold: Int = BeidConfig.eventConfirmThreshold,
     /** Read by MainActivity to hand the Records screens the same store (beid#722 wiring). */
     internal val sigilPresenceStore: SigilPresenceStore? = null,
     private val sigilPresenceTokenSource: SigilPresenceTokenSource = SecureRandomSigilPresenceTokenSource(),
@@ -1064,7 +1065,7 @@ class EventJoinCoordinator internal constructor(
             coPresentDeviceCount = accounting.coPresentDeviceCount,
             distinctDeviceCount = accounting.distinctDeviceCount,
             distinctDeviceCountChanged = distinctDeviceCountChanged,
-            eventConfirmThreshold = BeidConfig.eventConfirmThreshold,
+            eventConfirmThreshold = eventConfirmThreshold,
         )
         onPhaseDecided(previousPhase)
         // The proof identity and range can change even when the aggregate is full.
