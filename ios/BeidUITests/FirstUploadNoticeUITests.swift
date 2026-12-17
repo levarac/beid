@@ -105,12 +105,16 @@ final class FirstUploadNoticeUITests: XCTestCase {
         let close = app.buttons["firstUpload.close"]
         // The largest text fills multiple screens. Use full-page swipes
         // and keep both complete controls inside the visible viewport.
-        for _ in 0..<5 where !close.isHittable {
+        let allow = app.buttons["firstUpload.continue"]
+        for _ in 0..<5 {
+          let viewport = notice.frame
+          if close.isHittable && allow.isHittable &&
+            viewport.contains(close.frame) && viewport.contains(allow.frame) { break }
           notice.swipeUp(velocity: .fast)
         }
-        XCTAssertTrue(notice.frame.contains(close.frame))
-        XCTAssertTrue(notice.frame.contains(app.buttons["firstUpload.continue"].frame))
         attach("notice-AX5-choices")
+        XCTAssertTrue(notice.frame.contains(close.frame))
+        XCTAssertTrue(notice.frame.contains(allow.frame))
       }
       XCTAssertTrue(app.buttons["firstUpload.close"].isHittable)
       XCTAssertTrue(app.buttons["firstUpload.continue"].isHittable)
