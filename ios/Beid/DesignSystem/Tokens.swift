@@ -39,9 +39,9 @@ enum DS {
     static let surfaceTile = SwiftUI.Color(.tile)
     /// "Detected" bars in charts. Library `chart-muted`.
     static let chartDetected = SwiftUI.Color(.chartMuted)
-    /// Secondary text on an ink ground. Library `on-ink/sub`.
+    /// Secondary text and past windows with detections on ink. Library `on-ink/sub`.
     static let textSecondaryOnInk = SwiftUI.Color(.onInkSub)
-    /// Dividers, graph rings and future-window bars on an ink ground.
+    /// Dividers, graph rings and empty or future window bars on ink.
     /// Library `on-ink/line`.
     static let strokeHairlineOnInk = SwiftUI.Color(.onInkLine)
     /// Detected-only (idle) graph nodes on an ink ground. Library
