@@ -79,7 +79,7 @@ final class FirstUploadNoticeUITestFixture {
     guard let bundle = Bundle(url: configurationBundle),
       let runtime = ReportSubmissionRuntime.makeIfEnabled(
         bundle: bundle, eventSigningCryptography: cryptography,
-        definitionProvider: FirstUploadFixtureSavedRecordsOnly(), store: reportStore,
+        definitionProvider: SavedRecordsOnlyFixtureProvider(), store: reportStore,
         noticeDefaults: defaults, allowInsecureLoopbackForTests: true
       ) else { throw CocoaError(.fileReadCorruptFile) }
     let engine = NearbyJoinUITestEngine()
@@ -145,12 +145,6 @@ private func fixtureHex(_ bytes: ExportedKotlinPackages.kotlin.ByteArray) -> Str
   (0..<Int(bytes.size)).map { index in
     String(format: "%02x", UInt8(bitPattern: bytes[Int32(index)]))
   }.joined()
-}
-
-private final class FirstUploadFixtureSavedRecordsOnly: EventDefinitionContextProvider {
-  func resolve(eventIdHex: String, completion: @escaping (VerifiedSubmissionDefinition?) -> Void) {
-    completion(nil)
-  }
 }
 
 private final class FirstUploadFixtureNoSigning: SensingCryptography {

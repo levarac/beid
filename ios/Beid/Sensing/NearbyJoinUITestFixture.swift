@@ -8,6 +8,13 @@ import BeidSharedKit
 import Security
 import SwiftUI
 
+/// Permit only a fixture's saved configuration. Never query the live registry.
+final class SavedRecordsOnlyFixtureProvider: EventDefinitionContextProvider {
+  func resolve(eventIdHex: String, completion: @escaping (VerifiedSubmissionDefinition?) -> Void) {
+    completion(nil)
+  }
+}
+
 /// A seeded receiver snapshot and recording native effects for beid#579.
 /// The card, Button, tap helper, permission callback, and shared issuer remain
 /// production code. This fixture does not exercise BLE or registry transport.
@@ -75,6 +82,17 @@ enum NearbyJoinUITestFixture {
     } else {
       deviceSecretStore = .shared
     }
+    let cryptography = BarnardSensingCryptography(deviceSecretStore: deviceSecretStore)
+    var submission: ReportSubmissionRuntime?
+    if arguments.contains("-beid-nearby-sending-choice") {
+      guard let defaults = UserDefaults(suiteName: "nearby-ui-\(UUID().uuidString)") else {
+        preconditionFailure("Expected isolated sending permission")
+      }
+      submission = ReportSubmissionRuntime.makeIfEnabled(
+        eventSigningCryptography: cryptography, definitionProvider: SavedRecordsOnlyFixtureProvider(),
+        fileURL: directory.appendingPathComponent("submissions.json"), noticeDefaults: defaults
+      )
+    }
     let coordinator = SensingCoordinator(
       windowReportStore: WindowReportStore(fileURL: directory.appendingPathComponent("windows.json")),
       selfProofStore: SelfProofStore(fileURL: directory.appendingPathComponent("proofs.json")),
@@ -82,7 +100,8 @@ enum NearbyJoinUITestFixture {
       bindingRecordStore: BindingRecordStore(fileURL: directory.appendingPathComponent("bindings.json")),
       sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: directory.appendingPathComponent("aggregate.json")),
       unsentWindowLedgerRuntime: nil,
-      sensingCryptography: BarnardSensingCryptography(deviceSecretStore: deviceSecretStore),
+      sensingCryptography: cryptography,
+      reportSubmissionRuntime: submission,
       eventJoinControl: engine,
       nearbyDiscoveryStore: store,
       participantRelayControl: engine

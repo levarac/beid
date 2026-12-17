@@ -65,7 +65,7 @@ final class NearbyJoinUITests: XCTestCase {
   func testOnlyJoinButtonJoinsItsVerifiedEventExactlyOnce() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture"]
+    app.launchArguments = ["-beid-ui-test", "-beid-nearby-join-fixture", "-beid-nearby-sending-choice"]
     app.launchBeid()
 
     app.buttons["Continue"].tap()
@@ -86,6 +86,15 @@ final class NearbyJoinUITests: XCTestCase {
     app.staticTexts["Sample gathering"].tap()
     XCTAssertEqual(receipt.label, "joins=0 event=none", "The card body must not join")
     card.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.30)).tap()
+
+    let notice = app.scrollViews["firstUpload.notice"]
+    notice.assertExists()
+    app.buttons["firstUpload.continue"].assertHittable()
+    XCTAssertEqual(receipt.label, "joins=0 event=none")
+    let top = notice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01))
+    let bottom = notice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+    top.press(forDuration: 0.1, thenDragTo: bottom)
+    notice.assertDisappears()
 
     // This value changes only when the native engine seam receives a capability.
     // Entering .sensing before permissions complete is not a successful join.
@@ -452,9 +461,8 @@ final class NowNavigationUITests: XCTestCase {
     app.buttons["home.pending-fixture.advance1"].tap()
     XCTAssertTrue(notice.waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["NOT SENT YET"].exists)
-    XCTAssertTrue(app.staticTexts[
-      "Part of your Record is saved on this device but not sent yet. With your permission, beid tries to send it when the app is open and online."
-    ].exists)
+    let message = "Part of your Record is saved on this device but not sent yet. With your permission, beid tries to send it when the app is open and online."
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", message)).firstMatch.exists)
     capture("Now-unsent-records")
     let accept = app.buttons["home.pending-fixture.accept"]
     accept.assertHittable()
