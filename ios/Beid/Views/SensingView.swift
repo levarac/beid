@@ -108,6 +108,7 @@ struct NearbyEventCardListPresentation {
 
 /// Prejoin discovery, with manual event-code entry when needed.
 struct SensingView: View {
+  @StateObject private var sendingChoice = JoinObservationChoice()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ObservedObject private var sensing: SensingCoordinator
   /// beid#464. nil on preview paths, which have no preflight to show.
@@ -193,6 +194,7 @@ struct SensingView: View {
     // per-screen motif accents (DESIGN.md §5). The radar rings use this
     // tint through `.tint.opacity(...)`.
     .tint(DS.Color.actionPrimary)
+    .observationChoice(sendingChoice, sensing: sensing)
     .onAppear { pulse = !reduceMotion }
     .safeAreaInset(edge: .bottom) {
       if isPreJoin {
@@ -354,7 +356,7 @@ struct SensingView: View {
 
   private func nearbyEventCard(_ card: NearbyEventCard, selected: Bool) -> some View {
     Button {
-      joinNearbyEventTapped(card)
+      sendingChoice.ask(sensing) { joinNearbyEventTapped(card) }
     } label: {
       BeidPanel {
         VStack(alignment: .leading, spacing: DS.Space.s) {

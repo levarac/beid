@@ -16,11 +16,10 @@ extension EnvironmentValues {
 }
 
 /// Account screen 10. H1 removes all wallet rows in v1.1; Bluetooth,
-/// Organizer tools, privacy, support and the existing sensing routes remain.
+/// sharing choices, privacy and support precede the organizer-only section.
 struct AccountSheetView: View {
   private enum Destination: Hashable {
     case organizerTools
-    case pastEvents
     case aboutSensing
   }
 
@@ -36,13 +35,6 @@ struct AccountSheetView: View {
       List {
         AccountBluetoothRow(monitor: coordinator.bluetoothMonitor, relayNote: relayNoteText)
         Section {
-          NavigationLink(organizerToolsLabel, value: Destination.organizerTools)
-            .accessibilityLabel("Organizer tools")
-
-          // Row removal is a separate decision in beid#852.
-          NavigationLink(pastEventsLabel, value: Destination.pastEvents)
-            .accessibilityLabel("Past events")
-
           NavigationLink("About sensing", value: Destination.aboutSensing)
             .accessibilityIdentifier("account.aboutSensing")
             .accessibilityLabel("About sensing")
@@ -50,11 +42,11 @@ struct AccountSheetView: View {
           Link("Privacy Policy", destination: URL(string: "https://levarac.org/privacy")!)
             .accessibilityIdentifier("account.privacy-policy")
         }
-        // Account Join retains the existing event-code route.
-        // Sensing ends through STOP SENSING in the details opened from Now.
-        EventMembershipSections(sensingCoordinator: coordinator.sensingCoordinator)
-        if let diagnostics {
-          ShareDiagnosticsSection(diagnostics: diagnostics)
+        Section {
+          ObservationSendingRow(sensing: coordinator.sensingCoordinator)
+          if let diagnostics {
+            DiagnosticsDisclosureLink(diagnostics: diagnostics)
+          }
         }
         // beid#466: export a frozen snapshot only after the user's action.
         Section {
@@ -65,16 +57,21 @@ struct AccountSheetView: View {
         } footer: {
           Text("Includes app version, recent states and failure reasons from this app session. Choose who to share it with.")
         }
+        Section {
+          NavigationLink(organizerToolsLabel, value: Destination.organizerTools)
+            .accessibilityLabel("Organizer tools")
+        }
       }
       .listStyle(.insetGrouped)
+      .toolbarBackground(.hidden, for: .navigationBar)
       .environment(\.defaultMinListRowHeight, AccountSheetHitTarget.minimum)
       .navigationTitle("Account")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar(.visible, for: .navigationBar)
       .toolbar {
         if path.isEmpty {
-          ToolbarItem(placement: .confirmationAction) {
-            Button(role: .confirm, action: dismissAccount)
+          ToolbarItem(placement: .topBarLeading) {
+            Button(role: .close, action: dismissAccount)
           }
         }
       }
@@ -85,7 +82,7 @@ struct AccountSheetView: View {
           .accessibilityIdentifier("account.version.value")
           .frame(maxWidth: .infinity)
           .padding(.vertical, DS.Space.s)
-          .background(DS.Color.surfaceCanvas)
+          .background(DS.Color.accountBackground)
       }
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
@@ -93,50 +90,16 @@ struct AccountSheetView: View {
           OrganizerToolsView(blocksSheetDismissal: $venueBroadcastBlocksDismissal)
             .beidScreenBackground(DS.Color.surfaceCanvas)
             .navigationTitle(organizerToolsLabel)
-        case .pastEvents:
-          PastEventsView(
-            sensingCoordinator: coordinator.sensingCoordinator,
-            proofStore: coordinator.proofStore,
-            onRejoin: { code in
-              Task { @MainActor in
-                await coordinator.rejoinPastEventResolvingCanonicalId(code: code)
-              }
-            }
-          )
-          .beidScreenBackground(DS.Color.surfaceCanvas)
         case .aboutSensing:
           AboutSensingView()
         }
       }
     }
-    .background(DS.Color.surfaceCanvas)
+    .background(DS.Color.accountBackground)
     .presentationDetents([.large])
     .interactiveDismissDisabled(venueBroadcastBlocksDismissal)
     .sheet(item: $supportShareItem) { item in
       SupportShareSheet(item: item)
-    }
-    // A custom `Binding`, not `$coordinator.eventCodeEntrySheetPresented`
-    // directly: swipe-to-dismiss writes `false` through whatever binding
-    // `.sheet(isPresented:)` was given, and only this `set` closure runs
-    // synchronously with that exact write. An `.onChange(of:)` observing the
-    // same property instead reacts to the write *after* SwiftUI schedules
-    // it — a stale lookup resuming on the main actor in that gap would still
-    // see the old, not-yet-cancelled generation and could join anyway
-    // (beid#258 P1-1 round-3 fix; the explicit Cancel button in
-    // `EventCodeEntrySheetView` below cancels directly in its own action
-    // closure instead, since it never writes through this binding at all).
-    .sheet(isPresented: Binding(
-      get: { coordinator.eventCodeEntrySheetPresented },
-      set: { isPresented in
-        if !isPresented {
-          coordinator.cancelPendingAccountSheetJoinAttempt()
-        }
-        coordinator.eventCodeEntrySheetPresented = isPresented
-      }
-    )) {
-      EventCodeEntrySheetView()
-        .environmentObject(coordinator)
-        .beidFormSheetSizing()
     }
   }
 
@@ -153,14 +116,6 @@ struct AccountSheetView: View {
     )
   }
 
-  private var pastEventsLabel: String {
-    String(
-      localized: "account.pastEvents.label",
-      defaultValue: "Past events",
-      comment: "Account row opening previously joined events, including the rejoin action."
-    )
-  }
-
   private var relayNoteText: String {
     String(
       localized: "account.bluetooth.relayNote",
@@ -173,6 +128,54 @@ struct AccountSheetView: View {
   }
 
 
+}
+
+private struct ObservationSendingRow: View {
+  @ObservedObject var sensing: SensingCoordinator
+  @State private var showingNotice = false
+
+  var body: some View {
+    if sensing.canConfigureReportSending {
+      Toggle("Send observations", isOn: Binding(
+        get: { sensing.hasReportSendingPermission },
+        set: { requested in
+          if requested {
+            showingNotice = true
+          } else {
+            sensing.withdrawSendingPermission()
+          }
+        }
+      ))
+      .accessibilityIdentifier("account.observations.toggle")
+      .sheet(isPresented: $showingNotice) {
+        FirstUploadNoticeView(joining: false) { allow in
+          if allow { sensing.resolveSendingChoiceAtJoin(allow: true) }
+          showingNotice = false
+        }
+      }
+    }
+  }
+}
+
+struct DiagnosticsDisclosureLink: View {
+  @ObservedObject var diagnostics: DiagnosticsController
+
+  var body: some View {
+    if diagnostics.canUpload || diagnostics.isOptedIn {
+      NavigationLink {
+        List { ShareDiagnosticsSection(diagnostics: diagnostics) }
+          .navigationTitle("Share diagnostics")
+          .navigationBarTitleDisplayMode(.inline)
+      } label: {
+        HStack {
+          Text("Share diagnostics")
+          Spacer()
+          if diagnostics.isOptedIn { Text("On") } else { Text("Off") }
+        }
+      }
+      .accessibilityIdentifier("diagnostics.details")
+    }
+  }
 }
 
 private struct ShareDiagnosticsSection: View {
@@ -206,12 +209,12 @@ private struct ShareDiagnosticsSection: View {
   private var disclosure: some View {
     Group {
       Text("Sharing is optional and starts off. Levarac compares reports from devices with sharing on to understand what those devices observed over Bluetooth.")
-      Text("While sharing is on, beid periodically asks Levarac for a key, even when reports are paused. Everyone sharing in the same one-hour period gets the same key. Periods start on the hour in UTC. Levarac can use it to match temporary names to the Bluetooth IDs it receives. Levarac schedules the key for deletion 24 hours after the period ends. Cloudflare backups can restore it for up to 30 more days.")
+      Text("When you turn sharing on or reopen beid, it asks Levarac for the current hour’s key. It asks again each hour while open and may retry about every 30 seconds while reports are paused. Everyone sharing in the same one-hour period gets the same key. Periods start on the hour in UTC. Levarac can use it to match temporary names to the Bluetooth IDs it receives. Levarac schedules the key for deletion 24 hours after the period ends. Cloudflare backups can restore it for up to 30 more days.")
         .accessibilityIdentifier("account.diagnostics.disclosure")
       Text("Beid sends a diagnostic ID, temporary names for its own Bluetooth IDs and when each is valid, and temporary names for nearby devices’ Bluetooth IDs, even if those devices have sharing off. It reports when you join or leave an event, when scanning or broadcasting starts or stops, and when you tap Stop. Reports include when nearby devices appear or disappear, signal strength, Bluetooth read results, and details about relays, recording and the radar.")
-      Text("Beid also sends the device model, system version, app build and version of its code, how far the device clock is off and how certain that estimate is, whether the app is in use or in the background, and counts of missed events. Cloudflare handles your IP address when you connect.")
-      Text("Sharing continues until you turn it off. Each hourly period uses new diagnostic IDs and temporary names. Unsent reports expire on this device when the period ends or 24 hours after their first recorded event, whichever comes first.")
-      Text("Turning sharing off clears pending reports and your diagnostic ID from this device. If sharing was active in the current period, turning it back on takes effect in the next period. For each period you shared in, beid keeps a hash of the period ID on this device for at least a day. Beid checks for expired hashes to remove when it registers for a later period. A report already being sent may still arrive. Levarac schedules reports for deletion 90 days after receiving them.")
+      Text("Beid also sends the device model, system version, app build and version of its code, how far the device clock is off and how certain that estimate is, whether the app is in use or in the background, and counts of missed events. While diagnostics are active, beid asks the observation operator for the time every few minutes, even outside events. This can also happen during background Bluetooth activity. The operator sees your IP address. Cloudflare handles your IP address when you connect.")
+      Text("Sharing continues until you turn it off. Each hourly period uses new diagnostic IDs and temporary names. The app stops starting uploads for that period when it ends. It clears unsent reports then or when it next runs. It also discards reports over 24 hours old when it checks the queue. Public observations from the same event may link reports across hours.")
+      Text("Turning sharing off clears pending reports and your diagnostic ID from this device. If sharing was active in the current period, turning it back on takes effect in the next period. For each period you shared in, beid keeps a hash of the period ID on this device for at least a day. Beid checks for expired hashes to remove when it registers for a later period. Until then the hashes can reveal which hours you shared in. A report already being sent may still arrive. Levarac schedules reports for deletion 90 days after receiving them.")
     }
     .foregroundStyle(DS.Color.textSecondary)
   }
@@ -358,64 +361,6 @@ private struct AccountBluetoothRow: View {
     }
     .frame(minHeight: AccountSheetHitTarget.minimum)
   }
-}
-
-/// Sheet wrapper around `EventCodeEntryView` (in `.accountSheet` mode) for
-/// the Account sheet's "Join event" action. Unlike `EventCodeEntryView`'s
-/// onboarding usage, success here just dismisses the sheet — it does not
-/// advance `coordinator.screen`. This nested task uses a system title and
-/// Cancel in its toolbar.
-private struct EventCodeEntrySheetView: View {
-  @EnvironmentObject private var coordinator: AppCoordinator
-
-  var body: some View {
-    NavigationStack {
-      EventCodeEntryView(mode: .accountSheet)
-        .navigationTitle("Enter event code")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel", role: .cancel) {
-              // Direct property write, not through AccountSheetView's
-              // custom cancelling `Binding` — cancel synchronously here too
-              // (beid#258 P1-1 round-3 fix).
-              coordinator.cancelPendingAccountSheetJoinAttempt()
-              coordinator.eventCodeEntrySheetPresented = false
-            }
-          }
-        }
-    }
-    .tint(DS.Color.actionPrimary)
-  }
-}
-
-/// "Join event" row for `AccountSheetView`. `AppCoordinator` holds its
-/// sensing coordinator as a plain `let` and does not re-publish changes to
-/// its state. Observe it here so the row follows `canSelectEventToJoin`:
-/// enabled while idle and disabled during a live session. STOP enables it
-/// again even though `joinedEventCode` remains set.
-private struct EventMembershipSections: View {
-  @EnvironmentObject private var coordinator: AppCoordinator
-  @ObservedObject var sensingCoordinator: SensingCoordinator
-
-  var body: some View {
-    Section {
-      Button(joinEventLabel) {
-        BeidDesign.haptic()
-        coordinator.openEventCodeEntryFromAccountSheet()
-      }
-      .disabled(!sensingCoordinator.canSelectEventToJoin)
-    }
-  }
-
-  private var joinEventLabel: String {
-    String(
-      localized: "account.joinEvent.label",
-      defaultValue: "Join event",
-      comment: "Menu row in the Account sheet that opens the manual event-code entry form. Distinct from that form's own submit button, which is also labeled \"Join event\" in English but is a separate translation unit and may need different wording in other languages."
-    )
-  }
-
 }
 
 #Preview {

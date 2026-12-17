@@ -453,7 +453,7 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertTrue(notice.waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["NOT SENT YET"].exists)
     XCTAssertTrue(app.staticTexts[
-      "Part of your Record is saved on this device but not sent yet. beid sends it when the app is open and online."
+      "Part of your Record is saved on this device but not sent yet. With your permission, beid tries to send it when the app is open and online."
     ].exists)
     capture("Now-unsent-records")
     let accept = app.buttons["home.pending-fixture.accept"]
@@ -669,16 +669,48 @@ final class NowNavigationUITests: XCTestCase {
   func testEmptyPastEventsKeepsItsExplanation() {
     launchHome(["-beid-home-frame-04b"])
     app.buttons["home.account"].tap()
-    let pastEvents = app.buttons["Past events"]
-    pastEvents.assertHittable()
-    pastEvents.tap()
-    app.staticTexts["No past events yet."].assertHittable()
-    let explanation = app.staticTexts["Only events you have a saved record for are listed here."]
-    explanation.assertHittable()
-    XCTAssertEqual(app.staticTexts.matching(NSPredicate(
-      format: "label == %@", "Only events you have a saved record for are listed here."
-    )).count, 1)
-    capture("past-events-empty")
+    let close = app.navigationBars["Account"].buttons["Close"]
+    close.assertHittable()
+    let accountRows = app.collectionViews.firstMatch
+    let organizer = app.buttons["Organizer tools"]
+    for _ in 0..<8 where !organizer.isHittable { accountRows.swipeUp() }
+    organizer.assertHittable()
+    XCTAssertFalse(app.buttons["Past events"].exists)
+    XCTAssertFalse(app.buttons["Join event"].exists)
+    close.tap()
+
+    app.openRecordsByEvent()
+    app.staticTexts["No records yet"].assertHittable()
+    let message = "Saved records appear here after sensing."
+    app.staticTexts[message].assertHittable()
+    XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", message)).count, 1)
+    XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.past-event.")).count, 0)
+    capture("records-by-event-empty")
+  }
+
+  func testRecordsByEventRejoinsSavedEventWithoutTypingCode() {
+    // The sealed presentation fixture seeds the same saved events while
+    // leaving the join slot idle so Rejoin is available.
+    launchHome([
+      "-beid-home-frame-04", "-beid-now-capture-sealed",
+      "-firstUploadNotice.continued.v1_1", "NO",
+    ])
+    app.openRecordsByEvent()
+    let event = app.buttons["home.past-event.DEVCON-BANGKOK"]
+    event.scrollToHittable(in: app, within: app.scrollViews["records.events"])
+    event.tap()
+    app.staticTexts["event-detail.heading"].assertExists()
+    let rejoin = app.buttons["event-detail.rejoin"]
+    rejoin.assertHittable()
+    XCTAssertTrue(rejoin.isEnabled)
+    rejoin.tap()
+    XCTAssertFalse(app.textFields["Event code"].exists)
+    let notNow = app.buttons["firstUpload.close"]
+    notNow.assertHittable()
+    XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
+    notNow.tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    XCTAssertFalse(app.textFields["Event code"].exists)
   }
 
   func testRecordsGridHasOneAttendancePerEventAndKeepsSessions() {

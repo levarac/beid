@@ -26,7 +26,7 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
   // MARK: - Event-code entry
 
   /// Typing, rotating and resizing with the keyboard up keeps the typed code,
-  /// a shown error, the nested sheet and Join, at default and largest text.
+  /// a shown error, the form sheet and Join, at default and largest text.
   func testEventCodeSheetKeepsTextErrorAndJoinAcrossRotationAndResize() throws {
     for textSize in [nil, largestText] {
       try XCTContext.runActivity(named: "Text size \(textSize ?? "default")") { _ in
@@ -38,11 +38,15 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
   private func exerciseEventCodeSheet(textSize: String?) throws {
     let tag = textSize == nil ? "default" : "ax5"
     launchToNow([
-      "-beid-adaptive-continuity", "-beid-code-entry-progress-fixture", "-beid-code-entry-layout-fixture",
+      "-beid-adaptive-continuity", "-beid-now-standby-fixture",
+      "-beid-code-entry-progress-fixture", "-beid-code-entry-layout-fixture",
+      "-firstUploadNotice.continued.v1_1", "YES",
     ], textSize: textSize)
     let account = openAccount()
     let accountSheet = sheetFrame(of: account)
-    openJoinEvent()
+    account.buttons["Close"].tap()
+    account.assertDisappears()
+    openHomeCodeEntry()
     let bar = app.navigationBars["Enter event code"]
     let field = app.textFields["Event code"]
     let join = app.buttons["eventCode.join"]
@@ -50,7 +54,7 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
     assertFormSheet(codeSheet, context: "event code")
     if isRegularWidth {
       XCTAssertEqual(codeSheet.width, accountSheet.width, accuracy: 1,
-                     "Nested event-code entry uses the same form size as Account")
+                     "Event-code entry uses the same form size as Account")
     }
 
     revealKeyboard(for: field)
@@ -81,9 +85,6 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
 
     bar.buttons["Cancel"].tap()
     bar.assertDisappears()
-    app.navigationBars["Account"].buttons["Done"].assertHittable()
-    app.navigationBars["Account"].buttons["Done"].tap()
-    app.navigationBars["Account"].assertDisappears()
     app.buttons["home.account"].assertHittable()
     app.terminate()
   }
@@ -125,15 +126,14 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
   // MARK: - Account sheet
 
   /// Account is a form sheet whose rows stay readable; its nested routes and
-  /// Done survive rotation and window changes.
+  /// Close survive rotation and window changes.
   func testAccountFormSheetKeepsNestedRouteAcrossRotationAndResize() throws {
     launchToNow(["-beid-adaptive-continuity"], textSize: nil)
     let bar = openAccount()
     let sheet = sheetFrame(of: bar)
     assertFormSheet(sheet, context: "Account")
     capture("account-root")
-    let organizer = app.buttons["Organizer tools"]
-    organizer.assertHittable()
+    let organizer = scrollToOrganizerTools()
     XCTAssertLessThanOrEqual(organizer.frame.width, 600 + 1, "Account rows stay within the readable width")
 
     organizer.tap()
@@ -153,10 +153,10 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
       capture("account-organizer-\(command)")
     }
     organizerBar.buttons.firstMatch.tap()
-    bar.buttons["Done"].assertHittable()
+    bar.buttons["Close"].assertHittable()
     // The system may re-fit the form after rotation; it stays a form sheet.
     assertFormSheet(sheetFrame(of: bar), context: "Account after returning")
-    bar.buttons["Done"].tap()
+    bar.buttons["Close"].tap()
     bar.assertDisappears()
     app.buttons["home.account"].assertHittable()
   }
@@ -172,7 +172,7 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
                 textSize: nil)
     let account = openAccount()
     let accountSheet = sheetFrame(of: account)
-    app.buttons["Organizer tools"].tap()
+    scrollToOrganizerTools().tap()
     app.buttons["organizer.venueBroadcast"].assertHittable()
     app.buttons["organizer.venueBroadcast"].tap()
     let scan = app.buttons["Scan QR code"]
@@ -360,16 +360,28 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
     account.assertHittable()
     account.tap()
     let bar = app.navigationBars["Account"]
-    bar.buttons["Done"].assertHittable()
+    bar.buttons["Close"].assertHittable()
     return bar
   }
 
-  private func openJoinEvent() {
-    let joinEvent = app.buttons["Join event"]
+  private func scrollToOrganizerTools() -> XCUIElement {
+    let organizer = app.buttons["Organizer tools"]
     let list = app.collectionViews.firstMatch
-    for _ in 0..<8 where !joinEvent.isHittable { list.swipeUp() }
-    joinEvent.assertHittable()
-    joinEvent.tap()
+    for _ in 0..<8 where !organizer.isHittable { list.swipeUp() }
+    organizer.assertHittable()
+    return organizer
+  }
+
+  private func openHomeCodeEntry() {
+    let now = app.scrollViews["home.now"]
+    for step in ["fixture.now.advance29", "fixture.now.advance1"] {
+      let advance = app.buttons[step]
+      advance.scrollToHittable(in: app, within: now)
+      advance.tap()
+    }
+    let entry = app.buttons["home.enter-code"]
+    entry.scrollToHittable(in: app, within: now)
+    entry.tap()
     app.navigationBars["Enter event code"].buttons["Cancel"].assertHittable()
   }
 

@@ -285,8 +285,8 @@ final class AppCoordinator: ObservableObject {
   /// Home's 04b code sheet. Closing it cancels a pending lookup, whatever
   /// closed it: swipe-to-dismiss writes `false` through the sheet's binding
   /// and runs no other code, so the cancellation lives on the write itself,
-  /// synchronously, as `AccountSheetView`'s custom binding does for its sheet
-  /// (PR #716 review). A completed join also closes it; the extra bump then
+  /// synchronously (PR #716 review). A completed join also closes it.
+  /// In that case the extra generation bump
   /// has no attempt left to supersede.
   @Published var homeEventCodeSheetPresented = false {
     didSet {
@@ -1162,6 +1162,9 @@ final class AppCoordinator: ObservableObject {
   /// `cancelPendingJoinAttempt`'s doc comment and `returnToBluetoothPermission`'s
   /// onboarding-side equivalent.
   func cancelPendingAccountSheetJoinAttempt() {
+    // Closing Home after a successful join also invalidates the lookup
+    // generation. Only an abandoned submission should cancel Not now.
+    sensingCoordinator.endSendingDeferralIfIdle()
     cancelPendingJoinAttempt()
   }
 
@@ -1236,7 +1239,10 @@ final class AppCoordinator: ObservableObject {
   /// like every other code join (`startSensingAfterSuccessfulJoin`).
   func rejoinPastEvent(code: String, canonicalEventIdHex: String? = nil) {
     guard sensingCoordinator.canSelectEventToJoin else { return }
-    guard attemptJoinEvent(code: code, canonicalEventIdHex: canonicalEventIdHex) == nil else { return }
+    guard attemptJoinEvent(code: code, canonicalEventIdHex: canonicalEventIdHex) == nil else {
+      sensingCoordinator.endSendingDeferralIfIdle()
+      return
+    }
     startSensingAfterSuccessfulJoin()
   }
 

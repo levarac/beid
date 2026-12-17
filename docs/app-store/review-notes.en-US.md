@@ -34,8 +34,8 @@
 > 3. On the Now tab, beid listens for nearby events over Bluetooth. With no venue nearby it reads
 >    "Listening." and, after about 30 seconds, "Not found yet." with an "Enter event code" button.
 >    Nothing is joined or recorded at this point.
-> 4. Tap "Enter event code" (or open Account, the person icon at the top right, then tap "Join event"),
->    enter the event code below and tap "Join event". The app verifies the event against a public
+> 4. Tap "Enter event code", enter the code below and tap "Join event". If asked about sending
+>    observations, choose "Not now" to join without uploading. The app checks the event against a public
 >    registry before joining, so this also demonstrates the network and verification path. It then
 >    shows the "Sensing" screen ("Listening for nearby devices…") and, with no other beid device
 >    nearby, stays there, the expected result described above. It will still not produce a record
@@ -52,14 +52,17 @@
 >
 > ### Data
 >
-> During events, beid uploads signed observations to the report server named in the event
-> definition. The server publishes accepted observations for verification. Each includes
+> With permission, beid sends saved and future signed observations across events to each
+> event’s operator. Turn off Send observations in Account to stop new uploads. Publication
+> can be delayed. Accepted observations are kept and become downloadable by anyone once
+> published through the public verification API. Each includes
 > a per-event signing public key, the phone’s rotating Bluetooth ID and those it heard, the
 > event ID, time, five-minute window number, definition digest and a session’s salted
 > commitment. They omit names, accounts, contact details, hardware and advertising IDs,
 > wallet addresses and coordinates. They are not used for tracking or advertising.
 >
-> Account → Share diagnostics is off by default. When on, beid requests an hourly key from
+> Sharing diagnostics is optional and off by default. When available, the join prompt and
+> Account offer Share diagnostics. When on, beid requests an hourly key from
 > Levarac and uploads a random diagnostic ID, temporary names for its own Bluetooth IDs
 > with validity periods and for nearby IDs, event and Bluetooth activity, timing, signal
 > strength, device model, OS version and app build. Levarac can match names to IDs it receives.

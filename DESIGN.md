@@ -189,7 +189,7 @@ prepared:
     WINDOWS").
   - 07: reads "SEALED · VERIFYING" (spec: "VERIFIED ON-CHAIN").
   - 09: still reads "TOKEN ID" and a STATUS value "Verified on-chain".
-  - 10 Account Sheet: the current code-entry row is **Join event**. The
+  - 10 Account Sheet: the Figma code-entry row is **Join event**. The
     frame also shows Bluetooth, How sensing works, What we send, a
     "VENUE · ORGANIZER" group (Broadcast this venue, Serve signed proofs),
     Disconnect wallet, and a "SENSEPROOF 1.0 · 4C99036" footer (the spec
@@ -643,9 +643,8 @@ Rules:
   session through listening, detection, recording and signal loss. Only its
   labels and measurements change with the phase. Page, navigation bar,
   status bar and tab bar remain light. Stop stays on the light page, outside
-  scrolling content, using the normal primary button. The Account sheet is
-  still ink as the layer being operated (maintainer decision 2026-11-24,
-  [beid#883](https://github.com/levarac/beid/issues/883)).
+  scrolling content, using the normal primary button. The iOS Account sheet
+  uses the system grouped background throughout (beid#1102).
 - **Black, white and grays only**, plus **three semantic colors, each with
   one meaning**: red = destructive / off, amber = verifying / pending,
   green = active / on.
@@ -1309,8 +1308,8 @@ static Figma geometry when fitting the available space or preserving actions.
   gradients on any surface the app draws. OS-drawn chrome the app does
   not draw itself (system alerts and confirmation dialogs, the keyboard,
   permission dialogs) is outside this rule, as in §12, so §2 rule 10's
-  standard containers stay usable. The Account sheet's background is not
-  in that carve-out: Flat 2b draws it in `ink`, so it is app-drawn.
+  standard containers stay usable. The iOS Account sheet extends its grouped
+  list background behind the navigation bar and footer (beid#1102).
 - MUST: Separation comes from 1px `line` hairlines and whitespace. The
   hairline sits on the **top** edge of each row; a list adds one extra
   bottom hairline after its last row. On `ink`, hairlines use
@@ -1342,9 +1341,8 @@ static Figma geometry when fitting the available space or preserving actions.
   and `BeidSecondaryButton` `.bordered`, both a `DS.Radius.control`
   rounded rectangle; Home's icon Scan button is a `.borderedProminent`
   circle. The scan-flow cover's presentation background is `surfaceCanvas`
-  (was `.regularMaterial`), and so is the Account sheet's (was the
-  OS-default sheet glass) — an interim value; #642 takes the sheet to
-  `ink` with its content. Home's Scan-button inset and Sensing's
+  (was `.regularMaterial`). Account uses `DS.Color.accountBackground`.
+  Home's Scan-button inset and Sensing's
   manual-entry inset are opaque `surfaceCanvas` with a 1px
   `strokeHairline` rule on their top edge (were `.background(.bar)`). No
   `#available(iOS 26, *)` branch remains (there were five); the
@@ -1678,7 +1676,7 @@ bundled type ramp and DS insets. This is an explicit adjustment from the old
 Figma-only empty-block title convention; native navigation, menus and buttons
 keep their OS behavior.
 
-Callers cover Records (both groupings), Past events, nearby-event search,
+Callers cover Records (both groupings), nearby-event search,
 Event detail's empty records, Session measurements/artwork/time bands/reports,
 missing Report detail, Record delivery/receipt/result sections, empty or
 unreadable saved venue packs, Venue broadcast before a pack is loaded, and
@@ -2178,12 +2176,13 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   pending-dot notice above Now's current content appears only after a send
   attempt has failed or an item has waited more than 60 seconds. It says
   "NOT SENT YET" / "Part of your Record is saved on this device but not sent
-  yet. beid sends it when the app is open and online." It follows the clock
+  yet. With your permission, beid tries to send it when the app is open and
+  online." It follows the clock
   notice's hairline and typography style, includes pending captures and
   retryable submissions, and disappears once none qualify. Accepted records
   and terminal failures never keep it visible. The completion text
   "You can close the app" remains unchanged: records stay on the device and
-  sending retries when the app is next open and online. Empty state (04b)
+  beid retries with permission when the app is next open and online. Empty state (04b)
   follows the §3 do/don't. **[iOS-only as
   written — no Android counterpart. `Screen.kt`'s own comment: `EventJoin`
   "stands in for iOS's `.home`, since Android has no post-onboarding
@@ -2284,30 +2283,46 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   §17 C).
 - **Account (10)**: a full-height `.sheet` containing one `NavigationStack`.
   The root uses the system navigation bar with the inline title **Account**
-  and a **Done** toolbar button in `.confirmationAction`; Done dismisses
-  the sheet. Pushed destinations use that same stack and the native Back
+  and a leading system **Close** button. Dismissal saves no form. Pushed destinations use that same stack and the native Back
   button. The `.large` detent belongs to the stack and stays fixed across
-  pushes and pops (beid#851 / #873; `ios/Beid/Views/AccountSheetView.swift:98`).
+  pushes and pops (beid#851 / #873, `ios/Beid/Views/AccountSheetView.swift`).
   The 1.1 screen specification draws the Account sheet at the medium
   detent; the shipped `.large` detent is the intended behavior (maintainer
   decision 2026-12-11, §17 C).
   Native `List` / `Section` / `NavigationLink` rows replace the drawn arrows,
   row dividers and overlay Done (maintainer decision 2026-11-24, beid#839).
   Navigation chrome follows Apple's [toolbar guidance](https://developer.apple.com/design/human-interface-guidelines/toolbars):
-  the system draws the navigation title, trailing action and Back control.
+  the system draws the navigation title, leading Close and Back controls.
   The system list supplies row spacing, separators and typography; this
   supersedes the Account-specific ink rows and custom menu typography in
   the older Flat 2b specification. The version remains a bottom inset.
-  Bluetooth, Organizer tools, Past events, About sensing, Privacy Policy,
-  Join event and Share support information retain their order and behavior.
-  Row removals belong to beid#852 and are not part of this navigation change.
+  The grouped background extends under the navigation bar and version inset.
+  Show Bluetooth, About sensing, Privacy Policy, the sharing choices and
+  Share support information. Keep Organizer tools alone in the last section.
+  Enter an event code on Now when discovery offers the fallback. Under
+  Records, choose By event and open an event with a saved code to rejoin.
+  Neither route needs a duplicate Account row (beid#1102).
+
+  On iOS, **Send observations?** follows a participant's Join action before
+  sensing starts unless this installation already has permission. Both
+  **Not now** and dismissal continue the join and leave observations local.
+  Keep the send-time prompt for pending data. Name the recipient, the scope
+  across events, what becomes public and when, and the limits on deletion.
+  Place Learn more and Privacy Policy in the first view. Pin the actions at
+  standard sizes. At accessibility sizes keep them in the scrolling content.
+  Allow sending never opts anyone into diagnostics. Keep Send observations
+  as one Account switch. Turning it off stops new sends and receipt checks.
+  A transfer already in flight may arrive. Ask again before enabling it.
+  The separate Share diagnostics row shows its state and opens the same
+  disclosure and switch from the join prompt and Account. Hide new opt-ins
+  until the receiver is available. Preserve the ability to turn sharing off.
   Every screen under Account has exactly one title, drawn by the system
   navigation bar in the system font. Use inline titles by default and large
   titles for long-form reading pages such as **About sensing** and
   **What we send**. The body never repeats the navigation title. Reserve
   the display style for state headlines and full-page onboarding. Section
   labels keep their usual styles.
-  The root sheet uses the inline **Account** title and system Done. Pushed
+  The root sheet uses the inline **Account** title and system Close. Pushed
   screens use a system title and native Back. Task sheets use a short inline
   title and system Cancel or Close. **Enter event code**, **Organizer tools**
   and **Venue broadcast** share the same inset between the inline bar and
@@ -2438,7 +2453,7 @@ owners. Caps bound readable content; they do not force a pane count.
 | Welcome, Bluetooth permission/off/denied | Centered 600-point state column with CTA inside the column | Compact body scrolls above pinned CTA; verify short windows and AX text |
 | Signal lost, Can't join | Readable state content with accessible recovery action | Keep recovery semantics; the existing 220-point heading cap belongs to **Can't join**, not live Sensing; changing it is a separate visible-layout slice |
 | Clock notice | Keep the system alert and its pending-join owner | Preserve the alert and recovery action across resizing |
-| Account, Organizer tools, About sensing, Past events | Form-sized sheet, same navigation stack, readable rows within 600 pt | Keep modal and nested route; preserve ink treatment and standard dismissal |
+| Account, Organizer tools, About sensing, Share diagnostics | Form-sized sheet, same navigation stack, readable rows within 600 pt | Keep modal and nested route; preserve ink treatment and standard dismissal |
 | Privacy policy | Keep the existing external link and system browser presentation | The link is not a native sheet destination; retain the return path to Account |
 | Event-code entry | Form-sized sheet with field and CTA in one keyboard-safe column | Keep entry and validation state; standard cancel action |
 | Venue broadcast / signed serving (#1043) | One readable column inside the form sheet, including on iPad. Keep the verified event, current broadcast permit end, remaining time and reported Bluetooth state before Scan/Paste and technical details. | Keep the same order on iPhone and after rotation or text resizing. The primary action stays outside the scroll view when a pack is checked or a broadcast is requested. |
@@ -2466,8 +2481,8 @@ stacked 600-point column. One `AnyLayout` switches the arrangement so both
 views keep their identity, and Done stays in the navigation bar outside
 either pane. The live joined panel on Now is unchanged.
 
-**Sheets and state screens (#894).** Account, both event-code sheets
-(from Account and from Now) and Welcome's About sensing sheet use
+**Sheets and state screens (#894).** Account, the event-code sheet
+from Now and Welcome's About sensing sheet use
 `presentationSizing(.form)`. Compact
 windows keep full-width sheets, and each sheet keeps its presentation owner,
 navigation stack, typed code and error across rotation and resizing. The
@@ -2800,7 +2815,7 @@ Acceptance criteria for every component and screen, not post-hoc QA:
 - **The live-session panel is ink; page and navigation appearance remain stable.**
   The Now and Sensing pages and their navigation, status and tab bars stay
   light in every phase (§5, maintainer decision 2026-11-24, #883).
-- Remaining ink presentations (the venue link scanner and Account sheet)
+- Remaining ink presentations (such as the venue link scanner)
   may opt their own presentation into light *content* — the
   status-bar and toolbar glyphs drawn on the ink ground — with a
   bar-scoped modifier such as
@@ -2837,7 +2852,7 @@ screen owns its backing, so an offscreen tab cannot recolor it.
 
 The current Now title region remains white above its ink participation
 body; #883 owns any change to that screen's intended palette. Sensing is
-pushed, and Account already uses an ink presentation background. These
+pushed, and Account uses a continuous grouped background. These
 current paths supersede §8's old cover/interim-canvas examples. Rounded
 transition corners remain OS-owned; background color must also cover the
 layers exposed outside them, not just a screen's scroll content.

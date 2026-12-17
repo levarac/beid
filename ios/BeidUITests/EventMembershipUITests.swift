@@ -5,8 +5,8 @@ import notify
 import UIKit
 import XCTest
 
-/// Coverage for Account's Join event row (gh#101). Joining from the Account
-/// sheet starts sensing and presents the sensing screen (v1.1).
+/// Manual event-code coverage for the Now and scan routes. A successful
+/// post-onboarding join starts sensing and presents the sensing screen.
 final class EventMembershipUITests: XCTestCase {
   private let app = XCUIApplication()
 
@@ -30,48 +30,23 @@ final class EventMembershipUITests: XCTestCase {
     super.record(issue)
   }
 
-  func testAccountSheetJoinDismissesCodeEntryAndShowsSensing() {
-    app.launchArguments = ["-beid-ui-test"]
-    app.launchBeid()
-
-    app.buttons["Continue"].tap()
-    XCTAssertTrue(app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5))
-    app.buttons["bluetooth.permission.continue"].tap()
-    XCTAssertTrue(app.buttons["home.demo.join"].waitForExistence(timeout: 5))
-
-    app.buttons["home.account"].tap()
-    let accountDone = app.navigationBars["Account"].buttons["Done"]
-    XCTAssertTrue(accountDone.waitForExistence(timeout: 5))
-
-    // Lower rows can exist in the accessibility tree while sitting behind
-    // the footer. Scroll until the whole tappable row is unobstructed.
-    let list = app.collectionViews.firstMatch
-    scrollUntilTappable(app.buttons["Join event"], in: list)
-
-    // Only one "Join event" element exists in the tree here — the nested
-    // event-code sheet is not presented yet, so there's no collision with
-    // EventCodeEntryView's own "Join event" submit button.
-    let joinEventRow = app.buttons["Join event"]
-    XCTAssertTrue(isUnobstructed(joinEventRow, in: list))
-    XCTAssertTrue(joinEventRow.isEnabled)
-    joinEventRow.tap()
-
+  func testHomeCodeJoinDismissesCodeEntryAndShowsSensing() {
+    launchManualCodeHome(with: ["-beid-now-standby-fixture", "-firstUploadNotice.continued.v1_1", "NO"])
+    openHomeCodeEntry()
     let codeField = app.textFields["Event code"]
-    XCTAssertTrue(codeField.waitForExistence(timeout: 5))
-    codeField.tap()
-    // Submit via the keyboard's Join return-key action (onSubmit) rather
-    // than tapping a button labeled "Join event" — this avoids the label
-    // collision with the Account-sheet row while both could be in the tree.
     codeField.typeText("ETHTOKYO2026\n")
 
+    app.buttons["firstUpload.close"].assertHittable()
+    XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
+    app.buttons["firstUpload.close"].tap()
     let stop = app.buttons["scan.stop-sensing"]
     stop.assertHittable(
-      failureContext: "\njoining from the Account sheet must start sensing and show the sensing screen"
+      failureContext: "\njoining from Now must start sensing and show the sensing screen"
     )
-    XCTAssertFalse(accountDone.isHittableOnceSettled, "joining must dismiss the Account sheet")
+    app.navigationBars["Enter event code"].assertDisappears()
     XCTAssertFalse(
       codeField.isHittableOnceSettled,
-      "joining from the Account sheet must dismiss code entry; \(codeField.resolutionDescription)"
+      "joining from Now must dismiss code entry; \(codeField.resolutionDescription)"
     )
     stop.tap()
     assertStopAction(afterTapping: stop)
@@ -98,8 +73,8 @@ final class EventMembershipUITests: XCTestCase {
   }
 
   func testCodeLookupPendingLocksInputAndDuplicateButtonSubmits() {
-    launchCodeProgressFixture()
-    openAccountCodeEntry()
+    launchHomeCodeProgressFixture()
+    openHomeCodeEntry()
     let field = app.textFields["Event code"]
     field.typeText("ETHTOKYO2026")
     let join = app.buttons["eventCode.join"]
@@ -117,8 +92,8 @@ final class EventMembershipUITests: XCTestCase {
   }
 
   func testCodeLookupKeyboardSubmitFailureRestoresEditingAndRetry() {
-    launchCodeProgressFixture()
-    openAccountCodeEntry()
+    launchHomeCodeProgressFixture()
+    openHomeCodeEntry()
     let field = app.textFields["Event code"]
     field.typeText("FIRST-CODE\n")
     assertCodeLookupPending()
@@ -146,9 +121,9 @@ final class EventMembershipUITests: XCTestCase {
     assertCodeReceipt("submissions=2 resumed=2")
   }
 
-  func testCodeLookupSuccessUsesTheExistingAccountRouteOnce() {
-    launchCodeProgressFixture()
-    openAccountCodeEntry()
+  func testCodeLookupSuccessUsesTheExistingHomeRouteOnce() {
+    launchHomeCodeProgressFixture()
+    openHomeCodeEntry()
     app.textFields["Event code"].typeText("ETHTOKYO2026\n")
     assertCodeLookupPending()
     assertCodeReceipt("submissions=1 resumed=0")
@@ -164,33 +139,35 @@ final class EventMembershipUITests: XCTestCase {
     app.tabButton("Now").tap()
     XCTAssertFalse(app.staticTexts["eventCode.pending"].exists)
     XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
+    advanceHomeCodeFallback()
+    XCTAssertFalse(app.buttons["home.enter-code"].exists, "manual entry must stay hidden during sensing")
   }
 
   func testClosingPendingCodeEntryIgnoresLateSuccessAndFailure() {
-    launchCodeProgressFixture()
+    launchHomeCodeProgressFixture()
     for completion in ["fixture.code.succeed", "fixture.code.fail"] {
-      openAccountCodeEntry()
+      openHomeCodeEntry()
       app.textFields["Event code"].typeText("ABANDONED\n")
       assertCodeLookupPending()
       app.buttons["Cancel"].tap()
       app.textFields["Event code"].assertDisappears()
 
-      openAccountCodeEntryFromAccount()
+      openHomeCodeEntry()
       app.buttons[completion].tap()
       assertCodeReceipt(completion == "fixture.code.succeed"
         ? "submissions=1 resumed=1" : "submissions=2 resumed=2")
       assertFreshCodeEntry()
       app.buttons["Cancel"].tap()
-      app.navigationBars["Account"].buttons["Done"].tap()
+      app.navigationBars["Enter event code"].assertDisappears()
     }
   }
 
-  func testAccountCodeSheetKeepsFieldAndJoinVisibleAtLargestTextSize() {
-    launchCodeProgressFixture(extraArguments: [
+  func testHomeCodeSheetKeepsFieldAndJoinVisibleAtLargestTextSize() {
+    launchHomeCodeProgressFixture(extraArguments: [
       "-beid-code-entry-layout-fixture",
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
     ])
-    openAccountCodeEntry(focusField: false)
+    openHomeCodeEntry(focusField: false)
 
     let bar = app.navigationBars["Enter event code"]
     bar.staticTexts["Enter event code"].assertExists()
@@ -236,7 +213,8 @@ final class EventMembershipUITests: XCTestCase {
     }
     captureAccessibleCodeForm("event-code-ax5-error", between: bar, and: join)
     bar.buttons["Cancel"].tap()
-    app.navigationBars["Account"].buttons["Done"].assertHittable()
+    bar.assertDisappears()
+    app.tabButton("Now").assertHittable()
   }
 
   private func captureAccessibleCodeForm(_ name: String, between bar: XCUIElement, and join: XCUIElement) {
@@ -261,13 +239,13 @@ final class EventMembershipUITests: XCTestCase {
   }
 
   func testAbandonedCodeLookupCannotUnlockOrWriteErrorsIntoANewAttempt() {
-    launchCodeProgressFixture()
-    openAccountCodeEntry()
+    launchHomeCodeProgressFixture()
+    openHomeCodeEntry()
     app.textFields["Event code"].typeText("ABANDONED\n")
     assertCodeReceipt("submissions=1 resumed=0")
     app.buttons["Cancel"].tap()
     app.textFields["Event code"].assertDisappears()
-    openAccountCodeEntryFromAccount()
+    openHomeCodeEntry()
     app.textFields["Event code"].typeText("CURRENT\n")
     assertCodeReceipt("submissions=2 resumed=0")
 
@@ -285,8 +263,8 @@ final class EventMembershipUITests: XCTestCase {
   }
 
   func testEmptyCodeValidationDoesNotStartPendingLookup() {
-    launchCodeProgressFixture()
-    openAccountCodeEntry()
+    launchHomeCodeProgressFixture()
+    openHomeCodeEntry()
     app.textFields["Event code"].typeText("   \n")
 
     app.staticTexts["Enter an event code to continue. Ask the event organizer for it."].assertExists()
@@ -394,8 +372,18 @@ final class EventMembershipUITests: XCTestCase {
     app.textFields["Event code"].tap()
   }
 
+  private func launchHomeCodeProgressFixture(extraArguments: [String] = []) {
+    launchCodeProgressFixture(extraArguments: ["-beid-now-standby-fixture"] + extraArguments)
+  }
+
   private func launchCodeProgressFixture(extraArguments: [String] = []) {
-    app.launchArguments = ["-beid-ui-test", "-beid-code-entry-progress-fixture"] + extraArguments
+    launchManualCodeHome(with: [
+      "-beid-code-entry-progress-fixture", "-firstUploadNotice.continued.v1_1", "YES"
+    ] + extraArguments)
+  }
+
+  private func launchManualCodeHome(with arguments: [String]) {
+    app.launchArguments = ["-beid-ui-test"] + arguments
     app.launchBeid()
     app.buttons["Continue"].assertHittable()
     app.buttons["Continue"].tap()
@@ -406,20 +394,25 @@ final class EventMembershipUITests: XCTestCase {
     app.tabButton("Now").tap()
   }
 
-  private func openAccountCodeEntry(focusField: Bool = true) {
-    app.buttons["home.account"].assertHittable()
-    app.buttons["home.account"].tap()
-    openAccountCodeEntryFromAccount(focusField: focusField)
-  }
-
-  private func openAccountCodeEntryFromAccount(focusField: Bool = true) {
-    let row = app.buttons["Join event"]
-    scrollUntilTappable(row, in: app.collectionViews.firstMatch)
-    row.assertHittable()
-    row.tap()
+  private func openHomeCodeEntry(focusField: Bool = true) {
+    // Opening the sheet restarts the discovery interval on return to Now.
+    advanceHomeCodeFallback()
+    let entry = app.buttons["home.enter-code"]
+    entry.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+    XCTAssertTrue(entry.isEnabled)
+    entry.tap()
     if focusField {
       app.textFields["Event code"].assertHittable()
       app.textFields["Event code"].tap()
+    }
+  }
+
+  private func advanceHomeCodeFallback() {
+    let now = app.scrollViews["home.now"]
+    for step in ["fixture.now.advance29", "fixture.now.advance1"] {
+      let advance = app.buttons[step]
+      advance.scrollToHittable(in: app, within: now)
+      advance.tap()
     }
   }
 
@@ -447,29 +440,4 @@ final class EventMembershipUITests: XCTestCase {
     XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
   }
 
-  /// An offscreen List row may already `exist`, so require its full frame to
-  /// sit between the root Done control and the fixed Account footer.
-  private func scrollUntilTappable(_ element: XCUIElement, in container: XCUIElement, maxAttempts: Int = 6) {
-    var attempts = 0
-    while !isUnobstructed(element, in: container), attempts < maxAttempts {
-      if element.exists, element.frame.minY < container.frame.minY + 56 {
-        container.swipeDown()
-      } else {
-        container.swipeUp()
-      }
-      attempts += 1
-    }
-  }
-
-  private func isUnobstructed(_ element: XCUIElement, in container: XCUIElement) -> Bool {
-    guard element.exists, container.exists else { return false }
-    let visibleTop = container.frame.minY + 56
-    let footer = app.staticTexts["account.version.value"]
-    let visibleBottom = min(
-      container.frame.maxY - 60,
-      footer.exists ? footer.frame.minY - 8 : container.frame.maxY
-    )
-    let frame = element.frame
-    return element.isHittable && frame.minY >= visibleTop && frame.maxY <= visibleBottom
-  }
 }

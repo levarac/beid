@@ -45,6 +45,7 @@ struct BeidApp: App {
       #if DEBUG && targetEnvironment(simulator)
       if let firstUploadFixture {
         FirstUploadNoticeUITestRoot(fixture: firstUploadFixture)
+          .environment(\.diagnosticsController, diagnostics)
       } else {
         appRoot
       }
@@ -118,7 +119,16 @@ private extension DiagnosticsController {
       sourceSHA: validSource
     )
     let queue = DiagnosticsQueue(directory: directory, metadata: metadata)
-    let transport = isolated ? nil : DiagnosticsTransport(
+    #if DEBUG && targetEnvironment(simulator)
+    if isolated && ProcessInfo.processInfo.arguments.contains("-beid-diagnostics-receiver-fixture") {
+      let testQueue = DiagnosticsQueue(
+        directory: directory.appendingPathComponent(UUID().uuidString), metadata: metadata
+      )
+      return DiagnosticsController(queue: testQueue, enroll: { nil }, upload: { _ in 204 })
+    }
+    #endif
+    let available = bundle.object(forInfoDictionaryKey: "BeidDiagnosticsAvailable") as? String == "YES"
+    let transport = (isolated || !available) ? nil : DiagnosticsTransport(
       origin: bundle.object(forInfoDictionaryKey: "BeidDiagnosticsOrigin") as? String,
       writeToken: bundle.object(forInfoDictionaryKey: "BeidDiagnosticsWriteToken") as? String
     )

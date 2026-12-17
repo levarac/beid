@@ -63,8 +63,9 @@ struct ScanFlowEventCodeEntryLink<Label: View>: View {
   }
 }
 
-/// Explicit code entry shared by onboarding, Account, Home, and the scan flow.
+/// Explicit code entry shared by onboarding, Home, and the scan flow.
 struct EventCodeEntryView: View {
+  @StateObject private var sendingChoice = JoinObservationChoice()
   /// Screen 13/13b's measured offsets in the 402 × 874 Figma frames.
   private enum Layout {
     static let rootTitleTop: CGFloat = 40
@@ -218,6 +219,7 @@ struct EventCodeEntryView: View {
       }
       #endif
     }
+    .observationChoice(sendingChoice, sensing: coordinator.sensingCoordinator)
     .onChange(of: isSubmitting) { _, pending in
       if pending {
         UIAccessibility.post(notification: .announcement, argument: String(localized: "eventCode.lookup.pending"))
@@ -349,6 +351,12 @@ struct EventCodeEntryView: View {
       errorMessage = message(for: .emptyCode)
       return
     }
+    codeFieldFocused = false
+    sendingChoice.ask(coordinator.sensingCoordinator) { submitValidated(submittedCode) }
+  }
+
+  private func submitValidated(_ submittedCode: String) {
+    guard !isSubmitting else { return }
     submission.isSubmitting = true
     errorKind = nil
     errorMessage = nil
@@ -381,6 +389,7 @@ struct EventCodeEntryView: View {
     errorKind = error
     errorMessage = message(for: error)
     if error != nil {
+      coordinator.sensingCoordinator.endSendingDeferralIfIdle()
       codeFieldFocused = true
     } else if mode == .scanFlow {
       dismiss()

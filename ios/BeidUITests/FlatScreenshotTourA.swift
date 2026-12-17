@@ -70,7 +70,7 @@ final class FlatScreenshotTourA: XCTestCase {
   }
 
   func testShot_13_EnterEventCode() {
-    openAccountEventCodeEntry(frame: "-beid-shot-13")
+    openHomeEventCodeEntry(frame: "-beid-shot-13")
     keepScreenshot(named: "13 Enter Event Code")
     let accessibilityTree = XCTAttachment(string: app.debugDescription)
     accessibilityTree.name = "13 accessibility tree"
@@ -88,11 +88,12 @@ final class FlatScreenshotTourA: XCTestCase {
     XCTAssertTrue(app.buttons["Join event"].exists)
 
     app.navigationBars["Enter event code"].buttons["Cancel"].tap()
-    app.navigationBars["Account"].buttons["Done"].assertHittable()
+    app.navigationBars["Enter event code"].assertDisappears()
+    app.buttons["home.account"].assertHittable()
   }
 
   func testShot_13b_Error() {
-    openAccountEventCodeEntry(frame: "-beid-shot-13b")
+    openHomeEventCodeEntry(frame: "-beid-shot-13b")
     keepScreenshot(named: "13b Enter Event Code Error")
 
     let field = app.textFields["Event code"]
@@ -109,10 +110,9 @@ final class FlatScreenshotTourA: XCTestCase {
     XCTAssertTrue(app.buttons["Cancel"].exists)
   }
 
-  /// Follow the actual Account sheet route so the Cancel toolbar item
-  /// and nested-sheet presentation are part of each captured frame.
-  private func openAccountEventCodeEntry(frame: String? = nil) {
-    app.launchArguments = ["-beid-ui-test"]
+  /// Capture the event-code sheet and its Cancel toolbar item as opened from Now.
+  private func openHomeEventCodeEntry(frame: String? = nil) {
+    app.launchArguments = ["-beid-ui-test", "-beid-now-standby-fixture"]
     if let frame { app.launchArguments.append(frame) }
     XCTContext.runActivity(named: "Launch event-code fixture") { _ in
       app.launchBeid()
@@ -125,22 +125,16 @@ final class FlatScreenshotTourA: XCTestCase {
       allowBluetooth.tap()
     }
 
-    XCTContext.runActivity(named: "Open Account") { _ in
-      let account = app.buttons["home.account"]
-      XCTAssertTrue(account.waitForExistence(timeout: 5))
-      account.tap()
-    }
-
-    XCTContext.runActivity(named: "Open Join event from Account") { _ in
-      let joinEvent = app.buttons["Join event"]
-      let list = app.collectionViews.firstMatch
-      var attempts = 0
-      while !joinEvent.exists && attempts < 6 {
-        list.swipeUp()
-        attempts += 1
+    XCTContext.runActivity(named: "Open Enter event code from Now") { _ in
+      let now = app.scrollViews["home.now"]
+      for step in ["fixture.now.advance29", "fixture.now.advance1"] {
+        let advance = app.buttons[step]
+        advance.scrollToHittable(in: app, within: now)
+        advance.tap()
       }
-      XCTAssertTrue(joinEvent.exists, "Account's Join event row was not reachable")
-      joinEvent.tap()
+      let entry = app.buttons["home.enter-code"]
+      entry.scrollToHittable(in: app, within: now)
+      entry.tap()
       let bar = app.navigationBars["Enter event code"]
       bar.staticTexts["Enter event code"].assertExists()
       bar.buttons["Cancel"].assertHittable()
@@ -226,7 +220,7 @@ final class FlatScreenshotTourA: XCTestCase {
   }
 
   func testEventCodeGuidanceSupportsPasteWithoutAShortCodeExample() {
-    openAccountEventCodeEntry()
+    openHomeEventCodeEntry()
     XCTContext.runActivity(named: "Check event-code guidance and paste controls") { _ in
       assertExactText(
         "If your event is not listed, ask the organizer for its event code and paste it here.",
@@ -239,9 +233,10 @@ final class FlatScreenshotTourA: XCTestCase {
       XCTAssertFalse(app.buttons["Connect wallet instead"].exists)
       XCTAssertTrue(app.buttons["Cancel"].exists)
     }
-    XCTContext.runActivity(named: "Cancel event-code entry and return to Account") { _ in
+    XCTContext.runActivity(named: "Cancel event-code entry and return to Now") { _ in
       app.buttons["Cancel"].tap()
-      XCTAssertTrue(app.buttons["account.aboutSensing"].waitForExistence(timeout: 5))
+      app.navigationBars["Enter event code"].assertDisappears()
+      app.buttons["home.account"].assertHittable()
     }
   }
 

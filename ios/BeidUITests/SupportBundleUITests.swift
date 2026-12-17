@@ -14,14 +14,13 @@ final class SupportBundleUITests: XCTestCase {
     app.buttons["bluetooth.permission.continue"].tap()
     XCTAssertTrue(app.buttons["home.account"].waitForExistence(timeout: 5))
     app.buttons["home.account"].tap()
-    XCTAssertTrue(app.navigationBars["Account"].buttons["Done"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["Organizer tools"].waitForExistence(timeout: 5), "the Account sheet must be open")
+    XCTAssertTrue(app.navigationBars["Account"].buttons["Close"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["Connect Wallet"].exists)
     XCTAssertFalse(app.buttons["Connect with MetaMask"].exists)
     XCTAssertFalse(app.buttons["Disconnect wallet"].exists)
 
-    // Flat 2b: the share row is the Account sheet's last list row, and the
-    // version footer can cover it while XCTest still reports it hittable.
+    // The pinned version footer can cover the share row while XCTest
+    // still reports it hittable.
     let share = app.buttons["account.support.share"]
     let list = app.collectionViews.firstMatch
     for _ in 0..<8 where !isUnobstructed(share, in: list, app: app) { list.swipeUp() }

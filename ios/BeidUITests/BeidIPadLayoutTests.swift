@@ -607,12 +607,12 @@ final class BeidIPadLayoutTests: XCTestCase {
     assertVisibleInWindow(account)
     captureRecordState("records-\(name)-before-account")
     account.tap()
-    let done = app.navigationBars["Account"].buttons["Done"]
-    XCTAssertTrue(done.waitForExistence(timeout: 5))
-    assertVisibleInWindow(done)
+    let close = app.navigationBars["Account"].buttons["Close"]
+    XCTAssertTrue(close.waitForExistence(timeout: 5))
+    assertVisibleInWindow(close)
     captureRecordState("account-\(name)-open")
-    done.tap()
-    XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+    close.tap()
+    XCTAssertTrue(close.waitForNonExistence(timeout: 5))
     XCTAssertTrue(grid.waitForExistence(timeout: 5))
     assertVisibleInWindow(heading)
     for original in selectedCards { assertVisibleInWindow(app.buttons[original.0]) }
@@ -663,9 +663,9 @@ final class BeidIPadLayoutTests: XCTestCase {
     capture(named: "collection-empty-\(orientation)")
 
     app.buttons["home.account"].tap()
-    XCTAssertTrue(app.navigationBars["Account"].buttons["Done"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.navigationBars["Account"].buttons["Close"].waitForExistence(timeout: 5))
     capture(named: "account-\(orientation)")
-    app.navigationBars["Account"].buttons["Done"].tap()
+    app.navigationBars["Account"].buttons["Close"].tap()
 
     let resumedSenseEvent = app.buttons["home.demo.join"]
     XCTAssertTrue(resumedSenseEvent.waitForExistence(timeout: 5))

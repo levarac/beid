@@ -79,57 +79,155 @@ private struct FirstUploadNoticePresenter: ViewModifier {
       get: { canPresent && sensingCoordinator.firstUploadNoticeRequested },
       set: { if !$0 && canPresent { sensingCoordinator.dismissFirstUploadNotice() } }
     )) {
-      FirstUploadNoticeView(sensingCoordinator: sensingCoordinator)
+      FirstUploadNoticeView(joining: false) { allow in
+        if allow { sensingCoordinator.continueAfterFirstUploadNotice() }
+        else { sensingCoordinator.dismissFirstUploadNotice() }
+      }
     }
   }
 }
 
-private struct FirstUploadNoticeView: View {
-  @ObservedObject var sensingCoordinator: SensingCoordinator
+/// Each Join surface presents from its own sheet or navigation stack.
+/// Resume only after dismissal so the next screen cannot replace the prompt.
+@MainActor
+final class JoinObservationChoice: ObservableObject {
+  @Published var presented = false
+  private var pending: (() -> Void)?
+  private var allow = false
+
+  func ask(_ sensing: SensingCoordinator, then join: @escaping () -> Void) {
+    guard pending == nil else { return }
+    guard !sensing.hasReportSendingPermission else { return join() }
+    pending = join
+    allow = false
+    presented = true
+  }
+
+  func choose(_ accepted: Bool) {
+    guard presented else { return }
+    allow = accepted
+    presented = false
+  }
+
+  func finish(_ sensing: SensingCoordinator) {
+    guard let join = pending else { return }
+    pending = nil
+    sensing.resolveSendingChoiceAtJoin(allow: allow)
+    join()
+  }
+}
+
+extension View {
+  func observationChoice(_ choice: JoinObservationChoice, sensing: SensingCoordinator) -> some View {
+    sheet(isPresented: Binding(get: { choice.presented }, set: { choice.presented = $0 }),
+          onDismiss: { choice.finish(sensing) }) {
+      FirstUploadNoticeView(joining: true, decide: choice.choose)
+    }
+  }
+}
+
+struct FirstUploadNoticeView: View {
+  @Environment(\.dynamicTypeSize) private var size
+  @Environment(\.diagnosticsController) private var diagnostics
+  let joining: Bool
+  let decide: (Bool) -> Void
 
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: DS.Space.m) {
-          Text("Before beid sends observations")
-            .font(DS.Font.sectionTitle)
-            .accessibilityAddTraits(.isHeader)
-          Text("The event operator receives signed observations that participating devices make of one another with their sensors. Raw observations are available through a public verification API. Others can use them to reconstruct a graph of pseudonymous devices within the event.")
-          Text("Device counts and observed relationships are public even at small events. These records show what nearby devices observed about one another. They do not establish that a person attended.")
-          Text("Records stay on your device until you delete the local data or delete the app. Backups may retain a copy, depending on your settings.")
-          Text("Deleting a Record on your device or deleting the app does not delete observations you already sent. For events that use the Levarac observation operator, there is currently no automatic deletion period. Other operators set their own retention and may also keep observations indefinitely. We cannot guarantee removal of sent records, third-party copies, or records on public chains.")
-          Text("For access or deletion requests, contact hi@levarac.org.")
-          // The design-system text control (mono uppercase with a trailing
-          // arrow and a 44 pt hit region), so the link no longer reads as body
-          // text. It stays a SwiftUI Link and opens the system browser.
-          Link(destination: URL(string: "https://levarac.org/privacy")!) {
-            BeidTextControlLabel("Privacy Policy", glyph: .trailing("→", announcing: "Privacy Policy"))
+          VStack(spacing: DS.Space.s) {
+            Image(systemName: "iphone.radiowaves.left.and.right")
+              .font(DS.Font.sendingSymbol)
+              .foregroundStyle(DS.Color.textSecondary)
+              .accessibilityHidden(true)
+            Text("Send observations?")
+              .font(size.isAccessibilitySize ? DS.Font.accessibleSendingTitle : DS.Font.sendingTitle)
+              .fixedSize(horizontal: false, vertical: true)
+              .accessibilityAddTraits(.isHeader)
+            if joining { Text("You can join either way.") }
           }
-          .accessibilityIdentifier("firstUpload.privacyPolicy")
-          Text("""
-            Allow sending to send your saved observations, and future ones, to the event operator. \
-            Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. \
-            Observations sent after the event ends may not be accepted.
-            """)
-          Text("""
-            This permission applies across events. \
-            beid can send each event's observations to its operator without asking again on this device.
-            """)
-          Button("Allow sending", action: sensingCoordinator.continueAfterFirstUploadNotice)
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("firstUpload.continue")
-          Button("Not now", action: sensingCoordinator.dismissFirstUploadNotice)
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("firstUpload.close")
+          .multilineTextAlignment(.center)
+          .frame(maxWidth: .infinity)
+          Text("With your permission, beid sends saved and future Bluetooth observations to each event’s operator so others can check which devices detected each other. This applies to all events on this device.")
+          Text("Observations you send are public. Once published, anyone can download them and see device counts and connections, even at small events. They record what devices observed, not that a person attended.")
+          Text("Sent observations stay available: deleting a Record or the app doesn’t remove them, and Levarac doesn’t delete them on a schedule.")
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.l) { links }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading) { links }
+          }
+          Text("“Not now” keeps observations on this device. beid will ask again later. Observations sent after an event ends may not be accepted.")
+          if size.isAccessibilitySize { actions }
         }
         .frame(maxWidth: 600, alignment: .leading)
         .padding()
       }
       .accessibilityIdentifier("firstUpload.notice")
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if !size.isAccessibilitySize {
+          actions
+            .frame(maxWidth: 600)
+            .padding(.horizontal)
+            .padding(.vertical, DS.Space.s)
+            .background(DS.Color.surfaceCanvas)
+        }
+      }
       .navigationBarTitleDisplayMode(.inline)
     }
   }
+
+  @ViewBuilder private var links: some View {
+    NavigationLink {
+      FirstUploadDetails()
+    } label: {
+      Text("Learn more").frame(minHeight: 44)
+    }
+    .accessibilityIdentifier("firstUpload.details")
+    Link(destination: URL(string: "https://levarac.org/privacy")!) {
+      BeidTextControlLabel("Privacy Policy", glyph: .trailing("→", announcing: "Privacy Policy"))
+    }
+    .accessibilityIdentifier("firstUpload.privacyPolicy")
+  }
+
+  private var actions: some View {
+    VStack(spacing: DS.Space.s) {
+      Button { decide(true) } label: {
+        Text("Allow sending").frame(maxWidth: .infinity, minHeight: 44)
+      }
+      .buttonStyle(.borderedProminent)
+      .accessibilityIdentifier("firstUpload.continue")
+      Button { decide(false) } label: {
+        Text("Not now").frame(maxWidth: .infinity, minHeight: 44)
+      }
+      .buttonStyle(.bordered)
+      .accessibilityIdentifier("firstUpload.close")
+      if joining, let diagnostics {
+        DiagnosticsDisclosureLink(diagnostics: diagnostics)
+      }
+    }
+  }
 }
+
+private struct FirstUploadDetails: View {
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: DS.Space.m) {
+        Text("Once observations are published, the public event page shows totals. Anyone can download the raw, signed observations from the operator's public verification API once they are published; publication can be delayed, but sent observations are kept and become downloadable later. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event.")
+        Text("Device counts and observed relationships are public even at small events. These records show what nearby devices observed about one another. They do not establish that a person attended.")
+        Text("Records stay on your device until you delete the local data or delete the app. Backups may retain a copy, depending on your settings.")
+        Text("Deleting a Record on your device or deleting the app does not delete observations you already sent. For events that use the Levarac observation operator, there is currently no automatic deletion period. Other operators set their own retention and may also keep observations indefinitely. We cannot guarantee removal of sent records, third-party copies, or records on public chains.")
+        Text("For access or deletion requests, contact hi@levarac.org.")
+        Text("This permission applies across events. beid can send each event's observations to its operator without asking again on this device. To stop new uploads, turn off Send observations in Account. An upload already in progress may still arrive.")
+      }
+      .frame(maxWidth: 600, alignment: .leading)
+      .padding()
+    }
+    .accessibilityIdentifier("firstUpload.details.content")
+    .navigationTitle("Sending observations")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+}
+
 
 private struct OwnerKeyFailurePresenter: ViewModifier {
   @ObservedObject var sensingCoordinator: SensingCoordinator
