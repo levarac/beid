@@ -212,7 +212,7 @@ private struct FirstUploadDetails: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: DS.Space.m) {
-        Text("Once observations are published, the public event page shows totals. Anyone can download the raw, signed observations from the operator's public verification API once they are published; publication can be delayed, but sent observations are kept and become downloadable later. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event.")
+        Text("Publication can be delayed. The operator keeps sent observations, and they become downloadable once published. The public event page then shows totals, and anyone can download the raw, signed observations from the operator's public verification API. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event.")
         Text("Device counts and observed relationships are public even at small events. These records show what nearby devices observed about one another. They do not establish that a person attended.")
         Text("Records stay on your device until you delete the local data or delete the app. Backups may retain a copy, depending on your settings.")
         Text("Deleting a Record on your device or deleting the app does not delete observations you already sent. For events that use the Levarac observation operator, there is currently no automatic deletion period. Other operators set their own retention and may also keep observations indefinitely. We cannot guarantee removal of sent records, third-party copies, or records on public chains.")

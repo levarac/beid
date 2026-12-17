@@ -51,6 +51,9 @@ final class FirstUploadNoticeUITests: XCTestCase {
     let toggle = app.switches["account.diagnostics.toggle"]
     let list = app.collectionViews.firstMatch
     for _ in 0..<10 where !toggle.isHittable { list.swipeUp() }
+    app.staticTexts.containing(NSPredicate(
+      format: "label CONTAINS %@", "at the end of the hour if it is running, or when you next open it."
+    )).firstMatch.assertExists()
     XCTAssertEqual(toggle.value as? String, "0")
     toggle.switches.firstMatch.tap()
     let active = app.switches.matching(identifier: "account.diagnostics.toggle")
@@ -155,7 +158,8 @@ final class FirstUploadNoticeUITests: XCTestCase {
     details.assertExists()
     let publication = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "public verification API")).firstMatch
     publication.assertExists()
-    XCTAssertTrue(publication.label.contains("sent observations are kept and become downloadable later"))
+    XCTAssertTrue(publication.label.contains("Publication can be delayed. The operator keeps sent observations"))
+    XCTAssertTrue(publication.label.contains("downloadable once published"))
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "even at small events")).firstMatch.assertExists()
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Backups may retain a copy"))
       .firstMatch.scrollToHittable(in: app, within: details, ignoringBackgroundTabBar: true)
