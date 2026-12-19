@@ -455,17 +455,6 @@ jobs:
             --name "ci-beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB")"
           printf 'udid=%s\n' "$simulator_udid" >> "$GITHUB_OUTPUT"
 
-      # A newly created device is already clean. Never erase or reuse one
-      # found in the host's device list: it may belong to another job or seat.
-      - name: Boot owned simulator
-        shell: bash
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: |
-          set -euo pipefail
-          xcrun simctl boot "$SIMULATOR_UDID"
-          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
-
       - name: Build for testing
         # Release Kotlin takes about 12 minutes on xcode-27 (Debug: about 7).
         timeout-minutes: 35
@@ -501,6 +490,19 @@ jobs:
             "${cache_flags[@]}" \
             BEID_KMP_BUILD_TYPE=Release \
             build-for-testing
+
+      # Like the release cache seed, build against the new UDID without
+      # running Simulator during package resolution and compilation.
+      # A newly created device is already clean. Never erase or reuse one
+      # found in the host's device list: it may belong to another job or seat.
+      - name: Boot owned simulator
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "$SIMULATOR_UDID"
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
 
       - name: Enumerate built tests and compute shards
         id: enumerate

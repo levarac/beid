@@ -152,6 +152,19 @@ class PrCiIosMacosWorkflowTest(unittest.TestCase):
         self.assertEqual(workflow_data(workflow_text())["on"]["push"]["paths"].count(
             "scripts/ci_simulator.py"), 1)
 
+    def test_build_defers_simulator_boot_until_before_enumeration(self) -> None:
+        steps = workflow_data(workflow_text())["jobs"]["build"]["steps"]
+        names = [step.get("name") for step in steps]
+        build = names.index("Build for testing")
+        boot = names.index("Boot owned simulator")
+        self.assertLess(names.index("Create owned simulator"), build)
+        self.assertLess(build, boot)
+        self.assertLess(boot, names.index("Enumerate built tests and compute shards"))
+        self.assertIn("-resolvePackageDependencies", steps[build]["run"])
+        self.assertIn("build-for-testing", steps[build]["run"])
+        self.assertIn('simctl bootstatus "$SIMULATOR_UDID" -b', steps[boot]["run"])
+        self.assertFalse(any("simctl boot" in step.get("run", "") for step in steps[:boot]))
+
     def test_every_device_operation_uses_only_the_create_steps_output(self) -> None:
         text = workflow_text()
         creation = step_data(text, "Create owned simulator")
