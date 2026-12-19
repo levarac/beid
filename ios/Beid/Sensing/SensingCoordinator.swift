@@ -263,7 +263,28 @@ final class SensingCoordinator: ObservableObject {
   }
   @Published private(set) var firstUploadNoticeRequested = false
   private var firstUploadNoticeDeferredForSession = false
+  var canConfigureReportSending: Bool { reportSubmissionRuntime != nil }
+
+  func withdrawSendingPermission() {
+    reportSubmissionRuntime?.withdrawSendingPermission()
+    firstUploadNoticeRequested = false
+    firstUploadNoticeDeferredForSession = phase != .idle
+  }
+
   var hasReportSendingPermission: Bool { reportSubmissionRuntime?.hasSendingPermission ?? true }
+
+  /// Joining is independent of submission. A deferral covers the ensuing
+  /// session, including its initial drain of older records.
+  func resolveSendingChoiceAtJoin(allow: Bool) {
+    firstUploadNoticeRequested = false
+    firstUploadNoticeDeferredForSession = !allow
+    if allow { reportSubmissionRuntime?.allowSendingAtJoin() }
+  }
+
+  // A cancelled or rejected code lookup might never start a session.
+  func endSendingDeferralIfIdle() {
+    if phase == .idle { firstUploadNoticeDeferredForSession = false }
+  }
 
   func dismissFirstUploadNotice() {
     if firstUploadNoticeRequested, phase != .idle {
@@ -2911,6 +2932,7 @@ final class SensingCoordinator: ObservableObject {
   /// Calls the Barnard SDK's leave API (`BarnardEngine.leaveEvent`) to clear
   /// whichever manual or nearby join code is current.
   func leaveEvent() {
+    firstUploadNoticeDeferredForSession = false
     sensingNavigationRequestID = nil
     if joinedEventCode != nil { recordDiagnostic(.lifecycle(.left)) }
     invalidateEventIdentityVerification()
@@ -2987,7 +3009,6 @@ final class SensingCoordinator: ObservableObject {
     // event code — an ungated path with a built-in destination. The real path
     // below now starts nothing at all when no event has been selected, which
     // is the correct answer to "sense what?" with no answer.
-    firstUploadNoticeDeferredForSession = false
     resetSessionState(keepingNavigationRequest: true)
     // Starting a session ends whatever event the previous one was joined to, so
     // the gate closes here (beid#437). Explicitly here rather than inside

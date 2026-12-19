@@ -8,6 +8,7 @@ import SwiftUI
 /// no event schedule is stored. Each session's report status uses its own
 /// UUID links; report details with known windows live inside that session.
 struct EventDetailView: View {
+  @StateObject private var sendingChoice = JoinObservationChoice()
   @EnvironmentObject private var coordinator: AppCoordinator
   @ObservedObject private var sensing: SensingCoordinator
   @ObservedObject private var proofStore: ProofStore
@@ -60,13 +61,16 @@ struct EventDetailView: View {
       }
     }
     .beidScreenBackground(DS.Color.surfaceCanvas)
+    .observationChoice(sendingChoice, sensing: sensing)
     .navigationTitle("Event")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let eventCode {
         ToolbarItem(placement: .topBarTrailing) {
           Button("Rejoin", systemImage: "arrow.clockwise") {
-            Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: eventCode) }
+            sendingChoice.ask(sensing) {
+              Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: eventCode) }
+            }
           }
           .disabled(!sensing.canSelectEventToJoin)
           .accessibilityLabel(String(

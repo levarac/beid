@@ -1,6 +1,106 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Send observations": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send observations"
+          }
+        }
+      }
+    },
+    "Send observations?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send observations?"
+          }
+        }
+      }
+    },
+    "You can join either way.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can join either way."
+          }
+        }
+      }
+    },
+    "With your permission, beid sends saved and future Bluetooth observations to each event’s operator so others can check which devices detected each other. This applies to all events on this device.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With your permission, beid sends saved and future Bluetooth observations to each event’s operator so others can check which devices detected each other. This applies to all events on this device."
+          }
+        }
+      }
+    },
+    "Observations you send are public. Once published, anyone can download them and see device counts and connections, even at small events. They record what devices observed, not that a person attended.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Observations you send are public. Once published, anyone can download them and see device counts and connections, even at small events. They record what devices observed, not that a person attended."
+          }
+        }
+      }
+    },
+    "Sent observations stay available: deleting a Record or the app doesn’t remove them, and Levarac doesn’t delete them on a schedule.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent observations stay available: deleting a Record or the app doesn’t remove them, and Levarac doesn’t delete them on a schedule."
+          }
+        }
+      }
+    },
+    "“Not now” keeps observations on this device. beid will ask again later. Observations sent after an event ends may not be accepted.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Not now” keeps observations on this device. beid will ask again later. Observations sent after an event ends may not be accepted."
+          }
+        }
+      }
+    },
+    "Learn more": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learn more"
+          }
+        }
+      }
+    },
+    "Publication can be delayed. The operator keeps sent observations, and they become downloadable once published. The public event page then shows totals, and anyone can download the raw, signed observations from the operator's public verification API. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publication can be delayed. The operator keeps sent observations, and they become downloadable once published. The public event page then shows totals, and anyone can download the raw, signed observations from the operator's public verification API. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event."
+          }
+        }
+      }
+    },
+    "Sending observations": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending observations"
+          }
+        }
+      }
+    },
     "Check a saved pack or add a new one to broadcast.": {
       "localizations": {
         "en": {
@@ -183,32 +283,12 @@
         }
       }
     },
-    "Before beid sends observations": {
+    "This permission applies across events. beid can send each event's observations to its operator without asking again on this device. To stop new uploads, turn off Send observations in Account. An upload already in progress may still arrive.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Before beid sends observations"
-          }
-        }
-      }
-    },
-    "Allow sending to send your saved observations, and future ones, to the event operator. Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. Observations sent after the event ends may not be accepted.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow sending to send your saved observations, and future ones, to the event operator. Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. Observations sent after the event ends may not be accepted."
-          }
-        }
-      }
-    },
-    "This permission applies across events. beid can send each event's observations to its operator without asking again on this device.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This permission applies across events. beid can send each event's observations to its operator without asking again on this device."
+            "value": "This permission applies across events. beid can send each event's observations to its operator without asking again on this device. To stop new uploads, turn off Send observations in Account. An upload already in progress may still arrive."
           }
         }
       }
@@ -229,16 +309,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not now"
-          }
-        }
-      }
-    },
-    "The event operator receives signed observations that participating devices make of one another with their sensors. Raw observations are available through a public verification API. Others can use them to reconstruct a graph of pseudonymous devices within the event.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The event operator receives signed observations that participating devices make of one another with their sensors. Raw observations are available through a public verification API. Others can use them to reconstruct a graph of pseudonymous devices within the event."
           }
         }
       }
@@ -342,13 +412,13 @@
       }
     },
     "home.unsent.message": {
-      "comment": "Now notice outside active sessions for retryable unsent Record data. Preserve Record as the product term. Data remains saved if the app closes; sending retries when open and online. Do not ask the participant to keep the app open. Terminal failures are excluded.",
+      "comment": "Now notice outside active sessions for retryable unsent Record data. Preserve Record as the product term. Data remains saved if the app closes. With permission, beid tries to send it when the app is open and online. Do not ask the participant to keep the app open. Terminal failures are excluded.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Part of your Record is saved on this device but not sent yet. beid sends it when the app is open and online."
+            "value": "Part of your Record is saved on this device but not sent yet. With your permission, beid tries to send it when the app is open and online."
           }
         }
       }
@@ -2440,15 +2510,6 @@
         }
       }
     },
-    "Current": {
-      "comment": "Trailing label on a Past Events row identifying the event this device is presently joined to. Refers to \"the event currently joined,\" not a generic adjective — distinct from any other use of the English word \"Current\" elsewhere in the app."
-    },
-    "No past events yet.": {
-      "comment": "Empty state on the Past Events screen, shown when this device has never recorded a Proof for any event."
-    },
-    "Only events you have a saved record for are listed here.": {
-      "comment": "Footer under the Past Events list, clarifying that a code that was typed and abandoned before recording completed does not appear."
-    },
     "account.organizerTools.title": {
       "comment": "Account menu row and navigation title for the venue operator tools screen.",
       "localizations": {
@@ -2456,17 +2517,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Organizer tools"
-          }
-        }
-      }
-    },
-    "account.pastEvents.label": {
-      "comment": "Menu row in the Account sheet that opens the list of previously joined events (beid#230), for rejoining one without retyping its code.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Past events"
           }
         }
       }
@@ -2953,11 +3003,11 @@
       "comment": "Account switch for sending optional diagnostics to Levarac."
     },
     "Sharing is optional and starts off. Levarac compares reports from devices with sharing on to understand what those devices observed over Bluetooth.": {},
-    "While sharing is on, beid periodically asks Levarac for a key, even when reports are paused. Everyone sharing in the same one-hour period gets the same key. Periods start on the hour in UTC. Levarac can use it to match temporary names to the Bluetooth IDs it receives. Levarac schedules the key for deletion 24 hours after the period ends. Cloudflare backups can restore it for up to 30 more days.": {},
+    "When you turn sharing on or reopen beid, it asks Levarac for the current hour’s key. It asks again each hour while open and may retry about every 30 seconds while reports are paused. Everyone sharing in the same one-hour period gets the same key. Periods start on the hour in UTC. Levarac can use it to match temporary names to the Bluetooth IDs it receives. Levarac schedules the key for deletion 24 hours after the period ends. Cloudflare backups can restore it for up to 30 more days.": {},
     "Beid sends a diagnostic ID, temporary names for its own Bluetooth IDs and when each is valid, and temporary names for nearby devices’ Bluetooth IDs, even if those devices have sharing off. It reports when you join or leave an event, when scanning or broadcasting starts or stops, and when you tap Stop. Reports include when nearby devices appear or disappear, signal strength, Bluetooth read results, and details about relays, recording and the radar.": {},
-    "Beid also sends the device model, system version, app build and version of its code, how far the device clock is off and how certain that estimate is, whether the app is in use or in the background, and counts of missed events. Cloudflare handles your IP address when you connect.": {},
-    "Sharing continues until you turn it off. Each hourly period uses new diagnostic IDs and temporary names. Unsent reports expire on this device when the period ends or 24 hours after their first recorded event, whichever comes first.": {},
-    "Turning sharing off clears pending reports and your diagnostic ID from this device. If sharing was active in the current period, turning it back on takes effect in the next period. For each period you shared in, beid keeps a hash of the period ID on this device for at least a day. Beid checks for expired hashes to remove when it registers for a later period. A report already being sent may still arrive. Levarac schedules reports for deletion 90 days after receiving them.": {},
+    "Beid also sends the device model, system version, app build and version of its code, how far the device clock is off and how certain that estimate is, whether the app is in use or in the background, and counts of missed events. While diagnostics are active, beid asks the observation operator for the time every few minutes, even outside events. This can also happen during background Bluetooth activity. The operator sees your IP address. Cloudflare handles your IP address when you connect.": {},
+    "Sharing continues until you turn it off. Each hourly period uses new diagnostic IDs and temporary names. The app stops starting uploads for that period when it ends. It clears unsent reports at the end of the hour if it is running, or when you next open it. It also discards reports over 24 hours old when it checks the queue. Public observations from the same event may link reports across hours.": {},
+    "Turning sharing off clears pending reports and your diagnostic ID from this device. If sharing was active in the current period, turning it back on takes effect in the next period. For each period you shared in, beid keeps a hash of the period ID on this device for at least a day. Beid checks for expired hashes to remove when it registers for a later period. Until then the hashes can reveal which hours you shared in. A report already being sent may still arrive. Levarac schedules reports for deletion 90 days after receiving them.": {},
     "account.diagnostics.off": {
       "comment": "Account status when diagnostics sharing is turned off.",
       "localizations": {

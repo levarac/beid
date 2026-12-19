@@ -311,6 +311,8 @@ protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
   var hasSendingPermission: Bool { get }
   var onFirstUploadNoticeRequired: (() -> Void)? { get set }
   func continueAfterFirstUploadNotice()
+  func allowSendingAtJoin()
+  func withdrawSendingPermission()
   var onEventSigningKeyFailure: ((EventSigningKeyFailure) -> Void)? { get set }
   var onRecoveryDeviceKeyRead: (() -> Void)? { get set }
   var onSigningKeyChange: ((String, EventSigningDiscardReason) -> Void)? { get set }
@@ -352,6 +354,8 @@ extension WindowReportSubmissionRuntimeProtocol {
     set {}
   }
   func continueAfterFirstUploadNotice() {}
+  func allowSendingAtJoin() {}
+  func withdrawSendingPermission() {}
   var onRecoveryDeviceKeyRead: (() -> Void)? {
     get { nil }
     set {}
@@ -398,6 +402,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   private static let firstUploadNoticeKey = "firstUploadNotice.continued.v1_1"
   private let hasViewedFirstUploadNotice: () -> Bool
   private let markFirstUploadNoticeViewed: () -> Void
+  private let clearSendingPermission: () -> Void
   var hasSendingPermission: Bool { hasViewedFirstUploadNotice() }
   private var firstUploadNoticeRequested = false
   var onFirstUploadNoticeRequired: (() -> Void)? {
@@ -408,6 +413,16 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
 
   func continueAfterFirstUploadNotice() {
     guard firstUploadNoticeRequested else { return }
+    allowSendingAtJoin()
+  }
+
+  func withdrawSendingPermission() {
+    clearSendingPermission()
+    firstUploadNoticeRequested = false
+  }
+
+  func allowSendingAtJoin() {
+    guard !hasSendingPermission else { return }
     markFirstUploadNoticeViewed()
     firstUploadNoticeRequested = false
     submitPendingOnNaturalTrigger()
@@ -506,6 +521,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     retryJitter: @escaping () -> Double,
     hasViewedFirstUploadNotice: @escaping () -> Bool,
     markFirstUploadNoticeViewed: @escaping () -> Void,
+    clearSendingPermission: @escaping () -> Void,
     allowInsecureLoopbackForTests: Bool
   ) {
     self.eventSigningCryptography = eventSigningCryptography
@@ -521,6 +537,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     self.allowInsecureLoopbackForTests = allowInsecureLoopbackForTests
     self.hasViewedFirstUploadNotice = hasViewedFirstUploadNotice
     self.markFirstUploadNoticeViewed = markFirstUploadNoticeViewed
+    self.clearSendingPermission = clearSendingPermission
   }
 
   static func makeIfEnabled(
@@ -553,6 +570,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       markFirstUploadNoticeViewed: markFirstUploadNoticeViewed ?? {
         noticeDefaults.set(true, forKey: firstUploadNoticeKey)
       },
+      clearSendingPermission: { noticeDefaults.removeObject(forKey: firstUploadNoticeKey) },
       allowInsecureLoopbackForTests: allowInsecureLoopbackForTests
     )
   }
@@ -944,6 +962,15 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         } else if result.errorCode == "receipt_not_found" {
           // A durable SUBMITTING state means a POST may have reached the
           // operator. Only an explicit missing receipt permits the POST.
+          // Permission may have changed while the lookup was in flight.
+          // Keep SUBMITTING so a later grant checks for a receipt again.
+          guard self.hasSendingPermission else {
+            self.inFlight.remove(record.id)
+            if let origin = submissionOperatorOrigin(record.endpoint) {
+              self.retryController.finish(operatorOrigin: origin)
+            }
+            return
+          }
           self.post(for: record, stored: stored, configuration: configuration)
         } else {
           self.finishFailedSubmission(result, for: record)

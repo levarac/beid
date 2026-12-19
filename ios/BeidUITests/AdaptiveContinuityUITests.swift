@@ -159,8 +159,9 @@ final class AdaptiveContinuityUITests: XCTestCase {
       self.app.navigationBars["About sensing"].assertExists()
     }
     app.navigationBars["About sensing"].buttons.firstMatch.tap()
-    app.buttons["Done"].assertHittable()
-    app.buttons["Done"].tap()
+    let closeAccount = app.navigationBars["Account"].buttons["Close"]
+    closeAccount.assertHittable()
+    closeAccount.tap()
     app.tabButton("Records").assertHittable()
     app.tabButton("Records").tap()
     let card = app.buttons["records.record.\(initial.record)"]

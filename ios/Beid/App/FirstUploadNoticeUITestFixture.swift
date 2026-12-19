@@ -10,7 +10,7 @@ import SwiftUI
 @MainActor
 final class FirstUploadNoticeUITestFixture {
   enum Mode: String {
-    case automatic, account, eventCode, welcome
+    case automatic, account, eventCode, welcome, join
   }
 
   let mode: Mode
@@ -79,7 +79,7 @@ final class FirstUploadNoticeUITestFixture {
     guard let bundle = Bundle(url: configurationBundle),
       let runtime = ReportSubmissionRuntime.makeIfEnabled(
         bundle: bundle, eventSigningCryptography: cryptography,
-        definitionProvider: FirstUploadFixtureSavedRecordsOnly(), store: reportStore,
+        definitionProvider: SavedRecordsOnlyFixtureProvider(), store: reportStore,
         noticeDefaults: defaults, allowInsecureLoopbackForTests: true
       ) else { throw CocoaError(.fileReadCorruptFile) }
     let engine = NearbyJoinUITestEngine()
@@ -147,12 +147,6 @@ private func fixtureHex(_ bytes: ExportedKotlinPackages.kotlin.ByteArray) -> Str
   }.joined()
 }
 
-private final class FirstUploadFixtureSavedRecordsOnly: EventDefinitionContextProvider {
-  func resolve(eventIdHex: String, completion: @escaping (VerifiedSubmissionDefinition?) -> Void) {
-    completion(nil)
-  }
-}
-
 private final class FirstUploadFixtureNoSigning: SensingCryptography {
   func eventSigningPublicKey(eventCode: String) throws -> Data { throw CocoaError(.fileReadNoPermission) }
   func ownerPublicKey() throws -> Data { throw CocoaError(.fileReadNoPermission) }
@@ -172,6 +166,7 @@ private final class FirstUploadFixtureNoSigning: SensingCryptography {
 struct FirstUploadNoticeUITestRoot: View {
   let fixture: FirstUploadNoticeUITestFixture
   @ObservedObject private var coordinator: AppCoordinator
+  @ObservedObject private var sensing: SensingCoordinator
   @ObservedObject private var reportStore: ReportSubmissionStore
   @State private var policyURL: URL?
   @State private var started = false
@@ -179,6 +174,7 @@ struct FirstUploadNoticeUITestRoot: View {
   init(fixture: FirstUploadNoticeUITestFixture) {
     self.fixture = fixture
     coordinator = fixture.coordinator
+    sensing = fixture.coordinator.sensingCoordinator
     reportStore = fixture.reportStore
   }
 
@@ -191,7 +187,7 @@ struct FirstUploadNoticeUITestRoot: View {
           if coordinator.screen == .home {
             Button("Recheck fixture queue", action: fixture.submit)
               .accessibilityIdentifier("firstUpload.fixture.recheck")
-            if fixture.mode == .eventCode {
+            if fixture.mode == .eventCode || fixture.mode == .join {
               Button("Open event code fixture") { coordinator.homeEventCodeSheetPresented = true }
                 .accessibilityIdentifier("firstUpload.fixture.eventCode")
             }

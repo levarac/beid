@@ -7,15 +7,162 @@ import XCTest
 
 @MainActor
 final class FirstUploadNoticeUITests: XCTestCase {
+  private func openJoinChoice(_ app: XCUIApplication) {
+    let open = app.buttons["firstUpload.fixture.eventCode"]
+    open.assertHittable()
+    open.tap()
+    let code = app.textFields["Event code"]
+    code.assertHittable()
+    code.tap()
+    code.typeText("ETHTOKYO2026\n")
+    requireNotice(app)
+    app.staticTexts["You can join either way."].assertExists()
+    XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
+  }
+
+  func testJoinAllowsSendingAndStartsSensingWithoutEnablingDiagnostics() async throws {
+    let (app, receiver) = try await launch(mode: "join")
+    defer { receiver.stop() }
+    openJoinChoice(app)
+    let diagnostics = app.buttons["diagnostics.details"]
+    diagnostics.assertHittable()
+    XCTAssertTrue(diagnostics.label.contains("Off"))
+    attach("join-standard")
+    await assertQuiet(receiver)
+    app.buttons["firstUpload.continue"].tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    XCTAssertEqual(app.staticTexts["firstUpload.fixture.permissionAndQueue"].label, "allowed=true, queued=0")
+    app.buttons["firstUpload.fixture.recheck"].tap()
+    assertAccepted(app)
+    XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
+  }
+
+  func testNotNowJoinsWithDiagnosticsIndependentAndNoObservationTraffic() async throws {
+    let (app, receiver) = try await launch(mode: "join")
+    defer { receiver.stop() }
+    openJoinChoice(app)
+    let diagnostics = app.buttons["diagnostics.details"]
+    diagnostics.assertHittable()
+    diagnostics.tap()
+    let disclosure = app.staticTexts["account.diagnostics.disclosure"]
+    disclosure.assertExists()
+    XCTAssertTrue(disclosure.label.contains("match temporary names to the Bluetooth IDs"))
+    XCTAssertTrue(disclosure.label.contains("up to 30 more days"))
+    let toggle = app.switches["account.diagnostics.toggle"]
+    let list = app.collectionViews.firstMatch
+    for _ in 0..<10 where !toggle.isHittable { list.swipeUp() }
+    app.staticTexts.containing(NSPredicate(
+      format: "label CONTAINS %@", "at the end of the hour if it is running, or when you next open it."
+    )).firstMatch.assertExists()
+    XCTAssertEqual(toggle.value as? String, "0")
+    toggle.switches.firstMatch.tap()
+    let active = app.switches.matching(identifier: "account.diagnostics.toggle")
+      .matching(NSPredicate(format: "value == '1'")).firstMatch
+    active.assertExists()
+    app.navigationBars["Share diagnostics"].buttons["BackButton"].tap()
+    requireNotice(app)
+    XCTAssertTrue(diagnostics.label.contains("On"))
+    await assertQuiet(receiver)
+    app.buttons["firstUpload.close"].tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    app.buttons["firstUpload.fixture.recheck"].tap()
+    await assertDeferred(app, receiver: receiver)
+    XCTAssertFalse(app.buttons["firstUpload.continue"].exists)
+  }
+
+  func testAccountWithdrawalKeepsTheNextObservationUntilAllowedAgain() async throws {
+    let (app, receiver) = try await launch(mode: "join")
+    defer { receiver.stop() }
+    app.buttons["home.account"].assertHittable()
+    app.buttons["home.account"].tap()
+    let row = app.switches["account.observations.toggle"]
+    let list = app.collectionViews.firstMatch
+    row.assertExists()
+    for _ in 0..<5 where !row.isHittable { list.swipeUp() }
+    XCTAssertEqual(row.value as? String, "0")
+    XCTAssertEqual(app.buttons.matching(identifier: "diagnostics.details").count, 1)
+    XCTAssertFalse(app.staticTexts["account.diagnostics.disclosure"].exists)
+    row.switches.firstMatch.tap()
+    continueNotice(app)
+    row.assertHittable()
+    XCTAssertEqual(row.value as? String, "1")
+    row.switches.firstMatch.tap()
+    XCTAssertEqual(row.value as? String, "0")
+    app.navigationBars["Account"].buttons["Close"].tap()
+    app.buttons["firstUpload.fixture.recheck"].assertHittable()
+    app.buttons["firstUpload.fixture.recheck"].tap()
+    requireNotice(app)
+    await assertQuiet(receiver)
+    continueNotice(app)
+    assertAccepted(app)
+    XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
+  }
+
+  func testNoticeAtDefaultAndLargestTextSizes() async throws {
+    for largest in [false, true] {
+      let (app, receiver) = try await launch(largest: largest)
+      defer { receiver.stop() }
+      let notice = requireNotice(app)
+      attach(largest ? "notice-AX5" : "notice-standard")
+      if largest {
+        let close = app.buttons["firstUpload.close"]
+        // The largest text fills multiple screens. Use full-page swipes
+        // and keep both complete controls inside the visible viewport.
+        let allow = app.buttons["firstUpload.continue"]
+        for _ in 0..<5 {
+          let viewport = notice.frame
+          if close.isHittable && allow.isHittable &&
+            viewport.contains(close.frame) && viewport.contains(allow.frame) { break }
+          notice.swipeUp(velocity: .fast)
+        }
+        attach("notice-AX5-choices")
+        XCTAssertTrue(notice.frame.contains(close.frame))
+        XCTAssertTrue(notice.frame.contains(allow.frame))
+      }
+      XCTAssertTrue(app.buttons["firstUpload.close"].isHittable)
+      XCTAssertTrue(app.buttons["firstUpload.continue"].isHittable)
+      await assertQuiet(receiver)
+      app.terminate()
+    }
+  }
+
+  func testBothSendingChoicesAreVisibleAtDefaultSize() async throws {
+    let (app, receiver) = try await launch()
+    defer { receiver.stop() }
+    requireNotice(app)
+    XCTAssertTrue(app.buttons["firstUpload.close"].isHittable)
+    XCTAssertTrue(app.buttons["firstUpload.continue"].isHittable)
+    app.staticTexts["Send observations?"].assertExists()
+    await assertQuiet(receiver)
+  }
+
   func testFirstNoticeExplainsUploadAndContinueSendsSavedBytes() async throws {
     let (app, receiver) = try await launch()
     defer { receiver.stop() }
     let notice = requireNotice(app)
-    app.staticTexts["Before beid sends observations"].assertExists()
-    app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "public verification API")).firstMatch.assertExists()
+    app.staticTexts["Send observations?"].assertExists()
+    let scope = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "all events on this device")).firstMatch
+    let permission = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "beid will ask again later")).firstMatch
+    let risk = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sent observations stay available")).firstMatch
+    XCTAssertTrue(scope.label.contains("saved and future Bluetooth observations"))
+    XCTAssertTrue(scope.label.contains("each event’s operator"))
+    XCTAssertTrue(risk.label.contains("Levarac doesn’t delete them on a schedule"))
+    app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Once published, anyone")).firstMatch.assertExists()
+    XCTAssertTrue(permission.label.contains("Observations sent after an event ends may not be accepted."))
+    XCTAssertLessThanOrEqual(scope.frame.maxY, risk.frame.minY)
+    XCTAssertLessThanOrEqual(risk.frame.maxY, permission.frame.minY)
+    let more = app.buttons["firstUpload.details"]
+    more.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
+    more.tap()
+    let details = app.scrollViews["firstUpload.details.content"]
+    details.assertExists()
+    let publication = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "public verification API")).firstMatch
+    publication.assertExists()
+    XCTAssertTrue(publication.label.contains("Publication can be delayed. The operator keeps sent observations"))
+    XCTAssertTrue(publication.label.contains("downloadable once published"))
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "even at small events")).firstMatch.assertExists()
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Backups may retain a copy"))
-      .firstMatch.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
+      .firstMatch.scrollToHittable(in: app, within: details, ignoringBackgroundTabBar: true)
     let retention = app.staticTexts.containing(
       NSPredicate(format: "label CONTAINS %@", "does not delete observations you already sent")
     ).firstMatch
@@ -25,21 +172,13 @@ final class FirstUploadNoticeUITests: XCTestCase {
     ))
     XCTAssertTrue(retention.label.contains("Other operators set their own retention and may also keep observations indefinitely."))
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "hi@levarac.org")).firstMatch.assertExists()
+    app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "without asking again on this device"))
+      .firstMatch.scrollToHittable(in: app, within: details, ignoringBackgroundTabBar: true)
+    await assertQuiet(receiver)
+    app.navigationBars.buttons.firstMatch.tap()
     let allow = app.buttons["firstUpload.continue"]
-    allow.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
-    let expectedPermission = "Allow sending to send your saved observations, and future ones, to the event operator. " +
-      "Not now keeps them on this device, unsent, and beid asks again the next time it has observations to send. " +
-      "Observations sent after the event ends may not be accepted."
-    let permission = app.staticTexts.matching(NSPredicate(format: "label == %@", expectedPermission)).firstMatch
-    permission.assertExists()
-    XCTAssertTrue(permission.isHittable)
-    let expectedScope = "This permission applies across events. " +
-      "beid can send each event's observations to its operator without asking again on this device."
-    let scope = app.staticTexts.matching(NSPredicate(format: "label == %@", expectedScope)).firstMatch
-    scope.assertExists()
-    XCTAssertTrue(scope.isHittable)
-    XCTAssertLessThanOrEqual(permission.frame.maxY, scope.frame.minY)
-    XCTAssertLessThanOrEqual(scope.frame.maxY, allow.frame.minY)
+    permission.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
+    XCTAssertLessThanOrEqual(permission.frame.maxY, allow.frame.minY)
     XCTAssertEqual(allow.label, "Allow sending")
     attach("first-upload-notice")
     await assertQuiet(receiver)
@@ -139,7 +278,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
 
   func testExistingModalsKeepTheirPresentationUntilDismissed() async throws {
     for modal in [
-      ("account", "home.account", "account.aboutSensing", "Done"),
+      ("account", "home.account", "account.aboutSensing", "Close"),
       ("eventCode", "firstUpload.fixture.eventCode", "Enter event code", "Cancel"),
       ("welcome", "welcome.howItWorks", "aboutSensing.whatWeSend", "Done")
     ] {
@@ -198,13 +337,15 @@ final class FirstUploadNoticeUITests: XCTestCase {
     XCTAssertEqual(receiver.gets, 0)
   }
 
-  private func launch(mode: String = "automatic") async throws -> (XCUIApplication, FirstUploadLoopbackReceiver) {
+  private func launch(mode: String = "automatic", largest: Bool = false) async throws -> (XCUIApplication, FirstUploadLoopbackReceiver) {
     continueAfterFailure = false
     let receiver = try FirstUploadLoopbackReceiver()
     do {
       let port = try await receiver.start()
       let app = XCUIApplication()
       app.launchArguments = ["-beid-ui-test", "-beid-first-upload-ui", "-beid-home-frame-04"]
+      if largest { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+      if mode == "join" { app.launchArguments.append("-beid-diagnostics-receiver-fixture") }
       let sample = FirstUploadWireSample.first
       app.launchEnvironment = [
         "BEID_FIRST_UPLOAD_UI_RUN": UUID().uuidString,
@@ -230,16 +371,16 @@ final class FirstUploadNoticeUITests: XCTestCase {
   }
 
   private func continueNotice(_ app: XCUIApplication) {
-    let notice = requireNotice(app)
+    requireNotice(app)
     let button = app.buttons["firstUpload.continue"]
-    button.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
+    button.assertHittable()
     button.tap()
   }
 
   private func closeNotice(_ app: XCUIApplication) {
-    let notice = requireNotice(app)
+    requireNotice(app)
     let button = app.buttons["firstUpload.close"]
-    button.scrollToHittable(in: app, within: notice, ignoringBackgroundTabBar: true)
+    button.assertHittable()
     XCTAssertEqual(button.label, "Not now")
     XCTAssertGreaterThan(button.frame.midY, app.buttons["firstUpload.continue"].frame.midY)
     button.tap()

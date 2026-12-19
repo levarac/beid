@@ -23,6 +23,8 @@ enum DS {
   // each mapped onto one primitive; several roles may share a primitive.
   // Views use tier 2 only. Roles and allowed uses are in DESIGN.md §5.
   enum Color {
+    /// Match the system inset-grouped list through the sheet and pinned footer.
+    static let accountBackground = SwiftUI.Color(uiColor: .systemGroupedBackground)
     /// Page ground of every screen. Library `bg`.
     static let surfaceCanvas = SwiftUI.Color(.bg)
     /// Primary text and marks (icons, neutral dots) on the page ground.
@@ -254,6 +256,9 @@ enum DS {
   // else. The three families are bundled with the app (#629); their
   // PostScript names appear only in `Library`.
   enum Font {
+    static let sendingSymbol = SwiftUI.Font.largeTitle
+    static let sendingTitle = SwiftUI.Font.title.bold()
+    static let accessibleSendingTitle = SwiftUI.Font.title3.bold()
 
     /// One Flat 2b Library text style: the bundled face, its base size at
     /// the default content size, and the settings §6's ramp table records

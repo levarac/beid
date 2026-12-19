@@ -132,6 +132,7 @@ private struct NowToolbarTitleVisibility: ViewModifier {
 }
 
 private struct NowHomeView: View {
+  @StateObject private var sendingChoice = JoinObservationChoice()
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -238,6 +239,7 @@ private struct NowHomeView: View {
         refreshStandby()
       }
       .onDisappear { isRootVisible = false; refreshStandby() }
+      .observationChoice(sendingChoice, sensing: sensing)
       .task { await coordinator.checkClockOnHome() }
       .alert(clockInstructionsTitle, isPresented: $showsClockInstructions) {
         Button("Check again") { Task { await coordinator.clockPreflight.check(force: true) } }
@@ -449,7 +451,7 @@ private struct NowHomeView: View {
           .foregroundStyle(DS.Color.textSecondary)
       }
       BeidPrimaryButton("Join") {
-        coordinator.joinNearbyEventFromHome(card)
+        sendingChoice.ask(sensing) { coordinator.joinNearbyEventFromHome(card) }
       }
       .disabled(!canJoin)
       .opacity(canJoin ? 1 : 0.5)

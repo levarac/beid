@@ -12,39 +12,37 @@ final class FlatScreenshotTourD: XCTestCase {
     continueAfterFailure = false
   }
 
-  func testAccountNavigationBarShowsTitleAndDoneDismisses() {
+  func testAccountAtBothSizes() {
+    for largest in [false, true] {
+      openAccount(extraArguments: largest
+        ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        : [])
+      app.navigationBars["Account"].staticTexts["Account"].assertExists()
+      app.staticTexts["account.version.value"].assertExists()
+      attachScreenshot(largest ? "account-AX5" : "account-standard")
+      app.terminate()
+    }
+  }
+
+  func testAccountNavigationBarShowsTitleAndCloseDismisses() {
     openAccount()
     let bar = app.navigationBars["Account"]
     XCTAssertTrue(bar.waitForExistence(timeout: 5))
     XCTAssertTrue(bar.staticTexts["Account"].exists)
-    let done = bar.buttons["Done"]
-    done.assertHittable()
-    assertDoneHitTarget()
+    let close = bar.buttons["Close"]
+    close.assertHittable()
+    assertCloseHitTarget()
     attachScreenshot("account-navigation-bar")
-    done.tap()
+    close.tap()
     XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
     app.buttons["home.account"].assertHittable()
   }
 
   func testAccountHidesTrialEnrollmentWhenUploadIsUnavailable() {
     openAccount()
-    let list = app.collectionViews.firstMatch
-    let disclosure = app.staticTexts["account.diagnostics.disclosure"]
-    for _ in 0..<6 where !disclosure.isHittable { list.swipeUp() }
-    XCTAssertTrue(disclosure.isHittable)
-    XCTAssertTrue(disclosure.label.contains("match temporary names to the Bluetooth IDs"))
-    XCTAssertTrue(disclosure.label.contains("even when reports are paused"))
-    XCTAssertTrue(disclosure.label.contains("up to 30 more days"))
-
-    let unavailable = app.staticTexts["account.diagnostics.stop-reason"]
-    for _ in 0..<6 where !unavailable.isHittable { list.swipeUp() }
-    XCTAssertTrue(unavailable.isHittable)
-    XCTAssertEqual(unavailable.label, "Diagnostics sharing is unavailable in this build.")
-    let toggle = app.switches["account.diagnostics.toggle"]
-    XCTAssertTrue(toggle.exists)
-    XCTAssertFalse(toggle.isEnabled)
-    XCTAssertEqual(toggle.value as? String, "0")
-    XCTAssertEqual(app.staticTexts["account.diagnostics.status"].label, "Off")
+    XCTAssertFalse(app.buttons["diagnostics.details"].exists)
+    XCTAssertFalse(app.staticTexts["account.diagnostics.disclosure"].exists)
+    XCTAssertFalse(app.switches["account.diagnostics.toggle"].exists)
     XCTAssertFalse(app.descendants(matching: .any)["account.diagnostics.trial-code"].exists)
     XCTAssertFalse(app.buttons["account.diagnostics.enable"].exists)
     XCTAssertFalse(app.buttons["account.diagnostics.revoke"].exists)
@@ -61,40 +59,37 @@ final class FlatScreenshotTourD: XCTestCase {
     back.assertHittable()
     attachScreenshot("account-organizer-native-back")
     back.tap()
-    accountBar.buttons["Done"].assertHittable()
+    accountBar.buttons["Close"].assertHittable()
     XCTAssertTrue(accountBar.staticTexts["Account"].exists)
     app.buttons["Organizer tools"].assertHittable()
   }
 
-  func testAccountKeepsPastEventsAndAboutSensingRoutes() {
+  func testAccountKeepsAboutSensingAndMovesOrganizerToolsLast() {
     openAccount()
     let list = app.collectionViews.firstMatch
-    let pastEvents = app.buttons["Past events"]
-    for _ in 0..<5 where !pastEvents.isHittable { list.swipeUp() }
-    pastEvents.assertHittable()
-    pastEvents.tap()
-    let pastBar = app.navigationBars["Past events"]
-    XCTAssertTrue(pastBar.waitForExistence(timeout: 5))
-    XCTAssertFalse(pastBar.buttons["Done"].exists)
-    pastBar.buttons.firstMatch.tap()
-    app.navigationBars["Account"].buttons["Done"].assertHittable()
-
+    XCTAssertFalse(app.buttons["Past events"].exists)
+    XCTAssertFalse(app.buttons["Join event"].exists)
     let about = app.buttons["account.aboutSensing"]
     for _ in 0..<5 where !about.isHittable { list.swipeUp() }
     about.assertHittable()
     about.tap()
     let aboutBar = app.navigationBars["About sensing"]
     XCTAssertTrue(aboutBar.waitForExistence(timeout: 5))
-    XCTAssertFalse(aboutBar.buttons["Done"].exists)
+    XCTAssertFalse(aboutBar.buttons["Close"].exists)
     aboutBar.buttons.firstMatch.tap()
-    app.navigationBars["Account"].buttons["Done"].assertHittable()
+    let organizer = app.buttons["Organizer tools"]
+    revealOrganizer()
+    XCTAssertFalse(app.buttons["Past events"].exists)
+    XCTAssertFalse(app.buttons["Join event"].exists)
+    XCTAssertGreaterThanOrEqual(organizer.frame.minY, app.buttons["account.support.share"].frame.maxY)
+    app.navigationBars["Account"].buttons["Close"].assertHittable()
   }
 
   func testAccountSheetKeepsItsHeightWhenOpeningOrganizerTools() throws {
     openAccount()
     let accountBar = app.navigationBars["Account"]
     XCTAssertTrue(accountBar.waitForExistence(timeout: 5))
-    accountBar.buttons["Done"].assertHittable()
+    accountBar.buttons["Close"].assertHittable()
     let originalFrame = accountBar.frame
     let window = app.windows.firstMatch
     let viewport = window.frame
@@ -113,7 +108,7 @@ final class FlatScreenshotTourD: XCTestCase {
     }
 
     let organizer = app.buttons["Organizer tools"]
-    organizer.assertHittable()
+    revealOrganizer()
     organizer.tap()
     app.buttons["organizer.venueBroadcast"].assertHittable()
     app.navigationBars["Organizer tools"].assertExists()
@@ -137,10 +132,9 @@ final class FlatScreenshotTourD: XCTestCase {
 
   func testAccountRemovesWalletRowsEvenWithLegacyConnectedFixture() {
     openAccount()
-    app.buttons["Organizer tools"].assertHittable()
     attachScreenshot("10")
-    assertDoneHitTarget()
-    assertMinimumHitTarget(app.buttons["Organizer tools"])
+    assertCloseHitTarget()
+
     XCTAssertTrue(app.descendants(matching: .any)["account.bluetooth.status"].exists)
     let list = app.collectionViews.firstMatch
     let privacy = app.descendants(matching: .any)["account.privacy-policy"]
@@ -157,7 +151,9 @@ final class FlatScreenshotTourD: XCTestCase {
     }
     XCTAssertTrue(sawPrivacy)
     app.buttons["account.support.share"].assertHittable()
-    app.navigationBars["Account"].buttons["Done"].assertHittable()
+    revealOrganizer()
+    assertMinimumHitTarget(app.buttons["Organizer tools"])
+    app.navigationBars["Account"].buttons["Close"].assertHittable()
   }
 
   func testShot_12_ReportDetail() {
@@ -201,7 +197,7 @@ final class FlatScreenshotTourD: XCTestCase {
     bluetoothStatus.assertHittable()
     attachScreenshot("10c")
     XCTAssertEqual(bluetoothStatus.label, "Open Bluetooth Settings")
-    assertDoneHitTarget()
+    assertCloseHitTarget()
     assertMinimumHitTarget(bluetoothStatus)
   }
 
@@ -329,6 +325,7 @@ final class FlatScreenshotTourD: XCTestCase {
     let list = app.collectionViews.firstMatch
     let accountBar = app.navigationBars["Account"]
     let footer = app.staticTexts["account.version.value"]
+    for _ in 0..<8 where !organizerRow.isHittable { list.swipeUp() }
     organizerRow.assertExists()
     footer.assertExists()
     let listFrame = list.frame
@@ -687,6 +684,7 @@ final class FlatScreenshotTourD: XCTestCase {
     account.tap()
     let organizer = app.buttons["Organizer tools"]
     organizer.assertExists()
+    revealOrganizer()
     organizer.tap()
     let venue = app.buttons["organizer.venueBroadcast"]
     venue.assertExists()
@@ -780,11 +778,19 @@ final class FlatScreenshotTourD: XCTestCase {
     app.descendants(matching: .any).matching(identifier: "Open Settings").firstMatch
   }
 
+  private func revealOrganizer() {
+    let list = app.collectionViews.firstMatch
+    let organizer = app.buttons["Organizer tools"]
+    for _ in 0..<8 where !organizer.isHittable { list.swipeUp() }
+    organizer.assertHittable()
+  }
+
   private func openOrganizer(extraArguments: [String] = []) {
     openAccount(extraArguments: extraArguments)
     XCTContext.runActivity(named: "Open Organizer tools from Account") { _ in
       let organizer = app.buttons["Organizer tools"]
       XCTAssertTrue(organizer.waitForExistence(timeout: 5))
+      revealOrganizer()
       organizer.tap()
       XCTAssertTrue(app.buttons["organizer.venueBroadcast"].waitForExistence(timeout: 5))
     }
@@ -844,20 +850,22 @@ final class FlatScreenshotTourD: XCTestCase {
     add(attachment)
   }
 
-  /// Done is the system bar button: its frame is the 36pt glass capsule, while the
+  /// Close is the system bar button: its frame is the 36pt glass capsule, while the
   /// tappable region spans the 44pt navigation bar. Check both.
-  private func assertDoneHitTarget() {
+  private func assertCloseHitTarget() {
     let bar = app.navigationBars["Account"]
-    let done = bar.buttons["Done"]
-    XCTAssertTrue(done.exists)
-    XCTAssertTrue(done.isHittable)
-    // The system confirm button can be drawn smaller than its touch area (a 36pt circle on a
-    // fresh iOS 27.0 simulator), so check the 44pt square centered on Done instead of its drawn
+    let close = bar.buttons["Close"]
+    XCTAssertTrue(close.exists)
+    XCTAssertLessThan(close.frame.midX, bar.frame.midX)
+    XCTAssertFalse(bar.buttons["Done"].exists)
+    XCTAssertTrue(close.isHittable)
+    // The system close button can be drawn smaller than its touch area (a 36pt circle on a
+    // fresh iOS 27.0 simulator), so check the 44pt square centered on Close instead of its drawn
     // frame: that square must sit inside the bar in both directions.
-    XCTAssertGreaterThanOrEqual(done.frame.midX - 22 + 0.01, bar.frame.minX)
-    XCTAssertLessThanOrEqual(done.frame.midX + 22 - 0.01, bar.frame.maxX)
-    XCTAssertGreaterThanOrEqual(done.frame.midY - 22 + 0.01, bar.frame.minY)
-    XCTAssertLessThanOrEqual(done.frame.midY + 22 - 0.01, bar.frame.maxY)
+    XCTAssertGreaterThanOrEqual(close.frame.midX - 22 + 0.01, bar.frame.minX)
+    XCTAssertLessThanOrEqual(close.frame.midX + 22 - 0.01, bar.frame.maxX)
+    XCTAssertGreaterThanOrEqual(close.frame.midY - 22 + 0.01, bar.frame.minY)
+    XCTAssertLessThanOrEqual(close.frame.midY + 22 - 0.01, bar.frame.maxY)
   }
 
   private func assertMinimumHitTarget(_ control: XCUIElement) {

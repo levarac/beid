@@ -119,6 +119,44 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertEqual(notices, 1)
   }
 
+  func testWithdrawalWhileLookupIsPendingStopsRepostUntilPermissionReturns() async throws {
+    let server = try StubOperatorServer(
+      eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+      signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey,
+      holdResponses: true
+    )
+    defer { server.stop() }
+    let endpoint = try await server.start()
+    let directory = try makeIsolatedDirectory(named: "beid-withdraw-in-flight")
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let record = try seedPendingRecords(count: 1, endpoint: endpoint, fileURL: fileURL)[0]
+    _ = try ReportSubmissionStore(fileURL: fileURL).markSubmitting(for: record.id)
+    let suite = "withdraw-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let runtime = try XCTUnwrap(makeRuntime(
+      endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+      cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true,
+      hasViewedFirstUploadNotice: nil, markFirstUploadNoticeViewed: nil, noticeDefaults: defaults
+    ))
+    defer { runtime.stop() }
+    runtime.allowSendingAtJoin()
+    try await server.waitFor(postCount: 0, getCount: 1, whileSubmitting: runtime)
+    runtime.withdrawSendingPermission()
+    XCTAssertFalse(runtime.hasSendingPermission)
+    server.releaseResponses()
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    XCTAssertEqual(server.postCount, 0)
+    XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).pendingRecords.first?.signedObservationHex,
+                   record.signedObservationHex)
+    runtime.submitPendingOnNaturalTrigger()
+    XCTAssertEqual(runtime.activeSubmissionCountForTesting, 0)
+    XCTAssertEqual(server.getCount, 1)
+    runtime.allowSendingAtJoin()
+    try await server.waitFor(postCount: 1, getCount: 2, whileSubmitting: runtime)
+    XCTAssertEqual(server.postBodies.first, Data(hexEncoded: record.signedObservationHex))
+  }
+
   func testSubmittingRecoveryWaitsForFirstUploadNotice() async throws {
     let server = try StubOperatorServer(
       eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
