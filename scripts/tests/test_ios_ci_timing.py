@@ -68,6 +68,27 @@ class TimingTest(unittest.TestCase):
             self.assertIn({"phase": "kmp", "event": "incomplete"},
                           [{"phase": e["phase"], "event": e["event"]} for e in events])
 
+    def test_spm_progress_reaches_the_log_while_the_child_is_running(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            # A timeout can kill the wrapper before it closes the log. Have the
+            # child verify its own short line is visible before it exits.
+            code = f"""
+from pathlib import Path
+import time
+log = Path({str(folder / "build.log")!r})
+print("resolving", flush=True)
+deadline = time.monotonic() + 3
+while not log.read_text():
+    if time.monotonic() >= deadline:
+        raise SystemExit(65)
+    time.sleep(0.02)
+"""
+            result = self.run_child(folder, code, "spm")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((folder / "build.log").read_text(), "resolving\n")
+            self.assertNotIn("resolving", result.stdout)
+
     def test_spm_is_timed_separately(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)

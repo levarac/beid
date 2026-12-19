@@ -43,7 +43,10 @@ def main():
             for line in child.stdout:
                 log.write(line)
                 tail.append(line)
-                if args.phase != "build":
+                if args.phase == "spm":
+                    # Keep short resolver output even if the runner interrupts
+                    # the process before the log is closed.
+                    log.flush()
                     continue
                 if line.startswith("PhaseScriptExecution ") and "BeidSharedKit" in line:
                     record("kmp", "start")
