@@ -24,8 +24,23 @@ final class SensingWindowBarsTests: XCTestCase {
     XCTAssertEqual(slots, [nil, 2, nil, 4, nil, nil])
     XCTAssertEqual(SensingWindowBars.barHeight(peerCount: nil), 4)
     XCTAssertEqual(SensingWindowBars.barHeight(peerCount: 0), 4)
-    XCTAssertEqual(SensingWindowBars.barHeight(peerCount: 3), 10)
+    XCTAssertEqual(SensingWindowBars.barHeight(peerCount: 3), 20)
+    XCTAssertEqual(SensingWindowBars.barHeight(peerCount: 12), 38)
+    XCTAssertEqual(SensingWindowBars.barHeight(peerCount: 13), 40)
     XCTAssertEqual(SensingWindowBars.barHeight(peerCount: 100), 40)
+  }
+
+  func testOnePeerStandsOutFromEmptySlotsAndOnlyTheCurrentSlotIsWhite() {
+    XCTAssertEqual(SensingWindowBars.barHeight(peerCount: 1), 16)
+    XCTAssertEqual(SensingWindowBars.barHeight(peerCount: 2), 18)
+    XCTAssertEqual(SensingWindowBars.barColor(peerCount: 1, isCurrent: false), DS.Color.textSecondaryOnInk)
+    XCTAssertEqual(SensingWindowBars.barColor(peerCount: 14, isCurrent: false), DS.Color.textSecondaryOnInk)
+    for empty: Int? in [nil, 0] {
+      XCTAssertEqual(SensingWindowBars.barColor(peerCount: empty, isCurrent: false), DS.Color.strokeHairlineOnInk)
+    }
+    for count: Int? in [nil, 0, 1, 20] {
+      XCTAssertEqual(SensingWindowBars.barColor(peerCount: count, isCurrent: true), DS.Color.labelOnActionPrimary)
+    }
   }
 
   func testSeventhWindowShiftsSlotsLeftAndDropsTheOldest() {

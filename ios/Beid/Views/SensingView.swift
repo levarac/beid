@@ -992,7 +992,13 @@ struct SensingWindowBars: View {
   }
 
   static func barHeight(peerCount: Int?) -> CGFloat {
-    min(40, DS.Space.xs + CGFloat(peerCount ?? 0) * 2)
+    guard let peerCount, peerCount > 0 else { return DS.Space.xs }
+    return min(40, DS.Space.m + CGFloat(peerCount - 1) * 2)
+  }
+
+  static func barColor(peerCount: Int?, isCurrent: Bool) -> Color {
+    if isCurrent { return DS.Color.labelOnActionPrimary }
+    return (peerCount ?? 0) > 0 ? DS.Color.textSecondaryOnInk : DS.Color.strokeHairlineOnInk
   }
 
   private var peerCountsByWindow: [Int64: Int] {
@@ -1017,18 +1023,21 @@ struct SensingWindowBars: View {
     )
   }
 
+  var slotPeerCounts: [Int?] {
+    endWindowIndex.map { Self.slotCounts(peerCountsByWindow: peerCountsByWindow, endWindowIndex: $0) }
+      ?? Array(repeating: nil, count: Self.slotCount)
+  }
+
   var body: some View {
     let end = endWindowIndex
-    let slots = end.map { Self.slotCounts(peerCountsByWindow: peerCountsByWindow, endWindowIndex: $0) }
-      ?? Array(repeating: nil, count: Self.slotCount)
+    let slots = slotPeerCounts
     VStack(spacing: DS.Space.s) {
       GeometryReader { geometry in
         let barGap = DS.Size.observationChartBarGap
         HStack(alignment: .bottom, spacing: barGap) {
           ForEach(0..<Self.slotCount, id: \.self) { slot in
             Rectangle()
-              .fill(slot == Self.slotCount - 1 && end != nil
-                ? DS.Color.labelOnActionPrimary : DS.Color.strokeHairlineOnInk)
+              .fill(Self.barColor(peerCount: slots[slot], isCurrent: slot == Self.slotCount - 1 && end != nil))
               .frame(
                 width: max(0, (geometry.size.width - barGap * CGFloat(Self.slotCount - 1))
                   / CGFloat(Self.slotCount)),

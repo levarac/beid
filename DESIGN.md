@@ -665,8 +665,8 @@ are named by role (§4), so one variable may back several tokens (#628).
 | `line-dashed` | `#C9C9CF` | Empty-state frame | Dashed 1px empty-block frame | Text | `strokeEmptyState` |
 | `tile` | `#F2F2F4` | Gray tile | Timeline track, gray tiles | Text | `surfaceTile` |
 | `chart-muted` | `#D9D9DE` | Chart "detected" | "Detected" bars in charts | Text | `chartDetected` |
-| `on-ink/sub` | `#8E8E96` | Secondary text on `ink` | Secondary text on black | Text on `bg` | `textSecondaryOnInk` |
-| `on-ink/line` | `#2A2A31` | Hairline on `ink` | Dividers, graph rings, future-window bars on black | Text | `strokeHairlineOnInk` |
+| `on-ink/sub` | `#8E8E96` | Secondary text on `ink` | Secondary text on black, past window bars with detections (iOS) | Text on `bg` | `textSecondaryOnInk` |
+| `on-ink/line` | `#2A2A31` | Hairline on `ink` | Dividers, graph rings, empty or future window bars on black | Text | `strokeHairlineOnInk` |
 | `on-ink/idle` | `#5C5C66` | Idle node on `ink` | Detected-only nodes on black | Text | `graphNodeIdle` |
 | `semantic/red` | `#FF453A` | Destructive / off | Disconnect wallet; Bluetooth OFF dot | Any other meaning; text on `bg` | `statusOff` |
 | `semantic/amber` | `#FF9F0A` | Verifying / pending | Report VERIFYING dot | Any other meaning; text on `bg` | `statusPending` |
@@ -2229,10 +2229,13 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   observations and signed records remain intact. The window bars show the
   last six wall-clock windows (`ClockPreflightController.barnardEngineEninSeconds`,
   300 s), oldest on the left, with windows that had no detection kept as
-  thin 4 pt slots instead of being skipped. The current wall-clock window is
-  always the rightmost slot and always the white one: it starts at the 4 pt
-  baseline and grows 2 pt per device heard in it (capped at 40 pt), and
-  "NOW" sits under it. When a seventh window begins, every slot shifts one
+  thin 4 pt slots instead of being skipped. On iOS, the first device heard
+  in a window raises its bar to 16 pt. Each additional device adds 2 pt
+  up to 40 pt. Past windows with detections use `on-ink/sub`, and empty
+  past windows use `on-ink/line`. Only the rightmost window is white.
+  It represents the current window and stays white even at 4 pt, with
+  "NOW" below it. Update Figma frame 05 to match these iOS heights and
+  colors in the next design pass. When a seventh window begins, every slot shifts one
   place left and the oldest drops off. The left label is the start time of
   the oldest visible window. The sealed Record view has no wall clock, so
   its rightmost slot is the last observed window and the label reads "END".
@@ -3255,9 +3258,9 @@ to.]**
 | `color.surface.tile` | `DS.Color.surfaceTile` | `tile` `#F2F2F4` | Gray tiles, timeline track |
 | `color.text.primary` | `DS.Color.textPrimary` | `ink` `#0B0B0F` | Primary text and marks on the page ground |
 | `color.text.secondary` | `DS.Color.textSecondary` | `sub` `#6E6E78` | Secondary text, section labels on the page ground |
-| `color.text.secondary.onInk` | `DS.Color.textSecondaryOnInk` | `on-ink/sub` `#8E8E96` | Secondary text on an `ink` ground |
+| `color.text.secondary.onInk` | `DS.Color.textSecondaryOnInk` | `on-ink/sub` `#8E8E96` | Secondary text and past window bars with detections (iOS) on `ink` |
 | `color.stroke.hairline` | `DS.Color.strokeHairline` | `line` `#ECECF1` | 1pt row and list dividers on the page ground |
-| `color.stroke.hairline.onInk` | `DS.Color.strokeHairlineOnInk` | `on-ink/line` `#2A2A31` | Dividers, graph rings, future-window bars on `ink` |
+| `color.stroke.hairline.onInk` | `DS.Color.strokeHairlineOnInk` | `on-ink/line` `#2A2A31` | Dividers, graph rings, empty or future window bars on `ink` |
 | `color.stroke.emptyState` | `DS.Color.strokeEmptyState` | `line-dashed` `#C9C9CF` | Dashed 1pt `Block/Empty` frame |
 | `color.chart.detected` | `DS.Color.chartDetected` | `chart-muted` `#D9D9DE` | "Detected" bars in charts |
 | `color.graph.node.idle` | `DS.Color.graphNodeIdle` | `on-ink/idle` `#5C5C66` | Detected-only (idle) graph nodes on `ink` |

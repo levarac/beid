@@ -195,6 +195,32 @@ final class SessionAggregateExposureTests: XCTestCase {
     XCTAssertEqual(aggregate?.windowAt(index: 2)?.windowIndex, 3)
   }
 
+  func testOneLiveDeviceReachesPastAndCurrentBarsBeforeSealing() throws {
+    let coordinator = makeCoordinator()
+    coordinator.startSensing(eventCode: "TEST-LIVE-BARS")
+    let id = DetectionFixture.displayId(device: 0)
+    for enin in 6_000_000...6_000_002 {
+      let now = Date(timeIntervalSince1970: TimeInterval(enin * 300 + 17))
+      coordinator.handleDetection(
+        enin: enin, rpid: DetectionFixture.rotatingRpid(device: 0, enin: enin),
+        detectedDisplayId: id, observedAt: now
+      )
+      let aggregate = try XCTUnwrap(coordinator.sessionAggregate)
+      XCTAssertEqual(aggregate.deviceCount, 1)
+      XCTAssertEqual(aggregate.windowCount, Int32(enin - 6_000_000 + 1))
+      for index in 0..<aggregate.windowCount {
+        let window = try XCTUnwrap(aggregate.windowAt(index: index))
+        XCTAssertEqual(Int64(window.windowIndex), 6_000_000 + Int64(index))
+        XCTAssertEqual(window.peerCount, 1)
+      }
+    }
+    let now = Date(timeIntervalSince1970: 1_800_000_617)
+    let bars = SensingWindowBars(aggregate: coordinator.sessionAggregate, now: now)
+    XCTAssertEqual(bars.slotPeerCounts, [nil, nil, nil, 1, 1, 1])
+    let next = SensingWindowBars(aggregate: coordinator.sessionAggregate, now: now + 300)
+    XCTAssertEqual(next.slotPeerCounts, [nil, nil, 1, 1, 1, nil])
+  }
+
   func testFirstLiveObservationSuppliesWindowAndDisplayOnlySensingData() {
     let coordinator = makeCoordinator()
     let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
