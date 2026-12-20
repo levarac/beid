@@ -1,6 +1,10 @@
 [
   {
     "language": "en-US",
-    "text": "This build sends your signed attendance observations to the event's server while you take part, as Android already does. Join the test event from the nearby card, keep the app in front and the screen unlocked for about ten minutes next to the other test phones, and check that Recording starts and the record grows. Tell us if the app says it could not send, or if anything looks different from the last build."
+    "text": "On the Sensing chart, a five-minute window with one detected device now has a clearly taller bar, past windows with detections are light gray and empty ones dark gray, so check that the chart moves forward window by window. When you join an event, the app asks whether to send observations before recording starts; check that both buttons fit on the screen and that \"Not now\" still joins the event. Tell us if anything looks different from the last build."
+  },
+  {
+    "language": "ja",
+    "text": "センシングのグラフで、1 台だけ検知した 5 分枠のバーがはっきり高くなり、検知のあった過去の枠は明るい灰色、空の枠は濃い灰色になりました。枠ごとにグラフが進んで見えるか確かめてください。イベントに参加すると、記録を始める前に観測を送るかを聞く画面が出ます。両方のボタンが画面に収まっていること、「Not now」を選んでも参加できることを確かめてください。"
   }
 ]
