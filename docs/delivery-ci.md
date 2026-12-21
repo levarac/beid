@@ -369,6 +369,18 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     available logs and timings to `ios-build-diagnostics-<attempt>` before
     simulator cleanup. An unresponsive or lost runner may prevent any upload.
     The limits contain stalls. They do not establish why resolution stopped.
+    Before boot, `ios-preboot-<attempt>` preserves the logs, phase timings,
+    Xcode build, host OS build and image version (unknown if public image
+    metadata is unavailable). Both macOS job types print the toolchain early.
+    Boot has a 10-minute limit. Test bundle lookup and sharding each have a
+    two-minute limit. Between them, XCTest enumeration samples the running
+    child after five minutes and stops its group at seven minutes (exit 124)
+    inside a nine-minute step. Four successful enumeration and sharding
+    steps took 78–246 seconds. The two-minute upload step runs even on
+    failure. `ios-enumeration-<attempt>` contains elapsed times and load,
+    plus best-effort process metadata, stack symbols and the owned device's
+    state on slow runs. Null means that probe failed. No other device rows,
+    raw sample, process arguments or environment are uploaded by the probe.
     The other step limits are 10 minutes for smoke tests,
     and 40 for the full-mode unit lane. PR #967's four UI shards each planned
     about 28 minutes of test-case time. The 45-minute UI step limit is timeout
