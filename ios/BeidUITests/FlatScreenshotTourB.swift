@@ -27,9 +27,12 @@ final class FlatScreenshotTourB: XCTestCase {
     app.tabButton("Now").assertExists()
     capture("background-03-now-return")
     app.buttons["home.account"].tap()
-    app.buttons["Done"].assertHittable()
+    let account = app.navigationBars["Account"]
+    let close = account.buttons["Close"]
+    close.assertHittable()
     capture("background-04-account")
-    app.buttons["Done"].tap()
+    close.tap()
+    XCTAssertTrue(account.waitForNonExistence(timeout: 5))
     capture("background-05-account-dismissed")
     app.tabButton("Records").tap()
     let record = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "records.record.")).firstMatch
