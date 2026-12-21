@@ -606,23 +606,15 @@ restricted file permissions; values must never appear in logs.
 
 ### Delivery notes and versioning
 
-- **"Ship a TestFlight test build" = update `what_to_test.json`** (repo
-  root). Xcode Cloud publishes its text through
-  `ios/TestFlight/WhatToTest.<locale>.txt`; the Android lane publishes it as
-  Google Play release notes. Triggering delivery still requires owner approval.
-  Neither publication has yet been observed by a tester; that observation is
-  dispatch#29's gate. Rewrite
-  the file wholesale each time — what to check in *this* build
-  only, 1-3 plain sentences (ASC locale: `en-US` only), no PR
-  numbers, no internal jargon, no accumulated history.
-- **`release_notes.json` is App Store "What's New" copy.** On non-release
-  branches it is never delivered to testers and editing it neither
-  triggers nor annotates test builds. Caveat: on `release/*` branches the
-  current `ci_post_xcodebuild.sh` sources TestFlight notes from
-  `release_notes.json` instead (a legacy pattern slated for revision in
-  issue #55 — the sister project that originated it abandoned it after
-  shipping stale tester notes for 19 hours through exactly this file
-  confusion). When in doubt, the file you want is `what_to_test.json`.
+- **TestFlight notes**: on `release/*`, edit `release_notes.json`. On
+  other branches, edit `what_to_test.ios.json` if present or the shared
+  `what_to_test.json` otherwise. The latter currently contains `en-US`
+  and the release file contains `en-US` and `ja`. Use short, plain
+  instructions for this build. The Xcode Cloud hook writes
+  `ios/TestFlight/WhatToTest.<locale>.txt`. Confirm tester visibility
+  separately. App Store What's New requires its own update.
+- **Android** uses its own platform override or the shared default for
+  Google Play notes. Publication requires owner approval.
 - **Versioning**: `MARKETING_VERSION` lives once, in `ios/Version.xcconfig`,
   which `ios/project.yml` makes the base of every build configuration (the
   project is xcodegen-generated — never hand-edit the `.xcodeproj`). A
