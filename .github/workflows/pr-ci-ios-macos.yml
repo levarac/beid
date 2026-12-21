@@ -455,19 +455,26 @@ jobs:
             --name "ci-beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB")"
           printf 'udid=%s\n' "$simulator_udid" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve pinned Swift packages
+        id: resolve
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_OUTPUT_ROOT"
+          python3 -m scripts.ios_ci_timing --phase spm --timeout-seconds 360 \
+            --log "$CI_OUTPUT_ROOT/spm.log" --timings "$CI_OUTPUT_ROOT/build-timings.jsonl" -- \
+            xcodebuild -resolvePackageDependencies -project ios/Beid.xcodeproj -scheme Beid \
+            -clonedSourcePackagesDirPath "$SPM_SOURCE_ROOT" -onlyUsePackageVersionsFromResolvedFile
+
       - name: Build for testing
-        # Release Kotlin takes about 12 minutes on xcode-27 (Debug: about 7).
-        timeout-minutes: 35
+        id: compile
+        timeout-minutes: 28
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
-          mkdir -p "$CI_OUTPUT_ROOT"
-          python3 -m scripts.ios_ci_timing --phase spm \
-            --log "$CI_OUTPUT_ROOT/spm.log" --timings "$CI_OUTPUT_ROOT/build-timings.jsonl" -- \
-            xcodebuild -resolvePackageDependencies -project ios/Beid.xcodeproj -scheme Beid \
-            -clonedSourcePackagesDirPath "$SPM_SOURCE_ROOT" -onlyUsePackageVersionsFromResolvedFile
           cache_flags=("GITHUB_ACTIONS=${GITHUB_ACTIONS:-}" "RUNNER_ENVIRONMENT=${RUNNER_ENVIRONMENT:-}"
                        "BEID_SWIFT_EXPORT_KEY=${BEID_SWIFT_EXPORT_KEY:-}"
                        "BEID_SWIFT_EXPORT_ENTRY=${BEID_SWIFT_EXPORT_ENTRY:-}")
@@ -475,7 +482,7 @@ jobs:
             cache_flags+=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
                             "COMPILATION_CACHE_CAS_PATH=$BEID_CAS_PATH")
           fi
-          python3 -m scripts.ios_ci_timing --phase build \
+          python3 -m scripts.ios_ci_timing --phase build --timeout-seconds 1620 \
             --log "$CI_OUTPUT_ROOT/build.log" --timings "$CI_OUTPUT_ROOT/build-timings.jsonl" -- \
             xcodebuild -showBuildTimingSummary \
             -project ios/Beid.xcodeproj \
@@ -490,6 +497,20 @@ jobs:
             "${cache_flags[@]}" \
             BEID_KMP_BUILD_TYPE=Release \
             build-for-testing
+
+      # Prioritize the phase trace before any other cleanup or bulk evidence.
+      - name: Preserve interrupted build diagnostics
+        if: ${{ always() && (steps.resolve.outcome == 'failure' || steps.resolve.outcome == 'cancelled' || steps.compile.outcome == 'failure' || steps.compile.outcome == 'cancelled') }}
+        timeout-minutes: 2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-build-diagnostics-${{ github.run_attempt }}
+          path: |
+            ${{ env.CI_OUTPUT_ROOT }}/build-timings.jsonl
+            ${{ env.CI_OUTPUT_ROOT }}/spm.log
+            ${{ env.CI_OUTPUT_ROOT }}/build.log
+          if-no-files-found: error
+          retention-days: 14
 
       # Like the release cache seed, build against the new UDID without
       # running Simulator during package resolution and compilation.

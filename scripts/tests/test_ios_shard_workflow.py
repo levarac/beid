@@ -125,7 +125,7 @@ class ShardWorkflowTest(unittest.TestCase):
     def test_build_steps_leave_time_for_evidence_and_cleanup(self):
         workflow = workflow_data(IOS.read_text())
         limits = [int(named_step(workflow, "build", name)["timeout-minutes"])
-                  for name in ("Build for testing", "Test without rebuilding")]
+                  for name in ("Resolve pinned Swift packages", "Build for testing", "Test without rebuilding")]
         self.assertGreater(min(limits), 0)
         self.assertLessEqual(sum(limits), int(workflow["jobs"]["build"]["timeout-minutes"]) - 5)
 

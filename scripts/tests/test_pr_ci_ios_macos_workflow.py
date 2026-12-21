@@ -160,7 +160,20 @@ class PrCiIosMacosWorkflowTest(unittest.TestCase):
         self.assertLess(names.index("Create owned simulator"), build)
         self.assertLess(build, boot)
         self.assertLess(boot, names.index("Enumerate built tests and compute shards"))
-        self.assertIn("-resolvePackageDependencies", steps[build]["run"])
+        resolve = names.index("Resolve pinned Swift packages")
+        upload = names.index("Preserve interrupted build diagnostics")
+        self.assertLess(resolve, build)
+        self.assertLess(build, upload)
+        self.assertLess(upload, boot)
+        self.assertIn("-resolvePackageDependencies", steps[resolve]["run"])
+        for index in (resolve, build):
+            step = steps[index]
+            budget = (int(step["timeout-minutes"]) - 1) * 60
+            self.assertIn(f"--timeout-seconds {budget} ", step["run"])
+            for state in ("failure", "cancelled"):
+                self.assertIn(f"steps.{step['id']}.outcome == '{state}'", steps[upload]["if"])
+        for name in ("build-timings.jsonl", "spm.log", "build.log"):
+            self.assertIn(name, steps[upload]["with"]["path"])
         self.assertIn("build-for-testing", steps[build]["run"])
         self.assertIn('simctl bootstatus "$SIMULATOR_UDID" -b', steps[boot]["run"])
         self.assertFalse(any("simctl boot" in step.get("run", "") for step in steps[:boot]))

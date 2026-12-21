@@ -11,12 +11,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class TimingTest(unittest.TestCase):
-    def run_child(self, folder, code, phase="build"):
+    def run_child(self, folder, code, phase="build", *options):
         return subprocess.run([
             sys.executable, "-m", "scripts.ios_ci_timing", "--phase", phase,
             "--log", str(folder / "build.log"), "--timings", str(folder / "timings.jsonl"),
-            "--", sys.executable, "-c", code,
-        ], cwd=ROOT, capture_output=True, text=True)
+            *options, "--", sys.executable, "-c", code,
+        ], cwd=ROOT, capture_output=True, text=True, timeout=12)
 
     def test_phase_timestamps_and_raw_compile_timings_are_retained(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -96,3 +96,17 @@ while not log.read_text():
             events = [json.loads(line) for line in (folder / "timings.jsonl").read_text().splitlines()]
             self.assertEqual([(e["phase"], e["event"]) for e in events],
                              [("spm", "start"), ("spm", "end")])
+
+    def test_timeout_keeps_progress_and_identifies_the_stalled_phase(self):
+        for phase in ("spm", "build"):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as temporary:
+                folder = Path(temporary)
+                result = self.run_child(folder,
+                    "import time; print('progress', flush=True); time.sleep(6)",
+                    phase, "--timeout-seconds", "1")
+                self.assertEqual(result.returncode, 124, result.stderr)
+                self.assertEqual((folder / "build.log").read_text().strip(), "progress")
+                events = [json.loads(line) for line in (folder / "timings.jsonl").read_text().splitlines()]
+                self.assertEqual((events[-1]["phase"], events[-1]["event"]), (phase, "timeout"))
+                self.assertEqual(events[-1]["exit_code"], 124)
+                self.assertNotIn("progress", result.stdout)

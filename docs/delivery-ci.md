@@ -361,8 +361,15 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     KMP script start/end, and the observed Swift compile window. That window
     includes overlapping/link work; `-showBuildTimingSummary` in `build.log`
     gives actual task durations. Job timeouts are 50 minutes for build/smoke and
-    55 per full test job, including diagnostic upload and cleanup. A release gate pull request's first attempt allows 115 minutes as containment for one Class A retry; the boot step has a 10-minute limit and structured result collection 5 minutes, so a stalled boot or collection ends early. Its p90 is not yet measured. Step timeouts are 35 minutes for build (the Release Kotlin
-    framework alone takes about 12 minutes on `xcode-27`), 10 for smoke tests,
+    55 per full test job, including diagnostic upload and cleanup. A release gate pull request's first attempt allows 115 minutes as containment for one Class A retry; the boot step has a 10-minute limit and structured result collection 5 minutes, so a stalled boot or collection ends early. Its p90 is not yet measured. The 35-minute build budget is split between pinned Swift package resolution
+    (7 minutes) and build-for-testing (28 minutes). The wrapper stops its own
+    process group one minute before each step limit, records the phase and
+    elapsed time with exit 124 and leaves both logs flushed through the last
+    complete line. A failed or cancelled step triggers an immediate upload of
+    available logs and timings to `ios-build-diagnostics-<attempt>` before
+    simulator cleanup. An unresponsive or lost runner may prevent any upload.
+    The limits contain stalls. They do not establish why resolution stopped.
+    The other step limits are 10 minutes for smoke tests,
     and 40 for the full-mode unit lane. PR #967's four UI shards each planned
     about 28 minutes of test-case time. The 45-minute UI step limit is timeout
     containment for slow hosted `xcode-27` runs like #965 ui-3 and #967 ui-4,
