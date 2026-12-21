@@ -260,6 +260,9 @@ jobs:
           print('full_ui_set=' + os.environ.get('FULL_UI_SET', 'all'))
           print('matrix=' + json.dumps({'lane': ['unit'] + [f'ui-{i + 1}' for i in range(count)]}))
           PY
+      - name: Block fresh release iOS runs pending runner-images 15553
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'release/1.1.0' && steps.plan.outputs.run == 'true' }}
+        run: exit 1
 
   build:
     name: Build iOS test bundles

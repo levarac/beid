@@ -177,6 +177,11 @@ def sharded_plan(workflow, event, directory):
         ctx.update({f"steps.plan.outputs.{key}": val for key, val in planned.items()})
         for key in ("mode", "run", "matrix"):
             ctx[f"needs.plan.outputs.{key}"] = value(plan["outputs"][key], event, ctx)
+        for step in plan["steps"][plan["steps"].index(matrix) + 1:]:
+            if step.get("run") != "exit 1" or step.get("continue-on-error"):
+                raise AssertionError("Unexpected step after matrix planning")
+            if value(step["if"], event, ctx):
+                ctx["needs.plan.result"] = "failure"
     # The routing census follows the normal first execution with a booted simulator.
     ctx["steps.boot.outputs.failed"] = ""
     ctx["needs.build.result"] = "success" if value(jobs["build"]["if"], event, ctx) else "skipped"
@@ -283,6 +288,25 @@ class FullSuiteRoutingTests(unittest.TestCase):
                                  ["unit"] + [f"ui-{i + 1}" for i in range(expected)])
                 self.assertEqual(ctx["steps.plan.outputs.ui_shards"], str(expected))
 
+    def test_release_pause_blocks_fresh_builds_but_not_verified_skips(self):
+        workflow = self.workflows[IOS][0]
+        for path, labels, receipt, plan, build in (
+            (VIEW, (), False, "failure", "skipped"),
+            (CORE, (), False, "failure", "skipped"),
+            (DOC, ("ci:gate-ui",), False, "failure", "skipped"),
+            (VIEW, ("ci:full-ui",), False, "failure", "skipped"),
+            (DOC, (), False, "success", "skipped"),
+            (VIEW, (), True, "success", "skipped"),
+        ):
+            event = Event("pull_request", (path,), branch="release/1.1.0",
+                          action="ready_for_review" if receipt else "synchronize",
+                          labels=labels, receipt=receipt)
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as folder:
+                ctx = sharded_plan(workflow, event, Path(folder))
+                self.assertEqual((ctx["needs.plan.result"], ctx["needs.build.result"]), (plan, build))
+                self.assertFalse(value(workflow["jobs"]["tests"]["if"], event, ctx))
+                self.assertTrue(value(workflow["jobs"]["ios-simulator"]["if"], event, ctx))
+
     def test_manual_dispatch_with_each_shard_count(self):
         workflow = self.workflows[IOS][0]
         choices = workflow["on"]["workflow_dispatch"]["inputs"]["ui_shards"]["options"]
@@ -322,9 +346,18 @@ class FullSuiteRoutingTests(unittest.TestCase):
             ("full release dispatch", Event("workflow_dispatch", branch="release/1.1.0"), 1),
             ("unsigned build dispatch", Event("workflow_dispatch", dispatch="main-ios-release-build.yml"), 0),
         ]
+        # Preserve the normal routing contract as well as the temporary stop.
+        restored = deepcopy(self.workflows)
+        steps = restored[IOS][0]["jobs"]["plan"]["steps"]
+        if steps[-1].get("run") == "exit 1":
+            steps.pop()
         for description, event, count in cases:
             with self.subTest(case=description):
-                self.assertEqual(full_executions(self.workflows, event), [(IOS, "tests")] if count else [])
+                expected = [(IOS, "tests")] if count else []
+                if event.name == "pull_request" and event.branch == "release/1.1.0":
+                    self.assertEqual(full_executions(restored, event), expected)
+                    expected = []
+                self.assertEqual(full_executions(self.workflows, event), expected)
 
     def test_schedule_matches_the_cron_in_the_event(self):
         early, late, shared = "23 3 * * *", "23 17 * * *", "0 0 * * *"
