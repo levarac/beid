@@ -6,6 +6,25 @@ dates). The contract every agent must know before touching delivery files:
 
 ## PR CI
 
+### Temporary release/1.1.0 simulator hold
+
+While [runner-images #15553](https://github.com/actions/runner-images/issues/15553)
+blocks hosted verification, a pull request into `release/1.1.0` that needs a
+fresh iOS run fails planning on Ubuntu. This includes smoke and both UI labels.
+The build also runs smoke tests, so stopping only the test matrix would still
+boot a simulator. The iOS check stays red. Verified skips and eligible prior
+results, other checks, other bases, and non-PR triggers keep their usual rules.
+
+For infrastructure failures on image `20261216.0451.1` only, record a local
+run of all unit tests, the 17 release UI tests and all changed test classes
+on the PR. Include base and head SHAs, Xcode and OS versions, commands,
+counts, results and the xcresult location. This evidence cannot waive a test
+failure, review or another required check. Remove the hold and end the
+exception at the first confirmed upstream fix or before the next TestFlight
+build, whichever comes first.
+
+### Normal routing
+
 All pull-request jobs use literal GitHub-hosted labels: `ubuntu-24.04-arm`
 for classification, sanity and SwiftLint, `ubuntu-24.04` for Android,
 `macos-26` for the lab CLI (Xcode 26.5), and `xcode-27` for iOS simulator
