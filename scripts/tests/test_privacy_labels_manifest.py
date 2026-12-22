@@ -141,15 +141,19 @@ class PrivacyLabelsMatchManifestTest(unittest.TestCase):
     def test_the_table_and_the_manifest_declare_the_same_collected_data(self) -> None:
         self.assertEqual(differences(self.manifest, self.labels), [])
 
-    def test_opt_in_diagnostics_are_linked_for_app_functionality_only(self) -> None:
-        expected = {
-            "type": "NSPrivacyCollectedDataTypeOtherDiagnosticData",
-            "linked": True,
-            "tracking": False,
-            "purposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
-        }
-        for rows, _ in (self.manifest, self.labels):
-            self.assertIn(expected, rows)
+    def test_release_declares_only_three_unlinked_types_for_app_functionality(self) -> None:
+        expected = [
+            {
+                "type": "NSPrivacyCollectedDataType" + suffix,
+                "linked": False,
+                "tracking": False,
+                "purposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+            }
+            for suffix in ("OtherDataTypes", "UserID", "OtherUsageData")
+        ]
+        for rows, overall in (self.manifest, self.labels):
+            self.assertCountEqual(rows, expected)
+            self.assertEqual(overall, {"NSPrivacyTracking": "false", "NSPrivacyTrackingDomains": "[]"})
 
     def test_both_sides_are_read_and_not_empty(self) -> None:
         """A parser that finds nothing would make the comparison pass for free."""
@@ -210,7 +214,7 @@ class DisagreementIsReportedTest(unittest.TestCase):
     def test_a_row_edited_in_the_markdown_text_is_read(self) -> None:
         """End to end: change the document text, not the parsed rows."""
         text = LABELS.read_text(encoding="utf-8")
-        edited = text.replace("`NSPrivacyCollectedDataTypeUserID` | Yes", "`NSPrivacyCollectedDataTypeUserID` | No", 1)
+        edited = text.replace("`NSPrivacyCollectedDataTypeUserID` | No", "`NSPrivacyCollectedDataTypeUserID` | Yes", 1)
         if edited == text:
             self.fail("the User ID row moved; update this test")
         self.assertTrue(differences(self.manifest, parse_labels(edited)))
