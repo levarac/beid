@@ -650,7 +650,7 @@ Parallax comparison is explicitly reported as SKIPPED, never as a passing
 comparison. All Actions use full commit SHA pins. Android delivery and private
 comparison use protected environments and main-only triggers. iOS delivery
 uses Xcode Cloud Internal/Release; no Actions job invokes iOS signing.
-The main-only unsigned Release build also uses `macos-26` with Xcode 26.5;
+The main-only unsigned Release build also uses `xcode-27` with Xcode 27.2;
 release metadata checks use `ubuntu-24.04`. Recommend requiring `Determine
 changed paths`, `Android build`, `SwiftLint`, `Repository sanity`, `iOS
 simulator`, and `beid-lab-cli build and test` on main. After these workflows

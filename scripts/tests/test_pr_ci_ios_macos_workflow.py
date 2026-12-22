@@ -348,7 +348,7 @@ class MainIosReleaseBuildWorkflowTest(unittest.TestCase):
 
     def test_release_workflow_uses_a_hosted_runner(self) -> None:
         self.assertEqual(workflow_data(release_workflow_text())["jobs"]["ios-release-build"]["runs-on"],
-                         "macos-26")
+                         "xcode-27")
 
 
 if __name__ == "__main__":

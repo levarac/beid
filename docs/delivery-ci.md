@@ -477,8 +477,8 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     label is created; label creation and queue settings are separate.
 
     Unsigned Release device compilation (`CODE_SIGNING_ALLOWED=NO`) remains
-    in `main-ios-release-build.yml` on main push/manual dispatch, also using
-    Xcode 26.5. It is not a PR status check or a signing/delivery lane.
+    in `main-ios-release-build.yml` on main push/manual dispatch, using
+    `xcode-27` with Xcode 27.2. It is not a PR status check or a signing/delivery lane.
 
   - **Xcode Cloud** — keep `PR Build & Test` paused. Hosted iOS now performs
     the build plus unit/UI smoke role on ordinary iOS-affecting PR heads and

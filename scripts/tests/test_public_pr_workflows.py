@@ -13,7 +13,8 @@ BASE_HOSTED_RUNNERS = {"ubuntu-24.04", "ubuntu-24.04-arm", "macos-26"}
 
 
 def allowed_hosted_runners(path: Path) -> set[str]:
-    if path.name in {"pr-ci-ios-macos.yml", "ios-release-cache-seed.yml", "release-ios-nightly.yml"}:
+    if path.name in {"pr-ci-ios-macos.yml", "ios-release-cache-seed.yml", "main-ios-release-build.yml",
+                     "release-ios-nightly.yml"}:
         return BASE_HOSTED_RUNNERS | {"xcode-27"}
     return BASE_HOSTED_RUNNERS
 
@@ -63,7 +64,7 @@ class PublicPrWorkflowTests(unittest.TestCase):
         for name, version in (
             ("pr-ci-ios-macos.yml", "27.2"),
             ("ios-release-cache-seed.yml", "27.2"),
-            ("main-ios-release-build.yml", "26.5"),
+            ("main-ios-release-build.yml", "27.2"),
             ("pr-ci-lab-cli.yml", "26.5"),
         ):
             text = (WORKFLOWS / name).read_text()

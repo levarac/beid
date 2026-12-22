@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 concurrency:
   # Keyed on the ref with cancel-in-progress, like the lane this came from:
@@ -35,7 +35,7 @@ concurrency:
 jobs:
   ios-release-build:
     name: iOS Release device build
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -59,9 +59,9 @@ jobs:
         run: |
           set -euo pipefail
           test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
-          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 26.5"
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.2"
           xcrun simctl list runtimes --json \
-            | python3 -c 'import json, sys; runtimes = json.load(sys.stdin)["runtimes"]; raise SystemExit(0 if any(item.get("isAvailable") and item.get("name") == "iOS 26.5" for item in runtimes) else "iOS 26.5 runtime is unavailable")'
+            | python3 -c 'import json, sys; runtimes = json.load(sys.stdin)["runtimes"]; raise SystemExit(0 if any(item.get("isAvailable") and item.get("name") == "iOS 27.0" for item in runtimes) else "iOS 27.0 runtime is unavailable")'
 
           kmp_java_home="$(scripts/resolve_kmp_java_home.sh)"
           "$kmp_java_home/bin/java" -version
