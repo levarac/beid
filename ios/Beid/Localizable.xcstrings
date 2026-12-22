@@ -81,12 +81,12 @@
         }
       }
     },
-    "Publication can be delayed. The operator keeps sent observations, and they become downloadable once published. The public event page then shows totals, and anyone can download the raw, signed observations from the operator's public verification API. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event.": {
+    "Publication can be delayed. The operator keeps sent observations. The raw, signed observations become downloadable once published through the operator's public verification API. Without a timely entry on the public ledger, you may still be able to download the observations, but the service cannot verify them or show verified totals. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Publication can be delayed. The operator keeps sent observations, and they become downloadable once published. The public event page then shows totals, and anyone can download the raw, signed observations from the operator's public verification API. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event."
+            "value": "Publication can be delayed. The operator keeps sent observations. The raw, signed observations become downloadable once published through the operator's public verification API. Without a timely entry on the public ledger, you may still be able to download the observations, but the service cannot verify them or show verified totals. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event."
           }
         }
       }
