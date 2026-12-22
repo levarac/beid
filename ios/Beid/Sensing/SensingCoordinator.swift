@@ -5055,9 +5055,10 @@ final class SensingCoordinator: ObservableObject {
     }
     if currentWindowLedgerOpened {
       closeWindow(enin: openEnin, eventCode: eventCode)
-    } else {
-      clearCurrentWindowState()
     }
+    // closeWindow keeps its input when signing fails, so that a stop or a
+    // background close can try again. The next window must not inherit it.
+    clearCurrentWindowState()
     openNewWindowState(enin: enin)
   }
 

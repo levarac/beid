@@ -971,7 +971,30 @@ private func bytesFromHex(_ hex: String) -> [UInt8] {
   }
 }
 
-// MARK: - Clock moves back during a session
+// MARK: - Clock moves back, and window signing failures
+
+private final class FailingWindowSignatureCryptography: SensingCryptography {
+  let inner = BarnardBackedSelfProofCryptography()
+  var failsWindowSignature = false
+  private(set) var signedWindowPayloads: [Data] = []
+
+  func eventSigningPublicKey(eventCode: String) -> Data { inner.eventSigningPublicKey(eventCode: eventCode) }
+  func ownerPublicKey() throws -> Data { try inner.ownerPublicKey() }
+  func signWindowReport(eventCode: String, bytes: Data) throws -> SensingRecoverableSignature {
+    if failsWindowSignature { throw CocoaError(.fileReadNoPermission) }
+    signedWindowPayloads.append(bytes)
+    return inner.signWindowReport(eventCode: eventCode, bytes: bytes)
+  }
+  func signSelfProof(
+    eventIdHash: Data, eventSigningPublicKey: Data, eninStart: UInt64, eninEnd: UInt64
+  ) throws -> SensingRecoverableSignature? {
+    try inner.signSelfProof(eventIdHash: eventIdHash, eventSigningPublicKey: eventSigningPublicKey,
+                            eninStart: eninStart, eninEnd: eninEnd)
+  }
+  func signWalletAcknowledgement(walletAddress: Data, walletSignature: Data) throws -> SensingRecoverableSignature? {
+    nil
+  }
+}
 
 extension SelfProofCheckpointRecoveryTests {
   func testClockMovingForwardSavesTheSelfProofAndAdmitsTheNextJoin() throws {
@@ -1055,5 +1078,40 @@ extension SelfProofCheckpointRecoveryTests {
     relaunched.retrySessionAdmissionAfterStorageFailure()
     XCTAssertNil(relaunched.joinRefusalReasonKey, "next join after Try again")
     _ = relaunched.stopSensing()
+  }
+
+  func testSignedWindowHoldsOnlyItsOwnPeers() throws {
+    try assertSecondWindowHoldsOnlyItsOwnPeers(signingFailsAtBoundary: false)
+  }
+
+  func testFailedWindowSignatureDoesNotMovePeersIntoTheNextWindow() throws {
+    try assertSecondWindowHoldsOnlyItsOwnPeers(signingFailsAtBoundary: true)
+  }
+
+  private func assertSecondWindowHoldsOnlyItsOwnPeers(signingFailsAtBoundary: Bool) throws {
+    let directory = makeTemporaryDirectory()
+    let cryptography = FailingWindowSignatureCryptography()
+    let sensing = recoveryCoordinator(
+      directory: directory,
+      store: SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")),
+      checkpointURL: directory.appendingPathComponent("checkpoint.json"), cryptography: cryptography)
+    sensing.useDemoEventMode = false
+    sensing.startSensing(eventCode: "EXAMPLE-WINDOWS")
+    for index in 0..<BeidConfig.eventConfirmThreshold {
+      sensing.handleDetection(enin: 100, rpid: "first-window-peer-\(index)",
+                              detectedDisplayId: DetectionFixture.displayId(device: index))
+    }
+    _ = try XCTUnwrap(sensing.currentProofID, "setup: the session must be recording")
+    cryptography.failsWindowSignature = signingFailsAtBoundary
+    sensing.handleDetection(enin: 101, rpid: "second-window-peer",
+                            detectedDisplayId: DetectionFixture.displayId(device: BeidConfig.eventConfirmThreshold))
+    cryptography.failsWindowSignature = false
+    _ = sensing.stopSensing()
+
+    let last = try XCTUnwrap(cryptography.signedWindowPayloads.last)
+    let text = String(decoding: last, as: UTF8.self)
+    XCTAssertEqual(cryptography.signedWindowPayloads.count, signingFailsAtBoundary ? 1 : 2)
+    XCTAssertTrue(text.contains("second-window-peer"))
+    XCTAssertFalse(text.contains("first-window-peer"), "window 101 is signed with peers of window 100")
   }
 }
