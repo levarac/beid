@@ -1,12 +1,10 @@
 # iOS delivery: GitHub Actions and Xcode Cloud
 
-This document is the source of truth for beid's iOS delivery setup. It keeps
-the retained Xcode Cloud configuration reviewable and records the
-GitHub Actions fallback lane, used when the Xcode Cloud budget is exhausted.
-Beid's scope is TestFlight only; App Store submission automation is not
-included.
+Xcode Cloud delivers iOS builds to TestFlight. The former GitHub Actions
+upload workflows have been removed. The retained upload scripts do not run
+on a branch push. App Store submission is separate.
 
-## Current status — 2026-09-08
+## Delivery history — 2026-09-08
 
 Xcode Cloud is the active delivery path again. Its compute budget returned, the
 PR **Build & Test** workflow (`a465d6ac-e3b5-4fe0-b586-db7285435990`) was
@@ -27,31 +25,13 @@ until #426, so for three days the active path was one nobody had exercised.
 **Record the next such switch the same way — a configuration change is not
 evidence of delivery.**
 
-Not confirmed in that observation, and worth checking on the next delivery:
-whether the What to Test text appeared for testers. That was the capability
-the temporary GitHub Actions lane never had — `ci_post_xcodebuild.sh`
-generates the notes and only Xcode Cloud picks them up — so it is the
-sharpest single test of whether the path is fully back rather than merely
-building. beid#503 gave that lane its own route to the same field, through
-the App Store Connect API (see below), **but that route has never run**:
-`GHA_DELIVERY` is off, so no delivery has exercised it. The check described
-here is therefore still owed, and is now owed for two paths rather than one.
+That observation did not establish whether testers saw the notes.
 
-The GitHub Actions lane described below is retained as the documented fallback.
-It is dormant, not removed: the repository variable `GHA_DELIVERY` is `off`, and
-both workflows run only when it is exactly `on`. Two repository workflows provide
-that lane:
+## Former GitHub Actions delivery path
 
-| Workflow | Automatic trigger | Manual trigger |
-|---|---|---|
-| `.github/workflows/internal-testflight.yml` | Push to `main` changing `what_to_test.json` or `what_to_test.ios.json` | Yes |
-| `.github/workflows/release-testflight.yml` | Push to `release/**` | Yes |
-
-Both jobs run only when the repository variable `GHA_DELIVERY` is exactly
-`on`. They share the fixed `beid-ios-delivery` concurrency group, do not cancel
-an in-progress delivery, and run on the configured private delivery runner. Setting the
-variable to `on` re-arms the fallback; setting it to `off` silences both
-workflows. Neither direction requires changing any Xcode Cloud setting.
+Neither `internal-testflight.yml` nor `release-testflight.yml` exists in
+this tree. Changing `GHA_DELIVERY` cannot restore them. The following
+describes the retained scripts and their former runner requirements.
 
 `scripts/gha/build-and-upload-ios.sh` installs the XcodeGen version pinned by
 `ios/ci_scripts/XCODEGEN_VERSION`, checks that generation leaves the committed
@@ -88,10 +68,7 @@ directory convention — there is no non-API route to that field here.
   testers see nothing — a silent failure indistinguishable from success. The
   log line `TestFlight upload completed` is printed before this step, so the
   two states remain distinguishable in a failed run.
-- ⚠️ **This has never run.** `GHA_DELIVERY` is off and Xcode Cloud is the
-  active delivery path, so what is verified is the wiring and the request
-  shapes, by tests that use an injected transport and never reach Apple. The
-  tester-visible confirmation is dispatch#29's gate.
+- The injected transport tests do not establish delivery to a tester.
 
 Code signing uses the dedicated runner-local keychain
 `~/Library/Keychains/beid-ci.keychain-db`. At job start the script unlocks it
@@ -110,12 +87,6 @@ unset and resolves empty, leaving normal automatic signing unchanged.
 The GitHub Actions export also uses manual signing and maps
 `org.levarac.beid` to that profile in `provisioningProfiles`, so export uses
 the runner-local identity and profile instead of ASC cloud signing.
-
-This GitHub Actions upload does **not** currently publish TestFlight "What to
-Test" notes. Xcode Cloud supplies those notes through
-`ci_post_xcodebuild.sh`; an API-uploaded build needs a separate ASC API update
-after processing. That notes update is a follow-up, not part of this temporary
-upload lane.
 
 ## The GitHub-hosted iOS lane, and when it runs
 
@@ -214,17 +185,17 @@ build.
 With no injected key the height position reads `local`, never `0` or an empty
 string, so a developer build's screenshot cannot be mistaken for a delivered one.
 
-## Two convention files, two audiences
+## Which notes appear in TestFlight?
 
-| File | Repo location | Audience | Updated when |
-|---|---|---|---|
-| `what_to_test.json` | root | Internal testers | Any PR / feature branch / main push where you want a TestFlight build |
-| `release_notes.json` | root | External testers / eventual App Store copy | `release/*` branch pushes |
+On `release/*`, the Xcode Cloud post-build hook reads `release_notes.json`.
+On other branches it prefers `what_to_test.ios.json` and falls back to
+`what_to_test.json`. It generates a What to Test file per populated locale.
+Editing a file alone does not establish that a build reached testers.
 
-Both are arrays of `{"language": "<ASC locale>", "text": "..."}`. Use ASC's
-locale identifiers, not Xcode's String Catalog locale ids. Beid's current
-settled locale set is `en-US` and `ja` (String Catalog uses `en` for English).
-Both entries are required.
+Use an array of `{"language": "<ASC locale>", "text": "..."}` entries.
+The current default file contains `en-US`. The release file contains
+`en-US` and `ja`. The converter processes the entries supplied and does
+not require both locales.
 
 - **`what_to_test.json`**: what to check in *this* build. Rewrite it each
   time — don't accumulate history. 1–3 plain-language sentences, no PR/issue
@@ -232,13 +203,8 @@ Both entries are required.
   tester-facing notes are product copy, not a changelog — build numbers,
   git height, and other machine-derived identifiers already travel in ASC
   metadata and never belong in the text body.
-- **`release_notes.json`**: this version's marketing-style "what's new"
-  copy. Rewrite completely per release, don't diff against the previous
-  version.
-
-Both `/testflight` (this repo's Claude Code skill) and hand edits follow this
-same file-per-branch-type convention — see `~/.claude/skills/testflight/SKILL.md`
-if you're driving this with that skill.
+- **`release_notes.json`**: tell testers what to check on the release
+  build. Updating the App Store version's What's New field is separate.
 
 ## Release branches and store-submission procedure
 
@@ -254,14 +220,43 @@ of truth for the store version; no target in `ios/project.yml` sets it. A push
 to `release/**` runs `.github/workflows/release-version-consistency.yml`,
 which compares an exact `release/X.Y.Z` branch name with that value and fails
 on a mismatch. The check is deliberately read-only: it never changes
-`Version.xcconfig` or any generated file. Build numbers remain managed by Xcode Cloud (or by Apple's export-time
-assignment in the temporary GitHub Actions lane); do not change
+`Version.xcconfig` or any generated file. Xcode Cloud assigns build numbers. Do not change
 `CURRENT_PROJECT_VERSION` as part of a release.
 
-A PR that changes `release_notes.json` receives an automated warning that the
-file is App Store release copy, not the internal TestFlight tester notes.
-Changing or uploading `release_notes.json` is not evidence that testers have
-received a build.
+The PR warning for `release_notes.json` describes store copy. The release
+branch hook still reads this file for TestFlight.
+
+### Opt-in diagnostics on Beid Release archives
+
+Only Beid Release sets `BEID_DIAGNOSTICS_ORIGIN` and
+`BEID_DIAGNOSTICS_WRITE_TOKEN` in `ios/project.yml`. The marker is public,
+write-only and recoverable. It grants neither read access nor proof of identity.
+Generate it once per reviewed configuration with `secrets.token_hex(32)` in an
+offline edit that writes directly to the setting without logging it. Never put
+a reader credential or trial code there. Run `scripts/xcodegen_generate_checked.sh`
+from the repository root with XcodeGen 2.45.3 and its presets. Commit the
+generated project alongside the YAML. No workflow variables need provisioning.
+
+On `release/*`, post-clone validates `CI_COMMIT` against HEAD and writes the
+ignored `ios/DiagnosticsCI.xcconfig` before regeneration. Only Beid Release maps
+its value to `BEID_DIAGNOSTICS_SOURCE_SHA`. Other branches clear the include.
+Remove a leftover generated include before building Release locally.
+
+Before generating notes, the archive hook checks the processed app under
+`CI_ARCHIVE_PATH/Products/Applications`. It requires the exact origin, the
+reviewed marker digest, the checkout SHA and the actual bundle build number.
+For a re-signed export, unpack the IPA into an empty directory and run this
+from the repository root at the exact cut commit (see
+[Apple's environment reference](https://developer.apple.com/documentation/xcode/environment-variable-reference)).
+
+```sh
+python3 scripts/ios_diagnostics.py verify "$CUT_SHA" "$UNPACKED_IPA/Payload"
+```
+
+Compare the SHA-256 of the marker's ASCII bytes (no newline), build number
+and source SHA with the archive result. Hold delivery on a mismatch. Pass
+only those three fields to the receiver. Each archive needs its own allowlist
+entry. Wait for server readback and separate authorization before a real trial.
 
 ### First `release/1.0.0` checklist
 
@@ -271,9 +266,7 @@ received a build.
 - [ ] Rewrite `release_notes.json` completely for version 1.0.0 and confirm
   its locale entries pass the repository note validation.
 - [ ] Push the release branch and confirm both the read-only version check and
-  the **Release Build** workflow triggered for the exact commit. In the
-  temporary delivery lane, also confirm `Release TestFlight Delivery` ran if
-  `GHA_DELIVERY` is `on`.
+  the **Release Build** workflow triggered for the exact commit.
 - [ ] Wait for App Store Connect processing. A build whose processing state is
   merely `VALID` has been uploaded, not necessarily distributed. Confirm the
   intended build reports `internalBuildState = IN_BETA_TESTING` before stating
@@ -309,9 +302,10 @@ executable):
   `AGENTS.md`) and the generated `.xcodeproj` is committed for local-dev
   convenience — if someone edits `project.yml` without regenerating and
   committing the result, this step catches the drift immediately instead of
-  silently building a stale/wrong project on Xcode Cloud.
+  silently building a stale/wrong project on Xcode Cloud. The script writes
+  the git height after generation because XcodeGen rewrites the source plist.
   **Upgrading XcodeGen on purpose**: bump `ci_scripts/XCODEGEN_VERSION`,
-  then run `cd ios && xcodegen generate` locally with a matching XcodeGen
+  then run `scripts/xcodegen_generate_checked.sh` from the root with a matching XcodeGen
   install and commit the resulting `Beid.xcodeproj` diff in the same PR —
   otherwise the guard fails on the very next Xcode Cloud run for the "right"
   reason (real drift between the pinned generator's output and what's
@@ -344,9 +338,8 @@ executable):
 
 Nothing in **these** scripts calls the App Store Connect API or needs secrets —
 scope is intentionally just "get a TestFlight build out with the right
-notes." That is a statement about the Xcode Cloud hooks specifically; the
-temporary GitHub Actions lane does now call the API, for the reason given in
-its own section below. Pushing `release_notes.json` into an actual App Store
+notes." The retained GitHub Actions upload scripts are separate.
+Pushing `release_notes.json` into an actual App Store
 version's "What's New" text (via an ASC API script) remains out of scope
 until beid has real App Store submissions to automate — an App Store version's
 "What's New" and a build's TestFlight "What to Test" are different fields.
@@ -615,7 +608,7 @@ and `CURRENT_PROJECT_VERSION = 1`.
 effect — delivered build numbers equal the Xcode Cloud run numbers
 (builds 3/7/8/9 = runs 3/7/8/9), so the repo's
 `CURRENT_PROJECT_VERSION` is inert and must not be bumped per build. The
-temporary GitHub Actions lane instead sets
+retained GitHub Actions upload script sets
 `manageAppVersionAndBuildNumber: true` during export, so Apple assigns its
 next build number without changing the repository.
 `MARKETING_VERSION` remains the single version knob, in

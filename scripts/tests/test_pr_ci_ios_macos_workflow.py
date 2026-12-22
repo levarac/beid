@@ -1,11 +1,15 @@
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import textwrap
 import unittest
+
+from scripts.tests.workflow_yaml import named_step, workflow_data
 
 
 WORKFLOW_PATH = Path(__file__).parents[2] / ".github/workflows/pr-ci-ios-macos.yml"
@@ -50,39 +54,121 @@ def without_comments(text: str) -> str:
     )
 
 
-def step_block(text: str, name: str) -> str:
-    marker = f"      - name: {name}\n"
-    start = text.index(marker)
-    next_step = text.find("\n      - ", start + len(marker))
-    return text[start:] if next_step == -1 else text[start:next_step]
+def step_data(text: str, name: str, job: str = "build") -> dict:
+    return named_step(workflow_data(text), job, name)
+
+
+def run_commands(text: str) -> str:
+    return "\n".join(without_comments(step.get("run", ""))
+                     for job in workflow_data(text)["jobs"].values()
+                     for step in job.get("steps", []))
 
 
 class PrCiIosMacosWorkflowTest(unittest.TestCase):
+    def test_macos_jobs_turn_off_spotlight_before_any_heavy_step(self):
+        jobs = workflow_data(workflow_text())["jobs"]
+        macos = {name: job for name, job in jobs.items()
+                 if str(job.get("runs-on", "")).startswith("xcode")}
+        self.assertEqual(set(macos), {"build", "tests"})
+        heavy = ("actions/checkout", "actions/setup-java", "xcodebuild", "simctl",
+                 "gradlew", "xcodegen")
+        for name, job in macos.items():
+            steps = job["steps"]
+            first = steps[0]
+            self.assertEqual(first.get("name"), "Turn off Spotlight indexing", name)
+            self.assertIn("mdutil -a -i off", first["run"], name)
+            self.assertIn("mdutil -a -s", first["run"], name)
+            self.assertIn("::warning", first["run"], name)
+            self.assertNotIn("continue-on-error", first, name)
+            self.assertTrue(first["run"].rstrip().endswith("exit 0"), name)
+            self.assertLessEqual(int(first["timeout-minutes"]), 2, name)
+            self.assertNotIn("${{", first["run"], name)
+            self.assertNotIn("./", first["run"], name)
+            self.assertNotIn("env", first, name)
+            self.assertFalse(any(word in first.get("uses", "") + first["run"]
+                                 for word in heavy), name)
+
+    def test_xcodegen_drift_checks_the_lab_plist_and_generated_project(self):
+        script = step_data(workflow_text(), "Verify XcodeGen pin and generated project")["run"]
+        target = "git status --porcelain -- Beid.xcodeproj Lab/Info.plist"
+        self.assertIn(f'if [[ -n "$({target})" ]]; then', script)
+        self.assertIn(f"{target} >&2", script)
+
+    def test_distribution_is_available_before_the_xcode_build(self):
+        steps = workflow_data(workflow_text())["jobs"]["build"]["steps"]
+        names = [step.get("name") for step in steps]
+        restore = step_data(workflow_text(), "Restore Gradle distribution")
+        save = step_data(workflow_text(), "Save Gradle distribution")
+        self.assertEqual(restore["with"]["path"], "~/.gradle/wrapper/dists")
+        self.assertEqual(save["with"]["path"], restore["with"]["path"])
+        self.assertEqual(save["with"]["key"], "${{ steps.distribution.outputs.cache-primary-key }}")
+        self.assertIn("steps.distribution.outputs.cache-hit != 'true'", save["if"])
+        self.assertIn("android/gradle/wrapper/gradle-wrapper.properties", restore["with"]["key"])
+        self.assertNotIn("toolchain", restore["with"]["key"])
+        self.assertNotIn("~/.gradle/wrapper", step_data(workflow_text(), "Cache KMP dependencies")["with"]["path"])
+        self.assertIn("./gradlew --version", step_data(workflow_text(), "Prepare Gradle distribution")["run"])
+        self.assertLess(names.index("Restore Gradle distribution"), names.index("Prepare Gradle distribution"))
+        self.assertLess(names.index("Prepare Gradle distribution"), names.index("Save Gradle distribution"))
+        self.assertLess(names.index("Save Gradle distribution"), names.index("Build for testing"))
+
+    def test_failed_ui_shard_preserves_only_a_complete_bounded_archive(self):
+        pack = step_data(workflow_text(), "Archive failed UI test result", "tests")
+        upload = step_data(workflow_text(), "Upload failed UI test result", "tests")
+        self.assertIn("always()", pack["if"])
+        self.assertIn("startsWith(matrix.lane, 'ui-')", pack["if"])
+        self.assertIn("steps.run_tests.outcome", pack["if"])
+        self.assertIn("steps.structured.outcome", pack["if"])
+        self.assertEqual(step_data(workflow_text(), "Execute full-mode test lane", "tests")["id"], "run_tests")
+        self.assertEqual(step_data(workflow_text(), "Collect shard structured results", "tests")["id"], "structured")
+        self.assertEqual(pack["env"]["MAX_ARCHIVE_BYTES"], str(250 * 1024 * 1024))
+        self.assertEqual(upload["with"]["path"], "${{ env.CI_OUTPUT_ROOT }}/Tests.xcresult.tar.gz")
+        self.assertEqual(upload["with"]["retention-days"], "7")
+        self.assertEqual(upload["with"]["name"], "ios-xcresult-${{ github.run_attempt }}-${{ matrix.lane }}")
+        self.assertEqual(upload["if"], "${{ always() && steps.archive.outputs.ready == 'true' }}")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / "output"
+            bundle = root / "Tests.xcresult"
+            for case in ("absent", "oversized", "valid"):
+                if case != "absent":
+                    bundle.mkdir(exist_ok=True)
+                    (bundle / "result").write_bytes(os.urandom(4096 if case == "oversized" else 16))
+                output.write_text("")
+                subprocess.run(["bash", "-c", pack["run"]], check=True, capture_output=True,
+                               env={**os.environ, "CI_OUTPUT_ROOT": temp, "GITHUB_OUTPUT": str(output),
+                                    "MAX_ARCHIVE_BYTES": "2048"})
+                self.assertEqual("ready=true" in output.read_text(), case == "valid")
+            with tarfile.open(root / "Tests.xcresult.tar.gz") as archive:
+                self.assertEqual(archive.extractfile("Tests.xcresult/result").read(),
+                                 (bundle / "result").read_bytes())
+
     def test_lane_creates_its_device_instead_of_selecting_or_erasing_one(self) -> None:
-        text = without_comments(workflow_text())
+        text = run_commands(workflow_text())
         self.assertIn("python3 scripts/ci_simulator.py", text)
         self.assertNotIn("simctl list devices", text)
         self.assertNotIn("simctl erase", text)
 
     def test_simulator_helper_changes_trigger_the_lane(self) -> None:
-        self.assertEqual(workflow_text().count('      - "scripts/ci_simulator.py"'), 1)
+        self.assertEqual(workflow_data(workflow_text())["on"]["push"]["paths"].count(
+            "scripts/ci_simulator.py"), 1)
 
     def test_every_device_operation_uses_only_the_create_steps_output(self) -> None:
         text = workflow_text()
-        creation = step_block(text, "Create owned simulator")
-        self.assertIn("        id: simulator\n", creation)
-        self.assertIn('--name "ci-beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"', creation)
-        self.assertIn('printf \'udid=%s\\n\' "$simulator_udid" >> "$GITHUB_OUTPUT"', creation)
+        creation = step_data(text, "Create owned simulator")
+        self.assertEqual(creation["id"], "simulator")
+        self.assertIn('--name "ci-beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"', creation["run"])
+        self.assertIn('printf \'udid=%s\\n\' "$simulator_udid" >> "$GITHUB_OUTPUT"', creation["run"])
         for name in ("Boot owned simulator", "Build for testing",
                      "Test without rebuilding", "Delete owned simulator"):
             with self.subTest(step=name):
-                self.assertIn("SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}", step_block(text, name))
-        cleanup = step_block(text, "Delete owned simulator")
-        self.assertIn("if: ${{ always() && steps.simulator.outputs.udid != '' }}", cleanup)
+                self.assertEqual(step_data(text, name)["env"]["SIMULATOR_UDID"],
+                                 "${{ steps.simulator.outputs.udid }}")
+        cleanup = step_data(text, "Delete owned simulator")
+        self.assertEqual(cleanup["if"], "${{ always() && steps.simulator.outputs.udid != '' }}")
 
     def test_cleanup_deletes_only_owned_udid_even_when_shutdown_fails(self) -> None:
-        block = step_block(workflow_text(), "Delete owned simulator")
-        command = textwrap.dedent(block.split("        run: |\n", 1)[1])
+        block = step_data(workflow_text(), "Delete owned simulator")
+        command = block["run"]
         owned = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
@@ -115,8 +201,14 @@ class PrCiIosMacosWorkflowTest(unittest.TestCase):
 
         for name in ("Build for testing", "Test without rebuilding"):
             with self.subTest(step=name):
-                block = step_block(text, name)
-                self.assertEqual(block.count("SWIFT_OPTIMIZATION_LEVEL=-O"), 1)
+                block = step_data(text, name)["run"]
+                # Shell tokenization respects quotes, array parentheses and comments;
+                # prefix matches would accept -Onone, -Osize and other wrong values.
+                lexer = shlex.shlex(block, posix=True, punctuation_chars="();|&")
+                lexer.whitespace_split = True
+                values = [token.split("=", 1)[1] for token in lexer
+                          if token.startswith("SWIFT_OPTIMIZATION_LEVEL=")]
+                self.assertEqual(values, ["-O"])
 
     def test_simulator_lane_no_longer_builds_release_for_device(self) -> None:
         """The Release-for-device build moved out (gh#479).
@@ -126,37 +218,77 @@ class PrCiIosMacosWorkflowTest(unittest.TestCase):
         runner — which TestFlight delivery also needs. This pins the removal so it cannot
         drift back in unnoticed; re-adding it here is a decision, not an edit.
         """
-        directives = without_comments(workflow_text())
+        directives = run_commands(workflow_text())
 
         self.assertNotIn("-configuration Release", directives)
-        self.assertNotIn("Build Release for device", directives)
+        self.assertNotIn("Build Release for device", [
+            step.get("name") for job in workflow_data(workflow_text())["jobs"].values()
+            for step in job.get("steps", [])
+        ])
         self.assertNotIn("generic/platform=iOS", directives)
 
     def test_mode_is_selected_once_and_cannot_skip_testing(self):
         text = workflow_text()
-        self.assertIn("      - name: Determine test mode\n", text)
-        mode = step_block(text, "Determine test mode")
-        self.assertIn("id: test-mode", mode)
-        self.assertIn('python3 -m scripts.ios_ui_smoke mode', mode)
-        self.assertIn('"$GITHUB_EVENT_PATH"', mode)
-        self.assertNotIn("if:", mode)
-        self.assertEqual(text.count("scripts.ios_ui_smoke mode"), 1)
-        run = step_block(text, "Test without rebuilding")
-        self.assertNotIn("if:", run)
-        self.assertIn("TEST_MODE: ${{ steps.test-mode.outputs.mode }}", run)
-        self.assertIn('scripts.ios_ui_smoke arguments', run)
-        self.assertIn('"${test_args[@]}"', run)
-        check = step_block(text, "Verify UI execution and bundle durations")
-        self.assertIn("if: always()", check)
-        self.assertIn("TEST_MODE: ${{ steps.test-mode.outputs.mode }}", check)
-        self.assertIn('xcresulttool get test-results tests', check)
-        self.assertIn('scripts.ios_ui_smoke verify', check)
-        self.assertNotIn("continue-on-error", text)
+        data = workflow_data(text)
+        mode = step_data(text, "Determine test mode", "plan")
+        self.assertEqual(mode["id"], "test-mode")
+        self.assertIn('python3 -m scripts.ios_ui_smoke mode', mode["run"])
+        self.assertIn('"$GITHUB_EVENT_PATH"', mode["run"])
+        for key in ("ios", "ios_full"):
+            setting = data["jobs"]["changes"]["outputs"][key]
+            self.assertIn("github.event.pull_request.base.ref == 'release/1.1.0'", setting)
+            self.assertIn("'ci:gate-ui'", setting)
+            self.assertIn("'ci:full-ui'", setting)
+            self.assertIn(f"&& 'true' || steps.classify.outputs.{key}", setting)
+        for requirement in ("needs.changes.result == 'success'",
+                            "needs.changes.outputs.error == 'false'",
+                            "needs.changes.outputs.ios_full == 'false'"):
+            self.assertIn(requirement, mode["env"]["ALLOW_SMOKE"])
+        self.assertIn("mode=full", mode["run"])
+        self.assertNotIn("if", mode)
+        self.assertEqual(run_commands(text).count("scripts.ios_ui_smoke mode"), 1)
+        run = step_data(text, "Test without rebuilding")
+        self.assertEqual(run["if"], "${{ needs.plan.outputs.mode == 'smoke' }}")
+        self.assertEqual(run["env"]["TEST_MODE"], "${{ needs.plan.outputs.mode }}")
+        self.assertIn('scripts.ios_ui_smoke arguments', run["run"])
+        self.assertIn('"${test_args[@]}"', run["run"])
+        check = step_data(text, "Verify UI execution and bundle durations")
+        self.assertEqual(check["if"], "${{ always() && needs.plan.outputs.mode == 'smoke' }}")
+        self.assertEqual(check["env"]["TEST_MODE"], "${{ needs.plan.outputs.mode }}")
+        self.assertIn('xcresulttool get test-results tests', check["run"])
+        self.assertIn('scripts.ios_ui_smoke verify-lane --lane build', check["run"])
+        for job in data["jobs"].values():
+            self.assertNotIn("continue-on-error", job)
+            for step in job.get("steps", []):
+                self.assertNotIn("continue-on-error", step)
+
+    def test_plan_runs_full_when_changed_path_output_affects_deferred_coverage(self):
+        block = step_data(workflow_text(), "Determine test mode", "plan")
+        command = block["run"]
+        root = WORKFLOW_PATH.parents[2]
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            event = folder / "event.json"
+            output = folder / "output.txt"
+            for allow_smoke, labels, expected in (
+                ("true", [], "smoke"),
+                ("false", [], "full"),
+                ("", [], "full"),
+                ("true", [{"name": "ci:full-ui"}], "full"),
+            ):
+                with self.subTest(allow_smoke=allow_smoke, labels=labels):
+                    event.write_text(json.dumps({"pull_request": {"labels": labels}}))
+                    output.write_text("")
+                    subprocess.run(["bash", "-c", command], cwd=root, check=True,
+                        env={**os.environ, "ALLOW_SMOKE": allow_smoke, "EVENT_NAME": "pull_request",
+                             "GITHUB_EVENT_PATH": str(event), "GITHUB_OUTPUT": str(output)},
+                        capture_output=True, text=True)
+                    self.assertEqual(output.read_text(), f"mode={expected}\n")
 
     def test_selection_shell_passes_exact_arguments_in_both_modes(self):
-        block = step_block(workflow_text(), "Test without rebuilding")
-        self.assertIn("scripts.ios_ui_smoke arguments", block)
-        command = textwrap.dedent(block.split("        run: |\n", 1)[1])
+        block = step_data(workflow_text(), "Test without rebuilding")
+        self.assertIn("scripts.ios_ui_smoke arguments", block["run"])
+        command = block["run"]
         root = WORKFLOW_PATH.parents[2]
         (root / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=root / "build") as temporary:
@@ -171,27 +303,35 @@ class PrCiIosMacosWorkflowTest(unittest.TestCase):
                     capture_output=True, env={**os.environ,
                         "PATH": str(folder) + os.pathsep + os.environ["PATH"],
                         "CI_OUTPUT_ROOT": str(folder), "SIMULATOR_UDID": "owned",
+                        "XCTESTRUN": str(folder / "Beid.xctestrun"),
                         "TEST_MODE": mode, "XCODE_EXIT": str(child_exit)})
                 self.assertEqual(result.returncode, child_exit, result.stderr)
                 argv = json.loads(result.stdout)
+                self.assertEqual([arg for arg in argv if arg.startswith("SWIFT_OPTIMIZATION_LEVEL=")],
+                                 ["SWIFT_OPTIMIZATION_LEVEL=-O"])
                 selections = [item for item in argv if item.startswith("-only-testing:")]
                 from scripts.ios_ui_smoke import parse_smoke_list
                 listed = parse_smoke_list((root / "ios/ci/ui-smoke-tests.txt").read_text())
                 self.assertEqual(selections, (["-only-testing:BeidTests"] +
                     [f"-only-testing:{test}" for test in listed]) if mode == "smoke" else [])
+                exclusions = [item for item in argv if item.startswith("-skip-testing:")]
+                self.assertEqual(exclusions, [
+                    "-skip-testing:BeidTests/ReportSubmissionOperatorIntegrationTests",
+                    "-skip-testing:BeidTests/ProductionVenueBundleVerifierTests",
+                    "-skip-testing:BeidTests/ReportProofLinkContainmentTests",
+                ] if mode == "smoke" else [])
 
 
 class MainIosReleaseBuildWorkflowTest(unittest.TestCase):
     def test_release_build_command_moved_unchanged(self) -> None:
-        block = step_block(
-            release_workflow_text(), "Build Release for device"
-        )
-
-        self.assertIn(RELEASE_BUILD_COMMAND, block)
-        # Informational: it produces no artefact and gates nothing, so nothing
-        # downstream can come to depend on it without that being a visible edit.
-        self.assertNotIn("upload-artifact", release_workflow_text())
-        self.assertNotIn("needs:", release_workflow_text())
+        data = workflow_data(release_workflow_text())
+        step = named_step(data, "ios-release-build", "Build Release for device")
+        self.assertIn(textwrap.dedent(RELEASE_BUILD_COMMAND), step["run"])
+        # The informational lane must not produce artifacts or gain dependencies.
+        for job in data["jobs"].values():
+            self.assertNotIn("needs", job)
+            for step in job.get("steps", []):
+                self.assertFalse(step.get("uses", "").startswith("actions/upload-artifact@"))
 
     def test_release_workflow_runs_only_on_main_and_on_demand(self) -> None:
         """Push-to-main is the only trigger it gains.
@@ -200,16 +340,15 @@ class MainIosReleaseBuildWorkflowTest(unittest.TestCase):
         removed, on the same single runner, while looking like a separate
         lane.
         """
-        text = release_workflow_text()
-
-        directives = without_comments(text)
-
-        self.assertIn("  push:\n    branches: [main]\n", directives)
-        self.assertIn("  workflow_dispatch:\n", directives)
-        self.assertNotIn("pull_request", directives)
+        events = workflow_data(release_workflow_text())["on"]
+        self.assertEqual(set(events), {"push", "workflow_dispatch"})
+        self.assertEqual(events["push"]["branches"], ["main"])
+        self.assertNotIn("tags", events["push"])
+        self.assertNotIn("branches-ignore", events["push"])
 
     def test_release_workflow_uses_a_hosted_runner(self) -> None:
-        self.assertIn("runs-on: macos-26", release_workflow_text())
+        self.assertEqual(workflow_data(release_workflow_text())["jobs"]["ios-release-build"]["runs-on"],
+                         "macos-26")
 
 
 if __name__ == "__main__":

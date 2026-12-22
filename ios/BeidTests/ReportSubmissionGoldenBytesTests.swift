@@ -102,17 +102,14 @@ enum ReportSubmissionGoldenScenario {
   /// Seeds the fixed capture as a pending capture in `directory`, lets a real
   /// `ReportSubmissionRuntime` prepare, sign and POST it to a loopback
   /// operator, and returns the bytes it produced.
-  static func run(
-    in directory: URL,
-    hostedWaits: Bool = false
-  ) async throws -> ReportSubmissionGoldenBytes {
+  static func run(in directory: URL) async throws -> ReportSubmissionGoldenBytes {
     let server = try StubOperatorServer(
       eventId: try XCTUnwrap(goldenData(fromHex: eventIdHex)),
       signingPrivateKey: receiptPrivateKey,
       signingPublicKey: try XCTUnwrap(goldenData(fromHex: receiptKeyHex))
     )
     defer { server.stop() }
-    let endpoint = try await server.start(timeout: hostedWaits ? SubmissionTestWait.timeout : nil)
+    let endpoint = try await server.start()
     let fileURL = directory.appendingPathComponent("report-submissions.json")
 
     try ReportSubmissionStore(fileURL: fileURL).addPendingCapture(
@@ -124,6 +121,7 @@ enum ReportSubmissionGoldenScenario {
         peerRpids: peerRpids,
         reporterRpid: reporterRpid,
         participantCommitment: participantCommitment,
+        eventSigningPublicKey: TestSensingCryptography().eventSigningPublicKey(eventCode: eventCode),
         finalizedAt: finalizedAt,
         createdAt: createdAt
       )
@@ -143,6 +141,7 @@ enum ReportSubmissionGoldenScenario {
     )
     let cryptography = SignatureInputRecordingCryptography(wrapping: TestSensingCryptography())
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
       bundle: try makeSubmissionEnabledBundle(in: directory),
       eventSigningCryptography: cryptography,
       definitionProvider: StaticEventDefinitionContextProvider(configuration: configuration),
@@ -150,13 +149,26 @@ enum ReportSubmissionGoldenScenario {
       allowInsecureLoopbackForTests: true
     ))
 
+    #if DEBUG
+    server.observePostStages(from: runtime)
+    #endif
     runtime.submitPending()
-    try await server.waitFor(postCount: 1, timeout: hostedWaits ? SubmissionTestWait.timeout : nil)
-    if hostedWaits {
-      try await waitForStoredSubmissionState(.accepted, at: fileURL, server: server)
-    } else {
-      try await waitForAcceptedRecord(at: fileURL, server: server)
+    #if DEBUG
+    // Idle alone can describe a capture whose definition callback has not yet
+    // run. On MainActor the recorded signing call becomes visible after the
+    // same preparation task has also tried to dispatch the submission.
+    let enteredSigning = try await SubmissionTestWait.until { !cryptography.signatureInputs.isEmpty }
+    guard enteredSigning else {
+      throw StubOperatorError.submissionStateTimedOut(
+        expected: "golden capture entered signing", diagnostics: server.timeoutDiagnostics
+      )
     }
+    try await waitForSettledSubmissionState(.accepted, at: fileURL, runtime: runtime, server: server)
+    try await server.waitFor(postCount: 1, timeout: 0)
+    #else
+    try await server.waitFor(postCount: 1)
+    try await waitForStoredSubmissionState(.accepted, at: fileURL, server: server)
+    #endif
     // The runtime's own callbacks hold it weakly; keep it alive until its
     // receipt write has landed.
     withExtendedLifetime(runtime) {}
@@ -171,20 +183,6 @@ enum ReportSubmissionGoldenScenario {
       signatureInputHex: goldenHex(signatureInput),
       signedObservationHex: record.signedObservationHex.lowercased(),
       postBodyHex: goldenHex(postBody)
-    )
-  }
-
-  private static func waitForAcceptedRecord(at fileURL: URL, server: StubOperatorServer) async throws {
-    for _ in 0..<1_000 {
-      if ReportSubmissionStore(fileURL: fileURL).records.first?.submissionState == .accepted {
-        return
-      }
-      try await Task.sleep(nanoseconds: 10_000_000)
-    }
-    let actual = ReportSubmissionStore(fileURL: fileURL).records.first?.submissionState.rawValue
-    throw StubOperatorError.submissionStateTimedOut(
-      expected: ReportSubmissionState.accepted.rawValue,
-      diagnostics: "last state \(actual ?? "nil"); \(server.timeoutDiagnostics)"
     )
   }
 

@@ -8,6 +8,7 @@ import UIKit
 /// The view model remains the only owner of verification, effects and teardown.
 struct VenueSignedServingView: View {
   @StateObject private var viewModel: VenueSignedServingViewModel
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.scenePhase) private var scenePhase
   @State private var requestTask: Task<Void, Never>?
   @StateObject private var lifecycleTasks = VenueLifecycleTaskOwner()
@@ -15,6 +16,10 @@ struct VenueSignedServingView: View {
   @State private var isScanning = false
   @State private var scannerStartFailure: String?
   @State private var scannerRefusal: VenueLinkScanner.Authorization?
+  @State private var showsLinkInput = false
+  @State private var fixtureStarted = false
+  @State private var batteryPercent: Int?
+  @State private var previouslyMonitoredBattery = false
 
   init(viewModel: @autoclosure @escaping () -> VenueSignedServingViewModel) {
     _viewModel = StateObject(wrappedValue: viewModel())
@@ -23,59 +28,46 @@ struct VenueSignedServingView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        Text("Organizer tools · iOS only")
-          .beidTextStyle(DS.Font.Library.labelMono10)
-          .foregroundStyle(DS.Color.textSecondary)
-          .padding(.bottom, DS.Space.s)
-        Text("Venue\nbroadcast")
-          .beidTextStyle(DS.Font.Library.display52)
-          .foregroundStyle(DS.Color.textPrimary)
-          .fixedSize(horizontal: false, vertical: true)
-        Text("Load the signed pack the organiser gave you. Once it checks out, this phone broadcasts it.")
-          .beidTextStyle(DS.Font.Library.body15)
-          .foregroundStyle(DS.Color.textSecondary)
-          .padding(.top, DS.Space.m)
-          .padding(.bottom, DS.Space.m)
+        if showsStatusBeforeAcquisition {
+          statusSection.padding(.bottom, DS.Space.l)
+        } else {
+          Text("Check the event in a saved or new pack before starting this device's broadcast.")
+            .beidTextStyle(DS.Font.Library.body15)
+            .foregroundStyle(DS.Color.textSecondary)
+            .padding(.bottom, DS.Space.m)
+        }
         linkSection
-        statusSection
+        if !showsStatusBeforeAcquisition {
+          statusSection.padding(.top, DS.Space.xl)
+        }
+        technicalDetails
       }
+      .padding(.top, DS.Layout.utilityContentTopInset)
       .frame(maxWidth: DS.Layout.stateContentMaxWidth, alignment: .leading)
       .padding(.horizontal, DS.Space.pageMargin)
       .padding(.bottom, DS.Space.l)
       .frame(maxWidth: .infinity)
     }
+    .accessibilityIdentifier("venue.content")
     .background(DS.Color.surfaceCanvas)
+    .navigationTitle("Venue broadcast")
     .navigationBarTitleDisplayMode(.inline)
     .toolbarBackground(DS.Color.surfaceCanvas, for: .navigationBar)
     .toolbarColorScheme(.light, for: .navigationBar)
     .safeAreaInset(edge: .bottom) {
-      VStack(alignment: .leading, spacing: 0) {
-        if effectiveUnsavedArtifact {
-          outcome(
-            title: "Not saved",
-            message: "This pack could not be saved. It stays on this device only until the app closes.",
-            dotColor: DS.Color.statusPending
-          )
-          .padding(.bottom, DS.Space.m)
-        }
-        BeidPrimaryButton("Stop broadcasting") {
-          guard fixtureCode == nil else { return }
-          viewModel.stop()
-          venueLinkText = ""
-          requestTask?.cancel()
-          lifecycleTasks.cancelAll()
-        }
-        .accessibilityIdentifier("Stop broadcasting")
-        .padding(.top, DS.Space.s)
-      }
-      .frame(maxWidth: DS.Layout.stateContentMaxWidth, alignment: .leading)
-      .padding(.horizontal, DS.Space.pageMargin)
-      .padding(.bottom, DS.Space.l)
-      .frame(maxWidth: .infinity)
-      .background(DS.Color.surfaceCanvas)
+      primaryControls
+        .frame(maxWidth: DS.Layout.stateContentMaxWidth, alignment: .leading)
+        .padding(.horizontal, DS.Space.pageMargin)
+        .padding(.bottom, DS.Space.l)
+        .frame(maxWidth: .infinity)
+        .background(DS.Color.surfaceCanvas)
     }
     .onAppear {
+      previouslyMonitoredBattery = UIDevice.current.isBatteryMonitoringEnabled
+      UIDevice.current.isBatteryMonitoringEnabled = true
+      batteryPercent = Self.batteryPercent(for: UIDevice.current.batteryLevel)
       if let fixtureCode {
+        showsLinkInput = ["14e", "14e2", "14e3"].contains(fixtureCode)
         switch fixtureCode {
         case "14e": venueLinkText = "https://organizer.eth/eth-tokyo-26"
         case "14e2": venueLinkText = "https://organizer.eth/#eth-tokyo-26"
@@ -84,9 +76,12 @@ struct VenueSignedServingView: View {
         }
       } else {
         viewModel.beginSession(isForeground: scenePhase != .background)
+        viewModel.setScreenActive(scenePhase == .active)
+        lifecycleTasks.start { await viewModel.checkSavedPackOnOpen() }
       }
     }
     .onDisappear {
+      UIDevice.current.isBatteryMonitoringEnabled = previouslyMonitoredBattery
       guard fixtureCode == nil else { return }
       // The camera uses a sheet, which leaves this presenting route mounted.
       // A real route departure always ends the session and clears the radio.
@@ -94,8 +89,12 @@ struct VenueSignedServingView: View {
       requestTask?.cancel()
       lifecycleTasks.cancelAll()
     }
+    .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
+      batteryPercent = Self.batteryPercent(for: UIDevice.current.batteryLevel)
+    }
     .onChange(of: scenePhase) { _, phase in
       guard fixtureCode == nil else { return }
+      viewModel.setScreenActive(phase == .active)
       switch phase {
       case .background:
         viewModel.sceneDidEnterBackground()
@@ -126,7 +125,93 @@ struct VenueSignedServingView: View {
     }
   }
 
+  private enum PrimaryAction: Equatable {
+    case scan, check, checkAgain, checking, start, stop
+  }
+
+  private var primaryAction: PrimaryAction {
+    switch effectiveStatus {
+    case .idle, .radioRefused:
+      return viewModel.savedPack.hasPack ? .check : .scan
+    case .acquiring, .importing, .imported, .evaluating:
+      return .checking
+    case .ready:
+      return .start
+    case .serving:
+      return .stop
+    case .blocked(let rejection):
+      switch rejection.reason {
+      case .registryUnavailable, .clockUnavailable, .notStarted:
+        return viewModel.savedPack.hasPack ? .checkAgain : .scan
+      case .expired, .noCurrentEnvelope, .envelopeRejected, .staleDefinition:
+        return .scan
+      }
+    case .importRejected(.registryUnavailable):
+      return viewModel.savedPack.hasPack ? .checkAgain : .scan
+    case .importRejected, .acquisitionFailed:
+      return .scan
+    }
+  }
+
+  @ViewBuilder
+  private var primaryControls: some View {
+    switch primaryAction {
+    case .scan:
+      EmptyView()
+    case .check, .checkAgain:
+      BeidPrimaryButton(primaryAction == .check ? "Check saved pack" : "Check again") {
+        requestTask?.cancel()
+        requestTask = Task { await viewModel.performPackAction() }
+      }
+      .accessibilityIdentifier("venue.checkSavedPack")
+    case .checking:
+      ProgressView { Text(statusLabel) }
+        .frame(maxWidth: .infinity, minHeight: DS.Size.minHitTarget)
+    case .start:
+      BeidPrimaryButton("Start broadcasting") {
+        if fixtureCode != nil {
+          fixtureStarted = true
+          return
+        }
+        requestTask?.cancel()
+        requestTask = Task { await viewModel.startBroadcasting() }
+      }
+      .accessibilityIdentifier("Start broadcasting")
+    case .stop:
+      BeidSecondaryButton(title: "Stop broadcasting") {
+        guard fixtureCode == nil else { return }
+        viewModel.stop()
+        venueLinkText = ""
+        requestTask?.cancel()
+        lifecycleTasks.cancelAll()
+      }
+      .accessibilityIdentifier("Stop broadcasting")
+    }
+  }
+
   private var linkSection: some View {
+    VStack(alignment: .leading, spacing: DS.Space.s) {
+      if primaryAction == .scan {
+        BeidPrimaryButton("Scan QR code") { scan() }
+          .accessibilityIdentifier("Scan QR code")
+      } else {
+        textAction("Scan QR code", identifier: "Scan QR code") { scan() }
+      }
+      Button {
+        showsLinkInput.toggle()
+      } label: {
+        BeidTextControlLabel("Or paste a link", glyph: .trailing("→", announcing: "Or paste a link"))
+          .foregroundStyle(DS.Color.textSecondary)
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("venue.showLink")
+      if showsLinkInput { pasteSection }
+      scannerOutcome
+    }
+  }
+
+  private var pasteSection: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
         Text("Link")
@@ -162,24 +247,30 @@ struct VenueSignedServingView: View {
       }
       .disabled(venueLinkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       .padding(.top, DS.Space.s)
-      if VenueLinkScanner.isSupported || fixtureCode != nil {
-        textAction("Scan QR code", identifier: "Scan QR code") {
-          if fixtureCode != nil {
-            isScanning = true
-            return
-          }
-          scannerStartFailure = nil
-          scannerRefusal = nil
-          requestTask?.cancel()
-          requestTask = Task {
-            switch await VenueLinkScanner.authorize() {
-            case .granted: isScanning = true
-            case .denied: scannerRefusal = .denied
-            case .unavailableAnyway: scannerRefusal = .unavailableAnyway
-            }
-          }
-        }
-      } else {
+    }
+  }
+
+  private func scan() {
+    if fixtureCode != nil { isScanning = true; return }
+    guard VenueLinkScanner.isSupported else {
+      scannerRefusal = .unavailableAnyway
+      return
+    }
+    scannerStartFailure = nil
+    scannerRefusal = nil
+    requestTask?.cancel()
+    requestTask = Task {
+      switch await VenueLinkScanner.authorize() {
+      case .granted: isScanning = true
+      case .denied: scannerRefusal = .denied
+      case .unavailableAnyway: scannerRefusal = .unavailableAnyway
+      }
+    }
+  }
+
+  private var scannerOutcome: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if !VenueLinkScanner.isSupported && fixtureCode == nil {
         Text("This device cannot scan QR codes. Paste the link instead.")
           .beidTextStyle(DS.Font.Library.body13)
           .foregroundStyle(DS.Color.textSecondary)
@@ -208,64 +299,20 @@ struct VenueSignedServingView: View {
 
   private var statusSection: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: DS.Space.xs) {
-        Text("Status")
-        Text(verbatim: "·")
-        Text(statusLabel)
-      }
-      .beidTextStyle(DS.Font.Library.labelMono10)
-      .foregroundStyle(DS.Color.textSecondary)
-      .padding(.top, DS.Space.xl)
-      .padding(.bottom, DS.Space.s)
-      hairline
       switch effectiveStatus {
-      case .serving(let displayName, let stopAtUnixSeconds):
-        keyValueRow("Event") {
-          Text(verbatim: displayName)
-            .beidTextStyle(DS.Font.Library.labelMono11Time)
-        }
-        if let eventId = effectiveEventId { keyValueRow("Event ID") { eventIdCopyControl(eventId) } }
-        keyValueRow("Until") {
-          if fixtureCode != nil {
-            Text("Broadcasting until 18:00")
-              .beidTextStyle(DS.Font.Library.labelMono11)
-          } else {
-            Text(String(localized: "venue.serving.servingUntil", defaultValue: "Broadcasting until \(Self.instantText(stopAtUnixSeconds)).", comment: "The permit's exclusive end time."))
-              .beidTextStyle(DS.Font.Library.labelMono11)
-          }
-        }
-      case .idle:
-        if let eventId = viewModel.linkEventIdHex {
-          keyValueRow("Event ID") {
-            Text(verbatim: shortEventId(eventId))
-              .beidTextStyle(DS.Font.Library.labelMono11Time)
-          }
-        } else {
-          Text("No pack yet. Paste the link the organiser gave you, or scan its QR code.")
-            .beidTextStyle(DS.Font.Library.body13)
-            .foregroundStyle(DS.Color.textSecondary)
-            .padding(.vertical, DS.Space.s)
-        }
-      case .acquiring:
-        statusMessage("Getting the pack.")
-      case .importing:
-        statusMessage("Checking the pack.")
-      case .imported(let identity), .evaluating(let identity):
-        keyValueRow("Event ID") {
-          Text(verbatim: shortEventId(identity.eventIdHex))
-            .beidTextStyle(DS.Font.Library.labelMono11Time)
-        }
-        statusMessage("Checked. Deciding whether it can broadcast now.")
-      case .blocked(let rejection):
-        statusMessage(message(for: rejection.reason))
-      case .importRejected(let failure):
-        statusMessage(message(for: failure))
-      case .acquisitionFailed(let failure):
-        statusMessage(message(for: failure))
-      case .radioRefused(let failure):
-        statusMessage(message(for: failure))
+      case .serving(let name, let stopAt), .ready(let name, let stopAt):
+        verifiedPermit(name: name, stopAt: stopAt)
+      default:
+        EmptyView()
       }
-      keyValueRow("Radio") {
+      if !isBroadcasting {
+        Text(statusLabel)
+          .beidTextStyle(DS.Font.Library.labelMono10)
+          .foregroundStyle(DS.Color.textSecondary)
+          .padding(.vertical, DS.Space.s)
+      }
+      statusOutcome
+      keyValueRow("Bluetooth", hidesKeyFromAccessibility: true) {
         HStack(spacing: DS.Space.s) {
           Circle()
             .fill(tint(for: effectiveRadio.state))
@@ -273,30 +320,223 @@ struct VenueSignedServingView: View {
             .accessibilityHidden(true)
           Text(radioRowLabel(for: effectiveRadio.state))
             .beidTextStyle(DS.Font.Library.labelMono11)
-            .accessibilityLabel(message(for: effectiveRadio.state))
         }
-      }
-      if let failure = effectiveRadio.failure {
-        statusMessage(message(for: failure))
-      }
-      if viewModel.storedSourceDescription != nil, fixtureCode == nil {
-        textAction(isBroadcasting ? "Refresh pack" : "Start broadcasting", identifier: "Refresh pack") {
-          requestTask?.cancel()
-          requestTask = Task { await viewModel.restoreFromStorage() }
+        .accessibilityRepresentation {
+          Text(message(for: effectiveRadio.state))
+            .accessibilityIdentifier("venue.bluetooth")
         }
       }
       if effectiveRadio.state == .advertisingRequested {
-        Text("The system has not confirmed it is on air.")
+        Text("Reception is unconfirmed.")
           .beidTextStyle(DS.Font.Library.body13)
           .foregroundStyle(DS.Color.textSecondary)
           .fixedSize(horizontal: false, vertical: true)
+          .accessibilityHidden(true)
+          .padding(.top, DS.Space.s)
+      }
+      if (isReady || isBroadcasting) && effectiveUnsavedArtifact {
+        outcome(
+          title: "Not saved",
+          message: "This pack could not be saved. It stays on this device only until the app closes.",
+          dotColor: DS.Color.statusPending
+        )
+        .padding(.top, DS.Space.m)
+      }
+      if isBroadcasting {
+        Text("Leaving this screen or locking this device interrupts broadcasting. Keeping the screen awake uses more battery. Connect to power for long events.")
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(DS.Color.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("venue.broadcast.interruptionWarning")
           .padding(.top, DS.Space.m)
       }
-      Text("A saved pack is checked again every time it is loaded. The link carries the event's details itself. Use one the event's organiser gave you.")
+      if let failure = effectiveRefreshFailure {
+        outcome(
+          title: "Pack refresh failed",
+          message: isBroadcasting
+            ? "The pack could not be refreshed. Broadcasting can continue only until the time shown."
+            : refreshStoppedMessage
+        )
+        .padding(.top, DS.Space.m)
+        statusMessage(refreshFailureMessage(failure))
+      } else if viewModel.isRefreshing {
+        statusMessage("Refreshing the pack. The current valid announcement stays in use until its end.")
+      } else if isBroadcasting && viewModel.noNewerPack {
+        statusMessage("No newer pack is available.")
+      }
+      if isBroadcasting, viewModel.savedPack.hasPack, fixtureCode == nil {
+        textAction("Check for pack update", identifier: "Refresh pack") {
+          requestTask?.cancel()
+          requestTask = Task { await viewModel.performPackAction() }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func verifiedPermit(name: String, stopAt: Int64) -> some View {
+    Text(verbatim: name)
+      .beidTextStyle(DS.Font.Library.title19)
+      .foregroundStyle(DS.Color.textPrimary)
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityAddTraits(.isHeader)
+      .padding(.bottom, DS.Space.s)
+    // The current permit can end before the loaded pack's schedule does.
+    permitRow(
+      "Current broadcast permit ends",
+      value: fixtureCode != nil ? "THU 10/15 18:00 JST" : Self.instantText(stopAt),
+      identifier: "venue.until"
+    )
+    TimelineView(.periodic(from: .now, by: 1)) { context in
+      permitRow("Time remaining", value: remainingText(at: context.date, until: stopAt), identifier: "venue.remaining")
+    }
+  }
+
+  private func permitRow(_ key: LocalizedStringKey, value: String, identifier: String) -> some View {
+    keyValueRow(key, hidesKeyFromAccessibility: true) {
+      Text(verbatim: value)
+        .beidTextStyle(DS.Font.Library.labelMono11Time)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel(Text(key))
+        .accessibilityValue(Text(verbatim: value))
+        .accessibilityIdentifier(identifier)
+    }
+  }
+
+  @ViewBuilder
+  private var statusOutcome: some View {
+    switch effectiveStatus {
+    case .ready, .serving:
+      EmptyView()
+    case .idle:
+      uncheckedPackDetails
+    case .acquiring, .importing, .imported, .evaluating:
+      EmptyView()
+    case .blocked(let rejection):
+      outcome(title: rejectionTitle(rejection.reason), message: message(for: rejection))
+        .padding(.vertical, DS.Space.s)
+    case .importRejected(let failure):
+      outcome(
+        title: failure == .registryUnavailable ? "Could not check pack" : "Pack rejected",
+        message: message(for: failure)
+      )
+      .padding(.vertical, DS.Space.s)
+    case .acquisitionFailed(let failure):
+      outcome(title: "Pack unavailable", message: message(for: failure))
+        .padding(.vertical, DS.Space.s)
+    case .radioRefused(let failure):
+      outcome(
+        title: viewModel.didRequestBroadcast ? "Broadcast interrupted" : "Could not start broadcasting",
+        message: message(for: failure)
+      )
+      .padding(.vertical, DS.Space.s)
+    }
+  }
+
+  private var technicalDetails: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if isReady || isBroadcasting {
+        if let eventId = effectiveEventId { keyValueRow("Event ID") { eventIdCopyControl(eventId) } }
+        keyValueRow("Registrar") {
+          Group {
+            if let registrar = effectiveRegistrar {
+              Text(verbatim: registrar)
+            } else {
+              Text("Not yet available")
+            }
+          }
+          .beidTextStyle(DS.Font.Library.labelMono11Time)
+          .accessibilityIdentifier("venue.registrar")
+        }
+        if let digest = effectiveDigest {
+          keyValueRow("Pack digest") {
+            Text(verbatim: shortEventId(digest))
+              .beidTextStyle(DS.Font.Library.labelMono11Time)
+              .accessibilityIdentifier("venue.digest")
+              .accessibilityLabel(Text(verbatim: digest))
+          }
+        }
+        if let hop = effectiveHopCount {
+          keyValueRow("Delivery") {
+            Text(hop == 0
+              ? String(localized: "venue.delivery.direct", defaultValue: "Direct · hop 0", comment: "The event announcement is sent directly by this venue device.")
+              : String(localized: "venue.delivery.relayed", defaultValue: "Relayed · hop \(hop)", comment: "How many relays the checked announcement has passed through."))
+              .beidTextStyle(DS.Font.Library.labelMono11)
+              .accessibilityIdentifier("venue.delivery")
+          }
+        }
+        if fixtureCode == nil, let packEnd = viewModel.broadcastUntilUnixSeconds,
+           let permitEnd, packEnd > permitEnd {
+          keyValueRow("Pack schedule ends") {
+            Text(verbatim: Self.instantText(packEnd))
+              .beidTextStyle(DS.Font.Library.labelMono11Time)
+              .accessibilityIdentifier("venue.pack-schedule-end")
+          }
+        }
+      }
+      keyValueRow("Battery") {
+        if let batteryPercent {
+          Text(verbatim: (Double(batteryPercent) / 100).formatted(.percent.precision(.fractionLength(0))))
+            .beidTextStyle(DS.Font.Library.labelMono11Time)
+            .accessibilityIdentifier("venue.battery")
+        } else {
+          Text("Not yet available")
+            .beidTextStyle(DS.Font.Library.labelMono11)
+            .accessibilityIdentifier("venue.battery")
+        }
+      }
+      Text("A saved pack is checked again every time it is loaded. The link carries the event's details itself. Use one the event's organizer gave you.")
         .beidTextStyle(DS.Font.Library.body13)
         .foregroundStyle(DS.Color.textSecondary)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, effectiveRadio.state == .advertisingRequested ? DS.Space.s : DS.Space.m)
+        .padding(.top, DS.Space.m)
+    }
+    .padding(.top, DS.Space.l)
+  }
+
+  @ViewBuilder
+  private var uncheckedPackDetails: some View {
+    if viewModel.didRequestBroadcast {
+      outcome(title: "Broadcast interrupted", message: "Check the saved pack before starting again.")
+        .padding(.vertical, DS.Space.s)
+    }
+    switch viewModel.savedPack {
+    case .none:
+      BeidEmptyState(
+        "No pack yet.",
+        description: "Paste the link the organizer gave you, or scan its QR code."
+      )
+      .padding(.vertical, DS.Space.s)
+    case .unreadable:
+      outcome(title: "Saved pack unreadable", message: "Scan a new QR code or paste a new link.")
+        .padding(.vertical, DS.Space.s)
+    case .saved(let source, let storedAt):
+      savedPackLabel("Saved on this device. Check the pack to continue.")
+      packSourceRow(source)
+      keyValueRow("Saved") {
+        Text(verbatim: storedAt.formatted(date: .abbreviated, time: .shortened))
+          .beidTextStyle(DS.Font.Library.labelMono11Time)
+          .accessibilityIdentifier("venue.savedPack.storedAt")
+      }
+    case .notSaved(let source):
+      savedPackLabel("This pack is held only in memory. Check the pack to continue.")
+      packSourceRow(source)
+    }
+  }
+
+  private func savedPackLabel(_ title: LocalizedStringKey) -> some View {
+    Text(title)
+      .beidTextStyle(DS.Font.Library.body13)
+      .foregroundStyle(DS.Color.textPrimary)
+      .accessibilityIdentifier("venue.savedPack.status")
+      .padding(.vertical, DS.Space.s)
+  }
+
+  private func packSourceRow(_ source: String) -> some View {
+    keyValueRow("Source") {
+      Text(verbatim: source)
+        .beidTextStyle(DS.Font.Library.labelMono11Time)
+        .accessibilityIdentifier("venue.savedPack.source")
     }
   }
 
@@ -326,18 +566,30 @@ struct VenueSignedServingView: View {
     .accessibilityIdentifier("Copy event ID")
   }
 
-  private func keyValueRow<Value: View>(_ key: LocalizedStringKey, @ViewBuilder value: () -> Value) -> some View {
-    VStack(spacing: 0) {
-      HStack(alignment: .center, spacing: DS.Space.s) {
+  private func keyValueRow<Value: View>(
+    _ key: LocalizedStringKey,
+    hidesKeyFromAccessibility: Bool = false,
+    @ViewBuilder value: () -> Value
+  ) -> some View {
+    let usesStack = dynamicTypeSize.isAccessibilitySize
+    let layout = usesStack
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: DS.Space.s))
+    return VStack(spacing: 0) {
+      layout {
         Text(key)
           .beidTextStyle(DS.Font.Library.labelMono10)
           .foregroundStyle(DS.Color.textSecondary)
-        Spacer(minLength: DS.Space.s)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityHidden(hidesKeyFromAccessibility)
+        if !usesStack { Spacer(minLength: DS.Space.s) }
         value()
           .foregroundStyle(DS.Color.textPrimary)
-          .multilineTextAlignment(.trailing)
+          .multilineTextAlignment(usesStack ? .leading : .trailing)
+          .fixedSize(horizontal: false, vertical: usesStack)
       }
-      .frame(minHeight: DS.Size.keyValueRowMinHeight)
+      .frame(maxWidth: .infinity, minHeight: DS.Size.keyValueRowMinHeight, alignment: .leading)
+      .padding(.vertical, usesStack ? DS.Space.xs : 0)
       hairline
     }
   }
@@ -391,8 +643,27 @@ struct VenueSignedServingView: View {
     .foregroundStyle(DS.Color.textPrimary)
   }
 
+  private var showsStatusBeforeAcquisition: Bool {
+    switch effectiveStatus {
+    case .ready, .serving, .radioRefused: return true
+    default: return false
+    }
+  }
+
+  private var permitEnd: Int64? {
+    switch effectiveStatus {
+    case .ready(_, let stopAt), .serving(_, let stopAt): return stopAt
+    default: return nil
+    }
+  }
+
   private var isBroadcasting: Bool {
     if case .serving = effectiveStatus { return true }
+    return false
+  }
+
+  private var isReady: Bool {
+    if case .ready = effectiveStatus { return true }
     return false
   }
 
@@ -402,7 +673,15 @@ struct VenueSignedServingView: View {
   }
 
   private static func instantText(_ unixSeconds: Int64) -> String {
-    Date(timeIntervalSince1970: TimeInterval(unixSeconds)).formatted(date: .omitted, time: .shortened)
+    Date(timeIntervalSince1970: TimeInterval(unixSeconds)).formatted(
+      .dateTime.weekday(.abbreviated).month(.twoDigits).day(.twoDigits).hour().minute().timeZone(.specificName(.short))
+    )
+  }
+
+  private func remainingText(at date: Date, until end: Int64) -> String {
+    let seconds = fixtureCode != nil ? 8_040 : max(0, end - Int64(date.timeIntervalSince1970.rounded(.up)))
+    let duration = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
+    return String(localized: "venue.remaining", defaultValue: "\(duration) left", comment: "Time left until the current permit end, the exclusive stop of the announcement that is ready or on the air. Not the end of the whole pack schedule.")
   }
 
   private func shortEventId(_ value: String) -> String {
@@ -411,12 +690,14 @@ struct VenueSignedServingView: View {
 
   private var statusLabel: LocalizedStringKey {
     switch effectiveStatus {
-    case .idle: return "Not broadcasting"
+    case .idle: return viewModel.savedPack.hasPack ? "Unchecked pack" : "Not broadcasting"
     case .acquiring: return "Getting pack"
     case .importing: return "Checking pack"
     case .imported, .evaluating: return "Checking permission"
+    case .ready: return "Ready to broadcast"
     case .serving: return "Asked to broadcast"
-    case .blocked: return "Cannot broadcast"
+    case .blocked(let rejection): return rejectionTitle(rejection.reason)
+    case .importRejected(.registryUnavailable): return "Could not check pack"
     case .importRejected: return "Pack rejected"
     case .acquisitionFailed: return "Pack unavailable"
     case .radioRefused: return "Radio stopped"
@@ -448,23 +729,89 @@ struct VenueSignedServingView: View {
       let index = arguments.firstIndex(of: "-beid-venue-frame"),
       arguments.indices.contains(index + 1) else { return nil }
     let code = arguments[index + 1]
-    return ["14b", "14d", "14e", "14e2", "14e3", "14f", "14f2", "14f3", "14g"].contains(code) ? code : nil
+    return ["14b", "14b-ready", "14b-refresh-failed", "14d", "14e", "14e2", "14e3", "14e-signature", "14e-event", "14e-expired", "14e-empty", "14e-refresh-ended", "14f", "14f2", "14f3", "14g"].contains(code) ? code : nil
     #else
     return nil
     #endif
   }
 
   private var effectiveStatus: VenueServingStatus {
+    switch fixtureCode {
+    case "14d": return .idle
+    case "14e-signature": return .importRejected(.definitionRejected)
+    case "14e-event": return .acquisitionFailed(.eventIdentityMismatch)
+    case "14e-expired", "14e-refresh-ended": return .blocked(VenueServingRejection(reason: .expired)!)
+    case "14e-empty": return .blocked(VenueServingRejection(reason: .noCurrentEnvelope)!)
+    default: break
+    }
+    if fixtureCode == "14b-ready", !fixtureStarted { return .ready(displayName: "ETH Tokyo 2026", stopAtUnixSeconds: 0) }
     if fixtureCode != nil { return .serving(displayName: "ETH Tokyo 2026", stopAtUnixSeconds: 0) }
     return viewModel.status
   }
 
   private var effectiveEventId: String? {
     if fixtureCode != nil { return "3d1a0000000000000000000000000000000000000000000000000000000077c2" }
-    return viewModel.servingEventIdHex
+    return viewModel.loadedIdentity?.eventIdHex
+  }
+
+  private var effectiveDigest: String? {
+    if fixtureCode != nil { return "e31c1bf3777936e004b5f501fbbb1aa73ac01c42bf83a6256d98bd13242c7f21" }
+    return viewModel.loadedIdentity?.bundleDigestHex
+  }
+
+  private var effectiveHopCount: Int? {
+    fixtureCode != nil ? 0 : viewModel.relayHopCount
+  }
+
+  private var effectiveRegistrar: String? {
+    fixtureCode != nil ? "0x1111…1111" : viewModel.registrarHex
+  }
+
+  private var effectiveRefreshFailure: VenueRefreshFailure? {
+    if ["14b-refresh-failed", "14e-refresh-ended"].contains(fixtureCode ?? "") { return .acquisition(.transportFailure) }
+    return viewModel.refreshFailure
+  }
+
+  private var refreshStoppedMessage: LocalizedStringKey {
+    if case .blocked(let rejection) = effectiveStatus,
+      rejection.reason == .expired || rejection.reason == .noCurrentEnvelope {
+      return "The lease ended and the pack could not be refreshed. Broadcasting stopped. Load a current pack."
+    }
+    return "The pack could not be refreshed. Load a current pack before restarting."
+  }
+
+  private func refreshFailureMessage(_ failure: VenueRefreshFailure) -> LocalizedStringKey {
+    switch failure {
+    case .noUpdateSource: return "This saved pack has no source for checking updates."
+    case .acquisition(let reason): return message(for: reason)
+    case .rejected(let reason): return message(for: reason)
+    case .anotherEvent: return "The refreshed pack is for another event. The loaded pack was kept."
+    case .blocked: return "The refreshed pack has no valid announcement for right now."
+    }
+  }
+
+  private func rejectionTitle(_ reason: VenueServingBlock) -> LocalizedStringKey {
+    switch reason {
+    case .expired: return "Lease ended"
+    case .noCurrentEnvelope: return "No valid announcements"
+    case .envelopeRejected: return "Announcement rejected"
+    case .clockUnavailable, .notStarted, .staleDefinition, .registryUnavailable: return "Cannot broadcast"
+    }
+  }
+
+  static func batteryPercent(for level: Float) -> Int? {
+    guard level.isFinite, (0...1).contains(level) else { return nil }
+    return Int((level * 100).rounded())
   }
 
   private var effectiveRadio: VenueRadioUpdate {
+    if fixtureCode != nil {
+      switch effectiveStatus {
+      case .blocked, .importRejected, .acquisitionFailed: return VenueRadioUpdate(state: .stopped)!
+      default: break
+      }
+    }
+    if fixtureCode == "14b-ready", !fixtureStarted { return VenueRadioUpdate(state: .stopped)! }
     if fixtureCode != nil { return VenueRadioUpdate(state: .advertisingRequested)! }
     return viewModel.radio
   }
@@ -526,7 +873,7 @@ struct VenueSignedServingView: View {
     case .malformedOrOutOfBounds:
       return "This pack could not be read."
     case .handoffMismatch:
-      return "The link and the pack do not agree. Ask the organiser for a current link."
+      return "The link and the pack do not agree. Ask the organizer for a current link."
     case .unsupportedDeployment:
       return "This pack is for a network this app does not support."
     case .registryUnavailable:
@@ -534,28 +881,39 @@ struct VenueSignedServingView: View {
     case .registrySourceMismatch:
       return "This pack came from a different event record than the one this app is set up for."
     case .anchoredRecordMissing:
-      return "This event has no record on chain."
+      return "This event isn't in the event registration list."
     case .definitionRejected:
-      return "This event's details were rejected."
+      return "This pack's signature or event details did not check out."
     case .gatedEventUnsupported:
       return "This event needs an entry code. Broadcasting those is not supported yet."
     }
   }
 
-  private func message(for reason: VenueServingBlock) -> LocalizedStringKey {
-    switch reason {
+  private func message(for rejection: VenueServingRejection) -> LocalizedStringKey {
+    switch rejection.reason {
     case .clockUnavailable:
-      return "This device's clock is unavailable, so broadcasting cannot be scheduled."
+      return "This device needs a working clock to check when it can broadcast."
     case .notStarted:
-      return "This event has not started yet."
+      guard let start = rejection.recheckAtUnixSeconds else { return "This event has not started yet." }
+      return LocalizedStringKey(String(
+        localized: "venue.broadcast.starts-at",
+        defaultValue: "Broadcasting can start at \(Self.instantText(start)).",
+        comment: "When a checked venue pack first becomes valid to broadcast."
+      ))
     case .expired:
-      return "This pack's current period has ended. Refresh it."
+      return viewModel.didRequestBroadcast
+        ? "The lease ended. Broadcasting stopped. Load a current pack."
+        : "The pack has expired. Scan a current QR code or paste a current link."
     case .noCurrentEnvelope:
-      return "This pack covers no part of right now."
+      return viewModel.didRequestBroadcast
+        ? "No valid announcements remain. Broadcasting stopped. Load a current pack."
+        : "This pack has no announcement valid now. Scan a current QR code or paste a current link."
     case .envelopeRejected:
-      return "The part of this pack covering right now did not check out."
+      return viewModel.didRequestBroadcast
+        ? "This announcement's signature or event details did not check out. Broadcasting stopped."
+        : "This announcement's signature or event details did not check out. Ask the organizer for a current link."
     case .staleDefinition:
-      return "This event has been updated. Ask the organiser for a current link."
+      return "This event has been updated. Ask the organizer for a current link."
     case .registryUnavailable:
       return "The event record could not be reached, so it is unknown whether this may broadcast."
     }
@@ -566,7 +924,7 @@ struct VenueSignedServingView: View {
     case .unsupportedScheme:
       return "This link points somewhere this app cannot fetch from."
     case .redirectRefused:
-      return "That address sent us somewhere else, so it was not followed."
+      return "That link redirects elsewhere, so beid didn't follow it."
     case .oversize:
       return "That file is larger than a pack may be."
     case .unreadable:
@@ -583,16 +941,16 @@ struct VenueSignedServingView: View {
   private func message(for state: VenueRadioState) -> LocalizedStringKey {
     switch state {
     case .stopped:
-      return "Stopped."
+      return "Bluetooth stopped."
     case .waitingForBluetooth:
       return "Waiting for Bluetooth."
     case .advertisingRequested:
       // The strongest honest claim. The SDK reports advertising before the
       // system confirms it and emits no success event, so this must never be
       // worded as confirmed, on air, or broadcasting.
-      return "Asked to broadcast. The system has not confirmed it is on air."
+      return "Asked to broadcast. Reception is unconfirmed."
     case .failed:
-      return "The radio stopped."
+      return "Bluetooth failed."
     }
   }
 
@@ -601,7 +959,7 @@ struct VenueSignedServingView: View {
     case .stopped: return "Stopped"
     case .waitingForBluetooth: return "Waiting for Bluetooth"
     case .advertisingRequested: return "Asked to broadcast"
-    case .failed: return "Radio stopped"
+    case .failed: return "Bluetooth failed"
     }
   }
 
@@ -624,10 +982,8 @@ struct VenueSignedServingView: View {
     switch state {
     case .stopped:
       return DS.Color.statusOff
-    case .waitingForBluetooth:
+    case .waitingForBluetooth, .advertisingRequested:
       return DS.Color.statusPending
-    case .advertisingRequested:
-      return DS.Color.statusOn
     case .failed:
       return DS.Color.statusOff
     }

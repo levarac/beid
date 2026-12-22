@@ -1,10 +1,10 @@
 [
   {
-    "language": "ja",
-    "text": "beidへようこそ。イベント会場で近くにいる人同士をBluetoothで自動的に検知し、参加の証を残せるアプリです。"
+    "language": "en-US",
+    "text": "Nearby events now appear on the Now tab. Tap an event to join or enter a code from the organizer.\n\nThe Records tab groups sessions by event. On iPad, you can view the list and the selected Record side by side.\n\nBefore the first upload, beid explains what can become public and asks whether you want to send observations. You can change this choice in Account."
   },
   {
-    "language": "en-US",
-    "text": "Welcome to beid. It uses Bluetooth to automatically sense the people around you at an event and turns those encounters into a portable proof of attendance."
+    "language": "ja",
+    "text": "- Now と Records が別々のタブになりました。Records ではイベントごとにセッションがまとまり、Record の詳細には観測が送信された時刻が表示されます。\n- iPad では、Records に一覧と詳細が並んで表示されます。\n- 観測を初めてイベントの operator に送る前に、何が公開されるかを説明し、送信を許可するかどうかを確認します。\n- 近くのイベントには、カードをタップして参加できます。これまでどおり、イベントコードを入力して参加することもできます。\n- Bluetooth の案内をわかりやすくしました。Bluetooth がオフのときの対処も案内します。\n- Account からプライバシーポリシーを開けます。\n- Organizer ツールは、会場の端末が発信している間、画面を点灯したままにします。\n- 観測の送信、保存されていない Record の復元、セッションの停止に関する不具合を修正しました。"
   }
 ]

@@ -664,6 +664,7 @@ final class NodeSignalStrengthTests: XCTestCase {
   /// unmeasured. Called in `handle(.detection)`'s order: the recording call,
   /// then its sibling. RSSI is never passed to `handleDetection`.
   func testSignalStrengthArrivingDuringLedgerLoadingSurvivesTheQueuedDetectionReplay() async {
+    useThreePeerRecordingThreshold()
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("node-signal-loading-test-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

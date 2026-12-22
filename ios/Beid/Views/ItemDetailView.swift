@@ -4,7 +4,7 @@
 import BeidSharedKit
 import SwiftUI
 
-/// The five values in frame 09. Record existence and aggregate counts are
+/// Frame 09's values and incomplete-record notice. Record existence and aggregate counts are
 /// inputs so presentation never infers a signature from ProofSignatureState
 /// or a connected wallet. The screenshot tour supplies only these display
 /// values; it creates no durable signing or reporting artifact.
@@ -13,39 +13,49 @@ struct ProofDetailPresentation {
   let status: String
   let signature: String
   let withValue: String
+  let incompleteReason: String?
+  let isSealedOnDevice: Bool
 
   init(
     method: String,
     hasSelfProof: Bool,
-    hasBinding: Bool,
+    hasBinding _: Bool,
     deviceCount: Int?,
     windowCount: Int?,
-    sessionCount: Int
+    sessionCount: Int,
+    selfProofDiscardedForKeyChange: Bool = false
   ) {
     self.method = method == "Bluetooth Sensing"
       ? String(localized: "proofDetail.method.bluetooth", defaultValue: "Bluetooth sensing")
       : method
-    status = hasSelfProof
+    isSealedOnDevice = hasSelfProof && !selfProofDiscardedForKeyChange
+    incompleteReason = selfProofDiscardedForKeyChange
+      ? String(
+        localized: "proofDetail.incompleteReason",
+        defaultValue: "This recording could not be signed because its signing key changed or could not be verified. The record is kept on this device.",
+        comment: "Reason for an incomplete stored record after signing-key continuity failed. The record and its session/report evidence are retained."
+      )
+      : nil
+    status = selfProofDiscardedForKeyChange
+      ? String(localized: "proofDetail.status.incomplete", defaultValue: "Recording incomplete")
+      : hasSelfProof
       ? String(localized: "Sealed")
       : String(
         localized: "proofDetail.status.recorded",
         defaultValue: "Recorded on device",
         comment: "Proof Detail status when a Proof is stored locally but no matching self-proof signature record exists. Do not imply sealing or third-party verification."
       )
-    if hasBinding {
-      signature = String(
-        localized: "proofDetail.signature.bound",
-        defaultValue: "Bound to wallet",
-        comment: "Proof Detail signature value shown only when a wallet BindingRecord belongs to this exact Proof."
-      )
+    if selfProofDiscardedForKeyChange {
+      signature = Self.signatureUnavailable
     } else if hasSelfProof {
+      // A legacy binding's acknowledgement is not this recording's self-signature.
       signature = String(
         localized: "proofDetail.signature.selfSigned",
         defaultValue: "Self-signed on device",
-        comment: "Proof Detail signature value when a matching owner-key SelfProofRecord exists, but no wallet binding exists. This does not mean third-party verification."
+        comment: "Record Detail signature value only when a matching on-device SelfProofRecord exists. This does not mean third-party verification."
       )
     } else {
-      signature = Self.unavailable
+      signature = Self.signatureUnavailable
     }
     if sessionCount > 1 {
       // A selected Proof is one session, never the entire event.
@@ -57,7 +67,7 @@ struct ProofDetailPresentation {
     } else if let deviceCount, let windowCount {
       let peers = String(
         localized: "proofDetail.with.peers",
-        defaultValue: "^[\(deviceCount) peers](inflect: true)",
+        defaultValue: "^[\(deviceCount) devices](inflect: true)",
         comment: "Number of distinct nearby devices in this Proof's session aggregate; this does not imply mutual confirmation."
       )
       let windows = String(
@@ -75,11 +85,19 @@ struct ProofDetailPresentation {
     }
   }
 
+  private static var signatureUnavailable: String {
+    String(
+      localized: "proofDetail.signature.unavailable",
+      defaultValue: "NOT AVAILABLE",
+      comment: "Record Detail signature value when no matching on-device self-signature is available, including a discarded self-proof or a legacy binding alone. This does not imply a key change unless the record is flagged incomplete."
+    )
+  }
+
   private static var unavailable: String {
     String(
       localized: "proofDetail.value.unavailable",
       defaultValue: "Not yet available",
-      comment: "Proof Detail value when no matching signature record or session aggregate snapshot exists. No missing count should appear as zero."
+      comment: "Proof Detail value when no session aggregate snapshot exists. No missing count should appear as zero."
     )
   }
 }
@@ -88,6 +106,7 @@ struct ProofDetailPresentation {
 /// The native NavigationStack owns the back button and interactive pop.
 struct ItemDetailView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let proof: Proof
   var presentationOverride: ProofDetailPresentation? = nil
 
@@ -107,31 +126,56 @@ struct ItemDetailView: View {
       hasBinding: sensing.bindingRecord(forProofId: proof.id) != nil,
       deviceCount: aggregate.map { Int($0.deviceCount) },
       windowCount: aggregate.map { Int($0.windowCount) },
-      sessionCount: groupSessions.count
+      sessionCount: groupSessions.count,
+      selfProofDiscardedForKeyChange: coordinator.proofStore.proof(withId: proof.id)?.selfProofDiscardedForKeyChange
+        ?? proof.selfProofDiscardedForKeyChange
     )
   }
 
   var body: some View {
+    let presentation = presentation
     ScrollView {
       BeidAdaptiveContent {
         VStack(alignment: .leading, spacing: 0) {
           RecordSigilSlot(
             input: coordinator.sensingCoordinator.sigilInput(forProofId: proof.id),
-            placement: .proofDetail
+            placement: .proofDetail,
+            isDeviceRecord: true
           )
           .frame(maxWidth: .infinity)
-          .padding(.top, DS.Space.s)
+          .padding(.top, DS.Space.l + DS.Space.xs)
 
-          Text("Attendance\nProof")
-            .beidTextStyle(DS.Font.Library.display46)
+          if let reason = presentation.incompleteReason {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+              Text(verbatim: presentation.status)
+                .beidTextStyle(DS.Font.Library.title15)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("record.incomplete.title")
+              Text(verbatim: reason)
+                .beidTextStyle(DS.Font.Library.body13)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("record.incomplete.reason")
+            }
             .foregroundStyle(DS.Color.textPrimary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("proof.detail.title")
-            .padding(.top, DS.Space.l + DS.Space.xs)
+            .padding(.vertical, DS.Space.m)
+          }
 
           VStack(spacing: 0) {
-            keyValueRow(String(localized: "METHOD"), value: presentation.method)
+            DisclosureGroup {
+              Text(verbatim: proof.eventName)
+                .beidTextStyle(DS.Font.Library.body15)
+                .foregroundStyle(DS.Color.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, DS.Space.s)
+            } label: {
+              Text("Event name")
+                .beidTextStyle(DS.Font.Library.title15)
+                .foregroundStyle(DS.Color.textPrimary)
+            }
+            .accessibilityIdentifier("record.event-name.disclosure")
+            .tint(DS.Color.textPrimary)
+            .padding(.vertical, DS.Space.m)
             keyValueRow(
               String(localized: "RECORD ID"),
               value: RecordIDDisplay.abbreviated(proof.id),
@@ -142,11 +186,18 @@ struct ItemDetailView: View {
                 comment: "VoiceOver reads the complete Proof UUID even though the visible record ID is abbreviated."
               )
             )
-            keyValueRow(String(localized: "STATUS"), value: presentation.status)
+            keyValueRow(String(localized: "DATE"), value: proof.date.formatted(date: .abbreviated, time: .omitted))
+            keyValueRow(String(localized: "METHOD"), value: presentation.method)
             keyValueRow(String(localized: "SIGNATURE"), value: presentation.signature)
             keyValueRow(String(localized: "WITH"), value: presentation.withValue)
+            NavigationLink { WhatWeSendView() } label: {
+              BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("record.detail.what-we-send")
+            .padding(.vertical, DS.Space.m)
           }
-          .padding(.top, DS.Space.xs)
+          .padding(.top, DS.Space.l)
 
           LinkedReportsSection(
             heading: String(
@@ -162,20 +213,39 @@ struct ItemDetailView: View {
             sensing: coordinator.sensingCoordinator
           )
 
-          // These existing destinations have no slot in frame 09. Their
-          // event and per-session routes remain reachable below its rows.
-          VStack(spacing: 0) {
-            transparencyRow
-            participationSummaryRow
+          #if DEBUG
+          if coordinator.isStoppedReport899UITestFixture {
+            Button("Stop report fixture") {
+              coordinator.stopReport899FixtureForUITesting()
+            }
+            .accessibilityIdentifier("stopped-report.fixture.stop")
           }
+          #endif
+
+          RecordEvidenceLadder(
+            proof: proof, hasSelfProof: presentation.isSealedOnDevice,
+            sensing: coordinator.sensingCoordinator,
+            submissionStore: coordinator.reportSubmissionStore,
+            proofStore: coordinator.proofStore, linkStore: coordinator.reportProofLinkStore
+          )
           .padding(.top, DS.Space.m)
-          .padding(.bottom, DS.Space.l)
+
+          RecordSessionRoutes(
+            proof: proof,
+            proofStore: coordinator.proofStore,
+            submissionStore: coordinator.reportSubmissionStore,
+            linkStore: coordinator.reportProofLinkStore,
+            sensing: coordinator.sensingCoordinator
+          )
+            .padding(.top, DS.Space.l)
+            .padding(.bottom, DS.Space.l)
         }
         .padding(.horizontal, DS.Space.pageMargin)
       }
     }
-    .background(DS.Color.surfaceCanvas.ignoresSafeArea())
-    .navigationTitle(proof.eventName)
+    .accessibilityIdentifier("proof.detail.content")
+    .beidScreenBackground(DS.Color.surfaceCanvas)
+    .navigationTitle(Text(verbatim: proof.eventName))
     .navigationBarTitleDisplayMode(.inline)
   }
 
@@ -185,18 +255,25 @@ struct ItemDetailView: View {
     valueStyle: DS.Font.Style = DS.Font.Library.title15,
     accessibilityValue: String? = nil
   ) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
+    let usesStack = dynamicTypeSize.isAccessibilitySize
+    let layout = usesStack
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: DS.Space.m))
+    return layout {
       Text(verbatim: label)
         .beidTextStyle(DS.Font.Library.labelMono10)
         .foregroundStyle(DS.Color.textSecondary)
-      Spacer(minLength: DS.Space.s)
+        .fixedSize(horizontal: false, vertical: true)
+      if !usesStack { Spacer(minLength: DS.Space.s) }
       Text(verbatim: value)
         .beidTextStyle(valueStyle)
         .foregroundStyle(DS.Color.textPrimary)
-        .multilineTextAlignment(.trailing)
+        .multilineTextAlignment(usesStack ? .leading : .trailing)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel(accessibilityValue ?? value)
     }
-    .frame(minHeight: DS.Size.keyValueRowMinHeight)
+    .frame(maxWidth: .infinity, minHeight: DS.Size.keyValueRowMinHeight, alignment: .leading)
+    .padding(.vertical, usesStack ? DS.Space.xs : 0)
     .overlay(alignment: .top) {
       Rectangle()
         .fill(DS.Color.strokeHairline)
@@ -204,78 +281,262 @@ struct ItemDetailView: View {
     }
   }
 
-  private func destinationRow(_ title: LocalizedStringKey) -> some View {
-    HStack {
-      Text(title)
-        .beidTextStyle(DS.Font.Library.title15)
-      Spacer(minLength: DS.Space.m)
-    }
-    .foregroundStyle(DS.Color.textPrimary)
-    .frame(minHeight: DS.Size.reportRowMinHeight)
-    .overlay(alignment: .top) {
-      Rectangle()
-        .fill(DS.Color.strokeHairline)
-        .frame(height: DS.Size.hairline)
+}
+
+/// Each row stays scoped to one stored session. Observing the report stores
+/// lets a stop completed elsewhere update only the session that owns its link.
+private struct RecordSessionRoutes: View {
+  let proof: Proof
+  @ObservedObject var proofStore: ProofStore
+  @ObservedObject var submissionStore: ReportSubmissionStore
+  @ObservedObject var linkStore: ReportProofLinkStore
+  @ObservedObject var sensing: SensingCoordinator
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: DS.Space.s) {
+      Text("SESSIONS").beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(DS.Color.textSecondary)
+      ForEach(Array(EventGrouping.orderedSessions(for: proof, in: proofStore.proofs).enumerated()), id: \.element.id) { index, session in
+        let marker = stoppedReportMarker(for: session)
+        let date = session.date.formatted(date: .abbreviated, time: .shortened)
+        NavigationLink {
+          ObservationDetailView(
+            proof: session, sessionNumber: index + 1,
+            aggregate: sensing.sessionAggregateSnapshot(forProofId: session.id),
+            showsSessionRecordLink: session.id != proof.id
+          )
+        } label: {
+          VStack(alignment: .leading, spacing: DS.Space.xs) {
+            Text(verbatim: date).beidTextStyle(DS.Font.Library.title15)
+            if let marker {
+              Text(verbatim: marker)
+                .beidTextStyle(DS.Font.Library.labelMono10Tight)
+                .foregroundStyle(DS.Color.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+          .frame(maxWidth: .infinity, minHeight: DS.Size.sessionRowMinHeight, alignment: .leading)
+        }
+        .accessibilityLabel(Text(verbatim: [SessionDisplay.title(index + 1), date, marker].compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityIdentifier("record.session.\(session.id.uuidString)")
+      }
     }
   }
 
-  private var transparencyRow: some View {
-    NavigationLink {
-      TransparencyView(
-        eventName: proof.eventName,
-        hasJoined: true,
-        recordedOnDeviceCount: recordedOnDeviceCount,
-        excludedWindowCount: excludedWindowCount,
-        submissionState: submissionState,
-        receiptStored: acceptanceReceiptStored
+  private func stoppedReportMarker(for session: Proof) -> String? {
+    guard case .success(let reports) = ReportProofLinkPresentation.readReports(
+      for: session, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
+    ) else { return nil }
+    return RecordSendingLadderPresentation.stoppedReportMarker(records: reports.map(\.record))
+  }
+}
+
+/// Every network stage belongs to this selected session and exact report UUID.
+/// A request starting is not delivery evidence. Until a durable receipt exists,
+/// the send and acceptance rungs stay pending; partial sessions stay partial.
+struct RecordSendingLadderPresentation {
+  struct Rung: Identifiable {
+    let number: Int
+    let title: String
+    let reached: Bool
+    var id: Int { number }
+  }
+
+  let rungs: [Rung]
+  let localStatus: String
+  let deliveryStatus: String?
+  let additionalDeliveryStatuses: [String]
+
+  static var noReceiptStatus: String { String(localized: "No receipt yet") }
+
+  /// Counts distinct terminal report IDs; nil means the report links or
+  /// submission status could not be read, not that no report stopped.
+  static func stoppedReportCount(records: [ReportSubmissionRecord]?) -> Int? {
+    guard let records else { return nil }
+    return Set(records.filter(\.isTerminal).map(\.id)).count
+  }
+
+  static func stoppedReportMarker(records: [ReportSubmissionRecord]?) -> String? {
+    guard let count = stoppedReportCount(records: records), count > 0 else { return nil }
+    let format = String(
+      localized: "record.stoppedReports.marker",
+      defaultValue: "Submission stopped for %#@reports@",
+      comment: "Record tile or grouped row marker for the number of reports whose local submission has stopped terminally."
+    )
+    return String.localizedStringWithFormat(format, count)
+  }
+
+  private static func stoppedReportDetail(
+    count: Int, total: Int
+  ) -> String {
+    let format = String(
+      localized: "record.stoppedReports.detail",
+      defaultValue: "Submission stopped for %#@total@. Your Record is kept on this device. This app can't resend stopped reports.",
+      comment: "Record delivery status. The total report count controls singular or plural wording. This app cannot resend terminally stopped reports. This is local state, not an operator verdict."
+    )
+    return String.localizedStringWithFormat(format, count, total)
+  }
+
+  init(
+    hasSelfProof: Bool, records: [ReportSubmissionRecord]?,
+    signingDidNotComplete: Bool = false, hasSendingPermission: Bool = true
+  ) {
+    if signingDidNotComplete {
+      localStatus = String(localized: "Kept on this device. Signing didn't complete.")
+    } else if hasSelfProof {
+      localStatus = String(localized: "Signed and kept on this device")
+    } else {
+      localStatus = String(localized: "Kept on this device, not signed")
+    }
+    let records = records ?? []
+    let received = records.filter { !$0.isTerminal && $0.submissionState == .accepted && $0.isReceiptStored }
+    let allReceived = !records.isEmpty && received.count == records.count
+    let deliveryTitle: String
+    if allReceived, let origin = received.first.flatMap({ submissionOperatorOrigin($0.endpoint) }),
+       received.allSatisfy({ submissionOperatorOrigin($0.endpoint) == origin }) {
+      deliveryTitle = String(
+        localized: "record.deliveredToOperator",
+        defaultValue: "DELIVERED TO \(origin)",
+        comment: "Record delivery stage heading. The placeholder is the operator's URL origin."
       )
-    } label: {
-      destinationRow("Transparency")
+    } else {
+      deliveryTitle = String(localized: "DELIVERY TO EVENT OPERATOR")
     }
-    .accessibilityLabel("Transparency")
+    let waitingForPermission = !hasSendingPermission && records.contains(where: \.isPendingSubmission)
+      ? String(localized: "Waiting for permission to send") : nil
+    let stoppedCount = Self.stoppedReportCount(records: records) ?? 0
+    let reportCount = Set(records.map(\.id)).count
+    deliveryStatus = waitingForPermission ?? (stoppedCount > 0
+      ? Self.stoppedReportDetail(count: stoppedCount, total: reportCount) : nil)
+    additionalDeliveryStatuses = waitingForPermission != nil && stoppedCount > 0
+      ? [Self.stoppedReportDetail(count: stoppedCount, total: reportCount)] : []
+    rungs = [
+      Rung(number: 1, title: String(localized: "ON THIS DEVICE"), reached: true),
+      Rung(number: 2, title: deliveryTitle, reached: allReceived),
+      Rung(number: 3, title: String(localized: "OPERATOR RECEIPT"), reached: allReceived),
+      Rung(number: 4, title: String(localized: "THIRD-PARTY RESULT"), reached: false)
+    ]
+  }
+}
+
+private struct RecordEvidenceLadder: View {
+  let proof: Proof
+  let hasSelfProof: Bool
+  @ObservedObject var sensing: SensingCoordinator
+  @ObservedObject var submissionStore: ReportSubmissionStore
+  @ObservedObject var proofStore: ProofStore
+  @ObservedObject var linkStore: ReportProofLinkStore
+
+  private var reports: [LinkedReport]? {
+    try? ReportProofLinkPresentation.readReports(
+      for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
+    ).get()
   }
 
-  private var recordedOnDeviceCount: Int? {
-    guard let eventCode = proof.eventCode else { return nil }
-    return coordinator.sensingCoordinator.recordedWindowCount(forEventCode: eventCode)
-  }
-
-  private var excludedWindowCount: Int? {
-    guard let eventCode = proof.eventCode else { return nil }
-    return coordinator.sensingCoordinator.excludedWindowCount(forEventCode: eventCode)
-  }
-
-  private var submissionState: ReportSubmissionState? {
-    guard let eventCode = proof.eventCode else { return nil }
-    return coordinator.sensingCoordinator.submissionState(forEventCode: eventCode)
-  }
-
-  private var acceptanceReceiptStored: Bool {
-    guard let eventCode = proof.eventCode else { return false }
-    return coordinator.reportSubmissionStore.records.contains {
-      $0.eventCode == eventCode && $0.submissionState == .accepted && $0.isReceiptStored
-    }
-  }
-
-  private var participationSummaryRow: some View {
-    NavigationLink {
-      if groupSessions.count > 1 {
-        SessionParticipationListView(eventName: proof.eventName, sessions: sessionParticipationPairs)
-      } else {
-        ParticipationSummaryView(
-          eventName: proof.eventName,
-          aggregate: coordinator.sensingCoordinator.sessionAggregateSnapshot(forProofId: proof.id)
+  var body: some View {
+    let reports = reports
+    let presentation = RecordSendingLadderPresentation(
+      hasSelfProof: hasSelfProof,
+      records: reports?.map(\.record),
+      signingDidNotComplete: proofStore.proof(withId: proof.id)?.selfProofDiscardedForKeyChange
+        ?? proof.selfProofDiscardedForKeyChange,
+      hasSendingPermission: sensing.hasReportSendingPermission
+    )
+    VStack(alignment: .leading, spacing: DS.Space.m) {
+      let ordinal = EventGrouping.sessionOrdinal(of: proof, in: proofStore.proofs) ?? 1
+      Text(String(localized: "record.selectedSession", defaultValue: "SELECTED SESSION \(ordinal)"))
+        .beidTextStyle(DS.Font.Library.labelMono10)
+      ForEach(presentation.rungs) { rung in
+        HStack(alignment: .top, spacing: DS.Space.m) {
+          Text(verbatim: String(format: "%02d", rung.number))
+            .beidTextStyle(DS.Font.Library.labelMono13Value)
+            .foregroundStyle(rung.reached ? DS.Color.textPrimary : DS.Color.textSecondary)
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: DS.Space.s) {
+            Text(verbatim: rung.title)
+              .beidTextStyle(DS.Font.Library.labelMono10)
+              .accessibilityIdentifier("record.ladder.\(rung.number).title")
+            if rung.number == 2, let status = presentation.deliveryStatus {
+              Text(verbatim: status).beidTextStyle(DS.Font.Library.body13)
+            }
+            if rung.number == 2 {
+              ForEach(Array(presentation.additionalDeliveryStatuses.enumerated()), id: \.offset) { _, status in
+                Text(verbatim: status).beidTextStyle(DS.Font.Library.body13)
+              }
+            }
+            rungDetails(rung.number, localStatus: presentation.localStatus, reports: reports)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.top, DS.Space.m)
+        .overlay(alignment: .top) {
+          Rectangle().fill(DS.Color.strokeHairline).frame(height: DS.Size.hairline)
+        }
+        .accessibilityIdentifier("record.ladder.\(rung.number)")
+      }
+      if let code = proof.eventCode {
+        Text("EVENT DATA").beidTextStyle(DS.Font.Library.labelMono10)
+        evidence("JOIN ACTION", value: String(localized: "Joined"))
+        evidence(
+          "EVENT WINDOWS ON THIS DEVICE",
+          value: sensing.availableRecordedWindowCount(forEventCode: code).map { String($0) } ?? String(localized: "NOT YET AVAILABLE")
+        )
+        evidence(
+          LocalizedStringKey(ReportDetailPresentation.excludedWindowLabel),
+          value: sensing.excludedWindowCount(forEventCode: code).map { String($0) } ?? String(localized: "NOT YET AVAILABLE")
         )
       }
-    } label: {
-      destinationRow("View participation summary")
     }
-    .accessibilityLabel("View participation summary")
+    .foregroundStyle(DS.Color.textPrimary)
   }
 
-  private var sessionParticipationPairs: [(proof: Proof, aggregate: BeidSharedKit.aggregation.SessionAggregate?)] {
-    groupSessions.map { session in
-      (proof: session, aggregate: coordinator.sensingCoordinator.sessionAggregateSnapshot(forProofId: session.id))
+  @ViewBuilder private func rungDetails(_ number: Int, localStatus: String, reports: [LinkedReport]?) -> some View {
+    if number == 1 {
+      Text(verbatim: localStatus).beidTextStyle(DS.Font.Library.body13)
+    } else if number == 4 {
+      BeidEmptyState("NOT YET AVAILABLE")
+    } else if let reports, !reports.isEmpty {
+      ForEach(reports, id: \.record.id) { report in
+        let record = report.record
+        let received = !record.isTerminal && record.submissionState == .accepted && record.isReceiptStored
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+          Text(String(localized: "eventDetail.report.title", defaultValue: "Report #\(report.ordinal)"))
+            .beidTextStyle(DS.Font.Library.title15)
+          if number == 2 {
+            evidence(
+              received ? "SENT TO" : "DESTINATION",
+              value: submissionOperatorOrigin(record.endpoint) ?? String(localized: "NOT YET AVAILABLE")
+            )
+            evidence("DELIVERY", value: ReportDetailPresentation(record: record).delivery)
+            evidence("DELIVERY TIME", value: ReportDetailPresentation.deliveryTime(for: record))
+            .accessibilityElement(children: .combine)
+          } else if received, let receipt = record.acceptanceReceiptHex {
+            evidence("ACCEPTANCE RECEIPT", value: receipt)
+            evidence("RECEIPT TIME", value: String(localized: "NOT YET AVAILABLE"))
+          } else {
+            let status = record.isTerminal
+              ? ReportDetailPresentation(record: record).receipt
+              : RecordSendingLadderPresentation.noReceiptStatus
+            Text(verbatim: status)
+              .beidTextStyle(DS.Font.Library.body13)
+          }
+        }
+        .accessibilityIdentifier("record.ladder.\(number).report.\(record.id.uuidString)")
+      }
+    } else if number == 3, reports != nil {
+      BeidEmptyState(text: Text(verbatim: RecordSendingLadderPresentation.noReceiptStatus))
+    } else {
+      BeidEmptyState(
+        "NOT YET AVAILABLE",
+        description: reports == nil ? "REPORT STATUS UNAVAILABLE" : nil
+      )
+    }
+  }
+
+  private func evidence(_ title: LocalizedStringKey, value: String) -> some View {
+    VStack(alignment: .leading, spacing: DS.Space.xs) {
+      Text(title).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(DS.Color.textSecondary)
+      Text(verbatim: value).beidTextStyle(DS.Font.Library.body13)
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 }

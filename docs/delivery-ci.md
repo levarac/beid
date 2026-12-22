@@ -6,9 +6,29 @@ dates). The contract every agent must know before touching delivery files:
 
 ## PR CI
 
+### Temporary release/1.1.0 simulator hold
+
+While [runner-images #15553](https://github.com/actions/runner-images/issues/15553)
+blocks hosted verification, a pull request into `release/1.1.0` that needs a
+fresh iOS run fails planning on Ubuntu. This includes smoke and both UI labels.
+The build also runs smoke tests, so stopping only the test matrix would still
+boot a simulator. The iOS check stays red. Verified skips and eligible prior
+results, other checks, other bases, and non-PR triggers keep their usual rules.
+
+For infrastructure failures on image `20261216.0451.1` only, record a local
+run of all unit tests, the 17 release UI tests and all changed test classes
+on the PR. Include base and head SHAs, Xcode and OS versions, commands,
+counts, results and the xcresult location. This evidence cannot waive a test
+failure, review or another required check. Remove the hold and end the
+exception at the first confirmed upstream fix or before the next TestFlight
+build, whichever comes first.
+
+### Normal routing
+
 All pull-request jobs use literal GitHub-hosted labels: `ubuntu-24.04-arm`
-for classification/sanity, `ubuntu-24.04` for Android, and `macos-26` for
-SwiftLint, iOS and the lab CLI (Xcode 26.5). No pull-request workflow receives secrets, including same-repository PRs.
+for classification, sanity and SwiftLint, `ubuntu-24.04` for Android,
+`macos-26` for the lab CLI (Xcode 26.5), and `xcode-27` for iOS simulator
+builds and tests (Xcode 27.2). No pull-request workflow receives secrets, including same-repository PRs.
 Removing persistent runner access before public cutover is a separate operator
 step; workflow edits alone cannot prevent a modified fork workflow from
 requesting a runner that remains registered. All Actions references use reviewed full commit SHA pins with tag comments.
@@ -18,7 +38,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
 - **この subsection が repository の PR CI lane 分担の正本。** 実行定義は
   `.github/workflows/pr-ci.yml` にある。現在の `pr-ci` はすべての PR と
   `main` への push、および `merge_group` の `checks_requested` で、
-  GitHub-hosted Linux/macOS 上に次の gate を実行する。
+  変更パス判定、Android build、SwiftLint、Repository sanity の4ジョブを
+  GitHub-hosted の Ubuntu で実行する。iOS シミュレータと lab CLI のビルド・テストは、
+  それぞれ別の workflow が macOS で実行する。
   All three PR build workflows accept `merge_group` without workflow-level
   path filters. In `pr-ci.yml`, Determine changed paths compares the event's
   `merge_group.base_sha...head_sha` using the existing compare/classifier path.
@@ -47,6 +69,12 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     `scripts/check_parallax_comparison_ran.py` only on trusted main push/manual
     events behind the `parallax-comparison` environment. Its token must be an
     environment secret; missing credentials fail the trusted lane.
+    New main revisions supersede older comparison runs, including approval
+    waiters; the replacement still requires environment approval. The
+    concurrency group is per ref, so a manual dispatch from another branch
+    does not cancel the main comparison. Re-running an older main comparison
+    joins the same group and cancels a newer pending one, so re-run the
+    latest instead.
     Android unit-test resource roots include `shared/src/commonTest/fixtures/`
     and `ios/BeidTests/Fixtures/venue-bundle-conformance/`. Non-documentation
     changes under either root run Android checks, including on merge groups;
@@ -57,7 +85,12 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     setup-gradle's PR cache remains read-only. Only `org.robolectric:android-all-instrumented`
     resolves from Google's Maven Central mirror first, then Central when absent.
 
-  - SwiftLint: `scripts/lint.sh`
+  - SwiftLint runs `scripts/lint.sh` and `scripts/check_lint_fixtures.py` in
+    the digest-pinned SwiftLint 0.65.0 image with its Linux SourceKit runtime.
+    The same hosted job proves both lint fixtures: SwiftLint must exit 2,
+    every fail marker must match its line and rule exactly, and the pass fixture
+    and application must have zero violations. The checker itself exits 0
+    only for that expected negative result; other exits or report drift fail.
   - repository sanity: XcodeGen YAML と TestFlight notes の JSON / 構造検証、
     `scripts/check_pr_ci_doc_drift.py` による本 subsection と workflow の
     drift 検査、`python3 -m unittest discover -s scripts/tests -t .` による
@@ -84,16 +117,29 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
 
   - **`.github/workflows/pr-ci-ios-macos.yml`** — `iOS simulator` is the
     hosted iOS PR gate. `pull_request` includes `opened`, `synchronize`,
-    `reopened`, `ready_for_review`, and `labeled` (not `unlabeled`), with no
+    `reopened`, `ready_for_review`, `labeled`, and `closed`, with no
     path filter or draft guard.
-    Thus every PR creates the `iOS simulator` context for branch protection.
+    Adding `ci:full-ui` requests full coverage. Other label additions run only
+    an Ubuntu summary step in an isolated group, even when the PR already has
+    `ci:full-ui`. Closing or merging a PR cancels its outstanding iOS run by
+    entering the same PR-number concurrency group. Both inactive event types
+    expand a single matrix row named `iOS simulator (inactive)`. Only active
+    events expand a row named `iOS simulator`. The inactive row has no checkout,
+    test or artifact step.
     A `Classify paths for iOS lane` job runs the same collection step and
     `scripts/ci_change_filter.py` as `Determine changed paths`; the lane has a
     job-level `if:` driven by an independent `ios` output. Documentation-only
-    PRs and PRs limited to Android app sources/resources report `iOS simulator`
-    as skipped, which GitHub treats as passing for a required check. The only
+    PRs and PRs limited to Android app sources/resources skip macOS work;
+    `iOS simulator` is a successful aggregate with an explicit classifier-skip
+    summary only when classification succeeded with `ios=false,error=false`. The only
     non-documentation exclusions are `android/app/src/**` (after build-input
     rules) and the standalone `tools/beid-lab-cli/**`.
+    On a PR update, classification compares the event's base and head. A PR
+    that only edits `docs/delivery-ci.md` skips the iOS build and still runs
+    the documentation drift check in Repository sanity. If the PR also changes
+    UI tests, a final commit that only edits this document still requires iOS
+    evidence. On a synchronize event the planner can carry an earlier execution
+    under the rules below. Otherwise it builds and tests the new head.
     `android/settings.gradle.kts` includes only `:app` and `:shared`, with the
     latter mapped to `../shared`; `shared/build.gradle.kts` has no dependency
     on `:app`. `ios/project.yml` invokes only the shared Swift Export task,
@@ -126,8 +172,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     unchanged. Failed classification or a missing iOS output also runs iOS.
     The lane uses `!cancelled()` so a superseded run does not start a macOS job.
     Main pushes retain their iOS/build-input path filter (including catalogs,
-    classifier and generation guard) and always run the lane; manual dispatch
-    always runs it. The release nightly runs separately. All three workflows' concurrency groups include event name
+    classifier and generation guard). A matching push reports the full iOS result
+    and can credit a preceding merge-queue run on the identical commit. Manual
+    dispatch executes the full suite. The release nightly runs separately. All three workflows' concurrency groups include event name
     and ref (or PR number). A queue ref identifies its entry, so queue runs,
     PR synchronizations, main pushes, nightly and dispatch runs cannot cancel
     each other; same-event/ref superseded runs still cancel.
@@ -140,33 +187,284 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     as its ref, so the existing checkout expression builds the merge result
     rather than a PR head. See [GitHub's event reference](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group).
 
-    The standard `macos-26` image uses `/Applications/Xcode_26.5.app` and
-    requires the iOS 26.5 runtime. `scripts/ci_simulator.py` creates a new
+    The `xcode-27` image uses `/Applications/Xcode_27.2.app` and
+    requires the iOS 27.0 runtime. `scripts/ci_simulator.py` creates a new
     simulator for each job and returns its UDID; only that device is booted,
-    tested and deleted, even on failure. Build-for-testing and
-    test-without-building use `SWIFT_OPTIMIZATION_LEVEL=-O`. Every test run
-    executes all `BeidTests`. Ordinary `pull_request` events also execute only
-    `ios/ci/ui-smoke-tests.txt`; when the event payload's labels include
-    `ci:full-ui`, the complete `BeidUITests` suite runs. Merge groups, pushes and manual events always run full. On `merge_group`, the optional
+    tested and deleted, even on failure. Build-for-testing keeps Swift in
+    Debug with `SWIFT_OPTIMIZATION_LEVEL=-O` and selects Release Kotlin/Native
+    with `BEID_KMP_BUILD_TYPE=Release` for the Beid target's Gradle invocation.
+    Smoke runs the checked-in UI list and `BeidTests` minus the three deferred suites in `scripts/ios_ui_smoke.py`; full runs all unit tests and the selected UI inventory.
+    Deferred coverage paths, uncertain classifications, and the `ci:full-ui` label
+    select full mode. Merge groups, main pushes, nightly and manual events
+    also select full mode. On release/1.1.0 pull requests in full mode and its
+    merge groups, the UI shards run the methods in
+    `ios/ci/release-ui-gate.json`. All unit tests run. The full compiled UI
+    inventory stays in the manifest and the aggregate verifies exact shard
+    membership against the checked-in gate. Add `ci:gate-ui` to a release PR
+    to request the 17 UI tests and all unit tests even on smoke or independent
+    paths. Gate runs use two UI shards and one unit job after the build.
+    On the first workflow attempt of a release/1.1.0 pull request running
+    the 17-test gate, a Class A failure can repeat its original lane once on a
+    new simulator in the same job. Class A means an app launch or termination
+    failure reported by the runner, a simulator boot failure with an explicit
+    boot diagnostic, or a test host stall reported before any test body
+    starts. Before the retry, the job uploads the original summary, test tree,
+    boot log and classification as `ios-original-<attempt>-<lane>`, writes an
+    `Original XCTest failure` warning and lists the first failures in the job
+    summary. The retry step accepts only a lane whose every failure is Class A;
+    the retry must pass with no failure diagnostics. The aggregate rechecks the
+    original classification, the new simulator, the run, the head and both
+    case inventories, and names recovered lanes in its message. A recovery
+    still counts as a first failure.
+
+    Assertion failures (`XCTAssert*`, `XCTUnwrap`, `XCTFail`), expectation
+    waits, test or step timeouts, hangs, Class B XCTest diagnostics, unknown
+    diagnostics and incomplete evidence never retry and fail the gate. Merge
+    groups, explicit full runs, main, nightly, manual and pre-TestFlight runs,
+    and every later workflow attempt fail on the first failure. There is no
+    Class B retry and no quarantine list.
+
+    An explicit `ci:full-ui` label (including when both labels are present),
+    main queue, nightly or manual full run covers the complete UI inventory. On `merge_group`, the optional
     classifier is skipped and the required iOS job always executes, including
     documentation-only changes. This reuses the existing non-PR condition and
     guarantees full-suite evidence for the merge result. The existing run-name
     expression also displays full because only PR events can select smoke.
-    Mode is selected once from the event file,
-    never the live API; a re-run therefore retains the original mode. The run
-    name displays mode, and the summary records mode, per-bundle counts and
+    Mode is selected once from the event and its SHA-pinned changed paths.
+    The summary records the selected mode, per-bundle counts and
     summed xcresult Test Case durations (numeric `durationInSeconds` or the
     human-readable `duration`, excluding suite totals, not elapsed wall time).
     Missing duration evidence fails verification rather than reporting zero.
     The list stays outside all XcodeGen source roots, rejects empty/duplicate
     entries, and repository sanity checks every method against its Swift class.
     Smoke selection includes `-only-testing:BeidTests` and one exact UI method
-    argument per entry. No mode skips the job or a test step; only the existing
-    path classifier may skip PR runs. The structured xcresult summary must contain
-    nonzero tests, consistent counts and a passing result. A second check reads
-    the test tree: smoke UI cases must equal the list exactly and all be Passed;
-    full mode must also execute and pass every listed case. Skipped listed
-    tests, missing/renamed cases, and duplicate UI cases fail the job.
+    argument per entry. The structured xcresult summary must contain nonzero
+    tests, consistent counts and a passing result. The execution ledger must
+    match the selected unit and UI case IDs and their expected skips.
+
+    Job graph: the optional classifier feeds `Plan iOS test jobs` (Ubuntu),
+    then `Build iOS test bundles` (`xcode-27`). Smoke builds and runs its tests
+    in that one macOS job. Full builds both bundles once, enumerates them with
+    `xcodebuild -enumerate-tests`, then transfers a tar containing `Build/Products`
+    and its `.xctestrun` to a matrix: one `unit` job and `ui-1` through `ui-N`.
+    Each matrix job owns a fresh simulator, DerivedData and result bundle, uses
+    `-xctestrun` without a project/package resolution, and disables Xcode's own
+    parallel testing. Tar preserves executable permissions and symlinks. Before
+    extraction, SHA, full Xcode version/build, SDK and architecture must match;
+    absolute DerivedData/checkout references in `.xctestrun` are relocated.
+    The matrix starts only after build finishes, has `fail-fast: false` and
+    `max-parallel: 6`, and the iOS macOS jobs use the `xcode-27` label.
+    Both macOS jobs (build and test lanes) turn off Spotlight indexing with
+    `sudo -n mdutil -a -i off` as their first step and print `mdutil -a -s`;
+    the step takes no pull request input and only warns if it cannot run.
+    The full UI suite defaults to five UI jobs and one unit job on every
+    event. With five macOS runners, one of the six jobs waits for a slot.
+    Only manual dispatch can select four UI jobs via `ui_shards` for a
+    same-revision comparison. The planner accepts only four or five as
+    inputs. The release gate still uses two UI jobs.
+
+    The shared manifest generator, `scripts/ios_ui_smoke.py shards`, accepts
+    counts from 2 through 5. The single-runner release nightly uses `--count 2`
+    to build its full-suite manifest. The generator balances methods longest-first using
+    `scripts/ios-ui-durations.json`. The weights use the inclusive 75th
+    percentile of passing hosted iPhone case durations in `test-tree.json`
+    to account for slower runs. The table records the sample runs, skip
+    weights and estimates for consolidated cases. A new or changed test may use a projected
+    weight until a hosted run measures it.
+    Methods missing from the table get a 20-second weight. Identifier ordering
+    and the lowest shard index break ties, so every new
+    test is assigned exactly once. Runtime UI enumeration must also equal the
+    current Swift source inventory. The six iPhone exclusions (portrait and
+    landscape Records navigation, the landscape primary flow, system window resizing, and
+    the Sensing side-by-side layout and system rotation tests, which need a window at
+    least 600 points wide) in
+    `scripts/ios-ui-iphone-skips.txt` remain selected and must have result nodes;
+    they must report their deliberate iPhone Skipped status. An unexecuted
+    excluded case may omit duration (counted as zero); passed cases require it.
+    Debug Simulator unit exclusions are listed with reasons in
+    `scripts/ios-unit-debug-simulator-skips.txt`: guestFirst onboarding, the
+    Release-only demo-mode assertion, and the opt-in local reference-operator
+    integration (not configured in CI). Both modes keep these tests selected;
+    each must exist and report Skipped. A listed test that passes fails as stale.
+
+    The exact required name `iOS simulator` belongs to the Ubuntu
+    aggregate. Full requires successful plan/build/matrix jobs, every expected
+    shard artifact, and no repeated or unassigned UI case. Every enumerated test
+    is checked; anything not on the per-environment skip list must pass. Missing, failed,
+    cancelled or unexpectedly skipped jobs/cases fail the aggregate. Smoke
+    requires build/test success in its one job and its exact execution ledger.
+    On ready-for-review the workflow waits behind any active execution and can
+    report a completed result from the same PR, head and mode. A recorded
+    failure still fails the check. After a carried failure, select **Re-run all
+    jobs** to run planning again and execute the tests. Retrying only the
+    aggregate keeps the original plan and reports the same failure. Adding
+    `ci:full-ui` requests a fresh run;
+    later pushes with that label also require fresh full execution.
+
+    The iOS classifier and planner check out the event's base SHA. Only the
+    trusted base supplies the receipt lookup, path policy and mode checks.
+    Pull-request changes to those tools or the iOS workflow require fresh
+    execution. The aggregate validates carried evidence with the same base
+    code. Fresh builds and tests still use the PR head.
+
+    On synchronize, the planner looks up this workflow's original run and jobs
+    through the read-only Actions API. Both revisions must belong to the same
+    repository, PR and branch. The source plan must record the same base SHA,
+    its tested head, requested mode and GitHub's synthetic PR merge SHA.
+    The planner checks the parents of both synthetic commits and requires the
+    workflow file to have the same Git blob at both revisions. The first attempt must have completed
+    its build, tests and successful execution ledger. A previous inherited result
+    cannot serve as evidence. The comparison from the tested SHA to the new head
+    must prove direct ancestry and contain fewer than 300 files, all added or
+    modified. Allowed changes are independent documentation, Android app sources
+    or standalone lab CLI inputs, subject to the iOS build-input checks. PRs
+    changing build inputs or CI code use fresh execution. The cumulative PR
+    may change Swift app/test sources, shared Kotlin sources and independent
+    paths. Forks, incomplete metadata and lookup
+    failures and base revisions without the lookup helper fall back to fresh
+    execution. The check name for unrelated labels and closed events is selected
+    solely from the webhook payload, independently of skipped jobs. The check summary names the current
+    head, tested SHA, run, attempt and mode. An explicit classifier skip remains
+    a separate outcome. Merge groups, nightly and manual runs always execute.
+    A source run from before base provenance was recorded
+    can only satisfy an identical-head ready check.
+
+    On the first attempt of an ordinary push to `main`, the planner looks up the
+    latest run of this iOS workflow for the same commit on the repository's main
+    merge queue. It must have succeeded before the push run was created. The
+    successful queue attempt's job list must show a passing build-for-testing,
+    unit lane, every UI shard and the aggregate's execution-ledger check.
+    When GitHub re-runs failed jobs, it lists retained successes with new job
+    IDs and the new attempt number. The queue aggregate never combines those
+    retained lanes with re-run lanes, so such an attempt does not pass and the
+    push executes the suite itself. The push aggregate links to the successful
+    queue attempt and the push starts no macOS jobs. An unsuccessful
+    queue run, a different SHA, an older serial workflow, incomplete evidence
+    or an unavailable API causes fresh execution. **Re-run all jobs** on the
+    push also executes the suite. This takes effect on main after the release
+    workflow merges into main.
+
+    Both modes upload `ios-evidence-<attempt>-<lane>` artifacts: enumeration,
+    manifest, xcresult tree/schema/summary, per-case durations, and build logs/
+    phase timing JSONL where applicable (14 days). Full product tar is a
+    separate `ios-products-<attempt>` artifact (3 days), never a cache. A shard
+    retry uses the artifact name reported by its build job. The aggregate uses
+    the most recent evidence for each lane within the same run. It requires
+    evidence from the actual build attempt and rejects lanes older than that
+    build.
+    A failed full-mode UI test or result check also uploads
+    `ios-xcresult-<attempt>-<shard>` for seven days when Xcode has written a
+    bundle and its compressed archive fits within 250 MiB. A test step reaching
+    its time limit can leave a partial bundle. Runner loss or expiration of the
+    whole job can prevent upload. The aggregate reads only structured evidence.
+    After a full build, **Compare proposed UI test selection** publishes
+    `ios-ui-selection-<attempt>` for 14 days. The report records the proposed
+    screen and test-file matches, additional estimated seconds above smoke,
+    the final candidate IDs, and any observed failures outside either set.
+    The hand-written `VIEWS` and `TEST_FILES` tables match changed screen and
+    UI test sources. Unmapped iOS inputs (including shared helpers), missing
+    or malformed changed-path data, renames/deletions flagged by the collector,
+    or an estimate over 25 additional minutes expand the final proposal to the
+    full UI inventory. The report retains the original matches so a fallback
+    can be distinguished from what the mapping itself covered. Expected iPhone
+    skips remain listed at zero cost. Missing shard results are marked as
+    incomplete evidence and do not alter the proposal. This Linux job runs
+    after the full test jobs when the full build succeeded, including when
+    tests failed. Smoke runs skip it. It has its own check result and the
+    required iOS check has no dependency on it.
+    Use “Re-run all jobs” to recreate expired artifacts.
+    `scripts/ios_ci_timing.py` timestamps SPM resolution,
+    KMP script start/end, and the observed Swift compile window. That window
+    includes overlapping/link work; `-showBuildTimingSummary` in `build.log`
+    gives actual task durations. Job timeouts are 50 minutes for build/smoke and
+    55 per full test job, including diagnostic upload and cleanup. A release gate pull request's first attempt allows 115 minutes as containment for one Class A retry; the boot step has a 10-minute limit and structured result collection 5 minutes, so a stalled boot or collection ends early. Its p90 is not yet measured. Step timeouts are 35 minutes for build (the Release Kotlin
+    framework alone takes about 12 minutes on `xcode-27`), 10 for smoke tests,
+    and 40 for the full-mode unit lane. PR #967's four UI shards each planned
+    about 28 minutes of test-case time. The 45-minute UI step limit is timeout
+    containment for slow hosted `xcode-27` runs like #965 ui-3 and #967 ui-4,
+    which hit 40 minutes on 2026-11-27, and leaves time for evidence and cleanup.
+    On 2026-11-25 single tests stalled for 2 to 5 minutes on hosted runners,
+    exhausting a 30-minute shard limit after two stalls. Hosted full and smoke
+    timing and artifact portability still need measurement on the final SHA.
+
+    ### Hosted UI query timeouts
+
+    [Issue #949](https://github.com/levarac/beid/issues/949) tracks
+    `Failed to get matching snapshot: Timed out while evaluating UI query.`
+    and the equivalent message with `snapshots`. Named XCTest activities
+    mark the demo advances, screen transitions and assertions in the reported
+    test paths. Open the original result's activity log to identify the last
+    started operation and record the query or screen in the issue.
+
+    The aggregate accepts evidence from exactly one workflow attempt. Every
+    lane, including the build, must come from the attempt being checked, so
+    **Re-run job** or **Re-run failed jobs** on one UI lane leaves the check
+    red. Before running the workflow again, retain the first failing job link,
+    manifest, structured result and raw `.xcresult` and save a copy with their
+    SHA-256 digests. Then select **Re-run all jobs**. Record a query timeout
+    that passes on the next attempt as a recovery in #949 and leave it out of
+    the consecutive clean-run count. Assertion failures, launch or termination
+    errors, and missing evidence follow the normal failure investigation.
+
+    On pushes to `release/1.1.0`, `ios-release-cache-seed.yml` populates the
+    Gradle distribution, KMP dependencies and SwiftPM checkouts with the same
+    cache keys and paths as the PR build. It also builds the arm64 Debug
+    Simulator products with Release Kotlin and Swift optimization `-O`. It
+    saves a separate compiler CAS snapshot at most once per toolchain and ISO
+    week, and a Kotlin Swift Export snapshot for each complete input digest.
+    The Xcode phase permits export installation only on a GitHub-hosted
+    Actions runner. Local, device and self-hosted builds use Gradle.
+    The seed checks all five entries against GitHub's release-ref cache index,
+    including the archive version for the action's input paths and compression.
+    A dependency restore miss triggers population. Dependency saves are
+    independent of optional CAS or Swift Export packing failures.
+    A snapshot key ends with the SHA-256 of its archive. Using that digest
+    requires a matching key and compatible version in the release index.
+    The Actions restore step first extracts the outer cache archive. The digest
+    check authenticates the inner payload after that extraction. Consumers
+    belong only in disposable, unprivileged GitHub-hosted PR jobs.
+    The export fingerprint
+    also covers the Gradle artifacts, shared sources, Xcode project, host tools,
+    SDK and JDK. Test bundles, results and DerivedData are excluded.
+
+    PR builds targeting `release/1.1.0` only restore these five cache families.
+    Compiler restore keys retain the exact toolchain prefix across weekly
+    snapshots. The Swift Export prefix additionally requires an exact
+    Kotlin input fingerprint, including resolved dependencies. Before enabling
+    either one, the build checks the selected cache key against GitHub's
+    release-scoped listing and verifies the complete archive against the SHA-256
+    in that key. A missing entry, unavailable index or digest mismatch falls
+    back to the regular build. A change to an individual Swift compiler input
+    produces a new compiler key inside CAS. The normal build-for-testing,
+    enumeration, per-case verification and required aggregate still run.
+
+    The benchmark stored 124,823,225 bytes of compressed CAS and 3,592,270
+    bytes of Swift Export, about 1.2% of a 10 GiB limit combined. Its Gradle distribution,
+    broader v1 KMP cache and SwiftPM checkouts took another 1.63 GB. Record the
+    dependency-only v2 KMP size from the first release seed.
+    When a measurement finishes, retain its timing and case receipts, list
+    caches with `gh cache list --ref refs/heads/BRANCH --limit 100`, and
+    delete the measurement branch's entries by verified cache ID. The
+    measurement owner coordinates cleanup with the maintainer authorized
+    to remove those entries. Release and main entries remain available to PRs.
+
+    Dependency caches are limited to downloaded Gradle module files in
+    `~/.gradle/caches/modules-2/files-2.1`, Kotlin/Native host tools in
+    `~/.konan/dependencies`, and SPM
+    checkouts/repository objects under the stable runner-temporary
+    `beid-spm/SourcePackages` path. KMP keys include Gradle catalog/wrapper,
+    Kotlin declarations/build configuration, Xcode build, SDK build, JDK and
+    runner architecture; SPM keys include `Package.resolved`, Xcode build and
+    architecture. There are no prefix restore keys. SPM resolution uses the
+    resolved file, and build-for-testing disables automatic package resolution.
+    The iOS build separately restores Gradle distributions from
+    `~/.gradle/wrapper/dists` using an exact OS, architecture, wrapper JAR and
+    wrapper properties key. It invokes the checked-in wrapper before building
+    and saves a new distribution immediately. A hit avoids the distribution
+    download. A cold or evicted entry still requires a successful download,
+    with one retry and the checksum from the wrapper properties.
+    Build products move only through the artifact of the run's latest build
+    attempt. Test results, DerivedData and execution ledgers are never cached.
     With the main merge queue enabled, the merge step is to add the PR to
     the queue after its required PR checks pass. A completed full-mode pass of
     `iOS simulator` on the queue's exact merge result satisfies the full-suite
@@ -193,32 +491,72 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
 
   **`scripts/check_pr_ci_doc_drift.py` checks all three PR build workflows**
   against `AGENTS.md`, including the separate iOS and lab CLI job names and
-  distinguishing commands. Trigger, head checkout, hosted runner and secret
+  distinguishing commands. The scripts unittest discovery command is checked
+  in both directions, including whitespace and continued-line forms; an echo
+  or comment mentioning it is not execution evidence. Trigger, head checkout, hosted runner and secret
   boundaries are guarded by the contract tests in `scripts/tests`.
 
-  Recommended required status checks on main: `Determine changed paths`,
-  `Android build`, `SwiftLint`, `Repository sanity`, `iOS simulator`, and
-  `beid-lab-cli build and test`. Android, lint, iOS and lab CLI may
-  legitimately be skipped by their changed-path classifier (all four on a
-  documentation-only PR); a skipped required check counts as passing. Do not require the
-  main-only delivery, trusted comparison or Release compilation jobs, nor the
-  release-notes metadata warning. Branch protection is a separate operator
-  change; this document does not claim it has been applied.
+  To run the script tests or documentation checker locally, install PyYAML
+  into the active Python environment (a virtual environment is suitable):
 
-  Proposed operator settings after these workflows reach main: target the
-  exact `main` branch (no wildcard), enable `Require merge queue`, choose
-  merge method `merge` (merge commit), build concurrency `1`, Only merge
-  non-failing pull requests enabled, status check timeout `120` minutes, and
-  merge limits minimum/maximum `1` PR. Enable Allow merge commits in repository
-  settings and retain all six required status checks above with GitHub Actions
-  as their source. Queue build concurrency starts at one to limit concurrent
-  full macOS suites; it does not serialize jobs within a run. These settings
-  are a proposal and have not been changed by this work. See [GitHub's merge
+  ```sh
+  python3 -m pip install PyYAML==6.0.2
+  python3 scripts/check_pr_ci_doc_drift.py
+  python3 -m unittest discover -s scripts/tests -t .
+  ```
+
+  Required status checks on main: `Determine changed paths`,
+  `Android build`, `SwiftLint`, `Repository sanity`, `iOS simulator`, and
+  `beid-lab-cli build and test`. Android, lint and lab CLI may legitimately be
+  skipped by their changed-path classifier; the iOS aggregate validates and
+  reports its classifier skip as success. A skipped required check counts as
+  passing. Do not require the
+  main-only delivery, trusted comparison or Release compilation jobs, nor the
+  release-notes metadata warning.
+
+  The merge queue is active on `main` (ruleset `main merge queue`, id
+  25775126, enforcement `active`): merge method `merge` (merge commit), build
+  concurrency `1`, Only merge non-failing pull requests enabled, status check
+  timeout `120` minutes, and merge limits minimum/maximum `1` PR, with the six
+  required status checks above sourced from GitHub Actions. Merge commits are
+  allowed in repository settings. Queue build concurrency is one to limit
+  concurrent full macOS suites; it does not serialize jobs within a run. Pull
+  requests enter the queue instead of being merged directly. See [GitHub's merge
   queue settings](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
 - GitHub branch protection は approving review を merge 条件にしない。
   これは 2026-07-27 のオーナー判断による repository setting であり、
   上の KMP review gate を免除しない。KMP の independent review は作業上の
   gate、GitHub の approving review は merge button の設定で、別の条件である。
+
+### Offline report for saved full UI shards
+
+Run `python3 -m scripts.ios_lifecycle_report saved-job-directory` to write a
+JSON report to stdout. The command covers shards from the entire UI suite
+(`ui_scope: all`), including older full manifests without the scope field.
+
+Use a separate directory for each job. Save the Actions API job response as
+`job.json` and the timestamped job log as `job.log`. Save the API metadata for
+`ios-evidence-<attempt>-<shard>` as `structured.json` and its original
+download ZIP as `structured.zip`. For a failed job, also save the metadata
+and original ZIP for `ios-xcresult-<attempt>-<shard>` as `bundle.json` and
+`bundle.zip`. The ZIP bytes must match the digest in both the metadata and
+the job's upload log. Use the artifact ZIP download endpoint to retain those
+bytes. Downloading only the extracted files or repacking them loses this
+evidence.
+
+- `comparison_candidate` identifies a failed shard with a complete test
+  inventory and matching diagnostics in the summary and test tree. Every
+  failure must have the same app launch or termination signature from
+  `ios_first_failure.py`.
+- `ordinary_failure` retains failures with mixed diagnostics, assertions,
+  incomplete evidence, or an interrupted job.
+- `clean_shard` confirms a successful shard from its structured ZIP, with
+  every selected case passed or skipped as expected. A success with
+  insufficient evidence is `unverified`.
+
+The report includes the original job conclusion alongside the disposition.
+Exit zero indicates the command emitted a report. The archive is inspected
+in place and the command starts no tests or Actions jobs.
 
 ### Delivery security boundary
 
@@ -267,23 +605,15 @@ restricted file permissions; values must never appear in logs.
 
 ### Delivery notes and versioning
 
-- **"Ship a TestFlight test build" = update `what_to_test.json`** (repo
-  root). Xcode Cloud publishes its text through
-  `ios/TestFlight/WhatToTest.<locale>.txt`; the Android lane publishes it as
-  Google Play release notes. Triggering delivery still requires owner approval.
-  Neither publication has yet been observed by a tester; that observation is
-  dispatch#29's gate. Rewrite
-  the file wholesale each time — what to check in *this* build
-  only, 1-3 plain sentences (ASC locale: `en-US` only), no PR
-  numbers, no internal jargon, no accumulated history.
-- **`release_notes.json` is App Store "What's New" copy.** On non-release
-  branches it is never delivered to testers and editing it neither
-  triggers nor annotates test builds. Caveat: on `release/*` branches the
-  current `ci_post_xcodebuild.sh` sources TestFlight notes from
-  `release_notes.json` instead (a legacy pattern slated for revision in
-  issue #55 — the sister project that originated it abandoned it after
-  shipping stale tester notes for 19 hours through exactly this file
-  confusion). When in doubt, the file you want is `what_to_test.json`.
+- **TestFlight notes**: on `release/*`, edit `release_notes.json`. On
+  other branches, edit `what_to_test.ios.json` if present or the shared
+  `what_to_test.json` otherwise. The latter currently contains `en-US`
+  and the release file contains `en-US` and `ja`. Use short, plain
+  instructions for this build. The Xcode Cloud hook writes
+  `ios/TestFlight/WhatToTest.<locale>.txt`. Confirm tester visibility
+  separately. App Store What's New requires its own update.
+- **Android** uses its own platform override or the shared default for
+  Google Play notes. Publication requires owner approval.
 - **Versioning**: `MARKETING_VERSION` lives once, in `ios/Version.xcconfig`,
   which `ios/project.yml` makes the base of every build configuration (the
   project is xcodegen-generated — never hand-edit the `.xcodeproj`). A
@@ -310,7 +640,6 @@ restricted file permissions; values must never appear in logs.
   commit a team-ID change**. PRs that touch `DEVELOPMENT_TEAM`, bundle
   identifiers, or signing settings are rejected unless the maintainer
   authored them.
-
 
 ### Nightly release iOS tests
 

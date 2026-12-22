@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: org.levarac.beid
   developmentLanguage: en
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "26.0"
 # The app version lives in Version.xcconfig and only there: a version bump
 # edits that one file. Every build configuration is based on it, so no target
 # below may set MARKETING_VERSION or CURRENT_PROJECT_VERSION itself (a target
@@ -15,7 +15,7 @@ configFiles:
 packages:
   Barnard:
     url: https://github.com/levarac/barnard.git
-    exactVersion: 0.9.2
+    exactVersion: 0.10.0
   MetaMask:
     # Archived, non-commercially licensed dependency, now linked into
     # Release (DECISIONS 2026-08-21 "#250 で MetaMask を Release へ昇格させる"):
@@ -40,15 +40,42 @@ targets:
       - name: Build BeidSharedKit
         shell: /bin/sh
         basedOnDependencyAnalysis: false
+        showEnvVars: false
         script: |
           set -eu
+          unset BEID_DIAGNOSTICS_WRITE_TOKEN
+          # An ignored include left in a reused checkout must never identify a local build.
+          if [ "$CONFIGURATION" = Release ] && [ -f "$SRCROOT/DiagnosticsCI.xcconfig" ]; then
+            case "${CI_XCODE_CLOUD:-}:${CI_BRANCH:-}" in
+              TRUE:release/*) ;;
+              *) echo "error: stale DiagnosticsCI.xcconfig outside Xcode Cloud Release" >&2; exit 1 ;;
+            esac
+            if [ -z "${CI_COMMIT:-}" ] || [ "$CI_COMMIT" != "${BEID_DIAGNOSTICS_SOURCE_SHA:-}" ] ||
+               [ "$CI_COMMIT" != "$(git -C "$SRCROOT" rev-parse HEAD)" ]; then
+              echo "error: stale diagnostics checkout" >&2
+              exit 1
+            fi
+          fi
+          # Hosted Debug/arm64 Simulator builds may reuse a verified Release export.
+          if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] &&
+             [ -n "${BEID_SWIFT_EXPORT_KEY:-}" ] && [ -n "${BEID_SWIFT_EXPORT_ENTRY:-}" ] &&
+             [ "$CONFIGURATION" = Debug ] &&
+             [ "$PLATFORM_NAME" = iphonesimulator ] && [ "$ARCHS" = arm64 ] &&
+             [ "${BEID_KMP_BUILD_TYPE:-}" = Release ] &&
+             python3 "$SRCROOT/../scripts/ios_swift_export_cache.py" install \
+               --entry "$BEID_SWIFT_EXPORT_ENTRY" --key "$BEID_SWIFT_EXPORT_KEY" --products "$BUILT_PRODUCTS_DIR"; then
+            echo "Restored Kotlin Swift Export"
+            exit 0
+          fi
           KMP_JAVA_HOME="$("$SRCROOT/../scripts/resolve_kmp_java_home.sh")"
           export JAVA_HOME="$KMP_JAVA_HOME"
           export PATH="$JAVA_HOME/bin:$PATH"
           echo "Using KMP JDK: $JAVA_HOME"
           "$JAVA_HOME/bin/java" -version
           cd "$SRCROOT/../android"
-          ./gradlew :shared:embedSwiftExportForXcode --no-daemon
+          # Select the Kotlin build type without changing Swift's Xcode configuration.
+          CONFIGURATION="${BEID_KMP_BUILD_TYPE:-$CONFIGURATION}" \
+            ./gradlew :shared:embedSwiftExportForXcode --no-daemon
     dependencies:
       - package: Barnard
         product: Barnard
@@ -83,10 +110,14 @@ targets:
         BeidEventCodeLookupURLTemplate: "$(BEID_EVENT_CODE_LOOKUP_URL_TEMPLATE)"
         BeidEventCodeHashLookupURLTemplate: "$(BEID_EVENT_CODE_HASH_LOOKUP_URL_TEMPLATE)"
         BeidReportSubmissionEnabled: "$(BEID_REPORT_SUBMISSION_ENABLED)"
+        BeidDiagnosticsAvailable: "$(BEID_DIAGNOSTICS_AVAILABLE)"
+        BeidDiagnosticsOrigin: "$(BEID_DIAGNOSTICS_ORIGIN)"
+        BeidDiagnosticsWriteToken: "$(BEID_DIAGNOSTICS_WRITE_TOKEN)"
+        BeidDiagnosticsSourceSHA: "$(BEID_DIAGNOSTICS_SOURCE_SHA)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        NSBluetoothAlwaysUsageDescription: "beid uses Bluetooth to automatically sense nearby events and collect proof of attendance."
-        NSBluetoothPeripheralUsageDescription: "beid uses Bluetooth to automatically sense nearby events and collect proof of attendance."
+        NSBluetoothAlwaysUsageDescription: "beid uses Bluetooth to exchange signals with nearby devices and keep a record of what it observes."
+        NSBluetoothPeripheralUsageDescription: "beid uses Bluetooth to exchange signals with nearby devices and keep a record of what it observes."
         NSCameraUsageDescription: "beid uses the camera only to scan a venue link QR code when a venue device is set up."
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -171,6 +202,8 @@ targets:
         # what changes the App Store privacy answer: keep
         # docs/app-store/privacy-labels.md in step with it.
         BEID_REPORT_SUBMISSION_ENABLED: "YES"
+        # Set YES only for an approved build after receiver verification.
+        BEID_DIAGNOSTICS_AVAILABLE: "NO"
         # Same non-secret reasoning as BEID_EVENT_DEFINITION_URL_TEMPLATE
         # above. Route existence verified live: GET /artifacts/key-sets/<a
         # wrong digest> -> 404 "EventKeySet artifact not found", not 500.
@@ -196,6 +229,10 @@ targets:
           - "-lecies"
       configs:
         Release:
+          # Public write-only marker. Never put a reader credential here.
+          BEID_DIAGNOSTICS_ORIGIN: "https://diagnostics.levarac.org"
+          BEID_DIAGNOSTICS_SOURCE_SHA: "$(BEID_DIAGNOSTICS_CI_SHA)"
+          BEID_DIAGNOSTICS_WRITE_TOKEN: "159b3ab22629a63f74d42b51ccb21d2f225d9beda094e9f0a4ed39428b18b39e"
           # Runner-only indirection: empty under Xcode Cloud, explicit in GHA.
           PROVISIONING_PROFILE_SPECIFIER: "$(BEID_PROVISIONING_PROFILE)"
   BeidMetaMaskSupport:
@@ -217,6 +254,10 @@ targets:
         excludes:
           - App/BeidApp.swift
           - App/Info.plist
+          # Lab is a device harness with report submission off
+          # (BEID_REPORT_SUBMISSION_ENABLED=NO), so it must not ship the
+          # app's collection disclosures.
+          - PrivacyInfo.xcprivacy
       - Lab
     preBuildScripts:
       - name: Build BeidSharedKit
@@ -285,6 +326,10 @@ targets:
       - path: ../shared/src/commonTest/fixtures/vectors/positive/venue-current-lease-v1.json
         buildPhase: resources
       - path: BeidTests/Fixtures/venue-bundle-conformance
+        type: folder
+        buildPhase: resources
+      # Golden fixtures shared with the Kotlin port and the Android check (beid#999).
+      - path: ../shared/src/commonTest/fixtures/golden
         type: folder
         buildPhase: resources
       # The app's source tree, copied into the test bundle as a folder

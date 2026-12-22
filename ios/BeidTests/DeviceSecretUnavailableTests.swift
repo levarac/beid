@@ -13,6 +13,54 @@ import XCTest
 final class DeviceSecretUnavailableTests: XCTestCase {
   private let canonicalEventIdHex = "0x\(String(repeating: "a", count: 64))"
 
+  func testChangedKeyDiscardCopyExplainsTheEstablishedCause() {
+    XCTAssertEqual(
+      EventSigningKeyFailure.changed.message,
+      "This device's signing key changed, so part of an earlier session couldn't be signed. Unsigned observations won't be sent. Any Record from that session stays in Records on this device."
+    )
+  }
+
+  func testUnverifiableDiscardCopyUsesCatalogEntry() {
+    XCTAssertEqual(
+      EventSigningKeyFailure.unverifiable.message,
+      "Part of an earlier session couldn't be checked against this device's signing key, so it won't be signed or sent. Any Record from that session stays in Records on this device."
+    )
+  }
+
+  func testDiscardFailureCopyDescribesTheEarlierRecordWithoutRestrictingRecording() {
+    XCTAssertEqual(EventSigningKeyFailure.discardFailed.title, "Earlier record update failed")
+    XCTAssertEqual(
+      EventSigningKeyFailure.discardFailed.message,
+      "Changes to a record from an earlier session could not be saved."
+    )
+    for (key, value) in [
+      ("eventSigningKeyFailure.discardFailed.title", EventSigningKeyFailure.discardFailed.title),
+      ("eventSigningKeyFailure.discardFailed", EventSigningKeyFailure.discardFailed.message)
+    ] {
+      let localized = Bundle.main.localizedString(forKey: key, value: nil, table: nil)
+      XCTAssertNotEqual(localized, key)
+      XCTAssertEqual(value, localized)
+    }
+  }
+
+  func testSigningKeyDiscardCopyUsesCatalogEntries() {
+    XCTAssertEqual(EventSigningKeyFailure.changed.title, "Earlier session not fully signed")
+    XCTAssertEqual(EventSigningKeyFailure.unverifiable.title, "Earlier session not fully signed")
+    for (failure, key) in [
+      (EventSigningKeyFailure.changed, "eventSigningKeyFailure.changed"),
+      (.unverifiable, "eventSigningKeyFailure.unverifiable"),
+      (.discardFailed, "eventSigningKeyFailure.discardFailed")
+    ] {
+      let localized = Bundle.main.localizedString(forKey: key, value: nil, table: nil)
+      XCTAssertNotEqual(localized, key)
+      XCTAssertEqual(failure.message, localized)
+    }
+    XCTAssertEqual(
+      EventSigningKeyFailure.changed.title,
+      Bundle.main.localizedString(forKey: "eventSigningKeyFailure.changed.title", value: nil, table: nil)
+    )
+  }
+
   func testDeviceKeyRefusalPanelUsesTheDeviceKeyErrorCopy() throws {
     let coordinator = makeCoordinator(deviceSecretStore: DeviceSecretKeychainStore(keychain: lockedKeychain()))
     coordinator.startSensing()

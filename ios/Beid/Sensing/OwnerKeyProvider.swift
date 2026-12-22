@@ -8,10 +8,12 @@ import Security
 /// App-generated secp256k1 owner key — the cross-event identity anchor in
 /// `commit = H(event signing key ‖ owner key ‖ salt)` (whitepaper §3.2,
 /// `docs/specs/scan-protocol-model.md` §5). Resolved 2026-07-30 (D1): no
-/// continuity for v1 — the key regenerates after a reinstall that does not
-/// restore an encrypted backup. The seed lives in a non-synchronizable
-/// Keychain item whose accessibility class permits OS-standard encrypted
-/// backup and device-to-device migration.
+/// continuity mechanism for v1. The seed lives in a non-synchronizable
+/// Keychain item (`BeidKeychainKeyStorage.swift`, `makeWrite`) whose
+/// accessibility class permits OS-standard encrypted backup and
+/// device-to-device migration. iOS can keep a Keychain item after the app
+/// is deleted, so the same key is used for as long as that item exists,
+/// including across a reinstall.
 ///
 /// Reuses `BarnardCoreSigning`'s already-tested secp256k1 derivation
 /// (`BarnardCore` is the same pinned `Barnard` package/version already in

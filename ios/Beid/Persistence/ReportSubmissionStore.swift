@@ -25,6 +25,15 @@ struct ReportSubmissionExclusion: Identifiable, Codable, Equatable {
   let peerCount: Int
   let reasonCode: String
   let createdAt: Date
+  var signingKeyChangeNoticeAcknowledged: Bool? = nil
+
+  var signingDiscardReason: EventSigningDiscardReason? {
+    switch reasonCode {
+    case "signing-key-changed": return .keyChanged
+    case "signing-key-unverifiable": return .unverifiable
+    default: return nil
+    }
+  }
 
   func hasSameWindowInputs(as other: ReportSubmissionExclusion) -> Bool {
     id == other.id &&
@@ -59,8 +68,12 @@ struct ReportSubmissionCapture: Identifiable, Codable, Equatable {
   let peerRpids: [String]
   let reporterRpid: String
   let participantCommitment: Data?
+  let eventSigningPublicKey: Data?
   let finalizedAt: TimeInterval
   let createdAt: Date
+  /// Set when the registry reports that no definition can ever be resolved for
+  /// this window. Presentation metadata only: the saved inputs stay untouched.
+  var definitionUnavailableCode: String?
 
   init(
     id: UUID,
@@ -70,6 +83,7 @@ struct ReportSubmissionCapture: Identifiable, Codable, Equatable {
     peerRpids: [String],
     reporterRpid: String,
     participantCommitment: Data?,
+    eventSigningPublicKey: Data? = nil,
     finalizedAt: TimeInterval = Date().timeIntervalSince1970,
     createdAt: Date = Date()
   ) {
@@ -80,6 +94,7 @@ struct ReportSubmissionCapture: Identifiable, Codable, Equatable {
     self.peerRpids = Array(Set(peerRpids)).sorted()
     self.reporterRpid = reporterRpid
     self.participantCommitment = participantCommitment
+    self.eventSigningPublicKey = eventSigningPublicKey
     self.finalizedAt = finalizedAt
     self.createdAt = createdAt
   }
@@ -92,6 +107,7 @@ struct ReportSubmissionCapture: Identifiable, Codable, Equatable {
       peerRpids == other.peerRpids &&
       reporterRpid == other.reporterRpid &&
       participantCommitment == other.participantCommitment &&
+      eventSigningPublicKey == other.eventSigningPublicKey &&
       finalizedAt == other.finalizedAt
   }
 }
@@ -115,7 +131,11 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
   let observationDigestHex: String
   var submissionState: ReportSubmissionState
   var acceptanceReceiptHex: String?
+  /// Device wall-clock time when the newly accepted Observation was sent.
+  fileprivate(set) var sentAt: Date?
   var terminalErrorCode: String?
+  /// Presentation metadata only; never part of the signed Observation bytes.
+  var hasFailedSendAttempt = false
   let createdAt: Date
 
   init(
@@ -166,7 +186,9 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
     case observationDigestHex
     case submissionState
     case acceptanceReceiptHex
+    case sentAt
     case terminalErrorCode
+    case hasFailedSendAttempt
     case createdAt
   }
 
@@ -194,7 +216,9 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
       forKey: .submissionState
     ) ?? .prepared
     acceptanceReceiptHex = try container.decodeIfPresent(String.self, forKey: .acceptanceReceiptHex)
+    sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
     terminalErrorCode = try container.decodeIfPresent(String.self, forKey: .terminalErrorCode)
+    hasFailedSendAttempt = try container.decodeIfPresent(Bool.self, forKey: .hasFailedSendAttempt) ?? false
     createdAt = try container.decode(Date.self, forKey: .createdAt)
   }
 
@@ -213,12 +237,15 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
     try container.encode(observationDigestHex, forKey: .observationDigestHex)
     try container.encode(submissionState, forKey: .submissionState)
     try container.encodeIfPresent(acceptanceReceiptHex, forKey: .acceptanceReceiptHex)
+    try container.encodeIfPresent(sentAt, forKey: .sentAt)
     try container.encodeIfPresent(terminalErrorCode, forKey: .terminalErrorCode)
+    if hasFailedSendAttempt { try container.encode(true, forKey: .hasFailedSendAttempt) }
     try container.encode(createdAt, forKey: .createdAt)
   }
 
   var isReceiptStored: Bool { acceptanceReceiptHex != nil }
   var isTerminal: Bool { terminalErrorCode != nil }
+  var isPendingSubmission: Bool { !isReceiptStored && !isTerminal && submissionState != .accepted }
 
   func hasSameObservationAndConfiguration(as other: ReportSubmissionRecord) -> Bool {
     id == other.id &&
@@ -252,6 +279,21 @@ final class ReportSubmissionStore: ObservableObject {
   private var loadError: Error?
   private var pendingCaptureLoadError: Error?
   private var exclusionLoadError: Error?
+
+  var hasReadableExclusions: Bool { exclusionLoadError == nil }
+
+  /// Now's notice is outside sessions only. An in-flight send alone is not a
+  /// failure; show only a failed attempt or an item older than the grace period.
+  /// The caller injects its presentation clock, including periodic UI refreshes.
+  func hasRecordsWaitingToSend(at now: Date, isSessionActive: Bool) -> Bool {
+    guard !isSessionActive else { return false }
+    let overdueCapture = pendingCaptures.contains {
+      record(id: $0.id) == nil && $0.definitionUnavailableCode == nil && now.timeIntervalSince($0.createdAt) > BeidConfig.unsentNoticeGracePeriod
+    }
+    return overdueCapture || pendingRecords.contains {
+      $0.hasFailedSendAttempt || now.timeIntervalSince($0.createdAt) > BeidConfig.unsentNoticeGracePeriod
+    }
+  }
 
   enum LabRecordProjectionError: Error, Equatable {
     case unreadable
@@ -356,10 +398,63 @@ final class ReportSubmissionStore: ObservableObject {
       }
       return existing
     }
+    var exclusion = exclusion
+    if exclusion.signingDiscardReason != nil,
+       acknowledgedSigningKeyChangeEventCodes.contains(exclusion.eventCode) {
+      exclusion.signingKeyChangeNoticeAcknowledged = true
+    }
     let updated = exclusions + [exclusion]
     try persistExclusions(updated)
     exclusions = updated
     return exclusion
+  }
+
+  var signingKeyChangeEventCodes: Set<String> {
+    guard pendingCaptureLoadError == nil else { return [] }
+    let pendingIds = Set(pendingCaptures.map(\.id))
+    return Set(exclusions.filter {
+      $0.signingDiscardReason != nil && !pendingIds.contains($0.id)
+    }.map(\.eventCode))
+  }
+
+  var acknowledgedSigningKeyChangeEventCodes: Set<String> {
+    Set(exclusions.filter {
+      $0.signingDiscardReason != nil && $0.signingKeyChangeNoticeAcknowledged == true
+    }.map(\.eventCode))
+  }
+
+  func signingDiscardReason(forEventCode eventCode: String) -> EventSigningDiscardReason {
+    let pendingIds = Set(pendingCaptures.map(\.id))
+    let discarded = exclusions.filter {
+      $0.eventCode == eventCode && $0.signingDiscardReason != nil && !pendingIds.contains($0.id)
+    }
+    return discarded.allSatisfy { $0.signingDiscardReason == .keyChanged } ? .keyChanged : .unverifiable
+  }
+
+  func acknowledgeSigningKeyChanges(forEventCodes eventCodes: Set<String>? = nil) throws {
+    try ensureWritable()
+    var updated = exclusions
+    for index in updated.indices where updated[index].signingDiscardReason != nil {
+      if eventCodes?.contains(updated[index].eventCode) ?? true {
+        updated[index].signingKeyChangeNoticeAcknowledged = true
+      }
+    }
+    guard updated != exclusions else { return }
+    try persistExclusions(updated)
+    exclusions = updated
+  }
+
+  /// Keeps the saved inputs but stops the unsent notice from counting a window
+  /// whose definition lookup can never succeed.
+  func markCaptureDefinitionUnavailable(id: UUID, code: String) throws {
+    try ensureWritable()
+    guard let index = pendingCaptures.firstIndex(where: { $0.id == id }),
+          pendingCaptures[index].definitionUnavailableCode != code
+    else { return }
+    var updated = pendingCaptures
+    updated[index].definitionUnavailableCode = code
+    try persistPendingCaptures(updated)
+    pendingCaptures = updated
   }
 
   func removePendingCapture(id: UUID) throws {
@@ -376,9 +471,22 @@ final class ReportSubmissionStore: ObservableObject {
   }
 
   var pendingRecords: [ReportSubmissionRecord] {
-    records.filter {
-      !$0.isReceiptStored && !$0.isTerminal && $0.submissionState != .accepted
+    records.filter(\.isPendingSubmission)
+  }
+
+  /// Preserve a retryable failure across relaunches without changing delivery state.
+  func markRetryableSendFailure(for id: UUID) throws {
+    try ensureWritable()
+    guard let index = records.firstIndex(where: { $0.id == id }) else {
+      throw ReportSubmissionStoreError.missingObservation
     }
+    guard !records[index].isTerminal, !records[index].isReceiptStored,
+          records[index].submissionState != .accepted else { return }
+    guard !records[index].hasFailedSendAttempt else { return }
+    var updated = records
+    updated[index].hasFailedSendAttempt = true
+    try persist(updated)
+    records = updated
   }
 
   /// Durably advances PREPARED to SUBMITTING before a POST is started.
@@ -415,7 +523,8 @@ final class ReportSubmissionStore: ObservableObject {
   @discardableResult
   func storeReceipt(
     for id: UUID,
-    signedReceiptHex: String
+    signedReceiptHex: String,
+    sentAt: Date? = nil
   ) throws -> ReportSubmissionRecord {
     try ensureWritable()
     guard !signedReceiptHex.isEmpty, signedReceiptHex.isEvenLengthHex else {
@@ -436,6 +545,7 @@ final class ReportSubmissionStore: ObservableObject {
 
     var updatedRecord = records[index]
     updatedRecord.acceptanceReceiptHex = signedReceiptHex
+    updatedRecord.sentAt = sentAt
     updatedRecord.submissionState = .accepted
     var updated = records
     updated[index] = updatedRecord

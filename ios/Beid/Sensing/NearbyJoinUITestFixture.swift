@@ -8,6 +8,13 @@ import BeidSharedKit
 import Security
 import SwiftUI
 
+/// Permit only a fixture's saved configuration. Never query the live registry.
+final class SavedRecordsOnlyFixtureProvider: EventDefinitionContextProvider {
+  func resolve(eventIdHex: String, completion: @escaping (VerifiedSubmissionDefinition?) -> Void) {
+    completion(nil)
+  }
+}
+
 /// A seeded receiver snapshot and recording native effects for beid#579.
 /// The card, Button, tap helper, permission callback, and shared issuer remain
 /// production code. This fixture does not exercise BLE or registry transport.
@@ -23,32 +30,68 @@ enum NearbyJoinUITestFixture {
   static let hash = "9adc61d60dda843e"
 
   static func makeCoordinator() -> SensingCoordinator {
+    let arguments = ProcessInfo.processInfo.arguments
     let now = Int64(Date().timeIntervalSince1970)
     let store = ExportedKotlinPackages.org.levarac.parallax.discovery.createNearbyEventDiscoveryStore()
     _ = ExportedKotlinPackages.org.levarac.parallax.discovery.recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
-      store: store, peripheralId: "nearby-ui-fixture", eventDisplayName: "Community night",
+      store: store, peripheralId: "nearby-ui-fixture", eventDisplayName: "Sample gathering",
       eventCodeHashHex: hash, rawContainerHex: "03000004", agreesWithRegistry: false,
       additionalNamesOmitted: false, additionalEventsOmitted: false, observedAtEpochMillis: now * 1_000
     )
-    guard let attempt = ExportedKotlinPackages.org.levarac.parallax.discovery
-      .beginNearbyEventRegistryResolutionFromHex(store: store, eventCodeHashHex: hash)
-    else { preconditionFailure("Expected fixture registry resolution") }
-    _ = ExportedKotlinPackages.org.levarac.parallax.discovery.completeNearbyEventRegistryResolutionFromHex(
-      store: store, attempt: attempt, result: .VERIFIED,
-      resolvedEventIdHex: eventId, verifiedDefinitionJoinMode: .OPEN,
-      verifiedDefinitionEventIdHex: eventId, verifiedDefinitionEventCodeHashHex: hash,
-      envelopeAgreesWithRegistry: true,
-      verifiedDefinitionHashHex: String(repeating: "ab", count: 32),
-      registryBlockHashHex: String(repeating: "cd", count: 32),
-      verifiedDefinitionValidFromEpochSeconds: now - 60,
-      verifiedDefinitionValidUntilEpochSeconds: now + 3_600
-    )
+    if !arguments.contains("-beid-nearby-unverified-fixture") {
+      guard let attempt = ExportedKotlinPackages.org.levarac.parallax.discovery
+        .beginNearbyEventRegistryResolutionFromHex(store: store, eventCodeHashHex: hash)
+      else { preconditionFailure("Expected fixture registry resolution") }
+      _ = ExportedKotlinPackages.org.levarac.parallax.discovery.completeNearbyEventRegistryResolutionFromHex(
+        store: store, attempt: attempt, result: .VERIFIED,
+        resolvedEventIdHex: eventId, verifiedDefinitionJoinMode: .OPEN,
+        verifiedDefinitionEventIdHex: eventId, verifiedDefinitionEventCodeHashHex: hash,
+        envelopeAgreesWithRegistry: true,
+        verifiedDefinitionHashHex: String(repeating: "ab", count: 32),
+        registryBlockHashHex: String(repeating: "cd", count: 32),
+        verifiedDefinitionValidFromEpochSeconds: now - 60,
+        verifiedDefinitionValidUntilEpochSeconds: now + 3_600
+      )
+    }
+    if arguments.contains("-beid-nearby-multiple-fixture") {
+      let otherHash = "eba7269617297b3b"
+      let otherId = String(repeating: "23", count: 32)
+      _ = ExportedKotlinPackages.org.levarac.parallax.discovery.recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
+        store: store, peripheralId: "second-sample", eventDisplayName: "Second sample event",
+        eventCodeHashHex: otherHash, rawContainerHex: "03000004", agreesWithRegistry: false,
+        additionalNamesOmitted: false, additionalEventsOmitted: false, observedAtEpochMillis: now * 1_000
+      )
+      guard let otherAttempt = ExportedKotlinPackages.org.levarac.parallax.discovery
+        .beginNearbyEventRegistryResolutionFromHex(store: store, eventCodeHashHex: otherHash)
+      else { preconditionFailure("Expected sample registration request") }
+      _ = ExportedKotlinPackages.org.levarac.parallax.discovery.completeNearbyEventRegistryResolutionFromHex(
+        store: store, attempt: otherAttempt, result: .VERIFIED,
+        resolvedEventIdHex: otherId, verifiedDefinitionJoinMode: .OPEN,
+        verifiedDefinitionEventIdHex: otherId, verifiedDefinitionEventCodeHashHex: otherHash,
+        envelopeAgreesWithRegistry: true,
+        verifiedDefinitionHashHex: String(repeating: "ab", count: 32),
+        registryBlockHashHex: String(repeating: "cd", count: 32),
+        verifiedDefinitionValidFromEpochSeconds: now - 60,
+        verifiedDefinitionValidUntilEpochSeconds: now + 3_600
+      )
+    }
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nearby-ui-\(UUID().uuidString)")
     let deviceSecretStore: DeviceSecretKeychainStore
-    if ProcessInfo.processInfo.arguments.contains("-beid-device-key-unavailable-fixture") {
+    if arguments.contains("-beid-device-key-unavailable-fixture") {
       deviceSecretStore = DeviceSecretKeychainStore(keychain: UnavailableUITestDeviceSecretKeychain())
     } else {
       deviceSecretStore = .shared
+    }
+    let cryptography = BarnardSensingCryptography(deviceSecretStore: deviceSecretStore)
+    var submission: ReportSubmissionRuntime?
+    if arguments.contains("-beid-nearby-sending-choice") {
+      guard let defaults = UserDefaults(suiteName: "nearby-ui-\(UUID().uuidString)") else {
+        preconditionFailure("Expected isolated sending permission")
+      }
+      submission = ReportSubmissionRuntime.makeIfEnabled(
+        eventSigningCryptography: cryptography, definitionProvider: SavedRecordsOnlyFixtureProvider(),
+        fileURL: directory.appendingPathComponent("submissions.json"), noticeDefaults: defaults
+      )
     }
     let coordinator = SensingCoordinator(
       windowReportStore: WindowReportStore(fileURL: directory.appendingPathComponent("windows.json")),
@@ -57,7 +100,8 @@ enum NearbyJoinUITestFixture {
       bindingRecordStore: BindingRecordStore(fileURL: directory.appendingPathComponent("bindings.json")),
       sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: directory.appendingPathComponent("aggregate.json")),
       unsentWindowLedgerRuntime: nil,
-      sensingCryptography: BarnardSensingCryptography(deviceSecretStore: deviceSecretStore),
+      sensingCryptography: cryptography,
+      reportSubmissionRuntime: submission,
       eventJoinControl: engine,
       nearbyDiscoveryStore: store,
       participantRelayControl: engine

@@ -3,16 +3,24 @@
 
 import Foundation
 
+/// Exact acquisition inputs. A link's handoff stays pinned to its fragment;
+/// renewal must never synthesize a replacement digest from fetched bytes.
+enum VenueRefreshSource: Codable, Equatable {
+  case paired(bundle: URL, handoff: URL)
+  case link(bundle: URL, handoff: Data)
+}
+
 /// The two public byte sequences a venue device was last given, plus where
 /// they came from, so a restart can offer the same source again.
 ///
-/// This record holds PUBLIC SOURCE BYTES ONLY, and that is a rule rather than
+/// This record holds PUBLIC SOURCE INPUTS ONLY, and that is a rule rather than
 /// an omission. There is deliberately no field for an import receipt, a
 /// permit, a display name, a digest verdict or a deadline: restoring any of
 /// those would let a device resume serving on last run's verification, and a
 /// stored verdict cannot notice that the lease it was granted under has since
 /// expired. Everything in this file must be re-imported and re-evaluated
-/// before it can authorize anything.
+/// before it can authorize anything. Optional refresh URLs and a link's pinned
+/// handoff bytes are acquisition inputs, never verification authority.
 struct VenuePublicArtifactRecord: Codable, Equatable {
   let bundleBytes: Data
   let handoffBytes: Data
@@ -20,9 +28,54 @@ struct VenuePublicArtifactRecord: Codable, Equatable {
   /// Never used to re-fetch automatically and never treated as trusted.
   let sourceDescription: String
   let storedAt: Date
+  let refreshSource: VenueRefreshSource?
+
+  init(bundleBytes: Data, handoffBytes: Data, sourceDescription: String, storedAt: Date,
+       refreshSource: VenueRefreshSource? = nil) {
+    self.bundleBytes = bundleBytes
+    self.handoffBytes = handoffBytes
+    self.sourceDescription = sourceDescription
+    self.storedAt = storedAt
+    self.refreshSource = refreshSource
+  }
 
   var artifact: VenuePublicArtifact {
     VenuePublicArtifact(bundleBytes: bundleBytes, handoffBytes: handoffBytes)
+  }
+}
+
+/// Local pack availability and provenance for Organizer tools and Venue broadcast.
+/// Verification results live only in the current broadcast session.
+enum SavedPackRowState: Equatable {
+  /// Nothing stored, and no stored file failed to load.
+  case none
+  /// A stored file exists that could not be read, whether it was set aside
+  /// (quarantined) or left in place with writes suspended.
+  case unreadable
+  case saved(source: String, storedAt: Date)
+  /// A pack is held in memory but did not reach disk (the 14g condition).
+  case notSaved(source: String)
+
+  var hasPack: Bool {
+    switch self {
+    case .saved, .notSaved: return true
+    case .none, .unreadable: return false
+    }
+  }
+
+  /// Order is S3 → S2 → S1 → S0. `notSaved` is decided before `saved` because
+  /// the store assigns `record` before it writes, so a failed write still has a
+  /// record; checking `saved` first would claim a save that did not happen.
+  static func resolve(
+    record: VenuePublicArtifactRecord?,
+    persistenceFailed: Bool,
+    persistenceSuspended: Bool,
+    quarantined: Bool
+  ) -> SavedPackRowState {
+    if let record, persistenceFailed || persistenceSuspended { return .notSaved(source: record.sourceDescription) }
+    if let record { return .saved(source: record.sourceDescription, storedAt: record.storedAt) }
+    if quarantined || persistenceSuspended { return .unreadable }
+    return .none
   }
 }
 
@@ -47,6 +100,15 @@ final class VenuePublicArtifactStore: ObservableObject {
   private(set) var persistenceSuspensionReason: Error?
 
   var isPersistenceSuspended: Bool { persistenceSuspensionReason != nil }
+
+  var savedPack: SavedPackRowState {
+    SavedPackRowState.resolve(
+      record: record,
+      persistenceFailed: persistenceWriteFailure != nil,
+      persistenceSuspended: isPersistenceSuspended,
+      quarantined: quarantinedFileURL != nil
+    )
+  }
 
   private let fileURL: URL
 

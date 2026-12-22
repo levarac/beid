@@ -81,6 +81,13 @@ enum VenueRadioEventMapping {
 /// discovery service UUID. A signed container is therefore served without the
 /// engine knowing any event code — which is why nothing here has to derive an
 /// event identity it was not handed.
+///
+/// A new engine is not free of an event code, though. Barnard 0.9.2 keeps the
+/// last joined code in `UserDefaults` (`barnard.eventCode`) and every new
+/// engine reads it at init, and no production path in this app calls
+/// `leaveEvent`. Without a leave, a phone that joined an event as a participant
+/// would serve that event's rotating ID (B002), display ID (B003) and code hash
+/// (B004) next to the venue container, so `installAndStart` leaves first.
 @MainActor
 final class BarnardVenueSignedContainerBroadcasting: VenueSignedContainerBroadcasting {
   var onState: ((VenueRadioUpdate) -> Void)?
@@ -132,6 +139,12 @@ final class BarnardVenueSignedContainerBroadcasting: VenueSignedContainerBroadca
     let engine = BarnardEngine(keyStorage: storage)
     self.engine = engine
     connectEvents()
+    // Leave the event this engine read from `barnard.eventCode`, so the venue
+    // broadcast serves no B003, an empty B004 and a B002 that is not derived
+    // from an event this phone joined as a participant. This also removes the
+    // stored code. It must come BEFORE the container install: Barnard's
+    // `leaveEvent` also clears an installed own container.
+    engine.leaveEvent()
     // Clear BEFORE replacing.
     try? engine.configureOwnEventInfoEnvelopeV2(container: nil)
     do {
@@ -151,4 +164,14 @@ final class BarnardVenueSignedContainerBroadcasting: VenueSignedContainerBroadca
     engine?.dispose()
     engine = nil
   }
+
+  #if DEBUG
+  /// The event code the current engine holds, for tests of the leave in
+  /// `installAndStart`.
+  var engineEventCodeForTesting: String? { engine?.getCurrentEventCode() }
+
+  /// The container the current engine serves as its own value, for tests
+  /// that the leave runs before the install.
+  var ownContainerForTesting: Data? { engine?.ownEventInfoEnvelopeV2 }
+  #endif
 }

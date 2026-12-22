@@ -18,10 +18,10 @@ enum RecordSigilPlacement: CaseIterable {
   case homeActiveCard
   /// Frames 04 / 04c, a past event row (nodes 183:54, 203:47).
   case homePastRow
+  /// The saved-record grid uses an ink disc on the canvas.
+  case recordsGrid
   /// Frame 06, Sensing — Sealed (node 184:65).
   case sensingSealed
-  /// Frame 07, Proof Collected (node 183:222).
-  case proofCollected
   /// Frame 08, an Event Detail session row (node 184:266).
   case eventDetailRow
   /// Frame 09, Proof Detail (node 204:36).
@@ -34,8 +34,8 @@ enum RecordSigilPlacement: CaseIterable {
     switch self {
     case .homeActiveCard: 84
     case .homePastRow: 60
+    case .recordsGrid: DS.Size.recordsGridSigil
     case .sensingSealed: DS.Size.sensingSealedSigil
-    case .proofCollected: 290
     case .eventDetailRow: DS.Size.proofRowMinHeight - DS.Space.l
     case .proofDetail: DS.Size.proofDetailSigil
     case .reportDetailRow: 40
@@ -45,13 +45,13 @@ enum RecordSigilPlacement: CaseIterable {
   var page: RecordSigilSlot.Ground {
     switch self {
     case .homeActiveCard, .sensingSealed: .ink
-    case .homePastRow, .proofCollected, .eventDetailRow, .proofDetail, .reportDetailRow: .canvas
+    case .homePastRow, .recordsGrid, .eventDetailRow, .proofDetail, .reportDetailRow: .canvas
     }
   }
 
   var sigilGround: BeidSharedKit.sigil.SigilGround {
     switch self {
-    case .proofCollected, .proofDetail: .DISC
+    case .proofDetail, .recordsGrid: .DISC
     case .homeActiveCard, .homePastRow, .sensingSealed, .eventDetailRow, .reportDetailRow: .NONE
     }
   }
@@ -103,8 +103,28 @@ struct RecordSigilSlot: View {
     return .sigil(input)
   }
 
+  /// Accessibility text for the exact Sigil layout drawn by a placement.
+  /// A neutral ring and an unsuccessful layout have no artwork to describe.
+  static func accessibilitySummary(
+    input: BeidSharedKit.sigil.SigilInput?,
+    placement: RecordSigilPlacement,
+    isDeviceRecord: Bool
+  ) -> String? {
+    guard case let .sigil(input) = artwork(for: input) else { return nil }
+    let layout = BeidSharedKit.sigil.layoutSigil(
+      input: input,
+      size: Double(placement.size),
+      ground: placement.sigilGround
+    )
+    guard !SigilDrawing.isAccessibilityHidden(for: layout) else { return nil }
+    return isDeviceRecord
+      ? SigilDrawing.recordAccessibilitySummary(for: layout)
+      : SigilDrawing.accessibilitySummary(for: layout)
+  }
+
   let input: BeidSharedKit.sigil.SigilInput?
   let placement: RecordSigilPlacement
+  var isDeviceRecord = false
 
   var body: some View {
     switch Self.artwork(for: input) {
@@ -118,7 +138,9 @@ struct RecordSigilSlot: View {
         input: input,
         size: placement.size,
         ground: placement.sigilGround,
-        page: placement.page.sigilPage
+        page: placement.page.sigilPage,
+        style: placement == .sensingSealed ? .sealedOnInk : .standard,
+        isDeviceRecord: isDeviceRecord
       )
     }
   }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import Combine
+import SwiftUI
 import XCTest
 @testable import Beid
 
@@ -129,6 +130,15 @@ final class ClockPreflightTests: XCTestCase {
     XCTAssertEqual(
       ClockPreflightPresentation.forStateKey("undeterminable")?.statusAccessibilityIdentifier,
       "scan.clock-preflight.undeterminable"
+    )
+  }
+
+  func testUndeterminableClockExplainsWhyToCheckTheConnection() {
+    XCTAssertEqual(
+      ClockPreflightPresentation.forStateKey("undeterminable")?.message,
+      LocalizedStringKey(
+        "beid couldn't compare the clock with the network, so event times can't be trusted yet. Check your connection, then try again."
+      )
     )
   }
 

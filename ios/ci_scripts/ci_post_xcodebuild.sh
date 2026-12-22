@@ -13,6 +13,31 @@
 
 set -euo pipefail
 
+# Archive validation is independent of the optional TestFlight notes output.
+if [[ "${CI_XCODE_SCHEME:-Beid}" != BeidLab &&
+      ( "${CI_BRANCH:-}" == release/* || "${CI_GIT_REF:-}" == refs/heads/release/* ||
+        ( -z "${CI_BRANCH:-}" && "${CI_WORKFLOW:-}" == "Release Build" ) ) ]]; then
+  case "${CI_XCODEBUILD_ACTION:-}" in
+    archive)
+      if [[ "${CI_XCODEBUILD_EXIT_CODE:-0}" != 0 ]]; then
+        exit "$CI_XCODEBUILD_EXIT_CODE"
+      fi
+      if [[ -z "${CI_PRIMARY_REPOSITORY_PATH:-}" || "${CI_BRANCH:-}" != release/* ]]; then
+        echo "error: missing release archive checkout or branch" >&2
+        exit 1
+      fi
+      python3 "$CI_PRIMARY_REPOSITORY_PATH/scripts/ios_diagnostics.py" archive
+      ;;
+    "")
+      if [[ -n "${CI_ARCHIVE_PATH:-}" || -n "${CI_APP_STORE_SIGNED_APP_PATH:-}" ||
+            "${CI_WORKFLOW:-}" == "Release Build" ]]; then
+        echo "error: missing release archive action" >&2
+        exit 1
+      fi
+      ;;
+  esac
+fi
+
 # Test actions (e.g. the PR Build & Test workflow) run this hook without
 # CI_PRIMARY_REPOSITORY_PATH and never need TestFlight notes.
 if [[ -z "${CI_PRIMARY_REPOSITORY_PATH:-}" ]]; then

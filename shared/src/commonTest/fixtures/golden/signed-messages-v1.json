@@ -1,0 +1,195 @@
+{
+  "accountBinding": [
+    {
+      "chainId": 11155111,
+      "expected": {
+        "eip191DigestHex": "aa6b62321a65791e6c8c17ca0d1964b72672c547fb4056be1b006c6a670c7d3a",
+        "testWalletSignatureHex": "a801e2a23cf908069244c8e8360561ea155ad286f5cef510b5f5da0b092bf8cb09a334f3c30a5bba6f005bbd2295671dcd9fb59c3a5960ee68dcba78afb7695600",
+        "text": "beid.levarac.org wants to bind this wallet to a Levarac owner key.\n\nThis signature authorizes no transaction and moves no assets.\n\nDomain-Tag: barnard-account-binding:v1\nWallet: 0x22f41aa2fb09bbe9bf9c42e54008795ca409f0b2\nOwner-Key: 0x0351a55fe3b10b42273c5421cdb5d7ad8784eeaa0514303709f4c036fcb6f52b20\nChain-ID: eip155:11155111\nScope: global\nNonce: 0x000102030405060708090a0b0c0d0e0f\nIssued-At: 2026-11-29T12:00:00Z",
+        "walletMessageHex": "0x626569642e6c6576617261632e6f72672077616e747320746f2062696e6420746869732077616c6c657420746f2061204c657661726163206f776e6572206b65792e0a0a54686973207369676e617475726520617574686f72697a6573206e6f207472616e73616374696f6e20616e64206d6f766573206e6f206173736574732e0a0a446f6d61696e2d5461673a206261726e6172642d6163636f756e742d62696e64696e673a76310a57616c6c65743a203078323266343161613266623039626265396266396334326535343030383739356361343039663062320a4f776e65722d4b65793a2030783033353161353566653362313062343232373363353432316364623564376164383738346565616130353134333033373039663463303336666362366635326232300a436861696e2d49443a206569703135353a31313135353131310a53636f70653a20676c6f62616c0a4e6f6e63653a20307830303031303230333034303530363037303830393061306230633064306530660a4973737565642d41743a20323032362d31312d32395431323a30303a30305a"
+      },
+      "issuedAt": "2026-11-29T12:00:00Z",
+      "name": "sepolia",
+      "nonceHex": "000102030405060708090a0b0c0d0e0f"
+    },
+    {
+      "chainId": 1,
+      "expected": {
+        "eip191DigestHex": "14eaa710abcfe3165c49c8811289ec8b5075b78aaf9f38fd0e1b32edae80854e",
+        "testWalletSignatureHex": "8a873a1a90fb1c077087f640d84017716c1f83f6da5d2613232171e25d957bec5f888b71429cb0df9bf653a3e3b876647cc0794d3159458527cd302373648e8d00",
+        "text": "beid.levarac.org wants to bind this wallet to a Levarac owner key.\n\nThis signature authorizes no transaction and moves no assets.\n\nDomain-Tag: barnard-account-binding:v1\nWallet: 0x22f41aa2fb09bbe9bf9c42e54008795ca409f0b2\nOwner-Key: 0x0351a55fe3b10b42273c5421cdb5d7ad8784eeaa0514303709f4c036fcb6f52b20\nChain-ID: eip155:1\nScope: global\nNonce: 0xffeeddccbbaa99887766554433221100\nIssued-At: 2027-01-01T00:00:00Z",
+        "walletMessageHex": "0x626569642e6c6576617261632e6f72672077616e747320746f2062696e6420746869732077616c6c657420746f2061204c657661726163206f776e6572206b65792e0a0a54686973207369676e617475726520617574686f72697a6573206e6f207472616e73616374696f6e20616e64206d6f766573206e6f206173736574732e0a0a446f6d61696e2d5461673a206261726e6172642d6163636f756e742d62696e64696e673a76310a57616c6c65743a203078323266343161613266623039626265396266396334326535343030383739356361343039663062320a4f776e65722d4b65793a2030783033353161353566653362313062343232373363353432316364623564376164383738346565616130353134333033373039663463303336666362366635326232300a436861696e2d49443a206569703135353a310a53636f70653a20676c6f62616c0a4e6f6e63653a20307866666565646463636262616139393838373736363535343433333232313130300a4973737565642d41743a20323032372d30312d30315430303a30303a30305a"
+      },
+      "issuedAt": "2027-01-01T00:00:00Z",
+      "name": "mainnet-id",
+      "nonceHex": "ffeeddccbbaa99887766554433221100"
+    },
+    {
+      "chainId": 1,
+      "expected": {
+        "text": null,
+        "walletMessageHex": null
+      },
+      "issuedAt": "2027-01-01T00:00:00.000Z",
+      "name": "non-canonical-issued-at-refused",
+      "nonceHex": "ffeeddccbbaa99887766554433221100"
+    }
+  ],
+  "canonicalObservation": {
+    "expected": {
+      "signingInputHex": "846a5369676e6174757265315839a301382e0378286170706c69636174696f6e2f766e642e6c6576617261632e6f62736572766174696f6e2b63626f7204485ef036280edf16eb40590117a801010250701000000000400080000000000007010378196c6576617261632e6d757475616c2d73656e73696e672f763104582011111111111111111111111111111111111111111111111111111111111111110558210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798061a69c485d8075101aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa085883a501582022222222222222222222222222222222222222222222222222222222222222220207038351010000000000000000000000000000000151010000000000000000000000000000000251010000000000000000000000000000000304f60558205c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c"
+    },
+    "note": "The observation Sig_structure is built by shared prepareMutualSensingObservation. Its golden bytes are pinned by ios/BeidTests/ReportSubmissionGoldenBytesTests.swift (recorded on 62531fe); this entry copies them so both apps read one file.",
+    "source": "ReportSubmissionGoldenScenario"
+  },
+  "derivedKeys": {
+    "ownerPublicKeyHex": "0351a55fe3b10b42273c5421cdb5d7ad8784eeaa0514303709f4c036fcb6f52b20",
+    "walletAddressHex": "22f41aa2fb09bbe9bf9c42e54008795ca409f0b2",
+    "walletPublicKeyHex": "0236d32153ac6072fe4e2ebfce7ab6a3f4fbe2dc1e385c3db127d637000716efa3"
+  },
+  "producer": "ios/BeidTests/GoldenSignedMessagesTests.swift",
+  "schema": "beid-golden/signed-messages/v1",
+  "selfProof": [
+    {
+      "eninEnd": 5967648,
+      "eninStart": 5967648,
+      "eventCode": "GOLDEN-EVENT",
+      "expected": {
+        "eventIdHashHex": "a5ce2742c69d7e342a09df8a11023a727df16ec8fad35ef3faa366da7fd9f133",
+        "eventSigningPublicKeyHex": "03e1f0e5bf08de0eab32b560e3f05b3d49a974320365b5bd3776a462e0c2f14c43",
+        "signature": {
+          "r": "c15195c445c3d89e4c928d47a8561cf0095e49d90a68ee1c8063efc839ed994d",
+          "s": "0553f01ab2987df857e948b21c5693d77418a6880a4b0be571ab1a73b52920cb",
+          "v": 1
+        },
+        "signedDigestSha256Hex": "b40a6e87ddb33aabc186a1deba92c16f1b161dc9c0ecc8833b4dbfdad232b146",
+        "signerPublicKeyHex": "0351a55fe3b10b42273c5421cdb5d7ad8784eeaa0514303709f4c036fcb6f52b20",
+        "signingInputHex": "6261726e6172642d73656c662d70726f6f663a7631a5ce2742c69d7e342a09df8a11023a727df16ec8fad35ef3faa366da7fd9f13303e1f0e5bf08de0eab32b560e3f05b3d49a974320365b5bd3776a462e0c2f14c4300000000005b0f2000000000005b0f200351a55fe3b10b42273c5421cdb5d7ad8784eeaa0514303709f4c036fcb6f52b20"
+      },
+      "name": "one-enin"
+    },
+    {
+      "eninEnd": 5967700,
+      "eninStart": 5967648,
+      "eventCode": "GOLDEN-EVENT",
+      "expected": {
+        "eventIdHashHex": "a5ce2742c69d7e342a09df8a11023a727df16ec8fad35ef3faa366da7fd9f133",
+        "eventSigningPublicKeyHex": "03e1f0e5bf08de0eab32b560e3f05b3d49a974320365b5bd3776a462e0c2f14c43",
+        "signature": {
+          "r": "bfd240c9e8c56c328c99c5e6c8a0e859a9bf7b3dc38f69df9d5c13ff54b74e82",
+          "s": "0abafea4507cfcd16858156484d03b5e15c6cec79fb398360f9334a18d808256",
+          "v": 1
+        },
+        "signedDigestSha256Hex": "204afdb53777441c2571cff7bc54530e28b5dfbcdb82662cda8daacd3a6caec4",
+        "signerPublicKeyHex": "0351a55fe3b10b42273c5421cdb5d7ad8784eeaa0514303709f4c036fcb6f52b20",
+        "signingInputHex": "6261726e6172642d73656c662d70726f6f663a7631a5ce2742c69d7e342a09df8a11023a727df16ec8fad35ef3faa366da7fd9f13303e1f0e5bf08de0eab32b560e3f05b3d49a974320365b5bd3776a462e0c2f14c4300000000005b0f2000000000005b0f540351a55fe3b10b42273c5421cdb5d7ad8784eeaa0514303709f4c036fcb6f52b20"
+      },
+      "name": "range"
+    },
+    {
+      "eninEnd": 5967648,
+      "eninStart": 5967700,
+      "eventCode": "GOLDEN-EVENT",
+      "expected": {
+        "eventIdHashHex": "a5ce2742c69d7e342a09df8a11023a727df16ec8fad35ef3faa366da7fd9f133",
+        "eventSigningPublicKeyHex": "03e1f0e5bf08de0eab32b560e3f05b3d49a974320365b5bd3776a462e0c2f14c43",
+        "signature": null,
+        "signedDigestSha256Hex": null,
+        "signerPublicKeyHex": "0351a55fe3b10b42273c5421cdb5d7ad8784eeaa0514303709f4c036fcb6f52b20",
+        "signingInputHex": null
+      },
+      "name": "start-after-end-refused"
+    }
+  ],
+  "testKeys": {
+    "deviceSecretHex": "0101010101010101010101010101010101010101010101010101010101010101",
+    "note": "Test-only secrets chosen for this fixture. They protect nothing and must never be used by an app build.",
+    "ownerSeedHex": "0202020202020202020202020202020202020202020202020202020202020202",
+    "walletSecretHex": "0303030303030303030303030303030303030303030303030303030303030303"
+  },
+  "walletAcknowledgement": [
+    {
+      "expected": {
+        "signature": {
+          "r": "8dc0b6063fef206cfabc0b5c5e2652cfbdec262b55c1884f840146db5114ea3d",
+          "s": "218e64be4b9b654cf7a83a2f551db569839d0a886b296c87fd9f9e732303b623",
+          "v": 0
+        },
+        "signedDigestSha256Hex": "761000b79cc0577fcdd409baa3f14fd3a9d4b9fb4fe507d6da6facd4af1de7ef",
+        "signerPublicKeyHex": "0351a55fe3b10b42273c5421cdb5d7ad8784eeaa0514303709f4c036fcb6f52b20",
+        "signingInputHex": "6261726e6172642d77616c6c65742d61636b3a763122f41aa2fb09bbe9bf9c42e54008795ca409f0b24aef60d4f3444faa3aac8af45d77086bc2e9643958ab645ad0980b180fd1b8eb"
+      },
+      "name": "after-sepolia-binding",
+      "walletSignatureFrom": "sepolia"
+    },
+    {
+      "expected": {
+        "signature": null,
+        "signedDigestSha256Hex": null,
+        "signerPublicKeyHex": "0351a55fe3b10b42273c5421cdb5d7ad8784eeaa0514303709f4c036fcb6f52b20",
+        "signingInputHex": null
+      },
+      "name": "empty-wallet-signature-refused",
+      "walletSignatureHex": ""
+    }
+  ],
+  "windowReport": [
+    {
+      "commitHex": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "enin": 5967648,
+      "eventCode": "GOLDEN-EVENT",
+      "expected": {
+        "signature": {
+          "r": "96f454da8bcc8faabc5d3e97ac70765ea0da3a33c788b1935147f50c9f7d44b6",
+          "s": "1490191cdbe59d51e73c4d8c296e3b392e302cb68bfd52ed3c87876c9f6e85b5",
+          "v": 1
+        },
+        "signedDigestSha256Hex": "fa4a3fcc4233e48259e169150574a8b78fa4e4c8b4cdb93390160b2e72aaf601",
+        "signerPublicKeyHex": "03e1f0e5bf08de0eab32b560e3f05b3d49a974320365b5bd3776a462e0c2f14c43",
+        "signingInputHex": "474f4c44454e2d4556454e5400000000005b0f205c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c303161613031626230316363"
+      },
+      "name": "three-peers-given-unsorted",
+      "peerRpids": [
+        "01cc",
+        "01aa",
+        "01bb"
+      ]
+    },
+    {
+      "commitHex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "enin": 0,
+      "eventCode": "GOLDEN-EVENT",
+      "expected": {
+        "signature": {
+          "r": "360ac33e4d931379c4f227bc9dac0e9f7045c0b4b8011353f248ea27ca04c456",
+          "s": "6b21641875f9c6ddcbe3c97cb42dc7153e73929b7a64c24e4a1ff244757a5c96",
+          "v": 0
+        },
+        "signedDigestSha256Hex": "316e1f09570108074a1dec976c06446b33cfba7ed8d45700647682f75426a7d2",
+        "signerPublicKeyHex": "03e1f0e5bf08de0eab32b560e3f05b3d49a974320365b5bd3776a462e0c2f14c43",
+        "signingInputHex": "474f4c44454e2d4556454e5400000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "name": "no-peers",
+      "peerRpids": []
+    },
+    {
+      "commitHex": "ff",
+      "enin": 9223372036854775807,
+      "eventCode": "会場-1",
+      "expected": {
+        "signature": {
+          "r": "4afcdf91ceb85d47af9c954c6655eb32995da2a355d38ccaee2b2058a5a6984a",
+          "s": "5ee2ef25ce35c330c490ed22233fafb7ac9131e574d1aff5f51b27b492bf827a",
+          "v": 1
+        },
+        "signedDigestSha256Hex": "78747260f7dce3a9bb05c925aa767f526c2e00389029052718d3e655f33635c3",
+        "signerPublicKeyHex": "0227953703e6be14cce3bcf5f07de1349b74099f1154ead3708fe92f97d1e4f24a",
+        "signingInputHex": "e4bc9ae5a0b42d317fffffffffffffffff3031"
+      },
+      "name": "non-ascii-event-code-large-enin",
+      "peerRpids": [
+        "01"
+      ]
+    }
+  ]
+}

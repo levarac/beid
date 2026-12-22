@@ -55,6 +55,25 @@ class SmokeContractTest(unittest.TestCase):
             with self.subTest(event=event, payload=payload):
                 self.assertEqual(self.tool.compute_mode(event, payload), expected)
 
+    def test_release_gate_uses_measured_upload_notice_weights(self):
+        gate = json.loads((ROOT / self.tool.RELEASE_GATE).read_text())
+        weights = json.loads((ROOT / self.tool.DEFAULT_DURATIONS).read_text())["seconds"]
+        upload_notice = "BeidUITests/FirstUploadNoticeUITests/"
+        for method in (
+            "testBackgroundAndRelaunchKeepTheGateUntilContinue",
+            "testCloseKeepsThePreparedReportAndAllowsARepeatNotice",
+            "testFirstNoticeExplainsUploadAndContinueSendsSavedBytes",
+        ):
+            with self.subTest(method=method):
+                identifier = upload_notice + method
+                self.assertIn(identifier, gate)
+                self.assertGreater(weights.get(identifier, 20.0), 20.0)
+
+        shards = self.tool.shard_tests(gate, weights, 2)
+        self.assertCountEqual([test for shard in shards for test in shard], gate)
+        first, second = (sum(weights.get(test, 20.0) for test in shard) for shard in shards)
+        self.assertLessEqual(abs(first - second), 5 * 60)
+
     def test_merge_group_checks_requested_always_selects_full(self):
         payload = {"action": "checks_requested", "merge_group": {
             "base_sha": "b" * 40, "head_sha": "a" * 40,
@@ -82,9 +101,14 @@ class SmokeContractTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.tool.parse_smoke_list(value)
 
-    def test_arguments_select_all_units_and_exact_ui_only_in_smoke(self):
-        self.assertEqual(self.tool.selection_arguments("smoke", [ONE, TWO]),
-                         ["-only-testing:BeidTests", f"-only-testing:{ONE}", f"-only-testing:{TWO}"])
+    def test_arguments_select_unit_subset_and_exact_ui_only_in_smoke(self):
+        self.assertEqual(self.tool.selection_arguments("smoke", [ONE, TWO]), [
+            "-only-testing:BeidTests",
+            "-skip-testing:BeidTests/ReportSubmissionOperatorIntegrationTests",
+            "-skip-testing:BeidTests/ProductionVenueBundleVerifierTests",
+            "-skip-testing:BeidTests/ReportProofLinkContainmentTests",
+            f"-only-testing:{ONE}", f"-only-testing:{TWO}",
+        ])
         self.assertEqual(self.tool.selection_arguments("full", [ONE, TWO]), [])
         for mode, tests in (("", [ONE]), ("short", [ONE]), ("smoke", []), ("full", [ONE, ONE])):
             with self.subTest(mode=mode, tests=tests), self.assertRaises(ValueError):

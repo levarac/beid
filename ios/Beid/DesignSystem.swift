@@ -28,15 +28,24 @@ struct BeidScreen<Content: View, Footer: View>: View {
       DS.Color.surfaceCanvas
         .ignoresSafeArea()
 
+      // The content scrolls above the pinned footer, so large text or a
+      // short window never pushes the recovery action out of the window.
       BeidAdaptiveContent {
         VStack(spacing: DS.Space.l) {
-          Spacer(minLength: 20)
-          content
-          Spacer(minLength: 20)
+          GeometryReader { geometry in
+            ScrollView {
+              VStack(spacing: DS.Space.l) {
+                Spacer(minLength: DS.Space.l)
+                content
+                Spacer(minLength: DS.Space.l)
+              }
+              .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+              .padding(.horizontal, DS.Space.pageMargin)
+            }
+          }
           footer
+            .padding(.horizontal, DS.Space.pageMargin)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, DS.Space.pageMargin)
         .padding(.bottom, 28)
       }
     }
@@ -60,8 +69,12 @@ struct BeidHeroHeader: View {
       Text(title)
         .font(DS.Font.screenTitle)
         .multilineTextAlignment(.center)
-        .lineLimit(2)
-        .minimumScaleFactor(0.82)
+        // Up to three lines, then scale down rather than break inside a word
+        // ("Bluetoot/h") or truncate at accessibility sizes; the screen scrolls.
+        .lineLimit(3)
+        .minimumScaleFactor(0.5)
+        .allowsTightening(true)
+        .fixedSize(horizontal: false, vertical: true)
 
       if let subtitle {
         Text(subtitle)
@@ -77,22 +90,37 @@ struct BeidHeroHeader: View {
 }
 
 struct BeidPrimaryButton: View {
+  /// Fill and label pairing. `.inverse` is for ink grounds (DESIGN.md §5).
+  enum Tone {
+    case primary
+    case inverse
+  }
+
   let title: LocalizedStringKey
   let labelColor: Color
+  let tone: Tone
+  let hapticStyle: UIImpactFeedbackGenerator.FeedbackStyle
+  let role: ButtonRole?
   let action: () -> Void
 
   init(
     _ title: LocalizedStringKey,
-    labelColor: Color = DS.Color.labelOnActionPrimary,
+    tone: Tone = .primary,
+    labelColor: Color? = nil,
+    haptic: UIImpactFeedbackGenerator.FeedbackStyle = .light,
+    role: ButtonRole? = nil,
     action: @escaping () -> Void
   ) {
     self.title = title
-    self.labelColor = labelColor
+    self.tone = tone
+    self.labelColor = labelColor ?? (tone == .inverse ? DS.Color.labelOnActionInverse : DS.Color.labelOnActionPrimary)
+    self.hapticStyle = haptic
+    self.role = role
     self.action = action
   }
 
   var body: some View {
-    Button(action: performAction, label: label)
+    Button(role: role, action: performAction, label: label)
       .buttonStyle(.plain)
   }
 
@@ -104,12 +132,12 @@ struct BeidPrimaryButton: View {
       .foregroundStyle(labelColor)
       .frame(maxWidth: .infinity)
       .frame(minHeight: DS.Size.primaryButtonMinHeight)
-      .background(DS.Color.actionPrimary, in: Capsule())
+      .background(tone == .inverse ? DS.Color.actionInverse : DS.Color.actionPrimary, in: Capsule())
       .contentShape(Capsule())
   }
 
   private func performAction() {
-    BeidDesign.haptic()
+    BeidDesign.haptic(hapticStyle)
     action()
   }
 }
@@ -127,7 +155,7 @@ struct BeidSecondaryButton: View {
   private func label() -> some View {
     Text(title)
       .font(DS.Font.cardTitle)
-      .frame(maxWidth: .infinity, minHeight: 44)
+      .frame(maxWidth: .infinity, minHeight: DS.Size.minHitTarget)
   }
 
   private func performAction() {
@@ -136,48 +164,18 @@ struct BeidSecondaryButton: View {
   }
 }
 
-/// One benefit/permission bullet: a title and optionally a second, smaller
-/// supporting sentence (screen 02's three Bluetooth benefits — DESIGN.md §10).
-/// Omit `subtitle` for a title-only row.
-struct BeidBulletRow: View {
-  let title: LocalizedStringKey
-  var subtitle: LocalizedStringKey?
-
-  var body: some View {
-    HStack(alignment: subtitle == nil ? .center : .top, spacing: DS.Space.s) {
-      VStack(alignment: .leading, spacing: DS.Space.xs) {
-        Text(title)
-          .font(DS.Font.cardTitle)
-          .foregroundStyle(DS.Color.textPrimary)
-
-        if let subtitle {
-          Text(subtitle)
-            .font(DS.Font.meta)
-            .foregroundStyle(DS.Color.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-      }
-
-      Spacer(minLength: 0)
-    }
-  }
-}
-
 struct BeidStatusPill: View {
   enum State {
-    case sensingAutomatically
     case sensingPaused
 
     fileprivate var label: LocalizedStringKey {
       switch self {
-      case .sensingAutomatically: "Sensing automatically"
       case .sensingPaused: "Sensing paused"
       }
     }
 
     fileprivate var dotColor: Color {
       switch self {
-      case .sensingAutomatically: DS.Color.statusOn
       case .sensingPaused: DS.Color.statusPending
       }
     }
@@ -199,48 +197,6 @@ struct BeidStatusPill: View {
     .padding(.horizontal, DS.Space.m)
     .padding(.vertical, DS.Space.s)
     .beidSurface(cornerRadius: DS.Radius.pill)
-  }
-}
-
-/// Sequential numbered instructions in a bordered card — one filled index
-/// badge + one line per step (screen 03's "Open Settings / Tap Bluetooth /
-/// Switch it on" — DESIGN.md §10). The badge fill follows the ambient
-/// `.tint()` (so it picks up whichever fill the hosting screen sets, e.g.
-/// `actionPrimary` on a recovery screen); `labelColor` must be the on-fill
-/// pairing token for that same tint (see DESIGN.md §5's CTA-label rule —
-/// the same pairing applies to any text sitting on a tint fill).
-struct BeidNumberedStepList: View {
-  let steps: [LocalizedStringKey]
-  var labelColor: Color = DS.Color.labelOnActionPrimary
-
-  var body: some View {
-    VStack(spacing: 0) {
-      ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-        HStack(spacing: DS.Space.m) {
-          Text("\(index + 1)")
-            .font(DS.Font.meta.weight(.semibold))
-            .foregroundStyle(labelColor)
-            .frame(width: DS.Size.stepBadge, height: DS.Size.stepBadge)
-            .background(.tint, in: Circle())
-
-          Text(step)
-            .font(DS.Font.body)
-            .foregroundStyle(DS.Color.textPrimary)
-
-          Spacer(minLength: 0)
-        }
-        .padding(.horizontal, DS.Space.m)
-        .padding(.vertical, DS.Space.s)
-        .accessibilityElement(children: .combine)
-
-        if index < steps.count - 1 {
-          Divider()
-            .padding(.leading, DS.Space.m + DS.Size.stepBadge + DS.Space.m)
-        }
-      }
-    }
-    .padding(.vertical, DS.Space.xs)
-    .beidSurface(cornerRadius: DS.Radius.card)
   }
 }
 
@@ -332,8 +288,7 @@ struct BeidMetricRow: View {
 /// Library component `Block/Empty` (file xf2uFHceIYg0h0gJndUkmI, node
 /// 190:53; DESIGN.md §8): a `line-dashed` inside stroke with a 4/4 dash,
 /// radius 16, 24 pt horizontal and 40 pt vertical padding, no fill, content
-/// centered. This is the frame only: the block's 10 pt title/body gap and its
-/// mono title belong to the content the caller passes in (#635).
+/// centered. Screen-level empty states use BeidEmptyState below.
 struct BeidEmptyBlock<Content: View>: View {
   let content: Content
 
@@ -356,19 +311,99 @@ struct BeidEmptyBlock<Content: View>: View {
   }
 }
 
-extension ToolbarContent {
-  /// Being removed under #730 (the OS's bar glass stays); no new call may be added.
-  @ToolbarContentBuilder
-  func beidWithoutSharedBackground() -> some ToolbarContent {
-    if #available(iOS 26, *) {
-      self.sharedBackgroundVisibility(.hidden)
-    } else {
-      self
+/// Shared empty-content layout. Copy is passed as `LocalizedStringKey`; call
+/// sites that hold prebuilt `Text` (runtime values, translator comments) use the
+/// `text:` initializers. Identifiers stay on the individual accessible text elements.
+struct BeidEmptyState<Actions: View>: View {
+  let title: Text
+  let description: Text?
+  let symbol: String?
+  let titleIdentifier: String
+  let descriptionIdentifier: String
+  let actions: Actions
+
+  init(
+    text title: Text, description: Text? = nil, symbol: String? = nil,
+    titleIdentifier: String = "", descriptionIdentifier: String = "",
+    @ViewBuilder actions: () -> Actions
+  ) {
+    self.title = title
+    self.description = description
+    self.symbol = symbol
+    self.titleIdentifier = titleIdentifier
+    self.descriptionIdentifier = descriptionIdentifier
+    self.actions = actions()
+  }
+
+  init(
+    _ title: LocalizedStringKey, description: LocalizedStringKey? = nil, symbol: String? = nil,
+    titleIdentifier: String = "", descriptionIdentifier: String = "",
+    @ViewBuilder actions: () -> Actions
+  ) {
+    self.init(
+      text: Text(title), description: description.map { Text($0) }, symbol: symbol,
+      titleIdentifier: titleIdentifier, descriptionIdentifier: descriptionIdentifier,
+      actions: actions
+    )
+  }
+
+  var body: some View {
+    BeidEmptyBlock {
+      VStack(spacing: DS.Space.m) {
+        if let symbol {
+          Image(systemName: symbol)
+            .font(DS.Font.cardTitle)
+            .dynamicTypeSize(.large)
+            .foregroundStyle(DS.Color.textSecondary)
+            .accessibilityHidden(true)
+        }
+        title
+          .beidTextStyle(DS.Font.Library.title17)
+          .foregroundStyle(DS.Color.textPrimary)
+          .accessibilityIdentifier(titleIdentifier)
+        if let description {
+          description
+            .beidTextStyle(DS.Font.Library.body13)
+            .foregroundStyle(DS.Color.textSecondary)
+            .accessibilityIdentifier(descriptionIdentifier)
+        }
+        actions
+      }
+      .multilineTextAlignment(.center)
+      .fixedSize(horizontal: false, vertical: true)
     }
   }
 }
 
+extension BeidEmptyState where Actions == EmptyView {
+  init(
+    text title: Text, description: Text? = nil, symbol: String? = nil,
+    titleIdentifier: String = "", descriptionIdentifier: String = ""
+  ) {
+    self.init(
+      text: title, description: description, symbol: symbol,
+      titleIdentifier: titleIdentifier, descriptionIdentifier: descriptionIdentifier
+    ) { EmptyView() }
+  }
+
+  init(
+    _ title: LocalizedStringKey, description: LocalizedStringKey? = nil, symbol: String? = nil,
+    titleIdentifier: String = "", descriptionIdentifier: String = ""
+  ) {
+    self.init(
+      text: Text(title), description: description.map { Text($0) }, symbol: symbol,
+      titleIdentifier: titleIdentifier, descriptionIdentifier: descriptionIdentifier
+    )
+  }
+}
+
 extension View {
+  /// A screen's state color also owns the backing exposed by native transitions.
+  /// This does not change the app's single Light appearance (DESIGN.md §14).
+  func beidScreenBackground(_ color: Color, updatesBacking: Bool = true) -> some View {
+    modifier(BeidScreenBackground(color: color, updatesBacking: updatesBacking))
+  }
+
   /// The one sanctioned way to give a view a surface under Flat 2b: the
   /// `bg` fill plus a 1 pt `line` hairline border (DESIGN.md §8 — no glass,
   /// no materials, no blur). This modifier owns the entire surface fill —
@@ -395,5 +430,116 @@ extension View {
           .fill(DS.Color.strokeHairline)
           .frame(height: DS.Size.hairline)
       }
+  }
+}
+
+private struct BeidScreenBackground: ViewModifier {
+  let color: Color
+  let updatesBacking: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .containerBackground(color, for: .navigation)
+      .background(color.ignoresSafeArea())
+      .background {
+        if updatesBacking {
+          BeidBackingView(color: UIColor(color)).frame(width: 0, height: 0)
+        }
+      }
+  }
+}
+
+private struct BeidBackingView: UIViewControllerRepresentable {
+  let color: UIColor
+
+  func makeUIViewController(context: Context) -> BeidBackingController {
+    BeidBackingController(color: color)
+  }
+
+  func updateUIViewController(_ controller: BeidBackingController, context: Context) {
+    controller.setBackground(color)
+  }
+}
+
+/// UIKit owns the window, hosting roots and tab container beneath SwiftUI.
+/// Use public controller containment, never private UIKit class names or a
+/// global UIView appearance proxy. Each appearing screen restores its ground
+/// on pop/dismiss as well as push, without changing navigation or sheet behavior.
+final class BeidBackingController: UIViewController {
+  private static let visibleSurfaces = NSHashTable<BeidBackingController>.weakObjects()
+  private var ground: UIColor
+  private var isVisible = false
+  private weak var backingWindow: UIWindow?
+
+  init(color: UIColor) {
+    ground = color
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  required init?(coder: NSCoder) { return nil }
+
+  override func loadView() {
+    view = UIView()
+    view.isUserInteractionEnabled = false
+  }
+
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    isVisible = true
+    Self.visibleSurfaces.add(self)
+    applyBackground()
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    applyBackground()
+  }
+
+  override func viewWillDisappear(_ animated: Bool) {
+    isVisible = false
+    super.viewWillDisappear(animated)
+  }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    Self.visibleSurfaces.remove(self)
+    // A page sheet leaves its presenter visible, so dismissal does not always
+    // send that presenter another viewWillAppear. Restore its backing here.
+    guard let backingWindow else { return }
+    for surface in Self.visibleSurfaces.allObjects
+      .filter({ $0.viewIfLoaded?.window === backingWindow })
+      .sorted(by: { $0.containmentDepth < $1.containmentDepth }) {
+      surface.applyBackground()
+    }
+  }
+
+  private var containmentDepth: Int {
+    var depth = 0
+    var owner = parent
+    while let current = owner { depth += 1; owner = current.parent }
+    return depth
+  }
+
+  func setBackground(_ color: UIColor) {
+    guard !ground.resolvedColor(with: traitCollection).isEqual(color.resolvedColor(with: traitCollection)) else { return }
+    ground = color
+    if isVisible { applyBackground() }
+  }
+
+  private func applyBackground() {
+    guard isVisible else { return }
+    var chain: [UIViewController] = []
+    var child: UIViewController = self
+    while let owner = child.parent {
+      if let navigation = owner as? UINavigationController, navigation.topViewController !== child { return }
+      if let tabs = owner as? UITabBarController, tabs.selectedViewController !== child { return }
+      if let presented = owner.presentedViewController, !presented.isBeingDismissed { return }
+      chain.append(owner)
+      child = owner
+    }
+    let window = chain.compactMap { $0.viewIfLoaded?.window }.first ?? viewIfLoaded?.window
+    backingWindow = window
+    for controller in chain { controller.viewIfLoaded?.backgroundColor = ground }
+    window?.backgroundColor = ground
   }
 }

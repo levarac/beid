@@ -20,7 +20,7 @@ let package = Package(
         .executable(name: "beid-lab-cli", targets: ["beid-lab-cli"])
     ],
     dependencies: [
-        .package(url: "https://github.com/levarac/barnard.git", exact: "0.9.2")
+        .package(url: "https://github.com/levarac/barnard.git", exact: "0.10.0")
     ],
     targets: [
         // Everything decidable without a radio: argument parsing, the JSON

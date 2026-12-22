@@ -1,19 +1,17 @@
 name: PR iOS CI
-# Display only: execution mode is selected once below from the immutable event file.
-run-name: "iOS simulator (${{ github.event_name == 'pull_request' && github.event.pull_request.labels != null && !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') && 'smoke' || 'full' }}) — ${{ github.event_name }} — ${{ github.ref_name }}"
+# Execution mode is selected below from the event and its changed paths.
+run-name: "iOS simulator (${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'release/1.1.0' && !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') && contains(github.event.pull_request.labels.*.name, 'ci:gate-ui') && 'gate' || github.event_name == 'pull_request' && github.event.pull_request.labels != null && !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') && 'auto' || 'full' }}) — ${{ github.event_name }} — ${{ github.ref_name }}"
 
 on:
   # Always report a status for every PR head, including drafts. Workflow-level
   # path filters would leave a required context pending on unrelated changes.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
   merge_group:
     types: [checks_requested]
   push:
-    # Measure the merged result on main exactly once. Note the concurrency
-    # group below is keyed on github.ref with cancel-in-progress, so two merges
-    # landing back to back cancel the earlier main run: this guarantees a run
-    # starts per merge, not that every one finishes.
+    # Report on matching main pushes. The planner can credit a directly executed
+    # full main merge-queue run on the identical commit.
     branches: [main]
     paths:
       - ".github/workflows/pr-ci-ios-macos.yml"
@@ -26,27 +24,47 @@ on:
       - "android/gradle/wrapper/**"
       - "android/gradle/*.toml"
       - "scripts/ci_change_filter.py"
+      - "scripts/ios_pr_run_reuse.py"
       - "scripts/xcodegen_generate_checked.sh"
       - "scripts/resolve_kmp_java_home.sh"
       - "scripts/download_xcodegen.sh"
       - "scripts/ci_simulator.py"
       - "scripts/ios_ui_smoke.py"
+      - "scripts/ios_ci_timing.py"
+      - "scripts/ios_ci_products.py"
+      - "scripts/ios-ui-durations.json"
+      - "scripts/ios-ui-iphone-skips.txt"
       - "scripts/run_local_tests.py"
   # Escape hatch: run this lane against any ref on demand. `paths` does not
   # apply to workflow_dispatch, so a manual run always executes.
   workflow_dispatch:
+    inputs:
+      ui_shards:
+        description: Number of UI test jobs for this full run
+        type: choice
+        default: '5'
+        options: ['5', '4']
   # The release nightly has its own schedule in release-ios-nightly.yml.
 
 permissions:
   contents: read
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  # Explicit full-suite requests, main, schedules and manual runs use every UI test.
+  FULL_UI_SET: >-
+    ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'release/1.1.0' &&
+        !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') ||
+        github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/release/1.1.0') &&
+        'release-gate' || 'all' }}
+  # Only a manual dispatch can request four. The release gate overrides this to two.
+  IOS_UI_SHARDS: ${{ inputs.ui_shards || '5' }}
 
 concurrency:
-  # Event and ref/PR identity isolate queue entries from PR updates and main pushes.
-  group: pr-ios-macos-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A merged PR's ref changes to its base. Keep close in the PR's group;
+  # an unrelated label gets its own group so it cannot cancel active tests.
+  group: pr-ios-macos-${{ github.event_name }}-${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number) || github.ref }}${{ (github.event.action == 'labeled' && !(github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'release/1.1.0' && github.event.label.name == 'ci:gate-ui') || github.event.action == 'closed' && github.run_attempt > 1) && github.run_id || '' }}
+  cancel-in-progress: ${{ github.event.action != 'ready_for_review' }}
 
 jobs:
   changes:
@@ -54,19 +72,27 @@ jobs:
     # Pull requests only: merge groups, main pushes, nightly and manual runs bypass classification.
     # The name differs from pr-ci.yml's "Determine changed paths" on purpose:
     # required status contexts are keyed by job name.
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && (github.event.action != 'labeled' || (github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'release/1.1.0' && github.event.label.name == 'ci:gate-ui')) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      ios: ${{ steps.classify.outputs.ios }}
+      ios: >-
+        ${{ github.event.pull_request.base.ref == 'release/1.1.0' &&
+            (contains(github.event.pull_request.labels.*.name, 'ci:gate-ui') ||
+             contains(github.event.pull_request.labels.*.name, 'ci:full-ui')) && 'true' || steps.classify.outputs.ios }}
+      ios_full: >-
+        ${{ github.event.pull_request.base.ref == 'release/1.1.0' &&
+            (contains(github.event.pull_request.labels.*.name, 'ci:gate-ui') ||
+             contains(github.event.pull_request.labels.*.name, 'ci:full-ui')) && 'true' || steps.classify.outputs.ios_full }}
       error: ${{ steps.classify.outputs.error }}
+      shadow_paths: ${{ steps.shadow_paths.outputs.json }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
 
       - name: Collect changed paths
@@ -134,31 +160,37 @@ jobs:
         if: always()
         run: python3 scripts/ci_change_filter.py --input "$RUNNER_TEMP/beid-changed-files.json" >> "$GITHUB_OUTPUT"
 
-  ios-simulator:
-    name: iOS simulator
-    needs: changes
-    # Still created on every PR head so the required context reports; a
-    # PR limited to docs or Android app sources/resources reports it as skipped.
-    # Fail closed: unsafe diff metadata, unknown paths, or failed/missing classification
-    # runs the lane. Merge groups always run the full suite, even for docs-only changes.
-    # `!cancelled()` avoids starting a superseded macOS job.
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.ios != 'false' || needs.changes.outputs.error == 'true') }}
-    # Keep PR code on disposable hosted runners; repository variables must
-    # never route a fork pull request back to a persistent signing host.
-    runs-on: macos-26
-    # The serial unit and UI suites (959 tests) take 28-39 minutes after a
-    # 9-14 minute build; 45 minutes cancelled most runs from 2026-10-15 on.
-    timeout-minutes: 60
-    steps:
-      - name: Initialize CI output path
+      # The collector writes compact single-line JSON. Missing or oversized
+      # inputs leave the advisory comparison on its conservative full default.
+      - name: Export paths for UI selection comparison
+        id: shadow_paths
         shell: bash
         run: |
-          set -euo pipefail
-          printf 'CI_OUTPUT_ROOT=%s\n' "$RUNNER_TEMP/beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          file="$RUNNER_TEMP/beid-changed-files.json"
+          if [[ -f "$file" ]] && (( $(wc -c < "$file") <= 16384 )); then
+            printf 'json=%s\n' "$(cat "$file")" >> "$GITHUB_OUTPUT"
+          fi
 
+  plan:
+    name: Plan iOS test jobs
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'skipped') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      mode: ${{ steps.test-mode.outputs.mode }}
+      full_ui_set: ${{ steps.plan.outputs.full_ui_set }}
+      ui_shards: ${{ steps.plan.outputs.ui_shards }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      previous: ${{ steps.previous.outputs.previous }}
+    steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
 
       - name: Determine test mode
@@ -166,10 +198,126 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          ALLOW_SMOKE: ${{ needs.changes.result == 'success' && needs.changes.outputs.error == 'false' && needs.changes.outputs.ios_full == 'false' }}
         run: |
           set -euo pipefail
-          python3 -m scripts.ios_ui_smoke mode \
-            --event-name "$EVENT_NAME" --event-path "$GITHUB_EVENT_PATH" >> "$GITHUB_OUTPUT"
+          if [[ "$ALLOW_SMOKE" != true ]]; then
+            printf 'mode=full\n' >> "$GITHUB_OUTPUT"
+          else
+            python3 -m scripts.ios_ui_smoke mode \
+              --event-name "$EVENT_NAME" --event-path "$GITHUB_EVENT_PATH" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check for directly executed iOS evidence
+        id: previous
+        if: >-
+          ${{ github.run_attempt == 1 && !(env.FULL_UI_SET == 'release-gate' && steps.test-mode.outputs.mode == 'full') &&
+              ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+               (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+                (github.event.action == 'ready_for_review' || github.event.action == 'synchronize' && !contains(github.event.pull_request.labels.*.name, 'ci:full-ui')) &&
+                needs.changes.result == 'success' && needs.changes.outputs.ios == 'true' && needs.changes.outputs.error == 'false')) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ steps.test-mode.outputs.mode }}
+        run: |
+          if [[ -f scripts/ios_pr_run_reuse.py ]]; then
+            python3 -m scripts.ios_pr_run_reuse "$MODE" >> "$GITHUB_OUTPUT"
+          fi
+
+      # This step name records immutable event inputs on the source attempt.
+      - name: iOS plan v2 PR ${{ github.event.number }} base ${{ github.event.pull_request.base.sha }} head ${{ github.event.pull_request.head.sha }} mode ${{ steps.test-mode.outputs.mode }} merge ${{ github.sha }}
+        if: ${{ github.event_name == 'pull_request' && !(env.FULL_UI_SET == 'release-gate' && steps.test-mode.outputs.mode == 'full') && !steps.previous.outputs.previous && needs.changes.outputs.ios == 'true' && needs.changes.outputs.error == 'false' }}
+        run: echo "Planning a fresh iOS execution"
+
+      - name: Use prior iOS execution
+        if: ${{ steps.previous.outputs.previous != '' }}
+        run: echo "The aggregate will identify the original run and tested SHA."
+
+      - name: Plan bounded test matrix
+        id: plan
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGES_JSON: ${{ toJSON(needs.changes) }}
+          PREVIOUS: ${{ steps.previous.outputs.previous }}
+          TEST_MODE: ${{ steps.test-mode.outputs.mode }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          from scripts.ios_ui_smoke import classifier_skip
+          count = int(os.environ['IOS_UI_SHARDS'])
+          if count not in (4, 5):
+              raise SystemExit('IOS_UI_SHARDS must be 4 or 5')
+          if os.environ.get('FULL_UI_SET') == 'release-gate' and os.environ.get('TEST_MODE') == 'full':
+              count = 2
+          print(f'ui_shards={count}')
+          skip = classifier_skip(os.environ['EVENT_NAME'], {'changes': json.loads(os.environ['CHANGES_JSON'])})
+          print(f'run={str(not skip and not os.environ.get("PREVIOUS")).lower()}')
+          print('full_ui_set=' + os.environ.get('FULL_UI_SET', 'all'))
+          print('matrix=' + json.dumps({'lane': ['unit'] + [f'ui-{i + 1}' for i in range(count)]}))
+          PY
+      - name: Block fresh release iOS runs pending runner-images 15553
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'release/1.1.0' && steps.plan.outputs.run == 'true' }}
+        run: exit 1
+
+  build:
+    name: Build iOS test bundles
+    needs: [changes, plan]
+    permissions:
+      contents: read
+      actions: read
+    # A failed/missing classifier runs the lane. Smoke builds and tests here;
+    # full builds once here, then runs the artifact on independent test jobs.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' }}
+    # Keep PR code on disposable hosted runners; repository variables must
+    # never route a fork pull request back to a persistent signing host.
+    runs-on: xcode-27
+    # The former serial full job hit 60 minutes. Full mode now builds once
+    # and fans out to at most six macOS test jobs. Smoke retains its single job.
+    # 50 minutes is containment for build/smoke, not a performance target.
+    timeout-minutes: 50
+    outputs:
+      # Retried shards may depend on a build from an earlier run attempt.
+      products_artifact_name: ${{ steps.package.outputs.artifact_name }}
+      evidence_attempt: ${{ steps.initialize.outputs.attempt }}
+    steps:
+      - name: Turn off Spotlight indexing
+        # First step, before checkout, build or simulator work: the indexer
+        # (mdworker_shared) otherwise restarts for every product and simulator
+        # write on these 3-CPU runners. Uses no pull request input, so it is
+        # safe on fork pull requests, and it never fails the job.
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          if sudo -n mdutil -a -i off; then
+            mdutil -a -s || true
+          else
+            echo "::warning title=Spotlight::mdutil could not turn off indexing; continuing with it on"
+            mdutil -a -s || true
+          fi
+          exit 0
+
+      - name: Initialize CI output path
+        id: initialize
+        env:
+          RELEASE_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'release/1.1.0' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          output="$RUNNER_TEMP/beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$RELEASE_PR" == true ]]; then
+            output="$RUNNER_TEMP/beid-release-build"
+          fi
+          printf 'CI_OUTPUT_ROOT=%s\n' "$output" >> "$GITHUB_ENV"
+          # Stable dependency-only location; never cache DerivedData/results.
+          printf 'SPM_SOURCE_ROOT=%s\n' "$RUNNER_TEMP/beid-spm/SourcePackages" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Set up Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -183,14 +331,15 @@ jobs:
           set -euo pipefail
           printf 'KMP_JAVA_HOME=%s\n' "$JAVA_HOME" >> "$GITHUB_ENV"
 
-      - name: Resolve Xcode and JDK with the iOS 26.5 runtime
+      - name: Resolve Xcode and JDK with the iOS 27.0 runtime
+        id: toolchain
         shell: bash
         run: |
           set -euo pipefail
           test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
-          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 26.5"
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.2"
           xcrun simctl list runtimes --json \
-            | python3 -c 'import json, sys; runtimes = json.load(sys.stdin)["runtimes"]; raise SystemExit(0 if any(item.get("isAvailable") and item.get("name") == "iOS 26.5" for item in runtimes) else "iOS 26.5 runtime is unavailable")'
+            | python3 -c 'import json, sys; runtimes = json.load(sys.stdin)["runtimes"]; raise SystemExit(0 if any(item.get("isAvailable") and item.get("name") == "iOS 27.0" for item in runtimes) else "iOS 27.0 runtime is unavailable")'
 
           kmp_java_home="$(scripts/resolve_kmp_java_home.sh)"
           "$kmp_java_home/bin/java" -version
@@ -200,6 +349,69 @@ jobs:
             echo "KMP_JAVA_HOME=$kmp_java_home"
             echo "JAVA_HOME=$kmp_java_home"
           } >> "$GITHUB_ENV"
+          {
+            printf 'xcode=%s\n' "$(xcodebuild -version | shasum -a 256 | awk '{print $1}')"
+            printf 'sdk=%s\n' "$(xcrun --sdk iphonesimulator --show-sdk-build-version)"
+            printf 'jdk=%s\n' "$("$kmp_java_home/bin/java" -version 2>&1 | shasum -a 256 | awk '{print $1}')"
+          } >> "$GITHUB_OUTPUT"
+
+      # The checked-in wrapper verifies the distribution SHA on download.
+      # Its distribution survives unrelated Xcode, SDK and KMP cache misses.
+      - name: Restore Gradle distribution
+        id: distribution
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.gradle/wrapper/dists
+          key: beid-ios-gradle-dist-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/wrapper/gradle-wrapper.jar') }}
+
+      - name: Prepare Gradle distribution
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Retry a cold download once before spending time on the simulator.
+          ./gradlew --version || ./gradlew --version
+
+      - name: Save Gradle distribution
+        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'release/1.1.0') && steps.distribution.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.gradle/wrapper/dists
+          key: ${{ steps.distribution.outputs.cache-primary-key }}
+
+      - name: Cache KMP dependencies
+        id: kmp
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.konan/dependencies
+          # The Kotlin version is declared in android/build.gradle.kts today.
+          # No prefix restore: a toolchain/configuration mismatch stays cold.
+          key: beid-ios-kmp-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.jdk }}-${{ hashFiles('android/gradle/*.toml', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/build.gradle.kts', 'android/settings.gradle.kts', 'android/gradle.properties', 'shared/build.gradle.kts') }}
+
+      - name: Cache SPM checkouts
+        id: spm
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          # Repository objects keep checkouts' Git alternates valid. Neither
+          # SwiftPM build products nor DerivedData are included.
+          path: |
+            ${{ env.SPM_SOURCE_ROOT }}/checkouts
+            ${{ env.SPM_SOURCE_ROOT }}/repositories
+          key: beid-ios-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('ios/Beid.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
+      - name: Restore release compiler and Kotlin export caches
+        # The build checks out the PR head, which may predate the cache action.
+        if: >-
+          github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'release/1.1.0' &&
+          hashFiles('.github/actions/ios-release-cache/action.yml') != '' &&
+          hashFiles('scripts/ios_release_cache.py') != '' &&
+          hashFiles('scripts/ios_swift_export_key.py') != '' &&
+          hashFiles('scripts/ios_swift_export_cache.py') != ''
+        uses: ./.github/actions/ios-release-cache
+        with:
+          operation: restore
 
       - name: Install pinned XcodeGen
         shell: bash
@@ -227,9 +439,9 @@ jobs:
           scripts/xcodegen_generate_checked.sh
           (
             cd ios
-            if [[ -n "$(git status --porcelain -- Beid.xcodeproj)" ]]; then
-              echo "error: Beid.xcodeproj is out of sync with project.yml" >&2
-              git status --porcelain -- Beid.xcodeproj >&2
+            if [[ -n "$(git status --porcelain -- Beid.xcodeproj Lab/Info.plist)" ]]; then
+              echo "error: Beid.xcodeproj or Lab/Info.plist is out of sync with project.yml" >&2
+              git status --porcelain -- Beid.xcodeproj Lab/Info.plist >&2
               exit 1
             fi
           )
@@ -255,30 +467,97 @@ jobs:
           xcrun simctl bootstatus "$SIMULATOR_UDID" -b
 
       - name: Build for testing
+        # Release Kotlin takes about 12 minutes on xcode-27 (Debug: about 7).
+        timeout-minutes: 35
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
           mkdir -p "$CI_OUTPUT_ROOT"
-          xcodebuild -quiet \
+          python3 -m scripts.ios_ci_timing --phase spm \
+            --log "$CI_OUTPUT_ROOT/spm.log" --timings "$CI_OUTPUT_ROOT/build-timings.jsonl" -- \
+            xcodebuild -resolvePackageDependencies -project ios/Beid.xcodeproj -scheme Beid \
+            -clonedSourcePackagesDirPath "$SPM_SOURCE_ROOT" -onlyUsePackageVersionsFromResolvedFile
+          cache_flags=("GITHUB_ACTIONS=${GITHUB_ACTIONS:-}" "RUNNER_ENVIRONMENT=${RUNNER_ENVIRONMENT:-}"
+                       "BEID_SWIFT_EXPORT_KEY=${BEID_SWIFT_EXPORT_KEY:-}"
+                       "BEID_SWIFT_EXPORT_ENTRY=${BEID_SWIFT_EXPORT_ENTRY:-}")
+          if [[ -n "${BEID_CAS_PATH:-}" ]]; then
+            cache_flags+=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+                            "COMPILATION_CACHE_CAS_PATH=$BEID_CAS_PATH")
+          fi
+          python3 -m scripts.ios_ci_timing --phase build \
+            --log "$CI_OUTPUT_ROOT/build.log" --timings "$CI_OUTPUT_ROOT/build-timings.jsonl" -- \
+            xcodebuild -showBuildTimingSummary \
             -project ios/Beid.xcodeproj \
             -scheme Beid \
             -configuration Debug \
             -sdk iphonesimulator \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -derivedDataPath "$CI_OUTPUT_ROOT/DerivedData" \
+            -clonedSourcePackagesDirPath "$SPM_SOURCE_ROOT" \
+            -disableAutomaticPackageResolution \
             SWIFT_OPTIMIZATION_LEVEL=-O \
+            "${cache_flags[@]}" \
+            BEID_KMP_BUILD_TYPE=Release \
             build-for-testing
 
-      - name: Test without rebuilding
+      - name: Enumerate built tests and compute shards
+        id: enumerate
         shell: bash
         env:
-          TEST_MODE: ${{ steps.test-mode.outputs.mode }}
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          TEST_MODE: ${{ needs.plan.outputs.mode }}
+          PLANNED_UI_SHARDS: ${{ needs.plan.outputs.ui_shards }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          xctestrun="$(python3 -c 'import os; from pathlib import Path; from scripts.ios_ci_products import test_run; print(test_run(Path(os.environ["CI_OUTPUT_ROOT"]) / "DerivedData"))')"
+          printf 'xctestrun=%s\n' "$xctestrun" >> "$GITHUB_OUTPUT"
+          xcodebuild -quiet test-without-building -xctestrun "$xctestrun" \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -enumerate-tests -test-enumeration-style hierarchical -test-enumeration-format json \
+            -test-enumeration-output-path "$CI_OUTPUT_ROOT/enumerated-tests.json"
+          python3 -m scripts.ios_ui_smoke shards --mode "$TEST_MODE" --full-ui-set "$FULL_UI_SET" \
+            --enumeration "$CI_OUTPUT_ROOT/enumerated-tests.json" --count "$PLANNED_UI_SHARDS" \
+            --sha "$EXPECTED_SHA" --output "$CI_OUTPUT_ROOT/manifest.json"
+
+      - name: Package full-mode test products
+        id: package
+        if: ${{ needs.plan.outputs.mode == 'full' }}
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          python3 -m scripts.ios_ci_products pack --derived-data "$CI_OUTPUT_ROOT/DerivedData" \
+            --manifest "$CI_OUTPUT_ROOT/manifest.json" --archive "$CI_OUTPUT_ROOT/products.tar" \
+            --sha "$EXPECTED_SHA" --xcode "$(xcodebuild -version)" \
+            --sdk "$(xcrun --sdk iphonesimulator --show-sdk-version)" --arch "$(uname -m)"
+          printf 'artifact_name=ios-products-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Upload full-mode test products
+        if: ${{ needs.plan.outputs.mode == 'full' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: ${{ env.CI_OUTPUT_ROOT }}/products.tar
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Test without rebuilding
+        if: ${{ needs.plan.outputs.mode == 'smoke' }}
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TEST_MODE: ${{ needs.plan.outputs.mode }}
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          XCTESTRUN: ${{ steps.enumerate.outputs.xctestrun }}
         run: |
           set -euo pipefail
           # Materialize before reading: a parser failure must stop the test step.
+          source scripts/ios_ui_observation.sh "$SIMULATOR_UDID" smoke
           python3 -m scripts.ios_ui_smoke arguments --mode "$TEST_MODE" \
             > "$CI_OUTPUT_ROOT/test-arguments.txt"
           test_args=(SWIFT_OPTIMIZATION_LEVEL=-O)
@@ -286,18 +565,16 @@ jobs:
             test_args+=("$argument")
           done < "$CI_OUTPUT_ROOT/test-arguments.txt"
           xcodebuild -quiet \
-            -project ios/Beid.xcodeproj \
-            -scheme Beid \
-            -configuration Debug \
-            -sdk iphonesimulator \
+            -xctestrun "$XCTESTRUN" \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -derivedDataPath "$CI_OUTPUT_ROOT/DerivedData" \
             -resultBundlePath "$CI_OUTPUT_ROOT/Tests.xcresult" \
+            -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
             "${test_args[@]}" \
             test-without-building
 
       - name: Summarize structured test results
-        if: always()
+        if: ${{ always() && needs.plan.outputs.mode == 'smoke' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -395,20 +672,35 @@ jobs:
           PY
 
       - name: Verify UI execution and bundle durations
-        if: always()
+        if: ${{ always() && needs.plan.outputs.mode == 'smoke' }}
         shell: bash
         env:
-          TEST_MODE: ${{ steps.test-mode.outputs.mode }}
+          TEST_MODE: ${{ needs.plan.outputs.mode }}
         run: |
           set -euo pipefail
           mkdir -p "$CI_OUTPUT_ROOT"
-          # Inspect Xcode 26.5's per-node fields; retain the schema with the JSON.
+          # Inspect Xcode 27.2's per-node fields; retain the schema with the JSON.
           xcrun xcresulttool get test-results tests --schema \
             --path "$CI_OUTPUT_ROOT/Tests.xcresult" > "$CI_OUTPUT_ROOT/test-tree-schema.json"
           xcrun xcresulttool get test-results tests \
             --path "$CI_OUTPUT_ROOT/Tests.xcresult" --compact > "$CI_OUTPUT_ROOT/test-tree.json"
-          python3 -m scripts.ios_ui_smoke verify --mode "$TEST_MODE" \
-            --tests-json "$CI_OUTPUT_ROOT/test-tree.json" --summary "$GITHUB_STEP_SUMMARY"
+          python3 -m scripts.ios_ui_smoke verify-lane --lane build \
+            --manifest "$CI_OUTPUT_ROOT/manifest.json" --tests-json "$CI_OUTPUT_ROOT/test-tree.json" \
+            --summary-json "$CI_OUTPUT_ROOT/test-summary.json" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload structured test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-evidence-${{ github.run_attempt }}-build
+          path: |
+            ${{ env.CI_OUTPUT_ROOT }}/test-*.json
+            ${{ env.CI_OUTPUT_ROOT }}/build-timings.jsonl
+            ${{ env.CI_OUTPUT_ROOT }}/enumerated-tests.json
+            ${{ env.CI_OUTPUT_ROOT }}/manifest.json
+            ${{ env.CI_OUTPUT_ROOT }}/*.log
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Delete owned simulator
         if: ${{ always() && steps.simulator.outputs.udid != '' }}
@@ -419,3 +711,377 @@ jobs:
           set -euo pipefail
           xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
           xcrun simctl delete "$SIMULATOR_UDID"
+
+      - name: Save KMP dependencies outside release PRs
+        if: (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'release/1.1.0') && steps.kmp.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.konan/dependencies
+          key: ${{ steps.kmp.outputs.cache-primary-key }}
+
+      - name: Save SPM checkouts outside release PRs
+        if: (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'release/1.1.0') && steps.spm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ env.SPM_SOURCE_ROOT }}/checkouts
+            ${{ env.SPM_SOURCE_ROOT }}/repositories
+          key: ${{ steps.spm.outputs.cache-primary-key }}
+
+  tests:
+    name: iOS full tests (${{ matrix.lane }})
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.mode == 'full' }}
+    runs-on: xcode-27
+    # Step limits plus setup, evidence and cleanup; see the test step below.
+    # 115 minutes is containment: the ceiling for one Class A retry of the
+    # original lane, only where that retry is allowed. Every step that can
+    # hang has its own limit, so a stalled boot or collection ends early.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 && 115 || 55 }}
+    strategy:
+      fail-fast: false
+      # Five UI jobs and one unit job share five macOS slots, so one job waits.
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      TEST_LANE: ${{ matrix.lane }}
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      # Allow one Class A retry only on the first attempt of a release gate pull request.
+      RECOVERABLE: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full_ui_set == 'release-gate' && github.run_attempt == 1 }}
+    steps:
+      - name: Turn off Spotlight indexing
+        # First step, before checkout, build or simulator work: the indexer
+        # (mdworker_shared) otherwise restarts for every product and simulator
+        # write on these 3-CPU runners. Uses no pull request input, so it is
+        # safe on fork pull requests, and it never fails the job.
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          if sudo -n mdutil -a -i off; then
+            mdutil -a -s || true
+          else
+            echo "::warning title=Spotlight::mdutil could not turn off indexing; continuing with it on"
+            mdutil -a -s || true
+          fi
+          exit 0
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Initialize isolated test paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          output_root="$RUNNER_TEMP/beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$TEST_LANE"
+          mkdir -p "$output_root"
+          printf 'CI_OUTPUT_ROOT=%s\n' "$output_root" >> "$GITHUB_ENV"
+
+      - name: Download full-mode test products
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build.outputs.products_artifact_name }}
+          path: ${{ env.CI_OUTPUT_ROOT }}
+
+      - name: Validate and restore test products
+        id: products
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.2"
+          xctestrun="$(python3 -m scripts.ios_ci_products unpack \
+            --archive "$CI_OUTPUT_ROOT/products.tar" --derived-data "$CI_OUTPUT_ROOT/DerivedData" \
+            --sha "$EXPECTED_SHA" --xcode "$(xcodebuild -version)" \
+            --sdk "$(xcrun --sdk iphonesimulator --show-sdk-version)" --arch "$(uname -m)")"
+          cp "$CI_OUTPUT_ROOT/DerivedData/manifest.json" "$CI_OUTPUT_ROOT/manifest.json"
+          printf 'xctestrun=%s\n' "$xctestrun" >> "$GITHUB_OUTPUT"
+
+      # Join UTC samples to the existing boot/test/result step timestamps and xcresult.
+      - name: Start UI lane load sampling
+        if: startsWith(matrix.lane, 'ui-')
+        shell: bash
+        run: |
+          python3 -m scripts.ios_lane_load collect "$CI_OUTPUT_ROOT" </dev/null >/dev/null 2>&1 &
+
+      - name: Create shard-owned simulator
+        id: simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          simulator_udid="$(python3 scripts/ci_simulator.py \
+            --name "ci-beid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-$TEST_LANE")"
+          printf 'udid=%s\n' "$simulator_udid" >> "$GITHUB_OUTPUT"
+
+      - name: Boot shard-owned simulator
+        id: boot
+        timeout-minutes: 10
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          if { xcrun simctl boot "$SIMULATOR_UDID" && xcrun simctl bootstatus "$SIMULATOR_UDID" -b; } > "$CI_OUTPUT_ROOT/test-boot.log" 2>&1; then
+            exit 0
+          fi
+          cat "$CI_OUTPUT_ROOT/test-boot.log"
+          echo 'failed=yes' >> "$GITHUB_OUTPUT"
+          [[ "$RECOVERABLE" == true ]]
+
+      - name: Execute full-mode test lane
+        id: run_tests
+        if: steps.boot.outputs.failed != 'yes'
+        # PR #967 planned about 28 minutes of test-case time per UI shard.
+        # On 2026-11-27, #965 ui-3 and #967 ui-4 hit 40 minutes on hosted xcode-27.
+        # A Class A retry keeps the same step limit; the job limit leaves
+        # room for it only where a retry is allowed.
+        timeout-minutes: ${{ matrix.lane == 'unit' && 40 || 45 }}
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          XCTESTRUN: ${{ steps.products.outputs.xctestrun }}
+        run: |
+          set -euo pipefail
+          source scripts/ios_ui_observation.sh "$SIMULATOR_UDID" "$TEST_LANE"
+          python3 -m scripts.ios_ui_smoke lane-arguments --lane "$TEST_LANE" \
+            --manifest "$CI_OUTPUT_ROOT/manifest.json" > "$CI_OUTPUT_ROOT/test-arguments.txt"
+          test_args=()
+          while IFS= read -r argument; do
+            test_args+=("$argument")
+          done < "$CI_OUTPUT_ROOT/test-arguments.txt"
+          xcodebuild -quiet test-without-building -xctestrun "$XCTESTRUN" \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath "$CI_OUTPUT_ROOT/DerivedData" \
+            -resultBundlePath "$CI_OUTPUT_ROOT/Tests.xcresult" \
+            -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+            "${test_args[@]}" || {
+              code=$?
+              echo 'failed=yes' >> "$GITHUB_OUTPUT"
+              [[ "$code" == 65 && "$RECOVERABLE" == true ]] || exit "$code"
+            }
+
+      - name: Collect shard structured results
+        id: structured
+        if: ${{ always() && steps.boot.outputs.failed != 'yes' }}
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun xcresulttool get test-results summary --path "$CI_OUTPUT_ROOT/Tests.xcresult" \
+            --compact > "$CI_OUTPUT_ROOT/test-summary.json"
+          xcrun xcresulttool get test-results tests --schema --path "$CI_OUTPUT_ROOT/Tests.xcresult" \
+            > "$CI_OUTPUT_ROOT/test-tree-schema.json"
+          xcrun xcresulttool get test-results tests --path "$CI_OUTPUT_ROOT/Tests.xcresult" \
+            --compact > "$CI_OUTPUT_ROOT/test-tree.json"
+          if [[ "${{ steps.run_tests.outputs.failed }}" == yes && "$RECOVERABLE" == true ]]; then
+            # The retry step and the aggregate validate both result sets.
+            exit 0
+          fi
+          python3 -m scripts.ios_ui_smoke verify-lane --lane "$TEST_LANE" \
+            --manifest "$CI_OUTPUT_ROOT/manifest.json" --tests-json "$CI_OUTPUT_ROOT/test-tree.json" \
+            --summary-json "$CI_OUTPUT_ROOT/test-summary.json" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Report original test failures
+        id: first_failure
+        if: ${{ always() && (steps.boot.outputs.failed == 'yes' || steps.run_tests.outputs.failed == 'yes' || steps.boot.outcome == 'failure' || steps.run_tests.outcome == 'failure' || steps.structured.outcome == 'failure') }}
+        timeout-minutes: 2
+        run: |
+          python3 -m scripts.ios_first_failure --summary "$CI_OUTPUT_ROOT/test-summary.json" \
+            --boot-log "$CI_OUTPUT_ROOT/test-boot.log" --boot-outcome "${{ steps.boot.outputs.failed == 'yes' && 'failure' || steps.boot.outcome }}" --execution-outcome "${{ steps.run_tests.outcome }}" \
+            --output "$CI_OUTPUT_ROOT/test-first-failures.json" --job-summary "$GITHUB_STEP_SUMMARY"
+
+      # Kept apart from ios-evidence-*, which the aggregate reads, and uploaded
+      # before any retry decision.
+      - name: Publish original failure evidence
+        id: original
+        if: ${{ always() && steps.first_failure.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 4
+        with:
+          name: ios-original-${{ github.run_attempt }}-${{ matrix.lane }}
+          path: |
+            ${{ env.CI_OUTPUT_ROOT }}/test-first-failures.json
+            ${{ env.CI_OUTPUT_ROOT }}/test-summary.json
+            ${{ env.CI_OUTPUT_ROOT }}/test-tree.json
+            ${{ env.CI_OUTPUT_ROOT }}/test-boot.log
+          if-no-files-found: error
+          retention-days: 14
+
+      # Preserve a partial bundle too when the test step reaches its time limit.
+      # A job terminated by the runner cannot execute any remaining steps.
+      - name: Archive failed UI test result
+        id: archive
+        if: ${{ always() && startsWith(matrix.lane, 'ui-') && steps.run_tests.outcome != 'skipped' && (steps.run_tests.outcome != 'success' || steps.run_tests.outputs.failed == 'yes' || steps.structured.outcome == 'failure') }}
+        timeout-minutes: 3
+        env:
+          MAX_ARCHIVE_BYTES: '262144000'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$CI_OUTPUT_ROOT"
+          if [[ ! -d Tests.xcresult ]]; then
+            echo "::notice::No Tests.xcresult was written."
+            exit 0
+          fi
+          tar -czf Tests.xcresult.tar.gz Tests.xcresult
+          if (( $(wc -c < Tests.xcresult.tar.gz) > MAX_ARCHIVE_BYTES )); then
+            echo "::warning::Compressed Tests.xcresult exceeds the upload limit."
+            exit 0
+          fi
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - name: Upload failed UI test result
+        if: ${{ always() && steps.archive.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 4
+        with:
+          name: ios-xcresult-${{ github.run_attempt }}-${{ matrix.lane }}
+          path: ${{ env.CI_OUTPUT_ROOT }}/Tests.xcresult.tar.gz
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+      # Runs only after the original evidence is published. The script rejects
+      # anything except a Class A diagnostic and leaves the job red.
+      - name: Execute one isolated retry
+        id: retry
+        if: ${{ success() && env.RECOVERABLE == 'true' && (steps.boot.outputs.failed == 'yes' || steps.run_tests.outputs.failed == 'yes') }}
+        timeout-minutes: ${{ matrix.lane == 'unit' && 40 || 45 }}
+        env:
+          ORIGIN: ${{ steps.boot.outputs.failed == 'yes' && 'boot' || 'tests' }}
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          XCTESTRUN: ${{ steps.products.outputs.xctestrun }}
+        run: python3 -m scripts.ios_recovery retry
+
+      - name: Delete retry simulator
+        if: ${{ always() && steps.retry.outputs.udid != '' }}
+        timeout-minutes: 3
+        env:
+          RETRY_UDID: ${{ steps.retry.outputs.udid }}
+        run: |
+          xcrun simctl shutdown "$RETRY_UDID" 2>/dev/null || true
+          xcrun simctl delete "$RETRY_UDID"
+
+      - name: Upload shard test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 4
+        with:
+          name: ios-evidence-${{ github.run_attempt }}-${{ matrix.lane }}
+          path: |
+            ${{ env.CI_OUTPUT_ROOT }}/test-*.json
+            ${{ env.CI_OUTPUT_ROOT }}/manifest.json
+            ${{ env.CI_OUTPUT_ROOT }}/test-boot.log
+            ${{ env.CI_OUTPUT_ROOT }}/uikit-observation.log
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Delete shard-owned simulator
+        if: ${{ always() && steps.simulator.outputs.udid != '' }}
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
+          xcrun simctl delete "$SIMULATOR_UDID"
+
+      # The downloadable job log retains this JSONL separately from required evidence.
+      - name: Record UI lane load samples
+        if: ${{ !cancelled() && startsWith(matrix.lane, 'ui-') && env.CI_OUTPUT_ROOT != '' }}
+        shell: bash
+        run: |
+          python3 -m scripts.ios_lane_load finish "$CI_OUTPUT_ROOT" 2>/dev/null || echo 'BEID_UI_LOAD {"sampling_error":1}'
+
+  ios-simulator:
+    name: ${{ matrix.context }}
+    strategy:
+      matrix:
+        context:
+          - iOS simulator
+          - iOS simulator (inactive)
+        exclude:
+          - context: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || github.event.action == 'ready_for_review' || github.event.action == 'labeled' && (github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'release/1.1.0' && github.event.label.name == 'ci:gate-ui')) && 'iOS simulator (inactive)' || 'iOS simulator' }}
+    needs: [changes, plan, build, tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Record inactive PR event
+        if: ${{ matrix.context == 'iOS simulator (inactive)' }}
+        run: echo 'This PR event requests no iOS tests.' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: ${{ matrix.context == 'iOS simulator' }}
+        with:
+          ref: ${{ needs.plan.outputs.previous && github.event.pull_request.base.sha || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Download structured test evidence
+        if: ${{ matrix.context == 'iOS simulator' && needs.plan.outputs.run == 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ios-evidence-*
+          merge-multiple: false
+          path: ${{ runner.temp }}/ios-evidence
+
+      - name: Verify all job results and execution ledger
+        if: ${{ always() && matrix.context == 'iOS simulator' }}
+        shell: bash
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ios-evidence"
+          printf '%s\n' "$NEEDS_JSON" > "$RUNNER_TEMP/ios-needs.json"
+          python3 -m scripts.ios_ui_smoke aggregate --event-name "$EVENT_NAME" --full-ui-set "$FULL_UI_SET" \
+            --needs-json "$RUNNER_TEMP/ios-needs.json" --evidence-root "$RUNNER_TEMP/ios-evidence" \
+            --attempt "$GITHUB_RUN_ATTEMPT" --sha "$EXPECTED_SHA" --summary "$GITHUB_STEP_SUMMARY"
+
+  selection-shadow:
+    name: Compare proposed UI test selection
+    # Independent of the required iOS check and all test invocations.
+    needs: [changes, plan, build, tests]
+    if: ${{ always() && needs.plan.outputs.mode == 'full' && needs.build.result == 'success' && needs.plan.outputs.full_ui_set == 'all' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Download full test evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ios-evidence-*
+          merge-multiple: false
+          path: ${{ runner.temp }}/ios-evidence
+
+      - name: Compare proposed selection with executed tests
+        shell: bash
+        env:
+          CHANGE_INPUT: ${{ needs.changes.outputs.shadow_paths }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BUILD_ATTEMPT: ${{ needs.build.outputs.evidence_attempt }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$CHANGE_INPUT" > "$RUNNER_TEMP/changed-paths.json"
+          python3 -m scripts.ios_ui_selection_shadow --evidence "$RUNNER_TEMP/ios-evidence" \
+            --changes "$RUNNER_TEMP/changed-paths.json" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --build-attempt "$BUILD_ATTEMPT" --sha "$EXPECTED_SHA" --base-sha "$BASE_SHA" > "$RUNNER_TEMP/ui-selection.json"
+
+      - name: Upload proposed selection and comparison
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-ui-selection-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ui-selection.json
+          if-no-files-found: error
+          retention-days: 14

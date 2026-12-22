@@ -156,7 +156,7 @@ feature を追加または shared へ移す PR は、Android と iOS の product
 6. Swift Export module 名を `BeidSharedKit` とし、iOS arm64 と iOS Simulator arm64 を対象にする。
 7. `ios/project.yml` に Xcode build phase を定義する。生成済み `.xcodeproj` を直接編集しない。
 8. build phase は Android Gradle root から `:shared:embedSwiftExportForXcode` を実行する。
-9. `cd ios && xcodegen generate` で project を再生成する。
+9. [iOS の手順](../ios/README.md#build--run)に従って固定版 XcodeGen を準備し、リポジトリ直下で `scripts/xcodegen_generate_checked.sh` を実行する。
 10. Swift 側から walking-skeleton API を呼び、値と runtime type が `BeidSharedKit` 由来であることを test する。
 
 Swift Export の生成物は derived artifact です。手で編集せず、runtime authority として commit しません。API review 用 snapshot を置く場合も、fresh generation と一致することを CI で検査し、snapshot を実行時依存にはしません。
@@ -194,7 +194,7 @@ test -d shared/build/SwiftExport
 
 Xcode build が **Build BeidSharedKit** phase で Swift Export を新規生成し、iOS app と tests が `BeidSharedKit` を import できれば完了です。
 
-`compile-fixtures/` は walking-skeleton authoring の完了条件ではなく、該当する shared/native 境界を変更する PR で実行する手動 gate です。存在しない shared symbol、古い module 名、production の shared caller を壊す one-shot patch を disposable checkout へ適用し、各 fixture が指定する diagnostic を確認します。negative fixture の定期 CI gate 化は Issue #110 へ意図的に延期されており、現行 CI はこれらを実行しません。
+`compile-fixtures/` は walking-skeleton authoring の完了条件ではなく、該当する shared/native 境界を変更する PR で実行する手動 gate です。存在しない shared symbol、古い module 名、production の shared caller を壊す one-shot patch を disposable checkout へ適用し、各 fixture が指定する diagnostic を確認します。negative fixture の定期 CI gate 化は行われておらず、現行 CI はこれらを実行しません。fixture は手動のままで、追跡する open な Issue はありません（#110 は close 済み）。
 
 ## 4. 一つの family を移す
 

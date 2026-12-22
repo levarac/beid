@@ -11,7 +11,7 @@ import Foundation
 /// Sub-slice 2a wired this to `.pendingConnect` the instant `.recording`
 /// begins (state only). Sub-slice 2b drives the rest:
 /// `.connecting`/`.awaitingApproval`/`.bound`/`.failed`, via the connect+
-/// binding interstitial (`EventBindingSheetView`) and
+/// binding interstitial (the removed binding sheet) and
 /// `SensingCoordinator`'s binding methods. See `BindingRecord`
 /// (`Persistence/BindingRecord.swift`) for what `.bound` carries.
 enum EventBindingState: Equatable {
@@ -22,7 +22,7 @@ enum EventBindingState: Equatable {
   case bound(BindingRecord)
   /// `retryable` is `false` only when retrying cannot succeed (today only
   /// the ERC-6492 smart-wallet result, beid#382); the sheet then offers
-  /// Close instead of Try Again. A non-retryable failure is also sticky for
+  /// Close instead of Try again. A non-retryable failure is also sticky for
   /// the rest of the session: `SensingCoordinator.declineBinding()` leaves
   /// it in place and `ScanFlowView` only re-presents the sheet from
   /// `.pendingConnect`, so it is not re-offered until the session ends
@@ -37,6 +37,8 @@ enum EventBindingState: Equatable {
 /// this immediately to pick failure copy, then discards it.
 enum BindingCompletionResult: Equatable {
   case bound(BindingRecord)
+  /// Verification succeeded and the local write failed. The attempt can be retried.
+  case persistenceFailed
   /// The wallet signature is ERC-6492-shaped (ends with the 32-byte magic
   /// suffix) — beid does not support smart-contract wallets yet (beid#359).
   /// Retrying can never succeed for this reason; the caller must not imply

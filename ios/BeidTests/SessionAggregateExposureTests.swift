@@ -16,6 +16,89 @@ import XCTest
 /// fields this property surfaces.
 @MainActor
 final class SessionAggregateExposureTests: XCTestCase {
+  func testSilentDeviceExpiresButEarlierWindowObservationsRemain() {
+    let coordinator = makeCoordinator()
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
+    let clock = { now }
+    let id = DetectionFixture.displayId(device: 0)
+    coordinator.startSensing(eventCode: "TEST-EXPIRY")
+    XCTAssertNil(coordinator.recentlyDetectedDeviceCount(at: clock()))
+    coordinator.handleDetection(enin: 6_000_000, rpid: "peer", detectedDisplayId: id, observedAt: clock())
+    now += 299
+    XCTAssertEqual(coordinator.currentlyDetectedDisplayIDs(at: clock()), [id])
+    XCTAssertEqual(coordinator.recentlyDetectedDeviceCount(at: clock()), 1)
+    now += 1
+    XCTAssertTrue(coordinator.currentlyDetectedDisplayIDs(at: clock()).isEmpty)
+    XCTAssertEqual(coordinator.recentlyDetectedDeviceCount(at: clock()), 0)
+    XCTAssertEqual(coordinator.devicesVerified, 1)
+    XCTAssertEqual(coordinator.sessionAggregate?.deviceCount, 1)
+    XCTAssertEqual(coordinator.sessionAggregate?.windowCount, 1)
+    XCTAssertEqual(coordinator.sessionAggregate?.windowAt(index: 0)?.windowIndex, 6_000_000)
+    XCTAssertEqual(coordinator.sessionAggregate?.windowAt(index: 0)?.peerCount, 1)
+    XCTAssertEqual(coordinator.sessionAggregate?.windowAt(index: 0)?.observationCount, 1)
+    coordinator.handleDetection(enin: 6_000_000, rpid: "peer", detectedDisplayId: id, observedAt: clock())
+    XCTAssertEqual(coordinator.currentlyDetectedDisplayIDs(at: clock()), [id])
+  }
+
+  func testSignalUpdatesRefreshOnlyTheirDeviceAndOldUpdatesCannotRewindExpiry() {
+    let coordinator = makeCoordinator()
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let first = DetectionFixture.displayId(device: 0)
+    let second = DetectionFixture.displayId(device: 1)
+    coordinator.startSensing(eventCode: "TEST-SIGNAL-EXPIRY")
+    coordinator.handleDetection(enin: 6_000_000, rpid: "first", detectedDisplayId: first, observedAt: start)
+    coordinator.handleDetection(enin: 6_000_000, rpid: "second", detectedDisplayId: second, observedAt: start)
+    coordinator.handleSignalStrength(rssi: -60, detectedDisplayId: first, at: start + 20)
+    coordinator.handleSignalStrength(rssi: -60, detectedDisplayId: first, at: start + 1)
+    XCTAssertEqual(coordinator.currentlyDetectedDisplayIDs(at: start + 300), [first])
+    XCTAssertEqual(coordinator.currentlyDetectedDisplayIDs(at: start + 319), [first])
+    XCTAssertTrue(coordinator.currentlyDetectedDisplayIDs(at: start + 320).isEmpty)
+    XCTAssertEqual(coordinator.sessionAggregate?.deviceCount, 2)
+    coordinator.reset()
+    XCTAssertTrue(coordinator.currentlyDetectedDisplayIDs(at: start + 20).isEmpty)
+    XCTAssertNil(coordinator.recentlyDetectedDeviceCount(at: start + 20))
+  }
+
+  func testHeardDeviceWithUnusableRSSIStillRefreshesItsDisplayLifetime() {
+    let coordinator = makeCoordinator()
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let id = DetectionFixture.displayId(device: 0)
+    coordinator.startSensing(eventCode: "TEST-UNMEASURED-EXPIRY")
+    coordinator.handleDetection(enin: 6_000_000, rpid: "peer", detectedDisplayId: id, observedAt: start)
+    coordinator.handleSignalStrength(rssi: 0, detectedDisplayId: id, at: start + 29)
+    XCTAssertEqual(coordinator.currentlyDetectedDisplayIDs(at: start + 328), [id])
+    XCTAssertTrue(coordinator.currentlyDetectedDisplayIDs(at: start + 329).isEmpty)
+    XCTAssertEqual(coordinator.sessionAggregate?.windowAt(index: 0)?.peerCount, 1)
+  }
+
+  func testSilentDeviceDimsAtThirtySecondsAndReappearsBright() {
+    let coordinator = makeCoordinator()
+    // Start just before a window boundary: it must not expire the node.
+    var now = Date(timeIntervalSince1970: 1_800_000_299)
+    let clock = { now }
+    let id = DetectionFixture.displayId(device: 0)
+    coordinator.startSensing(eventCode: "TEST-DIMMING")
+    coordinator.handleDetection(enin: 6_000_000, rpid: "peer", detectedDisplayId: id, observedAt: clock())
+    now += 29.999
+    XCTAssertFalse(coordinator.isDetectedDeviceDimmed(id, at: clock()))
+    XCTAssertEqual(coordinator.currentlyDetectedDisplayIDs(at: clock()), [id])
+    now += 0.001
+    XCTAssertTrue(coordinator.isDetectedDeviceDimmed(id, at: clock()))
+    XCTAssertEqual(coordinator.currentlyDetectedDisplayIDs(at: clock()), [id])
+    now += 269.999
+    XCTAssertEqual(coordinator.currentlyDetectedDisplayIDs(at: clock()), [id])
+    now += 0.001
+    XCTAssertTrue(coordinator.currentlyDetectedDisplayIDs(at: clock()).isEmpty)
+    coordinator.handleSignalStrength(rssi: -60, detectedDisplayId: id, at: clock())
+    XCTAssertEqual(coordinator.currentlyDetectedDisplayIDs(at: clock()), [id])
+    XCTAssertFalse(coordinator.isDetectedDeviceDimmed(id, at: clock()))
+    now += 30
+    XCTAssertTrue(coordinator.isDetectedDeviceDimmed(id, at: clock()))
+    coordinator.handleDetection(enin: 6_000_002, rpid: "peer", detectedDisplayId: id, observedAt: clock())
+    XCTAssertFalse(coordinator.isDetectedDeviceDimmed(id, at: clock()))
+    XCTAssertEqual(coordinator.devicesVerified, 1)
+  }
+
   private func makeCoordinator() -> SensingCoordinator {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("session-aggregate-test-\(UUID().uuidString)", isDirectory: true)
@@ -110,6 +193,32 @@ final class SessionAggregateExposureTests: XCTestCase {
     XCTAssertEqual(Int(aggregate?.windowCount ?? -1), 3)
     XCTAssertEqual(aggregate?.windowAt(index: 0)?.windowIndex, 1)
     XCTAssertEqual(aggregate?.windowAt(index: 2)?.windowIndex, 3)
+  }
+
+  func testOneLiveDeviceReachesPastAndCurrentBarsBeforeSealing() throws {
+    let coordinator = makeCoordinator()
+    coordinator.startSensing(eventCode: "TEST-LIVE-BARS")
+    let id = DetectionFixture.displayId(device: 0)
+    for enin in 6_000_000...6_000_002 {
+      let now = Date(timeIntervalSince1970: TimeInterval(enin * 300 + 17))
+      coordinator.handleDetection(
+        enin: enin, rpid: DetectionFixture.rotatingRpid(device: 0, enin: enin),
+        detectedDisplayId: id, observedAt: now
+      )
+      let aggregate = try XCTUnwrap(coordinator.sessionAggregate)
+      XCTAssertEqual(aggregate.deviceCount, 1)
+      XCTAssertEqual(aggregate.windowCount, Int32(enin - 6_000_000 + 1))
+      for index in 0..<aggregate.windowCount {
+        let window = try XCTUnwrap(aggregate.windowAt(index: index))
+        XCTAssertEqual(Int64(window.windowIndex), 6_000_000 + Int64(index))
+        XCTAssertEqual(window.peerCount, 1)
+      }
+    }
+    let now = Date(timeIntervalSince1970: 1_800_000_617)
+    let bars = SensingWindowBars(aggregate: coordinator.sessionAggregate, now: now)
+    XCTAssertEqual(bars.slotPeerCounts, [nil, nil, nil, 1, 1, 1])
+    let next = SensingWindowBars(aggregate: coordinator.sessionAggregate, now: now + 300)
+    XCTAssertEqual(next.slotPeerCounts, [nil, nil, 1, 1, 1, nil])
   }
 
   func testFirstLiveObservationSuppliesWindowAndDisplayOnlySensingData() {

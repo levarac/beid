@@ -107,9 +107,10 @@ You will not use any trade mark, service mark, trade name, logo of ConsenSys or 
 If you have any questions, comments or interest in pursuing any other use cases, please reach out to us at metamask.license@consensys.net.
 ```
 
-### Barnard 0.9.2
+### Barnard
 
-Source: [Barnard 0.9.2 license](https://github.com/levarac/barnard/blob/61e2f0bacde14d78b18278bf743f587380f76cba/LICENSE).
+iOS and the macOS lab tool use [Barnard 0.10.0](https://github.com/levarac/barnard/blob/ffca230b4bfb1611b7f857cfaff3d9c3112b538d/LICENSE).
+Android uses [Barnard 0.9.2](https://github.com/levarac/barnard/blob/61e2f0bacde14d78b18278bf743f587380f76cba/LICENSE).
 
 ```text
 MIT License

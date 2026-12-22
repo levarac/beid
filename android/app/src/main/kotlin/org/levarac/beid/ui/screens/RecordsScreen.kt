@@ -6,22 +6,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.Instant
@@ -32,8 +36,12 @@ import java.util.UUID
 import org.levarac.beid.R
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
+import org.levarac.beid.persistence.SigilPresenceStore
+import org.levarac.beid.shared.sigil.SigilInput
 import org.levarac.beid.ui.designsystem.BeidMetricRow
 import org.levarac.beid.ui.designsystem.BeidPanel
+import org.levarac.beid.ui.designsystem.RecordSigilPlacement
+import org.levarac.beid.ui.designsystem.RecordSigilSlot
 import org.levarac.beid.ui.designsystem.BeidSecondaryButton
 import org.levarac.beid.ui.designsystem.BeidStatusPill
 import org.levarac.beid.ui.theme.BeidAppTheme
@@ -48,6 +56,7 @@ object RecordsScreenTestTags {
     const val EMPTY_STATE = "records_empty_state"
     const val TODAY_BUTTON = "records_today_button"
     fun recordRow(id: UUID): String = "records_row_$id"
+    fun recordSigil(id: UUID): String = "records_row_sigil_$id"
 }
 
 /** Read-only row model shared by the production mapper and UI fixtures. */
@@ -96,8 +105,13 @@ fun ProofRecord.toRecordListItem(): RecordListItem = RecordListItem(
  *
  * **Stated scope reductions** (mirrors the precedent iOS's own
  * `PastEventsView.swift` doc comment sets for its own reduced slice):
- * - No grouping by event and no artwork/gradient. The separate Today entry
- *   added by #342 remains available without changing these read-only rows.
+ * - No grouping by event. The separate Today entry added by #342 remains
+ *   available without changing these read-only rows.
+ * - Artwork only for a selected event's records (beid#722): there each row
+ *   leads with its session's Sigil, as iOS `EventDetailView` draws
+ *   `.eventDetailRow` with `isDeviceRecord` (integration/ios-1.1.1). The full
+ *   list under Account is iOS `PastEventsView`, which draws none, so
+ *   [sigilInput] is `null` there.
  * - Production rows use the optional name retained at verified join. Older
  *   records and joins without a name keep their event-code presentation.
  * - Production signature status is mapped from [ProofRecord.hasSelfProof]/
@@ -115,10 +129,10 @@ fun ProofRecord.toRecordListItem(): RecordListItem = RecordListItem(
  * component, but as of this slice it has no other caller and its `icon`
  * parameter requires an `ImageVector` from a `material-icons` artifact not
  * currently on `:app`'s classpath — adding that dependency was out of this
- * slice's authorized file list. The empty state below instead reuses the
- * plain, centered `Text` idiom iOS's own `PastEventsView` already uses for
- * this exact case (no icon), rather than inventing new UI or an
- * unauthorized dependency change.
+ * slice's authorized file list. The empty state below instead uses plain
+ * `Text` with no icon, leading-aligned like its title, as iOS's
+ * `PastEventsView` and `DailySummaryView` empty states are, rather than
+ * inventing new UI or an unauthorized dependency change.
  *
  * **Tap-to-detail** (beid#122): each row is clickable and navigates to
  * [RecordDetailScreen] carrying the tapped [ProofRecord.id], via
@@ -130,11 +144,16 @@ fun RecordsScreen(
     records: List<RecordListItem>,
     onOpenToday: () -> Unit = {},
     onOpenDetail: (UUID) -> Unit = {},
+    /** beid#722: non-null only for a selected event's records; returns `null` for the neutral ring. */
+    sigilInput: ((UUID) -> SigilInput?)? = null,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BeidTheme.colors.surfaceCanvas)
+            // A pushed route with no Scaffold: clear the system bars edge-to-edge
+            // windows draw under, keeping the canvas behind them.
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = BeidSpacing.pageMargin)
             .padding(vertical = BeidSpacing.l),
         verticalArrangement = Arrangement.spacedBy(BeidSpacing.l),
@@ -166,8 +185,6 @@ fun RecordsScreen(
                     text = stringResource(R.string.records_empty_message),
                     style = MaterialTheme.typography.bodyLarge,
                     color = BeidTheme.colors.textSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         } else {
@@ -179,7 +196,7 @@ fun RecordsScreen(
                 contentPadding = PaddingValues(bottom = BeidSpacing.l),
             ) {
                 items(records, key = { it.id.toString() }) { record ->
-                    RecordRow(record, onClick = { onOpenDetail(record.id) })
+                    RecordRow(record, onClick = { onOpenDetail(record.id) }, sigilInput = sigilInput)
                 }
             }
         }
@@ -191,36 +208,57 @@ internal val recordDateFormatter: DateTimeFormatter =
     DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
 
 @Composable
-private fun RecordRow(record: RecordListItem, onClick: () -> Unit) {
-    val displayLabel = record.displayLabel
+private fun RecordRow(record: RecordListItem, onClick: () -> Unit, sigilInput: ((UUID) -> SigilInput?)? = null) {
     BeidPanel(
         modifier = Modifier
             .clickable(onClick = onClick)
             .testTag(RecordsScreenTestTags.recordRow(record.id)),
     ) {
-        Text(
-            text = displayLabel,
-            style = MaterialTheme.typography.titleMedium,
-            color = BeidTheme.colors.textPrimary,
-            modifier = Modifier.semantics {
-                contentDescription = if (displayLabel == record.eventLabel) {
-                    displayLabel
-                } else {
-                    "$displayLabel. ${record.eventLabel}"
-                }
-            },
-        )
-        Text(
-            text = recordDateFormatter.format(record.createdAt),
-            style = MaterialTheme.typography.bodyMedium,
-            color = BeidTheme.colors.textSecondary,
-        )
-        BeidMetricRow(
-            label = stringResource(R.string.event_join_peers_verified_label),
-            value = record.peersVerified.toString(),
-        )
-        signatureStatusPill(record)
+        if (sigilInput == null) {
+            RecordRowContent(record)
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BeidSpacing.m),
+            ) {
+                RecordSigilSlot(
+                    input = sigilInput(record.id),
+                    placement = RecordSigilPlacement.EventDetailRow,
+                    modifier = Modifier.testTag(RecordsScreenTestTags.recordSigil(record.id)),
+                    isDeviceRecord = true,
+                )
+                Column(Modifier.weight(1f)) { RecordRowContent(record) }
+            }
+        }
     }
+}
+
+/** The row's text, metric and pill; shared by the plain and the Sigil-led row. */
+@Composable
+private fun RecordRowContent(record: RecordListItem) {
+    val displayLabel = record.displayLabel
+    Text(
+        text = displayLabel,
+        style = MaterialTheme.typography.titleMedium,
+        color = BeidTheme.colors.textPrimary,
+        modifier = Modifier.semantics {
+            contentDescription = if (displayLabel == record.eventLabel) {
+                displayLabel
+            } else {
+                "$displayLabel. ${record.eventLabel}"
+            }
+        },
+    )
+    Text(
+        text = recordDateFormatter.format(record.createdAt),
+        style = MaterialTheme.typography.bodyMedium,
+        color = BeidTheme.colors.textSecondary,
+    )
+    BeidMetricRow(
+        label = stringResource(R.string.event_join_peers_verified_label),
+        value = record.peersVerified.toString(),
+    )
+    signatureStatusPill(record)
 }
 
 @Composable
@@ -237,7 +275,7 @@ private fun signatureStatusPill(record: RecordListItem) {
  * Constructs (via [RecordsViewModel.Factory]) and remembers the screen's
  * [RecordsViewModel], scoped to the current
  * [androidx.lifecycle.ViewModelStoreOwner] (`MainActivity`) — same split as
- * [EventJoinRoute]/[AccountRoute].
+ * [HomeRoute]/[AccountRoute].
  */
 @Composable
 fun RecordsRoute(
@@ -245,6 +283,7 @@ fun RecordsRoute(
     onOpenToday: () -> Unit,
     onOpenDetail: (UUID) -> Unit,
     eventGroupAnchorId: UUID? = null,
+    sigilPresenceStore: SigilPresenceStore? = null,
 ) {
     val viewModel: RecordsViewModel = viewModel(factory = RecordsViewModel.Factory(proofRecordStore))
     val records by viewModel.records.collectAsState()
@@ -253,6 +292,7 @@ fun RecordsRoute(
             .map(ProofRecord::toRecordListItem),
         onOpenToday = onOpenToday,
         onOpenDetail = onOpenDetail,
+        sigilInput = if (eventGroupAnchorId != null) sigilPresenceStore.sigilLookup() else null,
     )
 }
 

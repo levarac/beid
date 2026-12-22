@@ -23,6 +23,8 @@ enum DS {
   // each mapped onto one primitive; several roles may share a primitive.
   // Views use tier 2 only. Roles and allowed uses are in DESIGN.md §5.
   enum Color {
+    /// Match the system inset-grouped list through the sheet and pinned footer.
+    static let accountBackground = SwiftUI.Color(uiColor: .systemGroupedBackground)
     /// Page ground of every screen. Library `bg`.
     static let surfaceCanvas = SwiftUI.Color(.bg)
     /// Primary text and marks (icons, neutral dots) on the page ground.
@@ -39,9 +41,9 @@ enum DS {
     static let surfaceTile = SwiftUI.Color(.tile)
     /// "Detected" bars in charts. Library `chart-muted`.
     static let chartDetected = SwiftUI.Color(.chartMuted)
-    /// Secondary text on an ink ground. Library `on-ink/sub`.
+    /// Secondary text and past windows with detections on ink. Library `on-ink/sub`.
     static let textSecondaryOnInk = SwiftUI.Color(.onInkSub)
-    /// Dividers, graph rings and future-window bars on an ink ground.
+    /// Dividers, graph rings and empty or future window bars on ink.
     /// Library `on-ink/line`.
     static let strokeHairlineOnInk = SwiftUI.Color(.onInkLine)
     /// Detected-only (idle) graph nodes on an ink ground. Library
@@ -58,15 +60,23 @@ enum DS {
     /// Label on an `actionInverse` fill. Library `ink`.
     static let labelOnActionInverse = SwiftUI.Color(.ink)
     /// Active / on. An indicator dot paired with a text label on the page
-    /// ground; text only on an ink ground (DESIGN.md §5). Library
-    /// `semantic/green`.
+    /// ground; text only on an ink ground (DESIGN.md §5). The one exception
+    /// is the Now state card, which may fill with it (`NowStateCard`,
+    /// DESIGN.md "Now guidance exception"); text on that fill is ink.
+    /// Library `semantic/green`.
     static let statusOn = SwiftUI.Color(.semanticGreen)
-    /// Verifying / pending. Same restriction as `statusOn`. Library
+    /// Verifying / pending; on the Now card, "your attention is needed".
+    /// Same restriction and exception as `statusOn`. Library
     /// `semantic/amber`.
     static let statusPending = SwiftUI.Color(.semanticAmber)
-    /// Destructive / off. Same restriction as `statusOn`. Library
-    /// `semantic/red`.
+    /// Destructive / off. Same restriction and exception as `statusOn`.
+    /// Library `semantic/red`.
     static let statusOff = SwiftUI.Color(.semanticRed)
+  }
+
+  enum Opacity {
+    /// Retained radar nodes that have not been heard recently (#855).
+    static let radarSilentNode: Double = 0.45
   }
 
   // MARK: - Space
@@ -121,6 +131,9 @@ enum DS {
     static let statusDot: CGFloat = 8
     /// Flat 2b 05 Sensing radar field, 362 pt in the Figma frame.
     static let radarField: CGFloat = 362
+    /// Compact field inside the bounded live-session panel (beid#883).
+    /// Radar geometry still scales from the original 362-point field.
+    static let liveSessionRadarField: CGFloat = 240
     /// Flat 2b 05 graph ring path diameters, measured from the 362 pt SVG.
     static let radarRingInner: CGFloat = 133.22
     static let radarRingMiddle: CGFloat = 233.12
@@ -138,8 +151,8 @@ enum DS {
     static let sensingSealedSigil: CGFloat = 300
     /// Flat 2b 09 Proof Detail artwork slot (node 204:36).
     static let proofDetailSigil: CGFloat = 200
-    /// `ProofCardView`'s circular per-proof gradient avatar diameter.
-    static let proofCardArtwork: CGFloat = 76
+    /// Saved-record artwork in the two-column Records grid.
+    static let recordsGridSigil: CGFloat = 104
     /// Legacy detail gradient-avatar diameter, superseded by
     /// `proofDetailSigil` in frame 09.
     static let itemDetailArtwork: CGFloat = 190
@@ -176,8 +189,6 @@ enum DS {
     static let compactPrimaryButtonMinHeight: CGFloat = 52
     /// `Button/Primary` Size=Small width (Home's Scan).
     static let compactPrimaryButtonWidth: CGFloat = 140
-    /// Numbered badge diameter for step lists (`BeidNumberedStepList`).
-    static let stepBadge: CGFloat = 28
   }
 
   // MARK: - Layout
@@ -185,14 +196,20 @@ enum DS {
   // Readable-width limits for adaptive iPad layouts. Compact width keeps the
   // screen's existing edge-to-edge treatment; regular width uses these caps.
   enum Layout {
+    /// Space between an inline utility navigation bar and its content.
+    static let utilityContentTopInset: CGFloat = Space.m
     /// Maximum readable width for state screens and their primary CTA.
     static let stateContentMaxWidth: CGFloat = 600
     /// Maximum width for collection content in regular horizontal size classes.
     static let collectionContentMaxWidth: CGFloat = 960
+    /// Keeps the two-column records grid readable on larger screens.
+    static let recordsContentMaxWidth: CGFloat = 680
     /// Minimum proof-card width for regular-width collection grids.
     static let regularGridCardMinimumWidth: CGFloat = 260
     /// Minimum proof-card width for compact-width collection grids.
     static let compactGridCardMinimumWidth: CGFloat = 150
+    /// Minimum nearby event card width; Now computes its card columns from it.
+    static let nearbyCardMinimumWidth: CGFloat = 260
   }
 
   /// Measured against the 402 × 874 Flat 2b onboarding exports (nodes
@@ -239,6 +256,9 @@ enum DS {
   // else. The three families are bundled with the app (#629); their
   // PostScript names appear only in `Library`.
   enum Font {
+    static let sendingSymbol = SwiftUI.Font.largeTitle
+    static let sendingTitle = SwiftUI.Font.title.bold()
+    static let accessibleSendingTitle = SwiftUI.Font.title3.bold()
 
     /// One Flat 2b Library text style: the bundled face, its base size at
     /// the default content size, and the settings §6's ramp table records
@@ -304,9 +324,9 @@ enum DS {
       /// and — deliberately — whenever the requested line height is below
       /// the face's own: `lineSpacing` is additive and
       /// `NSParagraphStyle.lineSpacing` "is always nonnegative", so there is
-      /// no supported way to tighten a line box on iOS 17–25. On iOS 26+,
-      /// the full-style modifier uses `lineHeight(.exact(points:))` for
-      /// Display's 100% line height instead — see §6 and #661.
+      /// no supported way to tighten a line box this way. The full-style
+      /// modifier uses `lineHeight(.exact(points:))` for Display's 100% line
+      /// height instead — see §6 and #661.
       func lineSpacing(atPointSize pointSize: CGFloat) -> CGFloat {
         guard
           let lineHeight,
@@ -441,13 +461,17 @@ enum DS {
 
     /// One per screen. Large screen title. `Display/46`.
     static let screenTitle = Library.display46.font
-    /// Section and state titles (e.g. "Sensing automatically"). `Title/19`.
+    /// Section and state titles (e.g. "Sensing paused"). `Title/19`.
     static let sectionTitle = Library.title19.font
     /// Card and row titles (e.g. event name on a proof card). The Library's
     /// `Row/List` title, `Title/17`.
     static let cardTitle = Library.title17.font
     /// Body copy. `Body/15`.
     static let body = Library.body15.font
+
+    /// The decorative Bluetooth device and status glyphs are SF Symbols.
+    static let bluetoothEndpointSymbol = SwiftUI.Font.system(size: 32)
+    static let bluetoothStateSymbol = SwiftUI.Font.system(size: 28, weight: .medium)
     /// Supporting copy under titles. `Body/13`.
     static let supporting = Library.body13.font
     /// Metadata: dates, counts, fine print. `Body/13`, deliberately the
@@ -525,8 +549,8 @@ extension View {
   /// settings above. Prefer this modifier when a screen is being built to
   /// the Library.
   ///
-  /// Line height uses additive `lineSpacing` on iOS 17–25. On iOS 26+,
-  /// Display's 100% line height uses the exact-height API — see #661.
+  /// Line height uses additive `lineSpacing`; Display's 100% line height
+  /// uses the exact-height API — see #661.
   /// Tracking and line height scale with Dynamic Type: both are computed
   /// at the scaled point size, not the base size.
   func beidTextStyle(_ style: DS.Font.Style) -> some View {
@@ -556,9 +580,8 @@ private struct BeidTextStyleModifier: ViewModifier {
       .lineSpacing(style.lineSpacing(atPointSize: scaledSize))
       .textCase(style.isUppercase ? .uppercase : nil)
 
-    if #available(iOS 26.0, *), style.lineHeight == 1.0 {
-      // #661: align Display to the spec where iOS allows exact line height,
-      // unlike the iOS 26 glass branches removed by #630.
+    if style.lineHeight == 1.0 {
+      // #661: align Display to the spec with exact line height.
       styled.lineHeight(.exact(points: scaledSize))
     } else {
       styled

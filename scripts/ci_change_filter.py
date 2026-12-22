@@ -13,6 +13,8 @@ import pathlib
 import sys
 from typing import Iterable
 
+ANDROID_APP_SOURCE_PREFIX = "android/app/src/"
+
 
 def _is_documentation(path: str) -> bool:
     normalized = path[2:] if path.startswith("./") else path
@@ -32,6 +34,24 @@ LAB_CLI_PREFIX = "tools/beid-lab-cli/"
 # android/app/build.gradle.kts includes this iOS directory as a JVM test
 # resource root, alongside shared/src/commonTest/fixtures (already shared/).
 ANDROID_VENUE_FIXTURE_PREFIX = "ios/BeidTests/Fixtures/venue-bundle-conformance/"
+
+# The deferred unit suites exercise native and shared sensing, report
+# submission, proof persistence, and venue verification. Only known UI and
+# CI-selection paths may retain smoke for an iOS-affecting PR.
+IOS_SMOKE_PREFIXES = (
+    "ios/Beid/Assets.xcassets/",
+    "ios/Beid/DesignSystem/",
+    "ios/Beid/Views/",
+    "ios/BeidUITests/",
+    "scripts/tests/",
+)
+IOS_SMOKE_FILES = {
+    ".github/workflows/pr-ci-ios-macos.yml",
+    "ios/Beid/DesignSystem.swift",
+    "ios/ci/ui-smoke-tests.txt",
+    "scripts/ci_change_filter.py",
+    "scripts/ios_ui_smoke.py",
+}
 
 
 def _is_lab_cli(path: str) -> bool:
@@ -117,20 +137,51 @@ def classify(files: Iterable[str]) -> dict[str, bool]:
     return result
 
 
+def _malformed_path(path: str) -> bool:
+    return (not path or path.startswith("/")
+            or any(part in {"", ".", ".."} for part in path.split("/"))
+            or any(ord(char) < 32 for char in path))
+
+
 def _affects_ios(path: str) -> bool:
     normalized = path[2:] if path.startswith("./") else path
-    if (not normalized or normalized.startswith("/")
-            or any(part in {"", ".", ".."} for part in normalized.split("/"))
-            or any(ord(char) < 32 for char in normalized)):
+    if _malformed_path(normalized):
         return True
     if _is_force_all(normalized):
         return True
     # No app/src input is currently read by the build scripts at configuration
     # time. If one is introduced, classify it as a build input before this rule.
-    if normalized.startswith("android/app/src/"):
+    if normalized.startswith(ANDROID_APP_SOURCE_PREFIX):
         return False
     if _is_documentation(normalized) or _is_lab_cli(normalized):
         return False
+    return True
+
+
+def _requires_full_ios(path: str) -> bool:
+    normalized = path[2:] if path.startswith("./") else path
+    if _malformed_path(normalized):
+        return True
+    if not _affects_ios(normalized) or normalized in IOS_SMOKE_FILES:
+        return False
+    return not normalized.startswith(IOS_SMOKE_PREFIXES)
+
+
+def safe_ios_reuse_changes(files: object) -> bool:
+    """Prove an entire GitHub compare delta is independent of an iOS run."""
+    if not isinstance(files, list) or not 0 < len(files) < 300:
+        return False
+    for entry in files:
+        if not isinstance(entry, dict) or entry.get("status") not in ("added", "modified") or entry.get("previous_filename"):
+            return False
+        path = entry.get("filename")
+        if not isinstance(path, str) or _malformed_path(path) or _affects_ios(path):
+            return False
+        # Markdown interspersed with application or build inputs can be a
+        # bundled resource. Limit inherited evidence to known independent roots.
+        if not (path.startswith(("docs/", ANDROID_APP_SOURCE_PREFIX, LAB_CLI_PREFIX))
+                or "/" not in path and path.endswith((".md", ".mdx"))):
+            return False
     return True
 
 
@@ -145,11 +196,14 @@ def main() -> int:
         if not isinstance(files, list) or not all(isinstance(path, str) for path in files):
             raise ValueError("files must be a list of strings")
         result = classify(files)
+        result["ios_full"] = result["error"] or any(_requires_full_ios(path) for path in files)
         if payload.get("ios_force_run", False) is not False:
             result["ios"] = True
+            result["ios_full"] = True
     except Exception as error:  # fail closed if the detector input is unavailable/corrupt
         print(f"warning: CI change classification failed: {error}", file=sys.stderr)
-        result = {"android": True, "lint": True, "labcli": True, "ios": True, "sanity": True, "error": True}
+        result = {"android": True, "lint": True, "labcli": True, "ios": True,
+                  "ios_full": True, "sanity": True, "error": True}
 
     for key, value in result.items():
         print(f"{key}={str(value).lower()}")

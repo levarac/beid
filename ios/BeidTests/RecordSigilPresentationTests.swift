@@ -24,18 +24,14 @@ final class RecordSigilPresentationTests: XCTestCase {
     let expected: [RecordSigilPlacement: Expected] = [
       .homeActiveCard: Expected(size: 84, page: .ink, sigilGround: .NONE),
       .homePastRow: Expected(size: 60, page: .canvas, sigilGround: .NONE),
+      .recordsGrid: Expected(size: 104, page: .canvas, sigilGround: .DISC),
       .sensingSealed: Expected(size: 300, page: .ink, sigilGround: .NONE),
-      .proofCollected: Expected(size: 290, page: .canvas, sigilGround: .DISC),
       .eventDetailRow: Expected(size: 48, page: .canvas, sigilGround: .NONE),
       .proofDetail: Expected(size: 200, page: .canvas, sigilGround: .DISC),
       .reportDetailRow: Expected(size: 40, page: .canvas, sigilGround: .NONE),
     ]
-    XCTAssertEqual(RecordSigilPlacement.allCases.count, 7)
-    for placement in RecordSigilPlacement.allCases {
-      guard let want = expected[placement] else {
-        XCTFail("\(placement) has no measured expectation")
-        continue
-      }
+    XCTAssertEqual(Set(RecordSigilPlacement.allCases), Set(expected.keys))
+    for (placement, want) in expected {
       XCTAssertEqual(placement.size, want.size, "\(placement) size")
       XCTAssertEqual(placement.page, want.page, "\(placement) page")
       XCTAssertTrue(placement.sigilGround == want.sigilGround, "\(placement) ground")
@@ -53,6 +49,48 @@ final class RecordSigilPresentationTests: XCTestCase {
         || placement == .reportDetailRow
       XCTAssertEqual(layout.isMini, expectMini, "\(placement)")
     }
+  }
+
+  func testRecordSummaryPreservesHeardAndWindowCountsAtAffectedPlacements() {
+    let input = BeidSharedKit.sigil.createSigilInput(windowCount: 3)
+    XCTAssertTrue(BeidSharedKit.sigil.addSigilPresence(
+      input: input, peerKey: "heard", windowIndex: 0, presence: 1
+    ))
+    for placement: RecordSigilPlacement in [.recordsGrid, .homePastRow, .sensingSealed] {
+      let layout = BeidSharedKit.sigil.layoutSigil(
+        input: input, size: Double(placement.size), ground: placement.sigilGround
+      )
+      XCTAssertEqual(
+        SigilDrawing.recordAccessibilitySummary(for: layout),
+        "Devices heard: 1. Window 3. Mutual check not available yet.",
+        "\(placement) must retain measured information without claiming mutuality"
+      )
+    }
+  }
+
+  func testAccessibilitySummaryUsesTheRenderedPlacementLayout() {
+    let input = BeidSharedKit.sigil.createSigilInput(windowCount: 3)
+    XCTAssertTrue(BeidSharedKit.sigil.addSigilPresence(
+      input: input, peerKey: "heard", windowIndex: 0, presence: 1
+    ))
+    let layout = BeidSharedKit.sigil.layoutSigil(
+      input: input,
+      size: Double(RecordSigilPlacement.recordsGrid.size),
+      ground: RecordSigilPlacement.recordsGrid.sigilGround
+    )
+
+    XCTAssertEqual(
+      RecordSigilSlot.accessibilitySummary(input: input, placement: .recordsGrid, isDeviceRecord: true),
+      SigilDrawing.recordAccessibilitySummary(for: layout)
+    )
+  }
+
+  func testAccessibilitySummaryOmitsNeutralRing() {
+    XCTAssertNil(RecordSigilSlot.accessibilitySummary(
+      input: nil,
+      placement: .recordsGrid,
+      isDeviceRecord: true
+    ))
   }
 
   // MARK: - No data keeps the ring

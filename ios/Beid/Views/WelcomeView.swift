@@ -3,11 +3,9 @@
 
 import SwiftUI
 
-/// Screen 01. The owner chose wallet-optional onboarding on 2026-09-26:
-/// Get Started truthfully follows the existing guest-first route.
+/// Screen 01. Continue opens Bluetooth setup without a wallet step.
 struct WelcomeView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
-  @State private var showAboutSensing = false
 
   var body: some View {
     FlatOnboardingPage {
@@ -17,9 +15,16 @@ struct WelcomeView: View {
             .beidTextStyle(DS.Font.Library.labelMono11)
             .foregroundStyle(DS.Color.textPrimary)
           Spacer()
-          Text("V 1.0")
+          if let version = AppVersion.shortVersion() {
+            Text(String(
+              localized: "welcome.version",
+              defaultValue: "V \(version)",
+              comment: "The app's short version in the Welcome header. The value comes from app metadata."
+            ))
             .beidTextStyle(DS.Font.Library.labelMono11)
             .foregroundStyle(DS.Color.textSecondary)
+            .accessibilityIdentifier("welcome.version")
+          }
         }
 
         // Figma's fixed sample illustration, never a proof or observation.
@@ -31,13 +36,13 @@ struct WelcomeView: View {
           .frame(maxWidth: .infinity)
           .padding(.top, DS.Onboarding.welcomeHeroGap)
 
-        Text("Prove you\nwere there.")
+        Text("Record you were there.")
           .beidTextStyle(DS.Font.Library.display52)
           .foregroundStyle(DS.Color.textPrimary)
           .fixedSize(horizontal: false, vertical: true)
           .padding(.top, DS.Onboarding.welcomeTitleGap)
 
-        Text("Proofs of presence, collected automatically while you are at an event. No codes, no taps.")
+        Text("Nearby devices say hello to each other, and keep a note anyone can verify.")
           .beidTextStyle(DS.Font.Library.body15)
           .foregroundStyle(DS.Color.textSecondary)
           .fixedSize(horizontal: false, vertical: true)
@@ -48,29 +53,28 @@ struct WelcomeView: View {
         // connecting/terms footer stays out: this guest-first route connects nothing.
         BeidTextControl("How it works", glyph: .trailing("→", announcing: "How it works"))
         {
-          showAboutSensing = true
+          coordinator.welcomeAboutSensingPresented = true
         }
         .accessibilityIdentifier("welcome.howItWorks")
         .padding(.top, DS.Space.m)
       }
     } footer: {
-      BeidPrimaryButton("Get Started") {
+      BeidPrimaryButton("Continue") {
         coordinator.beginOnboarding()
       }
     }
-    .sheet(isPresented: $showAboutSensing) {
+    .sheet(isPresented: $coordinator.welcomeAboutSensingPresented, onDismiss: {
+      if !coordinator.welcomeAboutSensingPresented { coordinator.welcomeAboutSensingUntilDismissed = false }
+    }) {
       NavigationStack {
         AboutSensingView()
           .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-              if #available(iOS 26, *) {
-                Button(role: .confirm) { showAboutSensing = false }
-              } else {
-                Button("Done") { showAboutSensing = false }
-              }
+              Button(role: .confirm) { coordinator.welcomeAboutSensingPresented = false }
             }
           }
       }
+      .beidFormSheetSizing()
     }
   }
 }
