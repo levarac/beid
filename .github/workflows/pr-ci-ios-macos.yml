@@ -245,7 +245,13 @@ jobs:
           set -euo pipefail
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
-          from scripts.ios_ui_smoke import classifier_skip
+          try:
+              from scripts.ios_ui_smoke import classifier_skip
+          except ImportError:
+              # Pull requests plan with the base revision. A base without this
+              # helper cannot justify a skip, so the iOS jobs run.
+              def classifier_skip(event, needs):
+                  return False
           count = int(os.environ['IOS_UI_SHARDS'])
           if count not in (4, 5):
               raise SystemExit('IOS_UI_SHARDS must be 4 or 5')

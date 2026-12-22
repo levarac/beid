@@ -325,7 +325,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     execution. The check name for unrelated labels and closed events is selected
     solely from the webhook payload, independently of skipped jobs. The check summary names the current
     head, tested SHA, run, attempt and mode. An explicit classifier skip remains
-    a separate outcome. Merge groups, nightly and manual runs always execute.
+    a separate outcome. Merge groups and manual runs always execute.
     A source run from before base provenance was recorded
     can only satisfy an identical-head ready check.
 

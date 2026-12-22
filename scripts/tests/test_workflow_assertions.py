@@ -50,7 +50,7 @@ class WorkflowAssertionTests(unittest.TestCase):
             elif change == "dispatch":
                 del data["on"]["workflow_dispatch"]
             elif change == "schedule":
-                data["on"]["schedule"][0]["cron"] = "0 0 * * *"
+                data["on"]["schedule"] = [{"cron": "0 0 * * *"}]
             elif change == "checkout":
                 # A single incorrect shard checkout must fail even if others are correct.
                 checkout = next(s for s in data["jobs"]["tests"]["steps"]
@@ -92,7 +92,7 @@ class WorkflowAssertionTests(unittest.TestCase):
 
     def test_yaml_comments_cannot_supply_runner_or_step_metadata(self):
         text = workflow.release_workflow_text().replace(
-            "runs-on: macos-26", "runs-on: self-hosted # runs-on: macos-26")
+            "runs-on: xcode-27", "runs-on: self-hosted # runs-on: xcode-27")
         result = run_assertions(workflow.MainIosReleaseBuildWorkflowTest, workflow,
                                 "release_workflow_text", text)
         self.assertFalse(result.wasSuccessful())
