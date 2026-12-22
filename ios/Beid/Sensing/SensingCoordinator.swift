@@ -1331,19 +1331,19 @@ final class SensingCoordinator: ObservableObject {
     redeliverPendingWindowReports()
   }
   #endif
-  /// The session's first observed ENIN window — `eninStart` for the
-  /// self-proof layer (§2.2). Set once, the first time `currentWindowEnin`
-  /// is set (real path: `advanceWindowBookkeepingIfNeeded`; demo path:
-  /// `advanceDemoWindow()`), and not touched again until the next session.
+  /// The session's lowest observed ENIN window — `eninStart` for the
+  /// self-proof layer (§2.2). This is the first window seen unless the phone's
+  /// clock moves back during the session: ENIN counts windows from the clock,
+  /// and the self-proof has to cover every window this session signed.
   private var firstWindowEnin: Int?
-  /// The session's most recently observed ENIN window — `eninEnd` for the
+  /// The session's highest observed ENIN window — `eninEnd` for the
   /// self-proof layer (§2.2). Unlike `currentWindowEnin`, this is never
   /// nil'd by `checkpointOpenWindowForBackgrounding()`
   /// (`docs/specs/session-end-finalization.md` §3.4): a backgrounding
   /// checkpoint deliberately nils `currentWindowEnin` mid-session (so the
   /// next detection opens a genuinely new window rather than reusing the
   /// checkpointed one, §3.6), but `finalizeSelfProofIfNeeded()` still needs
-  /// the *last* window this session actually observed, even if the user
+  /// the highest window this session actually observed, even if the user
   /// stops without any further detection after the checkpoint — otherwise
   /// a checkpoint immediately followed by a stop with nothing new observed
   /// would silently fail to produce any self-proof at all, despite a
@@ -5069,12 +5069,10 @@ final class SensingCoordinator: ObservableObject {
     let windowId = UUID()
     currentWindowId = windowId
     currentWindowEnin = enin
-    lastWindowEnin = enin
-    // Not unconditional: a background checkpoint can open another window
-    // in the same session, but the self-proof start remains the first one.
-    if firstWindowEnin == nil {
-      firstWindowEnin = enin
-    }
+    // The clock can move back, so the newest window is not always the highest.
+    // Barnard refuses a self-proof whose start is above its end.
+    firstWindowEnin = min(firstWindowEnin ?? enin, enin)
+    lastWindowEnin = max(lastWindowEnin ?? enin, enin)
     currentWindowLedgerOpened = false
     currentWindowReporterRpid = nil
     checkpointSelfProofStateIfNeeded()
@@ -5781,8 +5779,10 @@ final class SensingCoordinator: ObservableObject {
       guard let record = try makeSelfProofRecord(
         proofId: checkpoint.proofId,
         eventCode: checkpoint.eventCode,
-        eninStart: checkpoint.eninStart,
-        eninEnd: checkpoint.eninEnd,
+        // Earlier builds stored the first and the newest window, which are
+        // reversed when the clock moved back. Both were observed.
+        eninStart: min(checkpoint.eninStart, checkpoint.eninEnd),
+        eninEnd: max(checkpoint.eninStart, checkpoint.eninEnd),
         capturedPublicKey: checkpoint.eventSigningPublicKey,
         signingCryptography: signingCryptography
       ) else { return }
