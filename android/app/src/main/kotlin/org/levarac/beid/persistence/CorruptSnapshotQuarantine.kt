@@ -25,10 +25,15 @@ internal object CorruptSnapshotQuarantine {
     const val MAX_QUARANTINED_SNAPSHOT_COUNT = 5
     private const val QUARANTINE_INFIX = ".corrupt-"
 
-    /** Moves [file] aside and prunes older quarantined siblings; returns the preserved file. */
+    /**
+     * Moves [file] aside and prunes older quarantined siblings; returns the preserved file.
+     * The file just moved is never a candidate for pruning, whatever time its
+     * name or the device clock says: its bytes are the evidence this call exists
+     * to keep. The total stays at [MAX_QUARANTINED_SNAPSHOT_COUNT].
+     */
     fun quarantine(file: File): File {
         val quarantined = moveAside(file)
-        pruneOld(file)
+        pruneOld(file, keep = quarantined)
         return quarantined
     }
 
@@ -42,21 +47,23 @@ internal object CorruptSnapshotQuarantine {
         return quarantined
     }
 
-    private fun pruneOld(file: File) {
+    private fun pruneOld(file: File, keep: File) {
         val parent = file.absoluteFile.parentFile ?: return
         val prefix = "${file.name}$QUARANTINE_INFIX"
-        val quarantined = (parent.listFiles() ?: return)
+        val others = (parent.listFiles() ?: return)
+            .filter { candidate -> candidate.name != keep.name }
             .mapNotNull { candidate ->
                 timestampMilliseconds(candidate.name, prefix)?.let { timestamp ->
                     candidate to timestamp
                 }
             }
             .sortedBy { (_, timestamp) -> timestamp }
-        if (quarantined.size <= MAX_QUARANTINED_SNAPSHOT_COUNT) {
+        val allowedOthers = MAX_QUARANTINED_SNAPSHOT_COUNT - 1
+        if (others.size <= allowedOthers) {
             return
         }
-        quarantined
-            .take(quarantined.size - MAX_QUARANTINED_SNAPSHOT_COUNT)
+        others
+            .take(others.size - allowedOthers)
             .forEach { (candidate, _) -> candidate.delete() }
     }
 

@@ -20,6 +20,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/** Written by another app version: left in place until repaired, never moved aside. */
+private const val UNREADABLE_CHECKPOINT = """{"schemaVersion":99,"records":[]}"""
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorSessionCheckpointTest {
     @Test
@@ -227,11 +230,11 @@ class EventJoinCoordinatorSessionCheckpointTest {
         simulateCheckpointProcessDeath(directory)
         val file = SessionCheckpointStore.defaultDirectory(directory).listFiles()!!.single()
         val valid = file.readBytes()
-        file.writeText("unreadable checkpoint")
+        file.writeText(UNREADABLE_CHECKPOINT)
         val recovered = coordinator(directory)
         recovered.drainPendingSubmissionsOnForeground()
         runCurrent()
-        assertEquals("unreadable checkpoint", file.readText())
+        assertEquals(UNREADABLE_CHECKPOINT, file.readText())
         assertTrue(selfProofs(directory).records.isEmpty())
 
         file.writeBytes(valid)

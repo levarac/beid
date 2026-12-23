@@ -63,16 +63,16 @@ class BindingRecordStoreTest {
     }
 
     @Test
-    fun aCorruptFileIsNotOverwrittenBySubsequentSaves() {
+    fun aFileFromAnotherVersionIsNotOverwrittenBySubsequentSaves() {
         val file = File(tempFolder.root, "binding-records-v2.json")
-        file.writeText("not valid json{{{")
+        file.writeText("""{"schemaVersion":99,"records":[]}""")
 
         val store = BindingRecordStore(file)
-        assertTrue(store.records.isEmpty(), "a corrupt file must not populate in-memory records")
+        assertTrue(store.records.isEmpty(), "a file from another version must not populate in-memory records")
         assertTrue(store.isPersistenceSuspended)
 
         store.add(record())
 
-        assertEquals("not valid json{{{", file.readText(), "the original corrupt bytes must survive verbatim, never be silently destroyed by a later save")
+        assertEquals("""{"schemaVersion":99,"records":[]}""", file.readText(), "the original bytes must survive verbatim, never be silently destroyed by a later save")
     }
 }

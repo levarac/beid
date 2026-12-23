@@ -119,7 +119,7 @@ class ProofRecordStoreTest {
     @Test
     fun mutationsAreNoOpsWhenPersistenceIsSuspended() {
         val file = File(tempFolder.root, "proof-records-v1.json")
-        file.writeText("not valid json{{{")
+        file.writeText(FROM_ANOTHER_VERSION)
 
         val store = ProofRecordStore(file)
         assertTrue(store.isPersistenceSuspended)
@@ -134,9 +134,29 @@ class ProofRecordStoreTest {
         assertFalse(store.records.any { it.id == id })
 
         assertEquals(
-            "not valid json{{{",
+            FROM_ANOTHER_VERSION,
             file.readText(),
             "a suspended store must never overwrite bytes it never captured",
         )
+    }
+
+    @Test
+    fun aFileCutOffInTheMiddleIsKeptAsideAndNewRecordsSurviveARelaunch() {
+        val file = File(tempFolder.root, "proof-records-v1.json")
+        val cutOff = """{"schemaVersion":1,"records":["""
+        file.writeText(cutOff)
+
+        val store = ProofRecordStore(file)
+        assertFalse(store.isPersistenceSuspended)
+        val id = UUID.randomUUID()
+        store.add(record(id = id))
+
+        assertEquals(listOf(id), ProofRecordStore(file).records.map { it.id })
+        val kept = tempFolder.root.listFiles().orEmpty().filter { it.name.startsWith("proof-records-v1.json.corrupt-") }
+        assertEquals(cutOff, kept.single().readText())
+    }
+
+    private companion object {
+        const val FROM_ANOTHER_VERSION = """{"schemaVersion":99,"records":[]}"""
     }
 }

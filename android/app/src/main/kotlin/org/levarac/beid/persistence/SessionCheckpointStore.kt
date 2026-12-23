@@ -92,6 +92,7 @@ internal class SessionCheckpointStore(private val directory: File) {
         schemaVersion = 1,
         toJson = ::toJson,
         fromJson = ::fromJson,
+        logName = "session-checkpoint",
     ).also { check(!it.isPersistenceSuspended) { "session_checkpoint_persistence_suspended" } }
 
     companion object {

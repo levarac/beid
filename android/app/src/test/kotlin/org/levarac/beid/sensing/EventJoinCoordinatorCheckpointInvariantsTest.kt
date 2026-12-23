@@ -20,6 +20,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/** A file another app version wrote: left in place, never moved aside or overwritten. */
+private const val FROM_ANOTHER_VERSION = """{"schemaVersion":99,"records":[]}"""
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorCheckpointInvariantsTest {
     @Test
@@ -107,10 +110,64 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
     }
 
     @Test
-    fun corruptCheckpointFallsBackToMemoryOnLeave() = unreadableCheckpointFallsBackToMemory("corrupt checkpoint", false)
+    fun damagedCheckpointIsMovedAsideAndANewOneIsStoredOnLeave() = damagedCheckpointIsMovedAside(false)
 
     @Test
-    fun corruptCheckpointFallsBackToMemoryOnDispose() = unreadableCheckpointFallsBackToMemory("corrupt checkpoint", true)
+    fun damagedCheckpointIsMovedAsideAndANewOneIsStoredOnDispose() = damagedCheckpointIsMovedAside(true)
+
+    /**
+     * The running session keeps its data in memory: the final flush moves the
+     * damaged checkpoint aside and stores a new one. Signing fails here, so
+     * finalization leaves that new checkpoint in place, and a second process
+     * owner restores the session from it alone, which proves it was stored.
+     */
+    private fun damagedCheckpointIsMovedAside(dispose: Boolean) = runTest {
+        val damaged = "corrupt checkpoint"
+        val directory = Files.createTempDirectory("checkpoint-damaged-live").toFile()
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val live = coordinator(directory, engine, registry, FakeSensingCryptography(selfProofSignatureResult = null))
+        val records = ProofRecordStore(ProofRecordStore.defaultFile(directory))
+        wireProofRecording(live, ProofRecordingBridge(records))
+        val checkpoints = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
+        val recovered = try {
+            joinPromotedVectorEvent(live, engine, registry)
+            repeat(3) { engine.emitDetection(enin = 7, rpid = "peer-$it", detectedDisplayId = "peer-$it") }
+            live.checkpointSession()
+            val proofId = checkpoints.proofIds().single()
+            val file = File(SessionCheckpointStore.defaultDirectory(directory), "$proofId.json")
+            file.writeText(damaged)
+            engine.emitDetection(enin = 9, rpid = "last", detectedDisplayId = "last")
+            if (dispose) live.dispose() else live.leaveEvent()
+
+            val kept = SessionCheckpointStore.defaultDirectory(directory).listFiles().orEmpty()
+                .filter { it.name.startsWith("$proofId.json.corrupt-") }
+            assertEquals(damaged, kept.single().readText(), "the damaged checkpoint must be kept under another name")
+            assertEquals(listOf(proofId), checkpoints.proofIds(), "the new checkpoint must be stored and retained")
+            val stored = assertNotNull(checkpoints.load(proofId))
+            assertEquals(9L, stored.eninEnd)
+            assertEquals(4, stored.aggregate.observationCount)
+            assertTrue(SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).records.isEmpty())
+
+            // A second process owner has only the stored checkpoint to go on.
+            coordinator(directory, checkpointRuntimeOwner = SessionCheckpointRuntimeOwner()).also {
+                it.drainPendingSubmissionsOnForeground()
+                runCurrent()
+            }
+        } finally {
+            live.dispose()
+        }
+        try {
+            val signed = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).records.single()
+            assertEquals(7L, signed.eninStart)
+            assertEquals(9L, signed.eninEnd)
+            assertEquals(4, SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(directory))
+                .snapshot(signed.proofId)?.observationCount)
+            assertTrue(checkpoints.proofIds().isEmpty(), "restored and read back, so the checkpoint is removed")
+        } finally {
+            recovered.dispose()
+        }
+    }
 
     @Test
     fun unsupportedCheckpointFallsBackToMemoryOnLeave() =
@@ -186,7 +243,7 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
     fun suspendedSelfProofStoreStillPersistsAggregateAndRetainsCheckpointUntilReadBack() = runTest {
         val directory = Files.createTempDirectory("checkpoint-suspended-proof-store").toFile()
         val proofFile = SelfProofRecordStore.defaultFile(directory)
-        proofFile.writeText("corrupt self-proofs")
+        proofFile.writeText(FROM_ANOTHER_VERSION)
         val engine = FakeEventJoinEngine()
         val registry = FakeNearbyEventRegistry()
         val live = coordinator(directory, engine, registry)
@@ -201,7 +258,7 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
         live.dispose()
         assertEquals(3, SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(directory))
             .snapshot(proofId)?.observationCount, "aggregate persistence must precede the suspended self-proof store")
-        assertEquals("corrupt self-proofs", proofFile.readText())
+        assertEquals(FROM_ANOTHER_VERSION, proofFile.readText())
         assertTrue(SelfProofRecordStore(proofFile).records.isEmpty())
         assertEquals(listOf(proofId), checkpoints.proofIds(), "a no-op add is not a durable signed record")
         assertFalse(records.recordsFlow.value.single().hasSelfProof)
