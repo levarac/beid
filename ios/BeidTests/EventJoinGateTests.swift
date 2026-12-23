@@ -612,6 +612,113 @@ final class EventJoinGateTests: XCTestCase {
     XCTAssertEqual(coordinator.phase, .idle)
   }
 
+  /// beid#513: the discovery scan can report a device while the permission
+  /// answer is outstanding. The join must still complete, and only detections
+  /// after it count.
+  func testADetectionWhilePermissionsAreOutstandingDoesNotCancelTheJoin() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .answersLate
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(eventIdHex: canonicalEventIdHex))
+    let coordinator = makeGatedCoordinator(engine: engine, registry: registry)
+    coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
+    coordinator.startSensing()
+    await settle()
+    XCTAssertTrue(engine.isHoldingPermissionRequest)
+
+    receiveFromRadio(coordinator)
+    XCTAssertEqual(coordinator.phase, .sensing, "nothing is joined yet, so no event was found")
+    XCTAssertTrue(coordinator.nodeSignalStrengths.isEmpty)
+
+    engine.grantHeldPermissionRequest()
+    await settle()
+    XCTAssertTrue(engine.didJoin, "the detection must not cancel the attempt")
+
+    receiveFromRadio(coordinator)
+    guard case .recording = coordinator.phase else {
+      return XCTFail("a detection after the join must count, got \(coordinator.phase)")
+    }
+    XCTAssertFalse(coordinator.nodeSignalStrengths.isEmpty)
+  }
+
+  /// beid#513, the second wait: a refusal that arrives after such a detection
+  /// must still end the attempt and be shown.
+  func testADetectionDuringTheRegistryReadDoesNotHideTheRefusal() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .holds
+    let coordinator = makeGatedCoordinator(engine: engine, registry: registry)
+    coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
+    coordinator.startSensing()
+    await settle()
+    XCTAssertTrue(registry.isHoldingRead)
+
+    receiveFromRadio(coordinator)
+    registry.answerHeldReadAsFailure()
+    await settle()
+
+    XCTAssertEqual(coordinator.joinRefusal, .registryReadFailed)
+    XCTAssertEqual(coordinator.phase, .idle)
+    XCTAssertFalse(engine.didJoin)
+  }
+
+  /// beid#513, the third wait: a detection from before the join must not be
+  /// kept while the stores load and then replayed into the waiting attempt.
+  func testADetectionWhileTheStoresLoadDoesNotCancelTheJoin() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .answersLate
+    let coordinator = SensingCoordinator(
+      loadingFromDirectory: directory,
+      sensingCryptography: DeterministicSensingCryptography(),
+      eventJoinControl: engine
+    )
+    coordinator.useDemoEventMode = false
+    XCTAssertTrue(coordinator.isLedgerLoading)
+
+    receiveFromRadio(coordinator)
+    coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
+    coordinator.startSensing()
+    receiveFromRadio(coordinator)
+    await coordinator.waitForLedgerLoadToFinish()
+
+    XCTAssertTrue(engine.isHoldingPermissionRequest)
+    XCTAssertEqual(coordinator.phase, .sensing, "nothing is joined yet, so no event was found")
+    XCTAssertTrue(coordinator.nodeSignalStrengths.isEmpty)
+  }
+
+  /// The tests above call the checked entry points. Barnard's event structs
+  /// have no public initializer, so this reads the source to make sure that
+  /// the engine's events take the same way.
+  func testEngineEventsReachTheSessionOnlyThroughTheCheckedEntryPoints() throws {
+    let handler = try SharedOwnershipSource("Beid/Sensing/SensingCoordinator.swift")
+      .declaration("private func handle(_ event: BarnardEvent) {")
+    let expectedCalls = [
+      "receiveRadioDetection(": 1, "receiveRadioSignalStrength(": 1,
+      " handleDetection(": 0, " handleSignalStrength(": 0
+    ]
+    for (call, count) in expectedCalls {
+      XCTAssertEqual(handler.components(separatedBy: call).count - 1, count, call)
+    }
+  }
+
+  private func receiveFromRadio(_ coordinator: SensingCoordinator) {
+    let now = Date()
+    let device = "0a0b0c0d"
+    coordinator.receiveRadioDetection(
+      enin: Int(now.timeIntervalSince1970) / 300,
+      rpid: String(repeating: "ab", count: 16),
+      detectedDisplayId: device,
+      reporterRpid: String(repeating: "cd", count: 16),
+      rssi: -60,
+      observedAt: now
+    )
+    coordinator.receiveRadioSignalStrength(rssi: -62, detectedDisplayId: device, at: now, diagnosticRpid: nil)
+  }
+
   /// Leaving must cancel an outstanding read rather than let it answer into a
   /// session that no longer exists. Asserted through the cancel count, which a
   /// missing guard would leave at zero.

@@ -2112,31 +2112,13 @@ final class SensingCoordinator: ObservableObject {
       }
     case .detection(let detection):
       recordDiagnostic(.peerDetected(rpid: detection.rpid, rssi: detection.rssi))
-      handleDetection(
+      receiveRadioDetection(
         enin: detection.enin,
         rpid: detection.rpid,
         detectedDisplayId: detection.detectedDisplayId,
         reporterRpid: detection.reporterRpid,
-        observedAt: detection.timestamp
-      )
-      // A SIBLING call, deliberately — not an extra argument to
-      // `handleDetection` above (beid#652). A detection carries an `rssi`
-      // this app used to drop here; routing it through its own function
-      // instead of into the recording call tree is what keeps signal
-      // strength out of lexical scope everywhere a record is built. Note it
-      // is not given `detection.enin`: the window index is record
-      // vocabulary. See `NodeSignalStrength`.
-      //
-      // Called AFTER `handleDetection`, and that order is load-bearing: a
-      // detection arriving in `.sensing` runs `beginEventFoundSessionState`
-      // synchronously, which calls `resetSessionState()` and clears the
-      // signal-strength state with the rest of the session. Applying this
-      // sample first would throw it away at the very transition where the
-      // radar most needs a radius for the device that caused it.
-      handleSignalStrength(
         rssi: detection.rssi,
-        detectedDisplayId: detection.detectedDisplayId,
-        at: detection.timestamp
+        observedAt: detection.timestamp
       )
     case .eventInfoEnvelopeV2(let envelopeEvent):
       handleObservedEventInfoEnvelopeV2(envelopeEvent)
@@ -2185,13 +2167,77 @@ final class SensingCoordinator: ObservableObject {
       break
     case .rssiUpdate(let update):
       recordDiagnostic(.rssiUpdated(rpid: update.rpid, rssi: update.rssi))
-      handleSignalStrength(
+      receiveRadioSignalStrength(
         rssi: update.rssi,
         detectedDisplayId: update.detectedDisplayId,
         at: update.timestamp,
         diagnosticRpid: update.rpid
       )
     }
+  }
+
+  /// Whether no event is joined yet (beid#513): no attempt runs, or one still
+  /// waits for the stores, the permission answer or the registry read.
+  /// `applyJoinGateDecision(.admit)` stores the joined event, and the session
+  /// boundaries clear it.
+  private var isBeforeJoinAdmission: Bool {
+    switch phase {
+    case .idle: return true
+    case .sensing: return relayGateEventIdHex == nil
+    case .eventFound, .recording, .signalLost: return false
+    }
+  }
+
+  /// Entry point for detections from the radio. The discovery scan reports
+  /// devices before an event is joined. Such a detection belongs to no joined
+  /// event, and handling it during an attempt would start a session and drop
+  /// the attempt (beid#513). It is dropped here, before `handleDetection` can
+  /// queue it while the stores load, because that queue is replayed after a
+  /// waiting attempt has started again.
+  ///
+  /// Not `private` for the reason given on `handleDetection`.
+  func receiveRadioDetection(
+    enin: Int,
+    rpid: String,
+    detectedDisplayId: String?,
+    reporterRpid: String?,
+    rssi: Int,
+    observedAt: Date
+  ) {
+    guard !isBeforeJoinAdmission else { return }
+    handleDetection(
+      enin: enin,
+      rpid: rpid,
+      detectedDisplayId: detectedDisplayId,
+      reporterRpid: reporterRpid,
+      observedAt: observedAt
+    )
+    // A SIBLING call, deliberately — not an extra argument to
+    // `handleDetection` above (beid#652). A detection carries an `rssi`
+    // this app used to drop here; routing it through its own function
+    // instead of into the recording call tree is what keeps signal
+    // strength out of lexical scope everywhere a record is built. Note it
+    // is not given `enin`: the window index is record
+    // vocabulary. See `NodeSignalStrength`.
+    //
+    // Called AFTER `handleDetection`, and that order is load-bearing: a
+    // detection arriving in `.sensing` runs `beginEventFoundSessionState`
+    // synchronously, which calls `resetSessionState()` and clears the
+    // signal-strength state with the rest of the session. Applying this
+    // sample first would throw it away at the very transition where the
+    // radar most needs a radius for the device that caused it.
+    handleSignalStrength(rssi: rssi, detectedDisplayId: detectedDisplayId, at: observedAt)
+  }
+
+  /// Entry point for signal strength updates from the radio, with the same
+  /// condition as `receiveRadioDetection`.
+  func receiveRadioSignalStrength(
+    rssi: Int, detectedDisplayId: String?, at timestamp: Date, diagnosticRpid: String?
+  ) {
+    guard !isBeforeJoinAdmission else { return }
+    handleSignalStrength(
+      rssi: rssi, detectedDisplayId: detectedDisplayId, at: timestamp, diagnosticRpid: diagnosticRpid
+    )
   }
 
   func recordDiagnostic(_ observation: DiagnosticsObservation) {
