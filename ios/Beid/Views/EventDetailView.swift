@@ -10,6 +10,7 @@ import SwiftUI
 struct EventDetailView: View {
   @StateObject private var sendingChoice = JoinObservationChoice()
   @EnvironmentObject private var coordinator: AppCoordinator
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ObservedObject private var sensing: SensingCoordinator
   @ObservedObject private var proofStore: ProofStore
   @ObservedObject private var submissionStore: ReportSubmissionStore
@@ -120,23 +121,32 @@ struct EventDetailView: View {
 
   private func sessionRow(index: Int, proof: Proof) -> some View {
     let aggregate = sensing.sessionAggregateSnapshot(forProofId: proof.id)
+    // At accessibility sizes the arrow leaves too little width for the time
+    // and the report status on one line.
+    let headline = dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
     return NavigationLink {
       ObservationDetailView(proof: proof, sessionNumber: index, aggregate: aggregate, showsSessionRecordLink: true)
     } label: {
-      VStack(alignment: .leading, spacing: DS.Space.xs) {
-        HStack(alignment: .firstTextBaseline) {
-          Text(proof.date.formatted(date: .omitted, time: .shortened))
-            .beidTextStyle(DS.Font.Library.title15)
-            .foregroundStyle(DS.Color.textPrimary)
-          Spacer(minLength: DS.Space.s)
-          Text(sessionStatus(proof))
-            .beidTextStyle(DS.Font.Library.labelMono10)
-            .foregroundStyle(DS.Color.textPrimary)
+      HStack(spacing: DS.Space.m) {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+          headline {
+            Text(proof.date.formatted(date: .omitted, time: .shortened))
+              .beidTextStyle(DS.Font.Library.title15)
+              .foregroundStyle(DS.Color.textPrimary)
+            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: DS.Space.s) }
+            Text(sessionStatus(proof))
+              .beidTextStyle(DS.Font.Library.labelMono10)
+              .foregroundStyle(DS.Color.textPrimary)
+          }
+          Text(sessionMeasurements(aggregate))
+            .beidTextStyle(DS.Font.Library.labelMono10Tight)
+            .foregroundStyle(DS.Color.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        Text(sessionMeasurements(aggregate))
-          .beidTextStyle(DS.Font.Library.labelMono10Tight)
-          .foregroundStyle(DS.Color.textSecondary)
-          .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        rowArrow
       }
       .frame(maxWidth: .infinity, minHeight: DS.Size.sessionRowMinHeight, alignment: .leading)
       .contentShape(Rectangle())
@@ -148,6 +158,14 @@ struct EventDetailView: View {
       comment: "VoiceOver label for an Event Detail session row that opens this recording session's observations."
     ))
     .accessibilityIdentifier("event-detail.observation.\(index)")
+  }
+
+  /// Every row on this page that opens another page ends in this arrow.
+  private var rowArrow: some View {
+    Text("→")
+      .beidTextStyle(DS.Font.Library.labelMono11Time)
+      .foregroundStyle(DS.Color.textPrimary)
+      .accessibilityHidden(true)
   }
 
   private func sessionStatus(_ proof: Proof) -> String {
@@ -188,7 +206,7 @@ struct EventDetailView: View {
                 .foregroundStyle(DS.Color.textSecondary)
             }
             Spacer(minLength: 0)
-            Text("→").beidTextStyle(DS.Font.Library.labelMono11Time).accessibilityHidden(true)
+            rowArrow
           }
           .foregroundStyle(DS.Color.textPrimary)
           .frame(minHeight: DS.Size.proofRowMinHeight)

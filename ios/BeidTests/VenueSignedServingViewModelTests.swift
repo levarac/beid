@@ -316,6 +316,592 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     guard case .ready = viewModel.status else { return XCTFail("a foreground return cannot count as Start") }
   }
 
+  // A started broadcast that nobody stopped survives a registry that cannot be reached.
+
+  /// Starts a broadcast whose later checks answer with `next`.
+  private func startBroadcast(
+    then next: [ScriptedVenuePorts.Reply<VenueServingDecision>], idleTimer: (any VenueIdleTimer)? = nil
+  ) async -> VenueSignedServingViewModel {
+    let viewModel = makeViewModel(requiresStartConfirmation: true, idleTimer: idleTimer)
+    viewModel.beginSession(isForeground: true)
+    viewModel.setScreenActive(true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))] + next
+    await supply(viewModel)
+    await viewModel.startBroadcasting()
+    XCTAssertNotNil(ports.installedPermit, "control: the broadcast runs")
+    return viewModel
+  }
+
+  /// The permit of the five minutes after the fixture's own.
+  private func nextPermit(of pack: VenueImportedBundle? = nil) -> VenueServePermit {
+    VenueServingContractTestFactory.permit(
+      identity: pack?.identity ?? fixture.identity, container: fixture.container,
+      displayName: VenueServingContractFixture.displayName,
+      payloadDigestHex: VenueServingContractFixture.payloadDigestHex,
+      currentEnin: VenueServingContractFixture.currentEnin + 1,
+      startAtUnixSeconds: now + 300, stopAtUnixSeconds: now + 600)
+  }
+
+  /// The same event in a newer pack, which can be told from the old one.
+  private func newerPack() -> VenueImportedBundle {
+    VenueImportedBundle(
+      identity: VenueArtifactIdentity(
+        eventIdHex: fixture.identity.eventIdHex, definitionSequence: fixture.identity.definitionSequence,
+        bundleDigestHex: String(repeating: fixture.identity.bundleDigestHex.hasPrefix("a") ? "b" : "a", count: 64)),
+      publicArtifact: fixture.artifact, broadcastUntilUnixSeconds: now + 900)
+  }
+
+  /// The pack passes once for the fetch and once for the broadcast.
+  private func answerWithNewerPack() {
+    ports.importReplies = [.immediate(.imported(newerPack()))]
+    ports.evaluationReplies = [
+      .immediate(.permitted(nextPermit(of: newerPack()))), .immediate(.permitted(nextPermit(of: newerPack())))]
+  }
+
+  private var lastCheckedIdentity: VenueArtifactIdentity? {
+    for case .evaluating(_, let identity, _) in ports.calls.reversed() { return identity }
+    return nil
+  }
+
+  /// Every check of the pack, whatever happened to the radio meanwhile.
+  private var evaluationCount: Int {
+    ports.calls.filter { if case .evaluating = $0 { return true } else { return false } }.count
+  }
+
+  func testUnreachableRegistryAtThePermitEndIsCheckedUntilItAnswersAndTheBroadcastContinues() async throws {
+    let unreachable = try rejection(.registryUnavailable)
+    let viewModel = await startBroadcast(then: [
+      .immediate(.blocked(unreachable)), .immediate(.blocked(unreachable)), .immediate(.permitted(nextPermit()))])
+
+    for elapsed: Int64 in [300, 330] {
+      clockReading = .available(unixSeconds: now + elapsed)
+      await expiry.fireAndWait()
+      XCTAssertNil(ports.installedPermit, "nothing is broadcast without a passed check")
+      XCTAssertEqual(viewModel.status, .blocked(unreachable))
+      XCTAssertTrue(viewModel.isInterrupted)
+      XCTAssertEqual(expiry.scheduledStopAt, now + elapsed + 30)
+      XCTAssertTrue(expiry.isScheduled)
+    }
+
+    clockReading = .available(unixSeconds: now + 360)
+    await expiry.fireAndWait()
+    XCTAssertEqual(ports.installedPermit?.stopAtUnixSeconds, now + 600)
+    guard case .serving = viewModel.status else { return XCTFail("expected the broadcast to continue") }
+    XCTAssertFalse(viewModel.isInterrupted)
+  }
+
+  func testUnreachableRegistryAfterAForegroundReturnIsCheckedAgain() async throws {
+    let unreachable = try rejection(.registryUnavailable)
+    let viewModel = await startBroadcast(then: [
+      .immediate(.blocked(unreachable)), .immediate(.permitted(fixture.permit()))])
+    viewModel.sceneDidEnterBackground()
+    await viewModel.sceneWillEnterForeground()
+    XCTAssertEqual(viewModel.status, .blocked(unreachable))
+    XCTAssertTrue(viewModel.isInterrupted)
+
+    await expiry.fireAndWait()
+    XCTAssertNotNil(ports.installedPermit)
+  }
+
+  func testCheckAgainWhileWaitingForTheRegistryContinuesTheBroadcast() async throws {
+    let viewModel = await startBroadcast(then: [
+      .immediate(.blocked(try rejection(.registryUnavailable))), .immediate(.permitted(fixture.permit()))])
+    await expiry.fireAndWait()
+
+    await viewModel.performPackAction()
+    XCTAssertNotNil(ports.installedPermit)
+    XCTAssertFalse(viewModel.isInterrupted)
+  }
+
+  /// Before any failure: the check at the end of a permit and the one after a return.
+  func testTheFirstCheckOfAStartedBroadcastCanBeStoppedAndKeepsTheScreenAwake() async throws {
+    for returns in [false, true] {
+      ports = ScriptedVenuePorts()
+      expiry = FakeVenueExpiryScheduler()
+      let timer = ScriptedIdleTimer()
+      let viewModel = await startBroadcast(then: [.deferred], idleTimer: timer)
+      let fire = try XCTUnwrap(expiry.takeQueuedFire())
+      if returns { viewModel.sceneDidEnterBackground() }
+      viewModel.setScreenActive(true)
+      let recorded = ports.calls.count + (returns ? 2 : 3)
+      let check = Task { if returns { await viewModel.sceneWillEnterForeground() } else { await fire() } }
+      await ports.waitForCallCount(recorded)
+      XCTAssertFalse(ports.pendingEvaluationIDs.isEmpty, "control: the check is running")
+      XCTAssertTrue(viewModel.isInterrupted, "Stop broadcasting is on the screen")
+      XCTAssertTrue(timer.isIdleTimerDisabled)
+      XCTAssertEqual(timer.writes, returns ? [true, false, true] : [true])
+
+      viewModel.stop()
+      ports.completeEvaluation(id: try XCTUnwrap(ports.pendingEvaluationIDs.first), with: .permitted(fixture.permit()))
+      await check.value
+      XCTAssertNil(ports.installedPermit)
+      XCTAssertFalse(timer.isIdleTimerDisabled)
+    }
+  }
+
+  func testAnOldCheckDoesNotEndTheFetchOfANewerPackAfterAReturn() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [
+      .immediate(.imported(renewalReceipt(until: now + 310))), .immediate(.imported(renewalReceipt(until: now + 900)))]
+    ports.evaluationReplies = [
+      .immediate(.permitted(fixture.permit())), .deferred, .immediate(.blocked(try rejection(.expired))),
+      .immediate(.permitted(nextPermit())), .immediate(.permitted(nextPermit()))]
+    await supply(viewModel)
+    await viewModel.startBroadcasting()
+    let recorded = ports.calls.count + 2
+    let oldCheck = Task { await viewModel.refresh() }
+    await ports.waitForCallCount(recorded)
+    let oldID = try XCTUnwrap(ports.pendingEvaluationIDs.first)
+
+    clockReading = .available(unixSeconds: now + 320)
+    acquisition.replies = [.deferred]
+    let fetches = acquisition.requestedSources.count + 1
+    viewModel.sceneDidEnterBackground()
+    let newCheck = Task { await viewModel.sceneWillEnterForeground() }
+    await acquisition.waitForAcquisitionCount(fetches)
+    ports.completeEvaluation(id: oldID, with: .blocked(try rejection(.registryUnavailable)))
+    await oldCheck.value
+    XCTAssertEqual(acquisition.requestedSources.count, fetches, "the old check fetches nothing")
+
+    acquisition.completeAcquisition(id: try XCTUnwrap(acquisition.pendingAcquisitionIDs.first), with: fixture.artifact)
+    await newCheck.value
+    XCTAssertEqual(ports.installedPermit?.stopAtUnixSeconds, now + 600)
+  }
+
+  func testRegistryChecksEndWhenThePackIsRefused() async throws {
+    let refused = try rejection(.envelopeRejected)
+    let viewModel = await startBroadcast(then: [
+      .immediate(.blocked(try rejection(.registryUnavailable))), .immediate(.blocked(refused))])
+    await expiry.fireAndWait()
+    await expiry.fireAndWait()
+    XCTAssertEqual(viewModel.status, .blocked(refused))
+    XCTAssertFalse(viewModel.isInterrupted)
+    XCTAssertFalse(expiry.isScheduled)
+  }
+
+  func testRegistryChecksEndWithThePack() async throws {
+    let unreachable = try rejection(.registryUnavailable)
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 310)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())), .immediate(.blocked(unreachable))]
+    await supply(viewModel)
+    await viewModel.startBroadcasting()
+    clockReading = .available(unixSeconds: now + 300)
+    await expiry.fireAndWait()
+    XCTAssertTrue(viewModel.isInterrupted)
+    XCTAssertEqual(expiry.scheduledStopAt, now + 310, "the waiting ends with the pack, not at the next 30 seconds")
+
+    acquisition.replies = [.failure(.timedOut)]
+    clockReading = .available(unixSeconds: now + 310)
+    await expiry.fireAndWait()
+    XCTAssertEqual(viewModel.status, .blocked(try rejection(.expired)))
+    XCTAssertFalse(viewModel.isInterrupted)
+    XCTAssertFalse(expiry.isScheduled)
+  }
+
+  func testWaitingLastsWhileAnAnswerThatCameTooLateIsCheckedAgain() async throws {
+    let viewModel = await startBroadcast(then: [
+      .immediate(.blocked(try rejection(.registryUnavailable))), .immediate(.permitted(fixture.permit())), .deferred])
+    clockReading = .available(unixSeconds: now + 300)
+    await expiry.fireAndWait()
+    clockReading = .available(unixSeconds: now + 330)
+    let fire = try XCTUnwrap(expiry.takeQueuedFire())
+    // Two clears, the check that returns the ended permit, and the check after it.
+    let recorded = ports.calls.count + 4
+    let check = Task { await fire() }
+    await ports.waitForCallCount(recorded)
+    XCTAssertTrue(viewModel.isInterrupted, "Stop broadcasting stays on the screen during the second check")
+
+    ports.completeEvaluation(id: try XCTUnwrap(ports.pendingEvaluationIDs.first), with: .permitted(nextPermit()))
+    await check.value
+    XCTAssertEqual(ports.installedPermit?.stopAtUnixSeconds, now + 600)
+    XCTAssertFalse(viewModel.isInterrupted)
+  }
+
+  // Every state of an interrupted broadcast against every event that can reach it.
+
+  private enum Interrupted: CaseIterable { case checking, fetching, fetchingAfterCheck, waitingForRegistry, waitingForPermit }
+
+  /// `running` is the check or fetch that has no result yet.
+  private func interrupt(
+    _ state: Interrupted, idleTimer: ScriptedIdleTimer, packEndsAfter: Int64? = nil
+  ) async throws -> (viewModel: VenueSignedServingViewModel, running: Task<Void, Never>?) {
+    ports = ScriptedVenuePorts()
+    acquisition = StubVenueArtifactAcquisition()
+    store = makeTemporaryArtifactStore()
+    expiry = FakeVenueExpiryScheduler()
+    renewal = FakeVenueExpiryScheduler()
+    clockReading = .available(unixSeconds: now)
+    let viewModel = makeViewModel(requiresStartConfirmation: true, idleTimer: idleTimer)
+    viewModel.beginSession(isForeground: true)
+    viewModel.setScreenActive(true)
+    let packEnd = now + (packEndsAfter ?? (state == .fetching ? 310 : 900))
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: packEnd)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    await viewModel.startBroadcasting()
+    XCTAssertNotNil(ports.installedPermit, "control: the broadcast runs")
+    XCTAssertTrue(renewal.isScheduled, "control: the fetch of a newer pack is planned")
+
+    clockReading = .available(unixSeconds: now + (state == .fetching ? 310 : 300))
+    let fire = try XCTUnwrap(expiry.takeQueuedFire())
+    var running: Task<Void, Never>?
+    switch state {
+    case .checking:
+      ports.evaluationReplies = [.deferred]
+      // The ended permit and the new check each clear the radio first.
+      let recorded = ports.calls.count + 3
+      running = Task { await fire() }
+      await ports.waitForCallCount(recorded)
+      XCTAssertEqual(ports.pendingEvaluationIDs.count, 1, "control: a check runs")
+    case .fetching, .fetchingAfterCheck:
+      if state == .fetchingAfterCheck { ports.evaluationReplies = [.immediate(.blocked(try rejection(.staleDefinition)))] }
+      acquisition.replies = [.deferred]
+      let requested = acquisition.requestedSources.count + 1
+      running = Task { await fire() }
+      await acquisition.waitForAcquisitionCount(requested)
+      XCTAssertTrue(viewModel.isRefreshing, "control: a fetch runs")
+    case .waitingForRegistry:
+      ports.evaluationReplies = [.immediate(.blocked(try rejection(.registryUnavailable)))]
+      await fire()
+    case .waitingForPermit:
+      let later = try XCTUnwrap(VenueServingRejection(reason: .notStarted, recheckAtUnixSeconds: now + 305))
+      ports.evaluationReplies = [.immediate(.blocked(later))]
+      await fire()
+      XCTAssertEqual(expiry.scheduledStopAt, now + 305)
+    }
+    XCTAssertNil(ports.installedPermit, "\(state)")
+    XCTAssertTrue(viewModel.isInterrupted, "\(state): Stop broadcasting is on the screen")
+    XCTAssertEqual(viewModel.isRechecking, running != nil, "\(state)")
+    XCTAssertEqual(expiry.isScheduled, running == nil, "\(state): either a check runs or the next one is planned")
+    XCTAssertFalse(renewal.isScheduled, "\(state): no fetch starts beside the check")
+    XCTAssertEqual(idleTimer.writes, [true], "\(state): the screen stays awake without a gap")
+    return (viewModel, running)
+  }
+
+  /// Delivers what the abandoned check or fetch was waiting for.
+  private func deliverLateResults(to running: Task<Void, Never>?) async {
+    for id in ports.pendingEvaluationIDs { ports.completeEvaluation(id: id, with: .permitted(nextPermit())) }
+    for id in acquisition.pendingAcquisitionIDs { acquisition.completeAcquisition(id: id, with: fixture.artifact) }
+    await running?.value
+  }
+
+  private func assertServing(
+    _ viewModel: VenueSignedServingViewModel, _ state: Interrupted, newerPack isNewer: Bool = false, line: UInt = #line
+  ) {
+    let identity = isNewer ? newerPack().identity : fixture.identity
+    XCTAssertEqual(ports.installedPermit?.identity, identity, "\(state)", line: line)
+    XCTAssertEqual(lastCheckedIdentity, identity, "\(state)", line: line)
+    XCTAssertTrue(ports.evaluationReplies.isEmpty, "\(state): a planned answer was not asked for", line: line)
+    guard case .serving = viewModel.status else {
+      return XCTFail("\(state): expected the broadcast to continue, got \(viewModel.status)", line: line)
+    }
+    XCTAssertEqual(ports.installedPermit?.stopAtUnixSeconds, now + 600, "\(state)", line: line)
+    XCTAssertFalse(viewModel.isInterrupted, "\(state)", line: line)
+    XCTAssertFalse(viewModel.isRechecking, "\(state)", line: line)
+    XCTAssertTrue(renewal.isScheduled, "\(state): the fetch of a newer pack is planned again", line: line)
+  }
+
+  func testStopEndsEveryInterruptedState() async throws {
+    for state in Interrupted.allCases {
+      let timer = ScriptedIdleTimer()
+      let (viewModel, running) = try await interrupt(state, idleTimer: timer)
+      let queued = expiry.takeQueuedFire()
+      let checks = evaluationCount
+
+      viewModel.stop()
+      XCTAssertFalse(viewModel.isInterrupted, "\(state)")
+      XCTAssertFalse(timer.isIdleTimerDisabled, "\(state)")
+      await deliverLateResults(to: running)
+      await queued?()
+      viewModel.sceneDidEnterBackground()
+      await viewModel.sceneWillEnterForeground()
+      await viewModel.systemClockDidChange()
+      XCTAssertEqual(evaluationCount, checks, "\(state): a stopped broadcast is not checked again")
+      XCTAssertFalse(expiry.isScheduled, "\(state)")
+      XCTAssertNil(ports.installedPermit, "\(state)")
+      XCTAssertEqual(viewModel.status, .idle, "\(state)")
+    }
+  }
+
+  func testAnotherPackReplacesEveryInterruptedStateAndNeedsStart() async throws {
+    for state in Interrupted.allCases {
+      let timer = ScriptedIdleTimer()
+      let (viewModel, running) = try await interrupt(state, idleTimer: timer)
+      ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 900)))]
+      ports.evaluationReplies = [.immediate(.permitted(nextPermit()))]
+      await supply(viewModel)
+      await deliverLateResults(to: running)
+      guard case .ready = viewModel.status else { return XCTFail("\(state): got \(viewModel.status)") }
+      XCTAssertNil(ports.installedPermit, "\(state)")
+      XCTAssertFalse(viewModel.isInterrupted, "\(state)")
+      XCTAssertFalse(timer.isIdleTimerDisabled, "\(state)")
+    }
+  }
+
+  func testBackgroundPausesEveryInterruptedStateAndAReturnChecksAtOnce() async throws {
+    for state in Interrupted.allCases {
+      let timer = ScriptedIdleTimer()
+      let (viewModel, running) = try await interrupt(state, idleTimer: timer)
+      viewModel.sceneDidEnterBackground()
+      XCTAssertFalse(viewModel.isInterrupted, "\(state)")
+      XCTAssertFalse(expiry.isScheduled, "\(state)")
+      XCTAssertFalse(timer.isIdleTimerDisabled, "\(state)")
+
+      viewModel.setScreenActive(true)
+      let needsPack = try scriptReturn(from: state)
+      await viewModel.sceneWillEnterForeground()
+      assertServing(viewModel, state, newerPack: needsPack)
+      XCTAssertTrue(timer.isIdleTimerDisabled, "\(state)")
+
+      let calls = ports.calls
+      await deliverLateResults(to: running)
+      assertServing(viewModel, state, newerPack: needsPack)
+      XCTAssertEqual(ports.calls, calls, "\(state): the old check has no say any more")
+    }
+  }
+
+  /// A pack that is over or outdated is refused again and fetched again.
+  private func scriptReturn(from state: Interrupted) throws -> Bool {
+    guard state == .fetching || state == .fetchingAfterCheck else {
+      ports.evaluationReplies = [.immediate(.permitted(nextPermit()))]
+      return false
+    }
+    acquisition.replies = [.artifact(fixture.artifact)]
+    answerWithNewerPack()
+    let refused = try rejection(state == .fetching ? .expired : .staleDefinition)
+    ports.evaluationReplies.insert(.immediate(.blocked(refused)), at: 0)
+    return true
+  }
+
+  func testAClockChangeChecksEveryInterruptedStateAgain() async throws {
+    for state in Interrupted.allCases {
+      let (viewModel, running) = try await interrupt(state, idleTimer: ScriptedIdleTimer())
+      let needsPack = try scriptReturn(from: state)
+      await viewModel.systemClockDidChange()
+      if state == .checking {
+        XCTAssertTrue(viewModel.isInterrupted)
+        let old = try XCTUnwrap(ports.pendingEvaluationIDs.first)
+        ports.completeEvaluation(id: old, with: .blocked(try rejection(.envelopeRejected)))
+        await running?.value
+      }
+      assertServing(viewModel, state, newerPack: needsPack)
+
+      let calls = ports.calls
+      await deliverLateResults(to: running)
+      XCTAssertEqual(ports.calls, calls, "\(state): the old fetch has no say any more")
+      assertServing(viewModel, state, newerPack: needsPack)
+    }
+  }
+
+  func testTheClockThatChangesDuringBothAnswersLeavesTheNextCheckPlanned() async throws {
+    let (viewModel, running) = try await interrupt(.checking, idleTimer: ScriptedIdleTimer())
+    ports.evaluationReplies = [.deferred]
+    await viewModel.systemClockDidChange()
+    let recorded = ports.calls.count + 1
+    ports.completeEvaluation(
+      id: try XCTUnwrap(ports.pendingEvaluationIDs.first), with: .blocked(try rejection(.registryUnavailable)))
+    await ports.waitForCallCount(recorded)
+    await viewModel.systemClockDidChange()
+    ports.completeEvaluation(id: try XCTUnwrap(ports.pendingEvaluationIDs.first), with: .permitted(nextPermit()))
+    await running?.value
+    XCTAssertNil(ports.installedPermit, "an answer for the old clock is not used")
+    XCTAssertTrue(viewModel.isInterrupted)
+    XCTAssertEqual(expiry.scheduledStopAt, now + 330)
+
+    ports.evaluationReplies = [.immediate(.permitted(nextPermit()))]
+    clockReading = .available(unixSeconds: now + 330)
+    await expiry.fireAndWait()
+    assertServing(viewModel, .waitingForRegistry)
+  }
+
+  func testAReturnThatNeverReachedTheBackgroundLeavesARunningCheckAlone() async throws {
+    let (viewModel, running) = try await interrupt(.checking, idleTimer: ScriptedIdleTimer())
+    let calls = ports.calls
+    await viewModel.sceneWillEnterForeground()
+    XCTAssertEqual(ports.calls, calls)
+    await deliverLateResults(to: running)
+    assertServing(viewModel, .checking)
+  }
+
+  func testCheckAgainThatFailsKeepsWaitingAndTheStartedBroadcast() async throws {
+    for state in [Interrupted.waitingForRegistry, .waitingForPermit] {
+      let (viewModel, _) = try await interrupt(state, idleTimer: ScriptedIdleTimer())
+      clockReading = .available(unixSeconds: now + 304)
+      ports.evaluationReplies = [.immediate(.blocked(try rejection(.registryUnavailable)))]
+      await viewModel.performPackAction()
+      XCTAssertTrue(viewModel.isInterrupted, "\(state)")
+      XCTAssertEqual(expiry.scheduledStopAt, now + 334, "\(state)")
+
+      clockReading = .available(unixSeconds: now + 305)
+      ports.evaluationReplies = [.immediate(.permitted(nextPermit()))]
+      await viewModel.performPackAction()
+      assertServing(viewModel, state)
+    }
+  }
+
+  func testAFailedCheckAfterARefusalIsNotRepeated() async throws {
+    for byClock in [false, true] {
+      let (viewModel, running) = try await interrupt(.checking, idleTimer: ScriptedIdleTimer())
+      ports.completeEvaluation(
+        id: try XCTUnwrap(ports.pendingEvaluationIDs.first), with: .blocked(try rejection(.envelopeRejected)))
+      await running?.value
+      XCTAssertFalse(viewModel.isInterrupted)
+
+      let unreachable = try rejection(.registryUnavailable)
+      ports.evaluationReplies = [.immediate(.blocked(unreachable))]
+      if byClock {
+        await viewModel.systemClockDidChange()
+      } else {
+        viewModel.sceneDidEnterBackground()
+        await viewModel.sceneWillEnterForeground()
+      }
+      XCTAssertEqual(viewModel.status, .blocked(unreachable))
+      XCTAssertFalse(viewModel.isInterrupted, "the broadcast had ended")
+      XCTAssertFalse(expiry.isScheduled)
+    }
+  }
+
+  func testAPermitThatStartsLaterContinuesTheBroadcastByTimeOrByCheckAgain() async throws {
+    for byHand in [false, true] {
+      let (viewModel, _) = try await interrupt(.waitingForPermit, idleTimer: ScriptedIdleTimer())
+      clockReading = .available(unixSeconds: now + 305)
+      ports.evaluationReplies = [.immediate(.permitted(nextPermit()))]
+      if byHand { await viewModel.performPackAction() } else { await expiry.fireAndWait() }
+      assertServing(viewModel, .waitingForPermit)
+    }
+  }
+
+  func testAFetchThatFailsEndsTheInterruption() async throws {
+    let timer = ScriptedIdleTimer()
+    let (viewModel, running) = try await interrupt(.fetching, idleTimer: timer)
+    acquisition.failAcquisition(id: try XCTUnwrap(acquisition.pendingAcquisitionIDs.first), with: .timedOut)
+    await running?.value
+    XCTAssertEqual(viewModel.status, .blocked(try rejection(.expired)))
+    XCTAssertFalse(viewModel.isInterrupted)
+    XCTAssertFalse(expiry.isScheduled)
+    XCTAssertEqual(timer.writes, [true, false])
+  }
+
+  func testANewerPackContinuesTheBroadcastFromEveryFetch() async throws {
+    for state in [Interrupted.fetching, .fetchingAfterCheck] {
+      let timer = ScriptedIdleTimer()
+      let (viewModel, running) = try await interrupt(state, idleTimer: timer)
+      answerWithNewerPack()
+      await deliverLateResults(to: running)
+      assertServing(viewModel, state, newerPack: true)
+      XCTAssertEqual(timer.writes, [true], "\(state)")
+    }
+  }
+
+  func testAFailedCheckWithoutAClockIsRepeatedAfterThirtySeconds() async throws {
+    let (viewModel, running) = try await interrupt(.checking, idleTimer: ScriptedIdleTimer())
+    clockReading = .unavailable
+    ports.completeEvaluation(
+      id: try XCTUnwrap(ports.pendingEvaluationIDs.first), with: .blocked(try rejection(.registryUnavailable)))
+    await running?.value
+    XCTAssertTrue(viewModel.isInterrupted)
+    XCTAssertTrue(expiry.isScheduled)
+    XCTAssertEqual(try XCTUnwrap(expiry.scheduledStopAt) - XCTUnwrap(expiry.scheduledNow), 30)
+
+    clockReading = .available(unixSeconds: now + 305)
+    ports.evaluationReplies = [.immediate(.permitted(nextPermit()))]
+    await expiry.fireAndWait()
+    assertServing(viewModel, .checking)
+  }
+
+  func testAPackThatEndsDuringAFailedCheckIsReplacedByANewerOneOrEndsTheInterruption() async throws {
+    for fetchFails in [false, true] {
+      let (viewModel, running) = try await interrupt(.checking, idleTimer: ScriptedIdleTimer(), packEndsAfter: 310)
+      clockReading = .available(unixSeconds: now + 320)
+      let fetches = acquisition.requestedSources.count
+      acquisition.replies = [fetchFails ? .failure(.timedOut) : .artifact(fixture.artifact)]
+      if !fetchFails { answerWithNewerPack() }
+      ports.completeEvaluation(
+        id: try XCTUnwrap(ports.pendingEvaluationIDs.first), with: .blocked(try rejection(.registryUnavailable)))
+      await running?.value
+      XCTAssertEqual(acquisition.requestedSources.count, fetches + 1, "one fetch of a newer pack")
+      if fetchFails {
+        XCTAssertEqual(viewModel.status, .blocked(try rejection(.expired)))
+        XCTAssertFalse(viewModel.isInterrupted)
+        XCTAssertFalse(expiry.isScheduled)
+      } else {
+        assertServing(viewModel, .checking, newerPack: true)
+      }
+    }
+  }
+
+  func testAFetchThatRunsWhenThePermitEndsIsDroppedAndPlannedAgain() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 900)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())), .immediate(.permitted(nextPermit()))]
+    await supply(viewModel)
+    await viewModel.startBroadcasting()
+    acquisition.replies = [.deferred]
+    let requested = acquisition.requestedSources.count + 1
+    let fire = try XCTUnwrap(renewal.takeQueuedFire())
+    let fetch = Task { await fire() }
+    await acquisition.waitForAcquisitionCount(requested)
+
+    clockReading = .available(unixSeconds: now + 300)
+    await expiry.fireAndWait()
+    assertServing(viewModel, .checking)
+    XCTAssertFalse(viewModel.isRefreshing)
+    let calls = ports.calls
+    await deliverLateResults(to: fetch)
+    XCTAssertEqual(ports.calls, calls)
+    assertServing(viewModel, .checking)
+  }
+
+  func testAStartTimeThatPassesDuringTheCheckIsCheckedAgain() async throws {
+    let (viewModel, running) = try await interrupt(.checking, idleTimer: ScriptedIdleTimer())
+    let passed = try XCTUnwrap(VenueServingRejection(reason: .notStarted, recheckAtUnixSeconds: now + 299))
+    ports.completeEvaluation(id: try XCTUnwrap(ports.pendingEvaluationIDs.first), with: .blocked(passed))
+    await running?.value
+    XCTAssertTrue(viewModel.isInterrupted)
+    XCTAssertEqual(expiry.scheduledStopAt, now + 301)
+  }
+
+  /// The planned fetch is due at the moment a check begins.
+  func testAFetchThatIsDueWhenACheckBeginsDoesNotRunBesideIt() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 45)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())), .deferred]
+    await supply(viewModel)
+    await viewModel.startBroadcasting()
+    XCTAssertEqual(renewal.scheduledStopAt, now, "control: the pack ends within a minute, so the fetch is due at once")
+    let due = try XCTUnwrap(renewal.takeQueuedFire())
+    let recorded = ports.calls.count + 2
+    let check = Task { await viewModel.systemClockDidChange() }
+    await ports.waitForCallCount(recorded)
+    let fetches = acquisition.requestedSources.count
+
+    await due()
+    XCTAssertEqual(acquisition.requestedSources.count, fetches)
+    XCTAssertFalse(viewModel.isRefreshing)
+    viewModel.stop()
+    await deliverLateResults(to: check)
+  }
+
+  func testACancelledTimerThatWasDueAtOnceDoesNotFire() async {
+    let timer = VenueExpiryTimer()
+    var fired = false
+    timer.schedule(stopAtUnixSeconds: 10, now: 10) { fired = true }
+    timer.cancel()
+    for _ in 0..<10 { await Task.yield() }
+    XCTAssertFalse(fired)
+  }
+
+  func testUnreachableRegistryBeforeStartPlansNoCheck() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.blocked(try rejection(.registryUnavailable)))]
+    await supply(viewModel)
+    XCTAssertFalse(viewModel.isInterrupted)
+    XCTAssertFalse(expiry.isScheduled)
+  }
+
   func testOrganizerReportsHopFromCheckedPermitAndClearsItOnStop() async throws {
     let viewModel = makeViewModel(requiresStartConfirmation: true)
     let relayed = VenueServingContractTestFactory.permit(

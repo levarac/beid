@@ -990,9 +990,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     let observePostStage = postStageObserverForTesting
     observePostStage?(.beforePost)
     #endif
-    // Sample the device wall clock at dispatch of each POST. A verified 201
-    // ties this attempt to new acceptance. A failed attempt, a 200 replay,
-    // or receipt recovery cannot establish the original send time.
+    // Sample the device wall clock at dispatch of each POST. Shared code
+    // decides whether the answer makes it the send time.
     let postSentAt = Date()
     client.submit(observation: stored, configuration: configuration) { [weak self] result in
       #if DEBUG
@@ -1017,7 +1016,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
           return
         }
         #endif
-        self.persistAcceptedReceipt(receipt, for: record, sentAt: result.statusCode == 201 ? postSentAt : nil)
+        let establishesSendTime = ExportedKotlinPackages.org.levarac.parallax.submission.submissionEstablishesSendTime(result: result)
+        self.persistAcceptedReceipt(receipt, for: record, sentAt: establishesSendTime ? postSentAt : nil)
       }
     }
   }

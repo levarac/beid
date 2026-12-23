@@ -567,6 +567,30 @@ extension XCUIApplication {
     windows.firstMatch.resolvedFrame.map { $0.width >= regularWidthMinimum }
   }
 
+  /// How many columns Now must give its nearby event cards at a text size
+  /// below the accessibility sizes: `max(1, floor((U + 24) / (260 + 24)))` for
+  /// the width U left by Now's margins (DESIGN.md, "Now and Record saved").
+  /// The window's width and size class come from the layout receipt, so the
+  /// app must be launched with `-beid-adaptive-continuity`.
+  func nowNearbyCardColumns(file: StaticString = #filePath, line: UInt = #line) -> Int {
+    var columns = 0
+    let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let value = self.staticTexts["adaptive.receipt"].value as? String,
+            let fields = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any],
+            let width = fields["width"] as? Double, let root = fields["rootWidth"] as? Double,
+            let sizeClass = fields["sizeClass"] as? String, !sizeClass.isEmpty,
+            width > 0, abs(width - root) < 1 else { return false }
+      // Regular width has 20-point margins and a 960-point cap; compact
+      // width has 16-point margins and no cap.
+      let offered = sizeClass == "regular" ? min(width - 2 * 20, 960) : width - 2 * 16
+      columns = max(1, Int((offered + 24) / (260 + 24)))
+      return true
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [laidOut], timeout: UITestWait.timeout), .completed,
+                   "The layout receipt did not report a laid-out window", file: file, line: line)
+    return columns
+  }
+
   var recordsTitle: XCUIElement {
     let paneTitle = staticTexts["records.primary.title"]
     return paneTitle.exists ? paneTitle : navigationBars.staticTexts["Records"]

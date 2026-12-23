@@ -663,7 +663,7 @@ are named by role (§4), so one variable may back several tokens (#628).
 | `sub` | `#6E6E78` | Secondary text on `bg` | Secondary text, section labels | Primary CTAs | `textSecondary` |
 | `line` | `#ECECF1` | Hairline | 1px row and list dividers | Text | `strokeHairline` |
 | `line-dashed` | `#C9C9CF` | Empty-state frame | Dashed 1px empty-block frame | Text | `strokeEmptyState` |
-| `tile` | `#F2F2F4` | Gray tile | Timeline track, gray tiles | Text | `surfaceTile` |
+| `tile` | `#F2F2F4` | Gray tile | Timeline track, gray tiles, the open row in Records (§11) | Text | `surfaceTile` |
 | `chart-muted` | `#D9D9DE` | Chart "detected" | "Detected" bars in charts | Text | `chartDetected` |
 | `on-ink/sub` | `#8E8E96` | Secondary text on `ink` | Secondary text on black, past window bars with detections (iOS) | Text on `bg` | `textSecondaryOnInk` |
 | `on-ink/line` | `#2A2A31` | Hairline on `ink` | Dividers, graph rings, empty or future window bars on black | Text | `strokeHairlineOnInk` |
@@ -1239,7 +1239,8 @@ and [ArrangementView documentation](https://developer.apple.com/documentation/sw
   with explicit selection, compact-column behavior and detail-path ownership.
   Selecting a different Record clears the old detail path; resizing preserves
   an intentional selection, scroll anchor, sheet and its inner navigation path.
-  No selection means a selection prompt, never implicit newest-Record selection.
+  With saved Records, no selection means a selection prompt, never implicit
+  newest-Record selection. With none, the empty state is the only message.
 - MUST: Keep Stop outside scrolling content and accessible at every supported
   size. Stop and other essential actions MUST NOT exist only in a secondary
   pane: `ArrangementView` can hide that pane in closed Duo landscape. Lay out
@@ -2144,7 +2145,7 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   top-trailing toolbar. Records also has a native view-options menu in the
   navigation bar, with an inline grouping picker (§12). Selecting either
   grouping changes the same screen, including when it has no saved records;
-  the by-event rows retain their date, session count and record count.
+  the by-event rows retain their date and session count.
   There is no start button on Now. While Now is on screen, idle and with
   Bluetooth on, the app listens for nearby events by itself with a
   discovery-only scan that joins and records nothing
@@ -2450,7 +2451,8 @@ owners. Caps bound readable content; they do not force a pane count.
 | Stop confirmation | System alert on the same live session | Remains open across resize; Cancel continues that session; explicit Stop finalizes once |
 | Sealed Record / Record saved / collected | Sigil and facts side by side when they fit; essential CTA remains accessible independently of the secondary pane | Tall/narrow layouts use the readable 600-point column |
 | Records, All records / By event | One balanced `NavigationSplitView`; same grid/list in its primary pane, selected content in detail | Computed columns, one at AX sizes; explicit compact navigation; grouping stays with its content |
-| Records empty / no selection | Existing empty block in the primary pane; shared selection prompt in detail | Do not auto-select a Record; preserve an existing intentional selection |
+| Records empty | Existing empty block centered in the detail pane, with no other message. The primary pane keeps the title, grouping menu and Account | The empty block moves to the list, which is then the only pane; no selection prompt at any width |
+| Records, no selection | Shared selection prompt in detail | Do not auto-select a Record; preserve an existing intentional selection |
 | Record / Event detail | Selected detail in a detail-owned `NavigationStack`, leading-aligned within 600 pt | Preserve Record/Event identity; clear nested path only when selection changes |
 | Session / observation / report detail | Push within the selected detail's stack, readable 600-point content | Preserve nested path across collapse and expansion |
 | Welcome, Bluetooth permission/off/denied | Centered 600-point state column with CTA inside the column | Compact body scrolls above pinned CTA; verify short windows and AX text |
@@ -2469,12 +2471,15 @@ Records uses the 680-point cap listed in §17 A; Now uses 960 and state
 content 600. The permission screen's 440-point literal and Can't join's
 220-point heading cap remain unchanged by the continuity-only slice.
 
-**Now and Record saved (#894).** Now places the primary nearby card and the
-ALSO NEARBY cards in equal columns computed from the width offered to the
+**Now and Record saved (#894, #1154).** Now places all nearby cards in one
+grid of equal columns computed from the width offered to the
 list, in a non-lazy layout so every card stays in the accessibility tree: `max(1, floor((U + G) / (M + G)))` with
 `DS.Layout.nearbyCardMinimumWidth` (260) and the 24-point gutter, one column
-at accessibility sizes. The primary card keeps the first cell and ALSO NEARBY
-cards follow in their original order. After Stop, Now's completion content
+at accessibility sizes. The first card takes the first cell and the others
+follow in their original order, filling a row before the next one starts. In
+one column the ALSO NEARBY heading stands between the first card and the
+others; with two or more columns it is omitted, because all cards are equal
+choices under "Choose your event to join." After Stop, Now's completion content
 (saved Record or Sensing stopped) stays in the leading 600-point readable
 column in regular width. Record saved places the 300-point Sigil beside the
 facts (window bars, metrics and the completion note) when it has regular
@@ -2483,6 +2488,21 @@ a 260-point facts column scaled with Dynamic Type. Otherwise it keeps the
 stacked 600-point column. One `AnyLayout` switches the arrangement so both
 views keep their identity, and Done stays in the navigation bar outside
 either pane. The live joined panel on Now is unchanged.
+
+**Open row and By event rows in Records (#1153).** While the list and the
+detail stand side by side, the row whose Record or event is open has a mark in
+both groupings: a `DS.Color.surfaceTile` fill with a 1-point `ink` outline and
+`DS.Radius.card` corners, drawn 8 points past the row's leading and trailing
+edges so that opening a row moves nothing. The outline keeps the mark visible in
+grayscale; the fill alone does not. The selected accessibility trait follows
+the mark. Changing the grouping keeps it on the same event, and closing the
+detail removes it. A compact window shows no mark, because the detail covers
+the list. By event rows have 16 points above and below their content, show the
+whole event name on as many lines as it needs, and end in an arrow that
+VoiceOver does not read. The text sits beside the Sigil while at least
+`DS.Layout.eventRowTextMinimumWidth` (96, scaled with the event name) is left
+for it, and moves below the Sigil otherwise; the arrow stays at the trailing
+edge in both arrangements.
 
 **Sheets and state screens (#894).** Account, the event-code sheet
 from Now and Welcome's About sensing sheet use
@@ -3255,7 +3275,7 @@ to.]**
 | Token | Swift | Value | Role |
 | --- | --- | --- | --- |
 | `color.surface.canvas` | `DS.Color.surfaceCanvas` | `bg` `#FFFFFF` | Page ground |
-| `color.surface.tile` | `DS.Color.surfaceTile` | `tile` `#F2F2F4` | Gray tiles, timeline track |
+| `color.surface.tile` | `DS.Color.surfaceTile` | `tile` `#F2F2F4` | Gray tiles, timeline track, the open row in Records |
 | `color.text.primary` | `DS.Color.textPrimary` | `ink` `#0B0B0F` | Primary text and marks on the page ground |
 | `color.text.secondary` | `DS.Color.textSecondary` | `sub` `#6E6E78` | Secondary text, section labels on the page ground |
 | `color.text.secondary.onInk` | `DS.Color.textSecondaryOnInk` | `on-ink/sub` `#8E8E96` | Secondary text and past window bars with detections (iOS) on `ink` |
@@ -3283,6 +3303,7 @@ to.]**
 | `layout.grid.card.minimum.regular` | `DS.Layout.regularGridCardMinimumWidth` | 260 pt | Defined but unused; adaptive Records slice must adopt or retire explicitly |
 | `layout.grid.card.minimum.compact` | `DS.Layout.compactGridCardMinimumWidth` | 150 pt | Defined but unused; current Records has two columns, one at AX sizes |
 | `layout.nearbyCard.minimum` | `DS.Layout.nearbyCardMinimumWidth` | 260 pt | Minimum nearby event card width; Now computes card columns from it, one at AX sizes |
+| `layout.eventRow.text.minimum` | `DS.Layout.eventRowTextMinimumWidth` | 96 pt | Least text width beside the Sigil in a By event row, scaled with Dynamic Type; a narrower row stacks |
 | `size.status.dot` | `DS.Size.statusDot` | 8 pt | `BeidStatusPill` dot diameter |
 | `size.hairline` | `DS.Size.hairline` | 1 pt | The hairline rule's thickness |
 | `size.emptyBlock.dash` | `DS.Size.emptyBlockDash` | 4 pt | `Block/Empty` dash and gap length ([4, 4]; #630) |
@@ -3448,7 +3469,8 @@ inventory evidence. Naming remains governed by §12.
 | 2026-11-26 | **Single completion** ([beid#898](https://github.com/levarac/beid/issues/898)): keep the sealed ink card in frame 06, return to Now on Done, and retire the separate frame 07. Record detail retains the ID and disclosure. | Adopted — maintainer decision and deviation from the two-screen Figma flow |
 | 2026-12-11 | **Shipped 1.1 differs from the screen specification on purpose** (maintainer decision): where the 1.1 app and the 1.1 screen specification disagree, the shipped behavior is the intended one. Design adjustments are made in code and recorded in this file; the specification follows later. Recorded: the Account sheet's `.large` detent and the one-step "Stop sensing?" alert (§11), no separate frame 07 after Stop, with Now carrying `View record` and `WHAT WE SEND` (§11), the Welcome subtitle "Nearby devices say hello…" (§15), `ReportDetailView` kept as the report-only fallback (§11). The organizer tile is out of scope, and the wallet set is out until 2.0. The specification's items that the app does not build are listed in §11, "Screen-specification items not in 1.1" | Adopted — maintainer decision |
 | 2026-12-11 | **Record created mark** (maintainer decision): once the first device is heard and the session's Record is stored, Now and Sensing details say "RECORD CREATED" and that anything more adds to it, so a person who sees only one device knows the Record already exists and that stopping is fine. The claim stops at devices having observed each other; it does not change with the count and has no goal or progress. The gate is `SensingCoordinator.currentRecordIsStored` (persisted Record, not the recording phase). Now gains one `checkmark.circle.fill` row (a second narrow exception to §12's no-icons rule, with an opacity-only entrance and none under Reduce Motion); Sensing details are text only. The instruction "Stay nearby. Keep the app open." becomes "You can stop or keep sensing." once the Record exists, with its reason sentence unchanged. The accessibility rule in §13 that quoted a cumulative recording sentence for VoiceOver is trimmed to its principle: the sentence was not in the code and used words §15 forbids | Adopted — maintainer decision |
-| 2026-12-14 | **By-event row at iPad accessibility sizes**: stack the Sigil above the full-width event title, followed by the session caption and action. Keep the regular-size layout and the iPhone row unchanged. | Adopted |
+| 2026-12-14 | **By-event row at iPad accessibility sizes**: stack the Sigil above the full-width event title, followed by the session caption and action. Keep the regular-size layout and the iPhone row unchanged. **Superseded (2026-12-23, beid#1153):** the row's available width and text size choose the arrangement on every device | Adopted |
+| 2026-12-23 | **Records on iPad shows what is open** (beid#1153): the open row is marked in both groupings, an empty Records shows one message, and By event rows drop the record count, which is always 1 in 1.1, gain vertical space and choose their arrangement by width and text size (§11). No new color | Adopted |
 | 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 
@@ -3577,3 +3599,4 @@ retry on its details button; the 30-second fallback says it is still listening.
   When they need more room, the status wraps and the timer follows below it.
 - 2026-12-10 Now #916: fill the state card with amber (signal loss, 30-second code fallback) and red (Bluetooth off) alongside the green saved state; the 2pt outlines and the 12% amber row could not be told apart from a distance, and venue staff need to read the state across a room. Ink text on every semantic fill; Android is a separate owner's scope.
 - 2026-12-13 Now #930: during standby with Bluetooth off, label the waiting headline "Listening paused." so it reflects that discovery has paused; retain the Bluetooth warning and the separate "Not found yet." and "Event found." states.
+- 2026-12-23 Venue broadcast: when a running broadcast stops only because the event record could not be reached, the screen says that it stopped and that beid checks again every 30 seconds. It offers Check again above Stop broadcasting, also shows Stop broadcasting while a check runs or a newer pack is fetched, and keeps the device awake as it does during a broadcast. A started broadcast whose pack is valid again only later shows the same buttons and says when it continues.

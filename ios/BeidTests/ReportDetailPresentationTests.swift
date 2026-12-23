@@ -180,6 +180,24 @@ final class ReportDetailPresentationTests: XCTestCase {
     XCTAssertEqual(presentation.receipt, "STORED")
   }
 
+  func testDeliveryTimeIsShownOnlyForAnAcceptedReportWithAReceiptThatDidNotStop() throws {
+    let sentAt = Date(timeIntervalSince1970: 1_774_487_280.25)
+    let shown = sentAt.formatted(date: .abbreviated, time: .shortened)
+    for state in [ReportSubmissionState.prepared, .submitting, .accepted] {
+      for receipt in [nil, "ab"] {
+        for terminalError in [nil, "local-error"] {
+          let report = record(state: state, receipt: receipt, terminalError: terminalError)
+          let expected = state == .accepted && receipt != nil && terminalError == nil ? shown : "NOT YET AVAILABLE"
+          XCTAssertEqual(
+            ReportDetailPresentation.deliveryTime(for: try withSendTime(sentAt, report)), expected,
+            "\(state), receipt \(receipt ?? "none"), error \(terminalError ?? "none")"
+          )
+          XCTAssertEqual(ReportDetailPresentation.deliveryTime(for: report), "NOT YET AVAILABLE")
+        }
+      }
+    }
+  }
+
   func testTerminalFailureDoesNotClaimOperatorRejection() {
     let presentation = ReportDetailPresentation(
       record: record(state: .submitting, terminalError: "local-error")
@@ -230,6 +248,19 @@ final class ReportDetailPresentationTests: XCTestCase {
     XCTAssertEqual(other.map(\.record.id), [third.id])
     XCTAssertEqual(ReportDetailPresentation(record: other[0].record).receipt, "STATUS UNAVAILABLE")
     XCTAssertTrue(WindowReportSelection.reports(reports, at: 8) { indices[$0] }.isEmpty)
+  }
+
+  /// Only the store sets the send time, so this goes through the stored format.
+  private func withSendTime(_ sentAt: Date, _ record: ReportSubmissionRecord) throws -> ReportSubmissionRecord {
+    var row = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any]
+    )
+    row["sentAt"] = sentAt.timeIntervalSinceReferenceDate
+    let timed = try JSONDecoder().decode(
+      ReportSubmissionRecord.self, from: JSONSerialization.data(withJSONObject: row)
+    )
+    XCTAssertEqual(timed.sentAt, sentAt)
+    return timed
   }
 
   private func record(

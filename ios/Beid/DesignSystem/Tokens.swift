@@ -37,7 +37,8 @@ enum DS {
     /// Dashed 1pt frame of the empty block (`Block/Empty`). Library
     /// `line-dashed`.
     static let strokeEmptyState = SwiftUI.Color(.lineDashed)
-    /// Gray tiles and the timeline track. Library `tile`.
+    /// Gray tiles, the timeline track and the open row in Records.
+    /// Library `tile`.
     static let surfaceTile = SwiftUI.Color(.tile)
     /// "Detected" bars in charts. Library `chart-muted`.
     static let chartDetected = SwiftUI.Color(.chartMuted)
@@ -210,6 +211,10 @@ enum DS {
     static let compactGridCardMinimumWidth: CGFloat = 150
     /// Minimum nearby event card width; Now computes its card columns from it.
     static let nearbyCardMinimumWidth: CGFloat = 260
+    /// Least width for the text beside the Sigil in a By event row, at the
+    /// default text size. Records scales it with the event name; a narrower
+    /// row puts the text below the Sigil.
+    static let eventRowTextMinimumWidth: CGFloat = 96
   }
 
   /// Measured against the 402 × 874 Flat 2b onboarding exports (nodes

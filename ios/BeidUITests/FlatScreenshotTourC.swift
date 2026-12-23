@@ -360,7 +360,8 @@ final class FlatScreenshotTourC: XCTestCase {
     }
     XCTAssertLessThan(statusRange.lowerBound, artworkRange.lowerBound, rowLabel)
     XCTAssertTrue(rowLabel.contains("ETH Tokyo 2026"), rowLabel)
-    XCTAssertTrue(rowLabel.contains("1 record →"), rowLabel)
+    XCTAssertFalse(rowLabel.localizedCaseInsensitiveContains("record"), rowLabel)
+    XCTAssertFalse(rowLabel.contains("→"), rowLabel)
 
     app.selectRecordsGrouping("All records")
     app.scrollViews["records.grid"].assertExists()

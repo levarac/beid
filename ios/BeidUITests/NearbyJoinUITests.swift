@@ -667,7 +667,8 @@ final class NowNavigationUITests: XCTestCase {
     let description = app.staticTexts["Saved records appear here after sensing."]
     title.assertHittable()
     description.assertHittable()
-    let viewport = app.scrollViews["records.grid"].frame
+    // Beside the list, the detail pane carries the message.
+    let viewport = app.scrollViews[app.hasRegularWidthLayout ? "records.empty" : "records.grid"].frame
     XCTAssertTrue(viewport.contains(title.frame))
     XCTAssertTrue(viewport.contains(description.frame))
     XCTAssertLessThanOrEqual(title.frame.maxY, description.frame.minY)
@@ -895,7 +896,7 @@ final class NowNavigationUITests: XCTestCase {
   }
 
   func testNearbyJoinIsExplicitAndAdditionalCandidatesKeepTheirOrder() {
-    launchHome(["-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture"])
+    launchHome(["-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture", "-beid-adaptive-continuity"])
     XCTAssertTrue(app.staticTexts["Event found."].exists)
     XCTAssertFalse(app.staticTexts["home.listening"].exists)
     XCTAssertFalse(app.buttons["home.aboutSensing"].exists)
@@ -905,11 +906,17 @@ final class NowNavigationUITests: XCTestCase {
     let card = app.buttons["home.nearby.join.9adc61d60dda843e"]
     card.assertExists()
     XCTAssertTrue(card.label.contains("Sample gathering"))
-    XCTAssertTrue(app.staticTexts["ALSO NEARBY"].exists)
     let second = app.buttons["home.nearby.additional.eba7269617297b3b"]
     XCTAssertTrue(second.exists)
     XCTAssertEqual(second.label, "Join Second sample event")
-    XCTAssertLessThan(card.frame.minY, second.frame.minY, "The first candidate must remain first")
+    // Cards share a row without the heading where two fit (beid#1154).
+    let sharesRow = app.nowNearbyCardColumns() > 1
+    XCTAssertEqual(app.staticTexts["ALSO NEARBY"].exists, !sharesRow)
+    if sharesRow {
+      XCTAssertLessThan(card.frame.maxX, second.frame.minX, "The first candidate must remain first")
+    } else {
+      XCTAssertLessThan(card.frame.minY, second.frame.minY, "The first candidate must remain first")
+    }
     XCTAssertTrue(card.isEnabled)
     XCTAssertFalse(app.otherElements["home.active-event"].exists)
     capture("now-candidates")

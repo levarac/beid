@@ -196,6 +196,36 @@ class SubmissionClientTest {
         assertContentEquals(transport.requests[0].body, transport.requests[1].body)
     }
 
+    @Test
+    fun onlyAPostAnsweredWith201AndAVerifiedReceiptEstablishesTheSendTime() = runTest {
+        val receipt = ACCEPTANCE_RECEIPT_HEX.hexToBytes()
+        val client = createSubmissionClientForTest(
+            FakeSubmissionTransport(
+                SubmissionHttpResponse(201, receipt),
+                SubmissionHttpResponse(200, receipt),
+                SubmissionHttpResponse(201, ByteArray(0)),
+                SubmissionHttpResponse(503, ByteArray(0)),
+                SubmissionHttpResponse(200, receipt),
+                SubmissionHttpResponse(201, receipt),
+            ),
+        )
+        val stored = storedObservation()
+
+        assertTrue(submissionEstablishesSendTime(client.submitAndAwait(stored, operatorConfiguration())))
+        val replay = client.submitAndAwait(stored, operatorConfiguration())
+        assertTrue(replay.isSuccess)
+        assertFalse(submissionEstablishesSendTime(replay))
+        assertFalse(submissionEstablishesSendTime(client.submitAndAwait(stored, operatorConfiguration())))
+        assertFalse(submissionEstablishesSendTime(client.submitAndAwait(stored, operatorConfiguration())))
+        val lookup = client.lookupReceiptAndAwait(stored, operatorConfiguration())
+        assertTrue(lookup.isSuccess)
+        assertFalse(submissionEstablishesSendTime(lookup))
+        // A lookup answered with 201 is refused, but its result keeps the status.
+        val refusedLookup = client.lookupReceiptAndAwait(stored, operatorConfiguration())
+        assertEquals(201, refusedLookup.statusCode)
+        assertFalse(submissionEstablishesSendTime(refusedLookup))
+    }
+
     private suspend fun SubmissionClient.submitAndAwait(
         stored: StoredObservationV1,
         configuration: SubmissionOperatorConfiguration,

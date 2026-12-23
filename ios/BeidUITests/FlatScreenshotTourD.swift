@@ -639,6 +639,29 @@ final class FlatScreenshotTourD: XCTestCase {
     }
   }
 
+  func testVenueUnreachableRegistryKeepsCheckingAndOffersBothActions() {
+    openVenue(frame: "14e-recheck")
+    // Longer than the 128 characters that a query by identifier accepts.
+    let waiting = "The event record could not be reached. Broadcasting stopped. beid checks again every 30 seconds and continues when a check passes. Keep this screen open."
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", waiting)).firstMatch.exists)
+    let check = app.buttons["venue.checkSavedPack"]
+    let stop = app.buttons["Stop broadcasting"]
+    check.assertHittable()
+    stop.assertHittable()
+    XCTAssertGreaterThanOrEqual(stop.frame.minY, check.frame.maxY, "Stop broadcasting must stand below Check again")
+    assertVenueBluetoothLabel("Bluetooth stopped.")
+    attachScreenshot("14e-recheck")
+  }
+
+  func testVenueFetchOfANewerPackOffersStopAndPromisesNoNewLink() {
+    openVenue(frame: "14e-fetching")
+    app.buttons["Stop broadcasting"].assertHittable()
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Getting pack")).firstMatch.exists)
+    XCTAssertFalse(app.buttons["venue.checkSavedPack"].exists)
+    XCTAssertFalse(app.staticTexts["The pack has expired. Scan a current QR code or paste a current link."].exists)
+    attachScreenshot("14e-fetching")
+  }
+
   func testVenueRefreshFailureShowsValidEndOrExplicitStoppedState() {
     openVenue(frame: "14b-refresh-failed")
     XCTAssertTrue(app.staticTexts["PACK REFRESH FAILED"].exists)

@@ -30,14 +30,7 @@ final class EventGroupingTests: XCTestCase {
       defaultValue: "\(date) · \(sessionCount) sessions",
       bundle: .main, locale: Locale(identifier: "en_US")
     )
-    let recordCount = 1
-    let action = String(
-      localized: "records.event.recordAction",
-      defaultValue: "\(recordCount) records →",
-      bundle: .main, locale: Locale(identifier: "en_US")
-    )
     XCTAssertEqual(caption, expectedCaption, file: file, line: line)
-    XCTAssertEqual(action, "1 record →", file: file, line: line)
   }
 
   func testHomeGroupsSortByDateAndHideEverySessionOfActiveEvent() {
