@@ -1046,6 +1046,182 @@ final class BeidIPadLayoutTests: XCTestCase {
                    "The window did not return to \(sizeClass) width", file: file, line: line)
   }
 
+  /// Upright, every full-screen iPad window has the room in both directions:
+  /// the panel, the radar and the two numbers are at least 25 percent larger
+  /// than the 552-point panel's (beid#1160).
+  func testSensingPanelIsLargeInPortrait() throws {
+    try requireWindowForLargeSensingPanel()
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    try launchSensingPanel(orientation: .portrait)
+    let large = sensingPanelFrames()
+    XCTAssertGreaterThanOrEqual(large.panel.width, 690)
+    XCTAssertGreaterThanOrEqual(large.radar.width, 240 * 1.25)
+    // One line of the 40-point number is 48 points high.
+    XCTAssertGreaterThanOrEqual(large.number.height, 48 * 1.25)
+    assertStopVisible(below: large.panel)
+    capture(named: "sensing-panel-portrait")
+
+    app.terminate()
+    try launchSensingPanel(orientation: .portrait, arguments: [
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ])
+    let accessible = sensingPanelFrames()
+    XCTAssertEqual(accessible.panel.width, large.panel.width, accuracy: 1)
+    XCTAssertGreaterThan(accessible.number.height, large.number.height * 1.25,
+                         "Dynamic Type must still scale the larger numbers")
+    assertStopVisible()
+    capture(named: "sensing-panel-portrait-accessibility")
+  }
+
+  /// On its side a 13-inch iPad keeps the large panel. A shorter window, such
+  /// as iPad mini's, has the width but not the height, and keeps 552 points.
+  func testSensingPanelFollowsTheHeightInLandscape() throws {
+    try requireWindowForLargeSensingPanel()
+    defer {
+      _ = notify_post("org.levarac.beid.ui-test.adaptive.restore")
+      XCUIDevice.shared.orientation = .portrait
+    }
+    let window = try launchSensingPanel(orientation: .landscapeLeft)
+    XCTAssertGreaterThan(window.width, window.height)
+    let frames = sensingPanelFrames()
+    // The bars and Stop take less than 300 points, so 1000 points of window
+    // leave the 700 the large panel needs. iPad landscape windows are either
+    // at least 1024 points high (13-inch) or at most 834.
+    if window.height >= 1000 {
+      XCTAssertGreaterThanOrEqual(frames.panel.width, 690)
+    } else {
+      XCTAssertEqual(frames.panel.width, 552, accuracy: 1)
+      XCTAssertEqual(frames.radar.width, 240, accuracy: 1)
+      XCTAssertEqual(frames.number.height, 48, accuracy: 2)
+    }
+    assertStopVisible(below: frames.panel)
+    capture(named: "sensing-panel-landscape")
+  }
+
+  /// A window that becomes too low and high again changes the panel's size
+  /// and nothing else: same session and Record, and the clock goes on.
+  func testSensingPanelResizeKeepsTheSessionAndTheClock() throws {
+    try requireWindowForLargeSensingPanel()
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    launchToNow(["-beid-adaptive-continuity", "-beid.sensing.firstTimeHintShown", "NO"])
+    app.buttons["home.demo.join"].assertHittable()
+    app.buttons["home.demo.join"].tap()
+    let recording = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      let fields = self.receiptFields()
+      return fields?["phase"] as? String == "recording" && fields?["record"] as? String != ""
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [recording], timeout: UITestWait.timeout), .completed)
+    let session = try sensingSessionIdentity()
+    XCTAssertGreaterThanOrEqual(sensingPanelFrames().panel.width, 690)
+    var clock = try displayedClockSeconds()
+
+    for (command, name) in [("short", "sensing-panel-low-window"), ("full", "sensing-panel-full-window")] {
+      changeLayout(command)
+      let panel = sensingPanelFrames().panel
+      if command == "short" {
+        XCTAssertEqual(panel.width, 552, accuracy: 1, "A low window has no room for the large panel")
+      } else {
+        XCTAssertGreaterThanOrEqual(panel.width, 690)
+      }
+      assertStopVisible()
+      XCTAssertEqual(try sensingSessionIdentity(), session, "after \(command)")
+      let previous = clock
+      let advanced = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        guard let current = try? self.displayedClockSeconds(), current > previous else { return false }
+        clock = current
+        return true
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [advanced], timeout: UITestWait.timeout), .completed,
+                     "The elapsed time must go on from \(previous) seconds after \(command)")
+      capture(named: name)
+    }
+  }
+
+  /// Labels in the panel are 11 points in regular width and stay 10 points in
+  /// compact width, where the radar and the numbers also keep their size. The
+  /// layout host sets the size class, so this runs on every device.
+  func testSensingPanelLabelsGrowOnlyInRegularWidth() throws {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    try launchSensingPanel(orientation: .portrait)
+    changeSensingSizeClass("regular")
+    let regular = sensingPanelFrames()
+    changeSensingSizeClass("compact")
+    let compact = sensingPanelFrames()
+    XCTAssertEqual(regular.label.width / compact.label.width, 1.1, accuracy: 0.03)
+    XCTAssertEqual(compact.panel.width, layoutWidth() - 2 * 24, accuracy: 1)
+    XCTAssertEqual(compact.radar.width, 240, accuracy: 1)
+    XCTAssertEqual(compact.number.height, 48, accuracy: 2)
+    assertStopVisible()
+    capture(named: "sensing-panel-compact")
+  }
+
+  /// Known before launch on iPhone (beid#878).
+  private func requireWindowForLargeSensingPanel() throws {
+    if UITestLayoutLimits.appWindowCannotReach(width: 744) {
+      throw XCTSkip("The large Sensing panel needs a window at least 744 points wide")
+    }
+  }
+
+  /// Opens the fixed 05 sample, whose clock stands at 25:00.
+  @discardableResult
+  private func launchSensingPanel(orientation: UIDeviceOrientation, arguments: [String] = []) throws -> CGSize {
+    launchToNow(["-beid-sensing-shot", "05", "-beid-adaptive-continuity"] + arguments, orientation: orientation)
+    app.buttons["home.demo.join"].scrollToHittable(in: app)
+    app.buttons["home.demo.join"].tap()
+    app.otherElements["scan.live-panel"].assertExists()
+    let width = layoutWidth()
+    return CGSize(width: width, height: try XCTUnwrap(receiptFields()?["height"] as? Double))
+  }
+
+  private var sensingClock: XCUIElement {
+    app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+:[0-9]{2}$")).firstMatch
+  }
+
+  private func displayedClockSeconds() throws -> Int {
+    let parts = sensingClock.label.split(separator: ":").compactMap { Int($0) }
+    let minutes = try XCTUnwrap(parts.first)
+    let seconds = try XCTUnwrap(parts.last)
+    return minutes * 60 + seconds
+  }
+
+  private func sensingPanelFrames(
+    file: StaticString = #filePath, line: UInt = #line
+  ) -> (panel: CGRect, radar: CGRect, number: CGRect, label: CGRect) {
+    let radar = app.descendants(matching: .any).matching(identifier: "sensing.radar").firstMatch
+    let frames = settledFrames([
+      app.otherElements["scan.live-panel"], radar, sensingClock, app.staticTexts["DEVICES HEARD"]
+    ], file: file, line: line)
+    guard frames.count == 4 else { return (.zero, .zero, .zero, .zero) }
+    return (frames[0], frames[1], frames[2], frames[3])
+  }
+
+  private func assertStopVisible(
+    below panel: CGRect? = nil, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let stop = app.buttons["scan.stop-sensing"]
+    stop.assertHittable(file: file, line: line)
+    let window = app.windows.containing(.button, identifier: "scan.stop-sensing").firstMatch.frame
+    XCTAssertTrue(window.contains(stop.frame), "Stop must stay wholly inside the window", file: file, line: line)
+    if let panel {
+      XCTAssertLessThanOrEqual(panel.maxY, stop.frame.minY, "The panel must end above Stop", file: file, line: line)
+    }
+  }
+
+  private func sensingSessionIdentity() throws -> [String] {
+    let fields = try XCTUnwrap(receiptFields())
+    let identity = ["owner", "session", "record"].compactMap { fields[$0] as? String }
+    XCTAssertEqual(identity.filter { !$0.isEmpty }.count, 3)
+    return identity + ["starts", "stops"].map { "\($0)=\(fields[$0] as? Int ?? -1)" }
+  }
+
+  private func changeSensingSizeClass(_ sizeClass: String) {
+    changeLayout(sizeClass)
+    let applied = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.receiptFields()?["sizeClass"] as? String == sizeClass
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [applied], timeout: UITestWait.timeout), .completed)
+  }
+
   private func assertNowKeepsItsFirstPosition(orientation: UIDeviceOrientation, name: String) {
     launchToNow(["-beid-home-frame-04"], orientation: orientation)
     let window = app.windows.firstMatch.frame

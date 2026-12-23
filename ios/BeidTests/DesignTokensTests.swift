@@ -238,6 +238,19 @@ final class DesignTokensTests: XCTestCase {
     XCTAssertEqual(tabular, ["displayNumber40"])
   }
 
+  /// The large Sensing panel's numbers are Display/Number 40 at 52 points,
+  /// on the bundled 52-point cut; the style is not part of the Library ramp.
+  func testLargeSensingNumberFollowsTheSensingFigureStyle() {
+    let large = DS.Font.largeSensingNumber
+    let base = DS.Font.Library.displayNumber40
+    XCTAssertEqual(large.postScriptName, DS.Font.Library.display52.postScriptName)
+    XCTAssertEqual(large.size, 52)
+    XCTAssertEqual(large.textStyle, base.textStyle)
+    XCTAssertEqual(large.tracking, base.tracking, accuracy: 0.0001)
+    XCTAssertEqual(large.lineHeight, base.lineHeight)
+    XCTAssertEqual(large.usesMonospacedDigits, base.usesMonospacedDigits)
+  }
+
   func testFontRolesPointAtTheirLibraryStyles() throws {
     for row in expectedFontRoles {
       let expected = try expectedStyleRow(row.styleName)

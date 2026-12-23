@@ -135,6 +135,9 @@ enum DS {
     /// Compact field inside the bounded live-session panel (beid#883).
     /// Radar geometry still scales from the original 362-point field.
     static let liveSessionRadarField: CGFloat = 240
+    /// The same field while the window has room for the large Sensing panel
+    /// (beid#1160).
+    static let liveSessionRadarFieldLarge: CGFloat = 312
     /// Flat 2b 05 graph ring path diameters, measured from the 362 pt SVG.
     static let radarRingInner: CGFloat = 133.22
     static let radarRingMiddle: CGFloat = 233.12
@@ -201,6 +204,11 @@ enum DS {
     static let utilityContentTopInset: CGFloat = Space.m
     /// Maximum readable width for state screens and their primary CTA.
     static let stateContentMaxWidth: CGFloat = 600
+    /// Column of the large Sensing panel, and the least width at which the
+    /// panel grows (beid#1160). The panel is 696 points wide in it.
+    static let largeSensingColumnWidth: CGFloat = 744
+    /// Least height above Stop at which the Sensing panel grows.
+    static let largeSensingMinimumHeight: CGFloat = 700
     /// Maximum width for collection content in regular horizontal size classes.
     static let collectionContentMaxWidth: CGFloat = 960
     /// Keeps the two-column records grid readable on larger screens.
@@ -457,6 +465,14 @@ enum DS {
         postScriptName: monoFace, size: 13, textStyle: .footnote
       )
     }
+
+    /// The two numbers in the large Sensing panel (beid#1160): Display/Number
+    /// 40 at 52 points. Not a Library style; it uses the bundled 52-point cut
+    /// so the drawing matches the size.
+    static let largeSensingNumber = Style(
+      postScriptName: "BricolageGrotesque-Display52ExtraBold", size: 52, textStyle: .largeTitle,
+      tracking: -0.01, usesMonospacedDigits: true
+    )
 
     // Tier 2: roles. Names and call sites are unchanged from the SF Pro
     // ramp — #629 re-points them at Flat 2b Library styles, so no View

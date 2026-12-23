@@ -16,6 +16,10 @@ BeidUITests/BeidIPadLayoutTests/testRejoinSheetInTheNewestEventSurvivesResizing
 BeidUITests/BeidIPadLayoutTests/testNowCentersItsGroupWhenEventsAreFound
 BeidUITests/BeidIPadLayoutTests/testNowCentersItsGroupWhenFinished
 BeidUITests/BeidIPadLayoutTests/testNowShowsItsFiveStatesInTheCenteredGroup
+# The large Sensing panel needs a window at least 744 points wide (beid#1160).
+BeidUITests/BeidIPadLayoutTests/testSensingPanelIsLargeInPortrait
+BeidUITests/BeidIPadLayoutTests/testSensingPanelFollowsTheHeightInLandscape
+BeidUITests/BeidIPadLayoutTests/testSensingPanelResizeKeepsTheSessionAndTheClock
 # The app supports portrait only on iPhone; the independent landscape flow is iPad-only.
 BeidUITests/BeidIPadLayoutTests/testPrimaryFlowInLandscape
 # System window resizing needs a starting window at least 600 points wide; iPhone windows are narrower.

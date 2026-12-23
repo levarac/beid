@@ -1037,6 +1037,11 @@ and line heights are the ramp table above):
 | Label/Mono 11 time | `labelMono11Time` | 11 | `.caption2` |
 | Label/Mono 13 value | `labelMono13Value` | 13 | `.footnote` |
 
+One style is not in the Library: `DS.Font.largeSensingNumber` (beid#1160), the
+two numbers in the large Sensing panel. It is Display/Number 40 at 52 points:
+the bundled 52-point cut, −1% tracking, line height auto, tabular digits,
+`.largeTitle`. iOS only.
+
 Tier 2 — the roles Views use. Names and call sites are unchanged from the
 superseded SF Pro ramp; #629 re-pointed them, so no View changed:
 
@@ -1323,7 +1328,9 @@ static Figma geometry when fitting the available space or preserving actions.
 - The live-session panel on Now and Sensing is an `ink` card, radius 20
   (#635, #883). Both panels use Title/19 for the event name. Sensing's
   radar fits inside its padded bounds; the 240pt field preserves the graph's
-  proportions and leaves room for measurements. Saved Record content also
+  proportions and leaves room for measurements. In a window with room in both
+  directions Sensing's panel is wider and its field is 312pt (§11, "Size of
+  the Sensing panel"). Saved Record content also
   keeps a bounded ink card on the light page; a refused join uses the light
   page palette.
   Content can scroll at large Dynamic Type sizes without covering Stop.
@@ -2432,7 +2439,7 @@ decision. Each line names its tracking issue, or says none.
   records the constraints a future rescue-path screen must follow.
 - Tap-a-dot on the radar and the window bars (09b): neither has a tap
   action (`ios/Beid/Views/SensingRadarView.swift`,
-  `ios/Beid/Views/SensingView.swift:929-1039`). Tracking issue: none.
+  `SensingWindowBars` in `ios/Beid/Views/SensingView.swift`). Tracking issue: none.
 - Contributor and named records: the app shows one "Record". Tracking
   issues: beid#82 and dispatch#28.
 - Live Activity during sensing: the app uses no ActivityKit. Tracking
@@ -2450,7 +2457,7 @@ owners. Caps bound readable content; they do not force a pane count.
 | --- | --- | --- |
 | Tabs and shell | Two system tabs; retain platform bar placement | Legacy `tabItem` shell; no extra sidebar |
 | Now, every state | One group of at most 600 pt in the middle of the screen, with text left-aligned inside it and a larger heading; nearby cards use computed columns; joined card may arrange its contents side by side | The leading column stays in compact width and at accessibility sizes. A group taller than the visible area starts at the top and scrolls. Account for gutters; preserve card order and live session |
-| Sensing / recording | Radar and caption beside live facts when both panes fit inside the ink panel after insets and gutter. On iOS 27.1+, use a horizontal `ArrangementView` with the panel header fixed only when the window height fits the measured header, the panes and a supporting viewport that shows guidance and one whole control; otherwise, and on earlier versions, place the panes with `AnyLayout` in the shared scroll view. Stop stays outside the arrangement and scrolling content. | Compact widths, insufficient pane width and accessibility text stack the content in one scroll view. The compact outer display keeps both panes' content in the stack. |
+| Sensing / recording | Radar and caption beside live facts when both panes fit inside the ink panel after insets and gutter. On iOS 27.1+, use a horizontal `ArrangementView` with the panel header fixed only when the window height fits the measured header, the panes and a supporting viewport that shows guidance and one whole control; otherwise, and on earlier versions, place the panes with `AnyLayout` in the shared scroll view. Stop stays outside the arrangement and scrolling content. The panel has two sizes, chosen from the width and height above Stop (see "Size of the Sensing panel" below). | Compact widths, insufficient pane width and accessibility text stack the content in one scroll view. The compact outer display keeps both panes' content in the stack. |
 | Stop confirmation | System alert on the same live session | Remains open across resize; Cancel continues that session; explicit Stop finalizes once |
 | Sealed Record / Record saved / collected | Sigil and facts side by side when they fit; essential CTA remains accessible independently of the secondary pane | Tall/narrow layouts use the readable 600-point column |
 | Records, All records / By event | One balanced `NavigationSplitView`; same grid/list in its primary pane, selected content in detail | Computed columns, one at AX sizes; explicit compact navigation; grouping stays with its content |
@@ -2509,6 +2516,34 @@ a 260-point facts column scaled with Dynamic Type. Otherwise it keeps the
 stacked 600-point column. One `AnyLayout` switches the arrangement so both
 views keep their identity, and Done stays in the navigation bar outside
 either pane. The live joined panel on Now is unchanged.
+
+**Size of the Sensing panel (#1160).** An iPad often stands on a table during an
+event, further from the eyes than a phone. The live panel therefore has two
+sizes, chosen by `SensingPanelSize.resolve` from the size class and the space
+above Stop, never from the device or the orientation:
+
+| Size | When | Panel width | Radar field | Numbers |
+| --- | --- | --- | --- | --- |
+| Large | Regular width, at least 744 points wide and at least 700 points high | 696 | 312 | 52 |
+| Standard | Every other window | up to 552 in regular width; window width less 48 in compact | up to 240 | 40 |
+
+The width is the large panel with its two 24-point page margins. The height
+holds, at the default text size, a heading on two lines with a venue, the large
+panes, and guidance with one whole control below the panel. Both thresholds are
+fixed values, so the size cannot depend on content that the size changes. Panel,
+radar and numbers change together in one step and by at least 25 percent; the
+radar drawing scales with its field and keeps its meaning. A full-screen
+13-inch iPad gets the large panel in both orientations and iPad mini only in
+portrait; in landscape iPad mini has too little height. In every regular-width
+window all text in the panel is at least 11 points at the default text size:
+captions and metric labels use Label/Mono 11, the times below the window bars
+Label/Mono 11 time. Compact width keeps Label/Mono 10 and 10 tight. Text keeps
+scaling with Dynamic Type in both sizes; at accessibility sizes the panes stack
+and scroll above Stop. A number wider than half of the large facts pane, such as
+an elapsed time of 100 minutes, keeps its size and takes the space from the
+other number. The guidance and
+controls below the panel keep the readable width of the Stop button. The live
+panel on Now and the panel of Record saved are unchanged.
 
 **Open row and By event rows in Records (#1153).** While the list and the
 detail stand side by side, the row whose Record or event is open has a mark in
@@ -3333,6 +3368,8 @@ to.]**
 | `radius.emptyBlock` | `DS.Radius.emptyBlock` | 16 pt | `Block/Empty` frame |
 | `radius.nowCard` | `DS.Radius.nowCard` | 20 pt | The now-sensing `ink` card on Home (#635) |
 | `layout.state.content.maxWidth` | `DS.Layout.stateContentMaxWidth` | 600 pt | Readable state-screen and CTA width in regular size classes; Now's centered group |
+| `layout.sensing.large.width` | `DS.Layout.largeSensingColumnWidth` | 744 pt | Column of the large Sensing panel (696 plus page margins) and the least window width at which the panel grows (#1160) |
+| `layout.sensing.large.minHeight` | `DS.Layout.largeSensingMinimumHeight` | 700 pt | Least height above Stop at which the Sensing panel grows (#1160) |
 | `layout.collection.content.maxWidth` | `DS.Layout.collectionContentMaxWidth` | 960 pt | Maximum collection width in regular size classes |
 | `layout.records.content.maxWidth` | `DS.Layout.recordsContentMaxWidth` | 680 pt | Current Records content cap in regular size classes |
 | `layout.grid.card.minimum.regular` | `DS.Layout.regularGridCardMinimumWidth` | 260 pt | Defined but unused; adaptive Records slice must adopt or retire explicitly |
@@ -3355,6 +3392,7 @@ to.]**
 | `size.step.badge` | `DS.Size.stepBadge` | 28 pt | `BeidNumberedStepList` index badge (from `BeidDesign`) |
 | `size.radar.field` | `DS.Size.radarField` | 362 pt | Flat 2b 05 sensing graph frame; also read by the interim `SensingView` pulse until integration |
 | `size.radar.field.compact` | `DS.Size.liveSessionRadarField` | 240 pt | Compact radar field inside the bounded live-session panel (beid#883); radar geometry still scales from the 362 pt field |
+| `size.radar.field.large` | `DS.Size.liveSessionRadarFieldLarge` | 312 pt | Radar field in the large Sensing panel (#1160); same geometry, scaled from the 362 pt field |
 | `size.radar.rings` | `DS.Size.radarRingInner` / `radarRingMiddle` / `radarRingOuter` | 133.22 / 233.12 / 333.04 pt | Three circle path diameters measured from the 05 graph SVG |
 | `size.radar.core` | `DS.Size.radarCore` | 38 pt | White centre disc in the 05 sensing graph |
 | `size.radar.coreSeparation` | `DS.Size.radarCoreSeparation` | 48 pt | Ink separation around the white centre disc |
@@ -3508,6 +3546,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-23 | **Records on iPad shows what is open** (beid#1153): the open row is marked in both groupings, an empty Records shows one message, and By event rows drop the record count, which is always 1 in 1.1, gain vertical space and choose their arrangement by width and text size (§11). No new color | Adopted |
 | 2026-12-23 | **Records opens the newest Record beside the list** (beid#1158): in regular width the first Record in the list, or its event in By event, is open from the start; what the person opened or closed comes first (§7, §11). Supersedes the #894 rule in §7 and the §11 table that Records never selects the newest Record by itself. Compact width still starts with the list | Adopted |
 | 2026-12-23 | **Now is one centered group in a wide window** (beid#1159): in regular width, except at accessibility text sizes, all of Now's states are one group of at most 600 points in the middle of the screen, with left-aligned text (§11). The heading uses `display60` in regular width at every text size. **Supersedes** Now's leading column of at most 960 points, and 600 after Stop, from beid#894 in regular width. Two columns were considered and dropped: first-time visitors need one line to read from top to bottom, and the sensing screen is centered too | Adopted |
+| 2026-12-23 | **Sensing panel in two sizes** (beid#1160): with at least 744 points of width and 700 points of height above Stop, the live panel is 696 points wide with a 312-point radar and 52-point numbers; text in it is at least 11 points in every regular-width window (§11). For the live Sensing panel this supersedes the 600-point column, and for its large size the 240-point radar of the 2026-11-24 row "Bounded live-session panels". Compact width is unchanged | Adopted |
 | 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 

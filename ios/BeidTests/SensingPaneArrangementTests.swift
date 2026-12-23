@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import SwiftUI
 import XCTest
 @testable import Beid
 
@@ -118,5 +119,115 @@ final class SensingPaneArrangementTests: XCTestCase {
       resolve(supportsIndependentScroll: false, availableHeight: 300, headerHeight: singleLineHeader),
       .sideBySide
     )
+  }
+}
+
+/// The live Sensing panel grows only when the window has room in both
+/// directions above Stop (beid#1160).
+final class SensingPanelSizeTests: XCTestCase {
+  private func resolve(_ width: CGFloat, _ height: CGFloat, isRegularWidth: Bool = true) -> SensingPanelSize {
+    SensingPanelSize.resolve(isRegularWidth: isRegularWidth, available: CGSize(width: width, height: height))
+  }
+
+  /// Heights are the full-screen window less at least 100 points of bars and
+  /// Stop, and at most 200.
+  func testFullScreenWindows() {
+    for barsAndStop: CGFloat in [100, 200] {
+      XCTAssertEqual(resolve(1032, 1376 - barsAndStop), .large, "13-inch portrait")
+      XCTAssertEqual(resolve(1376, 1032 - barsAndStop), .large, "13-inch landscape")
+      XCTAssertEqual(resolve(744, 1133 - barsAndStop), .large, "iPad mini portrait")
+      XCTAssertEqual(resolve(1133, 744 - barsAndStop), .standard, "iPad mini landscape")
+    }
+  }
+
+  func testBothThresholdsAreInclusiveAndBothAreNeeded() {
+    XCTAssertEqual(resolve(744, 700), .large)
+    XCTAssertEqual(resolve(743.5, 2000), .standard)
+    XCTAssertEqual(resolve(2000, 699.5), .standard)
+  }
+
+  func testCompactWidthNeverGrows() {
+    XCTAssertEqual(resolve(2000, 2000, isRegularWidth: false), .standard)
+  }
+
+  func testStandardSizeIsUnchanged() {
+    let standard = SensingPanelSize.standard
+    XCTAssertEqual(standard.columnWidth - 2 * DS.Space.pageMargin, 552)
+    XCTAssertEqual(standard.radarField, 240)
+    XCTAssertEqual(standard.numberStyle.size, 40)
+    XCTAssertEqual(standard.numberScale, 1)
+  }
+
+  func testLargeSizeGrowsEveryPartByAtLeastAQuarter() {
+    let large = SensingPanelSize.large
+    let panelWidth = large.columnWidth - 2 * DS.Space.pageMargin
+    XCTAssertGreaterThanOrEqual(panelWidth, 690)
+    XCTAssertGreaterThanOrEqual(panelWidth / 552, 1.25)
+    XCTAssertGreaterThanOrEqual(large.radarField / 240, 1.25)
+    XCTAssertGreaterThanOrEqual(large.numberStyle.size / 40, 1.25)
+    XCTAssertEqual(large.numberStyle.textStyle, .largeTitle, "The numbers keep their Dynamic Type curve")
+    XCTAssertTrue(large.numberStyle.usesMonospacedDigits)
+  }
+
+  /// From 100 minutes the time is wider than half of the pane. It must keep
+  /// its size, and still leave room for a count of three digits.
+  @MainActor
+  func testLongElapsedTimeKeepsItsSizeInTheLargePane() {
+    let large = SensingPanelSize.large
+    let pane = (large.columnWidth - 2 * (DS.Space.pageMargin + DS.Space.m) - DS.Space.l) / 2
+    func width(_ view: some View, offered: CGFloat) -> CGFloat {
+      UIHostingController(rootView: view.dynamicTypeSize(.large))
+        .sizeThatFits(in: CGSize(width: offered, height: 1000)).width
+    }
+    func metrics(_ values: String...) -> SensingMetricsView {
+      SensingMetricsView(
+        items: values.map { SensingMetric(value: $0, label: $0) },
+        numberStyle: large.numberStyle, keepsNumbersOnOneLine: true
+      )
+    }
+    let time = width(Text(verbatim: "100:00").beidTextStyle(large.numberStyle).fixedSize(), offered: pane)
+    XCTAssertGreaterThan(time, pane / 2, "The case this test is about")
+    XCTAssertGreaterThanOrEqual(width(metrics("100:00"), offered: pane / 2), time - 0.5)
+    XCTAssertEqual(width(metrics("999", "100:00"), offered: pane), pane, accuracy: 0.5)
+  }
+
+  /// At the default text size the large radar and facts still stand side by
+  /// side, and the height threshold holds a two-line heading with a venue.
+  func testLargePanelKeepsItsPanesSideBySideAtTheThreshold() {
+    let large = SensingPanelSize.large
+    let columnMinimum = max(large.radarField, 224 * large.numberScale)
+    let twoLineHeader: CGFloat = 14 + 16 + 2 * 25 + 16 + 21
+    XCTAssertEqual(
+      SensingPaneArrangement.resolve(
+        isRegularWidth: true, isAccessibilityTextSize: false,
+        contentWidth: large.columnWidth - 2 * (DS.Space.pageMargin + DS.Space.m),
+        columnMinimumWidth: columnMinimum, supportsIndependentScroll: true,
+        availableHeight: DS.Layout.largeSensingMinimumHeight, headerHeight: twoLineHeader,
+        paneHeight: large.radarField + 16 + 2 * 16,
+        minimumSupportingViewport: SensingPaneArrangement.minimumSupportingViewport(textLineHeight: 19)
+      ),
+      .independentScroll
+    )
+  }
+
+  func testLabelsAreAtLeastElevenPointsInRegularWidthOnly() {
+    let regular = SensingPanelLabels.resolve(isRegularWidth: true)
+    XCTAssertGreaterThanOrEqual(regular.caption.size, 11)
+    XCTAssertGreaterThanOrEqual(regular.time.size, 11)
+    let compact = SensingPanelLabels.resolve(isRegularWidth: false)
+    XCTAssertEqual(compact.caption.size, 10)
+    XCTAssertEqual(compact.time.size, 10)
+  }
+
+  /// A larger field scales the drawing; a peer keeps its ring and direction.
+  func testRadarKeepsRingAndDirectionInTheLargeField() {
+    let sizes = [SensingPanelSize.standard.radarField, SensingPanelSize.large.radarField]
+    for dBm in [-45.0, -70.0, -95.0] {
+      let peer = SensingRadarPeer(id: "peer-a", signalStrength: .measured(dBm: dBm))
+      let nodes = sizes.compactMap { SensingRadarProjection.project([peer], size: $0).nodes.first }
+      XCTAssertEqual(nodes.count, 2)
+      XCTAssertEqual(nodes[0].angleDegrees, nodes[1].angleDegrees)
+      XCTAssertEqual(nodes[1].radius / nodes[0].radius, sizes[1] / sizes[0], accuracy: 0.0001)
+    }
   }
 }
