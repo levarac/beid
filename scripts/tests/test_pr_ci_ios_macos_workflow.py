@@ -152,6 +152,34 @@ class PrCiIosMacosWorkflowTest(unittest.TestCase):
         self.assertEqual(workflow_data(workflow_text())["on"]["push"]["paths"].count(
             "scripts/ci_simulator.py"), 1)
 
+    def test_build_defers_simulator_boot_until_before_enumeration(self) -> None:
+        steps = workflow_data(workflow_text())["jobs"]["build"]["steps"]
+        names = [step.get("name") for step in steps]
+        build = names.index("Build for testing")
+        boot = names.index("Boot owned simulator")
+        self.assertLess(names.index("Create owned simulator"), build)
+        self.assertLess(build, boot)
+        self.assertLess(boot, names.index("Enumerate built tests and compute shards"))
+        resolve = names.index("Resolve pinned Swift packages")
+        upload = names.index("Preserve interrupted build diagnostics")
+        self.assertLess(resolve, build)
+        self.assertLess(build, upload)
+        self.assertLess(upload, boot)
+        self.assertIn("-resolvePackageDependencies", steps[resolve]["run"])
+        for index in (resolve, build):
+            step = steps[index]
+            budget = (int(step["timeout-minutes"]) - 1) * 60
+            self.assertIn(f"--timeout-seconds {budget} ", step["run"])
+            # The runner signals only the entry process, so the wrapper must be that process.
+            self.assertIn("\nexec python3 -m scripts.ios_ci_timing ", step["run"])
+            for state in ("failure", "cancelled"):
+                self.assertIn(f"steps.{step['id']}.outcome == '{state}'", steps[upload]["if"])
+        for name in ("build-timings.jsonl", "spm.log", "build.log"):
+            self.assertIn(name, steps[upload]["with"]["path"])
+        self.assertIn("build-for-testing", steps[build]["run"])
+        self.assertIn('simctl bootstatus "$SIMULATOR_UDID" -b', steps[boot]["run"])
+        self.assertFalse(any("simctl boot" in step.get("run", "") for step in steps[:boot]))
+
     def test_every_device_operation_uses_only_the_create_steps_output(self) -> None:
         text = workflow_text()
         creation = step_data(text, "Create owned simulator")
