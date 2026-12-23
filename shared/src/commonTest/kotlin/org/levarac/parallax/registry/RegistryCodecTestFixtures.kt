@@ -25,6 +25,9 @@ internal fun codecRegistryContextFixture(
     latestSequence: Long = records.lastOrNull()?.sequence ?: 0L,
     schemaVersion: Int = 1,
     registeredAt: Long = 1_787_211_368L,
+    registrarHex: String = "f39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+    operatorHex: String = "70997970c51812dc3a010c7d01b50e0d17dc79c8",
+    keySetDigestHex: String = "00".repeat(30) + "5678",
 ): ByteArray = CanonicalCodecCborFixtureBuilder().apply {
     map(3)
     unsigned(1)
@@ -33,11 +36,11 @@ internal fun codecRegistryContextFixture(
     unsigned(2)
     map(4)
     unsigned(1)
-    bytes("f39fd6e51aad88f6f4ce6ab8827279cfffb92266")
+    bytes(registrarHex)
     unsigned(2)
-    bytes("70997970c51812dc3a010c7d01b50e0d17dc79c8")
+    bytes(operatorHex)
     unsigned(3)
-    bytes("00".repeat(30) + "5678")
+    bytes(keySetDigestHex)
     unsigned(4)
     unsigned(registeredAt)
 
