@@ -34,8 +34,8 @@ import kotlin.test.assertTrue
  * This test proves how each message is assembled and signed from them, not how
  * a key is derived. The one exception is the owner key: the fixture's owner
  * seed is put into the production [OwnerKeyProvider] through its storage seam,
- * and the provider's public key must equal the recorded one before any
- * signature is compared. The recorded RFC 6979 signatures then pin the
+ * and a separate test compares the provider's public key with the recorded
+ * one. The recorded RFC 6979 signatures then pin the
  * argument order of `OwnerKeyProvider.signSelfProof` and
  * `signWalletAcknowledgement` and of the [BarnardSensingCryptography] facade.
  *
@@ -50,7 +50,7 @@ import kotlin.test.assertTrue
  *   observation Sig_structure in `WindowObservationAccumulator`).
  * - `canonicalObservation` is built by shared `prepareMutualSensingObservation`,
  *   which Android calls unchanged. shared's `MutualSensingObservationTest` pins
- *   the Sig_structure of the Parallax vectors, and this fixture's scenario
+ *   the Sig_structure of one Parallax vector, and this fixture's scenario
  *   (the iOS `ReportSubmissionGoldenScenario`) is not pinned in shared or in an
  *   Android test; only iOS reads it.
  */
@@ -217,17 +217,24 @@ class GoldenSignedMessagesTest {
     /**
      * docs/kmp-shared-foundation.md section 4 step 6: the venue pack importer
      * reads the shared bundle limit and floor division and keeps no copy. A
-     * source check on purpose; it does not parse class files.
+     * source check on purpose: the limit is a constant, so class files do not
+     * show where it came from. Imports and comments do not count as use.
      */
     @Test
     fun venuePackImporterKeepsNoOwnBundleLimitOrFloorDivision() {
         val source = File("src/main/kotlin/org/levarac/beid/venue/VenuePackImporterAdapter.kt").readText()
+        val code = source
+            .replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
+            .lines()
+            .filterNot { it.startsWith("import ") || it.trimStart().startsWith("//") }
+            .joinToString("\n")
 
-        assertFalse(source.contains("1_048_576"), "own bundle size limit literal")
-        assertFalse(source.contains("1048576"), "own bundle size limit literal")
-        assertFalse(source.contains("Math.floorDiv"), "own floor division")
-        assertTrue(source.contains("MAX_VENUE_BUNDLE_BYTES"), "must name the shared bundle limit")
-        assertTrue(source.contains("venueFloorDiv"), "must name the shared floor division")
+        assertTrue(source.contains("import org.levarac.parallax.venue.MAX_VENUE_BUNDLE_BYTES\n"), "shared bundle limit")
+        assertTrue(source.contains("import org.levarac.parallax.venue.venueFloorDiv\n"), "shared floor division")
+        assertTrue(code.contains("if (connection.contentLengthLong > MAX_VENUE_BUNDLE_BYTES)"), "announced size check")
+        assertTrue(code.contains("readBoundedVenueBundle(input, MAX_VENUE_BUNDLE_BYTES)"), "size check while reading")
+        assertTrue(code.contains("?.let { venueFloorDiv(now, it.toLong()) }"), "window number")
+        assertFalse(Regex("1_?048_?576|floorDiv\\(").containsMatchIn(code.replace("venueFloorDiv(", "")), "own copy")
     }
 
     private fun assertSignature(expected: JsonObject, actual: SensingRecoverableSignature?, label: String) {
