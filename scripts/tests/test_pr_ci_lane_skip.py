@@ -1,4 +1,4 @@
-"""Documentation-only PRs skip the iOS simulator and lab CLI lanes.
+"""The macOS lanes are skipped when nothing they build or check changed.
 
 The iOS build and lab CLI jobs skip when unaffected. The iOS aggregate still
 runs and validates that the classifier explicitly allowed the skip.
@@ -31,6 +31,10 @@ SHARED = ["shared/src/commonMain/kotlin/Policy.kt"]
 LAB_CLI_ONLY = ["tools/beid-lab-cli/Sources/BeidLabCliCore/LabLine.swift"]
 WORKFLOW_EDIT = [".github/workflows/pr-ci-ios-macos.yml"]
 UNKNOWN = ["new-product-area/config.toml"]
+# Everything the lab CLI lane builds or checks, besides its own package.
+LAB_CLI_INPUTS = ["ios/project.yml", ".github/workflows/pr-ci-lab-cli.yml",
+                  "scripts/ci_change_filter.py", "scripts/check_lab_cli_barnard_pin.py",
+                  "scripts/check_observe_never_connects.py"]
 
 
 def job_block(path: Path, job_id: str) -> str:
@@ -123,15 +127,15 @@ class LaneNamesTest(unittest.TestCase):
             with self.subTest(workflow=path.name):
                 self.assertNotEqual(job_name(path, job_id), job_name(PR_CI, "changes"))
 
-    def test_classification_jobs_run_only_for_pull_requests_with_the_shared_classifier(self):
+    def test_classification_jobs_run_for_their_events_with_the_shared_classifier(self):
         from scripts.tests.test_merge_group_workflows import render
-        for path in (IOS, LAB_CLI):
+        for path, events in ((IOS, ("pull_request",)), (LAB_CLI, ("pull_request", "merge_group"))):
             with self.subTest(workflow=path.name):
                 block = job_block(path, "changes")
                 condition = "${{ " + job_condition(path, "changes") + " }}"
                 for event in ("pull_request", "push", "merge_group", "workflow_dispatch", "schedule"):
                     self.assertEqual(render(condition, event=event, ref="refs/heads/main"),
-                                     str(event == "pull_request"))
+                                     str(event in events))
                 self.assertIn("python3 scripts/ci_change_filter.py --input", block)
                 # Pinned to the event's own SHAs; the PR's current file list is
                 # deliberately not used (see test_pr_ci_changed_paths_collection).
@@ -190,14 +194,25 @@ class NonDocumentationPullRequestTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(lane_runs("ios", files=[path]))
 
-    def test_lab_cli_lane_runs_for_lab_cli_ios_shared_workflow_and_unknown_changes(self):
-        for files in (LAB_CLI_ONLY, IOS_ONLY, SHARED, WORKFLOW_EDIT, UNKNOWN, DOCS_ONLY + LAB_CLI_ONLY):
-            with self.subTest(files=files):
-                self.assertTrue(lane_runs("lab-cli", files=files))
+    def test_lab_cli_lane_runs_for_what_it_builds_or_checks(self):
+        for event in ("pull_request", "merge_group"):
+            for files in (LAB_CLI_ONLY, *([path] for path in LAB_CLI_INPUTS), WORKFLOW_EDIT, UNKNOWN,
+                          ["tools/beid-lab-cli/Sources/BeidLabCliCore/ja.lproj/Help.md"],
+                          ["tools/beid-lab-cli/sources/BeidLabCliCore/ja.lproj/Help.md"],
+                          ["tool\u017f/beid-lab-cli/Sources/BeidLabCliCore/ja.lproj/Help.md"],
+                          ["shared/build.gradle.kts"],
+                          DOCS_ONLY + LAB_CLI_ONLY, IOS_ONLY + LAB_CLI_ONLY):
+                with self.subTest(event=event, files=files):
+                    self.assertTrue(lane_runs("lab-cli", event=event, files=files))
+
+    def test_lab_cli_lane_asks_for_no_mac_for_app_shared_and_documentation_changes(self):
+        for event in ("pull_request", "merge_group"):
+            for files in (IOS_ONLY, SHARED, ANDROID_ONLY, DOCS_ONLY, ["tools/beid-lab-cli/README.md"], IOS_ONLY + SHARED + ANDROID_ONLY + DOCS_ONLY):
+                with self.subTest(event=event, files=files):
+                    self.assertFalse(lane_runs("lab-cli", event=event, files=files))
 
     def test_a_lane_whose_inputs_did_not_change_is_skipped(self):
         self.assertFalse(lane_runs("ios", files=LAB_CLI_ONLY))
-        self.assertFalse(lane_runs("lab-cli", files=ANDROID_ONLY))
 
     def test_this_workflow_edit_runs_both_lanes(self):
         for lane in LANES:
@@ -242,6 +257,20 @@ class FailClosedTest(unittest.TestCase):
                 outputs = dict(line.split("=", 1) for line in result.stdout.splitlines())
                 self.assertTrue(lane_runs("ios", outputs=outputs))
 
+    def test_lab_cli_lane_fails_closed_in_a_merge_group(self):
+        for result in ("failure", "skipped", "cancelled"):
+            for outputs in ({}, outputs_for(DOCS_ONLY)):
+                with self.subTest(result=result, outputs=outputs):
+                    self.assertTrue(lane_runs(
+                        "lab-cli", event="merge_group", changes_result=result, outputs=outputs))
+        self.assertTrue(lane_runs("lab-cli", event="merge_group", files=[]))
+
+    def test_a_missing_lab_cli_output_runs_the_lab_cli_lane(self):
+        for event in ("pull_request", "merge_group"):
+            for outputs in ({}, {"labcli": "false"}, {"error": "false"}):
+                with self.subTest(event=event, outputs=outputs):
+                    self.assertTrue(lane_runs("lab-cli", event=event, outputs=outputs))
+
     def test_malformed_paths_and_missing_ios_output_run_ios(self):
         for path in ("", "/android/app/Foo.kt", "android/app/../settings.gradle.kts",
                      "android/app//Foo.kt", "android/app/Foo\n.kt"):
@@ -264,10 +293,10 @@ class FailClosedTest(unittest.TestCase):
 
 
 class NonPullRequestEventTest(unittest.TestCase):
-    def test_push_manual_and_merge_group_always_run_both_lanes(self):
-        for event in ("push", "workflow_dispatch", "merge_group"):
+    def test_push_and_manual_runs_always_run_both_lanes(self):
+        for event in ("push", "workflow_dispatch"):
             for lane in LANES:
-                # The classification job is skipped off pull requests.
+                # The classification jobs are skipped for these events.
                 for outputs in ({}, outputs_for(DOCS_ONLY)):
                     with self.subTest(event=event, lane=lane, outputs=outputs):
                         self.assertTrue(lane_runs(
@@ -276,22 +305,13 @@ class NonPullRequestEventTest(unittest.TestCase):
 
 
 class MergeGroupLaneTest(unittest.TestCase):
-    def test_merge_group_runs_both_lanes_regardless_of_classifier_result(self):
+    def test_merge_group_runs_ios_regardless_of_classifier_result(self):
         for result in ("success", "failure", "skipped", "cancelled"):
-            for lane in LANES:
-                for outputs in ({}, outputs_for(DOCS_ONLY)):
-                    with self.subTest(lane=lane, result=result, outputs=outputs):
-                        self.assertTrue(lane_runs(
-                            lane, event="merge_group", changes_result=result, outputs=outputs,
-                        ))
-
-    def test_optional_classifiers_are_skipped_for_merge_group(self):
-        for path in (IOS, LAB_CLI):
-            with self.subTest(workflow=path.name):
-                self.assertFalse(evaluate(
-                    job_condition(path, "changes"), event="merge_group",
-                    changes_result="skipped", outputs={},
-                ))
+            for outputs in ({}, outputs_for(DOCS_ONLY)):
+                with self.subTest(result=result, outputs=outputs):
+                    self.assertTrue(lane_runs(
+                        "ios", event="merge_group", changes_result=result, outputs=outputs,
+                    ))
 
 
 if __name__ == "__main__":

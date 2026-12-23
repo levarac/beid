@@ -18,6 +18,11 @@ ANDROID_APP_SOURCE_PREFIX = "android/app/src/"
 
 def _is_documentation(path: str) -> bool:
     normalized = path[2:] if path.startswith("./") else path
+    # Markdown inside a SwiftPM target can be a resource, so the README is the
+    # lab CLI's only documentation. Case is folded because a Mac's file system
+    # treats `sources/` and `Sources/` as one folder.
+    if normalized.casefold().startswith(LAB_CLI_PREFIX):
+        return normalized == LAB_CLI_PREFIX + "README.md"
     return (
         normalized.startswith("docs/")
         or normalized.endswith(".md")
