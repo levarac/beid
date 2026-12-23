@@ -316,21 +316,17 @@ class ReportProofLinkWiringTest {
     fun failedPreparationRefusesAnotherEventAndKeepsTheOriginalProof() {
         val directory = directory()
         val store = ReportProofLinkContract(linkFile(directory))
-        val signer = SigningCryptography()
-        var keyReadable = true
-        val cryptography = object : SensingCryptography by signer {
-            override fun eventSigningPublicKey(eventCode: String): ByteArray =
-                if (keyReadable) signer.eventSigningPublicKey(eventCode) else byteArrayOf()
-        }
-        val accumulator = accumulator(directory, store, cryptography = cryptography)
+        var now = 1_800_000_000.75
+        val accumulator = accumulator(directory, store, nowEpochSeconds = { now })
         observe(accumulator, 6_000_000, PROOF)
-        keyReadable = false
+        // Shared prepares no observation with a closing time before 1970.
+        now = -1.0
 
         assertFalse(accumulator.beginEvent("other"))
         assertNotNull(WindowObservationDraftStore(directory.resolve("draft.snapshot")).load())
         assertEquals(listOf(WINDOW to PROOF), store.links())
 
-        keyReadable = true
+        now = 1_800_000_000.75
         assertTrue(accumulator.close())
     }
 
@@ -377,7 +373,7 @@ class ReportProofLinkWiringTest {
         directory: File,
         store: ReportProofLinkContract?,
         onWindowClosed: () -> Unit = {},
-        cryptography: SensingCryptography = SigningCryptography(),
+        nowEpochSeconds: () -> Double = { 1_800_000_000.75 },
         context: () -> WindowObservationContext? = {
             WindowObservationContext("event", "21".repeat(32), "22".repeat(32), "ab".repeat(32))
         },
@@ -385,11 +381,11 @@ class ReportProofLinkWiringTest {
         val ids = ArrayDeque(listOf(WINDOW, OTHER_WINDOW))
         return WindowObservationAccumulator(
             context = context,
-            cryptography = cryptography,
+            cryptography = SigningCryptography(),
             ledgerStore = UnsentWindowLedgerStore(directory.resolve("ledger.snapshot")),
             draftStore = WindowObservationDraftStore(directory.resolve("draft.snapshot")),
             observationDirectory = directory.resolve("observations"),
-            nowEpochSeconds = { 1_800_000_000.75 },
+            nowEpochSeconds = nowEpochSeconds,
             newWindowId = { ids.removeFirst() },
             ledgerInstanceId = { "000102030405060708090a0b0c0d0e0f" },
             reportProofLinkStore = store?.instance,

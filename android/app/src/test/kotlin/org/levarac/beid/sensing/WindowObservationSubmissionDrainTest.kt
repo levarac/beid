@@ -485,6 +485,7 @@ class WindowObservationSubmissionDrainTest {
                     eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
                     participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
                     reporterRpidHex = REPORTER_RPID,
+                    eventSigningPublicKeyHex = EVENT_SIGNING_PUBLIC_KEY_HEX,
                 ).draft,
             )
             listOf(RPID_ONE, RPID_TWO).forEach { rpid ->
@@ -587,6 +588,7 @@ class WindowObservationSubmissionDrainTest {
                     eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
                     participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
                     reporterRpidHex = REPORTER_RPID,
+                    eventSigningPublicKeyHex = EVENT_SIGNING_PUBLIC_KEY_HEX,
                 ).draft,
             )
             listOf(RPID_ONE, RPID_TWO).forEach { rpid ->

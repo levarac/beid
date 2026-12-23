@@ -264,6 +264,7 @@ class WindowObservationAccumulatorRecoveryTest {
         listOf(true, false).forEach { failsOnPublicKey ->
             val directory = Files.createTempDirectory("window-372-key-gone").toFile()
             WindowObservationDraftStore(draftFile(directory)).persist(durableDraft(REPORTER_RPID))
+            val evidence = draftFile(directory).readText()
 
             relaunched(
                 directory,
@@ -273,10 +274,11 @@ class WindowObservationAccumulatorRecoveryTest {
 
             assertTrue(artifacts(directory).isEmpty(), "nothing may be signed without the key")
             assertFalse(draftFile(directory).exists())
-            assertNotNull(
+            val setAside = assertNotNull(
                 directory.listFiles().orEmpty().singleOrNull { it.name.contains(".corrupt-") },
                 "the unsignable evidence must be preserved rather than deleted",
             )
+            assertEquals(evidence, setAside.readText())
         }
     }
 
@@ -414,6 +416,7 @@ class WindowObservationAccumulatorRecoveryTest {
                 eventDefinitionDigestHex = VECTOR_CONTEXT.eventDefinitionDigestHex,
                 participantCommitmentHex = VECTOR_CONTEXT.participantCommitmentHex,
                 reporterRpidHex = reporterRpidHex,
+                eventSigningPublicKeyHex = PUBLIC_KEY,
             ).draft,
         )
         listOf(RPID_TWO, RPID_ONE).forEach { rpid ->

@@ -123,6 +123,7 @@ class WindowObservationDraftStoreTest {
                 eventDefinitionDigestHex = "22".repeat(32),
                 participantCommitmentHex = "ab".repeat(32),
                 reporterRpidHex = REPORTER_RPID,
+                eventSigningPublicKeyHex = SIGNING_PUBLIC_KEY,
             ).draft,
         )
         observedRpids.forEach { rpid ->
@@ -133,6 +134,7 @@ class WindowObservationDraftStoreTest {
 
     private companion object {
         const val WINDOW_ID = "00112233-4455-6677-8899-aabbccddeeff"
+        const val SIGNING_PUBLIC_KEY = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
         const val REPORTER_RPID = "0110101010101010101010101010101010"
         const val RPID_ONE = "0111111111111111111111111111111111"
         const val RPID_TWO = "0122222222222222222222222222222222"

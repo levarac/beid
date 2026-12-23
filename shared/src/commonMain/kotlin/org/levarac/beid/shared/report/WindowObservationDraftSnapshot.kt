@@ -12,6 +12,12 @@ private const val DRAFT_SNAPSHOT_HEADER = "beid-window-observation-draft\t1"
  * spelling per value, and preserving arrival order is the spelling that a
  * decode can hand straight back to an accumulator without inventing an order
  * of its own.
+ *
+ * The event signing public key is an optional line of version 1. A draft
+ * without the key is written without the line, so text from before the key
+ * was recorded is still canonical and decodes as a draft without a key. An
+ * app from before that rejects text with the line as `invalid_snapshot`: it
+ * sets the draft aside and never signs it unchecked.
  */
 public fun encodeWindowObservationDraftSnapshot(
     draft: WindowObservationDraft,
@@ -25,6 +31,9 @@ public fun encodeWindowObservationDraftSnapshot(
     append("event-definition-digest\t").append(state.eventDefinitionDigestHex).append('\n')
     append("participant-commitment\t").append(state.participantCommitmentHex ?: "-").append('\n')
     append("reporter-rpid\t").append(state.reporterRpidHex).append('\n')
+    state.eventSigningPublicKeyHex?.let { publicKey ->
+        append("event-signing-public-key\t").append(publicKey).append('\n')
+    }
     append("observed-rpids\t").append(state.observedRpidHexes.size).append('\n')
     state.observedRpidHexes.forEach { rpid ->
         append("rpid\t").append(rpid).append('\n')
@@ -72,6 +81,7 @@ private fun parseDraftSnapshot(encoded: String): WindowObservationDraft {
         if (it == "-") null else it
     }
     val reporterRpidHex = reader.field("reporter-rpid")
+    val eventSigningPublicKeyHex = reader.optionalField("event-signing-public-key")
     val rpidCount = reader.field("observed-rpids").parseDraftCanonicalLong()
     require(rpidCount <= MAX_DRAFT_OBSERVED_RPID_COUNT.toLong())
 
@@ -83,6 +93,7 @@ private fun parseDraftSnapshot(encoded: String): WindowObservationDraft {
         eventDefinitionDigestHex = eventDefinitionDigestHex,
         participantCommitmentHex = participantCommitment,
         reporterRpidHex = reporterRpidHex,
+        eventSigningPublicKeyHex = eventSigningPublicKeyHex,
     )
     var draft = requireNotNull(created.draft)
 
@@ -118,6 +129,10 @@ private class DraftLineReader(private val lines: List<String>) {
         require('\t' !in value)
         return value
     }
+
+    /** Reads the next line only when it is the field called [name]. */
+    fun optionalField(name: String): String? =
+        if (index < lines.size && lines[index].startsWith("$name\t")) field(name) else null
 
     fun isExhausted(): Boolean = index == lines.size
 }

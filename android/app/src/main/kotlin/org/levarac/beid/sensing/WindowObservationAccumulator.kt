@@ -259,6 +259,13 @@ internal class WindowObservationAccumulator(
     private var openedWindowId: UUID? = null
     private var openedContext: WindowObservationContext? = null
     private var openedReporterRpid: String? = null
+
+    /**
+     * The key in use when the window was opened. The window is signed only
+     * under it, and it is not read again while the window is open. The draft
+     * names it, so a later launch can compare.
+     */
+    private var openedSigningPublicKeyHex: String? = null
     private var activeEventCode: String? = null
     private var recordingObserved = false
     private var recordingProofId: UUID? = null
@@ -364,6 +371,7 @@ internal class WindowObservationAccumulator(
                 observationContext = requireNotNull(openedContext),
                 observationReporterRpid = requireNotNull(openedReporterRpid),
                 observedRpids = rpids + normalizedRpid,
+                observerHex = requireNotNull(openedSigningPublicKeyHex),
             ) != null
         }
         if (acceptedRpid) rpids += normalizedRpid
@@ -407,6 +415,7 @@ internal class WindowObservationAccumulator(
         openedWindowId = null
         openedContext = null
         openedReporterRpid = null
+        openedSigningPublicKeyHex = null
     }
 
     private fun openCurrentWindowIfEligible(): Boolean {
@@ -416,8 +425,18 @@ internal class WindowObservationAccumulator(
         val openingContext = context() ?: return false
         if (activeEventCode != null && openingContext.eventCode != activeEventCode) return false
         val openingReporter = reporterRpid ?: return false
+        // As for the signing in [closeCurrentWindow], Barnard declares no
+        // exception type. The window stays unopened with everything collected,
+        // and the next detection tries again.
+        val openingPublicKeyHex = try {
+            cryptography.eventSigningPublicKey(openingContext.eventCode).toHex()
+        } catch (_: Exception) {
+            if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_open outcome=failure_signing_key")
+            return false
+        }
         val id = newWindowId()
-        if (preparedObservation(id, openingContext, openingReporter, rpids) == null) return false
+        val prepared = preparedObservation(id, openingContext, openingReporter, rpids, openingPublicKeyHex)
+        if (prepared == null) return false
         val rowOpened = writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
             apply(openUnsentWindow(ledger, id.toString().lowercase()))
         }
@@ -425,6 +444,7 @@ internal class WindowObservationAccumulator(
         openedWindowId = id
         openedContext = openingContext
         openedReporterRpid = openingReporter
+        openedSigningPublicKeyHex = openingPublicKeyHex
         // Write once while the opening session is known. A retained window
         // never reaches this point again under a replacement coordinator, and
         // draft recovery has no live session from which to create a link.
@@ -511,7 +531,11 @@ internal class WindowObservationAccumulator(
             if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_missing_reporter")
             return false
         }
-        val prepared = preparedObservation(id, closingContext, closingReporter, rpids) ?: run {
+        val closingPublicKeyHex = openedSigningPublicKeyHex ?: run {
+            if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_missing_signing_key")
+            return false
+        }
+        val prepared = preparedObservation(id, closingContext, closingReporter, rpids, closingPublicKeyHex) ?: run {
             if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_not_preparable")
             return false
         }
@@ -525,7 +549,8 @@ internal class WindowObservationAccumulator(
         } catch (_: Exception) {
             return giveUpUnsignedWindow()
         }
-        // Shared's own type for a signature that does not verify. Anything
+        // Shared's own type for a signature that does not verify, which is
+        // also what a key that changed since the opening leads to. Anything
         // else it throws is a defect, not a failed signature, and goes on.
         val signed = try {
             prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
@@ -576,6 +601,7 @@ internal class WindowObservationAccumulator(
         observationContext: WindowObservationContext,
         observationReporterRpid: String,
         observedRpids: Collection<String>,
+        observerHex: String,
         observationEnin: Long? = enin,
     ): PreparedObservationV1? {
         val closingEnin = observationEnin ?: return null
@@ -583,7 +609,7 @@ internal class WindowObservationAccumulator(
             idHex = id.toHex(),
             eventIdHex = observationContext.eventIdHex,
             eventDefinitionDigestHex = observationContext.eventDefinitionDigestHex,
-            observerHex = cryptography.eventSigningPublicKey(observationContext.eventCode).toHex(),
+            observerHex = observerHex,
             finalizedAt = nowEpochSeconds(),
             reporterRpidHex = observationReporterRpid,
             enin = closingEnin,
@@ -609,6 +635,7 @@ internal class WindowObservationAccumulator(
         openedWindowId = null
         openedContext = null
         openedReporterRpid = null
+        openedSigningPublicKeyHex = null
         recordingObserved = false
         recordingProofId = null
     }
@@ -809,6 +836,7 @@ internal class WindowObservationAccumulator(
         val id = openedWindowId ?: return
         val draftContext = openedContext ?: return
         val draftReporter = openedReporterRpid ?: return
+        val draftPublicKeyHex = openedSigningPublicKeyHex ?: return
         val draftEnin = enin ?: return
         val created = createWindowObservationDraft(
             windowId = id.toString().lowercase(),
@@ -818,6 +846,7 @@ internal class WindowObservationAccumulator(
             eventDefinitionDigestHex = draftContext.eventDefinitionDigestHex,
             participantCommitmentHex = draftContext.participantCommitmentHex,
             reporterRpidHex = draftReporter,
+            eventSigningPublicKeyHex = draftPublicKeyHex,
         )
         var draft = checkNotNull(created.draft) {
             "Shared rejected an open window's draft: ${created.errorCode}"
@@ -854,11 +883,15 @@ internal class WindowObservationAccumulator(
      * is restored exactly.
      *
      * A draft that decodes but cannot produce a signed observation — because
-     * it is ineligible, or because the event signing key is no longer
-     * available — is quarantined rather than deleted or retried: it is
+     * it is ineligible, because the event signing key is no longer available,
+     * or because the key is not provably the one the window was opened under
+     * (beid#1117) — is quarantined rather than deleted or retried: it is
      * evidence that something was lost, and the next window must not inherit
-     * it. Quarantining is also what keeps a stale draft from being able to
-     * stop the app from starting at all; see the comment at the catch.
+     * it. A draft left in place instead would be overwritten by that window.
+     * The ledger row of a quarantined draft has no observation either, so
+     * [reconcileDurableArtifactsAfterRelaunch] drops it and it holds up no
+     * later window. Quarantining is also what keeps a stale draft from being
+     * able to stop the app from starting at all; see the comment at the catch.
      */
     private fun restoreDurableDraftEvidence() {
         val draft = draftStore.load() ?: return
@@ -929,14 +962,23 @@ internal class WindowObservationAccumulator(
         // is transient, and quarantining a draft for it would destroy
         // recoverable evidence over a full disk. Leaving the draft in place
         // lets the next launch try again.
+        //
+        // The signature below is verified against the compared key, so a key
+        // that changes between the comparison and the signing is caught too.
         val signed = try {
-            val prepared = id?.let {
+            val observerHex = id?.let {
+                cryptography.unchangedEventSigningPublicKeyHex(draft.eventCode, draft.eventSigningPublicKeyHex)
+            }
+            val prepared = if (id == null || observerHex == null) {
+                null
+            } else {
                 preparedObservation(
-                    id = it,
+                    id = id,
                     observationContext = restoredContext,
                     observationReporterRpid = draft.reporterRpidHex,
                     observedRpids = observedRpids,
                     observationEnin = draft.enin,
+                    observerHex = observerHex,
                 )
             }
             prepared?.let {
@@ -950,6 +992,7 @@ internal class WindowObservationAccumulator(
             null
         }
         if (signed == null) {
+            if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_recovery outcome=draft_set_aside")
             draftStore.quarantineUnusable()
             return
         }

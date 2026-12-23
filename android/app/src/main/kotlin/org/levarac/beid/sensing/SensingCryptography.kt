@@ -97,6 +97,25 @@ interface SensingCryptography {
 }
 
 /**
+ * The current event signing public key if it is still the one recorded with
+ * stored evidence, otherwise `null`. This is the only place that decides
+ * whether evidence from an earlier process may still be signed. Mirrors iOS's
+ * `signingSnapshot(eventCode:matching:)`.
+ *
+ * Evidence without a recorded key cannot be checked, so it never matches. The
+ * current key is not read for it, because Barnard creates a new device secret
+ * when it is asked for a key and has none.
+ */
+internal fun SensingCryptography.unchangedEventSigningPublicKeyHex(
+    eventCode: String,
+    recordedPublicKeyHex: String?,
+): String? {
+    if (recordedPublicKeyHex == null) return null
+    val currentPublicKeyHex = eventSigningPublicKey(eventCode).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    return currentPublicKeyHex.takeIf { it == recordedPublicKeyHex }
+}
+
+/**
  * Production adapter for the Barnard-backed owner-key operations used by
  * event join. Each method makes exactly one [BarnardIdentity]/
  * [OwnerKeyProvider] call and copies its result without adding sensing
