@@ -927,7 +927,7 @@ spec §3.2; §0 records which styles were observed in Figma.
 
 | Library style | Family | Base size | Tracking | Line height | Role |
 | --- | --- | --- | --- | --- | --- |
-| Display/60 | Bricolage Grotesque ExtraBold | 60 | −2% | 100% | Home title "Events" |
+| Display/60 | Bricolage Grotesque ExtraBold | 60 | −2% | 100% | Home title "Events"; Now's state heading in a wide window (§11) |
 | Display/52 | 〃 | 52 | −2% | 100% | Onboarding titles (spec only; not observed in Figma, §0) |
 | Display/46 | 〃 | 46 | −1.5% | 100% | Screen titles (event name, Session 1, Report #2) |
 | Display/Number 40 | 〃 | 40 | −1% | auto | Sensing figures |
@@ -2449,7 +2449,7 @@ owners. Caps bound readable content; they do not force a pane count.
 | Screen / surface | Regular-width plan | Compact / fit and continuity requirements |
 | --- | --- | --- |
 | Tabs and shell | Two system tabs; retain platform bar placement | Legacy `tabItem` shell; no extra sidebar |
-| Now, standby and nearby events | Content within 960 pt; nearby cards use computed columns; joined card may arrange its contents side by side | Account for gutters; an adaptive minimum alone does not guarantee an even column count; preserve card order and live session |
+| Now, every state | One group of at most 600 pt in the middle of the screen, with text left-aligned inside it and a larger heading; nearby cards use computed columns; joined card may arrange its contents side by side | The leading column stays in compact width and at accessibility sizes. A group taller than the visible area starts at the top and scrolls. Account for gutters; preserve card order and live session |
 | Sensing / recording | Radar and caption beside live facts when both panes fit inside the ink panel after insets and gutter. On iOS 27.1+, use a horizontal `ArrangementView` with the panel header fixed only when the window height fits the measured header, the panes and a supporting viewport that shows guidance and one whole control; otherwise, and on earlier versions, place the panes with `AnyLayout` in the shared scroll view. Stop stays outside the arrangement and scrolling content. | Compact widths, insufficient pane width and accessibility text stack the content in one scroll view. The compact outer display keeps both panes' content in the stack. |
 | Stop confirmation | System alert on the same live session | Remains open across resize; Cancel continues that session; explicit Stop finalizes once |
 | Sealed Record / Record saved / collected | Sigil and facts side by side when they fit; essential CTA remains accessible independently of the secondary pane | Tall/narrow layouts use the readable 600-point column |
@@ -2470,9 +2470,24 @@ owners. Caps bound readable content; they do not force a pane count.
 **Current implementation corrections (baseline `691c9501`).** Records uses
 two flexible columns, or **one at accessibility sizes**, and 24-point
 `DS.Space.l` gutters. Neither grid-minimum token is currently consumed.
-Records uses the 680-point cap listed in §17 A; Now uses 960 and state
-content 600. The permission screen's 440-point literal and Can't join's
-220-point heading cap remain unchanged by the continuity-only slice.
+Records uses the 680-point cap listed in §17 A; state content uses 600, and so
+does Now's centered group, while Now at accessibility sizes keeps 960. The
+permission screen's 440-point literal and Can't join's 220-point heading cap remain unchanged by the continuity-only slice.
+
+**Now in a wide window (#1159).** In the regular horizontal size class, except
+at accessibility text sizes, everything on Now is one group in all of its
+states: listening, not found yet, events found, joining and sensing, and
+finished. The group is at most `DS.Layout.stateContentMaxWidth` (600) wide,
+inside 20-point margins, and centered from left to right. It is also centered
+from top to bottom in the area between the bars while it fits there; a taller
+group starts at the top and scrolls. Notices above the heading belong to the
+group. Text stays left-aligned inside it, and panels and buttons span its
+width, so elapsed time and status lines that change their width move nothing.
+The state heading uses `display60` instead of `display46`. Compact width and
+accessibility text sizes keep the leading column: 16-point margins and no cap in
+compact width, 20-point margins and a 960-point cap (600 after Stop) at
+accessibility sizes in regular width. Both arrangements are values of one
+layout, so a resize keeps the views, the session and any open sheet.
 
 **Now and Record saved (#894, #1154).** Now places all nearby cards in one
 grid of equal columns computed from the width offered to the
@@ -2482,9 +2497,11 @@ at accessibility sizes. The first card takes the first cell and the others
 follow in their original order, filling a row before the next one starts. In
 one column the ALSO NEARBY heading stands between the first card and the
 others; with two or more columns it is omitted, because all cards are equal
-choices under "Choose your event to join." After Stop, Now's completion content
-(saved Record or Sensing stopped) stays in the leading 600-point readable
-column in regular width. Record saved places the 300-point Sigil beside the
+choices under "Choose your event to join." The centered group holds two columns.
+There a last row with fewer cards than columns is centered and its cards keep
+the column width, and a single card spans the group, like the cards of the other
+states. After Stop, Now's completion content (saved Record or Sensing stopped)
+fills the centered group. Record saved places the 300-point Sigil beside the
 facts (window bars, metrics and the completion note) when it has regular
 width and its ink panel, capped at 960 points, holds the Sigil, the gutter and
 a 260-point facts column scaled with Dynamic Type. Otherwise it keeps the
@@ -3314,7 +3331,7 @@ to.]**
 | `radius.card` | `DS.Radius.card` | 16 pt | Cards |
 | `radius.emptyBlock` | `DS.Radius.emptyBlock` | 16 pt | `Block/Empty` frame |
 | `radius.nowCard` | `DS.Radius.nowCard` | 20 pt | The now-sensing `ink` card on Home (#635) |
-| `layout.state.content.maxWidth` | `DS.Layout.stateContentMaxWidth` | 600 pt | Readable state-screen and CTA width in regular size classes |
+| `layout.state.content.maxWidth` | `DS.Layout.stateContentMaxWidth` | 600 pt | Readable state-screen and CTA width in regular size classes; Now's centered group |
 | `layout.collection.content.maxWidth` | `DS.Layout.collectionContentMaxWidth` | 960 pt | Maximum collection width in regular size classes |
 | `layout.records.content.maxWidth` | `DS.Layout.recordsContentMaxWidth` | 680 pt | Current Records content cap in regular size classes |
 | `layout.grid.card.minimum.regular` | `DS.Layout.regularGridCardMinimumWidth` | 260 pt | Defined but unused; adaptive Records slice must adopt or retire explicitly |
@@ -3489,6 +3506,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-14 | **By-event row at iPad accessibility sizes**: stack the Sigil above the full-width event title, followed by the session caption and action. Keep the regular-size layout and the iPhone row unchanged. **Superseded (2026-12-23, beid#1153):** the row's available width and text size choose the arrangement on every device | Adopted |
 | 2026-12-23 | **Records on iPad shows what is open** (beid#1153): the open row is marked in both groupings, an empty Records shows one message, and By event rows drop the record count, which is always 1 in 1.1, gain vertical space and choose their arrangement by width and text size (§11). No new color | Adopted |
 | 2026-12-23 | **Records opens the newest Record beside the list** (beid#1158): in regular width the first Record in the list, or its event in By event, is open from the start; what the person opened or closed comes first (§7, §11). Supersedes the #894 rule in §7 and the §11 table that Records never selects the newest Record by itself. Compact width still starts with the list | Adopted |
+| 2026-12-23 | **Now is one centered group in a wide window** (beid#1159): in regular width, except at accessibility text sizes, all of Now's states are one group of at most 600 points in the middle of the screen, with a `display60` heading and left-aligned text (§11). **Supersedes** Now's leading column of at most 960 points, and 600 after Stop, from beid#894 in regular width. Two columns were considered and dropped: first-time visitors need one line to read from top to bottom, and the sensing screen is centered too | Adopted |
 | 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 

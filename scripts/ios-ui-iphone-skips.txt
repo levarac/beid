@@ -12,6 +12,10 @@ BeidUITests/BeidIPadLayoutTests/testOpenedRecordStaysAfterResizingAndVisitingNow
 BeidUITests/BeidIPadLayoutTests/testPageOpenedInsideTheNewestRecordStays
 BeidUITests/BeidIPadLayoutTests/testRecordsOpensTheNewestRecordBesideTheList
 BeidUITests/BeidIPadLayoutTests/testRejoinSheetInTheNewestEventSurvivesResizing
+# Now is a centered group only in a regular-width window (beid#1159).
+BeidUITests/BeidIPadLayoutTests/testNowCentersItsGroupWhenEventsAreFound
+BeidUITests/BeidIPadLayoutTests/testNowCentersItsGroupWhenFinished
+BeidUITests/BeidIPadLayoutTests/testNowShowsItsFiveStatesInTheCenteredGroup
 # The app supports portrait only on iPhone; the independent landscape flow is iPad-only.
 BeidUITests/BeidIPadLayoutTests/testPrimaryFlowInLandscape
 # System window resizing needs a starting window at least 600 points wide; iPhone windows are narrower.

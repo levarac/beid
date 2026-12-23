@@ -373,7 +373,8 @@ enum DS {
       private static let bodyFace = "DMSans-Regular"
       private static let monoFace = "DMMono-Medium"
 
-      /// `Display/60` — Home title "Events".
+      /// `Display/60` — Home title "Events"; Now's state heading in a wide
+      /// window (DESIGN.md §11).
       static let display60 = Style(
         postScriptName: "BricolageGrotesque-Display60ExtraBold", size: 60, textStyle: .largeTitle,
         tracking: -0.02, lineHeight: 1.0

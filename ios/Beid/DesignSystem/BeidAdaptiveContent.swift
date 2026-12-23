@@ -38,25 +38,29 @@ extension View {
   }
 }
 
-/// Uses leading alignment and size-class-aware horizontal padding for
-/// large-title scroll screens, with a readable maximum width on iPad.
+/// Uses size-class-aware horizontal padding for large-title scroll screens,
+/// with a readable maximum width on iPad. Content is leading by default;
+/// callers may choose another alignment.
 /// Inline-title screens can use their own content alignment instead.
 struct BeidLargeTitleContent<Content: View>: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
   private let regularMaxWidth: CGFloat
+  private let alignment: Alignment
   private let content: Content
 
   init(
     regularMaxWidth: CGFloat = DS.Layout.stateContentMaxWidth,
+    alignment: Alignment = .leading,
     @ViewBuilder content: () -> Content
   ) {
     self.regularMaxWidth = regularMaxWidth
+    self.alignment = alignment
     self.content = content()
   }
 
   var body: some View {
-    BeidAdaptiveContent(regularMaxWidth: regularMaxWidth, alignment: .leading) {
+    BeidAdaptiveContent(regularMaxWidth: regularMaxWidth, alignment: alignment) {
       content
     }
     .padding(.horizontal, horizontalSizeClass == .regular ? DS.Space.m + DS.Space.xs : DS.Space.m)

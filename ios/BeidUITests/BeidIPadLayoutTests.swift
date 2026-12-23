@@ -748,7 +748,8 @@ final class BeidIPadLayoutTests: XCTestCase {
   }
 
   /// After Stop, Now's completion actions stay in the readable column, in
-  /// order, at every width and at accessibility text sizes (beid#894).
+  /// order, at every width and at accessibility text sizes (beid#894). The
+  /// column is centered in regular width, except at those sizes (beid#1159).
   func testNowRecordSavedKeepsCompletionActionsInReadableColumn() {
     defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
     launchToNow(["-beid-home-frame-04", "-beid-now-capture-sealed", "-beid-adaptive-continuity"])
@@ -767,8 +768,120 @@ final class BeidIPadLayoutTests: XCTestCase {
       "-beid-home-frame-04", "-beid-now-capture-sealed", "-beid-adaptive-continuity",
       "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
     ])
-    assertNowCompletionActions(windowWidth: layoutWidth())
+    assertNowCompletionActions(windowWidth: layoutWidth(), isAccessibilitySize: true)
     capture(named: "now-saved-accessibility")
+  }
+
+  /// In a wide window the cards and the text above them are one group in the
+  /// middle of the screen. One card spans the group, two share its row, and
+  /// the third is centered in a row of its own (beid#1159).
+  func testNowCentersItsGroupWhenEventsAreFound() throws {
+    try skipWhereNowIsNeverWide()
+    let hashes = ["9adc61d60dda843e", "eba7269617297b3b", "eec83231388ba5f6"]
+    let fixtures: [[String]] = [[], ["-beid-nearby-multiple-fixture"], ["-beid-nearby-three-fixture"]]
+    for (index, fixture) in fixtures.enumerated() {
+      let count = index + 1
+      let heading = launchNowState(
+        ["-beid-home-frame-04b", "-beid-nearby-join-fixture"] + fixture, heading: "Event found."
+      )
+      try requireWideNow()
+      let cards = hashes.prefix(count).map { app.otherElements["home.nearby.card.\($0)"].firstMatch }
+      assertFoundGroupIsCentered(heading, cards, windowWidth: layoutWidth())
+      capture(named: "now-centered-found-\(count)-portrait")
+      inLandscapeWhereSupported { width in
+        self.assertFoundGroupIsCentered(heading, cards, windowWidth: width)
+        self.capture(named: "now-centered-found-\(count)-landscape")
+      }
+    }
+  }
+
+  /// After Stop, the same group holds the saved Record and what the person can
+  /// do next (beid#1159).
+  func testNowCentersItsGroupWhenFinished() throws {
+    try skipWhereNowIsNeverWide()
+    let heading = launchNowState(["-beid-home-frame-04", "-beid-now-capture-sealed"], heading: "You're done.")
+    try requireWideNow()
+    let content = [heading, app.otherElements["home.saved-record"].firstMatch, app.buttons["home.saved.view-record"]]
+    assertNowGroupIsCentered(content, windowWidth: layoutWidth())
+    capture(named: "now-centered-finished-portrait")
+    inLandscapeWhereSupported { width in
+      self.assertNowGroupIsCentered(content, windowWidth: width)
+      self.capture(named: "now-centered-finished-landscape")
+    }
+  }
+
+  /// Takes the picture of each of Now's five states in both orientations, and
+  /// checks that all five share the group's leading edge and the larger
+  /// heading (beid#1159).
+  func testNowShowsItsFiveStatesInTheCenteredGroup() throws {
+    try skipWhereNowIsNeverWide()
+    let states: [(name: String, arguments: [String], heading: String)] = [
+      ("listening", ["-beid-home-frame-04b"], "Listening."),
+      (
+        "not-found", ["-beid-home-frame-04b", "-beid-now-standby-fixture", "-beid-now-capture-not-found"],
+        "Not found yet."
+      ),
+      (
+        "found", ["-beid-home-frame-04b", "-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture"],
+        "Event found."
+      ),
+      ("sensing", ["-beid-home-frame-04"], "Sensing."),
+      ("finished", ["-beid-home-frame-04", "-beid-now-capture-sealed"], "You're done.")
+    ]
+    for state in states {
+      let heading = launchNowState(state.arguments, heading: state.heading)
+      try requireWideNow()
+      assertWideHeading(heading, windowWidth: layoutWidth(), state: state.name)
+      capture(named: "now-state-\(state.name)-portrait")
+      inLandscapeWhereSupported { width in
+        self.assertWideHeading(heading, windowWidth: width, state: state.name)
+        self.capture(named: "now-state-\(state.name)-landscape")
+      }
+    }
+  }
+
+  /// Compact width and accessibility text sizes keep the leading column that
+  /// starts at the top, on every device. Resizing changes only the layout: the
+  /// session's owner, phase and start and stop counts stay (beid#1159).
+  func testNowKeepsTheLeadingColumnInCompactWidthAndAtAccessibilitySize() {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    let found = (
+      name: "found", heading: "Event found.", content: app.otherElements["home.nearby.card.9adc61d60dda843e"].firstMatch,
+      arguments: ["-beid-home-frame-04b", "-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture"]
+    )
+    let sensing = (
+      name: "sensing", heading: "Sensing.", content: app.otherElements["home.live-panel"].firstMatch,
+      arguments: ["-beid-home-frame-04"]
+    )
+    let finished = (
+      name: "finished", heading: "You're done.", content: app.buttons["home.saved.view-record"],
+      arguments: ["-beid-home-frame-04", "-beid-now-capture-sealed"]
+    )
+    for state in [found, sensing, finished] {
+      let heading = launchNowState(state.arguments, heading: state.heading)
+      let initialSizeClass = layoutSizeClass()
+      let session = sessionReceipt()
+      changeRecordsLayout("compact")
+      assertNowIsLeadingColumn(heading, state.content, state: "\(state.name), compact")
+      capture(named: "now-leading-\(state.name)-compact")
+      changeLayout("narrow")
+      assertNowIsLeadingColumn(heading, state.content, state: "\(state.name), narrow")
+      if let frame = settledFrames([heading]).first {
+        XCTAssertLessThan(frame.height, 52, "Compact width keeps the 46-point heading, \(state.name)")
+      }
+      capture(named: "now-leading-\(state.name)-narrow")
+      let width = changeLayout("restore")
+      waitForSizeClass(initialSizeClass)
+      if initialSizeClass == "regular" { assertStartsAtGroupEdge(heading, windowWidth: width, state: state.name) }
+      XCTAssertEqual(sessionReceipt(), session, "Resizing must not touch the session, \(state.name)")
+    }
+    for state in [found, finished] {
+      let heading = launchNowState(state.arguments + [
+        "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+      ], heading: state.heading)
+      assertNowIsLeadingColumn(heading, state.content, state: "\(state.name), accessibility size")
+      capture(named: "now-leading-\(state.name)-accessibility")
+    }
   }
 
   /// Record saved places the Sigil beside the facts when both fit, and stacks
@@ -798,6 +911,125 @@ final class BeidIPadLayoutTests: XCTestCase {
     ])
     assertSealedArrangement(sideBySide: false)
     capture(named: "record-saved-accessibility")
+  }
+
+  /// Decided before launching where the device can never give the app a wide
+  /// window (beid#878); `requireWideNow` decides the rest.
+  private func skipWhereNowIsNeverWide() throws {
+    if UITestLayoutLimits.appWindowCannotReach(width: 680) {
+      throw XCTSkip("Requires a regular-width window, which centers Now's group")
+    }
+  }
+
+  private func requireWideNow() throws {
+    guard layoutSizeClass() == "regular" else {
+      throw XCTSkip("Requires a regular-width window, which centers Now's group")
+    }
+  }
+
+  /// Opens Now directly in one of its states, without the fixture controls
+  /// that other launches add below the content.
+  private func launchNowState(
+    _ arguments: [String], heading: String, file: StaticString = #filePath, line: UInt = #line
+  ) -> XCUIElement {
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = ["-beid-ui-test", "-beid-now-capture", "-beid-adaptive-continuity"] + arguments
+    app.launchBeid()
+    let title = app.staticTexts[heading]
+    title.assertExists(file: file, line: line)
+    return title
+  }
+
+  /// Now's group is at most 600 points wide (DS.Layout.stateContentMaxWidth)
+  /// inside margins of 20 points.
+  private func nowGroupWidth(in windowWidth: CGFloat) -> CGFloat { min(600, windowWidth - 2 * 20) }
+
+  /// `elements` starts with the heading and together spans the whole group.
+  @discardableResult
+  private func assertNowGroupIsCentered(
+    _ elements: [XCUIElement], windowWidth: CGFloat, file: StaticString = #filePath, line: UInt = #line
+  ) -> [CGRect] {
+    let frames = settledFrames(elements, file: file, line: line)
+    guard frames.count == elements.count, let heading = frames.first else { return [] }
+    let group = frames.reduce(CGRect.null) { $0.union($1) }
+    let area = app.visibleScrollFrame(for: app.scrollViews["home.now"].frame)
+    let context = "group=\(group), visible area=\(area), window width=\(windowWidth)"
+    XCTAssertEqual(group.midX, windowWidth / 2, accuracy: 1, "Not centered from left to right. \(context)", file: file, line: line)
+    XCTAssertEqual(group.width, nowGroupWidth(in: windowWidth), accuracy: 1, context, file: file, line: line)
+    XCTAssertEqual(heading.minX, group.minX, accuracy: 1, "The text stays left-aligned. \(context)", file: file, line: line)
+    // The area ends at the window's edge, below the home indicator's inset, so
+    // the middle the app uses is a little higher.
+    if group.height + 2 * 24 <= area.height {
+      XCTAssertEqual(group.midY, area.midY, accuracy: 24, "Not centered from top to bottom. \(context)", file: file, line: line)
+    } else {
+      XCTAssertEqual(group.minY, area.minY, accuracy: 24, "A tall group starts at the top. \(context)", file: file, line: line)
+    }
+    return frames
+  }
+
+  private func assertFoundGroupIsCentered(
+    _ heading: XCUIElement, _ cards: [XCUIElement], windowWidth: CGFloat,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let fitting = app.nowNearbyCardColumns(file: file, line: line)
+    XCTAssertEqual(fitting, 2, "The group holds two cards in a row", file: file, line: line)
+    let cardFrames = assertNowGroupIsCentered([heading] + cards, windowWidth: windowWidth, file: file, line: line).dropFirst()
+    let columns = min(fitting, cards.count)
+    let lastRow = cardFrames.suffix((cards.count - 1) % columns + 1)
+    guard let first = cardFrames.first, let rowStart = lastRow.first, let rowEnd = lastRow.last else { return }
+    XCTAssertEqual((rowStart.minX + rowEnd.maxX) / 2, windowWidth / 2, accuracy: 1,
+                   "The last row is centered: \(Array(cardFrames))", file: file, line: line)
+    for card in cardFrames {
+      XCTAssertEqual(card.width, first.width, accuracy: 1, "All cards are equally wide", file: file, line: line)
+    }
+  }
+
+  @discardableResult
+  private func assertStartsAtGroupEdge(
+    _ heading: XCUIElement, windowWidth: CGFloat, state: String, file: StaticString = #filePath, line: UInt = #line
+  ) -> CGRect? {
+    guard let frame = settledFrames([heading], file: file, line: line).first else { return nil }
+    XCTAssertEqual(frame.minX, (windowWidth - nowGroupWidth(in: windowWidth)) / 2, accuracy: 1,
+                   "\(state) starts at the centered group's leading edge", file: file, line: line)
+    return frame
+  }
+
+  private func assertWideHeading(
+    _ heading: XCUIElement, windowWidth: CGFloat, state: String, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    guard let frame = assertStartsAtGroupEdge(
+      heading, windowWidth: windowWidth, state: state, file: file, line: line
+    ) else { return }
+    // The line is as high as the type: 60 points here, 46 on iPhone.
+    XCTAssertGreaterThan(frame.height, 52, "\(state) needs the larger heading", file: file, line: line)
+  }
+
+  private func assertNowIsLeadingColumn(
+    _ heading: XCUIElement, _ content: XCUIElement, state: String, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let margin: CGFloat = layoutSizeClass() == "regular" ? 20 : 16
+    let frames = settledFrames([heading, content], file: file, line: line)
+    guard frames.count == 2 else { return }
+    let area = app.visibleScrollFrame(for: app.scrollViews["home.now"].frame)
+    for frame in frames {
+      XCTAssertEqual(frame.minX, margin, accuracy: 1, "\(state) must start at the leading margin: \(frames)", file: file, line: line)
+    }
+    XCTAssertLessThanOrEqual(frames[0].minY - area.minY, 60,
+                             "\(state) must start at the top: \(frames[0]) in \(area)", file: file, line: line)
+  }
+
+  /// What a resize must leave alone, from the layout receipt.
+  private func sessionReceipt() -> [String] {
+    let fields = receiptFields() ?? [:]
+    return ["owner", "session", "phase", "starts", "stops", "finalizations"].map { "\($0)=\(fields[$0] ?? "missing")" }
+  }
+
+  private func waitForSizeClass(_ sizeClass: String, file: StaticString = #filePath, line: UInt = #line) {
+    let delivered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.receiptFields()?["sizeClass"] as? String == sizeClass
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: UITestWait.timeout), .completed,
+                   "The window did not return to \(sizeClass) width", file: file, line: line)
   }
 
   private func assertNowKeepsItsFirstPosition(orientation: UIDeviceOrientation, name: String) {
@@ -934,8 +1166,11 @@ final class BeidIPadLayoutTests: XCTestCase {
   }
 
   private func assertNowCompletionActions(
-    windowWidth: CGFloat, file: StaticString = #filePath, line: UInt = #line
+    windowWidth: CGFloat, isAccessibilitySize: Bool = false, file: StaticString = #filePath, line: UInt = #line
   ) {
+    let isRegular = layoutSizeClass() == "regular"
+    let leadingEdge = isRegular && !isAccessibilitySize
+      ? (windowWidth - nowGroupWidth(in: windowWidth)) / 2 : (isRegular ? 20 : 16)
     let view = app.buttons["home.saved.view-record"]
     let look = app.buttons["home.look-for-events"]
     let what = app.buttons["home.saved.what-was-sent"]
@@ -946,6 +1181,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     XCTAssertLessThan(view.frame.maxY, look.frame.minY, file: file, line: line)
     XCTAssertLessThan(look.frame.maxY, what.frame.minY, file: file, line: line)
     XCTAssertEqual(view.frame.minX, look.frame.minX, accuracy: 1, file: file, line: line)
+    XCTAssertEqual(view.frame.minX, leadingEdge, accuracy: 1, file: file, line: line)
     // The readable state column is 600 points (DS.Layout.stateContentMaxWidth).
     XCTAssertLessThanOrEqual(view.frame.width, 600 + 1, file: file, line: line)
     XCTAssertEqual(view.frame.width, look.frame.width, accuracy: 1, file: file, line: line)

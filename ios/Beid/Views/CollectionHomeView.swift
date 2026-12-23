@@ -135,6 +135,7 @@ private struct NowHomeView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ObservedObject var sensing: SensingCoordinator
   @ObservedObject var bluetooth: BluetoothMonitor
@@ -164,11 +165,17 @@ private struct NowHomeView: View {
   private let foreground = DS.Color.textPrimary
   private let secondary = DS.Color.textSecondary
 
+  /// In a wide window everything on Now is one group in the middle of the
+  /// screen. Compact width and accessibility text sizes keep the leading column.
+  private var centersContent: Bool {
+    horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+  }
+
   var body: some View {
     NavigationStack {
       TimelineView(.periodic(from: .now, by: 1)) { context in
         ScrollView {
-          BeidLargeTitleContent(regularMaxWidth: DS.Layout.collectionContentMaxWidth) {
+          NowContentGroup(isCentered: centersContent) {
             VStack(alignment: .leading, spacing: DS.Space.l) {
               HomeUnsentNotice(
                 store: coordinator.reportSubmissionStore,
@@ -213,7 +220,8 @@ private struct NowHomeView: View {
             .padding(.vertical, DS.Space.s)
             .frame(maxWidth: .infinity)
             // Measured on the content that is always here, not on the cards,
-            // so the count is known before the first card appears.
+            // so the count is known before the first card appears. This is the
+            // width inside the group, which is the width the cards get.
             .onGeometryChange(for: Int.self) { proxy in
               NearbyCardColumns.columnCount(
                 fitting: proxy.size.width, minimumWidth: DS.Layout.nearbyCardMinimumWidth, gutter: DS.Space.l
@@ -471,10 +479,15 @@ private struct NowHomeView: View {
   /// Every card shares one container, so a column change moves the cards
   /// without replacing them. ALSO NEARBY separates the first card from the
   /// others only in one column; side by side, all cards are equal choices.
+  /// In the centered group a single card spans the group, like the cards of
+  /// the other states, and a last row that is not full is centered.
   private var nearbyCards: some View {
     let cards = nearby.cards
-    let columnCount = dynamicTypeSize.isAccessibilitySize ? 1 : fittingNearbyColumns
-    return NearbyCardColumns(columnCount: columnCount, gutter: DS.Space.l, rowSpacing: DS.Space.m) {
+    let fitting = dynamicTypeSize.isAccessibilitySize ? 1 : fittingNearbyColumns
+    let columnCount = centersContent ? max(1, min(fitting, cards.count)) : fitting
+    return NearbyCardColumns(
+      columnCount: columnCount, gutter: DS.Space.l, rowSpacing: DS.Space.m, centersShortRows: centersContent
+    ) {
       if let first = cards.first { candidateCard(first) }
       if columnCount == 1 && cards.count > 1 {
         Text("ALSO NEARBY")
@@ -665,7 +678,7 @@ private struct NowHomeView: View {
     BeidAdaptiveContent(alignment: .leading) {
       VStack(alignment: .leading, spacing: DS.Space.l) {
         Text("home.stopped.title", comment: "Now after an explicit Stop: the session has ended and nothing is being recorded.")
-          .beidTextStyle(DS.Font.Library.display46)
+          .beidTextStyle(headingStyle)
           .accessibilityAddTraits(.isHeader)
           .accessibilityIdentifier("home.stopped.title")
         if let recordID = coordinator.stoppedSessionRecordID,
@@ -791,9 +804,13 @@ private struct NowHomeView: View {
     return "Sensing."
   }
 
+  private var headingStyle: DS.Font.Style {
+    centersContent ? DS.Font.Library.display60 : DS.Font.Library.display46
+  }
+
   private func stateHeading(_ title: LocalizedStringKey) -> some View {
     Text(title)
-      .beidTextStyle(DS.Font.Library.display46)
+      .beidTextStyle(headingStyle)
       .fixedSize(horizontal: false, vertical: true)
       .accessibilityAddTraits(.isHeader)
   }
@@ -898,6 +915,30 @@ private struct NowHomeView: View {
   #endif
 }
 
+/// Places Now's content: one group in the middle of the visible area, or the
+/// leading column of a large-title screen. Both arrangements are values of the
+/// same views, so a resize moves the content without replacing it.
+private struct NowContentGroup<Content: View>: View {
+  let isCentered: Bool
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    ZStack(alignment: isCentered ? .center : .top) {
+      // As tall as the scroll view between its bars, so a shorter group sits
+      // in the middle. A taller group sets the height itself, starts at the
+      // top and scrolls.
+      Spacer(minLength: 0)
+        .containerRelativeFrame(.vertical) { length, _ in isCentered ? length : 0 }
+      BeidLargeTitleContent(
+        regularMaxWidth: isCentered ? DS.Layout.stateContentMaxWidth : DS.Layout.collectionContentMaxWidth,
+        alignment: isCentered ? .center : .leading
+      ) {
+        content
+      }
+    }
+  }
+}
+
 /// Places nearby event cards row-major in equal columns. A few cards at most,
 /// so every card stays in the hierarchy, and the same container keeps each
 /// card's identity when the column count changes.
@@ -905,6 +946,8 @@ private struct NearbyCardColumns: Layout {
   let columnCount: Int
   let gutter: CGFloat
   let rowSpacing: CGFloat
+  /// Centers a row with fewer cards than columns instead of leading it.
+  let centersShortRows: Bool
 
   /// `max(1, floor((U + G) / (M + G)))` for usable width `U`, gutter `G` and
   /// minimum card width `M`.
@@ -922,9 +965,11 @@ private struct NearbyCardColumns: Layout {
     let cardWidth = columnWidth(bounds.width)
     var y = bounds.minY
     for (row, height) in rowHeights(subviews, width: bounds.width).enumerated() {
-      for column in 0..<columnCount where row * columnCount + column < subviews.count {
+      let emptyColumns = max(0, (row + 1) * columnCount - subviews.count)
+      let inset = centersShortRows ? CGFloat(emptyColumns) * (cardWidth + gutter) / 2 : 0
+      for column in 0..<(columnCount - emptyColumns) {
         subviews[row * columnCount + column].place(
-          at: CGPoint(x: bounds.minX + CGFloat(column) * (cardWidth + gutter), y: y),
+          at: CGPoint(x: bounds.minX + inset + CGFloat(column) * (cardWidth + gutter), y: y),
           anchor: .topLeading, proposal: ProposedViewSize(width: cardWidth, height: nil)
         )
       }

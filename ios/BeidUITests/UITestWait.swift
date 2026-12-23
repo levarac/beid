@@ -569,7 +569,8 @@ extension XCUIApplication {
 
   /// How many columns Now must give its nearby event cards at a text size
   /// below the accessibility sizes: `max(1, floor((U + 24) / (260 + 24)))` for
-  /// the width U left by Now's margins (DESIGN.md, "Now and Record saved").
+  /// the width U inside Now's margins and group (DESIGN.md, "Now and Record
+  /// saved").
   /// The window's width and size class come from the layout receipt, so the
   /// app must be launched with `-beid-adaptive-continuity`.
   func nowNearbyCardColumns(file: StaticString = #filePath, line: UInt = #line) -> Int {
@@ -580,9 +581,9 @@ extension XCUIApplication {
             let width = fields["width"] as? Double, let root = fields["rootWidth"] as? Double,
             let sizeClass = fields["sizeClass"] as? String, !sizeClass.isEmpty,
             width > 0, abs(width - root) < 1 else { return false }
-      // Regular width has 20-point margins and a 960-point cap; compact
-      // width has 16-point margins and no cap.
-      let offered = sizeClass == "regular" ? min(width - 2 * 20, 960) : width - 2 * 16
+      // Regular width has 20-point margins and a centered group of at most
+      // 600 points; compact width has 16-point margins and no cap.
+      let offered = sizeClass == "regular" ? min(width - 2 * 20, 600) : width - 2 * 16
       columns = max(1, Int((offered + 24) / (260 + 24)))
       return true
     }, object: nil)
