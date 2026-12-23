@@ -137,7 +137,7 @@ private class DraftLineReader(private val lines: List<String>) {
     fun isExhausted(): Boolean = index == lines.size
 }
 
-private fun String.parseDraftCanonicalLong(): Long {
+internal fun String.parseDraftCanonicalLong(): Long {
     require(isNotEmpty())
     require(this == "0" || (first() in '1'..'9' && all { it in '0'..'9' }))
     val parsed = toLongOrNull()
