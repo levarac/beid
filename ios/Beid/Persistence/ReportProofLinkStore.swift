@@ -25,13 +25,13 @@ enum ReportProofLinkStoreError: Error, Equatable {
 /// On-device table of which report (window) belongs to which Proof
 /// (beid#701, `docs/decisions/issue-701-design.md`).
 ///
-/// Display metadata only. It is deliberately a separate file rather than a
-/// field on `ReportSubmissionCapture`/`ReportSubmissionRecord`: those are
-/// exact-byte submission state, and a display-only failure here must never
-/// be able to latch or block the submission queue. This store is never
-/// passed to `ReportSubmissionRuntime`, and nothing in it is signed, sent or
-/// published. Native-only for the same reason as `RecordSchemaEnvelope`'s
-/// sibling stores: one reader, on one device.
+/// Display metadata, with one exception that the design document names: the
+/// repair of a reversed checkpoint reads it. It is a separate file, not a field
+/// on `ReportSubmissionCapture`/`ReportSubmissionRecord`: those are exact-byte
+/// submission state, and a failure here must never be able to latch or block
+/// the submission queue. This store is never passed to `ReportSubmissionRuntime`,
+/// and nothing in it is signed, sent or published. Native-only for the same
+/// reason as `RecordSchemaEnvelope`'s sibling stores: it is used on one device.
 ///
 /// `SensingCoordinator.closeWindow` is the only writer, at the one moment
 /// the link is known for certain. Records written before this file existed

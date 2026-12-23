@@ -945,9 +945,9 @@ final class SensingCoordinator: ObservableObject {
   private(set) var lastRelayDecision: ParticipantRelayDecision?
   private let sensingCryptography: any SensingCryptography
   private let reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)?
-  /// beid#701: which Proof each closed window belongs to, for display only.
-  /// Written in `closeWindow` and never handed to `reportSubmissionRuntime`.
-  /// `nil` writes no links (previews and tests that do not inject one).
+  /// beid#701: which Proof each closed window belongs to, for display and for
+  /// `recoveredSelfProofRange`. Written in `closeWindow` and never handed to
+  /// `reportSubmissionRuntime`. `nil` writes no links (previews and some tests).
   private let reportProofLinkStore: ReportProofLinkStore?
   private let eventIdentityVerificationSource: (any EventIdentityVerificationSource)?
   private let ownerKeyRestorationAcknowledgementDefaults: UserDefaults
