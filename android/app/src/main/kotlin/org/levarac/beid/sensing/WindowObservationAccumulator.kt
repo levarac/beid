@@ -33,6 +33,7 @@ import org.levarac.beid.shared.report.reconcileUnsentWindowLedgerAfterRelaunch
 import org.levarac.beid.shared.report.recordUnsentWindowSubmissionAcceptance
 import org.levarac.beid.shared.report.retryNotBeforeEpochMilliseconds as sharedRetryNotBeforeEpochMilliseconds
 import org.levarac.beid.shared.report.resumeUnsentWindowSubmissionAfterRestore
+import org.levarac.parallax.observation.InvalidObservationSignatureException
 import org.levarac.parallax.observation.ObservationPreparationResult
 import org.levarac.parallax.observation.PreparedObservationV1
 import org.levarac.parallax.observation.createMutualSensingWindowEvidence
@@ -263,7 +264,7 @@ internal class WindowObservationAccumulator(
     private var recordingProofId: UUID? = null
     private var recovered = false
 
-    /** Set when a write of this window failed: nothing more of it is written (beid#1114). */
+    /** Set when a write or the signing of this window failed: nothing more of it is written (beid#1114). */
     private var windowGivenUp = false
 
     /**
@@ -514,11 +515,23 @@ internal class WindowObservationAccumulator(
             if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_not_preparable")
             return false
         }
-        val signature = cryptography.signWindowReport(
-            closingContext.eventCode,
-            prepared.signatureStructure.toByteArray(),
-        )
-        val signed = prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
+        // Barnard declares no exception type for a key it cannot use, so this
+        // catch is wide in type and holds nothing but that call (beid#1115).
+        val signature = try {
+            cryptography.signWindowReport(
+                closingContext.eventCode,
+                prepared.signatureStructure.toByteArray(),
+            )
+        } catch (_: Exception) {
+            return giveUpUnsignedWindow()
+        }
+        // Shared's own type for a signature that does not verify. Anything
+        // else it throws is a defect, not a failed signature, and goes on.
+        val signed = try {
+            prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
+        } catch (_: InvalidObservationSignatureException) {
+            return giveUpUnsignedWindow()
+        }
         val stored = storeSignedObservation(signed)
         val digest = stored.observationDigest.toByteArray().toHex()
         val observationStored = writeForCurrentWindow(RecordWriteKind.SIGNED_OBSERVATION) {
@@ -547,6 +560,14 @@ internal class WindowObservationAccumulator(
         // dispatches the actual HTTP call onto its own coroutine scope.
         onWindowClosed()
         if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=signed_saved")
+        return true
+    }
+
+    /** As after a failed write, the draft is kept until the next window writes its own. */
+    private fun giveUpUnsignedWindow(): Boolean {
+        if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_signing")
+        giveUpCurrentWindow()
+        clearCurrentWindow()
         return true
     }
 

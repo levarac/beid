@@ -35,8 +35,8 @@ import org.levarac.beid.shared.report.reconcileUnsentWindowLedgerAfterRelaunch
  * is UNREACHABLE BY CONSTRUCTION: no arrangement of fixture values is both the
  * observation vector's context and a promoted candidate. And the window never
  * closes without a signature that verifies — `signWithCompactSignatureHex`
- * throws and nothing catches it — so substituting ledger assertions here was
- * not an option either; they sit downstream of the throw.
+ * throws and the window is given up (beid#1115) — so substituting ledger
+ * assertions here was not an option either; they sit downstream of the throw.
  *
  * **The residual coverage gap, stated rather than left as an absence:** before
  * this change, `signatureStructureHex` appeared in exactly two tests in the
@@ -58,8 +58,9 @@ class EventJoinCoordinatorWindowLedgerTest {
      * record BEFORE the observation layer verifies the signature it returns, so
      * the bytes the host actually asked to have signed are observable even
      * though the canned signature cannot verify for this structure. The verify
-     * failure is therefore expected and deliberately swallowed: this test is
-     * about what reached the signer, not about the signature coming back.
+     * failure is therefore expected, and leaving the event must survive it
+     * (beid#1115): this test is about what reached the signer, not about the
+     * signature coming back.
      */
     @Test
     fun theJoinedEventIdentityReachesTheBytesTheHostSigns() = runTest {
@@ -85,7 +86,7 @@ class EventJoinCoordinatorWindowLedgerTest {
         // The canned signature cannot verify for a structure the conformance
         // vector was not signed over. Everything this test asserts happened
         // before that point.
-        runCatching { coordinator.leaveEvent() }
+        coordinator.leaveEvent()
 
         val sign = cryptography.calls
             .filterIsInstance<FakeSensingCryptography.Call.SignWindowReport>()

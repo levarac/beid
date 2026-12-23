@@ -29,6 +29,8 @@ import org.levarac.beid.wireProofRecording
  *
  * The failures are injected where every store hands over its writes, so a
  * test can fail exactly one of the writes that a single detection makes.
+ *
+ * A failed signature at the closing ends the same way (beid#1115, case 1).
  */
 class WindowWriteFailureTest {
     private val directory: File = Files.createTempDirectory("window-write-failure").toFile()
@@ -173,6 +175,59 @@ class WindowWriteFailureTest {
         accumulator.detect(NEXT_ENIN, PEER_TWO)
         assertTrue(accumulator.close())
         assertEquals(listOf(FIRST_WINDOW, NEXT_WINDOW), savedWindows())
+    }
+
+    @Test
+    fun aFailedSignatureGivesUpTheWindowAndTheNextOneIsSaved() {
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+
+        signer.failNext = 1
+        accumulator.detect(NEXT_ENIN, PEER_TWO)
+        assertEquals(0, observationWrites.attempts, "an unsigned window has nothing to save")
+        assertTrue(accumulator.close())
+
+        assertOnlyTheNextWindowIsSaved()
+        assertEquals(3L, ledgerRevision(), "the failed window's row must stay open")
+    }
+
+    @Test
+    fun aSignatureThatDoesNotVerifyGivesUpTheWindowAndTheNextOneIsSaved() {
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+
+        signer.signOtherBytesNext = 1
+        accumulator.detect(NEXT_ENIN, PEER_TWO)
+        assertEquals(0, observationWrites.attempts, "a window with a wrong signature has nothing to save")
+        assertTrue(accumulator.close())
+
+        assertOnlyTheNextWindowIsSaved()
+    }
+
+    @Test
+    fun theNextWindowReplacesTheDraftOfAWindowThatCouldNotBeSignedAndNothingIsBlockedAfterARelaunch() {
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+
+        signer.failNext = 1
+        accumulator.detect(NEXT_ENIN, PEER_TWO)
+        assertEquals(NEXT_WINDOW, draft()?.windowId)
+        assertTrue(accumulator.close())
+
+        assertTheFirstWindowIsGoneAndBlocksNothingAfterARelaunch()
+    }
+
+    @Test
+    fun aFailedSignatureAtTheSessionEndLetsTheSessionEndAndIsTriedAgainAtTheNextLaunch() {
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+
+        signer.failNext = 1
+        assertTrue(accumulator.close())
+        assertEquals(emptyList(), savedWindows())
+
+        relaunch()
+        assertEquals(listOf(FIRST_WINDOW), savedWindows())
     }
 
     /** The write next to the ledger row and the draft at the opening. Without it a signed window can never be sent. */
@@ -395,10 +450,22 @@ class WindowWriteFailureTest {
         eventSigningPublicKeyResult = PUBLIC_KEY.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
     ) {
         val signed = mutableListOf<String>()
+        var failNext = 0
+        var signOtherBytesNext = 0
 
         override fun signWindowReport(eventCode: String, bytes: ByteArray): SensingRecoverableSignature {
+            if (failNext > 0) {
+                failNext--
+                throw IllegalStateException("event signing key is unavailable")
+            }
+            val message = if (signOtherBytesNext > 0) {
+                signOtherBytesNext--
+                bytes + byteArrayOf(1)
+            } else {
+                bytes
+            }
             signed += bytes.toHex()
-            val (r, s) = TestSecp256k1.sign(MessageDigest.getInstance("SHA-256").digest(bytes), 1)
+            val (r, s) = TestSecp256k1.sign(MessageDigest.getInstance("SHA-256").digest(message), 1)
             return SensingRecoverableSignature(r, s, 0)
         }
     }
