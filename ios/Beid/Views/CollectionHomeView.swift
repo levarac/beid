@@ -143,6 +143,8 @@ private struct NowHomeView: View {
   @State private var showWhatWeSend = false
   @State private var showsClockInstructions = false
   @State private var clockInstructionsForNetwork = false
+  /// Columns of nearby cards that fit Now's content width, before text size.
+  @State private var fittingNearbyColumns = 1
   #if DEBUG
   @State private var didAdvanceNowCaptureClock = false
   #endif
@@ -209,6 +211,14 @@ private struct NowHomeView: View {
               #endif
             }
             .padding(.vertical, DS.Space.s)
+            .frame(maxWidth: .infinity)
+            // Measured on the content that is always here, not on the cards,
+            // so the count is known before the first card appears.
+            .onGeometryChange(for: Int.self) { proxy in
+              NearbyCardColumns.columnCount(
+                fitting: proxy.size.width, minimumWidth: DS.Layout.nearbyCardMinimumWidth, gutter: DS.Space.l
+              )
+            } action: { fittingNearbyColumns = $0 }
           }
         }
         .accessibilityIdentifier("home.now")
@@ -342,14 +352,7 @@ private struct NowHomeView: View {
         } else {
           instructionTile(title: "Keep the app open and head to the venue.", body: "beid listens for nearby events over Bluetooth. Tap Join when your event appears.")
         }
-        if let first = nearby.cards.first {
-          // The primary card takes the first computed column; ALSO NEARBY
-          // cards follow in the same columns and order.
-          nearbyColumns {
-            candidateCard(first)
-          }
-          if nearby.cards.count > 1 { additionalCandidates }
-        }
+        if !nearby.cards.isEmpty { nearbyCards }
       }
       if nearby.hasOmittedEvents {
         Text("Some nearby events are not shown.")
@@ -465,25 +468,24 @@ private struct NowHomeView: View {
     .accessibilityIdentifier("home.nearby.card.\(card.eventCodeHashHex)")
   }
 
-  private var additionalCandidates: some View {
-    VStack(alignment: .leading, spacing: DS.Space.m) {
-      Text("ALSO NEARBY")
-        .beidTextStyle(DS.Font.Library.labelMono10)
-        .foregroundStyle(DS.Color.textSecondary)
-      nearbyColumns {
-        ForEach(Array(nearby.cards.dropFirst())) { card in
-          candidateCard(card, isAdditional: true)
-        }
+  /// Every card shares one container, so a column change moves the cards
+  /// without replacing them. ALSO NEARBY separates the first card from the
+  /// others only in one column; side by side, all cards are equal choices.
+  private var nearbyCards: some View {
+    let cards = nearby.cards
+    let columnCount = dynamicTypeSize.isAccessibilitySize ? 1 : fittingNearbyColumns
+    return NearbyCardColumns(columnCount: columnCount, gutter: DS.Space.l, rowSpacing: DS.Space.m) {
+      if let first = cards.first { candidateCard(first) }
+      if columnCount == 1 && cards.count > 1 {
+        Text("ALSO NEARBY")
+          .beidTextStyle(DS.Font.Library.labelMono10)
+          .foregroundStyle(DS.Color.textSecondary)
+          // The heading sits DS.Space.l below the first card.
+          .padding(.top, DS.Space.l - DS.Space.m)
       }
-    }
-  }
-
-  private func nearbyColumns<Cards: View>(@ViewBuilder cards: () -> Cards) -> some View {
-    NearbyCardColumns(
-      minimumWidth: DS.Layout.nearbyCardMinimumWidth, gutter: DS.Space.l, rowSpacing: DS.Space.m,
-      isSingleColumn: dynamicTypeSize.isAccessibilitySize
-    ) {
-      cards()
+      ForEach(Array(cards.dropFirst())) { card in
+        candidateCard(card, isAdditional: true)
+      }
     }
   }
 
@@ -896,16 +898,19 @@ private struct NowHomeView: View {
   #endif
 }
 
-/// Places nearby event cards row-major in equal columns computed from the
-/// proposed width: `max(1, floor((U + G) / (M + G)))` for usable width `U`,
-/// gutter `G` and minimum card width `M`, or one column at accessibility
-/// text sizes. A few cards at most, so every card stays in the hierarchy,
-/// and the same container keeps each card's identity when the count changes.
+/// Places nearby event cards row-major in equal columns. A few cards at most,
+/// so every card stays in the hierarchy, and the same container keeps each
+/// card's identity when the column count changes.
 private struct NearbyCardColumns: Layout {
-  let minimumWidth: CGFloat
+  let columnCount: Int
   let gutter: CGFloat
   let rowSpacing: CGFloat
-  let isSingleColumn: Bool
+
+  /// `max(1, floor((U + G) / (M + G)))` for usable width `U`, gutter `G` and
+  /// minimum card width `M`.
+  static func columnCount(fitting width: CGFloat, minimumWidth: CGFloat, gutter: CGFloat) -> Int {
+    max(1, Int((width + gutter) / (minimumWidth + gutter)))
+  }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let width = proposal.replacingUnspecifiedDimensions().width
@@ -914,12 +919,11 @@ private struct NearbyCardColumns: Layout {
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    let count = columnCount(width: bounds.width)
-    let cardWidth = columnWidth(bounds.width, count: count)
+    let cardWidth = columnWidth(bounds.width)
     var y = bounds.minY
     for (row, height) in rowHeights(subviews, width: bounds.width).enumerated() {
-      for column in 0..<count where row * count + column < subviews.count {
-        subviews[row * count + column].place(
+      for column in 0..<columnCount where row * columnCount + column < subviews.count {
+        subviews[row * columnCount + column].place(
           at: CGPoint(x: bounds.minX + CGFloat(column) * (cardWidth + gutter), y: y),
           anchor: .topLeading, proposal: ProposedViewSize(width: cardWidth, height: nil)
         )
@@ -928,19 +932,14 @@ private struct NearbyCardColumns: Layout {
     }
   }
 
-  private func columnCount(width: CGFloat) -> Int {
-    isSingleColumn ? 1 : max(1, Int((width + gutter) / (minimumWidth + gutter)))
-  }
-
-  private func columnWidth(_ width: CGFloat, count: Int) -> CGFloat {
-    max(0, (width - CGFloat(count - 1) * gutter) / CGFloat(count))
+  private func columnWidth(_ width: CGFloat) -> CGFloat {
+    max(0, (width - CGFloat(columnCount - 1) * gutter) / CGFloat(columnCount))
   }
 
   private func rowHeights(_ subviews: Subviews, width: CGFloat) -> [CGFloat] {
-    let count = columnCount(width: width)
-    let proposal = ProposedViewSize(width: columnWidth(width, count: count), height: nil)
-    return stride(from: 0, to: subviews.count, by: count).map { start in
-      subviews[start..<min(start + count, subviews.count)].map { $0.sizeThatFits(proposal).height }.max() ?? 0
+    let proposal = ProposedViewSize(width: columnWidth(width), height: nil)
+    return stride(from: 0, to: subviews.count, by: columnCount).map { start in
+      subviews[start..<min(start + columnCount, subviews.count)].map { $0.sizeThatFits(proposal).height }.max() ?? 0
     }
   }
 }

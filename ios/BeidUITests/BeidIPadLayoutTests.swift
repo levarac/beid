@@ -428,9 +428,10 @@ final class BeidIPadLayoutTests: XCTestCase {
     assertFirstRecordTilesStacked()
   }
 
-  /// Nearby candidate cards take columns from Now's usable width (beid#894).
-  /// The wide check runs only where the window can hold two cards; every
-  /// device then narrows its own window, so iPhone still checks one column.
+  /// Nearby candidate cards take columns from Now's usable width (beid#894),
+  /// and share a row wherever two fit (beid#1154). The wide check runs only
+  /// where the window can hold two cards; every device then narrows its own
+  /// window, so iPhone still checks one column.
   func testNowNearbyCardsUseComputedColumnsAndKeepTheirOrder() {
     defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
     launchToNow(["-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture", "-beid-adaptive-continuity"])
@@ -439,19 +440,23 @@ final class BeidIPadLayoutTests: XCTestCase {
     let width = layoutWidth()
     capture(named: "now-nearby-full")
 
-    // Two 260-point cards and the 24-point gutter need 544 points after
-    // Now's horizontal margins (20 each in regular width, 16 in compact).
-    if min(width - 40, 960) >= 2 * 260 + 24 {
-      assertNearbyCards(first, second, columns: .several, windowWidth: width)
+    let columns = app.nowNearbyCardColumns()
+    if columns > 1 {
+      assertNearbyCards(first, second, columns: columns, windowWidth: width)
       capture(named: "now-nearby-wide")
     }
     inLandscapeWhereSupported { width in
-      self.assertNearbyCards(first, second, columns: .several, windowWidth: width)
+      let columns = self.app.nowNearbyCardColumns()
+      XCTAssertGreaterThan(columns, 1, "A landscape iPad window holds two cards in a row")
+      self.assertNearbyCards(first, second, columns: columns, windowWidth: width)
       self.capture(named: "now-nearby-landscape")
     }
     let narrow = changeLayout("narrow")
-    assertNearbyCards(first, second, columns: .one, windowWidth: narrow)
+    XCTAssertEqual(app.nowNearbyCardColumns(), 1, "The narrow window holds one card in a row")
+    assertNearbyCards(first, second, columns: 1, windowWidth: narrow)
     capture(named: "now-nearby-narrow")
+    let restored = changeLayout("restore")
+    assertNearbyCards(first, second, columns: app.nowNearbyCardColumns(), windowWidth: restored)
 
     _ = notify_post("org.levarac.beid.ui-test.adaptive.restore")
     app.terminate()
@@ -459,8 +464,25 @@ final class BeidIPadLayoutTests: XCTestCase {
       "-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture", "-beid-adaptive-continuity",
       "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
     ])
-    assertNearbyCards(first, second, columns: .one, windowWidth: layoutWidth())
+    assertNearbyCards(first, second, columns: 1, windowWidth: layoutWidth())
     capture(named: "now-nearby-accessibility")
+  }
+
+  /// Four cards fill each row in order before the next row starts (beid#1154).
+  func testNowNearbyCardsFillEachRowInOrder() {
+    launchToNow(["-beid-nearby-join-fixture", "-beid-nearby-four-fixture", "-beid-adaptive-continuity"])
+    let cards = [
+      app.buttons["home.nearby.join.9adc61d60dda843e"],
+      app.buttons["home.nearby.additional.eba7269617297b3b"],
+      app.buttons["home.nearby.additional.eec83231388ba5f6"],
+      app.buttons["home.nearby.additional.ef10d747dfd582f6"]
+    ]
+    assertRowsFill(cards)
+    capture(named: "now-nearby-four")
+    inLandscapeWhereSupported { _ in
+      self.assertRowsFill(cards)
+      self.capture(named: "now-nearby-four-landscape")
+    }
   }
 
   /// After Stop, Now's completion actions stay in the readable column, in
@@ -516,31 +538,75 @@ final class BeidIPadLayoutTests: XCTestCase {
     capture(named: "record-saved-accessibility")
   }
 
-  private enum NearbyColumns { case one, several }
-
   private func assertNearbyCards(
-    _ first: XCUIElement, _ second: XCUIElement, columns: NearbyColumns, windowWidth: CGFloat,
+    _ first: XCUIElement, _ second: XCUIElement, columns: Int, windowWidth: CGFloat,
     file: StaticString = #filePath, line: UInt = #line
   ) {
     let also = app.staticTexts["ALSO NEARBY"]
     first.scrollToHittable(in: app, file: file, line: line)
-    let firstFrame = first.frame
     XCTAssertEqual(first.label, "Join Sample gathering", file: file, line: line)
     second.scrollToHittable(in: app, file: file, line: line)
     XCTAssertEqual(second.label, "Join Second sample event", file: file, line: line)
-    // Order survives every arrangement: the primary card, then ALSO NEARBY.
-    XCTAssertLessThan(first.frame.maxY, also.frame.minY, file: file, line: line)
-    XCTAssertLessThan(also.frame.maxY, second.frame.minY, file: file, line: line)
-    XCTAssertEqual(first.frame.minX, second.frame.minX, accuracy: 1, file: file, line: line)
-    XCTAssertEqual(firstFrame.width, second.frame.width, accuracy: 1, file: file, line: line)
-    switch columns {
-    case .several:
-      XCTAssertLessThan(firstFrame.width, windowWidth / 2,
+    if columns > 1 {
+      let frames = settledFrames([first, second], file: file, line: line)
+      guard frames.count == 2 else { return }
+      XCTAssertEqual(frames[0].minY, frames[1].minY, accuracy: 1,
+                     "Two cards that fit must share a row", file: file, line: line)
+      XCTAssertLessThan(frames[0].maxX, frames[1].minX,
+                        "The first event takes the first place", file: file, line: line)
+      XCTAssertEqual(frames[0].width, frames[1].width, accuracy: 1, file: file, line: line)
+      XCTAssertLessThan(frames[0].width, windowWidth / 2,
                         "A wide Now must give each nearby card one computed column", file: file, line: line)
-    case .one:
-      XCTAssertGreaterThan(firstFrame.width, windowWidth * 0.6,
+      XCTAssertFalse(also.exists, "Cards in one row are equal choices without a heading", file: file, line: line)
+    } else {
+      also.assertExists(file: file, line: line)
+      let frames = settledFrames([first, also, second], file: file, line: line)
+      guard frames.count == 3 else { return }
+      // One column keeps the first card, then ALSO NEARBY, then the others.
+      XCTAssertLessThan(frames[0].maxY, frames[1].minY, file: file, line: line)
+      XCTAssertLessThan(frames[1].maxY, frames[2].minY, file: file, line: line)
+      XCTAssertEqual(frames[0].minX, frames[2].minX, accuracy: 1, file: file, line: line)
+      XCTAssertEqual(frames[0].width, frames[2].width, accuracy: 1, file: file, line: line)
+      XCTAssertGreaterThan(frames[0].width, windowWidth * 0.6,
                            "A narrow or large-text Now uses one column", file: file, line: line)
     }
+  }
+
+  private func assertRowsFill(
+    _ cards: [XCUIElement], file: StaticString = #filePath, line: UInt = #line
+  ) {
+    cards.forEach { $0.assertExists(file: file, line: line) }
+    let columns = app.nowNearbyCardColumns(file: file, line: line)
+    XCTAssertEqual(app.staticTexts["ALSO NEARBY"].exists, columns == 1, file: file, line: line)
+    let frames = settledFrames(cards, file: file, line: line)
+    guard frames.count == cards.count else { return }
+    for index in 1..<frames.count {
+      if index % columns == 0 {
+        XCTAssertGreaterThan(frames[index].minY, frames[index - 1].maxY,
+                             "Card \(index + 1) starts a new row", file: file, line: line)
+        XCTAssertEqual(frames[index].minX, frames[0].minX, accuracy: 1, file: file, line: line)
+      } else {
+        XCTAssertEqual(frames[index].minY, frames[index - 1].minY, accuracy: 1,
+                       "Card \(index + 1) continues the row", file: file, line: line)
+        XCTAssertGreaterThan(frames[index].minX, frames[index - 1].maxX, file: file, line: line)
+      }
+    }
+  }
+
+  /// Frames read together once two passes agree, so a notice that appears
+  /// above the content between two reads cannot skew a comparison.
+  private func settledFrames(
+    _ elements: [XCUIElement], file: StaticString = #filePath, line: UInt = #line
+  ) -> [CGRect] {
+    var frames: [CGRect] = []
+    let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      let latest = elements.compactMap(\.resolvedFrame)
+      defer { frames = latest }
+      return latest.count == elements.count && latest == frames
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: UITestWait.timeout), .completed,
+                   "The elements did not come to rest: \(frames)", file: file, line: line)
+    return frames
   }
 
   private func assertNowCompletionActions(

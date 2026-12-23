@@ -2471,12 +2471,15 @@ Records uses the 680-point cap listed in §17 A; Now uses 960 and state
 content 600. The permission screen's 440-point literal and Can't join's
 220-point heading cap remain unchanged by the continuity-only slice.
 
-**Now and Record saved (#894).** Now places the primary nearby card and the
-ALSO NEARBY cards in equal columns computed from the width offered to the
+**Now and Record saved (#894, #1154).** Now places all nearby cards in one
+grid of equal columns computed from the width offered to the
 list, in a non-lazy layout so every card stays in the accessibility tree: `max(1, floor((U + G) / (M + G)))` with
 `DS.Layout.nearbyCardMinimumWidth` (260) and the 24-point gutter, one column
-at accessibility sizes. The primary card keeps the first cell and ALSO NEARBY
-cards follow in their original order. After Stop, Now's completion content
+at accessibility sizes. The first card takes the first cell and the others
+follow in their original order, filling a row before the next one starts. In
+one column the ALSO NEARBY heading stands between the first card and the
+others; with two or more columns it is omitted, because all cards are equal
+choices under "Choose your event to join." After Stop, Now's completion content
 (saved Record or Sensing stopped) stays in the leading 600-point readable
 column in regular width. Record saved places the 300-point Sigil beside the
 facts (window bars, metrics and the completion note) when it has regular
