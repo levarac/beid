@@ -26,6 +26,7 @@ CORE = "shared/src/commonMain/kotlin/Policy.kt"
 VIEW = "ios/Beid/Views/Home.swift"
 DOC = "docs/guide.md"
 ANDROID = "android/app/src/main/App.kt"
+HELD_IMAGE = "20261216.0451.1"
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,13 @@ class Event:
     unsafe: bool = False
     dispatch: str = IOS
     ui_shards: str = ""
+    image: str = "20261123.0387.2"
+
+    @property
+    def ref(self):
+        return {"pull_request": "refs/pull/42/merge",
+                "merge_group": f"refs/heads/gh-readonly-queue/{self.branch}/pr-42"}.get(
+                    self.name, "refs/heads/" + self.branch)
 
     def payload(self):
         if self.name == "pull_request":
@@ -119,10 +127,8 @@ def value(expression, event, bindings):
     expression = expression.replace("!cancelled()", "True").replace("always()", "True")
     if expression in ("true", "false"):
         return expression == "true"
-    ref = {"pull_request": "refs/pull/42/merge", "merge_group": f"refs/heads/gh-readonly-queue/{event.branch}/pr-42"}.get(
-        event.name, "refs/heads/" + event.branch)
     payload = event.payload()
-    return expression_value("(" + expression + ")", event=event.name, ref=ref, attempt=event.attempt,
+    return expression_value("(" + expression + ")", event=event.name, ref=event.ref, attempt=event.attempt,
                             action=event.action, label=payload.get("label", {}).get("name", ""),
                             labels=payload.get("pull_request", {}).get("labels"),
                             bindings={**bindings, "github.event.schedule": payload.get("schedule", "")})
@@ -175,7 +181,7 @@ def sharded_plan(workflow, event, directory):
                          PREVIOUS=value(matrix["env"]["PREVIOUS"], event, ctx),
                          CHANGES_JSON=json.dumps({"result": ctx["needs.changes.result"], "outputs": {key: ctx[f"needs.changes.outputs.{key}"] for key in ("error", "ios", "ios_full")}}))
         ctx.update({f"steps.plan.outputs.{key}": val for key, val in planned.items()})
-        for key in ("mode", "run", "matrix"):
+        for key in ("mode", "run", "matrix", "full_ui_set"):
             ctx[f"needs.plan.outputs.{key}"] = value(plan["outputs"][key], event, ctx)
         for step in plan["steps"][plan["steps"].index(matrix) + 1:]:
             if step.get("run") != "exit 1" or step.get("continue-on-error"):
@@ -184,7 +190,18 @@ def sharded_plan(workflow, event, directory):
                 ctx["needs.plan.result"] = "failure"
     # The routing census follows the normal first execution with a booted simulator.
     ctx["steps.boot.outputs.failed"] = ""
-    ctx["needs.build.result"] = "success" if value(jobs["build"]["if"], event, ctx) else "skipped"
+    build = jobs["build"]
+    ctx["needs.build.result"] = "success" if value(build["if"], event, ctx) else "skipped"
+    hold = {}
+    if ctx["needs.build.result"] == "success":
+        report = directory / "image-generation/output/software-report.md"
+        report.parent.mkdir(parents=True)
+        report.write_text(f"- Image Version: {event.image}\n")
+        step = next(s for s in build["steps"] if s.get("id") == "hold")
+        hold = outputs(step, directory, HOME=str(directory), GITHUB_EVENT_NAME=event.name, GITHUB_REF=event.ref,
+                       GITHUB_BASE_REF=event.branch if event.name == "pull_request" else "")
+    ctx["steps.hold.outputs.simulator_tests"] = hold.get("simulator_tests", "")
+    ctx["needs.build.outputs.simulator_tests"] = value(build["outputs"]["simulator_tests"], event, ctx)
     return ctx
 
 
@@ -306,6 +323,43 @@ class FullSuiteRoutingTests(unittest.TestCase):
                 self.assertEqual((ctx["needs.plan.result"], ctx["needs.build.result"]), (plan, build))
                 self.assertFalse(value(workflow["jobs"]["tests"]["if"], event, ctx))
                 self.assertTrue(value(workflow["jobs"]["ios-simulator"]["if"], event, ctx))
+
+    def test_simulator_hold_covers_only_main_merges_on_the_named_image(self):
+        workflow = self.workflows[IOS][0]
+        for event, runs in (
+            (Event("pull_request", (CORE,), action="synchronize", image=HELD_IMAGE), 0),
+            (Event("pull_request", (CORE,), action="synchronize", labels=("ci:full-ui",), image=HELD_IMAGE), 0),
+            (Event("merge_group", (DOC,), action="checks_requested", image=HELD_IMAGE), 0),
+            (Event("pull_request", (CORE,), action="synchronize", image="20261216.0451.2"), 1),
+            (Event("merge_group", (DOC,), action="checks_requested", image="20270104.0460.1"), 1),
+            (Event("pull_request", (CORE,), action="synchronize", branch="feature/base", image=HELD_IMAGE), 1),
+            (Event("push", (CORE,), image=HELD_IMAGE), 0),
+            (Event("push", (CORE,), image="20270104.0460.1"), 1),
+            (Event("workflow_dispatch", image=HELD_IMAGE), 1),
+        ):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as folder:
+                self.assertEqual(full_executions(self.workflows, event), [(IOS, "tests")] * runs)
+                ctx = sharded_plan(workflow, event, Path(folder))
+                self.assertEqual(ctx["needs.build.result"], "success")
+                self.assertEqual(value(workflow["jobs"]["selection-shadow"]["if"], event, ctx), bool(runs))
+
+    def test_simulator_hold_skips_every_simulator_step_and_nothing_else(self):
+        build = self.workflows[IOS][0]["jobs"]["build"]
+        common = {"Boot owned simulator", "Enumerate built tests and compute shards"}
+        by_mode = {"full": {"Package full-mode test products", "Upload full-mode test products"},
+                   "smoke": {"Test without rebuilding", "Summarize structured test results",
+                             "Verify UI execution and bundle durations"}}
+        for path, mode in ((CORE, "full"), (VIEW, "smoke")):
+            active = {}
+            for image in (HELD_IMAGE, "20270104.0460.1"):
+                event = Event("pull_request", (path,), action="synchronize", image=image)
+                with tempfile.TemporaryDirectory() as folder:
+                    ctx = sharded_plan(self.workflows[IOS][0], event, Path(folder))
+                self.assertEqual(ctx["needs.plan.outputs.mode"], mode)
+                active[image] = {step["name"] for step in build["steps"] if "steps.hold." in step.get("if", "")
+                                 and value(step["if"], event, ctx)}
+            with self.subTest(mode=mode):
+                self.assertEqual(active, {HELD_IMAGE: set(), "20270104.0460.1": common | by_mode[mode]})
 
     def test_manual_dispatch_with_each_shard_count(self):
         workflow = self.workflows[IOS][0]

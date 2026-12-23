@@ -634,6 +634,12 @@ and ref (or PR number); queue refs identify distinct entries, so PR updates,
 main pushes, nightly runs and other queue entries cannot cancel a queue run.
 Ready-for-review waits behind an active execution for its PR; superseding updates still cancel.
 
+On hosted image `20261216.0451.1`, `iOS simulator` passes on the build alone for
+`main` pull requests, the `main` queue and `main` pushes. That green check is not
+a test result, also where this file calls a queue pass full-suite evidence. A
+local test record is then required on the PR. See "Temporary simulator test hold
+on main" in `docs/delivery-ci.md`.
+
 These three workflows remain the execution source of truth; the documentation
 drift check covers all three job lists and their distinguishing command tokens.
 

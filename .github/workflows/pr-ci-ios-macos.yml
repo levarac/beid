@@ -31,6 +31,7 @@ on:
       - "scripts/ci_simulator.py"
       - "scripts/ios_ui_smoke.py"
       - "scripts/ios_ci_timing.py"
+      - "scripts/ios_simulator_hold.py"
       - "scripts/ios_ci_products.py"
       - "scripts/ios-ui-durations.json"
       - "scripts/ios-ui-iphone-skips.txt"
@@ -287,6 +288,8 @@ jobs:
       # Retried shards may depend on a build from an earlier run attempt.
       products_artifact_name: ${{ steps.package.outputs.artifact_name }}
       evidence_attempt: ${{ steps.initialize.outputs.attempt }}
+      image: ${{ steps.hold.outputs.image }}
+      simulator_tests: ${{ steps.hold.outputs.simulator_tests }}
     steps:
       - name: Turn off Spotlight indexing
         # First step, before checkout, build or simulator work: the indexer
@@ -324,6 +327,15 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+
+      # Temporary: see "Temporary simulator test hold on main" in docs/delivery-ci.md.
+      # The build below always runs, and its failure is never held.
+      - name: Check the runner image for the simulator test hold
+        id: hold
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.ios_simulator_hold | tee -a "$GITHUB_OUTPUT"
 
       - name: Set up Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -524,6 +536,7 @@ jobs:
       # A newly created device is already clean. Never erase or reuse one
       # found in the host's device list: it may belong to another job or seat.
       - name: Boot owned simulator
+        if: ${{ steps.hold.outputs.simulator_tests != 'false' }}
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -534,6 +547,7 @@ jobs:
 
       - name: Enumerate built tests and compute shards
         id: enumerate
+        if: ${{ steps.hold.outputs.simulator_tests != 'false' }}
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -554,7 +568,7 @@ jobs:
 
       - name: Package full-mode test products
         id: package
-        if: ${{ needs.plan.outputs.mode == 'full' }}
+        if: ${{ needs.plan.outputs.mode == 'full' && steps.hold.outputs.simulator_tests != 'false' }}
         shell: bash
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -567,7 +581,7 @@ jobs:
           printf 'artifact_name=ios-products-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: Upload full-mode test products
-        if: ${{ needs.plan.outputs.mode == 'full' }}
+        if: ${{ needs.plan.outputs.mode == 'full' && steps.hold.outputs.simulator_tests != 'false' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ steps.package.outputs.artifact_name }}
@@ -577,7 +591,7 @@ jobs:
           retention-days: 3
 
       - name: Test without rebuilding
-        if: ${{ needs.plan.outputs.mode == 'smoke' }}
+        if: ${{ needs.plan.outputs.mode == 'smoke' && steps.hold.outputs.simulator_tests != 'false' }}
         timeout-minutes: 10
         shell: bash
         env:
@@ -604,7 +618,7 @@ jobs:
             test-without-building
 
       - name: Summarize structured test results
-        if: ${{ always() && needs.plan.outputs.mode == 'smoke' }}
+        if: ${{ always() && needs.plan.outputs.mode == 'smoke' && steps.hold.outputs.simulator_tests != 'false' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -702,7 +716,7 @@ jobs:
           PY
 
       - name: Verify UI execution and bundle durations
-        if: ${{ always() && needs.plan.outputs.mode == 'smoke' }}
+        if: ${{ always() && needs.plan.outputs.mode == 'smoke' && steps.hold.outputs.simulator_tests != 'false' }}
         shell: bash
         env:
           TEST_MODE: ${{ needs.plan.outputs.mode }}
@@ -763,7 +777,7 @@ jobs:
   tests:
     name: iOS full tests (${{ matrix.lane }})
     needs: [plan, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.mode == 'full' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.simulator_tests != 'false' && needs.plan.outputs.mode == 'full' }}
     runs-on: xcode-27
     # Step limits plus setup, evidence and cleanup; see the test step below.
     # 115 minutes is containment: the ceiling for one Class A retry of the
@@ -1078,7 +1092,7 @@ jobs:
     name: Compare proposed UI test selection
     # Independent of the required iOS check and all test invocations.
     needs: [changes, plan, build, tests]
-    if: ${{ always() && needs.plan.outputs.mode == 'full' && needs.build.result == 'success' && needs.plan.outputs.full_ui_set == 'all' }}
+    if: ${{ always() && needs.plan.outputs.mode == 'full' && needs.build.result == 'success' && needs.build.outputs.simulator_tests != 'false' && needs.plan.outputs.full_ui_set == 'all' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:

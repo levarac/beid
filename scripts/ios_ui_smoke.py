@@ -12,6 +12,7 @@ import re
 import sys
 from collections import Counter
 
+from scripts.ios_simulator_hold import held_verdict
 from scripts.run_local_tests import parse_xcresult_tests, validate_xcresult_summary
 
 
@@ -556,6 +557,14 @@ def main() -> int:
                 if build_attempt != args.attempt:
                     raise ValueError(f"build evidence is from attempt {build_attempt}, not attempt {args.attempt}; "
                                      "select Re-run all jobs")
+
+            if build.get("outputs", {}).get("simulator_tests") == "false":
+                message = held_verdict(args.event_name, os.environ.get("GITHUB_BASE_REF"),
+                                       os.environ.get("GITHUB_REF", ""), needs, args.attempt)
+                print(f"::warning title=iOS simulator tests did not run::{message}")
+                with args.summary.open("a", encoding="utf-8") as output:
+                    output.write(f"\n### iOS simulator aggregate\n\n{message}\n")
+                return 0
 
             # Select folders before reading results so missing or failed evidence
             # from the latest attempt cannot be replaced by an older success.

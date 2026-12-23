@@ -80,6 +80,7 @@ class ShadowSelectionTests(unittest.TestCase):
         advisory = jobs["selection-shadow"]
         self.assertIn("always()", advisory["if"])
         self.assertIn("needs.plan.outputs.mode == 'full'", advisory["if"])
+        self.assertIn("needs.build.outputs.simulator_tests != 'false'", advisory["if"])
         self.assertIn("tests", advisory["needs"])
         for name, job in jobs.items():
             if name != "selection-shadow":

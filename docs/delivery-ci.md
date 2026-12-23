@@ -6,22 +6,36 @@ dates). The contract every agent must know before touching delivery files:
 
 ## PR CI
 
-### Temporary release/1.1.0 simulator hold
+### Temporary simulator test hold on main
 
-While [runner-images #15553](https://github.com/actions/runner-images/issues/15553)
-blocks hosted verification, a pull request into `release/1.1.0` that needs a
-fresh iOS run fails planning on Ubuntu. This includes smoke and both UI labels.
-The build also runs smoke tests, so stopping only the test matrix would still
-boot a simulator. The iOS check stays red. Verified skips and eligible prior
-results, other checks, other bases, and non-PR triggers keep their usual rules.
+Simulator tests cannot finish on hosted image `20261216.0451.1` because of
+[runner-images #15553](https://github.com/actions/runner-images/issues/15553).
+For pull requests into `main`, the `main` merge queue and pushes to `main`, the
+build job reads the image version (`scripts/ios_simulator_hold.py`). On exactly
+that version it builds the test bundles and skips every simulator test. The
+`iOS simulator` check then passes on the build alone. That green check is not a
+test result, and its summary says so. On any other version, or when the version
+cannot be read, all selected tests run, so a newer image needs no change here.
 
-For infrastructure failures on image `20261216.0451.1` only, record a local
-run of all unit tests, the 17 release UI tests and all changed test classes
-on the PR. Include base and head SHAs, Xcode and OS versions, commands,
-counts, results and the xcresult location. This evidence cannot waive a test
-failure, review or another required check. Remove the hold and end the
-exception at the first confirmed upstream fix or before the next TestFlight
-build, whichever comes first.
+Where this file or `AGENTS.md` calls a queue pass full-suite evidence, a pass on
+that image is the exception.
+
+Before such a pull request enters the queue, record a local run on the PR: all
+unit tests, the 17 release UI tests and all changed test classes. The merge of
+1.1 into `main` needs the complete UI suite. Include base and head SHAs, Xcode
+and OS versions, commands, counts, results and the xcresult location. Run the
+complete unit and UI suites before the next TestFlight build.
+
+The hold never waives a failed build, a review or another required check. It
+does not look at other runs: a test that failed for the same commit, on GitHub
+or locally, must be fixed or explained before the merge. A re-run cannot pass
+on the build alone, because an earlier attempt may have failed tests. Start a
+new run instead: push, reopen the pull request, or add it to the queue again. A
+held run is never credited as test evidence. Manual runs are not held. Remove
+the script and its uses when the fixed image is in service.
+
+Pull requests into `release/1.1.0` that need a fresh iOS run still fail
+planning, as before.
 
 ### Normal routing
 

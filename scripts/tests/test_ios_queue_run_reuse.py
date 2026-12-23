@@ -104,6 +104,14 @@ class QueueEvidenceTests(TestCase):
                 self.assertEqual(fields["run"], expected)
                 self.assertEqual(json.loads(fields["matrix"])["lane"], ["unit", "ui-1", "ui-2", "ui-3", "ui-4"])
 
+    def test_queue_run_without_simulator_tests_is_not_credited(self):
+        # The temporary hold passes the gate on the build alone.
+        self.jobs = [job for job in self.jobs if not job["name"].startswith("iOS full tests (")]
+        self.assertIsNone(self.lookup())
+        self.jobs.append({**self.jobs[0], "name": "iOS full tests (${{ matrix.lane }})",
+                          "conclusion": "skipped", "steps": []})
+        self.assertIsNone(self.lookup())
+
     def test_full_queue_success_is_reported_on_the_main_push_only(self):
         receipt = self.lookup()
         self.assertEqual(receipt, dict(run_id=10, attempt=1, sha=self.sha, mode="full",
