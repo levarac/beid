@@ -236,6 +236,9 @@ class GoldenSignedMessagesTest {
         assertTrue(code.contains("readBoundedVenueBundle(input, MAX_VENUE_BUNDLE_BYTES)"), "size check while reading")
         assertTrue(code.contains("?.let { venueFloorDiv(now, it.toLong()) }"), "window number")
         assertFalse(Regex("1_?048_?576|floorDiv\\(").containsMatchIn(code.replace("venueFloorDiv(", "")), "own copy")
+        // A declaration with a shared name would hide the import. Only the uses above may name them.
+        assertEquals(2, Regex("\\bMAX_VENUE_BUNDLE_BYTES\\b").findAll(code).count(), "uses of the bundle limit")
+        assertEquals(1, Regex("\\bvenueFloorDiv\\b").findAll(code).count(), "uses of the floor division")
     }
 
     private fun assertSignature(expected: JsonObject, actual: SensingRecoverableSignature?, label: String) {
