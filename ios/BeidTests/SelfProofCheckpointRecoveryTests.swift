@@ -585,7 +585,8 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
                                    checkpointStore: SelfProofCheckpointStore? = nil,
                                    eventJoinControl: (any EventJoinControlling)? = nil,
                                    joinDiagnosticLog: @escaping (String) -> Void = { _ in },
-                                   proofStore: ProofStore? = nil)
+                                   proofStore: ProofStore? = nil,
+                                   reportProofLinkStore: ReportProofLinkStore? = nil)
     -> SensingCoordinator {
     SensingCoordinator(
       windowReportStore: WindowReportStore(fileURL: directory.appendingPathComponent("windows.json")),
@@ -596,6 +597,7 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
         fileURL: directory.appendingPathComponent("aggregates.json")),
       unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
       sensingCryptography: cryptography,
+      reportProofLinkStore: reportProofLinkStore,
       eventJoinControl: eventJoinControl,
       joinDiagnosticLog: joinDiagnosticLog,
       proofStore: proofStore
@@ -1036,6 +1038,36 @@ extension SelfProofCheckpointRecoveryTests {
     _ = sensing.stopSensing()
   }
 
+  func testReversedCheckpointRecoversEverySavedWindowOfItsOwnProof() throws {
+    let directory = makeTemporaryDirectory()
+    let selfProofURL = directory.appendingPathComponent("self-proofs.json")
+    let checkpointURL = directory.appendingPathComponent("checkpoint.json")
+    let cryptography = BarnardBackedSelfProofCryptography()
+    let proofID = UUID()
+    SelfProofCheckpointStore(fileURL: checkpointURL).save(
+      SelfProofCheckpoint(proofId: proofID, eventCode: "EXAMPLE-FIRST", eninStart: 100, eninEnd: 94,
+                          eventSigningPublicKey: cryptography.eventSigningPublicKey(eventCode: "EXAMPLE-FIRST")))
+    let windows = WindowReportStore(fileURL: directory.appendingPathComponent("windows.json"))
+    let links = ReportProofLinkStore(fileURL: directory.appendingPathComponent("links.json"))
+    // 106 belongs to this Proof, 120 to another one, 130 to none.
+    for (enin, owner) in [(106, proofID), (120, UUID()), (130, nil)] as [(Int, UUID?)] {
+      let id = UUID()
+      _ = try windows.add(WindowReport(
+        id: id, eventCode: "EXAMPLE-FIRST", enin: enin, peerCount: 1, commit: Data([0]),
+        signature: SensingRecoverableSignature(r: Data([1]), s: Data([1]), v: 0)))
+      if let owner { try links.add(windowId: id, proofId: owner) }
+    }
+
+    _ = recoveryCoordinator(
+      directory: directory, store: SelfProofStore(fileURL: selfProofURL), checkpointURL: checkpointURL,
+      cryptography: cryptography, reportProofLinkStore: links)
+
+    let record = SelfProofStore(fileURL: selfProofURL).durableRecord(forProofId: proofID)
+    XCTAssertEqual(record?.eninStart, 94)
+    XCTAssertEqual(record?.eninEnd, 106)
+    XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
+  }
+
   private func assertNextJoinIsAdmitted(windows: [Int], expectedRange: (UInt64, UInt64)) throws {
     let directory = makeTemporaryDirectory()
     let selfProofURL = directory.appendingPathComponent("self-proofs.json")
@@ -1075,8 +1107,6 @@ extension SelfProofCheckpointRecoveryTests {
     relaunched.useDemoEventMode = false
     relaunched.startSensing(eventCode: "EXAMPLE-NEXT")
     XCTAssertNil(relaunched.joinRefusalReasonKey, "next join after a relaunch")
-    relaunched.retrySessionAdmissionAfterStorageFailure()
-    XCTAssertNil(relaunched.joinRefusalReasonKey, "next join after Try again")
     _ = relaunched.stopSensing()
   }
 

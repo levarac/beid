@@ -5774,16 +5774,15 @@ final class SensingCoordinator: ObservableObject {
       return
     }
 
+    let range = recoveredSelfProofRange(checkpoint)
     do {
       let signingCryptography = try sensingCryptography.recoverySigningSnapshot()
       hasAcknowledgedDeviceKeyUnavailable = false
       guard let record = try makeSelfProofRecord(
         proofId: checkpoint.proofId,
         eventCode: checkpoint.eventCode,
-        // Earlier builds stored the first and the newest window, which are
-        // reversed when the clock moved back. Both were observed.
-        eninStart: min(checkpoint.eninStart, checkpoint.eninEnd),
-        eninEnd: max(checkpoint.eninStart, checkpoint.eninEnd),
+        eninStart: range.lowerBound,
+        eninEnd: range.upperBound,
         capturedPublicKey: checkpoint.eventSigningPublicKey,
         signingCryptography: signingCryptography
       ) else { return }
@@ -5793,6 +5792,22 @@ final class SensingCoordinator: ObservableObject {
     } catch {
       recordEventSigningKeyFailure(.unavailable)
     }
+  }
+
+  /// Earlier builds stored the first and the newest window. They are reversed
+  /// when the clock moved back, and then say nothing about the windows seen
+  /// before that. The signed reports linked to the same Proof still do.
+  /// A checkpoint in order is used as stored.
+  private func recoveredSelfProofRange(_ checkpoint: SelfProofCheckpoint) -> ClosedRange<UInt64> {
+    guard checkpoint.eninStart > checkpoint.eninEnd else {
+      return checkpoint.eninStart...checkpoint.eninEnd
+    }
+    var windows = [checkpoint.eninStart, checkpoint.eninEnd]
+    if case .success(let linked)? = reportProofLinkStore?.windowIds(forProofId: checkpoint.proofId),
+      let reports = try? windowReportStore.persistedReportsForLedgerRecovery() {
+      windows += reports.filter { linked.contains($0.id) }.compactMap { UInt64(exactly: $0.enin) }
+    }
+    return (windows.min() ?? checkpoint.eninEnd)...(windows.max() ?? checkpoint.eninStart)
   }
 
   // MARK: - Demo sequence
