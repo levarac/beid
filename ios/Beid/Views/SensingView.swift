@@ -616,6 +616,7 @@ struct SensingSessionSurface: View {
               ScrollView {
                 supportingColumn(at: now)
               }
+              .accessibilityIdentifier("scan.sensing-session")
             }
             .padding(.horizontal, DS.Space.pageMargin)
             .padding(.vertical, DS.Space.m)
@@ -635,11 +636,13 @@ struct SensingSessionSurface: View {
               .padding(.vertical, DS.Space.m)
             }
           }
+          .accessibilityIdentifier("scan.sensing-session")
         }
       }
     }
+    // The name of the session stands on the scroll view in both branches. Out
+    // here it would replace the panel's own name when the panel does not scroll.
     .beidScreenBackground(DS.Color.surfaceCanvas)
-    .accessibilityIdentifier("scan.sensing-session")
   }
 
   private static var supportsIndependentScroll: Bool {
