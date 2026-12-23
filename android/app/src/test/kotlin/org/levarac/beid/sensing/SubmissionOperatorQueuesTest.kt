@@ -1,0 +1,597 @@
+package org.levarac.beid.sensing
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.UUID
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import org.levarac.beid.persistence.StoreWriteSerialization
+import org.levarac.beid.persistence.SubmissionRecordStore
+import org.levarac.beid.persistence.UnsentWindowLedgerStore
+import org.levarac.beid.persistence.WindowObservationDraftStore
+import org.levarac.beid.sensing.WindowObservationSubmissionDrain.SubmissionConfigurationResolver
+import org.levarac.beid.shared.report.UnsentWindowSubmission
+import org.levarac.parallax.submission.SubmissionOperatorConfiguration
+import org.levarac.parallax.submission.createSubmissionClient
+import org.levarac.parallax.submission.createSubmissionOperatorConfiguration
+
+/**
+ * beid#1118: while one operator is unavailable, reports for another one are
+ * sent. The production accumulator and drain run against two local servers.
+ * Only the clock and the retry timer are fakes, so no test waits 30 seconds.
+ */
+class SubmissionOperatorQueuesTest {
+    private val directory: File = Files.createTempDirectory("submission-operator-queues").toFile()
+    private val ledgerFile = directory.resolve("ledger.snapshot")
+    private val submissionRecordFile = directory.resolve("submission-records.json")
+    private val ledgerWrites = FaultyWrites()
+    private val time = FakeTime()
+    private val serverA = server(EVENT_A, RECEIPT_KEY_A, receiptPrivateScalar = 2, otherEventId = EVENT_B)
+    private val serverB = server(EVENT_B, RECEIPT_KEY_B, receiptPrivateScalar = 3)
+    private val contextA = joinContext("event-a", EVENT_A, configuration(serverA.start(), EVENT_A, RECEIPT_KEY_A))
+    private val contextB = joinContext("event-b", EVENT_B, configuration(serverB.start(), EVENT_B, RECEIPT_KEY_B))
+    private val windowIds = ArrayDeque(listOf(FIRST, SECOND, THIRD))
+    private var joined = contextA
+
+    @AfterTest
+    fun stopServers() {
+        serverA.stop()
+        serverB.stop()
+    }
+
+    /** The reproduction in the issue. */
+    @Test
+    fun aReportForAHealthyOperatorIsSentWhileAnotherOperatorIsUnavailable() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.pending == listOf(START + BACKOFF) }
+
+        phone.closeWindow(contextB)
+
+        waitUntil { accepted(SECOND) && time.planned == 2 }
+        assertEquals(listOf(START + BACKOFF), time.pending)
+        assertEquals(1, serverB.postCount)
+        assertEquals(1, serverA.postCount, "the waiting report must keep its time")
+
+        repeat(3) { index ->
+            time.moveTo(time.millis + BACKOFF)
+            waitUntil { serverA.getCount == index + 1 && time.pending == listOf(time.millis + BACKOFF) }
+        }
+        assertEquals(1, serverB.postCount)
+        assertEquals(0, serverB.getCount)
+
+        serverA.unavailable = false
+        time.moveTo(time.millis + BACKOFF)
+        waitUntil { accepted(FIRST) && inFlightCount() == 0 }
+        assertEquals(2, serverA.postCount)
+        assertEquals(emptyList(), time.pending)
+    }
+
+    @Test
+    fun laterReportsOfOneOperatorWaitUntilTheEarlierOneIsAccepted() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        phone.closeWindow(contextA)
+        phone.closeWindow(contextB)
+        waitUntil { accepted(THIRD) && time.planned == 3 }
+        assertEquals(listOf(observation(FIRST)), serverA.sent(), "the second report must wait behind the first")
+
+        serverA.unavailable = false
+        time.moveTo(START + BACKOFF)
+
+        waitUntil { accepted(FIRST) && accepted(SECOND) }
+        assertEquals(listOf(observation(FIRST), observation(FIRST), observation(SECOND)), serverA.sent())
+        assertEquals(1, serverA.getCount, "only the report that was posted before asks for a receipt")
+    }
+
+    @Test
+    fun twoUnavailableOperatorsKeepTheirOwnTimesAcrossARestart() {
+        serverA.unavailable = true
+        serverB.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.pending == listOf(START + BACKOFF) }
+        time.moveTo(START + 10_000L)
+        phone.closeWindow(contextB)
+        waitUntil { serverB.postCount == 1 && time.planned == 2 }
+        assertEquals(listOf(START + BACKOFF, START + 10_000L + BACKOFF), waitingTimes())
+        assertEquals(listOf(START + BACKOFF), time.pending, "one timer waits for the earliest time")
+        val queue = ledgerFile.readText()
+        phone.drain.close()
+        assertEquals(emptyList(), time.pending)
+
+        val relaunched = Phone()
+        relaunched.accumulator.recoverAfterRelaunch()
+        relaunched.drain.resumeAfterRestore()
+
+        assertEquals(queue, ledgerFile.readText(), "a restart must change neither the reports nor their times")
+        assertEquals(listOf(START + BACKOFF), time.pending)
+        serverA.unavailable = false
+        serverB.unavailable = false
+        time.moveTo(START + BACKOFF)
+        waitUntil { accepted(FIRST) && time.pending == listOf(START + 10_000L + BACKOFF) }
+        assertEquals(0, serverB.getCount, "the other operator's time has not come")
+        time.moveTo(START + 10_000L + BACKOFF)
+        waitUntil { accepted(SECOND) && inFlightCount() == 0 }
+        assertEquals(listOf(1, 1), listOf(serverA.getCount, serverB.getCount), "each must ask before the second POST")
+        assertEquals(listOf(2, 2), listOf(serverA.postCount, serverB.postCount))
+    }
+
+    @Test
+    fun aReportTheOperatorAlreadyHasIsNotPostedAgainAfterAnotherOperatorsReport() {
+        serverA.unavailable = true
+        serverA.storesWhileUnavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        phone.closeWindow(contextB)
+        waitUntil { accepted(SECOND) && time.planned == 2 }
+
+        serverA.unavailable = false
+        time.moveTo(START + BACKOFF)
+
+        waitUntil { accepted(FIRST) && inFlightCount() == 0 }
+        assertEquals(1, serverA.getCount)
+        assertEquals(1, serverA.postCount, "the receipt makes a second POST unnecessary")
+    }
+
+    @Test
+    fun aFailingRegistryReadHoldsBackOnlyItsOwnEvent() {
+        val asked = mutableListOf<String>()
+        val phone = Phone(
+            resolver = SubmissionConfigurationResolver { eventId, completion ->
+                asked += eventId
+                completion(
+                    if (eventId == EVENT_A) {
+                        SubmissionConfigurationResolution.RetryableFailure("timeout")
+                    } else {
+                        resolved(contextB)
+                    },
+                )
+            },
+        )
+        phone.closeWindow(contextA.copy(submissionConfiguration = null))
+        phone.closeWindow(contextA.copy(submissionConfiguration = null))
+
+        phone.closeWindow(contextB.copy(submissionConfiguration = null))
+
+        waitUntil { accepted(THIRD) && time.planned == 3 }
+        assertEquals(listOf(START + BACKOFF), time.pending)
+        assertEquals(listOf(EVENT_A, EVENT_B), asked, "the second window of the first event must wait")
+        assertEquals(0, serverA.postCount)
+    }
+
+    /** Joined from the nearby list, no window has an operator before the drain asks the registry. */
+    @Test
+    fun aWindowWithoutAnOperatorWaitsBehindTheKnownOperatorOfItsEvent() {
+        serverA.unavailable = true
+        val asked = mutableListOf<String>()
+        val phone = Phone(
+            resolver = SubmissionConfigurationResolver { eventId, completion ->
+                asked += eventId
+                completion(resolved(contextA))
+            },
+        )
+        phone.closeWindow(contextA.copy(submissionConfiguration = null))
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+
+        phone.closeWindow(contextA.copy(submissionConfiguration = null))
+
+        assertEquals(listOf(EVENT_A), asked)
+        assertEquals(listOf(START + BACKOFF), waitingTimes())
+        serverA.unavailable = false
+        time.moveTo(START + BACKOFF)
+        waitUntil { accepted(FIRST) && accepted(SECOND) }
+        assertEquals(listOf(observation(FIRST), observation(FIRST), observation(SECOND)), serverA.sent())
+    }
+
+    /** Only the answer of the registry shows that both events have the same operator. */
+    @Test
+    fun aReportIsPutBackWhenItsOperatorTurnsOutToHaveAnOlderReportWaiting() {
+        serverA.unavailable = true
+        val asked = mutableListOf<String>()
+        val phone = Phone(
+            resolver = SubmissionConfigurationResolver { eventId, completion ->
+                asked += eventId
+                completion(eventBAtServerA())
+            },
+        )
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+
+        phone.closeWindow(contextB.copy(submissionConfiguration = null))
+
+        assertEquals(listOf(EVENT_B), asked)
+        assertEquals(1, reportRows().size, "the second report must be a closed window again")
+        assertEquals(listOf(START + BACKOFF), time.pending)
+        assertEquals(1, serverA.postCount)
+
+        serverA.unavailable = false
+        time.moveTo(START + BACKOFF)
+        waitUntil { accepted(FIRST) && accepted(SECOND) }
+        assertEquals(listOf(observation(FIRST), observation(FIRST), observation(SECOND)), serverA.sent())
+        assertEquals(1, serverA.getCount, "the report that was put back was never posted, so it asks for no receipt")
+        assertEquals(listOf(EVENT_B), asked, "its operator is stored")
+    }
+
+    @Test
+    fun aReportThatCannotBePutBackIsNotSent() {
+        serverA.unavailable = true
+        val phone = Phone(
+            resolver = SubmissionConfigurationResolver { _, completion ->
+                ledgerWrites.failing = true
+                completion(eventBAtServerA())
+            },
+        )
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        time.moveTo(START + 10_000L)
+
+        phone.closeWindow(contextB.copy(submissionConfiguration = null))
+
+        assertEquals(1, inFlightCount(), "the queue file still has the report as it was started")
+        assertEquals(listOf(START + 10_000L + BACKOFF), time.pending)
+        ledgerWrites.failing = false
+        serverA.unavailable = false
+        time.moveTo(START + 10_000L + BACKOFF)
+        waitUntil { accepted(FIRST) && accepted(SECOND) }
+        assertEquals(listOf(observation(FIRST), observation(FIRST), observation(SECOND)), serverA.sent())
+    }
+
+    /** The process ends after the operator was stored and before the report was put back. */
+    @Test
+    fun aResumedReportWaitsBehindAnOlderReportOfItsOperator() {
+        serverA.unavailable = true
+        val phone = Phone(
+            resolver = SubmissionConfigurationResolver { _, completion ->
+                ledgerWrites.failing = true
+                completion(eventBAtServerA())
+            },
+        )
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        time.moveTo(START + 10_000L)
+        phone.closeWindow(contextB.copy(submissionConfiguration = null))
+        assertEquals(1, inFlightCount())
+        phone.drain.close()
+        ledgerWrites.failing = false
+
+        val relaunched = Phone()
+        relaunched.accumulator.recoverAfterRelaunch()
+        relaunched.drain.resumeAfterRestore()
+
+        assertEquals(0, inFlightCount())
+        assertEquals(listOf(START + BACKOFF, START + 10_000L), waitingTimes())
+        assertEquals(listOf(START + BACKOFF), time.pending, "the time of the second report starts nothing")
+        assertEquals(listOf(1, 0), listOf(serverA.postCount, serverA.getCount))
+
+        serverA.unavailable = false
+        time.moveTo(START + BACKOFF)
+        waitUntil { accepted(FIRST) && accepted(SECOND) }
+        assertEquals(listOf(observation(FIRST), observation(FIRST), observation(SECOND)), serverA.sent())
+        assertEquals(2, serverA.getCount, "after a restart the second report must also ask before its POST")
+    }
+
+    /** The registry fails for the second window, but the accepted first one shows the operator of the event. */
+    @Test
+    fun anAcceptedReportStillNamesTheOperatorOfItsEvent() {
+        var registryFails = true
+        val phone = Phone(
+            resolver = SubmissionConfigurationResolver { _, completion ->
+                completion(
+                    if (registryFails) SubmissionConfigurationResolution.RetryableFailure("timeout") else resolved(contextA),
+                )
+            },
+        )
+        phone.closeWindow(contextA)
+        waitUntil { accepted(FIRST) && inFlightCount() == 0 }
+        phone.closeWindow(contextA.copy(submissionConfiguration = null))
+        waitUntil { waitingTimes() == listOf(START + BACKOFF) && time.pending == listOf(START + BACKOFF) }
+
+        phone.closeWindow(contextB.copy(submissionConfiguration = eventBAtServerA().configuration))
+
+        assertEquals(2, reportRows().size, "the third window must wait behind the second")
+        registryFails = false
+        time.moveTo(START + BACKOFF)
+        waitUntil { accepted(SECOND) && accepted(THIRD) }
+        assertEquals(listOf(observation(FIRST), observation(SECOND), observation(THIRD)), serverA.sent())
+    }
+
+    /**
+     * The last revisions stand for a full queue here. A file at its size limit
+     * of 8 MiB gives the same error, but would make the test slow. Opening and
+     * closing the second window still fit, and no report can start after that.
+     */
+    @Test
+    fun aFullQueueKeepsTheTimerOfTheWaitingReport() {
+        serverA.unavailable = true
+        val phone = relaunchedAtRevision(Long.MAX_VALUE - 3)
+
+        phone.closeWindow(contextB)
+
+        val queue = ledgerFile.readText()
+        assertEquals("revision\t${Long.MAX_VALUE - 1}", queue.lines()[1])
+        assertEquals(2, queue.lines().count { it.startsWith("window\t") })
+        assertEquals(listOf(START + BACKOFF), time.pending)
+
+        time.moveTo(START + BACKOFF)
+
+        assertEquals(listOf(START + 2 * BACKOFF), time.pending, "the retry does not fit either and is planned again")
+        assertEquals(queue, ledgerFile.readText())
+        assertEquals(listOf(1, 0, 0), listOf(serverA.postCount, serverA.getCount, serverB.postCount))
+    }
+
+    /** One more change fits: the start of the retry. Its result does not. */
+    @Test
+    fun aResultWithoutRoomInTheQueueIsKeptAndPlannedAgain() {
+        serverA.unavailable = true
+        relaunchedAtRevision(Long.MAX_VALUE - 2)
+
+        time.moveTo(START + BACKOFF)
+
+        waitUntil { serverA.getCount == 1 && time.pending == listOf(START + 2 * BACKOFF) }
+        assertEquals(1, inFlightCount(), "the queue file still has the report in flight")
+        assertEquals(1, serverA.postCount)
+    }
+
+    @Test
+    fun aWaitingReportIsNotForgottenWhenAnotherOperatorsResultCannotBeSaved() {
+        serverA.unavailable = true
+        val phone = Phone(beforeReceiptIsSaved = { ledgerWrites.failing = true })
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.pending == listOf(START + BACKOFF) }
+        time.moveTo(START + 10_000L)
+
+        phone.closeWindow(contextB)
+        waitUntil { accepted(SECOND) && time.pending == listOf(START + 10_000L + BACKOFF) }
+        assertEquals(1, inFlightCount(), "the acceptance must not have reached the queue file")
+
+        ledgerWrites.failing = false
+        time.moveTo(START + 10_000L + BACKOFF)
+        waitUntil { serverA.getCount == 1 && time.pending == listOf(time.millis + BACKOFF) }
+        assertEquals(0, inFlightCount())
+        assertEquals(1, serverB.postCount)
+        assertEquals(0, serverB.getCount)
+    }
+
+    @Test
+    fun aRetryThatCannotBeWrittenIsPlannedAgainWithAWait() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.pending == listOf(START + BACKOFF) }
+
+        ledgerWrites.failing = true
+        time.moveTo(START + BACKOFF)
+        assertEquals(listOf(START + 2 * BACKOFF), time.pending)
+        assertEquals(0, serverA.getCount, "nothing may be sent before it is recorded")
+
+        ledgerWrites.failing = false
+        serverA.unavailable = false
+        time.moveTo(START + 2 * BACKOFF)
+        waitUntil { accepted(FIRST) }
+    }
+
+    @Test
+    fun anOperatorIsTheOriginOfItsEndpoint() {
+        val origin = submissionOperatorOrigin("https://operator.example")
+        assertEquals("https://operator.example:443", origin)
+        assertEquals(origin, submissionOperatorOrigin("https://Operator.Example:443/v1/observations"))
+        assertNotEquals(origin, submissionOperatorOrigin("https://operator.example:8443"))
+        assertNotEquals(origin, submissionOperatorOrigin("https://other.example"))
+        assertNull(submissionOperatorOrigin("not an endpoint"))
+    }
+
+    /** One process: new objects over the same files. */
+    private inner class Phone(
+        beforeReceiptIsSaved: () -> Unit = {},
+        resolver: SubmissionConfigurationResolver? = null,
+    ) {
+        private val submissionRecordStore = SubmissionRecordStore(submissionRecordFile)
+        val accumulator: WindowObservationAccumulator = WindowObservationAccumulator(
+            context = { joined },
+            cryptography = Signer(),
+            ledgerStore = UnsentWindowLedgerStore(ledgerFile).also { it.serialization = ledgerWrites },
+            draftStore = WindowObservationDraftStore(directory.resolve("draft.snapshot")),
+            observationDirectory = directory.resolve("observations"),
+            nowEpochSeconds = { START / 1_000.0 },
+            submissionRecordStore = submissionRecordStore,
+            newWindowId = { UUID.fromString(windowIds.removeFirst()) },
+            ledgerInstanceId = { "000102030405060708090a0b0c0d0e0f" },
+            onSubmissionEmitted = { submission, origin -> receive(submission, origin) },
+            onWindowClosed = { startDrain() },
+            reportProofLinkStore = null,
+        )
+        val drain: WindowObservationSubmissionDrain = WindowObservationSubmissionDrain(
+            accumulator = accumulator,
+            submissionRecordStore = submissionRecordStore,
+            client = createSubmissionClient(),
+            nowEpochMilliseconds = { time.millis },
+            allowInsecureLoopbackForTests = true,
+            receiptPersistenceGate = {
+                beforeReceiptIsSaved()
+                true
+            },
+            configurationResolver = resolver,
+            retryScheduler = time,
+        )
+
+        private fun receive(
+            submission: UnsentWindowSubmission,
+            origin: SubmissionEmissionOrigin,
+        ) = drain.receiveEmittedSubmission(submission, origin)
+
+        private fun startDrain() = drain.drain()
+
+        /** The closing starts the drain, as in the app. */
+        fun closeWindow(context: WindowObservationContext) {
+            joined = context
+            accumulator.observe(ENIN, PEER, REPORTER, recording = true)
+            check(accumulator.close())
+        }
+    }
+
+    /** The first window waits for server A. Then the app starts again with another revision in the queue file. */
+    private fun relaunchedAtRevision(revision: Long): Phone {
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        phone.drain.close()
+        val lines = ledgerFile.readLines().toMutableList()
+        check(lines[1].startsWith("revision\t"))
+        lines[1] = "revision\t$revision"
+        ledgerFile.writeText(lines.joinToString("\n", postfix = "\n"))
+        val relaunched = Phone()
+        relaunched.accumulator.recoverAfterRelaunch()
+        relaunched.drain.resumeAfterRestore()
+        assertEquals(listOf(START + BACKOFF), time.pending)
+        return relaunched
+    }
+
+    private fun eventBAtServerA(): SubmissionConfigurationResolution.Resolved {
+        val endpoint = requireNotNull(contextA.submissionConfiguration).submissionEndpoint
+        return SubmissionConfigurationResolution.Resolved(configuration(endpoint, EVENT_B, RECEIPT_KEY_A))
+    }
+
+    private fun accepted(windowId: String): Boolean =
+        SubmissionRecordStore(submissionRecordFile).recordFor(windowId)?.acceptanceReceiptHex != null
+
+    private fun reportRows(): List<List<String>> =
+        ledgerFile.readLines().map { it.split('\t') }.filter { it.first() == "report" }
+
+    private fun inFlightCount(): Int = reportRows().count { it[4] == "in_flight" }
+
+    private fun waitingTimes(): List<Long> = reportRows().filter { it[4] == "retryable_failed" }.map { it[5].toLong() }
+
+    private fun observation(windowId: String): String =
+        directory.resolve("observations").listFiles().orEmpty()
+            .single { it.name.startsWith(windowId) }
+            .readBytes()
+            .toLowercaseHex()
+
+    private fun StubOperatorServer.sent(): List<String> = postBodies.map { it.toLowercaseHex() }
+
+    private fun resolved(context: WindowObservationContext): SubmissionConfigurationResolution =
+        SubmissionConfigurationResolution.Resolved(requireNotNull(context.submissionConfiguration))
+
+    private fun waitUntil(condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "condition not met in time" }
+            Thread.sleep(10)
+        }
+    }
+
+    /** The clock and the retry timer. A task runs only when [moveTo] reaches its time. */
+    private class FakeTime : WindowObservationSubmissionDrain.RetryScheduler {
+        private class Task(val dueAt: Long, val action: () -> Unit)
+
+        private val tasks = mutableListOf<Task>()
+
+        @Volatile
+        var millis = START
+            private set
+
+        /** How often a timer was set. Setting it is the last step of a drain that starts nothing. */
+        @Volatile
+        var planned = 0
+            private set
+
+        val pending: List<Long> get() = synchronized(tasks) { tasks.map { it.dueAt } }
+
+        override fun schedule(delayMillis: Long, task: () -> Unit): WindowObservationSubmissionDrain.RetryHandle {
+            val scheduled = Task(millis + delayMillis, task)
+            synchronized(tasks) {
+                tasks.add(scheduled)
+                planned++
+            }
+            return WindowObservationSubmissionDrain.RetryHandle { synchronized(tasks) { tasks.remove(scheduled) } }
+        }
+
+        fun moveTo(target: Long) {
+            millis = target
+            val due = synchronized(tasks) {
+                tasks.filter { it.dueAt <= target }.also { tasks.removeAll(it) }
+            }
+            due.forEach { it.action() }
+        }
+    }
+
+    private class FaultyWrites : StoreWriteSerialization {
+        @Volatile
+        var failing = false
+
+        override fun <T> serialized(action: () -> T): T {
+            if (failing) throw IOException("no space left on device")
+            return action()
+        }
+    }
+
+    private class Signer : FakeSensingCryptography(eventSigningPublicKeyResult = SIGNING_KEY.hexToByteArray()) {
+        override fun signWindowReport(eventCode: String, bytes: ByteArray): SensingRecoverableSignature {
+            val (r, s) = TestSecp256k1.sign(MessageDigest.getInstance("SHA-256").digest(bytes), 1)
+            return SensingRecoverableSignature(r, s, 0)
+        }
+    }
+
+    private companion object {
+        const val START = 1_800_000_000_000L
+        const val BACKOFF = 30_000L
+        const val ENIN = 6_000_000L
+        const val FIRST = "00112233-4455-6677-8899-aabbccddeeff"
+        const val SECOND = "11112233-4455-6677-8899-aabbccddeeff"
+        const val THIRD = "22112233-4455-6677-8899-aabbccddeeff"
+        val EVENT_A = "21".repeat(32)
+        val EVENT_B = "31".repeat(32)
+        val DEFINITION_DIGEST = "22".repeat(32)
+
+        /** The public keys of the private keys 1, 2 and 3. */
+        const val SIGNING_KEY = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        const val RECEIPT_KEY_A = "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+        const val RECEIPT_KEY_B = "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+        const val REPORTER = "0110101010101010101010101010101010"
+        const val PEER = "0133333333333333333333333333333333"
+
+        fun server(
+            eventId: String,
+            receiptKey: String,
+            receiptPrivateScalar: Int,
+            otherEventId: String? = null,
+        ) = StubOperatorServer(
+            operatorIdHex = testAcceptanceOperatorIdHex(receiptKey),
+            eventIdHex = eventId,
+            receiptPublicKeyHex = receiptKey,
+            receiptPrivateScalar = receiptPrivateScalar,
+            nowEpochSeconds = { START / 1_000L },
+            otherEventIdHex = otherEventId,
+        )
+
+        fun configuration(endpoint: String, eventId: String, receiptKey: String): SubmissionOperatorConfiguration =
+            requireNotNull(
+                createSubmissionOperatorConfiguration(
+                    endpoint = endpoint,
+                    receiptPublicKeyHex = receiptKey,
+                    eventIdHex = eventId,
+                    eventDefinitionDigestHex = DEFINITION_DIGEST,
+                    allowInsecureLoopbackForTests = true,
+                ),
+            )
+
+        fun joinContext(eventCode: String, eventId: String, configuration: SubmissionOperatorConfiguration) =
+            WindowObservationContext(
+                eventCode = eventCode,
+                eventIdHex = eventId,
+                eventDefinitionDigestHex = DEFINITION_DIGEST,
+                participantCommitmentHex = "ab".repeat(32),
+                submissionConfiguration = configuration,
+            )
+    }
+}

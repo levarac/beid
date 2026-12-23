@@ -127,3 +127,39 @@ failure, as it already did after an acceptance.
 **Still true**: a held artifact is never sent. Only the windows behind it are.
 iOS was already per-record (`ReportSubmissionRuntime.finishFailedSubmission`)
 and does not use the shared ledger's submission path, so it is unchanged.
+
+## Update (beid#1118): a waiting report holds back only its own operator
+
+A report that waits for its retry used to hold back every later window. Now it
+holds back only the later windows and reports of its own operator. At most one
+report is in flight at any time, as before.
+
+The shared ledger still decides which report is next. The operator of each
+window is an argument of `prepareNextUnsentWindowSubmission` and is not written
+to the snapshot, so the layout is unchanged. The decoder now accepts several
+waiting reports, which a build from before this change refuses.
+
+For one operator the order is the closing order of the windows, and only its
+oldest waiting report can be the next retry. A new report goes before a retry
+whose time has come. The stored retry time is therefore a "not before", also for
+a report that waited behind an older one.
+
+Android builds the operator key in `submissionOperatorInput`: the origin of the
+submission endpoint, as on iOS. A window without an endpoint takes the one that
+another window of the same event has, also an accepted or stopped one, or else
+its event ID. When the registry then names an operator for which an older report
+waits, the drain puts the report back with `putBackUnsentWindowSubmission`
+before anything is sent.
+
+The process can end between saving the configuration and putting the report
+back. The drain therefore makes the same check for a report it resumes after a
+restart. That report may already have been posted, so it waits through
+`markUnsentWindowSubmissionRetryable`, and the receipt lookup before the next
+POST stays. One case remains: while the address for an event was never learned,
+a later report of another event can reach the same operator first.
+
+The drain keeps one timer, for the earliest time at which a waiting report can
+start. It plans the timer again whenever it finds nothing to start, which
+includes the end of every submission. A ledger that is full
+(`ledger_capacity_exceeded`) is handled like one that cannot be written: the
+window or the result is kept, and the timer is still set.

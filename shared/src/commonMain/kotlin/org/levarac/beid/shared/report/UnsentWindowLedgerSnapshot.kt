@@ -286,8 +286,10 @@ private fun parseSnapshot(encoded: String): LedgerState {
 
     require(reports.map { it.submissionKey }.toSet().size == reports.size)
     require(reports == reports.sortedBy { it.submissionKey })
-    // Only live work is head-of-line; stopped reports may precede it (beid#607).
-    require(reports.count { it.occupiesHead } <= 1)
+    // Several reports may wait for a retry, one per operator (beid#1118). The
+    // snapshot names no operators, so only the single in-flight report can be
+    // checked here.
+    require(reports.count { it.status == LedgerReportStatus.IN_FLIGHT } <= 1)
 
     val windowsById = windows.associateBy { it.windowId }
     val membership = mutableMapOf<String, String>()

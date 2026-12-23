@@ -41,6 +41,8 @@ internal class StubOperatorServer(
     private val policyDigestHex: String = "aa".repeat(32),
     private val nowEpochSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
     private val mergeWithinSeconds: Long = 3_600L,
+    /** A second event of the same operator. Its receipts name it instead of [eventIdHex]. */
+    private val otherEventIdHex: String? = null,
 ) {
     private val lock = Any()
     private var postCountValue = 0
@@ -51,6 +53,12 @@ internal class StubOperatorServer(
     private val serverSocket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
     @Volatile private var running = false
     private var acceptThread: Thread? = null
+
+    /** Answers every request with HTTP 503. Requests are still counted. */
+    @Volatile var unavailable = false
+
+    /** With [unavailable]: a POST is stored all the same, as when only its answer is lost. */
+    @Volatile var storesWhileUnavailable = false
 
     val postCount: Int get() = synchronized(lock) { postCountValue }
     val getCount: Int get() = synchronized(lock) { getCountValue }
@@ -102,6 +110,10 @@ internal class StubOperatorServer(
             postCountValue++
             postBodiesValue += request.body
         }
+        if (unavailable && !storesWhileUnavailable) {
+            writeResponse(output, 503, ByteArray(0))
+            return
+        }
         val stored = restoreStoredObservation(request.body.toLowercaseHex())
         if (stored == null) {
             writeResponse(output, 422, ByteArray(0))
@@ -109,13 +121,21 @@ internal class StubOperatorServer(
         }
         val digestHex = stored.observationDigest.toByteArray().toLowercaseHex()
         val receiptBytes = synchronized(lock) {
-            receiptsByDigestHex.getOrPut(digestHex) { buildReceipt(digestHex) }
+            receiptsByDigestHex.getOrPut(digestHex) { buildReceipt(digestHex, eventOf(request.body)) }
+        }
+        if (unavailable) {
+            writeResponse(output, 503, ByteArray(0))
+            return
         }
         writeResponse(output, 201, receiptBytes)
     }
 
     private fun handleGet(request: ParsedHttpRequest, output: OutputStream) {
         synchronized(lock) { getCountValue++ }
+        if (unavailable) {
+            writeResponse(output, 503, ByteArray(0))
+            return
+        }
         val digestHex = request.path.removePrefix("/v1/observations/").removeSuffix("/acceptance")
         val receiptBytes = synchronized(lock) { receiptsByDigestHex[digestHex] }
         if (receiptBytes == null) {
@@ -145,7 +165,11 @@ internal class StubOperatorServer(
         output.flush()
     }
 
-    private fun buildReceipt(observationDigestHex: String): ByteArray = TestAcceptanceReceiptBuilder.build(
+    /** An observation holds the bytes of its event ID. */
+    private fun eventOf(observation: ByteArray): String =
+        otherEventIdHex?.takeIf { it in observation.toLowercaseHex() } ?: eventIdHex
+
+    private fun buildReceipt(observationDigestHex: String, eventIdHex: String): ByteArray = TestAcceptanceReceiptBuilder.build(
         observationDigest = observationDigestHex.hexToByteArray(),
         context = eventIdHex.hexToByteArray(),
         operatorId = operatorIdHex.hexToByteArray(),

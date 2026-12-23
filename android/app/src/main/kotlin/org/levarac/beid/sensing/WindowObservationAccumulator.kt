@@ -26,10 +26,12 @@ import org.levarac.beid.shared.report.confirmUnsentWindowLedgerPersistence
 import org.levarac.beid.shared.report.createUnsentWindowObservationRecoveryInput
 import org.levarac.beid.shared.report.createUnsentWindowLedger
 import org.levarac.beid.shared.report.createWindowObservationDraft
+import org.levarac.beid.shared.report.hasOlderWaitingReport
 import org.levarac.beid.shared.report.markUnsentWindowSubmissionRetryable
 import org.levarac.beid.shared.report.markUnsentWindowSubmissionTerminal
 import org.levarac.beid.shared.report.openUnsentWindow
 import org.levarac.beid.shared.report.prepareNextUnsentWindowSubmission
+import org.levarac.beid.shared.report.putBackUnsentWindowSubmission
 import org.levarac.beid.shared.report.reconcileUnsentWindowLedgerAfterRelaunch
 import org.levarac.beid.shared.report.recordUnsentWindowSubmissionAcceptance
 import org.levarac.beid.shared.report.retryNotBeforeEpochMilliseconds as sharedRetryNotBeforeEpochMilliseconds
@@ -750,12 +752,23 @@ internal class WindowObservationAccumulator(
      * to POST it yet — see [SubmissionEmissionOrigin.FRESH].
      *
      * A result the ledger could not store is stored first. While that still
-     * fails, nothing is chosen and nothing is sent.
+     * fails, nothing is chosen and nothing is sent. When the ledger has no
+     * room for the next report, nothing begins either, and its window stays
+     * closed and unsent.
      */
     @Synchronized
     internal fun beginNextSubmissionAttempt(nowEpochMilliseconds: Long): UnsentWindowSubmission? {
         unsavedSubmissionResult?.let { if (!applySubmissionResult(it)) return null }
-        val prepared = prepareNextUnsentWindowSubmission(ledger, maximumWindowCount = 1, nowEpochMilliseconds)
+        val prepared = prepareNextUnsentWindowSubmission(
+            ledger = ledger,
+            maximumWindowCount = 1,
+            nowEpochMilliseconds = nowEpochMilliseconds,
+            operatorInput = operatorInput(),
+        )
+        if (prepared.errorCode == LEDGER_FULL) {
+            writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, LedgerFullException())
+            return null
+        }
         check(prepared.isSuccess) { "Shared ledger rejected submission preparation: ${prepared.errorCode}" }
         if (!prepared.changed) {
             // `changed == false` here is never itself a submission-bearing
@@ -780,7 +793,8 @@ internal class WindowObservationAccumulator(
     /**
      * Applies what became of a submission; `false` when it could not be
      * stored. The closing of a window can reach this inside the Bluetooth
-     * handler, so a failed write stops here (beid#1114).
+     * handler, so a failed write stops here (beid#1114), and so does a ledger
+     * without room for the result (beid#1118).
      *
      * [result] is then kept, and [beginNextSubmissionAttempt] applies it to
      * the ledger of that moment, because windows may open and close in
@@ -795,7 +809,9 @@ internal class WindowObservationAccumulator(
     private fun applySubmissionResult(result: (UnsentWindowLedger) -> UnsentWindowLedgerTransition): Boolean {
         unsavedSubmissionResult = null
         return try {
-            apply(result(ledger))
+            val transition = result(ledger)
+            if (transition.errorCode == LEDGER_FULL) throw LedgerFullException()
+            apply(transition)
             true
         } catch (error: IOException) {
             writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, error)
@@ -822,10 +838,46 @@ internal class WindowObservationAccumulator(
         return resumed.submission
     }
 
-    /** Returns the durable head retry deadline so the process owner can restore its timer. */
+    /** The earliest time a waiting report can start, or `null` while a report is in flight or none waits. */
     @Synchronized
     internal fun retryNotBeforeEpochMilliseconds(): Long? =
-        sharedRetryNotBeforeEpochMilliseconds(ledger)
+        sharedRetryNotBeforeEpochMilliseconds(ledger, operatorInput())
+
+    /**
+     * Puts [submissionKey] back when an older report of its operator waits;
+     * `true` when it must not be sent now.
+     *
+     * A report of which nothing was sent becomes a closed window again, and its
+     * next start counts as the first. One that [mayHaveBeenSent] keeps its
+     * attempts and waits like after a failure, so that its next start asks for
+     * a receipt before a POST.
+     *
+     * When the ledger cannot store this, the report stays in flight and
+     * [beginNextSubmissionAttempt] tries again, as for any other result.
+     */
+    @Synchronized
+    internal fun putBackBehindOlderReport(
+        submissionKey: String,
+        mayHaveBeenSent: Boolean,
+        nowEpochMilliseconds: Long,
+    ): Boolean {
+        val operators = operatorInput()
+        if (!hasOlderWaitingReport(ledger, submissionKey, operators)) return false
+        applySubmissionResult {
+            if (mayHaveBeenSent) {
+                markUnsentWindowSubmissionRetryable(it, submissionKey, nowEpochMilliseconds)
+            } else {
+                putBackUnsentWindowSubmission(it, submissionKey, operators)
+            }
+        }
+        return true
+    }
+
+    private fun operatorInput() = submissionOperatorInput(submissionRecordStore.records)
+
+    /** Whether [beginNextSubmissionAttempt] must first store a result that could not be written. */
+    @Synchronized
+    internal fun hasUnsavedSubmissionResult(): Boolean = unsavedSubmissionResult != null
 
     /**
      * Records a verified acceptance for [submissionKey], keyed by
@@ -847,8 +899,8 @@ internal class WindowObservationAccumulator(
 
     /**
      * Stops automatic submission of [submissionKey] for good — beid#525's
-     * terminal failure or unresolvable configuration — and releases the
-     * ledger's head so windows closed after it still drain.
+     * terminal failure or unresolvable configuration — so that windows closed
+     * after it still drain.
      *
      * Before beid#607 this was a retry deadline of [Long.MAX_VALUE], which
      * kept the stopped report at the head and blocked every later window.
@@ -1122,6 +1174,9 @@ internal class WindowObservationAccumulator(
          */
         const val WINDOW_CLOSE_LONGEST_WAIT_MILLIS = 30_000L
 
+        /** The shared ledger's error code when a change does not fit into it. */
+        const val LEDGER_FULL = "ledger_capacity_exceeded"
+
         val ARTIFACT_FILE = Regex("([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})--([0-9a-f]{64})\\.cose")
     }
 }
@@ -1129,6 +1184,9 @@ internal class WindowObservationAccumulator(
 private fun UUID.toHex(): String = "%016x%016x".format(mostSignificantBits, leastSignificantBits)
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+/** A change of the ledger that does not fit into it is handled like one that cannot be written. */
+private class LedgerFullException : IOException()
 
 /** Canonical-file commits are independent of session artifacts. */
 private class ObservationFileSerialization : StoreWriteSerialization {
