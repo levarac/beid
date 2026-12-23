@@ -45,7 +45,7 @@ on:
         type: choice
         default: '5'
         options: ['5', '4']
-  # The release nightly has its own schedule in release-ios-nightly.yml.
+  # The nightly run of main has its own schedule in main-ios-nightly.yml.
 
 permissions:
   contents: read

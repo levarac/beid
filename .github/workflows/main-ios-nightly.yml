@@ -1,8 +1,8 @@
-name: Nightly release iOS tests
-run-name: Nightly release iOS tests — release/1.1.0
+name: Nightly main iOS tests
+run-name: Nightly main iOS tests
 
 on:
-  # GitHub loads this schedule from main. The observation pins the release checkout.
+  # GitHub loads this schedule from main. The observation pins the tested commit.
   schedule:
     - cron: '23 17 * * *'
 
@@ -10,12 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-ios-nightly
+  group: main-ios-nightly
   cancel-in-progress: false
 
 jobs:
   plan:
-    name: Observe release and check previous full evidence
+    name: Observe main and check previous full evidence
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     permissions:
@@ -30,70 +30,97 @@ jobs:
           ref: ${{ github.sha }}
           path: control
           persist-credentials: false
-      - name: Pin release commit
+      - name: Pin main commit
         id: observe
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 control/scripts/release_nightly.py pin --evidence "$RUNNER_TEMP/observation"
+        run: python3 control/scripts/main_nightly.py pin --evidence "$RUNNER_TEMP/observation"
       - name: Preserve observation before testing or skipping
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: release-observation-${{ github.run_attempt }}
+          name: main-observation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation/observation.json
           retention-days: 30
           if-no-files-found: error
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ steps.observe.outputs.sha }}
-          path: release
+          path: main
           persist-credentials: false
-      - name: Decide using the pinned release and retained evidence
+      - name: Decide using the pinned commit and retained evidence
         id: decide
-        working-directory: release
+        working-directory: main
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ steps.observe.outputs.sha }}
-        run: python3 ../control/scripts/release_nightly.py decide --evidence "$RUNNER_TEMP/observation"
+          MAIN_SHA: ${{ steps.observe.outputs.sha }}
+        run: python3 ../control/scripts/main_nightly.py decide --evidence "$RUNNER_TEMP/observation"
 
   full:
-    name: Test the pinned release on iOS Simulator
+    name: Test the pinned main commit on iOS Simulator
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: xcode-27
     timeout-minutes: 300
     env:
-      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+      MAIN_SHA: ${{ needs.plan.outputs.sha }}
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     defaults:
       run:
-        working-directory: release
+        working-directory: main
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
           path: control
           persist-credentials: false
+      # Temporary: see "Temporary simulator test hold on main" in docs/delivery-ci.md.
+      # A held night ends green after the next three steps and tests nothing.
+      - name: Check the runner image for the simulator test hold
+        id: hold
+        working-directory: control
+        run: |
+          set -euo pipefail
+          python3 -m scripts.ios_simulator_hold | tee -a "$GITHUB_OUTPUT"
+      - name: Report a held night
+        if: steps.hold.outputs.simulator_tests == 'false'
+        working-directory: control
+        env:
+          IMAGE: ${{ steps.hold.outputs.image }}
+        run: python3 scripts/main_nightly.py held --evidence "$RUNNER_TEMP/held"
+      # The next night reads this marker and does not treat this commit as tested.
+      - name: Preserve the held marker
+        if: steps.hold.outputs.simulator_tests == 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: main-held-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/held/held.json
+          retention-days: 30
+          if-no-files-found: error
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.hold.outputs.simulator_tests != 'false'
         with:
           ref: ${{ needs.plan.outputs.sha }}
-          path: release
+          path: main
           persist-credentials: false
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        if: steps.hold.outputs.simulator_tests != 'false'
         with:
           distribution: zulu
           java-version: '17'
-      - name: Verify toolchain and release project
+      - name: Verify toolchain and project
+        if: steps.hold.outputs.simulator_tests != 'false'
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(git rev-parse HEAD)" = "$MAIN_SHA"
           test "$(xcodebuild -version | head -n1)" = "Xcode 27.2"
           echo "KMP_JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
           scripts/download_xcodegen.sh "$RUNNER_TEMP/xcodegen-pinned"
           PATH="$RUNNER_TEMP/xcodegen-pinned/xcodegen/bin:$PATH" scripts/xcodegen_generate_checked.sh
           test -z "$(git status --porcelain -- ios/Beid.xcodeproj)"
-          echo "EVIDENCE=$RUNNER_TEMP/evidence-$RELEASE_SHA" >> "$GITHUB_ENV"
-          echo "DDB=$RUNNER_TEMP/derived-$RELEASE_SHA" >> "$GITHUB_ENV"
+          echo "EVIDENCE=$RUNNER_TEMP/evidence-$MAIN_SHA" >> "$GITHUB_ENV"
+          echo "DDB=$RUNNER_TEMP/derived-$MAIN_SHA" >> "$GITHUB_ENV"
       - name: Create and boot a fresh iPhone
+        if: steps.hold.outputs.simulator_tests != 'false'
         id: simulator
         run: |
           set -euo pipefail
@@ -103,6 +130,7 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
       - name: Build and enumerate both test bundles
+        if: steps.hold.outputs.simulator_tests != 'false'
         timeout-minutes: 55
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
@@ -118,9 +146,10 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" -enumerate-tests \
             -test-enumeration-style hierarchical -test-enumeration-format json \
             -test-enumeration-output-path "$EVIDENCE/enumerated-tests.json"
-          python3 -m scripts.ios_ui_smoke shards --mode full --sha "$RELEASE_SHA" --count 2 \
+          python3 -m scripts.ios_ui_smoke shards --mode full --sha "$MAIN_SHA" --count 2 \
             --enumeration "$EVIDENCE/enumerated-tests.json" --output "$EVIDENCE/manifest.json"
       - name: Run every unit and UI test
+        if: steps.hold.outputs.simulator_tests != 'false'
         timeout-minutes: 210
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
@@ -130,12 +159,13 @@ jobs:
             -derivedDataPath "$DDB" -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
             -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 test-without-building
       - name: Verify every runtime case and the permitted skips
+        if: steps.hold.outputs.simulator_tests != 'false'
         id: verify
         run: |
           set -euo pipefail
           xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/Tests.xcresult" \
             --compact > "$EVIDENCE/test-tree.json"
-          python3 ../control/scripts/release_nightly.py verify --evidence "$EVIDENCE"
+          python3 ../control/scripts/main_nightly.py verify --evidence "$EVIDENCE"
       - name: Delete the owned simulator
         if: always() && steps.simulator.outputs.udid != ''
         env:
@@ -147,7 +177,7 @@ jobs:
         if: success() && steps.verify.outputs.verified == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: release-full-${{ needs.plan.outputs.sha }}
+          name: main-full-${{ needs.plan.outputs.sha }}
           path: ${{ env.EVIDENCE }}/*.json
           retention-days: 30
           if-no-files-found: error

@@ -16,6 +16,9 @@ that version it builds the test bundles and skips every simulator test. The
 `iOS simulator` check then passes on the build alone. That green check is not a
 test result, and its summary says so. On any other version, or when the version
 cannot be read, all selected tests run, so a newer image needs no change here.
+The nightly run of `main` reads the version with the same script. On exactly that
+version it neither builds nor tests, and it ends as HELD (see "Nightly main iOS
+tests").
 
 Where this file or `AGENTS.md` calls a queue pass full-suite evidence, a pass on
 that image is the exception.
@@ -188,7 +191,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     Main pushes retain their iOS/build-input path filter (including catalogs,
     classifier and generation guard). A matching push reports the full iOS result
     and can credit a preceding merge-queue run on the identical commit. Manual
-    dispatch executes the full suite. The release nightly runs separately. All three workflows' concurrency groups include event name
+    dispatch executes the full suite. The nightly run of main has its own workflow. All three workflows' concurrency groups include event name
     and ref (or PR number). A queue ref identifies its entry, so queue runs,
     PR synchronizations, main pushes, nightly and dispatch runs cannot cancel
     each other; same-event/ref superseded runs still cancel.
@@ -280,7 +283,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     inputs. The release gate still uses two UI jobs.
 
     The shared manifest generator, `scripts/ios_ui_smoke.py shards`, accepts
-    counts from 2 through 5. The single-runner release nightly uses `--count 2`
+    counts from 2 through 5. The single-runner nightly uses `--count 2`
     to build its full-suite manifest. The generator balances methods longest-first using
     `scripts/ios-ui-durations.json`. The weights use the inclusive 75th
     percentile of passing hosted iPhone case durations in `test-tree.json`
@@ -663,23 +666,23 @@ restricted file permissions; values must never appear in logs.
   identifiers, or signing settings are rejected unless the maintainer
   authored them.
 
-### Nightly release iOS tests
+### Nightly main iOS tests
 
-The scheduler runs from main at 17:23 UTC (02:23 JST). This replaces the
-former 03:23 UTC main schedule. PRs, main pushes, queue entries and manual
+`.github/workflows/main-ios-nightly.yml` tests the head of `main` at 17:23 UTC
+(02:23 JST). `release/1.1.0` is no longer observed. PRs, main pushes, queue entries and manual
 checks keep their existing triggers. One concurrency group serializes the
 nightly observations. GitHub may delay a schedule or runner assignment.
 
-The Ubuntu planning job resolves `release/1.1.0` once. A 30-day observation
+The Ubuntu planning job resolves `main` once. A 30-day observation
 artifact records the branch, commit, run ID and attempt before the decision
 or any macOS work. Even a skipped or failed test night therefore records the
-observed head. An unchanged head skips, including after a failed night. On the first scheduled run, a confirmed head change or an
+observed head. An unchanged head skips, including after a failed night but not after a held one (below). On the first scheduled run, a confirmed head change or an
 unreadable previous observation, the planner looks for a successful full pass at
 that SHA. It compares the compiled enumeration, full manifest, unit and UI
-case ledgers and the release's expected skip lists. Prior sharded runs must
+case ledgers and the pinned commit's expected skip lists. Prior sharded runs must
 retain all evidence and successful jobs from one attempt. A previous nightly
-can prove its release SHA even though GitHub records main as the scheduled
-event SHA. The preceding scheduled run is identified by workflow run number, which is unchanged on retries.
+proves the SHA it pinned, which can differ from the event SHA that GitHub
+records. The preceding scheduled run is identified by workflow run number, which is unchanged on retries.
 When the preceding run or its observation is missing, expired or unreadable, the planner
 records the reason and checks for an exact full pass before starting or skipping macOS.
 Without verified full evidence it runs the suite that night, before the next night
@@ -687,15 +690,27 @@ can see an unchanged head.
 A retry of an observed night reuses that run's pinned commit. A retry without
 its original observation stops so that it cannot test a moved ref.
 
-On a test night a single standard hosted `xcode-27` runner builds the release,
+The first step on the Mac after the workflow checkout reads the hosted image
+version with `scripts/ios_simulator_hold.py`, as the PR workflow does. On the
+held image the night ends there with a successful run. Its summary and a warning
+say HELD, and an artifact `main-held-<attempt>` marks it. A held night builds
+nothing, runs no test and publishes no `main-full-<sha>` artifact, so its green
+result is not full evidence. After a held night, unchanged `main` is not skipped
+as unchanged: the night looks for complete evidence of the same commit and runs
+the tests when there is none. Only the marker of the run's latest attempt counts.
+
+On a test night a single standard hosted `xcode-27` runner builds the pinned commit,
 enumerates both compiled bundles and executes all their methods serially.
-The release PR workflow distributes full tests across jobs. The nightly uses
-the release's own validators with the same expected skip lists and verifies
-the complete runtime inventory against the result tree. The macOS job has
+The PR workflow distributes full tests across jobs. The nightly uses
+the same Xcode, validators and expected skip lists and verifies
+the complete runtime inventory against the result tree. The six iPad-only UI
+tests in `scripts/ios-ui-iphone-skips.txt` stay skipped on its iPhone simulator. The macOS job has
 a 300-minute limit, including setup, the 55-minute build/enumeration limit,
 the 210-minute test limit and evidence upload. A passing evidence artifact
-contains the pinned SHA in its name and manifest. Cancellation, a test
-failure, a case count mismatch or a failed verification prevents publication.
+contains the pinned SHA in its name and manifest, and the attempt that produced it
+in `execution.json`. It counts only while that attempt is the run's latest, successful one. A test
+failure, a case count mismatch or a failed verification prevents publication. An attempt that
+is cancelled after its upload leaves an artifact behind, which never counts.
 The observation remains distinct from the successful execution evidence.
 
 09:00 JST is the reporting target. The first activated nightly must establish
