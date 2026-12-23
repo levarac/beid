@@ -394,6 +394,13 @@ Cheap, low-risk, and a prerequisite for §3.4's checkpoint design being
 safe — called out explicitly rather than left for whoever implements this
 to discover by a failing/wrong self-proof later.
 
+**Later correction (2026-12-23):** the range is now the lowest and the
+highest window observed, in `openNewWindowState`. ENIN is counted from the
+phone's clock, so when the clock moves back the newest window can be lower
+than the first one. Barnard refuses that range, and the checkpoint left behind
+then blocked every later join. A checkpoint that an earlier build stored
+with a reversed range is put in order when it is reconciled.
+
 ### 3.6 Double-finalization safety, traced through concretely
 
 The task asked what happens if finalization runs twice for the same

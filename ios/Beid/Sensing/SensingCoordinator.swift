@@ -945,9 +945,9 @@ final class SensingCoordinator: ObservableObject {
   private(set) var lastRelayDecision: ParticipantRelayDecision?
   private let sensingCryptography: any SensingCryptography
   private let reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)?
-  /// beid#701: which Proof each closed window belongs to, for display only.
-  /// Written in `closeWindow` and never handed to `reportSubmissionRuntime`.
-  /// `nil` writes no links (previews and tests that do not inject one).
+  /// beid#701: which Proof each closed window belongs to, for display and for
+  /// `recoveredSelfProofRange`. Written in `closeWindow` and never handed to
+  /// `reportSubmissionRuntime`. `nil` writes no links (previews and some tests).
   private let reportProofLinkStore: ReportProofLinkStore?
   private let eventIdentityVerificationSource: (any EventIdentityVerificationSource)?
   private let ownerKeyRestorationAcknowledgementDefaults: UserDefaults
@@ -1331,19 +1331,19 @@ final class SensingCoordinator: ObservableObject {
     redeliverPendingWindowReports()
   }
   #endif
-  /// The session's first observed ENIN window — `eninStart` for the
-  /// self-proof layer (§2.2). Set once, the first time `currentWindowEnin`
-  /// is set (real path: `advanceWindowBookkeepingIfNeeded`; demo path:
-  /// `advanceDemoWindow()`), and not touched again until the next session.
+  /// The session's lowest observed ENIN window — `eninStart` for the
+  /// self-proof layer (§2.2). This is the first window seen unless the phone's
+  /// clock moves back during the session: ENIN counts windows from the clock,
+  /// and the self-proof has to cover every window this session signed.
   private var firstWindowEnin: Int?
-  /// The session's most recently observed ENIN window — `eninEnd` for the
+  /// The session's highest observed ENIN window — `eninEnd` for the
   /// self-proof layer (§2.2). Unlike `currentWindowEnin`, this is never
   /// nil'd by `checkpointOpenWindowForBackgrounding()`
   /// (`docs/specs/session-end-finalization.md` §3.4): a backgrounding
   /// checkpoint deliberately nils `currentWindowEnin` mid-session (so the
   /// next detection opens a genuinely new window rather than reusing the
   /// checkpointed one, §3.6), but `finalizeSelfProofIfNeeded()` still needs
-  /// the *last* window this session actually observed, even if the user
+  /// the highest window this session actually observed, even if the user
   /// stops without any further detection after the checkpoint — otherwise
   /// a checkpoint immediately followed by a stop with nothing new observed
   /// would silently fail to produce any self-proof at all, despite a
@@ -5055,9 +5055,10 @@ final class SensingCoordinator: ObservableObject {
     }
     if currentWindowLedgerOpened {
       closeWindow(enin: openEnin, eventCode: eventCode)
-    } else {
-      clearCurrentWindowState()
     }
+    // closeWindow keeps its input when signing fails, so that a stop or a
+    // background close can try again. The next window must not inherit it.
+    clearCurrentWindowState()
     openNewWindowState(enin: enin)
   }
 
@@ -5069,12 +5070,10 @@ final class SensingCoordinator: ObservableObject {
     let windowId = UUID()
     currentWindowId = windowId
     currentWindowEnin = enin
-    lastWindowEnin = enin
-    // Not unconditional: a background checkpoint can open another window
-    // in the same session, but the self-proof start remains the first one.
-    if firstWindowEnin == nil {
-      firstWindowEnin = enin
-    }
+    // The clock can move back, so the newest window is not always the highest.
+    // Barnard refuses a self-proof whose start is above its end.
+    firstWindowEnin = min(firstWindowEnin ?? enin, enin)
+    lastWindowEnin = max(lastWindowEnin ?? enin, enin)
     currentWindowLedgerOpened = false
     currentWindowReporterRpid = nil
     checkpointSelfProofStateIfNeeded()
@@ -5775,14 +5774,15 @@ final class SensingCoordinator: ObservableObject {
       return
     }
 
+    let range = recoveredSelfProofRange(checkpoint)
     do {
       let signingCryptography = try sensingCryptography.recoverySigningSnapshot()
       hasAcknowledgedDeviceKeyUnavailable = false
       guard let record = try makeSelfProofRecord(
         proofId: checkpoint.proofId,
         eventCode: checkpoint.eventCode,
-        eninStart: checkpoint.eninStart,
-        eninEnd: checkpoint.eninEnd,
+        eninStart: range.lowerBound,
+        eninEnd: range.upperBound,
         capturedPublicKey: checkpoint.eventSigningPublicKey,
         signingCryptography: signingCryptography
       ) else { return }
@@ -5792,6 +5792,22 @@ final class SensingCoordinator: ObservableObject {
     } catch {
       recordEventSigningKeyFailure(.unavailable)
     }
+  }
+
+  /// Earlier builds stored the first and the newest window. They are reversed
+  /// when the clock moved back, and then say nothing about the windows seen
+  /// before that. The signed reports linked to the same Proof still do.
+  /// A checkpoint in order is used as stored.
+  private func recoveredSelfProofRange(_ checkpoint: SelfProofCheckpoint) -> ClosedRange<UInt64> {
+    guard checkpoint.eninStart > checkpoint.eninEnd else {
+      return checkpoint.eninStart...checkpoint.eninEnd
+    }
+    var windows = [checkpoint.eninStart, checkpoint.eninEnd]
+    if case .success(let linked)? = reportProofLinkStore?.windowIds(forProofId: checkpoint.proofId),
+      let reports = try? windowReportStore.persistedReportsForLedgerRecovery() {
+      windows += reports.filter { linked.contains($0.id) }.compactMap { UInt64(exactly: $0.enin) }
+    }
+    return (windows.min() ?? checkpoint.eninEnd)...(windows.max() ?? checkpoint.eninStart)
   }
 
   // MARK: - Demo sequence

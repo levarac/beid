@@ -585,7 +585,8 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
                                    checkpointStore: SelfProofCheckpointStore? = nil,
                                    eventJoinControl: (any EventJoinControlling)? = nil,
                                    joinDiagnosticLog: @escaping (String) -> Void = { _ in },
-                                   proofStore: ProofStore? = nil)
+                                   proofStore: ProofStore? = nil,
+                                   reportProofLinkStore: ReportProofLinkStore? = nil)
     -> SensingCoordinator {
     SensingCoordinator(
       windowReportStore: WindowReportStore(fileURL: directory.appendingPathComponent("windows.json")),
@@ -596,6 +597,7 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
         fileURL: directory.appendingPathComponent("aggregates.json")),
       unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
       sensingCryptography: cryptography,
+      reportProofLinkStore: reportProofLinkStore,
       eventJoinControl: eventJoinControl,
       joinDiagnosticLog: joinDiagnosticLog,
       proofStore: proofStore
@@ -968,5 +970,178 @@ private func bytesFromHex(_ hex: String) -> [UInt8] {
     let start = hex.index(hex.startIndex, offsetBy: offset)
     let end = hex.index(start, offsetBy: 2)
     return UInt8(hex[start..<end], radix: 16)!
+  }
+}
+
+// MARK: - Clock moves back, and window signing failures
+
+private final class FailingWindowSignatureCryptography: SensingCryptography {
+  let inner = BarnardBackedSelfProofCryptography()
+  var failsWindowSignature = false
+  private(set) var signedWindowPayloads: [Data] = []
+
+  func eventSigningPublicKey(eventCode: String) -> Data { inner.eventSigningPublicKey(eventCode: eventCode) }
+  func ownerPublicKey() throws -> Data { try inner.ownerPublicKey() }
+  func signWindowReport(eventCode: String, bytes: Data) throws -> SensingRecoverableSignature {
+    if failsWindowSignature { throw CocoaError(.fileReadNoPermission) }
+    signedWindowPayloads.append(bytes)
+    return inner.signWindowReport(eventCode: eventCode, bytes: bytes)
+  }
+  func signSelfProof(
+    eventIdHash: Data, eventSigningPublicKey: Data, eninStart: UInt64, eninEnd: UInt64
+  ) throws -> SensingRecoverableSignature? {
+    try inner.signSelfProof(eventIdHash: eventIdHash, eventSigningPublicKey: eventSigningPublicKey,
+                            eninStart: eninStart, eninEnd: eninEnd)
+  }
+  func signWalletAcknowledgement(walletAddress: Data, walletSignature: Data) throws -> SensingRecoverableSignature? {
+    nil
+  }
+}
+
+extension SelfProofCheckpointRecoveryTests {
+  func testClockMovingForwardSavesTheSelfProofAndAdmitsTheNextJoin() throws {
+    try assertNextJoinIsAdmitted(windows: [100, 101], expectedRange: (100, 101))
+  }
+
+  func testClockSetBackSavesTheSelfProofAndAdmitsTheNextJoin() throws {
+    try assertNextJoinIsAdmitted(windows: [100, 99], expectedRange: (99, 100))
+  }
+
+  func testClockSetBackAfterALaterWindowKeepsEveryWindowInTheRange() throws {
+    try assertNextJoinIsAdmitted(windows: [100, 101, 99], expectedRange: (99, 101))
+    try assertNextJoinIsAdmitted(windows: [100, 99, 100], expectedRange: (99, 100))
+  }
+
+  /// A phone that an earlier version left with a reversed range has to recover after an update.
+  func testStoredCheckpointWithAReversedRangeIsRepairedAndTheNextJoinIsAdmitted() throws {
+    let directory = makeTemporaryDirectory()
+    let selfProofURL = directory.appendingPathComponent("self-proofs.json")
+    let checkpointURL = directory.appendingPathComponent("checkpoint.json")
+    let cryptography = BarnardBackedSelfProofCryptography()
+    let proofID = UUID()
+    SelfProofCheckpointStore(fileURL: checkpointURL).save(
+      SelfProofCheckpoint(proofId: proofID, eventCode: "EXAMPLE-FIRST", eninStart: 100, eninEnd: 99,
+                          eventSigningPublicKey: cryptography.eventSigningPublicKey(eventCode: "EXAMPLE-FIRST")))
+
+    let sensing = recoveryCoordinator(
+      directory: directory, store: SelfProofStore(fileURL: selfProofURL), checkpointURL: checkpointURL,
+      cryptography: cryptography)
+
+    let records = SelfProofStore(fileURL: selfProofURL).records
+    XCTAssertEqual(records.map(\.proofId), [proofID])
+    XCTAssertEqual(records.first?.eninStart, 99)
+    XCTAssertEqual(records.first?.eninEnd, 100)
+    XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
+    sensing.useDemoEventMode = false
+    sensing.startSensing(eventCode: "EXAMPLE-NEXT")
+    XCTAssertNil(sensing.joinRefusalReasonKey)
+    _ = sensing.stopSensing()
+  }
+
+  func testReversedCheckpointRecoversEverySavedWindowOfItsOwnProof() throws {
+    let directory = makeTemporaryDirectory()
+    let selfProofURL = directory.appendingPathComponent("self-proofs.json")
+    let checkpointURL = directory.appendingPathComponent("checkpoint.json")
+    let cryptography = BarnardBackedSelfProofCryptography()
+    let proofID = UUID()
+    SelfProofCheckpointStore(fileURL: checkpointURL).save(
+      SelfProofCheckpoint(proofId: proofID, eventCode: "EXAMPLE-FIRST", eninStart: 100, eninEnd: 94,
+                          eventSigningPublicKey: cryptography.eventSigningPublicKey(eventCode: "EXAMPLE-FIRST")))
+    let windows = WindowReportStore(fileURL: directory.appendingPathComponent("windows.json"))
+    let links = ReportProofLinkStore(fileURL: directory.appendingPathComponent("links.json"))
+    // 106 belongs to this Proof, 120 to another one, 130 to none.
+    for (enin, owner) in [(106, proofID), (120, UUID()), (130, nil)] as [(Int, UUID?)] {
+      let id = UUID()
+      _ = try windows.add(WindowReport(
+        id: id, eventCode: "EXAMPLE-FIRST", enin: enin, peerCount: 1, commit: Data([0]),
+        signature: SensingRecoverableSignature(r: Data([1]), s: Data([1]), v: 0)))
+      if let owner { try links.add(windowId: id, proofId: owner) }
+    }
+
+    _ = recoveryCoordinator(
+      directory: directory, store: SelfProofStore(fileURL: selfProofURL), checkpointURL: checkpointURL,
+      cryptography: cryptography, reportProofLinkStore: links)
+
+    let record = SelfProofStore(fileURL: selfProofURL).durableRecord(forProofId: proofID)
+    XCTAssertEqual(record?.eninStart, 94)
+    XCTAssertEqual(record?.eninEnd, 106)
+    XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
+  }
+
+  private func assertNextJoinIsAdmitted(windows: [Int], expectedRange: (UInt64, UInt64)) throws {
+    let directory = makeTemporaryDirectory()
+    let selfProofURL = directory.appendingPathComponent("self-proofs.json")
+    let checkpointURL = directory.appendingPathComponent("checkpoint.json")
+    let sensing = recoveryCoordinator(
+      directory: directory, store: SelfProofStore(fileURL: selfProofURL), checkpointURL: checkpointURL,
+      cryptography: BarnardBackedSelfProofCryptography())
+    sensing.useDemoEventMode = false
+    sensing.startSensing(eventCode: "EXAMPLE-FIRST")
+    for index in 0..<BeidConfig.eventConfirmThreshold {
+      sensing.handleDetection(enin: windows[0], rpid: "example-peer-\(index)",
+                              detectedDisplayId: DetectionFixture.displayId(device: index))
+    }
+    let proofID = try XCTUnwrap(sensing.currentProofID, "setup: the session must be recording")
+    for (offset, window) in windows.dropFirst().enumerated() {
+      sensing.handleDetection(
+        enin: window, rpid: "example-later-peer-\(offset)",
+        detectedDisplayId: DetectionFixture.displayId(device: BeidConfig.eventConfirmThreshold + offset))
+    }
+    _ = sensing.stopSensing()
+
+    let record = SelfProofStore(fileURL: selfProofURL).durableRecord(forProofId: proofID)
+    XCTAssertNotNil(record, "the ended session needs its self-proof")
+    XCTAssertEqual(record?.eninStart, expectedRange.0, "the range starts at the lowest window")
+    XCTAssertEqual(record?.eninEnd, expectedRange.1, "the range ends at the highest window")
+    let left = SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint
+    XCTAssertNil(left, "no checkpoint may be left, found \(String(describing: left.map { ($0.eninStart, $0.eninEnd) }))")
+
+    sensing.startSensing(eventCode: "EXAMPLE-NEXT")
+    XCTAssertNil(sensing.joinRefusalReasonKey, "next join on the same run")
+    XCTAssertEqual(sensing.phase, .sensing)
+    _ = sensing.stopSensing()
+
+    let relaunched = recoveryCoordinator(
+      directory: directory, store: SelfProofStore(fileURL: selfProofURL), checkpointURL: checkpointURL,
+      cryptography: BarnardBackedSelfProofCryptography())
+    relaunched.useDemoEventMode = false
+    relaunched.startSensing(eventCode: "EXAMPLE-NEXT")
+    XCTAssertNil(relaunched.joinRefusalReasonKey, "next join after a relaunch")
+    _ = relaunched.stopSensing()
+  }
+
+  func testSignedWindowHoldsOnlyItsOwnPeers() throws {
+    try assertSecondWindowHoldsOnlyItsOwnPeers(signingFailsAtBoundary: false)
+  }
+
+  func testFailedWindowSignatureDoesNotMovePeersIntoTheNextWindow() throws {
+    try assertSecondWindowHoldsOnlyItsOwnPeers(signingFailsAtBoundary: true)
+  }
+
+  private func assertSecondWindowHoldsOnlyItsOwnPeers(signingFailsAtBoundary: Bool) throws {
+    let directory = makeTemporaryDirectory()
+    let cryptography = FailingWindowSignatureCryptography()
+    let sensing = recoveryCoordinator(
+      directory: directory,
+      store: SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")),
+      checkpointURL: directory.appendingPathComponent("checkpoint.json"), cryptography: cryptography)
+    sensing.useDemoEventMode = false
+    sensing.startSensing(eventCode: "EXAMPLE-WINDOWS")
+    for index in 0..<BeidConfig.eventConfirmThreshold {
+      sensing.handleDetection(enin: 100, rpid: "first-window-peer-\(index)",
+                              detectedDisplayId: DetectionFixture.displayId(device: index))
+    }
+    _ = try XCTUnwrap(sensing.currentProofID, "setup: the session must be recording")
+    cryptography.failsWindowSignature = signingFailsAtBoundary
+    sensing.handleDetection(enin: 101, rpid: "second-window-peer",
+                            detectedDisplayId: DetectionFixture.displayId(device: BeidConfig.eventConfirmThreshold))
+    cryptography.failsWindowSignature = false
+    _ = sensing.stopSensing()
+
+    let last = try XCTUnwrap(cryptography.signedWindowPayloads.last)
+    let text = String(decoding: last, as: UTF8.self)
+    XCTAssertEqual(cryptography.signedWindowPayloads.count, signingFailsAtBoundary ? 1 : 2)
+    XCTAssertTrue(text.contains("second-window-peer"))
+    XCTAssertFalse(text.contains("first-window-peer"), "window 101 is signed with peers of window 100")
   }
 }

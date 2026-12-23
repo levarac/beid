@@ -44,9 +44,9 @@ final class SelfProofCheckpointStore: ObservableObject {
     return dir.appendingPathComponent("self-proof-checkpoint.json")
   }
 
-  /// Overwrites any prior in-progress checkpoint — only the most recent
-  /// window's `eninEnd` matters for reconciliation, so this upserts rather
-  /// than accumulates.
+  /// Overwrites any prior in-progress checkpoint — each save
+  /// holds the whole range observed so far, so this upserts rather than
+  /// accumulates.
   func save(_ checkpoint: SelfProofCheckpoint) {
     self.checkpoint = checkpoint
     persist()

@@ -14,6 +14,16 @@ commit. The PM's picks are recorded in §8.
 - Do not reimplement Barnard protocol semantics (KMP-002).
 - Do not create guessed values for old records.
 
+**One exception, decided 2026-12-23 (#1145):** when a stored session checkpoint
+has a reversed range, because the phone's clock moved back during the session,
+its repair reads the links. They only choose which of the phone's own signed
+reports count for the lowest and the highest window. The links are still not
+signed, sent or published. The repaired range is the one the session signs when
+it ends normally, except for windows whose link or report was not saved or cannot
+be read. The two ends of the checkpoint always count, and without a readable link
+or report they are the whole range. A checkpoint in order is signed as stored,
+without the links.
+
 ## 0. Summary
 
 - **What is stored:** one row per closed observation window, with two
