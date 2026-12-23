@@ -1,9 +1,14 @@
 package org.levarac.beid.navigation
 
+import org.levarac.beid.shared.event.HomeStandbyIntervalAction
+import org.levarac.beid.shared.event.homeStandbyIntervalAction
+import org.levarac.beid.shared.event.homeStandbyOffersCodeEntry
+
 /**
  * A visible, uninterrupted empty-discovery interval, measured by uptime.
- * Native port of iOS `HomeStandbyState` (`ios/Beid/Navigation/HomeStandbyState.swift`,
- * PR #795). This is presentation timing; event eligibility remains in shared code.
+ * Counterpart of iOS `HomeStandbyState` (`ios/Beid/Navigation/HomeStandbyState.swift`,
+ * PR #795). Shared code decides when the interval starts, continues or resets and
+ * when code entry is offered; this class owns the clock readings only.
  *
  * Times are uptime milliseconds (`SystemClock.uptimeMillis()` in production),
  * never wall-clock time, so a clock change cannot shorten or extend the wait.
@@ -17,10 +22,12 @@ data class HomeStandbyState(val listeningStartedAtMillis: Long? = null) {
      * JOIN is disabled leaves nothing to tap, so it does not (iOS
      * `update(isEnabled:hasJoinableCandidates:now:)`).
      */
-    fun update(isEnabled: Boolean, hasJoinableCandidates: Boolean, nowMillis: Long): HomeStandbyState {
-        if (!isEnabled || hasJoinableCandidates) return HomeStandbyState()
-        return if (listeningStartedAtMillis == null) HomeStandbyState(nowMillis) else this
-    }
+    fun update(isEnabled: Boolean, hasJoinableCandidates: Boolean, nowMillis: Long): HomeStandbyState =
+        when (homeStandbyIntervalAction(listeningStartedAtMillis != null, isEnabled, hasJoinableCandidates)) {
+            HomeStandbyIntervalAction.START -> HomeStandbyState(nowMillis)
+            HomeStandbyIntervalAction.KEEP -> this
+            HomeStandbyIntervalAction.RESET -> HomeStandbyState()
+        }
 
     fun elapsedMillis(atMillis: Long): Long {
         val startedAt = listeningStartedAtMillis ?: return 0L
@@ -28,12 +35,10 @@ data class HomeStandbyState(val listeningStartedAtMillis: Long? = null) {
     }
 
     fun offersCodeEntry(atMillis: Long): Boolean =
-        listeningStartedAtMillis != null && elapsedMillis(atMillis) >= CODE_ENTRY_DELAY_MILLIS
-
-    companion object {
-        /** iOS `offersCodeEntry(at:)`'s 30-second boundary. */
-        const val CODE_ENTRY_DELAY_MILLIS: Long = 30_000L
-    }
+        homeStandbyOffersCodeEntry(
+            isListening = listeningStartedAtMillis != null,
+            elapsedSeconds = elapsedMillis(atMillis) / 1_000.0,
+        )
 }
 
 /** The two Home tabs, as iOS `HomeTab`. */
