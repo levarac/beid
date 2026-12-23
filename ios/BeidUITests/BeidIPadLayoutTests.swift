@@ -1810,6 +1810,185 @@ final class BeidIPadLayoutTests: XCTestCase {
     capture(named: "signal-lost-\(orientation)")
   }
 
+  // MARK: - Venue broadcast on the whole screen (beid#1162)
+
+  /// A broadcast fills a wide window. Rotation, a touch by a person who
+  /// passes by and a narrow window leave it running until Stop.
+  func testVenueBroadcastFillsWideWindowThroughRotationAndResizeUntilStop() throws {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    try openCheckedVenuePack()
+    let sheetNameHeight = app.staticTexts["Simulator Venue Event"].frame.height
+    let sheetRemainingHeight = app.staticTexts["venue.remaining"].frame.height
+    XCTAssertFalse(venueFullScreen.exists, "Setting up stays in the sheet")
+    capture(named: "venue-sheet-ready")
+
+    app.buttons["Start broadcasting"].tap()
+    assertVenueFullScreen(showing: "remaining")
+    XCTAssertGreaterThanOrEqual(venueText("event").frame.height, 2 * sheetNameHeight)
+    XCTAssertGreaterThanOrEqual(venueText("remaining").frame.height, 2 * sheetRemainingHeight)
+    capture(named: "venue-full-screen-portrait")
+
+    venueFullScreen.swipeDown(velocity: .fast)
+    venueFullScreen.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+    assertVenueFullScreen(showing: "remaining")
+    inLandscapeWhereSupported { _ in
+      self.assertVenueFullScreen(showing: "remaining")
+      self.capture(named: "venue-full-screen-landscape")
+    }
+
+    let stop = app.buttons["Stop broadcasting"]
+    changeLayout("compact")
+    venueFullScreen.assertDisappears()
+    app.staticTexts["venue.remaining"].assertHittable()
+    stop.assertHittable()
+    capture(named: "venue-narrow-broadcasting")
+    changeLayout("restore")
+    assertVenueFullScreen(showing: "remaining")
+
+    stop.tap()
+    venueFullScreen.assertDisappears()
+    app.buttons["venue.checkSavedPack"].assertHittable()
+    XCTAssertEqual(app.staticTexts["venue.savedPack.source"].label, "Simulator fixture")
+    XCTAssertFalse(stop.exists)
+    capture(named: "venue-sheet-after-stop")
+  }
+
+  /// A broadcast that started in a narrow window fills it once it is wide. A
+  /// long name is readable to its last word, and nothing needs scrolling.
+  func testVenueBroadcastStartedInNarrowWindowFillsItWhenWideWithLongName() throws {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    try openCheckedVenuePack(["-beid-venue-long-name"])
+    changeLayout("compact")
+    let start = app.buttons["Start broadcasting"]
+    start.assertHittable()
+    start.tap()
+    app.buttons["Stop broadcasting"].assertHittable()
+    XCTAssertFalse(venueFullScreen.exists, "A narrow window keeps the sheet")
+
+    changeLayout("restore")
+    let assertName = { (name: String) in
+      self.assertVenueFullScreen(showing: "remaining")
+      let event = self.venueText("event")
+      XCTAssertEqual(
+        event.label, "International Community Gathering and Open Technology Festival of Greater Tokyo 2026")
+      // On one 60-point line the name is about 2380 points wide. One line less
+      // than it needs has no room for the last words, in either orientation.
+      let room = event.frame.width * event.frame.height / 60
+      XCTAssertGreaterThan(room, 2300, "The end of the name is cut off: \(event.frame)")
+      self.capture(named: name)
+    }
+    assertName("venue-full-screen-long-name-portrait")
+    inLandscapeWhereSupported { _ in assertName("venue-full-screen-long-name-landscape") }
+  }
+
+  /// Bluetooth that turns off is as large as the remaining time was, and only
+  /// Stop is offered.
+  func testVenueBluetoothProblemKeepsFullScreenAndItsSize() throws {
+    try openCheckedVenuePack()
+    app.buttons["Start broadcasting"].tap()
+    assertVenueFullScreen(showing: "remaining")
+    let normalHeight = venueText("remaining").frame.height
+
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.venue.radio-off"), 0)
+    assertVenueFullScreen(showing: "problem")
+    XCTAssertEqual(venueText("problem").label, "Broadcast interrupted")
+    XCTAssertEqual(venueText("message").label, "Bluetooth is unavailable for this device.")
+    XCTAssertEqual(venueText("bluetooth").label, "Bluetooth failed.")
+    XCTAssertGreaterThanOrEqual(venueText("problem").frame.height, normalHeight - 1)
+    XCTAssertFalse(app.buttons["venue.checkSavedPack"].exists, "Loading a pack would end the broadcast")
+    capture(named: "venue-full-screen-bluetooth-off-portrait")
+    inLandscapeWhereSupported { _ in
+      self.assertVenueFullScreen(showing: "problem")
+      self.capture(named: "venue-full-screen-bluetooth-off-landscape")
+    }
+    app.buttons["Stop broadcasting"].tap()
+    venueFullScreen.assertDisappears()
+    app.buttons["venue.checkSavedPack"].assertHittable()
+  }
+
+  /// A refreshed pack that cannot be saved is told beside the remaining time
+  /// and the Bluetooth state, because the broadcast goes on.
+  func testVenuePackThatIsNotSavedIsToldBesideTheRunningBroadcast() throws {
+    try openCheckedVenuePack(["-beid-venue-refresh-not-saved"])
+    XCTAssertFalse(app.staticTexts["Not saved"].exists, "The pack is saved until its refresh")
+    app.buttons["Start broadcasting"].tap()
+    let assertWarning = { (name: String) in
+      self.assertVenueFullScreen(showing: "remaining", "notSaved", "notSavedMessage")
+      XCTAssertEqual(self.venueText("notSaved").label, "Not saved")
+      XCTAssertEqual(
+        self.venueText("notSavedMessage").label,
+        "This pack could not be saved. It stays on this device only until the app closes.")
+      XCTAssertGreaterThanOrEqual(self.venueText("notSaved").frame.height, 34, "As large as the Bluetooth state")
+      self.capture(named: name)
+    }
+    assertWarning("venue-full-screen-not-saved-portrait")
+    inLandscapeWhereSupported { _ in assertWarning("venue-full-screen-not-saved-landscape") }
+  }
+
+  /// A return from the background that cannot reach the registry stays on the
+  /// full screen, and Check again brings the broadcast back.
+  func testVenueRegistryProblemKeepsFullScreenAndChecksAgain() throws {
+    try openCheckedVenuePack()
+    app.buttons["Start broadcasting"].tap()
+    assertVenueFullScreen(showing: "remaining")
+
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.venue.registry-off"), 0)
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: UITestWait.timeout))
+    app.activate()
+    let checkAgain = app.buttons["venue.checkSavedPack"]
+    checkAgain.assertHittable()
+    assertVenueFullScreen(showing: "problem")
+    XCTAssertEqual(checkAgain.label, "Check again")
+    XCTAssertTrue(venueText("message").label.hasPrefix("The event record could not be reached."))
+    capture(named: "venue-full-screen-registry-unreachable")
+
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.venue.registry-on"), 0)
+    checkAgain.tap()
+    assertVenueFullScreen(showing: "remaining")
+  }
+
+  private var venueFullScreen: XCUIElement { app.scrollViews["venue.fullScreen"] }
+
+  private func venueText(_ name: String) -> XCUIElement { app.staticTexts["venue.fullScreen.\(name)"] }
+
+  /// Opens Venue broadcast in the Account sheet and checks the saved pack.
+  private func openCheckedVenuePack(_ arguments: [String] = []) throws {
+    let requirement = "Requires a wide window, which shows a venue broadcast on the whole screen"
+    if UITestLayoutLimits.appWindowCannotReach(width: 680) { throw XCTSkip(requirement) }
+    launchToNow(["-beid-venue-saved-flow", "-beid-adaptive-continuity"] + arguments)
+    guard layoutSizeClass() == "regular" else { throw XCTSkip(requirement) }
+    app.buttons["home.account"].assertHittable()
+    app.buttons["home.account"].tap()
+    app.navigationBars["Account"].buttons["Close"].assertHittable()
+    let organizer = app.buttons["Organizer tools"]
+    let list = app.collectionViews.firstMatch
+    for _ in 0..<8 where !organizer.isHittable { list.swipeUp() }
+    organizer.assertHittable()
+    organizer.tap()
+    app.buttons["organizer.venueBroadcast"].assertHittable()
+    app.buttons["organizer.venueBroadcast"].tap()
+    app.buttons["venue.checkSavedPack"].assertHittable()
+    app.buttons["venue.checkSavedPack"].tap()
+    app.buttons["Start broadcasting"].assertHittable()
+  }
+
+  /// The screen fills the window and shows everything above Stop at once.
+  private func assertVenueFullScreen(
+    showing details: String..., file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let stop = app.buttons["Stop broadcasting"]
+    let texts = (["event"] + details + ["bluetooth"]).map(venueText)
+    for element in texts + [stop] { element.assertHittable(file: file, line: line) }
+    let screen = venueFullScreen.frame
+    XCTAssertEqual(screen.width, layoutWidth(), accuracy: 1, "The broadcast fills the window", file: file, line: line)
+    for text in texts {
+      let frame = text.frame
+      XCTAssertTrue(screen.contains(frame), "\(text.identifier) \(frame) in \(screen)", file: file, line: line)
+      XCTAssertLessThanOrEqual(frame.maxY, stop.frame.minY, text.identifier, file: file, line: line)
+    }
+  }
+
   /// A finished DemoEvent creates a matching SelfProofRecord. That record
   /// supports Sealed; no third-party verification or wallet binding follows.
   func testProofDetailStatusReflectsStoredSelfProof() {

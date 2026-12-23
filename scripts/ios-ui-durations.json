@@ -1,5 +1,5 @@
 {
-  "provenance": "Seconds for longest-first scheduling on iPhone 18 Pro, iOS 27.0. For each method use the inclusive 75th percentile of passed xcresult Test Case durations in hosted five-shard runs 48763335491, 48814138074, 48860730414 and 49217987424 (attempt 1), plus available ui-1, ui-4 and ui-5 results from 49300240108 (attempt 3). Round to milliseconds and use the sole sample where necessary. The twenty-three declared iPhone skips get one second each. Project the merged Sensing header and Account sheet methods by summing their weights with testShot_05_Sensing and testAccountPushedScreenUsesNativeBackInTheSameBar respectively. No credit for saved launches. Exclude job overhead. Future unknown methods default to 20 seconds.",
+  "provenance": "Seconds for longest-first scheduling on iPhone 18 Pro, iOS 27.0. For each method use the inclusive 75th percentile of passed xcresult Test Case durations in hosted five-shard runs 48763335491, 48814138074, 48860730414 and 49217987424 (attempt 1), plus available ui-1, ui-4 and ui-5 results from 49300240108 (attempt 3). Round to milliseconds and use the sole sample where necessary. The twenty-eight declared iPhone skips get one second each. Project the merged Sensing header and Account sheet methods by summing their weights with testShot_05_Sensing and testAccountPushedScreenUsesNativeBackInTheSameBar respectively. No credit for saved launches. Exclude job overhead. Future unknown methods default to 20 seconds.",
   "seconds": {
     "BeidUITests/AdaptiveContinuityUITests/testRecordingSurvivesTraitAndWindowChanges": 158.962,
     "BeidUITests/AdaptiveContinuityUITests/testSensingPanelArrangesRadarAndFactsWhileRecording": 1.0,
@@ -37,6 +37,11 @@
     "BeidUITests/BeidIPadLayoutTests/testSensingPanelFollowsTheHeightInLandscape": 1.0,
     "BeidUITests/BeidIPadLayoutTests/testSensingPanelIsLargeInPortrait": 1.0,
     "BeidUITests/BeidIPadLayoutTests/testSensingPanelResizeKeepsTheSessionAndTheClock": 1.0,
+    "BeidUITests/BeidIPadLayoutTests/testVenueBluetoothProblemKeepsFullScreenAndItsSize": 1.0,
+    "BeidUITests/BeidIPadLayoutTests/testVenueBroadcastFillsWideWindowThroughRotationAndResizeUntilStop": 1.0,
+    "BeidUITests/BeidIPadLayoutTests/testVenueBroadcastStartedInNarrowWindowFillsItWhenWideWithLongName": 1.0,
+    "BeidUITests/BeidIPadLayoutTests/testVenuePackThatIsNotSavedIsToldBesideTheRunningBroadcast": 1.0,
+    "BeidUITests/BeidIPadLayoutTests/testVenueRegistryProblemKeepsFullScreenAndChecksAgain": 1.0,
     "BeidUITests/BeidIPadLayoutTests/testWelcomeAndBluetoothDeniedButtonStandsWithinOneGapOfTheText": 1.0,
     "BeidUITests/BeidIPadLayoutTests/testWelcomeAndBluetoothDeniedButtonStaysAtBottomEdgeWhenContentDoesNotFit": 1.0,
     "BeidUITests/BeidIPadLayoutTests/testWelcomeAndBluetoothDeniedKeepButtonAtBottomEdgeInCompactWindow": 20.0,

@@ -38,6 +38,7 @@ private struct StoppedGroupAccessibilityLabel: ViewModifier {
 /// Now owns current participation; Records owns stored records and events.
 struct CollectionHomeView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
   var body: some View {
     homeContent
@@ -46,6 +47,7 @@ struct CollectionHomeView: View {
       }) {
         AccountSheetView()
           .environmentObject(coordinator)
+          .environment(\.windowHasRegularWidth, horizontalSizeClass == .regular)
           .presentationDragIndicator(.visible)
           .tint(DS.Color.actionPrimary)
           .presentationBackground(DS.Color.textPrimary)

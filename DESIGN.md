@@ -985,8 +985,10 @@ Flat 2b rules:
 - **Tabular figures (#629, 2026-09-23):** `Display/Number 40` only. Those
   are the digits that change while someone is watching them, and
   proportional digits make the figure jitter sideways as it counts. DM Mono
-  needs no such setting — it is already monospaced — and no other style
-  displays a live number.
+  needs no such setting: it is already monospaced. Two other live numbers
+  use tabular digits: the numbers of the large Sensing panel (beid#1160), and
+  the remaining time on the full-screen venue broadcast (§11, beid#1162),
+  `Display/52` with monospaced digits set at the call site.
 - **Language (owner decision 2026-09-22, settled item B in D-627):** the
   UI is English-only, so the three families having no Japanese glyphs is
   not a gap. This matches the existing locale policy — target locales are
@@ -1280,7 +1282,9 @@ and [ArrangementView documentation](https://developer.apple.com/documentation/sw
   iOS 26. Toolbar actions use meaningful labels and symbols;
   the Records grouping action must not take the system overflow ellipsis.
 - MUST: Keep sheets as sheets and preserve their presentation owner and path
-  while their size changes. Account and event-code entry use form sizing
+  while their size changes. One exception: a running venue broadcast covers a
+  regular-width window (§11, beid#1162), and its sheet stays open underneath.
+  Account and event-code entry use form sizing
   (`presentationSizing(.form)`) on every supported OS version. The scanner may
   use page sizing. Verify keyboard avoidance and accessibility text.
 - MUST: A resize must preserve the live session and Record identity, advancing
@@ -2481,7 +2485,8 @@ owners. Caps bound readable content; they do not force a pane count.
 | Account, Organizer tools, About sensing, Share diagnostics | Form-sized sheet, same navigation stack, readable rows within 600 pt | Keep modal and nested route; preserve ink treatment and standard dismissal |
 | Privacy policy | Keep the existing external link and system browser presentation | The link is not a native sheet destination; retain the return path to Account |
 | Event-code entry | Form-sized sheet with field and CTA in one keyboard-safe column | Keep entry and validation state; standard cancel action |
-| Venue broadcast / signed serving (#1043) | One readable column inside the form sheet, including on iPad. Keep the verified event, current broadcast permit end, remaining time and reported Bluetooth state before Scan/Paste and technical details. | Keep the same order on iPhone and after rotation or text resizing. The primary action stays outside the scroll view when a pack is checked or a broadcast is requested. |
+| Venue broadcast, setting up (#1043) | One readable column inside the form sheet, including on iPad. Keep the verified event, current broadcast permit end, remaining time and reported Bluetooth state before Scan/Paste and technical details. | Keep the same order on iPhone and after rotation or text resizing. The primary action stays outside the scroll view when a pack is checked or a broadcast is requested. |
+| Venue broadcast, started (#1162) | The whole screen shows the event name, the remaining time or the problem, the reported Bluetooth state and Stop broadcasting; see below | The sheet of the row above. Resizing changes between the two and neither starts nor ends the broadcast |
 | Venue link scanner | Page-sized sheet where supported (not when stacked on the Account form; see below); aspect-fit preview with reserved-region-aware reticle where supported | Keep scanner lifecycle and dismissal across resize; hardware camera checks remain separate |
 
 **Current implementation corrections (baseline `691c9501`).** Records uses
@@ -2583,6 +2588,31 @@ shows the list unless the person had opened the Record. The automatic opening
 pushes nothing and MUST NOT move VoiceOver focus. Compact width, including
 iPhone, is unchanged, and so is Android, whose Records have no side-by-side
 layout.
+
+**Venue broadcast on the whole screen (#1162).** Staff read an unattended iPad
+from a few meters away. From Start until Stop, also while a problem interrupts
+the broadcast, a window of regular width shows a `fullScreenCover` over the
+Account sheet. The sheet and its view model stay below it. The session lasts as
+long as one of the two is shown. Their change may happen in any order, so once
+the session has asked for the full screen it ends when neither has been shown
+for two seconds, or when the route is opened again; before that, leaving the
+sheet ends it at once. The width
+is the window's, passed on by the view that presents Account, because a form
+sheet reports a compact width to its content. The event name uses `Display/60`,
+the remaining time `Display/52`, and the Bluetooth state `Display/Address 34`,
+all at least twice their size in the sheet and leading-aligned within 960
+points. The name wraps and is never cut off; the content is centered vertically
+and scrolls only when it does not fit. A problem has the text of the sheet: its
+title takes the place and the style of the remaining time, and its explanation
+the style of the Bluetooth state. Not saved and Pack refresh failed do not
+interrupt the broadcast, so they stand in that style below the remaining time
+and the Bluetooth state. Stop broadcasting stays below the scrolling content,
+asks for no confirmation as in the sheet, and is the only control that ends the
+broadcast. Check again appears where the sheet shows it for an interrupted
+broadcast. After a problem that ended the broadcast, loading a pack needs Stop
+first. A swipe or a tap elsewhere closes nothing. VoiceOver meets the event
+name first and does not announce the remaining time by itself. Technical
+details, Scan, Paste and Check for pack update stay in the sheet.
 
 **Sheets and state screens (#894).** Account, the event-code sheet
 from Now and Welcome's About sensing sheet use
@@ -3562,6 +3592,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-23 | **Records opens the newest Record beside the list** (beid#1158): in regular width the first Record in the list, or its event in By event, is open from the start; what the person opened or closed comes first (§7, §11). Supersedes the #894 rule in §7 and the §11 table that Records never selects the newest Record by itself. Compact width still starts with the list | Adopted |
 | 2026-12-23 | **Now is one centered group in a wide window** (beid#1159): in regular width, except at accessibility text sizes, all of Now's states are one group of at most 600 points in the middle of the screen, with left-aligned text (§11). The heading uses `display60` in regular width at every text size. **Supersedes** Now's leading column of at most 960 points, and 600 after Stop, from beid#894 in regular width. Two columns were considered and dropped: first-time visitors need one line to read from top to bottom, and the sensing screen is centered too | Adopted |
 | 2026-12-23 | **Sensing panel in two sizes** (beid#1160): with at least 744 points of width and 700 points of height above Stop, the live panel is 696 points wide with a 312-point radar and 52-point numbers; text in it is at least 11 points in every regular-width window (§11). For the live Sensing panel this supersedes the 600-point column, and for its large size the 240-point radar of the 2026-11-24 row "Bounded live-session panels". Compact width is unchanged | Adopted |
+| 2026-12-23 | **A started venue broadcast covers a wide window** (beid#1162): the event, the remaining time or the problem, the Bluetooth state and Stop broadcasting fill the screen in existing Display styles (§11). Setting up stays in the sheet, and compact windows keep it throughout. Supersedes the #1043 rule that Venue broadcast stays inside the form sheet on iPad while it broadcasts. No new token | Adopted |
 | 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 
