@@ -16,6 +16,7 @@ import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.persistence.StoreWriteSerialization
+import org.levarac.beid.persistence.withFolderSync
 import org.levarac.beid.wireProofRecording
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -58,6 +59,20 @@ class ProofRecordWriteFailureTest {
 
         detect(5)
         assertEquals(coordinator.peersVerified(), ProofRecordStore(recordFile).records.single().peersVerified)
+    }
+
+    /** beid#1164: the record is then in the file and in the store, although its save has failed. */
+    @Test
+    fun aRecordWhoseFolderCouldNotBeWrittenIsNotAddedASecondTime() {
+        val bridge = ProofRecordingBridge(store)
+        val proofId = UUID.randomUUID()
+        withFolderSync({ if (it == recordFile.parentFile) throw IOException("folder not written") }) {
+            bridge.onProofCollected(proofId, ScanEventSession("event"), peersVerified = 3)
+        }
+
+        bridge.onPeersVerifiedChanged(proofId, 4)
+
+        assertEquals(4, ProofRecordStore(recordFile).records.single().peersVerified)
     }
 
     @Test

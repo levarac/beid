@@ -11,6 +11,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -20,6 +21,7 @@ import org.levarac.beid.persistence.StoreWriteSerialization
 import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
+import org.levarac.beid.persistence.withFolderSync
 import org.levarac.beid.shared.report.ClosedUnsignedWindow
 import org.levarac.beid.shared.report.UnsentWindowSubmission
 import org.levarac.beid.shared.report.UnsentWindowSubmissionSummary
@@ -653,6 +655,26 @@ class WindowDefinitionTest {
         assertSigned(window(1), CLOSING, definition2)
         assertEquals(1, observationFiles().size)
         assertEquals(1, signer.signatureCount)
+    }
+
+    /** beid#1164: until then, a power loss could take the stored window back. */
+    @Test
+    fun theDraftOfAStoredWindowIsDroppedOnlyAfterItsFolderIsWritten() {
+        registry.error = "timeout"
+        val phone = Phone()
+        withFolderSync({ if (it == closedWindowFolder) throw IOException("folder not written") }) {
+            phone.closeWindowAt(CLOSING)
+            assertEquals(listOf(window(1)), waiting(), "the renamed file stays")
+            phone.drain.close()
+
+            assertFailsWith<IOException> { Phone().recover() }
+            assertTrue(draftFile.exists())
+        }
+
+        Phone().recover()
+
+        assertFalse(draftFile.exists())
+        assertEquals(CLOSING, closedWindow().observedAtEpochSeconds)
     }
 
     @Test

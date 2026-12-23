@@ -1,10 +1,8 @@
 package org.levarac.beid.persistence
 
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -107,8 +105,14 @@ internal class ReportProofLinkStore(
                 }
             }
         }.toString().toByteArray(Charsets.UTF_8)
-        writeFile(file, encoded)
-        // Publish memory only after the atomic durable write succeeds.
+        try {
+            writeFile(file, encoded)
+        } catch (error: FolderNotSyncedException) {
+            // Only the folder could not be written. The file has the new link, and the next one must not drop it.
+            proofByWindow[windowId] = proofId
+            throw error
+        }
+        // Memory follows the file, here and above. Any other failed write changes neither.
         proofByWindow[windowId] = proofId
     }
 
@@ -119,30 +123,21 @@ internal class ReportProofLinkStore(
     companion object {
         fun defaultFile(filesDir: File): File = File(filesDir, "report-proof-links.json")
 
-        /** Same staged-write, fsync, atomic-rename sequence as JsonRecordFileStore. */
+        /** The same replacement as in the other stores, with a folder of its own for the temporary file. */
         private fun atomicWrite(file: File, bytes: ByteArray) {
             val parent = file.absoluteFile.parentFile ?: throw IOException("Link directory is unavailable")
             if (!parent.isDirectory && !parent.mkdirs()) throw IOException("Link directory is unavailable")
             // Exclude in-progress bytes too: backup rules cannot name random sibling temp files.
             val staging = File(parent, "report-proof-links-staging")
             if (!staging.isDirectory && !staging.mkdirs()) throw IOException("Link staging directory is unavailable")
-            val temporary = File.createTempFile("links-", ".tmp", staging)
             try {
-                FileOutputStream(temporary).use { output ->
-                    output.write(bytes)
-                    output.fd.sync()
-                }
-                Files.move(
-                    temporary.toPath(), file.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
-                )
+                DurableFiles.replace(file, bytes, temporaryPrefix = "links-", temporaryDirectory = staging)
             } finally {
                 // Cleanup must not turn a successful rename into a reported write failure.
                 try {
-                    temporary.delete()
                     staging.delete()
                 } catch (_: Exception) {
-                    // Both paths remain excluded from backup even if cleanup fails.
+                    // The folder remains excluded from backup even if cleanup fails.
                 }
             }
         }

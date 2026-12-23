@@ -2,15 +2,12 @@ package org.levarac.beid.persistence
 
 import android.util.Log
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -293,8 +290,9 @@ internal class JsonRecordFileStore<T>(
         class Unreadable(val error: Exception) : FileRead<Nothing>
     }
 
-    // Publish memory only after the atomic durable write succeeds. A failed
-    // write must leave retries reading the last persisted state.
+    // Memory follows the file. A write that fails before its rename changes
+    // neither, so a retry starts from the last persisted state. A write that
+    // fails only at its folder has changed the file, and changes memory too.
     private fun save(updated: List<T>) {
         synchronized(pathLock) { saveLocked(updated) }
     }
@@ -312,26 +310,12 @@ internal class JsonRecordFileStore<T>(
             throw IOException("Unable to create directory ${parent.path}")
         }
 
-        val temporary = File.createTempFile("${file.name}.", ".tmp", parent)
         try {
-            FileOutputStream(temporary).use { output ->
-                output.write(text.toByteArray(Charsets.UTF_8))
-                output.fd.sync()
-            }
-            try {
-                Files.move(
-                    temporary.toPath(),
-                    file.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (error: AtomicMoveNotSupportedException) {
-                throw IOException("Record store does not support atomic replacement", error)
-            }
-        } finally {
-            if (temporary.exists()) {
-                temporary.delete()
-            }
+            DurableFiles.replace(file, text.toByteArray(Charsets.UTF_8))
+        } catch (error: FolderNotSyncedException) {
+            // The file has the new rows. The next change must not drop them.
+            records = updated
+            throw error
         }
     }
 

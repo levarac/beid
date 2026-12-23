@@ -630,9 +630,9 @@ class JsonRecordFileStoreTest {
             leftover.readText(),
         )
 
-        // A valid main file next to the leftover loads normally.
+        // The first save deletes the leftover, and the valid main file loads normally.
         store.addRecord(TestRecord("a", 1))
+        assertFalse(leftover.exists())
         assertEquals(listOf(TestRecord("a", 1)), store(file, neverMoved).records)
-        assertTrue(leftover.exists())
     }
 }

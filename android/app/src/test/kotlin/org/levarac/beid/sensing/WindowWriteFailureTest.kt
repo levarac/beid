@@ -7,6 +7,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -21,6 +22,7 @@ import org.levarac.beid.persistence.StoreWriteSerialization
 import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
+import org.levarac.beid.persistence.withFolderSync
 import org.levarac.beid.wireProofRecording
 
 /**
@@ -44,6 +46,7 @@ class WindowWriteFailureTest {
     private val submissionRecordWrites = FaultyWrites()
     private val signer = Signer()
     private var drainTriggers = 0
+    private val observationFolder = directory.resolve("observations")
 
     @Test
     fun aFailedDraftWriteIsIgnoredAndTheSameWindowIsSignedAndSaved() {
@@ -146,6 +149,85 @@ class WindowWriteFailureTest {
         relaunch()
         assertEquals(listOf(FIRST_WINDOW), savedWindows())
         assertNull(draft())
+    }
+
+    /** beid#1164, and the same for the four tests below. */
+    @Test
+    fun theDraftIsDroppedOnlyAfterTheObservationAndItsFolderAreWritten() {
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+        val seen = mutableListOf<Pair<List<String>, Boolean>>()
+
+        withFolderSync({ if (it == observationFolder) seen += savedWindows() to draftFile.exists() }) {
+            assertTrue(accumulator.close())
+        }
+
+        assertEquals(listOf(listOf(FIRST_WINDOW) to true), seen)
+        assertNull(draft())
+    }
+
+    @Test
+    fun anObservationWhoseFolderCannotBeWrittenKeepsItsDraftUntilTheFolderIsWritten() {
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+
+        withFolderSync({ if (it == observationFolder) throw IOException("folder not written") }) {
+            assertTrue(accumulator.close(), "the session must be able to end")
+            assertEquals(listOf(FIRST_WINDOW), savedWindows(), "the renamed file stays")
+            assertEquals(0, drainTriggers)
+            assertFailsWith<IOException> { relaunch() }
+        }
+        assertNotNull(draft())
+
+        relaunch()
+        assertEquals(listOf(FIRST_WINDOW), savedWindows())
+        assertEquals(1, signer.signed.size, "the saved observation counts and is not signed again")
+        assertNull(draft())
+    }
+
+    @Test
+    fun theDraftStaysUntilTheFolderAboveTheObservationFolderIsWritten() {
+        assertTrue(observationFolder.mkdirs(), "as after a process that ended right after creating it")
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+
+        withFolderSync({ if (it == directory) throw IOException("folder not written") }) {
+            assertTrue(accumulator.close(), "the session must be able to end")
+        }
+        assertEquals(emptyList(), savedWindows())
+        assertNotNull(draft())
+
+        relaunch()
+        assertEquals(listOf(FIRST_WINDOW), savedWindows())
+        assertNull(draft())
+    }
+
+    /** The ledger file then has a revision that the accumulator does not know, and the next window uses its number. */
+    @Test
+    fun aLedgerWhoseFolderCannotBeWrittenGivesUpTheWindowAndTheNextOneIsSaved() {
+        val accumulator = accumulator()
+
+        withFolderSync({ if (it == directory) throw IOException("folder not written") }) {
+            accumulator.detect(FIRST_ENIN, PEER_ONE)
+        }
+        assertEquals(1L, ledgerRevision(), "the renamed file stays")
+        accumulator.detect(NEXT_ENIN, PEER_TWO)
+        assertTrue(accumulator.close())
+
+        assertOnlyTheNextWindowIsSaved()
+        assertEquals(2L, ledgerRevision(), "only the next window was opened and closed")
+    }
+
+    @Test
+    fun aTemporaryObservationOfAnEarlierProcessIsDeletedBeforeTheFirstOne() {
+        assertTrue(observationFolder.mkdirs())
+        observationFolder.resolve("observation-1.tmp").writeText("left behind")
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+
+        assertTrue(accumulator.close())
+
+        assertEquals(listOf("cose"), observations().map { it.extension })
     }
 
     /** There is one draft file, so a given-up window's draft lasts until the next window writes its own. */

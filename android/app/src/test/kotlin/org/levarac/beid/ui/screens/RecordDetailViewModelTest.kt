@@ -1,12 +1,14 @@
 package org.levarac.beid.ui.screens
 
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -18,6 +20,9 @@ import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
+import org.levarac.beid.persistence.SessionAggregateSnapshotStore
+import org.levarac.beid.persistence.withFolderSync
+import org.levarac.beid.sensing.AggregationRuntime
 
 /**
  * Unit tests for [RecordDetailViewModel] against a real [ProofRecordStore]
@@ -88,5 +93,45 @@ class RecordDetailViewModelTest {
         testDispatcher.scheduler.advanceUntilIdle()
 
         assertEquals(true, viewModel.record.value?.hasSelfProof)
+    }
+
+    /** beid#1164: the app completes a record from its backup after the page was opened. */
+    @Test
+    fun anOpenPageShowsTheSensedDevicesOnceTheyAreSavedAlthoughTheRecordDoesNotChange() = runTest {
+        val store = store()
+        val target = record("TARGET")
+        store.add(target)
+        val aggregates = SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(tempFolder.root))
+        val viewModel = RecordDetailViewModel(store, target.id, aggregates)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertNull(viewModel.aggregate.value)
+
+        val sensed = AggregationRuntime()
+        repeat(3) { sensed.recordObservation(7, "peer-$it", "device-$it") }
+        aggregates.persist(target.id, sensed.snapshotAggregate()())
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(3, viewModel.aggregate.value?.deviceCount)
+        assertEquals(target, viewModel.record.value)
+    }
+
+    /** The save after it finds the row in the store and writes nothing. */
+    @Test
+    fun anOpenPageShowsDevicesWhoseFolderCouldNotBeWrittenAtFirst() = runTest {
+        val proofId = UUID.randomUUID()
+        val aggregates = SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(tempFolder.root))
+        val viewModel = RecordDetailViewModel(store(), proofId, aggregates)
+        testDispatcher.scheduler.advanceUntilIdle()
+        val sensed = AggregationRuntime()
+        sensed.recordObservation(7, "peer", "device")
+        val aggregate = sensed.snapshotAggregate()()
+
+        withFolderSync({ if (it == tempFolder.root) throw IOException("folder not written") }) {
+            assertFailsWith<IOException> { aggregates.persist(proofId, aggregate) }
+        }
+        aggregates.persist(proofId, aggregate)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(1, viewModel.aggregate.value?.deviceCount)
     }
 }

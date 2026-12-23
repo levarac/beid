@@ -86,7 +86,8 @@ class ProofRecordingBridge(
         unsavedPeersVerified = peersVerified
         val firstSave = unsavedRecord?.takeIf { it.id == proofId }
         try {
-            if (firstSave != null) {
+            // The store already has the record when only its folder could not be written.
+            if (firstSave != null && proofRecordStore.recordForId(proofId) == null) {
                 proofRecordStore.add(firstSave.copy(peersVerified = peersVerified))
             } else {
                 proofRecordStore.updatePeersVerified(proofId, peersVerified)

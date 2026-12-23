@@ -1,6 +1,7 @@
 package org.levarac.beid.sensing
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.time.Instant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -14,6 +15,7 @@ import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.persistence.SessionAggregateSnapshotStore
 import org.levarac.beid.persistence.SessionCheckpointStore
+import org.levarac.beid.persistence.withFolderSync
 import org.levarac.beid.wireProofRecording
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -264,6 +266,62 @@ class EventJoinCoordinatorSessionCheckpointTest {
         assertTrue(SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory)).proofIds().isEmpty())
     }
 
+    /** beid#1164: in the other order, a power loss could keep the deletion and lose the record. */
+    @Test
+    fun leavingDeletesTheCheckpointOnlyAfterTheRecordAndItsFolderAreWritten() = runTest {
+        val directory = Files.createTempDirectory("checkpoint-folder-order").toFile()
+        val live = recording(directory)
+        val checkpoints = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
+        val seen = mutableListOf<Pair<Boolean, Boolean>>()
+
+        withFolderSync({ folder ->
+            if (folder == directory) {
+                val record = ProofRecordStore(ProofRecordStore.defaultFile(directory)).records.single()
+                seen += record.hasSelfProof to checkpoints.proofIds().isNotEmpty()
+            }
+        }) { live.leaveEvent() }
+
+        assertEquals(true to true, seen.firstOrNull { (signed, _) -> signed },
+            "when the folder is written, the final record must be renamed and the checkpoint must still exist")
+        assertTrue(checkpoints.proofIds().isEmpty())
+        live.dispose()
+    }
+
+    @Test
+    fun aRecordWhoseFolderCannotBeWrittenKeepsTheCheckpointAndTheNextLaunchLeavesOneRecord() = runTest {
+        val directory = Files.createTempDirectory("checkpoint-folder-failure").toFile()
+        val live = recording(directory)
+        val checkpoints = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
+        val proofId = checkpoints.proofIds().single()
+
+        // Everything before the signed record is written, so that its own failure is the only one.
+        withFolderSync({
+            if (it == directory && ProofRecordStore(ProofRecordStore.defaultFile(directory)).records.single().hasSelfProof) {
+                throw IOException("folder not written")
+            }
+        }) { live.leaveEvent() }
+        live.dispose()
+        assertTrue(ProofRecordStore(ProofRecordStore.defaultFile(directory)).records.single().hasSelfProof, "the renamed file stays")
+        val saved = selfProofs(directory).records.single()
+        assertEquals(listOf(proofId), checkpoints.proofIds())
+
+        // Storage objects of its own, as after a real relaunch.
+        val cryptography = FakeSensingCryptography()
+        val relaunched = coordinator(
+            directory, cryptography = cryptography, checkpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
+        )
+        relaunched.drainPendingSubmissionsOnForeground()
+        runCurrent()
+        relaunched.dispose()
+        assertEquals(listOf(saved), selfProofs(directory).records)
+        assertTrue(cryptography.calls.none { it is FakeSensingCryptography.Call.SignSelfProof })
+        val record = ProofRecordStore(ProofRecordStore.defaultFile(directory)).records.single()
+        assertEquals(proofId, record.id)
+        assertTrue(record.hasSelfProof)
+        assertEquals(3, snapshots(directory).snapshot(proofId)?.observationCount)
+        assertTrue(checkpoints.proofIds().isEmpty())
+    }
+
     @Test
     fun unreadableCheckpointIsPreservedAndCanBeRetriedAfterRepair() = runTest {
         val directory = Files.createTempDirectory("corrupt-session-checkpoint").toFile()
@@ -328,6 +386,7 @@ class EventJoinCoordinatorSessionCheckpointTest {
         registry: FakeNearbyEventRegistry = FakeNearbyEventRegistry(),
         cryptography: FakeSensingCryptography = FakeSensingCryptography(),
         clockOffsetMillis: Long = 0L,
+        checkpointRuntimeOwner: SessionCheckpointRuntimeOwner = ProcessSessionCheckpointRuntimeOwner,
     ) = EventJoinCoordinator(
         engine = engine,
         nowEpochMillis = {
@@ -340,6 +399,7 @@ class EventJoinCoordinatorSessionCheckpointTest {
         bindingRecordStore = BindingRecordStore(BindingRecordStore.defaultFile(directory)),
         ledgerFilesDir = directory,
         checkpointDispatcher = StandardTestDispatcher(testScheduler),
+        checkpointRuntimeOwner = checkpointRuntimeOwner,
     )
 }
 

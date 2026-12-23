@@ -1,13 +1,11 @@
 package org.levarac.beid.sensing
 
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlin.math.ceil
 import org.levarac.beid.persistence.ClosedUnsignedWindowStore
+import org.levarac.beid.persistence.DurableFiles
 import org.levarac.beid.persistence.ReportProofLinkStore
 import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.persistence.SubmissionRecordStore
@@ -1258,28 +1256,10 @@ internal class WindowObservationAccumulator(
             throw IOException("Unable to create the observation directory")
         }
         val destination = observationDirectory.resolve("$windowIdHex--$digest.cose")
-        if (destination.exists()) {
-            check(destination.readBytes().contentEquals(bytes))
-            return@serialized
-        }
-        val temporary = File.createTempFile("observation-", ".tmp", observationDirectory)
-        try {
-            // On the disk before the move: the draft or the stored window,
-            // which is the only other copy, is deleted afterwards.
-            FileOutputStream(temporary).use { output ->
-                output.write(bytes)
-                output.fd.sync()
-            }
-            Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } finally {
-            // A temp left behind by a failed write is never collected by
-            // anything, and this method now has one more caller than it did.
-            // Harmless in itself — relaunch reconciliation filters on the
-            // `.cose` extension, so a stray `.tmp` cannot brick startup — but
-            // the draft store already cleans up after itself and there is no
-            // reason this should not.
-            if (temporary.exists()) temporary.delete()
-        }
+        if (destination.exists()) check(destination.readBytes().contentEquals(bytes))
+        // On the storage when this returns: the draft or the stored window,
+        // which is the only other copy, is deleted afterwards.
+        DurableFiles.replace(destination, bytes, temporaryPrefix = "observation-")
     }
 
     /**
@@ -1395,9 +1375,12 @@ internal class WindowObservationAccumulator(
         if (submissionRecordStore.recordFor(draft.windowId) == null) {
             submissionRecordStore.add(submissionRecord(draft.windowId, draft.eventIdHex, definition = null))
         }
-        if (closedWindowStore.load(draft.windowId) != null) {
+        closedWindowStore.load(draft.windowId)?.let { stored ->
             // The previous process died after storing the closed window and
             // before dropping the draft. The stored one has the closing time.
+            // It is stored again, because that process may have ended before
+            // the folder was written.
+            closedWindowStore.persist(stored)
             draftStore.clear()
             return
         }
@@ -1472,9 +1455,15 @@ internal class WindowObservationAccumulator(
         return WindowDefinition(digestHex, validFrom..validUntil, configuration = null)
     }
 
+    /**
+     * Writes the folder before it answers with a digest. The save of that file
+     * may have failed or been interrupted after its rename, and the callers
+     * delete the other copy of the window.
+     */
     private fun durableArtifactDigestFor(windowId: String): String? =
         observationDirectory.listFiles().orEmpty()
             .firstOrNull { it.isFile && it.name.startsWith("$windowId--") && it.extension == "cose" }
+            ?.also { DurableFiles.syncDirectory(observationDirectory) }
             ?.name?.removePrefix("$windowId--")?.removeSuffix(".cose")
 
     /**
