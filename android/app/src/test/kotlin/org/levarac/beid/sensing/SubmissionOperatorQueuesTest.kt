@@ -147,7 +147,7 @@ class SubmissionOperatorQueuesTest {
     fun aFailingRegistryReadHoldsBackOnlyItsOwnEvent() {
         val asked = mutableListOf<String>()
         val phone = Phone(
-            resolver = SubmissionConfigurationResolver { eventId, completion ->
+            resolver = SubmissionConfigurationResolver { eventId, _, completion ->
                 asked += eventId
                 completion(
                     if (eventId == EVENT_A) {
@@ -175,7 +175,7 @@ class SubmissionOperatorQueuesTest {
         serverA.unavailable = true
         val asked = mutableListOf<String>()
         val phone = Phone(
-            resolver = SubmissionConfigurationResolver { eventId, completion ->
+            resolver = SubmissionConfigurationResolver { eventId, _, completion ->
                 asked += eventId
                 completion(resolved(contextA))
             },
@@ -199,7 +199,7 @@ class SubmissionOperatorQueuesTest {
         serverA.unavailable = true
         val asked = mutableListOf<String>()
         val phone = Phone(
-            resolver = SubmissionConfigurationResolver { eventId, completion ->
+            resolver = SubmissionConfigurationResolver { eventId, _, completion ->
                 asked += eventId
                 completion(eventBAtServerA())
             },
@@ -226,7 +226,7 @@ class SubmissionOperatorQueuesTest {
     fun aReportThatCannotBePutBackIsNotSent() {
         serverA.unavailable = true
         val phone = Phone(
-            resolver = SubmissionConfigurationResolver { _, completion ->
+            resolver = SubmissionConfigurationResolver { _, _, completion ->
                 ledgerWrites.failing = true
                 completion(eventBAtServerA())
             },
@@ -251,7 +251,7 @@ class SubmissionOperatorQueuesTest {
     fun aResumedReportWaitsBehindAnOlderReportOfItsOperator() {
         serverA.unavailable = true
         val phone = Phone(
-            resolver = SubmissionConfigurationResolver { _, completion ->
+            resolver = SubmissionConfigurationResolver { _, _, completion ->
                 ledgerWrites.failing = true
                 completion(eventBAtServerA())
             },
@@ -284,15 +284,17 @@ class SubmissionOperatorQueuesTest {
     @Test
     fun anAcceptedReportStillNamesTheOperatorOfItsEvent() {
         var registryFails = true
-        val phone = Phone(
-            resolver = SubmissionConfigurationResolver { _, completion ->
-                completion(
-                    if (registryFails) SubmissionConfigurationResolution.RetryableFailure("timeout") else resolved(contextA),
-                )
-            },
-        )
-        phone.closeWindow(contextA)
+        val resolver = SubmissionConfigurationResolver { _, _, completion ->
+            completion(
+                if (registryFails) SubmissionConfigurationResolution.RetryableFailure("timeout") else resolved(contextA),
+            )
+        }
+        val previous = Phone(resolver = resolver)
+        previous.closeWindow(contextA)
         waitUntil { accepted(FIRST) && inFlightCount() == 0 }
+        previous.drain.close()
+        // A new process. The old one remembers the operator from its join and would not ask (beid#1150).
+        val phone = Phone(resolver = resolver)
         phone.closeWindow(contextA.copy(submissionConfiguration = null))
         waitUntil { waitingTimes() == listOf(START + BACKOFF) && time.pending == listOf(START + BACKOFF) }
 
@@ -607,6 +609,7 @@ class SubmissionOperatorQueuesTest {
                 eventCode = eventCode,
                 eventIdHex = eventId,
                 eventDefinitionDigestHex = DEFINITION_DIGEST,
+                definitionPeriod = 1_700_000_000L..1_900_000_000L,
                 participantCommitmentHex = "ab".repeat(32),
                 submissionConfiguration = configuration,
             )

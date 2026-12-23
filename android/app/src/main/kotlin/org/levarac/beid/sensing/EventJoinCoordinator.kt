@@ -894,6 +894,7 @@ class EventJoinCoordinator internal constructor(
                 eventCode = context.joinCode,
                 eventIdHex = context.eventIdHex,
                 eventDefinitionDigestHex = context.definitionHashHex,
+                definitionPeriod = context.definitionValidFromEpochSeconds..context.definitionValidUntilEpochSeconds,
                 // Both join paths derive settings from the definition verified
                 // for this join. The writer persists them when the window opens.
                 submissionConfiguration = definition?.let {

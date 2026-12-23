@@ -161,7 +161,7 @@ class EventJoinCoordinatorWindowLedgerTest {
         val directory = Files.createTempDirectory("window-config-destroy").toFile()
         val ledgerFile = directory.resolve("ledger.snapshot")
         val accumulator = WindowObservationAccumulator(
-            context = { WindowObservationContext("event", "21".repeat(32), "22".repeat(32), "ab".repeat(32)) },
+            context = { WindowObservationContext("event", "21".repeat(32), "22".repeat(32), 1_700_000_000L..1_900_000_000L, "ab".repeat(32)) },
             cryptography = FakeSensingCryptography(
                 eventSigningPublicKeyResult = PUBLIC_KEY.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
                 signWindowReportResult = SensingRecoverableSignature(

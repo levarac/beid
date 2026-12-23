@@ -45,6 +45,21 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
      */
     fun add(record: SubmissionRecord) = store.addRecord(record)
 
+    /**
+     * Writes [record] in place of the one from the opening of its window, or
+     * adds it. Only for a window that is not signed yet, whose definition can
+     * turn out to be another one than at the opening (beid#1150). `false`
+     * when this file cannot be read and therefore nothing is written.
+     */
+    fun replaceBeforeSigning(record: SubmissionRecord): Boolean {
+        val replaced = store.updateRecord(
+            predicate = { it.windowId == record.windowId },
+            transform = { record },
+        )
+        if (!replaced) store.addRecord(record)
+        return recordFor(record.windowId) == record
+    }
+
     /** Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance. */
     fun recordAcceptance(windowId: String, acceptanceReceiptHex: String): Boolean =
         store.updateRecord(

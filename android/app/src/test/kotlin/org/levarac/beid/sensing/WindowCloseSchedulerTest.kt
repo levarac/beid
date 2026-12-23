@@ -35,7 +35,7 @@ class WindowCloseSchedulerTest {
         var now = 1_800_000_060.0
         val runtime = owner.acquire(directory, cryptography, { now })
         try {
-            runtime.updateContext(WindowObservationContext("event", "21".repeat(32), "22".repeat(32), "ab".repeat(32)))
+            runtime.updateContext(WindowObservationContext("event", "21".repeat(32), "22".repeat(32), 1_700_000_000L..1_900_000_000L, "ab".repeat(32)))
             runtime.accumulator.observe(6_000_000, PEER, REPORTER, recording = true)
 
             // The closing time has come, and the wait of 30 seconds has not ended.

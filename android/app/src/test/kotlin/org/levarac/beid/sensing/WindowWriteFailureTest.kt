@@ -402,7 +402,7 @@ class WindowWriteFailureTest {
     ): WindowObservationAccumulator {
         val ids = ArrayDeque(listOf(FIRST_WINDOW, NEXT_WINDOW))
         return WindowObservationAccumulator(
-            context = { WindowObservationContext(eventCode, "21".repeat(32), "22".repeat(32), "ab".repeat(32)) },
+            context = { WindowObservationContext(eventCode, "21".repeat(32), "22".repeat(32), 1_700_000_000L..1_900_000_000L, "ab".repeat(32)) },
             cryptography = signer,
             ledgerStore = UnsentWindowLedgerStore(ledgerFile).also { it.serialization = ledgerWrites },
             draftStore = WindowObservationDraftStore(draftFile).also { it.serialization = draftWrites },

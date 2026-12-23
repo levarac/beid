@@ -10,6 +10,7 @@ internal enum class RecordWriteKind(val label: String) {
     WINDOW_LEDGER("window_ledger"),
     SIGNED_OBSERVATION("signed_observation"),
     SUBMISSION_RECORD("submission_record"),
+    CLOSED_WINDOW("closed_window"),
 }
 
 /**

@@ -146,20 +146,46 @@ a report that waited behind an older one.
 
 Android builds the operator key in `submissionOperatorInput`: the origin of the
 submission endpoint, as on iOS. A window without an endpoint takes the one that
-another window of the same event has, also an accepted or stopped one, or else
-its event ID. When the registry then names an operator for which an older report
-waits, the drain puts the report back with `putBackUnsentWindowSubmission`
-before anything is sent.
+another window of the same event and definition has, also an accepted or stopped
+one, or else its event ID. When the registry then names an operator for which an
+older report waits, the drain puts the report back with
+`putBackUnsentWindowSubmission` before anything is sent.
 
 The process can end between saving the configuration and putting the report
 back. The drain therefore makes the same check for a report it resumes after a
 restart. That report may already have been posted, so it waits through
 `markUnsentWindowSubmissionRetryable`, and the receipt lookup before the next
-POST stays. One case remains: while the address for an event was never learned,
-a later report of another event can reach the same operator first.
+POST stays. One case remains: while the address for a definition was never
+learned, a later report of another one can reach the same operator first.
 
 The drain keeps one timer, for the earliest time at which a waiting report can
 start. It plans the timer again whenever it finds nothing to start, which
 includes the end of every submission. A ledger that is full
 (`ledger_capacity_exceeded`) is handled like one that cannot be written: the
 window or the result is kept, and the timer is still set.
+
+## Update (beid#1150): a window is signed with the definition of its closing time
+
+A window used to be signed with the definition of the join, also after the
+period of that definition. Now the definition in force at the closing time
+signs it. When the server could not be learned at the join, the period is still
+known, so the window is signed at once and its record stays unresolved.
+
+If no known definition covers the closing time, the window is stored unsigned
+in `closed-unsigned-windows-v1/` with that time. Its ledger row stays open, so
+it is neither sent nor counted. The registry is asked for the definition when a
+window closes, when the app starts or comes to the foreground, and when a
+report is sent again. The late signature carries the stored closing time.
+
+The registry can answer that it has no definition for that time. In the first
+hour after a window closed the app asks at most every ten minutes, after that
+at most once an hour, after a restart at once. A question that fails counts
+too, once the registry has given that answer for the window. A session left on
+for eight hours after the end of its event therefore causes at most about 810
+requests. A question for every waiting window at every occasion would be about
+4,700.
+
+`WindowObservationSubmissionDrain` asks for the operator of an unresolved
+record with the time in the signed observation instead of the current time. It
+accepts only the definition whose digest the observation names. Another digest
+holds the artifact as described above.

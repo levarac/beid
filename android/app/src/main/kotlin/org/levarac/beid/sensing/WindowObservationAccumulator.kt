@@ -1,11 +1,13 @@
 package org.levarac.beid.sensing
 
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlin.math.ceil
+import org.levarac.beid.persistence.ClosedUnsignedWindowStore
 import org.levarac.beid.persistence.ReportProofLinkStore
 import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.persistence.SubmissionRecordStore
@@ -16,17 +18,23 @@ import org.levarac.beid.persistence.StoreWriteSerialization
 import org.levarac.beid.persistence.DirectStoreWrites
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.shared.event.eventJoinFailureReasonForRegistryErrorCode
+import org.levarac.beid.shared.report.ClosedUnsignedWindow
 import org.levarac.beid.shared.report.UnsentWindowLedger
 import org.levarac.beid.shared.report.UnsentWindowLedgerTransition
 import org.levarac.beid.shared.report.UnsentWindowSubmission
+import org.levarac.beid.shared.report.WindowObservationDraft
 import org.levarac.beid.shared.report.addPersistedUnsentWindowObservationForRecovery
 import org.levarac.beid.shared.report.addWindowObservationDraftRpid
 import org.levarac.beid.shared.report.closeUnsentWindow
 import org.levarac.beid.shared.report.confirmUnsentWindowLedgerPersistence
+import org.levarac.beid.shared.report.createClosedUnsignedWindow
 import org.levarac.beid.shared.report.createUnsentWindowObservationRecoveryInput
 import org.levarac.beid.shared.report.createUnsentWindowLedger
 import org.levarac.beid.shared.report.createWindowObservationDraft
+import org.levarac.beid.shared.report.finalClosedUnsignedWindow
 import org.levarac.beid.shared.report.hasOlderWaitingReport
+import org.levarac.beid.shared.report.isDefinitionQuestionDue
+import org.levarac.beid.shared.report.knownDefinitionCoversWindow
 import org.levarac.beid.shared.report.markUnsentWindowSubmissionRetryable
 import org.levarac.beid.shared.report.markUnsentWindowSubmissionTerminal
 import org.levarac.beid.shared.report.openUnsentWindow
@@ -36,9 +44,12 @@ import org.levarac.beid.shared.report.reconcileUnsentWindowLedgerAfterRelaunch
 import org.levarac.beid.shared.report.recordUnsentWindowSubmissionAcceptance
 import org.levarac.beid.shared.report.retryNotBeforeEpochMilliseconds as sharedRetryNotBeforeEpochMilliseconds
 import org.levarac.beid.shared.report.resumeUnsentWindowSubmissionAfterRestore
+import org.levarac.beid.shared.report.windowDefinitionDecision
+import org.levarac.beid.shared.report.windowObservedAtEpochSeconds
 import org.levarac.parallax.observation.InvalidObservationSignatureException
 import org.levarac.parallax.observation.ObservationPreparationResult
 import org.levarac.parallax.observation.PreparedObservationV1
+import org.levarac.parallax.observation.SignedObservationV1
 import org.levarac.parallax.observation.createMutualSensingWindowEvidence
 import org.levarac.parallax.observation.prepareMutualSensingObservation
 import org.levarac.parallax.submission.SubmissionOperatorConfiguration
@@ -57,23 +68,60 @@ internal fun submissionConfigurationResolutionForRegistryResult(
     else -> SubmissionConfigurationResolution.PermanentlyUnusable(errorCode)
 }
 
+/** One definition of an event, with everything a window needs from it (beid#1150). */
+internal data class WindowDefinition(
+    val digestHex: String,
+    /** The first and the last second of its period; both belong to it. */
+    val period: LongRange,
+    /** `null` when only the period and the digest are known, because the server could not be learned at the join. */
+    val configuration: SubmissionOperatorConfiguration?,
+)
+
+/** What [WindowObservationAccumulator.signClosedWindow] came to. */
+internal sealed interface ClosedWindowStep {
+    /** The window has its signature and is in the queue. */
+    data object Signed : ClosedWindowStep
+
+    /** No known definition covers its closing time. */
+    data class NeedsDefinition(val question: WindowDefinitionQuestion) : ClosedWindowStep
+
+    /**
+     * Nothing changed now. The window is final, or its next question is not
+     * due yet, or a key or the storage failed and the next occasion tries again.
+     */
+    data object Kept : ClosedWindowStep
+}
+
 internal data class WindowObservationContext(
     val eventCode: String,
     val eventIdHex: String,
     val eventDefinitionDigestHex: String,
+    /**
+     * The first and the last second of the period of
+     * [eventDefinitionDigestHex]; both belong to it. The join verified it on
+     * either path. A window that closes later needs another definition.
+     */
+    val definitionPeriod: LongRange,
     val participantCommitmentHex: String? = null,
     /**
-     * The submission configuration this window's artifact must POST under,
-     * derived once at join time from a verified Event Definition — beid#525.
-     * `null` when no verified definition was available (the nearby-card-tap
-     * join path today; see `docs/checkpoints/android-submission-drain.md`),
-     * in which case the artifact this window produces is held rather than
-     * guessed at, per beid#525's design decision: never submit under a
-     * different event's configuration, and never fall back to whatever
-     * event happens to be currently joined.
+     * Where and under which key an observation signed with
+     * [eventDefinitionDigestHex] is sent (beid#525). `null` when the server
+     * could not be learned at the join, which can happen after a nearby join.
+     * The window is signed all the same, and the drain asks for the operator
+     * of exactly that definition later. It is never sent under the
+     * configuration of another event or of another definition.
      */
     val submissionConfiguration: SubmissionOperatorConfiguration? = null,
-)
+) {
+    val definition: WindowDefinition
+        get() = WindowDefinition(eventDefinitionDigestHex, definitionPeriod, submissionConfiguration)
+
+    fun with(definition: WindowDefinition): WindowObservationContext = copy(
+        eventDefinitionDigestHex = definition.digestHex,
+        definitionPeriod = definition.period,
+        submissionConfiguration = definition.configuration,
+    )
+}
 
 /**
  * Distinguishes a submission emission this process can prove was never
@@ -128,9 +176,9 @@ internal class WindowObservationRuntime internal constructor(
         submissionDrain.resumeAfterRestore()
     }
 
-    /** Triggers the submission drain for whatever the ledger already has queued — beid#525's "after a window's durable close" / "on foreground resume" triggers. */
+    /** The "on foreground resume" occasion; see [WindowObservationSubmissionDrain.start]. */
     fun drainPendingSubmissions() {
-        submissionDrain.drain()
+        submissionDrain.start()
     }
 }
 
@@ -153,12 +201,12 @@ internal class WindowObservationRuntimeOwner(
         submissionClient: org.levarac.parallax.submission.SubmissionClient =
             org.levarac.parallax.submission.createSubmissionClient(),
         /**
-         * beid#525's nearby-join gap: when a window's join-time context
-         * carried no verified Event Definition (the nearby-card-tap join
-         * path), the drain resolves one fresh, by event id, through this
-         * same registry seam [EventJoinCoordinator] already holds for its
-         * own join gate. `null` means no such capability — every affected
-         * artifact stays held.
+         * Answers which definition of an event is in force at a given time,
+         * through the same registry seam [EventJoinCoordinator] already holds
+         * for its own join gate. Two things need it: a signed window whose
+         * operator is not known (beid#525), and a closed window that waits
+         * for its definition (beid#1150). `null` means no such capability:
+         * the first is held and the second stays stored.
          */
         eventJoinRegistry: EventJoinRegistry? = null,
     ): WindowObservationRuntime {
@@ -170,6 +218,7 @@ internal class WindowObservationRuntimeOwner(
         val contextState = WindowObservationContextState()
         val observationDirectory = File(filesDir, "canonical-observations-v1")
         val submissionRecordStore = checkpointRuntimeOwner.submissionStore(SubmissionRecordStore.defaultFile(filesDir))
+        val definitionSource = eventJoinRegistry?.let(::registryDefinitionSource)
         lateinit var drain: WindowObservationSubmissionDrain
         val accumulator = WindowObservationAccumulator(
             context = { contextState.value },
@@ -181,6 +230,9 @@ internal class WindowObservationRuntimeOwner(
                 WindowObservationDraftStore.defaultFile(filesDir),
             ),
             submissionRecordStore = submissionRecordStore,
+            closedWindowStore = checkpointRuntimeOwner.closedWindowStore(
+                ClosedUnsignedWindowStore.defaultDirectory(filesDir),
+            ),
             observationDirectory = observationDirectory,
             nowEpochSeconds = nowEpochSeconds,
             newWindowId = newWindowId,
@@ -190,29 +242,26 @@ internal class WindowObservationRuntimeOwner(
             // drain ever asks for one — see [SubmissionEmissionOrigin]'s doc.
             // `drain` is assigned below, before this lambda can ever run.
             onSubmissionEmitted = { submission, origin -> drain.receiveEmittedSubmission(submission, origin) },
-            onWindowClosed = { drain.drain() },
+            onWindowClosed = { drain.start() },
             windowCloseScheduler = windowCloseScheduler,
         )
+        val definitionRequests = definitionSource?.let {
+            WindowDefinitionRequests(accumulator, it, onSigned = { drain.drain() })
+        }
         drain = WindowObservationSubmissionDrain(
             accumulator = accumulator,
             submissionRecordStore = submissionRecordStore,
             client = submissionClient,
             nowEpochMilliseconds = { (nowEpochSeconds() * 1_000.0).toLong() },
-            configurationResolver = eventJoinRegistry?.let { registry ->
-                WindowObservationSubmissionDrain.SubmissionConfigurationResolver { eventIdHex, completion ->
-                    registry.resolveEventDefinition(eventIdHex, nowEpochSeconds().toLong()) { resolution, errorCode ->
-                        completion(
-                            submissionConfigurationResolutionForRegistryResult(
-                                configuration = resolution?.context?.let {
-                                    org.levarac.parallax.submission.createSubmissionOperatorConfigurationFromEventDefinition(it)
-                                },
-                                errorCode = errorCode,
-                            ),
-                        )
+            configurationResolver = definitionSource?.let { source ->
+                WindowObservationSubmissionDrain.SubmissionConfigurationResolver { eventIdHex, observedAt, completion ->
+                    source.definitionAt(eventIdHex, observedAt) { configuration, errorCode ->
+                        completion(submissionConfigurationResolutionForRegistryResult(configuration, errorCode))
                     }
                 }
             },
             retryScheduler = DefaultSubmissionRetryScheduler(),
+            askForDefinitions = { definitionRequests?.ask() },
         )
         return WindowObservationRuntime(
             accumulator = accumulator,
@@ -223,6 +272,18 @@ internal class WindowObservationRuntimeOwner(
             activeRuntime = runtime
         }
     }
+
+    private fun registryDefinitionSource(registry: EventJoinRegistry) =
+        WindowDefinitionRequests.DefinitionSource { eventIdHex, observedAt, completion ->
+            registry.resolveEventDefinition(eventIdHex, observedAt) { resolution, errorCode ->
+                completion(
+                    resolution?.context?.let {
+                        org.levarac.parallax.submission.createSubmissionOperatorConfigurationFromEventDefinition(it)
+                    },
+                    errorCode,
+                )
+            }
+        }
 }
 
 /** Native ENIN-window/effect adapter; canonical Observation decisions stay in shared. */
@@ -242,6 +303,9 @@ internal class WindowObservationAccumulator(
      */
     private val submissionRecordStore: SubmissionRecordStore =
         SubmissionRecordStore(requireNotNull(observationDirectory.parentFile).resolve("submission-records-v1.json")),
+    /** Closed windows that wait for their definition. A sibling directory by default, as above. */
+    private val closedWindowStore: ClosedUnsignedWindowStore =
+        ClosedUnsignedWindowStore(ClosedUnsignedWindowStore.defaultDirectory(requireNotNull(observationDirectory.parentFile))),
     private val newWindowId: () -> UUID = UUID::randomUUID,
     ledgerInstanceId: () -> String = { UUID.randomUUID().toHex() },
     /**
@@ -278,6 +342,20 @@ internal class WindowObservationAccumulator(
      * names it, so a later launch can compare.
      */
     private var openedSigningPublicKeyHex: String? = null
+
+    /**
+     * The definitions this process has learned, by event ID: the one of each
+     * join and each one the registry has answered. A definition does not
+     * change, so an entry stays right for every time in its period.
+     */
+    private val knownDefinitions = mutableMapOf<String, List<WindowDefinition>>()
+
+    /**
+     * By window ID, when the last question ended, also one that failed. Only
+     * for windows for which the registry has answered once that there is no
+     * definition. A new process asks at once.
+     */
+    private val lastQuestionEndedAt = mutableMapOf<String, Long>()
     private var activeEventCode: String? = null
     private var recordingObserved = false
     private var recordingProofId: UUID? = null
@@ -336,6 +414,7 @@ internal class WindowObservationAccumulator(
         // before its evidence exists, which is precisely the loss beid#372 is
         // about.
         restoreDurableDraftEvidence()
+        removeClosedWindowsWithArtifact()
         reconcileDurableArtifactsAfterRelaunch()
     }
 
@@ -496,8 +575,19 @@ internal class WindowObservationAccumulator(
         if (windowGivenUp) return false
         if (openedWindowId != null) return true
         if (!recordingObserved) return false
-        val openingContext = context() ?: return false
-        if (activeEventCode != null && openingContext.eventCode != activeEventCode) return false
+        val joinContext = context() ?: return false
+        if (activeEventCode != null && joinContext.eventCode != activeEventCode) return false
+        remember(joinContext.eventIdHex, joinContext.definition)
+        // A long session can outlive the definition of its join. The window
+        // opens with the one in force now if it is known already, which saves
+        // replacing the record at the closing.
+        val openingContext = joinContext.with(
+            knownDefinition(
+                joinContext.eventIdHex,
+                windowObservedAtEpochSeconds(nowEpochSeconds()),
+                joinContext.eventDefinitionDigestHex,
+            ) ?: joinContext.definition,
+        )
         val openingReporter = reporterRpid ?: return false
         // As for the signing in [closeCurrentWindow], Barnard declares no
         // exception type. The window stays unopened with everything collected,
@@ -536,9 +626,32 @@ internal class WindowObservationAccumulator(
         // it can neither send nor stop, ahead of every later window. A launch
         // that still finds the draft writes the record itself.
         return writeForCurrentWindow(RecordWriteKind.SUBMISSION_RECORD) {
-            persistSubmissionRecord(id.toString().lowercase(), openingContext.eventIdHex, openingContext.submissionConfiguration)
+            submissionRecordStore.add(
+                submissionRecord(id.toString().lowercase(), openingContext.eventIdHex, openingContext.definition),
+            )
         }
     }
+
+    private fun remember(eventIdHex: String, definition: WindowDefinition) {
+        val known = knownDefinitions[eventIdHex].orEmpty()
+        val same = known.firstOrNull { it.digestHex == definition.digestHex }
+        // A join that could not learn the server knows less about the same definition than an answer.
+        if (same != null && (same.configuration != null || definition.configuration == null)) return
+        knownDefinitions[eventIdHex] = known.filter { it !== same } + definition
+    }
+
+    /** The known definition that covers the time, or `null`. The one of the window's own join goes first. */
+    private fun knownDefinition(
+        eventIdHex: String,
+        observedAtEpochSeconds: Long,
+        ownDigestHex: String,
+    ): WindowDefinition? {
+        val inForce = knownDefinitions[eventIdHex].orEmpty().filter { it.covers(observedAtEpochSeconds) }
+        return inForce.firstOrNull { it.digestHex == ownDigestHex } ?: inForce.firstOrNull()
+    }
+
+    private fun WindowDefinition.covers(observedAtEpochSeconds: Long): Boolean =
+        knownDefinitionCoversWindow(observedAtEpochSeconds, period.first, period.last)
 
     /**
      * Durably records what this window's artifact may submit under, before
@@ -549,44 +662,42 @@ internal class WindowObservationAccumulator(
      * [closeCurrentWindow] in the process that eventually promotes it, so a
      * close-time write would leave a config-less record for every
      * crash-recovered artifact. The draft itself does not carry
-     * [WindowObservationContext.submissionConfiguration] (adding it there
-     * would be a shared schema change this issue does not make), so this
-     * store is the only durable copy — written once, while the context that
-     * produced it is still the live one.
+     * [WindowObservationContext.submissionConfiguration], so this store is
+     * the only durable copy. It is written while the context that produced it
+     * is still the live one, and written again before the signature if
+     * another definition is in force when the window closes (beid#1150).
+     *
+     * [definition] is `null` when a crash left a draft and no record. The
+     * window can then be sent only after an answer of the registry.
      */
-    private fun persistSubmissionRecord(windowId: String, eventIdHex: String, configuration: SubmissionOperatorConfiguration?) {
-        submissionRecordStore.add(
-            if (configuration != null) {
-                SubmissionRecord(
-                    windowId = windowId,
-                    eventIdHex = eventIdHex,
-                    submissionEndpoint = configuration.submissionEndpoint,
-                    receiptPublicKeyHex = configuration.receiptPublicKey.toByteArray().toHex(),
-                    operatorIdHex = configuration.operatorId.toByteArray().toHex(),
-                    eventDefinitionDigestHex = configuration.eventDefinitionDigest?.toByteArray()?.toHex(),
-                    validFrom = configuration.validFrom,
-                    validUntil = configuration.validUntil,
-                    unresolvedReason = null,
-                )
+    private fun submissionRecord(windowId: String, eventIdHex: String, definition: WindowDefinition?): SubmissionRecord {
+        val configuration = definition?.configuration
+        return SubmissionRecord(
+            windowId = windowId,
+            eventIdHex = eventIdHex,
+            submissionEndpoint = configuration?.submissionEndpoint,
+            receiptPublicKeyHex = configuration?.receiptPublicKey?.toByteArray()?.toHex(),
+            operatorIdHex = configuration?.operatorId?.toByteArray()?.toHex(),
+            eventDefinitionDigestHex = definition?.digestHex,
+            validFrom = definition?.period?.first,
+            validUntil = definition?.period?.last,
+            // The drain resolves this later through a registry lookup for the
+            // time of the signed observation; see
+            // WindowObservationSubmissionDrain.SubmissionConfigurationResolver.
+            unresolvedReason = if (configuration == null) {
+                "the operator of this window was not known when this record was written"
             } else {
-                SubmissionRecord(
-                    windowId = windowId,
-                    eventIdHex = eventIdHex,
-                    submissionEndpoint = null,
-                    receiptPublicKeyHex = null,
-                    operatorIdHex = null,
-                    eventDefinitionDigestHex = null,
-                    validFrom = null,
-                    validUntil = null,
-                    // beid#525: the drain resolves this later by eventIdHex
-                    // via a fresh registry lookup (the nearby-card-tap join
-                    // path never had a verified Event Definition to derive
-                    // from at open time) — see
-                    // WindowObservationSubmissionDrain.SubmissionConfigurationResolver.
-                    unresolvedReason = "no verified Event Definition was available when this window opened",
-                )
+                null
             },
         )
+    }
+
+    /** `false` when the record of the opening could not be replaced, so the window must not be signed with [definition] now. */
+    private fun recordDefinitionForSigning(windowId: String, eventIdHex: String, definition: WindowDefinition): Boolean = try {
+        submissionRecordStore.replaceBeforeSigning(submissionRecord(windowId, eventIdHex, definition))
+    } catch (error: IOException) {
+        writeWarnings.warn(RecordWriteKind.SUBMISSION_RECORD, error)
+        false
     }
 
     private fun closeCurrentWindow(): Boolean {
@@ -609,9 +720,27 @@ internal class WindowObservationAccumulator(
             if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_missing_signing_key")
             return false
         }
-        val prepared = preparedObservation(id, closingContext, closingReporter, rpids, closingPublicKeyHex) ?: run {
+        // Read once. The window closed at this time, whenever it is signed,
+        // and this time decides which definition signs it (beid#1150).
+        val observedAt = windowObservedAtEpochSeconds(nowEpochSeconds())
+        val definition = knownDefinition(closingContext.eventIdHex, observedAt, closingContext.eventDefinitionDigestHex)
+        val prepared = preparedObservation(
+            id = id,
+            observationContext = closingContext.with(definition ?: closingContext.definition),
+            observationReporterRpid = closingReporter,
+            observedRpids = rpids,
+            observerHex = closingPublicKeyHex,
+            observedAtEpochSeconds = observedAt,
+        ) ?: run {
             if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_not_preparable")
             return false
+        }
+        if (definition == null) return keepClosedWindowUnsigned(observedAt)
+        if (definition.digestHex != closingContext.eventDefinitionDigestHex &&
+            !recordDefinitionForSigning(id.toString().lowercase(), closingContext.eventIdHex, definition)
+        ) {
+            // Signed now, it would be sent with the settings of another definition.
+            return keepClosedWindowUnsigned(observedAt)
         }
         // Barnard declares no exception type for a key it cannot use, so this
         // catch is wide in type and holds nothing but that call (beid#1115).
@@ -662,6 +791,27 @@ internal class WindowObservationAccumulator(
         return true
     }
 
+    /**
+     * Stores the window with its closing time instead of signing it, and has
+     * the definition asked for. Its ledger row stays open, so it is neither
+     * sent nor counted as waiting. If the window cannot be stored, it is
+     * given up as after any other failed write.
+     */
+    private fun keepClosedWindowUnsigned(observedAtEpochSeconds: Long): Boolean {
+        val kept = writeForCurrentWindow(RecordWriteKind.CLOSED_WINDOW) {
+            closedWindowStore.persist(
+                checkNotNull(currentDraft()?.let { createClosedUnsignedWindow(it, observedAtEpochSeconds) }) {
+                    "Shared rejected an open window as a closed one"
+                },
+            )
+        }
+        // The draft goes only after the closed window is on the disk.
+        clearCurrentWindow()
+        if (kept) onWindowClosed()
+        if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=waits_for_definition stored=$kept")
+        return true
+    }
+
     /** As after a failed write, the draft is kept until the next window writes its own. */
     private fun giveUpUnsignedWindow(): Boolean {
         if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_signing")
@@ -676,6 +826,7 @@ internal class WindowObservationAccumulator(
         observationReporterRpid: String,
         observedRpids: Collection<String>,
         observerHex: String,
+        observedAtEpochSeconds: Long = windowObservedAtEpochSeconds(nowEpochSeconds()),
         observationEnin: Long? = enin,
     ): PreparedObservationV1? {
         val closingEnin = observationEnin ?: return null
@@ -684,13 +835,192 @@ internal class WindowObservationAccumulator(
             eventIdHex = observationContext.eventIdHex,
             eventDefinitionDigestHex = observationContext.eventDefinitionDigestHex,
             observerHex = observerHex,
-            finalizedAt = nowEpochSeconds(),
+            finalizedAt = observedAtEpochSeconds.toDouble(),
             reporterRpidHex = observationReporterRpid,
             enin = closingEnin,
             observedRpidHexes = observedRpids.toList(),
             participantCommitmentHex = observationContext.participantCommitmentHex,
         ) ?: return null
         return (prepareMutualSensingObservation(evidence) as? ObservationPreparationResult.Eligible)?.prepared
+    }
+
+    /** The same for a window read from storage, which names everything but its definition and its time. */
+    private fun preparedObservation(
+        draft: WindowObservationDraft,
+        definitionDigestHex: String,
+        observedAtEpochSeconds: Long,
+        observerHex: String,
+    ): PreparedObservationV1? {
+        val id = try {
+            UUID.fromString(draft.windowId)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        val evidence = createMutualSensingWindowEvidence(
+            idHex = id.toHex(),
+            eventIdHex = draft.eventIdHex,
+            eventDefinitionDigestHex = definitionDigestHex,
+            observerHex = observerHex,
+            finalizedAt = observedAtEpochSeconds.toDouble(),
+            reporterRpidHex = draft.reporterRpidHex,
+            enin = draft.enin,
+            observedRpidHexes = List(draft.observedRpidCount) { requireNotNull(draft.observedRpidAt(it)) },
+            participantCommitmentHex = draft.participantCommitmentHex,
+        ) ?: return null
+        return (prepareMutualSensingObservation(evidence) as? ObservationPreparationResult.Eligible)?.prepared
+    }
+
+    /** Stores the signed observation of a window read from storage and returns its digest. */
+    private fun persistSigned(windowId: String, signed: SignedObservationV1): String {
+        val stored = storeSignedObservation(signed)
+        val digest = stored.observationDigest.toByteArray().toHex()
+        persistObservation(windowId, digest, stored.signedBytes.toByteArray())
+        return digest
+    }
+
+    /** The closed windows that can still be signed, the one that closed first at the front. */
+    @Synchronized
+    internal fun closedUnsignedWindowIds(): List<String> =
+        closedWindowStore.loadAll().filter { it.finalReason == null }.map { it.draft.windowId }
+
+    /**
+     * Signs one stored window if a known definition covers its closing time.
+     * The signature carries that time, not the current one, and is made only
+     * with the key the window was opened with (beid#1117).
+     *
+     * The order of the writes is the point. The record comes first, because a
+     * signed window without it can be sent to the wrong operator. The stored
+     * window goes last, after its observation and its row are on the disk. A
+     * crash or a failed write in between therefore leaves the window unsigned
+     * or signed, and never both or neither. A window that has an observation
+     * is not signed again.
+     *
+     * Called for one window at a time, so that a new detection never waits
+     * for more than one signature.
+     */
+    @Synchronized
+    internal fun signClosedWindow(windowId: String): ClosedWindowStep = try {
+        val window = closedWindowStore.load(windowId)?.takeIf { it.finalReason == null }
+        if (window == null) ClosedWindowStep.Kept else signStoredWindow(window)
+    } catch (error: IOException) {
+        writeWarnings.warn(RecordWriteKind.CLOSED_WINDOW, error)
+        ClosedWindowStep.Kept
+    }
+
+    private fun signStoredWindow(window: ClosedUnsignedWindow): ClosedWindowStep {
+        val draft = window.draft
+        val observedAt = window.observedAtEpochSeconds
+        val storedDigest = durableArtifactDigestFor(draft.windowId)
+        if (storedDigest != null) return finishClosedWindow(draft.windowId, storedDigest)
+
+        val definition = knownDefinition(draft.eventIdHex, observedAt, draft.eventDefinitionDigestHex)
+        if (definition == null) {
+            val now = windowObservedAtEpochSeconds(nowEpochSeconds())
+            if (!isDefinitionQuestionDue(observedAt, lastQuestionEndedAt[draft.windowId], now)) {
+                return ClosedWindowStep.Kept
+            }
+            return ClosedWindowStep.NeedsDefinition(
+                WindowDefinitionQuestion(draft.windowId, draft.eventIdHex, observedAt),
+            )
+        }
+        // The two catches hold nothing but the calls into Barnard, which
+        // declares no exception type. A key that cannot be used now can be
+        // usable later.
+        val observerHex = try {
+            cryptography.unchangedEventSigningPublicKeyHex(draft.eventCode, draft.eventSigningPublicKeyHex)
+        } catch (_: Exception) {
+            return ClosedWindowStep.Kept
+        }
+        if (observerHex == null) return neverSign(window, "signing_key_changed")
+        val prepared = preparedObservation(draft, definition.digestHex, observedAt, observerHex)
+            ?: return neverSign(window, "not_signable")
+        // Before the signature, so that a failed write costs no second one.
+        if (!recordDefinitionForSigning(draft.windowId, draft.eventIdHex, definition)) return ClosedWindowStep.Kept
+        val signature = try {
+            cryptography.signWindowReport(draft.eventCode, prepared.signatureStructure.toByteArray())
+        } catch (_: Exception) {
+            return ClosedWindowStep.Kept
+        }
+        val signed = try {
+            prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
+        } catch (_: InvalidObservationSignatureException) {
+            // The key changed between the comparison and the signature.
+            return neverSign(window, "signing_key_changed")
+        }
+        return finishClosedWindow(draft.windowId, persistSigned(draft.windowId, signed))
+    }
+
+    private fun finishClosedWindow(windowId: String, digest: String): ClosedWindowStep {
+        val closed = closeUnsentWindow(ledger, windowId, digest)
+        if (closed.errorCode == "unknown_window_id") {
+            // A start of the app in between has dropped the open row, because
+            // the window had no observation then.
+            apply(openUnsentWindow(ledger, windowId))
+            apply(closeUnsentWindow(ledger, windowId, digest))
+        } else {
+            apply(closed)
+        }
+        removeFinishedWindow(windowId)
+        return ClosedWindowStep.Signed
+    }
+
+    /**
+     * The observation and the ledger row are what counts now. A stored window
+     * that cannot be deleted therefore stops neither its sending nor the
+     * recovery at the start. Finishing it again later changes nothing,
+     * because its row is closed with the same observation already.
+     */
+    private fun removeFinishedWindow(windowId: String) {
+        try {
+            closedWindowStore.remove(windowId)
+        } catch (error: IOException) {
+            writeWarnings.warn(RecordWriteKind.CLOSED_WINDOW, error)
+        }
+    }
+
+    private fun neverSign(window: ClosedUnsignedWindow, reason: String): ClosedWindowStep {
+        closedWindowStore.persist(checkNotNull(finalClosedUnsignedWindow(window, reason)))
+        if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_definition outcome=never_signed reason=$reason")
+        return ClosedWindowStep.Kept
+    }
+
+    /**
+     * The clock for an answer of the registry, read where the answer arrives.
+     * It takes no lock, because waiting for one could carry an answer over
+     * the 24 hours after which "no definition" is final.
+     */
+    internal fun answerTime(): Long = windowObservedAtEpochSeconds(nowEpochSeconds())
+
+    /**
+     * Learns what the registry answered to [question]. The definition can sign
+     * other windows too. The answer that there is none counts only for the
+     * window whose time was asked. [answeredAt] is the time from [answerTime].
+     */
+    @Synchronized
+    internal fun receiveDefinitionAnswer(
+        question: WindowDefinitionQuestion,
+        configuration: SubmissionOperatorConfiguration?,
+        errorCode: String?,
+        answeredAt: Long,
+    ) {
+        val validFrom = configuration?.validFrom
+        val validUntil = configuration?.validUntil
+        val digestHex = configuration?.eventDefinitionDigest?.toByteArray()?.toHex()
+        val decision = windowDefinitionDecision(
+            observedAt = question.observedAtEpochSeconds,
+            answerValidFrom = validFrom,
+            answerValidUntil = validUntil,
+            errorCode = errorCode,
+            answeredAt = answeredAt,
+        )
+        if (decision.canSign && validFrom != null && validUntil != null && digestHex != null) {
+            remember(question.eventIdHex, WindowDefinition(digestHex, validFrom..validUntil, configuration))
+        }
+        if (decision.isFinal) {
+            closedWindowStore.load(question.windowId)?.let { neverSign(it, "no_definition") }
+        } else if (decision.hasNoDefinition || question.windowId in lastQuestionEndedAt) {
+            lastQuestionEndedAt[question.windowId] = answeredAt
+        }
     }
 
     private fun clearCurrentWindow() {
@@ -934,7 +1264,12 @@ internal class WindowObservationAccumulator(
         }
         val temporary = File.createTempFile("observation-", ".tmp", observationDirectory)
         try {
-            temporary.writeBytes(bytes)
+            // On the disk before the move: the draft or the stored window,
+            // which is the only other copy, is deleted afterwards.
+            FileOutputStream(temporary).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
             Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
         } finally {
             // A temp left behind by a failed write is never collected by
@@ -961,11 +1296,21 @@ internal class WindowObservationAccumulator(
      * later write replaces the whole draft.
      */
     private fun persistDraft() {
-        val id = openedWindowId ?: return
-        val draftContext = openedContext ?: return
-        val draftReporter = openedReporterRpid ?: return
-        val draftPublicKeyHex = openedSigningPublicKeyHex ?: return
-        val draftEnin = enin ?: return
+        val draft = currentDraft() ?: return
+        try {
+            draftStore.persist(draft)
+            draftStored = true
+        } catch (error: IOException) {
+            writeWarnings.warn(RecordWriteKind.WINDOW_DRAFT, error)
+        }
+    }
+
+    private fun currentDraft(): WindowObservationDraft? {
+        val id = openedWindowId ?: return null
+        val draftContext = openedContext ?: return null
+        val draftReporter = openedReporterRpid ?: return null
+        val draftPublicKeyHex = openedSigningPublicKeyHex ?: return null
+        val draftEnin = enin ?: return null
         val created = createWindowObservationDraft(
             windowId = id.toString().lowercase(),
             enin = draftEnin,
@@ -985,17 +1330,14 @@ internal class WindowObservationAccumulator(
                 "Shared rejected an observed RPID for the draft: ${appended.errorCode}"
             }
         }
-        try {
-            draftStore.persist(draft)
-            draftStored = true
-        } catch (error: IOException) {
-            writeWarnings.warn(RecordWriteKind.WINDOW_DRAFT, error)
-        }
+        return draft
     }
 
     /**
      * Promotes a durable draft left by a previous process into a signed
-     * `.cose`, then drops it.
+     * `.cose`, then drops it. If the definition for the present time is not
+     * known, the draft becomes a closed window without a signature instead,
+     * and asks for its definition like any other (beid#1150).
      *
      * Everything used here comes from storage. Nothing is read from the
      * ledger, and no ledger transition is applied: this produces an artifact
@@ -1007,8 +1349,9 @@ internal class WindowObservationAccumulator(
      *
      * `finalizedAt` is the one input that is deliberately not restored — it
      * is when the report was finalized, and finalizing after a relaunch
-     * genuinely happens later. Every input that describes *what was observed*
-     * is restored exactly.
+     * genuinely happens later. It is read once here and then stays with the
+     * window. Every input that describes *what was observed* is restored
+     * exactly.
      *
      * A draft that decodes but cannot produce a signed observation — because
      * it is ineligible, because the event signing key is no longer available,
@@ -1027,10 +1370,10 @@ internal class WindowObservationAccumulator(
         // durable draft with no `SubmissionRecord` at all (not merely an
         // unresolved one) is possible at more than one point in this
         // function — the crash between `persistDraft()` and
-        // `persistSubmissionRecord()` in `openCurrentWindowIfEligible` is
+        // the write of the record in `openCurrentWindowIfEligible` is
         // one; a second crash, after this function's own `persistObservation`
         // call below made the artifact durable but before it recorded that,
-        // reaches `hasDurableArtifactFor(...)` true on the NEXT relaunch and
+        // finds that artifact on the NEXT relaunch and
         // returns right here without ever touching `submissionRecordStore`.
         // Two copies of the same guard is how the second instance escaped
         // the first fix; hoisting it here instead covers every exit this
@@ -1044,15 +1387,21 @@ internal class WindowObservationAccumulator(
         // `JsonRecordFileStore.updateRecord` cannot find — a silent no-op —
         // permanently and invisibly stalling every window behind this one on
         // the device. `draft.eventIdHex` is the same field already used to
-        // build `restoredContext` below; no new field, no new store method.
+        // build the observation below; no new field, no new store method.
         // The registry-lookup fallback then resolves it exactly as it does
         // for the nearby-join path. Guarded on absence, not unconditional: a
         // crash after the original open-time write already succeeded must
         // not overwrite an already-resolved record with an unresolved one.
         if (submissionRecordStore.recordFor(draft.windowId) == null) {
-            persistSubmissionRecord(draft.windowId, draft.eventIdHex, configuration = null)
+            submissionRecordStore.add(submissionRecord(draft.windowId, draft.eventIdHex, definition = null))
         }
-        if (hasDurableArtifactFor(draft.windowId)) {
+        if (closedWindowStore.load(draft.windowId) != null) {
+            // The previous process died after storing the closed window and
+            // before dropping the draft. The stored one has the closing time.
+            draftStore.clear()
+            return
+        }
+        if (durableArtifactDigestFor(draft.windowId) != null) {
             // The previous process died after writing the artifact and before
             // dropping the draft. Signing again would produce a second
             // artifact for one window — a different `finalizedAt` means a
@@ -1061,20 +1410,8 @@ internal class WindowObservationAccumulator(
             draftStore.clear()
             return
         }
-        val restoredContext = WindowObservationContext(
-            eventCode = draft.eventCode,
-            eventIdHex = draft.eventIdHex,
-            eventDefinitionDigestHex = draft.eventDefinitionDigestHex,
-            participantCommitmentHex = draft.participantCommitmentHex,
-        )
-        val id = try {
-            UUID.fromString(draft.windowId)
-        } catch (_: IllegalArgumentException) {
-            null
-        }
-        val observedRpids = List(draft.observedRpidCount) { index ->
-            requireNotNull(draft.observedRpidAt(index))
-        }
+        val observedAt = windowObservedAtEpochSeconds(nowEpochSeconds())
+        val definition = recordedDefinition(draft.windowId)?.takeIf { it.covers(observedAt) }
         // Both the preparation and the signing reach the event signing key,
         // and this runs inside a constructor — so a key that is gone would
         // otherwise take the whole app down at launch rather than costing one
@@ -1093,50 +1430,63 @@ internal class WindowObservationAccumulator(
         //
         // The signature below is verified against the compared key, so a key
         // that changes between the comparison and the signing is caught too.
-        val signed = try {
-            val observerHex = id?.let {
-                cryptography.unchangedEventSigningPublicKeyHex(draft.eventCode, draft.eventSigningPublicKeyHex)
-            }
-            val prepared = if (id == null || observerHex == null) {
-                null
-            } else {
+        var signed: SignedObservationV1? = null
+        val usable = try {
+            val observerHex = cryptography.unchangedEventSigningPublicKeyHex(draft.eventCode, draft.eventSigningPublicKeyHex)
+            val prepared = observerHex?.let {
                 preparedObservation(
-                    id = id,
-                    observationContext = restoredContext,
-                    observationReporterRpid = draft.reporterRpidHex,
-                    observedRpids = observedRpids,
-                    observationEnin = draft.enin,
-                    observerHex = observerHex,
+                    draft = draft,
+                    definitionDigestHex = definition?.digestHex ?: draft.eventDefinitionDigestHex,
+                    observedAtEpochSeconds = observedAt,
+                    observerHex = it,
                 )
             }
-            prepared?.let {
+            if (prepared != null && definition != null) {
                 val signature = cryptography.signWindowReport(
-                    restoredContext.eventCode,
-                    it.signatureStructure.toByteArray(),
+                    draft.eventCode,
+                    prepared.signatureStructure.toByteArray(),
                 )
-                it.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
+                signed = prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
             }
+            prepared != null
         } catch (_: Exception) {
-            null
+            false
         }
-        if (signed == null) {
+        val closed = createClosedUnsignedWindow(draft, observedAt)
+        if (!usable || closed == null) {
             if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_recovery outcome=draft_set_aside")
             draftStore.quarantineUnusable()
             return
         }
-        val stored = storeSignedObservation(signed)
-        persistObservation(
-            draft.windowId,
-            stored.observationDigest.toByteArray().toHex(),
-            stored.signedBytes.toByteArray(),
-        )
+        if (signed != null) persistSigned(draft.windowId, signed) else closedWindowStore.persist(closed)
         draftStore.clear()
     }
 
-    private fun hasDurableArtifactFor(windowId: String): Boolean =
-        observationDirectory.listFiles().orEmpty().any { artifact ->
-            artifact.isFile && artifact.name.startsWith("$windowId--") && artifact.extension == "cose"
-        }
+    /** The definition the window was opened with and its period, or `null` in a record of an app version before beid#1150 that lacks them. */
+    private fun recordedDefinition(windowId: String): WindowDefinition? {
+        val record = submissionRecordStore.recordFor(windowId) ?: return null
+        val digestHex = record.eventDefinitionDigestHex ?: return null
+        val validFrom = record.validFrom ?: return null
+        val validUntil = record.validUntil ?: return null
+        // The address stays in the record, which is not written again here.
+        return WindowDefinition(digestHex, validFrom..validUntil, configuration = null)
+    }
+
+    private fun durableArtifactDigestFor(windowId: String): String? =
+        observationDirectory.listFiles().orEmpty()
+            .firstOrNull { it.isFile && it.name.startsWith("$windowId--") && it.extension == "cose" }
+            ?.name?.removePrefix("$windowId--")?.removeSuffix(".cose")
+
+    /**
+     * The previous process died after signing a stored window and before
+     * removing it. The observation is what counts now; its row is closed by
+     * the reconcile pass that follows.
+     */
+    private fun removeClosedWindowsWithArtifact() {
+        closedWindowStore.loadAll()
+            .filter { durableArtifactDigestFor(it.draft.windowId) != null }
+            .forEach { removeFinishedWindow(it.draft.windowId) }
+    }
 
     private fun reconcileDurableArtifactsAfterRelaunch() {
         val recoveryInput = createUnsentWindowObservationRecoveryInput()

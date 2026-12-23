@@ -190,7 +190,7 @@ class WindowSigningKeyContinuityTest {
     ): WindowObservationAccumulator {
         val ids = ArrayDeque(windowIds.toList())
         return WindowObservationAccumulator(
-            context = { WindowObservationContext("event", "21".repeat(32), "22".repeat(32), "ab".repeat(32)) },
+            context = { WindowObservationContext("event", "21".repeat(32), "22".repeat(32), 1_700_000_000L..1_900_000_000L, "ab".repeat(32)) },
             cryptography = signer,
             ledgerStore = UnsentWindowLedgerStore(ledgerFile),
             draftStore = WindowObservationDraftStore(draftFile),

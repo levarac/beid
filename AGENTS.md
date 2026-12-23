@@ -98,17 +98,25 @@ PR#609 は、hold された（再送不可な）窓が送信 ledger の先頭に
   `EventJoinFailureReason.kt`）。
 - `PermanentlyUnusable` になった窓は `hold()` → `TERMINAL_FAILED` → 次の窓の
   `drain()` と進む（`WindowObservationSubmissionDrain.kt`）。停止した窓は自動送信されない。
-- 定義解決はウィンドウ自身の時刻ではなく**現在時刻**で行われる
-  （`WindowObservationAccumulator.kt` の
-  `resolveEventDefinition(eventIdHex, nowEpochSeconds())`）。
+- 再照会は、署名済み observation に入っている時刻で行う（beid#1150、
+  `WindowObservationSubmissionDrain.kt` の `handle`）。現在の時刻では照会しないので、
+  定義の期間が終わった後の drain でも、その窓に署名した定義が見つかる。
+  返った定義の digest が署名済みのものと違う窓は `hold()` で止まる。これは、
+  期間が終わった後も参加時の定義で署名していた beid#1150 より前の版の窓に限られる。
 
-その結果、定義の有効期限が切れた後の drain では、送信設定が未解決のまま残った
-同一イベントの複数窓が、順に `TERMINAL_FAILED` となり自動送信の対象から外れうる。
-設定を既に保存した窓は registry 再照会を通らないため、この条件だけで全キューの停止や
-保存済みバイトの削除までは言えない。新ビルドのインストール自体が停止の条件でもない。
+その結果、registry がその時刻の定義を返せない場合や digest が違う場合は、送信設定が
+未解決のまま残った同一イベントの複数窓が、順に `TERMINAL_FAILED` となり自動送信の
+対象から外れうる。設定を既に保存した窓は registry 再照会を通らないため、この条件だけで
+全キューの停止や保存済みバイトの削除までは言えない。新ビルドのインストール自体が
+停止の条件でもない。
+
+閉じた時刻の定義がまだ分からない窓は署名されず、`closed-unsigned-windows-v1/` に
+閉じた時刻と一緒に残る（beid#1150、`ClosedUnsignedWindowStore.kt`）。ledger の行は
+開いたままなので、送信待ちの件数には入らない。定義が分かった時に、閉じた時刻で署名される。
+
 未送信窓を持つ端末で drain を走らせる前に、ledger snapshot だけでなく
-`submission-records-v1.json` と `canonical-observations-v1/` の署名済みデータも
-合わせて退避する。2026-09-18 の実機投入時は事前の退避と、投入後の受理結果が記録された
+`submission-records-v1.json`、`canonical-observations-v1/` の署名済みデータ、
+`closed-unsigned-windows-v1/` も合わせて退避する。2026-09-18 の実機投入時は事前の退避と、投入後の受理結果が記録された
 （beid#607）。退避だけで自動送信を再開できる保証はない。
 
 ## KMP shared/native development contract

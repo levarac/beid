@@ -17,37 +17,41 @@ import org.levarac.beid.shared.report.createUnsentWindowOperatorInput
  * on one server, and they fail together when that server is unavailable.
  *
  * A window that opened without a verified Event Definition has no endpoint
- * until the drain asks the registry. An event has one operator, so such a
- * window takes the endpoint that another window of the same event has, also one
- * that is accepted or stopped. Without one, the event is the key, and a failing
- * registry read holds back that event only. Once the registry answers, the
- * drain puts the report back if an older one waits for the same operator. This
- * leaves one limit: while the address for an event was never learned, a later
- * report of another event can be sent first, although both have the same
- * operator.
+ * until the drain asks the registry. A definition names one operator, so such a
+ * window takes the endpoint that another window of the same event and
+ * definition has, also one that is accepted or stopped. Another definition of
+ * the event can name another operator (beid#1150). Without such a window, the
+ * event is the key, and a failing registry read holds back that event only.
+ * Once the registry answers, the drain puts the report back if an older one
+ * waits for the same operator. This leaves one limit: while the address for a
+ * definition was never learned, a later report of another one can be sent
+ * first, although both have the same operator.
  *
  * A window without a record gets no key. The ledger lets such windows wait
  * for each other.
  */
 internal fun submissionOperatorInput(records: List<SubmissionRecord>): UnsentWindowOperatorInput {
     val unfinished = records.filter { it.acceptanceReceiptHex == null && it.terminalErrorCode == null }
-    val eventsToLookUp = unfinished.filter { it.submissionEndpoint == null }.map { it.eventIdHex }.toSet()
-    val endpointsByEvent = mutableMapOf<String, String>()
+    val definitionsToLookUp = unfinished.filter { it.submissionEndpoint == null }.map { it.definition }.toSet()
+    val endpointsByDefinition = mutableMapOf<Pair<String, String?>, String>()
     records.forEach { record ->
         val endpoint = record.submissionEndpoint
-        if (endpoint != null && record.eventIdHex in eventsToLookUp) endpointsByEvent[record.eventIdHex] = endpoint
+        if (endpoint != null && record.definition in definitionsToLookUp) endpointsByDefinition[record.definition] = endpoint
     }
-    val originsByEndpoint = (unfinished.mapNotNull { it.submissionEndpoint } + endpointsByEvent.values)
+    val originsByEndpoint = (unfinished.mapNotNull { it.submissionEndpoint } + endpointsByDefinition.values)
         .distinct()
         .associateWith(::submissionOperatorOrigin)
     val input = createUnsentWindowOperatorInput()
     unfinished.forEach { record ->
-        val key = originsByEndpoint[record.submissionEndpoint ?: endpointsByEvent[record.eventIdHex]]
+        val key = originsByEndpoint[record.submissionEndpoint ?: endpointsByDefinition[record.definition]]
             ?: "event:${record.eventIdHex}"
         addUnsentWindowOperator(input, record.windowId, key)
     }
     return input
 }
+
+private val SubmissionRecord.definition: Pair<String, String?>
+    get() = eventIdHex to eventDefinitionDigestHex
 
 /** Scheme, host and port. The path does not matter: one server answers for all of them. */
 internal fun submissionOperatorOrigin(endpoint: String): String? {

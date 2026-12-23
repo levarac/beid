@@ -53,6 +53,7 @@ class WindowCloseTimerTest {
         val endpoint = server.start()
         try {
             joinContext = CONTEXT.copy(
+                definitionPeriod = EVENT_START..EVENT_END,
                 submissionConfiguration = requireNotNull(
                     createSubmissionOperatorConfiguration(
                         endpoint = endpoint,
@@ -348,7 +349,7 @@ class WindowCloseTimerTest {
         const val NEXT_WINDOW = "11112233-4455-6677-8899-aabbccddeeff"
         val EVENT_ID = "21".repeat(32)
         val DEFINITION_DIGEST = "22".repeat(32)
-        val CONTEXT = WindowObservationContext("event", EVENT_ID, DEFINITION_DIGEST, "ab".repeat(32))
+        val CONTEXT = WindowObservationContext("event", EVENT_ID, DEFINITION_DIGEST, 1_700_000_000L..1_900_000_000L, "ab".repeat(32))
 
         /** The public keys of the private keys 1 and 2. */
         const val PUBLIC_KEY = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"

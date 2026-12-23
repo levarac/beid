@@ -282,7 +282,7 @@ class ReportProofLinkWiringTest {
             eventJoinRegistry = registry,
         )
         try {
-            runtime.updateContext(WindowObservationContext("event", "21".repeat(32), "22".repeat(32), "ab".repeat(32)))
+            runtime.updateContext(WindowObservationContext("event", "21".repeat(32), "22".repeat(32), 1_700_000_000L..1_900_000_000L, "ab".repeat(32)))
             observe(runtime.accumulator, 6_000_000, PROOF)
             assertTrue(runtime.accumulator.close())
             assertEquals(1_800_000_000L, lookupTime)
@@ -337,7 +337,7 @@ class ReportProofLinkWiringTest {
         var context: WindowObservationContext? = null
         val accumulator = accumulator(directory, store, context = { context })
         observe(accumulator, 6_000_000, PROOF)
-        context = WindowObservationContext("other", "31".repeat(32), "32".repeat(32), "ab".repeat(32))
+        context = WindowObservationContext("other", "31".repeat(32), "32".repeat(32), 1_700_000_000L..1_900_000_000L, "ab".repeat(32))
 
         assertTrue(accumulator.close())
 
@@ -375,7 +375,7 @@ class ReportProofLinkWiringTest {
         onWindowClosed: () -> Unit = {},
         nowEpochSeconds: () -> Double = { 1_800_000_000.75 },
         context: () -> WindowObservationContext? = {
-            WindowObservationContext("event", "21".repeat(32), "22".repeat(32), "ab".repeat(32))
+            WindowObservationContext("event", "21".repeat(32), "22".repeat(32), 1_700_000_000L..1_900_000_000L, "ab".repeat(32))
         },
     ): WindowObservationAccumulator {
         val ids = ArrayDeque(listOf(WINDOW, OTHER_WINDOW))

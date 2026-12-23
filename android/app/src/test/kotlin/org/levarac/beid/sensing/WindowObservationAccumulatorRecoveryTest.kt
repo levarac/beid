@@ -12,6 +12,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.levarac.beid.persistence.SubmissionRecord
+import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
 import org.levarac.beid.shared.report.addWindowObservationDraftRpid
@@ -160,7 +162,7 @@ class WindowObservationAccumulatorRecoveryTest {
     @Test
     fun aDraftWithNoLedgerAtAllStillRecoversItsEvidence() {
         val directory = Files.createTempDirectory("window-372-draft-only").toFile()
-        WindowObservationDraftStore(draftFile(directory)).persist(durableDraft(REPORTER_RPID))
+        persistOpenWindow(directory, REPORTER_RPID)
         assertFalse(ledgerFile(directory).exists(), "this window has no session state to restore")
         val cryptography = VectorCryptography()
 
@@ -190,7 +192,7 @@ class WindowObservationAccumulatorRecoveryTest {
     @Test
     fun aDraftThatCannotBePreparedIsKeptAsideRatherThanDiscarded() {
         val directory = Files.createTempDirectory("window-372-unusable").toFile()
-        WindowObservationDraftStore(draftFile(directory)).persist(durableDraft("0101"))
+        persistOpenWindow(directory, "0101")
         val cryptography = VectorCryptography()
 
         relaunched(directory, cryptography, ledgerInstanceId = { LEDGER_INSTANCE_ID })
@@ -217,7 +219,7 @@ class WindowObservationAccumulatorRecoveryTest {
     @Test
     fun constructingTheAccumulatorRecoversNothingUntilItIsAskedTo() {
         val directory = Files.createTempDirectory("window-372-not-in-constructor").toFile()
-        WindowObservationDraftStore(draftFile(directory)).persist(durableDraft(REPORTER_RPID))
+        persistOpenWindow(directory, REPORTER_RPID)
         val cryptography = VectorCryptography()
 
         val accumulator = WindowObservationAccumulator(
@@ -263,7 +265,7 @@ class WindowObservationAccumulatorRecoveryTest {
     fun aRestoreWhoseSigningKeyIsGoneQuarantinesTheDraftInsteadOfFailingToStart() {
         listOf(true, false).forEach { failsOnPublicKey ->
             val directory = Files.createTempDirectory("window-372-key-gone").toFile()
-            WindowObservationDraftStore(draftFile(directory)).persist(durableDraft(REPORTER_RPID))
+            persistOpenWindow(directory, REPORTER_RPID)
             val evidence = draftFile(directory).readText()
 
             relaunched(
@@ -406,6 +408,24 @@ class WindowObservationAccumulatorRecoveryTest {
         return assertNotNull(artifacts(directory).singleOrNull())
     }
 
+    /** What an open window has on the disk besides its ledger row: its draft and the record naming its definition. */
+    private fun persistOpenWindow(directory: File, reporterRpidHex: String) {
+        WindowObservationDraftStore(draftFile(directory)).persist(durableDraft(reporterRpidHex))
+        SubmissionRecordStore(directory.resolve("submission-records-v1.json")).add(
+            SubmissionRecord(
+                windowId = WINDOW_ID,
+                eventIdHex = VECTOR_CONTEXT.eventIdHex,
+                submissionEndpoint = null,
+                receiptPublicKeyHex = null,
+                operatorIdHex = null,
+                eventDefinitionDigestHex = VECTOR_CONTEXT.eventDefinitionDigestHex,
+                validFrom = VECTOR_CONTEXT.definitionPeriod.first,
+                validUntil = VECTOR_CONTEXT.definitionPeriod.last,
+                unresolvedReason = "the operator is not known yet",
+            ),
+        )
+    }
+
     private fun durableDraft(reporterRpidHex: String) = run {
         var draft = assertNotNull(
             createWindowObservationDraft(
@@ -528,7 +548,7 @@ class WindowObservationAccumulatorRecoveryTest {
          */
         const val EXPECTED_SIGNATURE_STRUCTURE = "846a5369676e6174757265315839a301382e0378286170706c69636174696f6e2f766e642e6c6576617261632e6f62736572766174696f6e2b63626f7204485ef036280edf16eb40590109a80101025000112233445566778899aabbccddeeff0378196c6576617261632e6d757475616c2d73656e73696e672f763104582021212121212121212121212121212121212121212121212121212121212121210558210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798061a6b49d20007510110101010101010101010101010101010085875a50158202222222222222222222222222222222222222222222222222222222222222222021a005b8d80038251011111111111111111111111111111111151012222222222222222222222222222222204f6055820abababababababababababababababababababababababababababababababab"
 
-        val VECTOR_CONTEXT = WindowObservationContext("event", "21".repeat(32), "22".repeat(32), "ab".repeat(32))
+        val VECTOR_CONTEXT = WindowObservationContext("event", "21".repeat(32), "22".repeat(32), 1_700_000_000L..1_900_000_000L, "ab".repeat(32))
     }
 }
 

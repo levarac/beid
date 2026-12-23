@@ -7,6 +7,7 @@
     <cloud-backup>
         <exclude domain="file" path="report-proof-links.json" />
         <exclude domain="file" path="report-proof-links-staging" />
+        <exclude domain="file" path="closed-unsigned-windows-v1" />
         <exclude domain="sharedpref" path="barnard.xml" />
         <exclude domain="sharedpref" path="barnard.xml.bak" />
         <exclude domain="sharedpref" path="beid_owner_key.xml" />
@@ -17,6 +18,7 @@
     <device-transfer>
         <exclude domain="file" path="report-proof-links.json" />
         <exclude domain="file" path="report-proof-links-staging" />
+        <exclude domain="file" path="closed-unsigned-windows-v1" />
         <exclude domain="sharedpref" path="barnard.xml" />
         <exclude domain="sharedpref" path="barnard.xml.bak" />
         <exclude domain="sharedpref" path="beid_owner_key.xml" />
