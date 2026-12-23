@@ -1,11 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
+    <!-- The device secret, the owner key and the evidence that is not signed yet
+         belong to this phone. Another phone creates its own keys (beid#1149).
+         Android keeps the previous preferences in a .bak file during a write and
+         reads that file first when it is left over. -->
     <cloud-backup>
         <exclude domain="file" path="report-proof-links.json" />
         <exclude domain="file" path="report-proof-links-staging" />
+        <exclude domain="sharedpref" path="barnard.xml" />
+        <exclude domain="sharedpref" path="barnard.xml.bak" />
+        <exclude domain="sharedpref" path="beid_owner_key.xml" />
+        <exclude domain="sharedpref" path="beid_owner_key.xml.bak" />
+        <exclude domain="file" path="window-observation-draft-v1.snapshot" />
+        <exclude domain="file" path="session-checkpoints-v1" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="report-proof-links.json" />
         <exclude domain="file" path="report-proof-links-staging" />
+        <exclude domain="sharedpref" path="barnard.xml" />
+        <exclude domain="sharedpref" path="barnard.xml.bak" />
+        <exclude domain="sharedpref" path="beid_owner_key.xml" />
+        <exclude domain="sharedpref" path="beid_owner_key.xml.bak" />
+        <exclude domain="file" path="window-observation-draft-v1.snapshot" />
+        <exclude domain="file" path="session-checkpoints-v1" />
     </device-transfer>
 </data-extraction-rules>
