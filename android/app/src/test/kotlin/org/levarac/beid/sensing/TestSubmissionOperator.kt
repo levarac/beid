@@ -40,6 +40,7 @@ internal class StubOperatorServer(
     private val receiptPrivateScalar: Int,
     private val policyDigestHex: String = "aa".repeat(32),
     private val nowEpochSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+    private val mergeWithinSeconds: Long = 3_600L,
 ) {
     private val lock = Any()
     private var postCountValue = 0
@@ -150,7 +151,7 @@ internal class StubOperatorServer(
         operatorId = operatorIdHex.hexToByteArray(),
         policyDigest = policyDigestHex.hexToByteArray(),
         acceptedAtSeconds = nowEpochSeconds(),
-        mergeBySeconds = nowEpochSeconds() + 3_600L,
+        mergeBySeconds = nowEpochSeconds() + mergeWithinSeconds,
         receiptPublicKeyCompressed = receiptPublicKeyHex.hexToByteArray(),
         receiptPrivateScalar = receiptPrivateScalar,
     )

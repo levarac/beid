@@ -1836,6 +1836,7 @@ class EventJoinCoordinator internal constructor(
 
 private val ProcessWindowObservationRuntimeOwner = WindowObservationRuntimeOwner(
     checkpointRuntimeOwner = ProcessSessionCheckpointRuntimeOwner,
+    windowCloseScheduler = MainThreadWindowCloseScheduler(),
 )
 
 /** Every live session in this process, across Activity instances. */

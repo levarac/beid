@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
+import kotlin.math.ceil
 import org.levarac.beid.persistence.ReportProofLinkStore
 import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.persistence.SubmissionRecordStore
@@ -136,6 +137,8 @@ internal class WindowObservationRuntimeOwner(
     private val newWindowId: () -> UUID = UUID::randomUUID,
     private val ledgerInstanceId: () -> String = { UUID.randomUUID().toHex() },
     private val checkpointRuntimeOwner: SessionCheckpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
+    /** The process-wide owner passes the main-thread one. JVM tests have no main thread and leave it out. */
+    private val windowCloseScheduler: WindowCloseScheduler? = null,
 ) {
     private var activeRuntime: WindowObservationRuntime? = null
     private var activeFilesPath: String? = null
@@ -186,6 +189,7 @@ internal class WindowObservationRuntimeOwner(
             // `drain` is assigned below, before this lambda can ever run.
             onSubmissionEmitted = { submission, origin -> drain.receiveEmittedSubmission(submission, origin) },
             onWindowClosed = { drain.drain() },
+            windowCloseScheduler = windowCloseScheduler,
         )
         drain = WindowObservationSubmissionDrain(
             accumulator = accumulator,
@@ -250,6 +254,12 @@ internal class WindowObservationAccumulator(
     /** Local display metadata only; never exposed to the submission drain. */
     private val reportProofLinkStore: ReportProofLinkStore? =
         ReportProofLinkStore(ReportProofLinkStore.defaultFile(requireNotNull(observationDirectory.parentFile))),
+    /**
+     * Closes a window whose five minutes are over although nothing more is
+     * sensed (beid#1121). Its tasks must run on the thread that calls
+     * [observe]. Without one, only a later window or [close] closes a window.
+     */
+    private val windowCloseScheduler: WindowCloseScheduler? = null,
 ) {
     private var ledger: UnsentWindowLedger = ledgerStore.load()?.ledger
         ?: requireNotNull(createUnsentWindowLedger(ledgerInstanceId()).ledger)
@@ -280,6 +290,9 @@ internal class WindowObservationAccumulator(
      * draft over it. Only a launch before that can still sign it.
      */
     private var draftStored = false
+
+    /** The timer of the window being collected; `null` once it has run or the window is cleared. */
+    private var closingTimer: ClosingTimer? = null
 
     /** What became of the last submission, while the ledger could not store it. See [applySubmissionResult]. */
     private var unsavedSubmissionResult: ((UnsentWindowLedger) -> UnsentWindowLedgerTransition)? = null
@@ -359,7 +372,8 @@ internal class WindowObservationAccumulator(
             openCurrentWindowIfEligible()
             if (!closeCurrentWindow()) return
         }
-        if (this.enin == null) this.enin = enin
+        val startsWindow = this.enin == null
+        if (startsWindow) this.enin = enin
         val alreadyOpen = openedWindowId != null
         val normalizedRpid = rpid.lowercase()
         val openedId = openedWindowId
@@ -384,9 +398,64 @@ internal class WindowObservationAccumulator(
         // for every later detection, without which the observation set would
         // only ever reach storage when the window closes.
         if (alreadyOpen && openedWindowId != null) persistDraft()
+        val opensWindow = !alreadyOpen && openedWindowId != null
+        if (startsWindow || opensWindow) armClosingTimer(enin)
     }
 
-    /** Closes only an actual ENIN/session boundary. Lifecycle cleanup must not call this. */
+    /**
+     * Sets the time at which the window of [enin] closes by itself:
+     * [WINDOW_CLOSE_GRACE_SECONDS] after its five minutes. The time comes from
+     * the ENIN, so later detections do not move it. A window that a late
+     * detection opens after that time closes the same number of seconds after
+     * its opening.
+     */
+    private fun armClosingTimer(enin: Long) {
+        val now = nowEpochSeconds()
+        val windowEnd = (enin + 1) * BARNARD_ENGINE_ENIN_SECONDS
+        val deadline = (windowEnd + WINDOW_CLOSE_GRACE_SECONDS).toDouble()
+        scheduleClosing(if (now < deadline) deadline else now + WINDOW_CLOSE_GRACE_SECONDS)
+    }
+
+    private fun scheduleClosing(deadlineEpochSeconds: Double) {
+        cancelClosingTimer()
+        val scheduler = windowCloseScheduler ?: return
+        val timer = ClosingTimer(deadlineEpochSeconds)
+        closingTimer = timer
+        val restMillis = ceil((deadlineEpochSeconds - nowEpochSeconds()) * 1_000.0).toLong()
+        timer.cancel = scheduler.schedule(minOf(restMillis, WINDOW_CLOSE_LONGEST_WAIT_MILLIS)) { onClosingTimer(timer) }
+    }
+
+    private fun cancelClosingTimer() {
+        closingTimer?.cancel?.invoke()
+        closingTimer = null
+    }
+
+    /**
+     * Waits on while the closing time has not come. Then it closes the window
+     * as [close] does, with one exception. A window that still cannot be
+     * opened, because this phone's own Bluetooth ID is missing for example, or
+     * that was given up stays exactly as it is. A later detection of the same
+     * ENIN can still complete the first kind.
+     */
+    @Synchronized
+    private fun onClosingTimer(timer: ClosingTimer) {
+        // A cancelled task can already be on its way. The window it was for is
+        // gone, and the current one can even have the same ENIN.
+        if (closingTimer !== timer) return
+        closingTimer = null
+        // One wait can be shorter than the rest, and the clock can be set back.
+        if (nowEpochSeconds() < timer.deadlineEpochSeconds) {
+            scheduleClosing(timer.deadlineEpochSeconds)
+            return
+        }
+        openCurrentWindowIfEligible()
+        if (openedWindowId != null) closeCurrentWindow()
+    }
+
+    /**
+     * Closes at an actual session boundary. Lifecycle cleanup must not call
+     * this. A window also closes at the next ENIN and by [onClosingTimer].
+     */
     @Synchronized
     fun close(): Boolean {
         openCurrentWindowIfEligible()
@@ -620,6 +689,7 @@ internal class WindowObservationAccumulator(
     }
 
     private fun clearCurrentWindow() {
+        cancelClosingTimer()
         if (draftStored) {
             try {
                 draftStore.clear()
@@ -1031,7 +1101,27 @@ internal class WindowObservationAccumulator(
         apply(reconcileUnsentWindowLedgerAfterRelaunch(ledger, recoveryInput))
     }
 
+    /** Compared by identity: each arming is a timer of its own. */
+    private class ClosingTimer(val deadlineEpochSeconds: Double) {
+        var cancel: (() -> Unit)? = null
+    }
+
     private companion object {
+        /**
+         * How long after its five minutes a window closes by itself. Long
+         * enough for a detection that is still being delivered at the
+         * boundary, and short against the 300 seconds before the end of the
+         * event in which an operator no longer accepts an observation.
+         */
+        const val WINDOW_CLOSE_GRACE_SECONDS = 30L
+
+        /**
+         * The longest single wait before the clock is read again. A wait
+         * follows neither a clock that is set forward nor the time the phone
+         * sleeps, so this is how late the closing can be after either.
+         */
+        const val WINDOW_CLOSE_LONGEST_WAIT_MILLIS = 30_000L
+
         val ARTIFACT_FILE = Regex("([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})--([0-9a-f]{64})\\.cose")
     }
 }
