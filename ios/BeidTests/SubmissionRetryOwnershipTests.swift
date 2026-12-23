@@ -97,6 +97,36 @@ final class SubmissionRetryOwnershipTests: XCTestCase {
     }
   }
 
+  /// Pins the two places that keep and show a send time to the shared rules.
+  func testSendTimeIsKeptAndShownByTheSharedRules() throws {
+    let runtime = try SharedOwnershipSource(runtimePath)
+    let post = try runtime.declaration("private func post(")
+    XCTAssertTrue(post.contains(try SharedOwnershipSource.normalized("""
+      let establishesSendTime = ExportedKotlinPackages.org.levarac.parallax.submission.submissionEstablishesSendTime(result: result)
+      self.persistAcceptedReceipt(receipt, for: record, sentAt: establishesSendTime ? postSentAt : nil)
+      """)))
+    XCTAssertFalse(post.contains("statusCode"), "the status belongs to shared code")
+    XCTAssertEqual(runtime.occurrences(of: "postSentAt"), 2, "one clock reading and one use")
+
+    let screen = try SharedOwnershipSource("Beid/Views/ReportDetailView.swift")
+    XCTAssertEqual(
+      try screen.declaration("static func deliveryTime(for record"),
+      try SharedOwnershipSource.normalized("""
+        static func deliveryTime(for record: ReportSubmissionRecord) -> String {
+          guard let sentAt = record.sentAt,
+                ExportedKotlinPackages.org.levarac.parallax.submission.isSubmissionSendTimeShown(
+                  isStopped: record.isTerminal,
+                  isAccepted: record.submissionState == .accepted,
+                  hasStoredReceipt: record.isReceiptStored
+                ) else {
+            return String(localized: "NOT YET AVAILABLE")
+          }
+          return sentAt.formatted(date: .abbreviated, time: .shortened)
+        }
+        """)
+    )
+  }
+
   func testScheduledWaitsAreTheSharedWaits() {
     let disposition = ExportedKotlinPackages.org.levarac.parallax.submission.failedSubmissionDisposition(
       isRetryable: true, statusCode: 503, errorCode: "server_error"
