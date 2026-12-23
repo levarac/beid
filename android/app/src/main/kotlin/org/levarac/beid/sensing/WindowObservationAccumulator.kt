@@ -1,6 +1,7 @@
 package org.levarac.beid.sensing
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
@@ -15,6 +16,7 @@ import org.levarac.beid.persistence.DirectStoreWrites
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.shared.event.eventJoinFailureReasonForRegistryErrorCode
 import org.levarac.beid.shared.report.UnsentWindowLedger
+import org.levarac.beid.shared.report.UnsentWindowLedgerTransition
 import org.levarac.beid.shared.report.UnsentWindowSubmission
 import org.levarac.beid.shared.report.addPersistedUnsentWindowObservationForRecovery
 import org.levarac.beid.shared.report.addWindowObservationDraftRpid
@@ -100,7 +102,9 @@ internal class WindowObservationRuntime internal constructor(
         contextState.value = context
     }
 
-    fun beginEvent(eventCode: String): Boolean = accumulator.beginEvent(eventCode)
+    /** Called once per join. A window this closes still belongs to the session before it. */
+    fun beginEvent(eventCode: String): Boolean =
+        accumulator.beginEvent(eventCode).also { accumulator.beginWarningSession() }
 
     /**
      * Runs the relaunch recovery this runtime's storage is owed. Callers must
@@ -259,6 +263,20 @@ internal class WindowObservationAccumulator(
     private var recordingProofId: UUID? = null
     private var recovered = false
 
+    /** Set when a write of this window failed: nothing more of it is written (beid#1114). */
+    private var windowGivenUp = false
+
+    /**
+     * Whether the draft file holds this window. There is one draft file: a
+     * given-up window's draft is kept until the next window writes its own
+     * draft over it. Only a launch before that can still sign it.
+     */
+    private var draftStored = false
+
+    /** What became of the last submission, while the ledger could not store it. See [applySubmissionResult]. */
+    private var unsavedSubmissionResult: ((UnsentWindowLedger) -> UnsentWindowLedgerTransition)? = null
+    private val writeWarnings = RecordWriteWarnings()
+
     /**
      * Reads storage left by a previous process and reconciles it. **Call this
      * off the main thread, and never from a constructor.**
@@ -294,6 +312,9 @@ internal class WindowObservationAccumulator(
         restoreDurableDraftEvidence()
         reconcileDurableArtifactsAfterRelaunch()
     }
+
+    @Synchronized
+    internal fun beginWarningSession() = writeWarnings.beginSession()
 
     @Synchronized
     fun beginEvent(eventCode: String): Boolean {
@@ -363,7 +384,32 @@ internal class WindowObservationAccumulator(
         return closeCurrentWindow()
     }
 
+    /**
+     * Runs one write the current window depends on. A failed one gives the
+     * window up: neither its draft, its ledger row nor its observation is
+     * written again. An observation file already written stays, and the next
+     * launch closes its row. The draft is kept until the next window writes
+     * its own; without draft and observation, the next launch drops the row.
+     */
+    private inline fun writeForCurrentWindow(kind: RecordWriteKind, write: () -> Unit): Boolean = try {
+        write()
+        true
+    } catch (error: IOException) {
+        writeWarnings.warn(kind, error)
+        giveUpCurrentWindow()
+        false
+    }
+
+    private fun giveUpCurrentWindow() {
+        windowGivenUp = true
+        draftStored = false
+        openedWindowId = null
+        openedContext = null
+        openedReporterRpid = null
+    }
+
     private fun openCurrentWindowIfEligible(): Boolean {
+        if (windowGivenUp) return false
         if (openedWindowId != null) return true
         if (!recordingObserved) return false
         val openingContext = context() ?: return false
@@ -371,7 +417,10 @@ internal class WindowObservationAccumulator(
         val openingReporter = reporterRpid ?: return false
         val id = newWindowId()
         if (preparedObservation(id, openingContext, openingReporter, rpids) == null) return false
-        apply(openUnsentWindow(ledger, id.toString().lowercase()))
+        val rowOpened = writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
+            apply(openUnsentWindow(ledger, id.toString().lowercase()))
+        }
+        if (!rowOpened) return false
         openedWindowId = id
         openedContext = openingContext
         openedReporterRpid = openingReporter
@@ -388,8 +437,12 @@ internal class WindowObservationAccumulator(
             }
         }
         persistDraft()
-        persistSubmissionRecord(id.toString().lowercase(), openingContext.eventIdHex, openingContext.submissionConfiguration)
-        return true
+        // Signing a window without this record would leave the drain a report
+        // it can neither send nor stop, ahead of every later window. A launch
+        // that still finds the draft writes the record itself.
+        return writeForCurrentWindow(RecordWriteKind.SUBMISSION_RECORD) {
+            persistSubmissionRecord(id.toString().lowercase(), openingContext.eventIdHex, openingContext.submissionConfiguration)
+        }
     }
 
     /**
@@ -468,7 +521,9 @@ internal class WindowObservationAccumulator(
         val signed = prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
         val stored = storeSignedObservation(signed)
         val digest = stored.observationDigest.toByteArray().toHex()
-        persistObservation(id.toString().lowercase(), digest, stored.signedBytes.toByteArray())
+        val observationStored = writeForCurrentWindow(RecordWriteKind.SIGNED_OBSERVATION) {
+            persistObservation(id.toString().lowercase(), digest, stored.signedBytes.toByteArray())
+        }
         // The draft is dropped by `clearCurrentWindow` below, AFTER the ledger
         // write — deliberately not before it. Clearing earlier would shrink
         // the window in which the artifact and the draft both exist, but
@@ -478,8 +533,11 @@ internal class WindowObservationAccumulator(
         // nothing, because `restoreDurableDraftEvidence` already discards a
         // draft whose window has a durable artifact rather than signing it
         // again.
-        apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
+        val rowClosed = observationStored && writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
+            apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
+        }
         clearCurrentWindow()
+        if (!rowClosed) return true
         // beid#525's "after a window's durable close" drain trigger. Safe to
         // call while still holding this instance's monitor: `@Synchronized`
         // is reentrant for the calling thread, and the drain's own
@@ -515,7 +573,15 @@ internal class WindowObservationAccumulator(
     }
 
     private fun clearCurrentWindow() {
-        draftStore.clear()
+        if (draftStored) {
+            try {
+                draftStore.clear()
+            } catch (error: IOException) {
+                writeWarnings.warn(RecordWriteKind.WINDOW_DRAFT, error)
+            }
+        }
+        draftStored = false
+        windowGivenUp = false
         enin = null
         rpids.clear()
         reporterRpid = null
@@ -538,7 +604,7 @@ internal class WindowObservationAccumulator(
      * this method cannot prove the emission is a fresh, never-POSTed attempt
      * the way [beginNextSubmissionAttempt] can prove its own is.
      */
-    private fun apply(transition: org.levarac.beid.shared.report.UnsentWindowLedgerTransition) {
+    private fun apply(transition: UnsentWindowLedgerTransition) {
         check(transition.isSuccess) { "Shared ledger rejected transition: ${transition.errorCode}" }
         if (!transition.changed) {
             ledger = transition.ledger
@@ -564,9 +630,13 @@ internal class WindowObservationAccumulator(
      * `lookupReceipt`: it was durably confirmed IN_FLIGHT inside this exact
      * `@Synchronized` call, on this live process, so nothing has had a chance
      * to POST it yet — see [SubmissionEmissionOrigin.FRESH].
+     *
+     * A result the ledger could not store is stored first. While that still
+     * fails, nothing is chosen and nothing is sent.
      */
     @Synchronized
     internal fun beginNextSubmissionAttempt(nowEpochMilliseconds: Long): UnsentWindowSubmission? {
+        unsavedSubmissionResult?.let { if (!applySubmissionResult(it)) return null }
         val prepared = prepareNextUnsentWindowSubmission(ledger, maximumWindowCount = 1, nowEpochMilliseconds)
         check(prepared.isSuccess) { "Shared ledger rejected submission preparation: ${prepared.errorCode}" }
         if (!prepared.changed) {
@@ -577,10 +647,43 @@ internal class WindowObservationAccumulator(
             ledger = prepared.ledger
             return null
         }
-        val revision = ledgerStore.persist(prepared)
+        val revision = try {
+            ledgerStore.persist(prepared)
+        } catch (error: IOException) {
+            // Nothing has begun. The next drain trigger prepares it again.
+            writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, error)
+            return null
+        }
         val confirmed = confirmUnsentWindowLedgerPersistence(prepared.ledger, revision)
         ledger = confirmed.ledger
         return confirmed.submission
+    }
+
+    /**
+     * Applies what became of a submission; `false` when it could not be
+     * stored. The closing of a window can reach this inside the Bluetooth
+     * handler, so a failed write stops here (beid#1114).
+     *
+     * [result] is then kept, and [beginNextSubmissionAttempt] applies it to
+     * the ledger of that moment, because windows may open and close in
+     * between. Until it is stored the report stays in flight, which keeps the
+     * ledger from choosing this report again or any other.
+     *
+     * The result is kept in memory only. If the process ends first, the next
+     * launch finds the report in flight, as after a crash: it asks the
+     * operator for the receipt, and posts the same stored bytes only when the
+     * operator answers that it has none.
+     */
+    private fun applySubmissionResult(result: (UnsentWindowLedger) -> UnsentWindowLedgerTransition): Boolean {
+        unsavedSubmissionResult = null
+        return try {
+            apply(result(ledger))
+            true
+        } catch (error: IOException) {
+            writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, error)
+            unsavedSubmissionResult = result
+            false
+        }
     }
 
     /**
@@ -615,13 +718,13 @@ internal class WindowObservationAccumulator(
      */
     @Synchronized
     internal fun completeSubmissionAcceptance(submissionKey: String, acceptanceReceiptReference: String) {
-        apply(recordUnsentWindowSubmissionAcceptance(ledger, submissionKey, acceptanceReceiptReference))
+        applySubmissionResult { recordUnsentWindowSubmissionAcceptance(it, submissionKey, acceptanceReceiptReference) }
     }
 
     /** Schedules the next attempt for [submissionKey] at a finite deadline. */
     @Synchronized
     internal fun completeSubmissionRetryable(submissionKey: String, retryNotBeforeEpochMilliseconds: Long) {
-        apply(markUnsentWindowSubmissionRetryable(ledger, submissionKey, retryNotBeforeEpochMilliseconds))
+        applySubmissionResult { markUnsentWindowSubmissionRetryable(it, submissionKey, retryNotBeforeEpochMilliseconds) }
     }
 
     /**
@@ -634,7 +737,7 @@ internal class WindowObservationAccumulator(
      */
     @Synchronized
     internal fun completeSubmissionTerminal(submissionKey: String) {
-        apply(markUnsentWindowSubmissionTerminal(ledger, submissionKey))
+        applySubmissionResult { markUnsentWindowSubmissionTerminal(it, submissionKey) }
     }
 
     /** Loads the exact durable bytes an already-selected submission must send — never re-signed, never re-derived. */
@@ -645,7 +748,9 @@ internal class WindowObservationAccumulator(
     }
 
     private fun persistObservation(windowIdHex: String, digest: String, bytes: ByteArray) = artifactSerialization.serialized {
-        if (!observationDirectory.exists()) check(observationDirectory.mkdirs())
+        if (!observationDirectory.exists() && !observationDirectory.mkdirs()) {
+            throw IOException("Unable to create the observation directory")
+        }
         val destination = observationDirectory.resolve("$windowIdHex--$digest.cose")
         if (destination.exists()) {
             check(destination.readBytes().contentEquals(bytes))
@@ -675,6 +780,9 @@ internal class WindowObservationAccumulator(
      * this process accepted. Shared rejecting any of it is a programming
      * error, not a runtime condition: the same values have already satisfied
      * `preparedObservation`, which is strictly stricter.
+     *
+     * A failed write is ignored. The window is signed from memory, and every
+     * later write replaces the whole draft.
      */
     private fun persistDraft() {
         val id = openedWindowId ?: return
@@ -699,7 +807,12 @@ internal class WindowObservationAccumulator(
                 "Shared rejected an observed RPID for the draft: ${appended.errorCode}"
             }
         }
-        draftStore.persist(draft)
+        try {
+            draftStore.persist(draft)
+            draftStored = true
+        } catch (error: IOException) {
+            writeWarnings.warn(RecordWriteKind.WINDOW_DRAFT, error)
+        }
     }
 
     /**

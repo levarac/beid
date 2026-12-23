@@ -1,5 +1,6 @@
 package org.levarac.beid.sensing
 
+import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 import org.levarac.beid.persistence.ProofRecord
@@ -31,35 +32,87 @@ import org.levarac.beid.persistence.ProofRecordStore
  * assumption — do not remove either of [ProofRecordStore]'s locks even
  * once a confirmed single-thread guarantee would make them look redundant;
  * keep this reasoning attached to the call sites it protects.
+ *
+ * **Failed writes** (beid#1114): these methods run inside the Bluetooth event
+ * handler, so an [IOException] stops here. What could not be saved is kept in
+ * memory and tried again at the next change of the number of people and once
+ * more in [onProofSessionEnding]. This instance's own monitor guards that
+ * state; production callers already hold the session file lock when they
+ * enter, so the two are always taken in that order.
  */
 class ProofRecordingBridge(
     internal val proofRecordStore: ProofRecordStore,
     private val now: () -> Instant = Instant::now,
 ) {
+    private val writeWarnings = RecordWriteWarnings()
+
+    /** The session's record while its first save has not succeeded. */
+    private var unsavedRecord: ProofRecord? = null
+
+    /** The newest number of people while the store does not have it. */
+    private var unsavedPeersVerified: Int? = null
+
     internal fun shared(owner: SessionCheckpointRuntimeOwner) =
         ProofRecordingBridge(owner.proofRecordStore(proofRecordStore.file, proofRecordStore), now)
 
+    @Synchronized
     fun onProofCollected(proofId: UUID, session: ScanEventSession, peersVerified: Int) {
-        proofRecordStore.add(
-            ProofRecord(
-                id = proofId,
-                eventCode = session.eventCode,
-                eventName = session.eventName,
-                eventIdHex = session.eventIdHex,
-                createdAt = now(),
-                peersVerified = peersVerified,
-            ),
+        writeWarnings.beginSession()
+        unsavedRecord = ProofRecord(
+            id = proofId,
+            eventCode = session.eventCode,
+            eventName = session.eventName,
+            eventIdHex = session.eventIdHex,
+            createdAt = now(),
+            peersVerified = peersVerified,
         )
+        savePeersVerified(proofId, peersVerified)
     }
 
+    @Synchronized
     fun onPeersVerifiedChanged(proofId: UUID, peersVerified: Int) {
-        proofRecordStore.updatePeersVerified(proofId, peersVerified)
+        savePeersVerified(proofId, peersVerified)
     }
+
+    /** Tries once more to save what an earlier write could not, then forgets it either way. */
+    @Synchronized
+    internal fun onProofSessionEnding(proofId: UUID) {
+        unsavedPeersVerified?.let { savePeersVerified(proofId, it) }
+        unsavedRecord = null
+        unsavedPeersVerified = null
+    }
+
+    private fun savePeersVerified(proofId: UUID, peersVerified: Int) {
+        unsavedPeersVerified = peersVerified
+        val firstSave = unsavedRecord?.takeIf { it.id == proofId }
+        try {
+            if (firstSave != null) {
+                proofRecordStore.add(firstSave.copy(peersVerified = peersVerified))
+            } else {
+                proofRecordStore.updatePeersVerified(proofId, peersVerified)
+            }
+        } catch (error: IOException) {
+            writeWarnings.warn(RecordWriteKind.EVENT_RECORD, error)
+            return
+        }
+        unsavedRecord = null
+        unsavedPeersVerified = null
+    }
+
+    /** The coordinator writes the signed record itself at the session end; its failure belongs to the same warnings. */
+    @Synchronized
+    internal fun onSignedRecordWriteFailed(error: IOException) = writeWarnings.warn(RecordWriteKind.EVENT_RECORD, error)
 
     /** The coordinator has committed signature state; this path only notifies readers. */
     internal fun onProofSignatureStatePersisted() = proofRecordStore.notifyRecordsChanged()
 
+    /** Needs no retry of its own: the session end writes both flags again from the stored evidence. */
+    @Synchronized
     fun onProofSignatureStateChanged(proofId: UUID, hasSelfProof: Boolean, hasBinding: Boolean) {
-        proofRecordStore.updateSignatureState(proofId, hasSelfProof, hasBinding)
+        try {
+            proofRecordStore.updateSignatureState(proofId, hasSelfProof, hasBinding)
+        } catch (error: IOException) {
+            writeWarnings.warn(RecordWriteKind.EVENT_RECORD, error)
+        }
     }
 }

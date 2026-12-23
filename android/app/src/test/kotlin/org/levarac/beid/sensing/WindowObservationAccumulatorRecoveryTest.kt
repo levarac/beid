@@ -349,7 +349,7 @@ class WindowObservationAccumulatorRecoveryTest {
      * key, and no coroutine, because `recoverAfterRelaunch` is a plain
      * `@Synchronized` method this test calls on its own thread. The same
      * technique already stands in `WindowObservationAccumulatorTest`'s
-     * `failedOpenPersistenceDoesNotAdvanceMemoryAndCanRetryTheSameWindow`.
+     * `failedOpenPersistenceDoesNotAdvanceMemoryAndLetsTheNextWindowOpen`.
      *
      * ⚠️ **Which half is proven and which is argued.** *Proven:* what this path
      * throws, and that the guard is wide enough to be handed it — narrowing

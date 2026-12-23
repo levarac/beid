@@ -1,6 +1,5 @@
 package org.levarac.beid.sensing
 
-import java.io.IOException
 import java.nio.file.Files
 import java.util.UUID
 import kotlin.test.Test
@@ -9,7 +8,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertFailsWith
 import org.levarac.beid.shared.report.confirmUnsentWindowLedgerPersistence
 import org.levarac.beid.shared.report.createUnsentWindowLedger
 import org.levarac.beid.shared.report.openUnsentWindow
@@ -185,8 +183,8 @@ class WindowObservationAccumulatorTest {
     }
 
     @Test
-    fun failedOpenPersistenceDoesNotAdvanceMemoryAndCanRetryTheSameWindow() {
-        val directory = Files.createTempDirectory("window-open-persistence-retry").toFile()
+    fun failedOpenPersistenceDoesNotAdvanceMemoryAndLetsTheNextWindowOpen() {
+        val directory = Files.createTempDirectory("window-open-persistence-failure").toFile()
         val ledgerFile = directory.resolve("ledger.snapshot")
         val accumulator = WindowObservationAccumulator(
             context = { VECTOR_CONTEXT }, cryptography = VectorCryptography(),
@@ -199,11 +197,11 @@ class WindowObservationAccumulatorTest {
         )
         check(ledgerFile.mkdir())
 
-        assertFailsWith<IOException> {
-            accumulator.observe(6_000_000, RPID_ONE, REPORTER_RPID, recording = true)
-        }
+        accumulator.observe(5_999_999, RPID_ONE, REPORTER_RPID, recording = true)
 
         check(ledgerFile.delete())
+        accumulator.observe(5_999_999, RPID_TWO, REPORTER_RPID, recording = true)
+        assertFalse(ledgerFile.exists(), "beid#1114: the window whose open failed must not be written again")
         accumulator.observe(6_000_000, RPID_ONE, REPORTER_RPID, recording = true)
         accumulator.observe(6_000_000, RPID_TWO, REPORTER_RPID, recording = true)
         accumulator.close()
