@@ -193,9 +193,8 @@ func submissionOperatorOrigin(_ endpoint: String) -> String? {
 @MainActor
 final class ReportSubmissionRetryController {
   // One retry budget per origin, irrespective of that operator's queue size.
-  // Saturate only the exponent: durable records remain retryable indefinitely.
-  private static let maximumBackoffAttempt = 9
-  private static let maximumDelay: TimeInterval = 300
+  // Shared code owns the attempt count and the wait; this class owns the
+  // clock, the random factor, the deadlines and the timer.
 
   private struct ScheduledRetry {
     let token: UUID
@@ -207,7 +206,7 @@ final class ReportSubmissionRetryController {
   private let now: () -> TimeInterval
   private let jitter: () -> Double
   private struct OperatorRetry {
-    var attempt = 0
+    var attempt: Int32 = 0
     var deadline: TimeInterval?
   }
 
@@ -233,7 +232,9 @@ final class ReportSubmissionRetryController {
     // that slot is occupied, without erasing another operator's deadline.
     cancelScheduledRetry()
     state.deadline = nil
-    state.attempt = min(state.attempt + 1, Self.maximumBackoffAttempt)
+    state.attempt = ExportedKotlinPackages.org.levarac.parallax.submission.nextSubmissionRetryAttempt(
+      previousAttempt: state.attempt
+    )
     operators[operatorOrigin] = state
     return true
   }
@@ -246,9 +247,10 @@ final class ReportSubmissionRetryController {
 
   func retry(operatorOrigin: String = "default", action: @escaping @MainActor () -> Void) {
     guard !isStopped, var state = operators[operatorOrigin], state.attempt > 0 else { return }
-    let backoff = min(2 * pow(2, Double(state.attempt - 1)), Self.maximumDelay)
-    // Equal jitter keeps a non-zero minimum wait and spreads device retries.
-    let delay = backoff * (0.5 + 0.5 * jitter())
+    let delay = ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryDelaySeconds(
+      attempt: state.attempt,
+      jitterUnit: jitter()
+    )
     state.deadline = now() + delay
     operators[operatorOrigin] = state
     retryAction = action
@@ -1055,8 +1057,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       inFlight.remove(record.id)
       if shouldDrain { submitPending() }
     }
-    let isNoResponseTransportFailure = result.statusCode == 0 && result.errorCode == "http_error"
-    if result.isRetryable || isNoResponseTransportFailure {
+    let disposition = ExportedKotlinPackages.org.levarac.parallax.submission.failedSubmissionDisposition(
+      isRetryable: result.isRetryable,
+      statusCode: result.statusCode,
+      errorCode: result.errorCode
+    )
+    if disposition == .RETRY {
       do {
         try store.markRetryableSendFailure(for: record.id)
       } catch {
