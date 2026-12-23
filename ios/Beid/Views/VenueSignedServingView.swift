@@ -58,12 +58,16 @@ struct VenueSignedServingView: View {
     .toolbarBackground(DS.Color.surfaceCanvas, for: .navigationBar)
     .toolbarColorScheme(.light, for: .navigationBar)
     .safeAreaInset(edge: .bottom) {
-      primaryControls
-        .frame(maxWidth: DS.Layout.stateContentMaxWidth, alignment: .leading)
-        .padding(.horizontal, DS.Space.pageMargin)
-        .padding(.bottom, DS.Space.l)
-        .frame(maxWidth: .infinity)
-        .background(DS.Color.surfaceCanvas)
+      // The full screen above has its own controls. Hiding the sheet from
+      // accessibility does not reach this inset.
+      if !viewModel.showsFullScreen {
+        primaryControls
+          .frame(maxWidth: DS.Layout.stateContentMaxWidth, alignment: .leading)
+          .padding(.horizontal, DS.Space.pageMargin)
+          .padding(.bottom, DS.Space.l)
+          .frame(maxWidth: .infinity)
+          .background(DS.Color.surfaceCanvas)
+      }
     }
     .accessibilityHidden(viewModel.showsFullScreen)
     // The scanner and the full screen have the same presenter, so one waits
