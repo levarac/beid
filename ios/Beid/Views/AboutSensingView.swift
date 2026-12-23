@@ -5,35 +5,35 @@ import SwiftUI
 
 /// Shared explanation presented from Welcome, Home, Account, and sensing.
 struct AboutSensingView: View {
-  private let submissionEnabled: Bool
+  typealias SendingState = SensingCoordinator.ReportSendingState
+  @EnvironmentObject private var coordinator: AppCoordinator
 
-  init(submissionEnabled: Bool? = nil) {
+  static func shownState(_ actual: SendingState) -> SendingState {
     #if DEBUG
     let debugBuild = true
     #else
     let debugBuild = false
     #endif
-    self.submissionEnabled = Self.submissionCapability(
-      explicit: submissionEnabled,
-      actual: ReportSubmissionRuntime.isSubmissionEnabled(),
+    return resolveSendingState(
+      actual: actual,
       arguments: ProcessInfo.processInfo.arguments,
       debugBuild: debugBuild
     )
   }
 
-  /// Resolves display capability only; it never configures or starts the sender.
-  static func submissionCapability(
-    explicit: Bool?, actual: Bool, arguments: [String], debugBuild: Bool
-  ) -> Bool {
-    if let explicit { return explicit }
+  /// Resolves the displayed state only; it never configures or starts the sender.
+  static func resolveSendingState(
+    actual: SendingState, arguments: [String], debugBuild: Bool
+  ) -> SendingState {
     #if DEBUG
     guard debugBuild, arguments.contains("-beid-ui-test") else { return actual }
     let options = arguments.indices.filter { arguments[$0] == "-beid-about-sending" }
     guard options.count == 1, let index = options.first,
       arguments.indices.contains(index + 1) else { return actual }
     switch arguments[index + 1] {
-    case "on": return true
-    case "off": return false
+    case "on": return .allowed
+    case "not-allowed": return .notAllowed
+    case "off": return .unavailable
     default: return actual
     }
     #else
@@ -94,7 +94,7 @@ struct AboutSensingView: View {
             Text("SENDING")
               .beidTextStyle(DS.Font.Library.labelMono10)
               .foregroundStyle(DS.Color.textSecondary)
-            Text(sendingStatus)
+            AboutSendingStatus(sensing: coordinator.sensingCoordinator)
               .beidTextStyle(DS.Font.Library.body13)
               .foregroundStyle(DS.Color.textPrimary)
               .fixedSize(horizontal: false, vertical: true)
@@ -120,17 +120,39 @@ struct AboutSensingView: View {
     .navigationTitle("About sensing")
   }
 
-  private var sendingStatus: String {
-    if submissionEnabled {
-      return String(localized: "aboutSensing.submission.enabled", defaultValue: "Sending is on.")
+  static func sendingStatus(_ state: SendingState) -> String {
+    switch state {
+    case .allowed: String(localized: "aboutSensing.submission.enabled", defaultValue: "Sending is on.")
+    case .notAllowed: String(
+      localized: "aboutSensing.submission.notAllowed",
+      defaultValue: "Sending is off. You can turn it on in Account."
+    )
+    case .unavailable: String(localized: "dailySummary.submission.disabledForBuild")
     }
-    return String(localized: "dailySummary.submission.disabledForBuild")
+  }
+}
+
+private struct AboutSendingStatus: View {
+  @ObservedObject var sensing: SensingCoordinator
+
+  var body: some View {
+    Text(AboutSensingView.sendingStatus(AboutSensingView.shownState(sensing.reportSendingState)))
   }
 }
 
 /// Flat 2b frame 16. The final Figma line is a designer instruction and is
 /// intentionally absent from the production screen.
 struct WhatWeSendView: View {
+  @EnvironmentObject private var coordinator: AppCoordinator
+
+  static func savedObservationsDetail(_ state: AboutSensingView.SendingState) -> LocalizedStringKey {
+    switch state {
+    case .allowed: "Saved observations are sent to the event operator."
+    case .notAllowed: "Sending is off. Saved observations stay on this device."
+    case .unavailable: "Sending is off in this version. Records stay on this device."
+    }
+  }
+
   var body: some View {
     ScrollView {
       BeidLargeTitleContent {
@@ -193,19 +215,7 @@ struct WhatWeSendView: View {
             detail: "None of them are part of a record."
           )
           SensingExplainerRule()
-          if ReportSubmissionRuntime.isSubmissionEnabled() {
-            SensingExplainerDetail(
-              title: "Anything you have not recorded",
-              detail: "Saved observations are sent to the event operator.",
-              identifier: "whatWeSend.finalRow"
-            )
-          } else {
-            SensingExplainerDetail(
-              title: "Anything you have not recorded",
-              detail: "Sending is off in this version. Records stay on this device.",
-              identifier: "whatWeSend.finalRow"
-            )
-          }
+          SavedObservationsRow(sensing: coordinator.sensingCoordinator)
           SensingExplainerRule()
         }
         .padding(.bottom, DS.Space.xxl)
@@ -218,6 +228,18 @@ struct WhatWeSendView: View {
     .toolbarBackground(.hidden, for: .navigationBar)
     .toolbarColorScheme(.light, for: .navigationBar)
     .navigationTitle("What we send")
+  }
+}
+
+private struct SavedObservationsRow: View {
+  @ObservedObject var sensing: SensingCoordinator
+
+  var body: some View {
+    SensingExplainerDetail(
+      title: "Anything you have not recorded",
+      detail: WhatWeSendView.savedObservationsDetail(AboutSensingView.shownState(sensing.reportSendingState)),
+      identifier: "whatWeSend.finalRow"
+    )
   }
 }
 
@@ -305,9 +327,9 @@ private struct SensingExplainerDetail: View {
 }
 
 #Preview("About sensing") {
-  NavigationStack { AboutSensingView() }
+  NavigationStack { AboutSensingView() }.environmentObject(AppCoordinator())
 }
 
 #Preview("What we send") {
-  NavigationStack { WhatWeSendView() }
+  NavigationStack { WhatWeSendView() }.environmentObject(AppCoordinator())
 }

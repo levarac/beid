@@ -241,15 +241,17 @@ final class FlatScreenshotTourA: XCTestCase {
   }
 
   func testWelcomeExplanationReportsUnavailableSendingDetails() {
-    launch()
+    // An earlier test may have saved the choice on this simulator.
+    app.launchArguments = ["-beid-ui-test", "-firstUploadNotice.continued.v1_1", "NO"]
+    app.launchBeid()
     app.buttons["welcome.howItWorks"].tap()
     let scroll = app.scrollViews["aboutSensing.scroll"]
     XCTAssertTrue(scroll.waitForExistence(timeout: 5))
     let capability = app.staticTexts.matching(
-      NSPredicate(format: "label CONTAINS %@", "Sending is on.")
+      NSPredicate(format: "label CONTAINS %@", "Sending is off. You can turn it on in Account.")
     ).firstMatch
     for _ in 0..<5 where !capability.isHittable { scroll.swipeUp() }
-    XCTAssertTrue(capability.isHittable, "About must describe the actual enabled sending capability")
+    XCTAssertTrue(capability.isHittable, "About must say that sending is off before the person allows it")
     assertContainsText(
       "Sending details are not available here.",
       message: "About must make unavailable sending details explicit"
@@ -261,6 +263,10 @@ final class FlatScreenshotTourA: XCTestCase {
 
   func testAboutEnabledCapabilityKeepsSendingDetailsUnavailable() {
     assertSendingCapability(setting: "on", expected: "Sending is on.")
+  }
+
+  func testAboutSaysThatSendingIsOffWithoutPermission() {
+    assertSendingCapability(setting: "not-allowed", expected: "Sending is off. You can turn it on in Account.")
   }
 
   func testAboutDisabledCapabilityKeepsSendingDetailsUnavailable() {
@@ -280,9 +286,12 @@ final class FlatScreenshotTourA: XCTestCase {
     assertExactText("SENDING STATUS")
     XCTAssertFalse(app.staticTexts["SENDING STATUS · ALL SAVED OBSERVATIONS"].exists)
     XCTAssertFalse(app.staticTexts["Up to date"].exists)
-    let otherState = setting == "on"
-      ? "Sending is off in this version." : "Sending is on."
-    XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", otherState)).firstMatch.exists)
+    let otherStates = [
+      "Sending is on.", "Sending is off. You can turn it on in Account.", "Sending is off in this version."
+    ].filter { $0 != expected }
+    for other in otherStates {
+      XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", other)).firstMatch.exists)
+    }
   }
 
   private func assertExplainerCopy() {

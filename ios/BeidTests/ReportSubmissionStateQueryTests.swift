@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import Combine
 import Foundation
 import XCTest
 @testable import Beid
@@ -339,11 +340,61 @@ final class ReportSubmissionStateQueryTests: XCTestCase {
     XCTAssertEqual(runtime.submissionState(forEventCode: "EVENTA"), .submitting)
   }
 
+  /// The state that About sensing and What we send describe (beid#1134).
+  func testSendingStateFollowsTheSavedChoiceAndTellsObservingScreens() throws {
+    let suite = "sending-state-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let directory = try makeIsolatedDirectory(named: "beid-sending-state")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      bundle: try makeEnabledBundle(),
+      eventSigningCryptography: NeverInvokedSensingCryptography(),
+      definitionProvider: NeverInvokedEventDefinitionContextProvider(),
+      fileURL: directory.appendingPathComponent("report-submissions.json"),
+      noticeDefaults: defaults
+    ))
+    defer { runtime.stop() }
+    let coordinator = makeLinkedSensingCoordinator(
+      directory: directory, reportSubmissionRuntime: runtime, reportProofLinkStore: nil
+    )
+    var changes = 0
+    let observation = coordinator.objectWillChange.sink { changes += 1 }
+    defer { observation.cancel() }
+
+    XCTAssertEqual(coordinator.reportSendingState, .notAllowed, "not asked yet")
+    coordinator.resolveSendingChoiceAtJoin(allow: false)
+    XCTAssertEqual(coordinator.reportSendingState, .notAllowed, "Not now")
+    changes = 0
+    coordinator.resolveSendingChoiceAtJoin(allow: true)
+    XCTAssertEqual(coordinator.reportSendingState, .allowed)
+    XCTAssertGreaterThan(changes, 0, "an open screen must be drawn again")
+    changes = 0
+    coordinator.withdrawSendingPermission()
+    XCTAssertEqual(coordinator.reportSendingState, .notAllowed, "turned off in Account")
+    XCTAssertGreaterThan(changes, 0, "an open screen must be drawn again")
+
+    let withoutSender = makeLinkedSensingCoordinator(
+      directory: directory, reportSubmissionRuntime: nil, reportProofLinkStore: nil
+    )
+    XCTAssertEqual(withoutSender.reportSendingState, .unavailable)
+  }
+
   private func makeEnabledRuntime(
     fileURL: URL,
     provider: any EventDefinitionContextProvider,
     cryptography: any SensingCryptography = NeverInvokedSensingCryptography()
   ) throws -> ReportSubmissionRuntime? {
+    ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
+      bundle: try makeEnabledBundle(),
+      eventSigningCryptography: cryptography,
+      definitionProvider: provider,
+      fileURL: fileURL
+    )
+  }
+
+  private func makeEnabledBundle() throws -> Bundle {
     let bundleDirectory = try makeIsolatedDirectory(named: "beid-report-submission-query-bundle")
     let plist: [String: Any] = [
       "CFBundleIdentifier": "org.levarac.beid.tests.\(UUID().uuidString)",
@@ -356,14 +407,7 @@ final class ReportSubmissionStateQueryTests: XCTestCase {
       options: 0
     )
     try plistData.write(to: bundleDirectory.appendingPathComponent("Info.plist"))
-    let bundle = try XCTUnwrap(Bundle(url: bundleDirectory))
-    return ReportSubmissionRuntime.makeIfEnabled(
-      hasViewedFirstUploadNotice: { true },
-      bundle: bundle,
-      eventSigningCryptography: cryptography,
-      definitionProvider: provider,
-      fileURL: fileURL
-    )
+    return try XCTUnwrap(Bundle(url: bundleDirectory))
   }
 
   private func makeRecord(eventCode: String) -> ReportSubmissionRecord {

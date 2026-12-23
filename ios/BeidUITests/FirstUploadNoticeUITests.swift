@@ -98,6 +98,47 @@ final class FirstUploadNoticeUITests: XCTestCase {
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
   }
 
+  func testOpenAboutSensingFollowsTheChoiceMadeInAccount() async throws {
+    let (app, receiver) = try await launch(mode: "join")
+    defer { receiver.stop() }
+    app.buttons["home.aboutSensing"].scrollToHittable(in: app)
+    app.buttons["home.aboutSensing"].tap()
+    assertAboutSays("Sending is off. You can turn it on in Account.", in: app)
+
+    // About sensing stays open under Now while Account changes the choice.
+    toggleSendingFromRecords(app)
+    continueNotice(app)
+    app.navigationBars["Account"].buttons["Close"].tap()
+    app.tabButton("Now").tap()
+    assertAboutSays("Sending is on.", in: app)
+    app.buttons["aboutSensing.whatWeSend"].tap()
+    let row = app.descendants(matching: .any)["whatWeSend.finalRow"]
+    row.assertExists()
+    XCTAssertTrue(row.label.contains("Saved observations are sent to the event operator."))
+
+    toggleSendingFromRecords(app)
+    app.navigationBars["Account"].buttons["Close"].tap()
+    app.tabButton("Now").tap()
+    row.assertExists()
+    XCTAssertTrue(row.label.contains("Sending is off. Saved observations stay on this device."))
+  }
+
+  private func toggleSendingFromRecords(_ app: XCUIApplication) {
+    app.tabButton("Records").tap()
+    app.buttons["home.account"].assertHittable()
+    app.buttons["home.account"].tap()
+    let row = app.switches["account.observations.toggle"]
+    row.assertExists()
+    let list = app.collectionViews.firstMatch
+    for _ in 0..<5 where !row.isHittable { list.swipeUp() }
+    row.switches.firstMatch.tap()
+  }
+
+  private func assertAboutSays(_ text: String, in app: XCUIApplication) {
+    app.scrollViews["aboutSensing.scroll"].assertExists()
+    app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.assertExists()
+  }
+
   func testNoticeAtDefaultAndLargestTextSizes() async throws {
     for largest in [false, true] {
       let (app, receiver) = try await launch(largest: largest)

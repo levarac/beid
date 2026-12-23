@@ -273,6 +273,15 @@ final class SensingCoordinator: ObservableObject {
 
   var hasReportSendingPermission: Bool { reportSubmissionRuntime?.hasSendingPermission ?? true }
 
+  /// What a screen may say about sending. A choice that was never made reads
+  /// as not allowed. Every method that changes the choice also assigns a
+  /// published property, so an observing screen is drawn again.
+  enum ReportSendingState { case unavailable, notAllowed, allowed }
+  var reportSendingState: ReportSendingState {
+    guard canConfigureReportSending else { return .unavailable }
+    return hasReportSendingPermission ? .allowed : .notAllowed
+  }
+
   /// Joining is independent of submission. A deferral covers the ensuing
   /// session, including its initial drain of older records.
   func resolveSendingChoiceAtJoin(allow: Bool) {
