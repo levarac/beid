@@ -437,6 +437,7 @@ final class DiagnosticsQueueTests: XCTestCase {
     let restored = DiagnosticsController(queue: DiagnosticsQueue(directory: directory), upload: nil)
     XCTAssertFalse(restored.isEnabled)
     XCTAssertTrue(restored.isOptedIn)
+    XCTAssertEqual(restored.stopReason, .authorization, "this build cannot send, and the connection is not the cause")
     XCTAssertFalse(DiagnosticsQueue(directory: directory).isEnabled)
     try restored.revoke()
   }

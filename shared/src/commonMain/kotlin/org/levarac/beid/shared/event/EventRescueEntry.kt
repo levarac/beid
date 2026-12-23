@@ -20,15 +20,19 @@ public enum class NearbyEventSearchOutcome {
 }
 
 /**
- * How long the radio search runs before the surface offers the rescue route.
+ * How long the radio search runs before [nearbyEventSearchOutcome] reports
+ * [NearbyEventSearchOutcome.RESCUE_ENTRY_OFFERED].
+ *
+ * This does not time the code entry that Home shows. On both apps that entry
+ * follows [homeStandbyOffersCodeEntry], after 30 seconds. As checked on
+ * 2026-12-23, only Android computes the 20-second outcome
+ * (`EventJoinCoordinator`, republished as `EventJoinViewModel`'s
+ * `searchOutcome`), no Android screen reads it, and iOS does not call it.
  *
  * A product timing, not a protocol value: nothing on the wire changes if it
  * moves. Twenty seconds is chosen to sit clearly past the point where a
  * working beacon in range would have been seen and clearly short of the point
- * where a participant standing in a doorway concludes the app is broken. It
- * lives here rather than in each host so the two cannot drift into offering
- * rescue at different moments, which would make a field report ambiguous about
- * which platform it described.
+ * where a participant standing in a doorway concludes the app is broken.
  */
 public const val RESCUE_ENTRY_DELAY_SECONDS: Long = 20L
 

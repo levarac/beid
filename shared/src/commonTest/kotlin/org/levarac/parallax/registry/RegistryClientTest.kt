@@ -2,6 +2,12 @@ package org.levarac.parallax.registry
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
+import org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+import org.levarac.parallax.discovery.beginNearbyEventRegistryResolutionFromHex
+import org.levarac.parallax.discovery.completeNearbyEventRegistryResolutionFromHex
+import org.levarac.parallax.discovery.createNearbyEventDiscoveryStore
+import org.levarac.parallax.discovery.NearbyEventRegistryResolutionResult
+import org.levarac.parallax.discovery.recordNearbyEventRadioSelfVerifiedEnvelope
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -230,9 +236,116 @@ class RegistryClientTest {
         assertEquals("definition_validity_mismatch", result.errorCode)
     }
 
+    /**
+     * An organizer registers the next period while the current one still runs.
+     * The newest record is then not the one in force, and Android signs
+     * observations with the digest that this read reports.
+     */
+    @Test
+    fun aTypedCodeJoinNamesTheDefinitionInForceWhenTheNextPeriodIsRegistered() = runTest {
+        val result = resolveDuringTheFirstOfTwoPeriods()
+
+        assertEquals("0x$OPEN_DEFINITION_DIGEST_HEX", result.definitionHashHex)
+        val context = assertNotNull(result.context)
+        val join = assertNotNull(
+            RegistryVerifiedJoinContext.fromOperatorLookup(context.eventIdHex, result, context.validFrom.value),
+        )
+        assertEquals(OPEN_DEFINITION_DIGEST_HEX, join.definitionHashHex)
+    }
+
+    /**
+     * A join from a nearby card takes the digest that discovery kept. Android
+     * finds the settings for sending only when it equals the digest in the
+     * definition itself (`NearbyEventDiscoverySession.definitionForJoin`).
+     */
+    @Test
+    fun aNearbyCardJoinNamesTheDefinitionInForceWhenTheNextPeriodIsRegistered() = runTest {
+        val result = resolveDuringTheFirstOfTwoPeriods()
+        val context = assertNotNull(result.context)
+        val codeHashHex = assertNotNull(context.eventCodeHashHex).removePrefix("0x")
+        val store = createNearbyEventDiscoveryStore()
+        recordNearbyEventRadioSelfVerifiedEnvelope(
+            store = store,
+            peripheralId = "p",
+            eventDisplayName = "Event",
+            eventCodeHash = codeHashHex.vectorHexBytes(),
+            rawContainer = byteArrayOf(1, 2, 3),
+            agreesWithRegistry = false,
+            additionalNamesOmitted = false,
+            additionalEventsOmitted = false,
+            observedAtEpochMillis = 1L,
+        )
+        val candidates = completeNearbyEventRegistryResolutionFromHex(
+            store = store,
+            attempt = assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, codeHashHex)),
+            result = NearbyEventRegistryResolutionResult.VERIFIED,
+            resolvedEventIdHex = context.eventIdHex,
+            verifiedDefinitionJoinMode = context.joinMode,
+            verifiedDefinitionEventIdHex = context.eventIdHex,
+            verifiedDefinitionEventCodeHashHex = context.eventCodeHashHex,
+            envelopeAgreesWithRegistry = true,
+            verifiedDefinitionHashHex = result.definitionHashHex,
+            registryBlockHashHex = result.blockHashHex,
+            verifiedDefinitionValidFromEpochSeconds = context.validFrom.value,
+            verifiedDefinitionValidUntilEpochSeconds = context.validUntil.value,
+        ).snapshot
+
+        val join = assertNotNull(
+            RegistryVerifiedJoinContext.fromNearbyCandidate(candidates, codeHashHex, context.validFrom.value),
+        )
+        assertEquals(context.definitionHashHex.removePrefix("0x"), join.definitionHashHex)
+    }
+
+    /** Two registered periods, read in the first second of the first one. */
+    private suspend fun resolveDuringTheFirstOfTwoPeriods(): EventDefinitionResolution {
+        val vector = readEventDefinitionVector("vectors/positive/event-definition-v1.json")
+        val registration = vector.anchorRegistration()
+        val current = vector.definitionRecord()
+        val result = resolveWithFixtureContext(
+            cbor = codecRegistryContextFixture(
+                records = listOf(
+                    CodecDefinitionFixture(
+                        sequence = 1L,
+                        previousDefinitionDigestHex = CODEC_ZERO_DIGEST_HEX,
+                        definitionDigestHex = OPEN_DEFINITION_DIGEST_HEX,
+                        validFrom = current.validFrom,
+                        validUntil = current.validUntil,
+                        anchoredAt = current.anchoredAt,
+                    ),
+                    CodecDefinitionFixture(
+                        sequence = 2L,
+                        previousDefinitionDigestHex = OPEN_DEFINITION_DIGEST_HEX,
+                        definitionDigestHex = "00".repeat(31) + "b2",
+                        validFrom = current.validUntil + 1L,
+                        validUntil = current.validUntil + 86_400L,
+                        anchoredAt = current.anchoredAt + 1L,
+                    ),
+                ),
+                registeredAt = registration.registeredAt,
+                registrarHex = registration.registrarHex.removePrefix("0x"),
+                operatorHex = registration.operatorHex.removePrefix("0x"),
+                keySetDigestHex = registration.keySetDigestHex.removePrefix("0x"),
+            ),
+            useTimeEpochSeconds = current.validFrom,
+            eventIdHex = vector.vectorEventId().toPrefixedHex(),
+            definitionTransport = artifactTransport(OPEN_SIGNED_DEFINITION_HEX),
+            keySetTransport = artifactTransport(vector.requiredString("eventKeySetHex")),
+        )
+        assertTrue(result.isSuccess, "error: ${result.errorCode} ${result.errorMessage}")
+        assertEquals("0x$OPEN_DEFINITION_DIGEST_HEX", result.context?.definitionHashHex)
+        return result
+    }
+
+    private fun artifactTransport(hex: String) = RecordingRegistryTransport(
+        RegistryHttpResponse(statusCode = 200, body = "", bodyBytes = hex.vectorHexBytes()),
+    )
+
     private suspend fun resolveWithFixtureContext(
         cbor: ByteArray,
         useTimeEpochSeconds: Long,
+        eventIdHex: String = RegistryTestFixtures.eventId.toPrefixedHex(),
+        definitionTransport: RegistryHttpTransport = RecordingRegistryTransport(emptyList()),
+        keySetTransport: RegistryHttpTransport = RecordingRegistryTransport(emptyList()),
     ): EventDefinitionResolution {
         val primaryTransport = RecordingRegistryTransport(
             RegistryTestFixtures.headerResponse(),
@@ -255,22 +368,21 @@ class RegistryClientTest {
             etherscan = null,
             cache = InMemoryRegistryCache(),
         )
-        val neverCalledTransport = RecordingRegistryTransport(emptyList())
         val client = RegistryClient(
             resolver = resolver,
             definitionFetcher = SignedDefinitionFetcher(
                 requireNotNull(createDefinitionUrlTemplate("https://defs.example/{definitionHash}")),
-                neverCalledTransport,
+                definitionTransport,
             ),
             eventKeySetFetcher = EventKeySetFetcher(
                 requireNotNull(createEventKeySetUrlTemplate("https://keys.example/{keySetDigest}")),
-                neverCalledTransport,
+                keySetTransport,
             ),
         )
         val resolution = CompletableDeferred<EventDefinitionResolution>()
         try {
             client.resolveEventDefinition(
-                eventIdHex = RegistryTestFixtures.eventId.toPrefixedHex(),
+                eventIdHex = eventIdHex,
                 pin = safeRegistryReadPin(),
                 useTimeEpochSeconds = useTimeEpochSeconds,
             ) { resolution.complete(it) }

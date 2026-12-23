@@ -123,42 +123,48 @@ final class BluetoothPermissionPurposeTests: XCTestCase {
 
 @MainActor
 final class AboutSensingPresentationTests: XCTestCase {
-  func testExplicitCapabilityWinsOverTheDebugFixture() {
-    XCTAssertFalse(capability(explicit: false, actual: true, setting: "on"))
-    XCTAssertTrue(capability(explicit: true, actual: false, setting: "off"))
+  private typealias SendingState = AboutSensingView.SendingState
+  private let states: [SendingState] = [.unavailable, .notAllowed, .allowed]
+
+  func testTextsFollowTheSendingChoice() {
+    XCTAssertEqual(AboutSensingView.sendingStatus(.allowed), "Sending is on.")
+    XCTAssertEqual(AboutSensingView.sendingStatus(.notAllowed), "Sending is off. You can turn it on in Account.")
+    XCTAssertEqual(AboutSensingView.sendingStatus(.unavailable), "Sending is off in this version.")
+    XCTAssertEqual(
+      WhatWeSendView.savedObservationsDetail(.allowed), "Saved observations are sent to the event operator."
+    )
+    XCTAssertEqual(
+      WhatWeSendView.savedObservationsDetail(.notAllowed), "Sending is off. Saved observations stay on this device."
+    )
+    XCTAssertEqual(
+      WhatWeSendView.savedObservationsDetail(.unavailable),
+      "Sending is off in this version. Records stay on this device."
+    )
   }
 
-  func testDebugFixtureSelectsBothPresentationStates() {
-    let enabled = capability(actual: false, setting: "on")
-    let disabled = capability(actual: true, setting: "off")
-    #if DEBUG
-    XCTAssertTrue(enabled)
-    XCTAssertFalse(disabled)
-    #else
-    XCTAssertFalse(enabled)
-    XCTAssertTrue(disabled)
-    #endif
+  func testDebugFixtureSelectsEveryPresentationState() {
+    for (setting, expected) in [("on", SendingState.allowed), ("not-allowed", .notAllowed), ("off", .unavailable)] {
+      for actual in states {
+        let shown = resolve(actual, ["-beid-ui-test", "-beid-about-sending", setting])
+        #if DEBUG
+        XCTAssertEqual(shown, expected)
+        #else
+        XCTAssertEqual(shown, actual)
+        #endif
+      }
+    }
   }
 
   func testNonDebugPresentationIgnoresTheFixture() {
-    XCTAssertTrue(AboutSensingView.submissionCapability(
-      explicit: nil, actual: true,
-      arguments: ["-beid-ui-test", "-beid-about-sending", "off"], debugBuild: false
-    ))
-    XCTAssertFalse(AboutSensingView.submissionCapability(
-      explicit: nil, actual: false,
-      arguments: ["-beid-ui-test", "-beid-about-sending", "on"], debugBuild: false
-    ))
+    for actual in states {
+      XCTAssertEqual(resolve(actual, ["-beid-ui-test", "-beid-about-sending", "off"], debugBuild: false), actual)
+      XCTAssertEqual(resolve(actual, ["-beid-ui-test", "-beid-about-sending", "on"], debugBuild: false), actual)
+    }
   }
 
-  func testFixtureRequiresTheUITestArgument() {
-    XCTAssertTrue(AboutSensingView.submissionCapability(
-      explicit: nil, actual: true, arguments: ["-beid-about-sending", "off"], debugBuild: true
-    ))
-  }
-
-  func testMissingMalformedOrAmbiguousFixtureUsesActualCapability() {
+  func testMissingMalformedOrAmbiguousFixtureUsesTheActualState() {
     let arguments = [
+      ["-beid-about-sending", "off"],
       ["-beid-ui-test"],
       ["-beid-ui-test", "-beid-about-sending"],
       ["-beid-ui-test", "-beid-about-sending", "ON"],
@@ -167,20 +173,11 @@ final class AboutSensingPresentationTests: XCTestCase {
       ["-beid-ui-test", "-beid-about-sending", "off", "-beid-about-sending", "on"]
     ]
     for input in arguments {
-      for actual in [false, true] {
-        XCTAssertEqual(
-          AboutSensingView.submissionCapability(
-            explicit: nil, actual: actual, arguments: input, debugBuild: true
-          ), actual
-        )
-      }
+      for actual in states { XCTAssertEqual(resolve(actual, input), actual) }
     }
   }
 
-  private func capability(explicit: Bool? = nil, actual: Bool, setting: String) -> Bool {
-    AboutSensingView.submissionCapability(
-      explicit: explicit, actual: actual,
-      arguments: ["-beid-ui-test", "-beid-about-sending", setting], debugBuild: true
-    )
+  private func resolve(_ actual: SendingState, _ arguments: [String], debugBuild: Bool = true) -> SendingState {
+    AboutSensingView.resolveSendingState(actual: actual, arguments: arguments, debugBuild: debugBuild)
   }
 }

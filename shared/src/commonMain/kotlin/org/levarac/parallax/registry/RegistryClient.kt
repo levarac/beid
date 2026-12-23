@@ -25,6 +25,7 @@ public class EventDefinitionResolution internal constructor(
     public val context: EventDefinitionContext?,
     public val blockNumber: Long,
     public val blockHashHex: String?,
+    /** Digest of the definition in [context], the one in force at the requested time. */
     public val definitionHashHex: String?,
     public val errorCode: String?,
     public val errorMessage: String?,
@@ -177,7 +178,9 @@ public class RegistryClient internal constructor(
                     context = context,
                     blockNumber = result.cacheKey.blockNumber,
                     blockHashHex = result.cacheKey.blockHashHex,
-                    definitionHashHex = result.cacheKey.definitionHashHex,
+                    // The cache key names the newest record, which is not the
+                    // selected one once the next period is registered.
+                    definitionHashHex = context.definitionHashHex,
                     errorCode = null,
                     errorMessage = null,
                 )

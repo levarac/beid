@@ -21,7 +21,7 @@
 
 beid は greenfield の KMP 導入です。既存 runtime からの移行で使う一括置換や旧 runtime の削除は、この手順の前提にしません。
 
-上の照合時点で walking skeleton は両 app に接続済みです。未送信 window ledger の reducer と snapshot codec は `shared/` にあり、iOS の production `SensingCoordinator` が shared runtime を使用します。iOS と Android には snapshot bytes を保存する native store がありますが、Android store の production 接続は Issue #121 へ残っています。iOS の `SensingCoordinator` は `BarnardIdentity` を直接保持せず、native 境界の `SensingCryptography` を一つ保持し、production では `BarnardSensingCryptography` を注入します。これは署名器を交換可能にする native facade であり、新しい shared 判断ではありません。
+上の照合時点で walking skeleton は両 app に接続済みです。未送信 window ledger の reducer と snapshot codec は `shared/` にあり、iOS の production `SensingCoordinator` が shared runtime を使用します。iOS と Android には snapshot bytes を保存する native store があります。Android の store も production に接続済みです（2026-12-23 に `61a25df5` で確認）。`EventJoinCoordinator` の production constructor が `ledgerFilesDir` を渡し、`WindowObservationRuntimeOwner.acquire` が書き込み側の `WindowObservationAccumulator` と送信側の `WindowObservationSubmissionDrain` を組み立てます。iOS の `SensingCoordinator` は `BarnardIdentity` を直接保持せず、native 境界の `SensingCryptography` を一つ保持し、production では `BarnardSensingCryptography` を注入します。これは署名器を交換可能にする native facade であり、新しい shared 判断ではありません。
 
 以下の family 一覧は移行台帳であり、この current-state 要約だけを根拠に他の family まで実装済みと扱いません。各 family の code、両 platform の production caller、test が揃うまで「動いている」と扱いません。
 

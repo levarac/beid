@@ -3101,8 +3101,9 @@
     "Anything you have not recorded": {},
     "Sending is off in this version. Records stay on this device.": {},
     "Saved observations are sent to the event operator.": {},
+    "Sending is off. Saved observations stay on this device.": {},
     "aboutSensing.submission.enabled": {
-      "comment": "Status on About sensing when the report submission build flag is on. This only says the feature is enabled, not that a record was sent or accepted.",
+      "comment": "Status on About sensing when this version can send and the person allowed it. This does not say that a record was sent or accepted.",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4684,6 +4685,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Keep the app open while sensing. Tap STOP SENSING when you want to finish."
+          }
+        }
+      }
+    },
+    "aboutSensing.submission.notAllowed": {
+      "comment": "Status on About sensing when this version can send but the person has not allowed it: Not now, turned off in Account, or not asked yet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending is off. You can turn it on in Account."
           }
         }
       }

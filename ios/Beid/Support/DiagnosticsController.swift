@@ -83,7 +83,7 @@ final class DiagnosticsController: ObservableObject {
     if !isOptedIn || (queue.isEnabled && queue.enrolledTrial == nil) {
       do { try queue.revoke() } catch { stopReason = .cleanup }
     } else if !canUpload {
-      dropRun(.unavailable)
+      dropRun(.authorization)
     }
   }
 
