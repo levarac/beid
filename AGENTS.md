@@ -434,11 +434,11 @@ the same name shadows them.
   PRs keep smoke only when every iOS-affecting changed path is a UI or CI-selection
   path defined by `scripts/ci_change_filter.py`. Other iOS-affecting paths or failed
   classification select full mode. A `ci:full-ui` label in the event payload
-  selects the full UI suite. Merge groups, main pushes, nightly runs and manual
+  selects the full UI suite. Merge groups, main pushes and manual
   dispatches select full mode. On release/1.1.0 full-mode PRs and merge groups,
   the UI gate is the checked-in list in `ios/ci/release-ui-gate.json`. All
   unit tests run. The release-only `ci:gate-ui` label requests the gate with
-  two UI shards even on smoke paths. An explicit `ci:full-ui` label, nightly runs, and manual
+  two UI shards even on smoke paths. An explicit `ci:full-ui` label and manual
   runs retain the complete UI inventory. A main push can credit a completed full merge-queue
   run on the identical commit. On a retry, the queue's aggregate can accept
   jobs that passed on an earlier attempt of the same run together with jobs
@@ -561,8 +561,7 @@ lanes via `test-without-building`, each with fresh simulator/DerivedData/results
 The full UI suite defaults to five UI jobs and one unit job. With five macOS
 slots, one job waits. Only manual dispatch can select four UI jobs via
 `ui_shards`. The release gate uses two UI jobs. The shared manifest generator
-accepts 2–5 partitions, including the release nightly's two-part manifest on
-one runner. Product SHA, Xcode build, SDK
+accepts 2–5 partitions. Product SHA, Xcode build, SDK
 and architecture must match before extraction; permissions/symlinks survive tar.
 **Compare proposed UI test selection** uses full-run artifacts to compare a
 screen-based candidate list with observed UI failures. Its JSON is advisory.
@@ -577,9 +576,7 @@ skip or a verified prior run. Merge groups always require fresh execution. Relea
 exact toolchain/lockfile keys without prefix restores; DerivedData and test
 results are never cached. A payload
 label `ci:full-ui` selects the full UI suite; merge groups, main pushes,
-and manual runs are full. The separate release nightly observes release/1.1.0 at
-17:23 UTC (02:23 JST). A readable unchanged head skips. On the first night, a changed head or an
-unreadable prior observation, it runs unless retained evidence proves an exact full pass. See docs/delivery-ci.md.
+and manual runs are full. No scheduled run exists.
 The xcresult tree must prove exactly the smoke list Passed in smoke mode and
 every selected non-exempt UI case Passed in full mode. Summary counts and per-bundle
 durations come from xcresult Test Case nodes, summed without suite totals.
@@ -631,7 +628,7 @@ All PR build checkouts use the explicit PR head SHA; merge groups use
 `github.sha`, which GitHub defines as the merge-group head SHA. The iOS run
 name displays full on merge groups. Concurrency groups include the event name
 and ref (or PR number); queue refs identify distinct entries, so PR updates,
-main pushes, nightly runs and other queue entries cannot cancel a queue run.
+main pushes and other queue entries cannot cancel a queue run.
 Ready-for-review waits behind an active execution for its PR; superseding updates still cancel.
 
 On hosted image `20261216.0451.1`, `iOS simulator` passes on the build alone for

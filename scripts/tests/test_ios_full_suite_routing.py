@@ -11,7 +11,6 @@ import unittest
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from unittest.mock import Mock, patch
 
 import yaml
 
@@ -21,7 +20,6 @@ from scripts.tests.test_pr_ci_lane_skip import ROOT, WORKFLOWS
 from scripts.tests.workflow_yaml import workflow_data
 
 IOS = "pr-ci-ios-macos.yml"
-NIGHTLY = "release-ios-nightly.yml"
 CORE = "shared/src/commonMain/kotlin/Policy.kt"
 VIEW = "ios/Beid/Views/Home.swift"
 DOC = "docs/guide.md"
@@ -216,7 +214,7 @@ def whole_suite_copies(job):
     return math.prod(len(axis) for axis in matrix.values())
 
 
-def full_executions(workflows, event, *, nightly_run=None):
+def full_executions(workflows, event):
     """List each full test invocation with its workflow and job, including reusable calls."""
     def walk(name, callers=()):
         if name in callers[::2]:
@@ -227,9 +225,6 @@ def full_executions(workflows, event, *, nightly_run=None):
         if any(step.get("id") == "test-mode" for step in jobs.get("plan", {}).get("steps", [])):
             with tempfile.TemporaryDirectory() as directory:
                 ctx = sharded_plan(workflow, event, Path(directory))
-        elif any("release_nightly.py decide" in s.get("run", "") for s in jobs.get("plan", {}).get("steps", [])):
-            # The nightly's plan is a real decision over fixture observations.
-            ctx["needs.plan.outputs.run"] = str(nightly_run).lower()
         for job_id, step in commands:
             job = jobs[job_id]
             if not value(job.get("if", "true"), event, ctx) or not value(step.get("if", "true"), event, ctx):
@@ -427,30 +422,10 @@ class FullSuiteRoutingTests(unittest.TestCase):
                 runs = full_executions(workflows, Event("schedule", cron=cron))
                 self.assertEqual(runs, [(name, "tests") for name in expected])
 
-    def test_scheduled_full_count(self):
-        # GitHub fires schedules only from the default branch. On release this
-        # checks the schedules its workflow definitions would bring to main.
+    def test_no_workflow_schedules_the_full_suite(self):
+        # Fixes go to main through the merge queue, so no nightly run is kept.
         crons = {name: declared_crons(data["on"]) for name, (data, _) in self.workflows.items()}
-        self.assertTrue(crons[NIGHTLY] if NIGHTLY in crons else crons[IOS], "Missing scheduled iOS suite")
+        self.assertFalse(crons[IOS])
         for cron in sorted(set().union(*crons.values())):
             with self.subTest(cron=cron):
-                event = Event("schedule", cron=cron)
-                if cron in crons.get(NIGHTLY, set()):
-                    self.check_release_nightly(event)
-                else:
-                    runs = full_executions(self.workflows, event)
-                    self.assertEqual([path[0] for path in runs], [IOS] if cron in crons[IOS] else [], runs)
-
-    def check_release_nightly(self, event):
-        from scripts import release_nightly as nightly
-
-        data = self.workflows[NIGHTLY][0]
-        plan = data["jobs"]["plan"]
-        decide = next(s for s in plan["steps"] if s.get("id") == "decide")
-        self.assertIn("release_nightly.py decide", decide["run"])
-        self.assertEqual(plan["outputs"]["run"], "${{ steps.decide.outputs.run }}")
-        for prior, proof, expected in [("a", None, []), ("b", None, [(NIGHTLY, "full")]), ("b", 41, [])]:
-            with self.subTest(previous=prior, proof=proof), patch.object(nightly, "previous", return_value=prior * 40), \
-                    patch.object(nightly, "exact_pass", return_value=proof):
-                run, _ = nightly.decide(Mock(), "a" * 40, 2, None)
-                self.assertEqual(full_executions(self.workflows, event, nightly_run=run), expected)
+                self.assertEqual(full_executions(self.workflows, Event("schedule", cron=cron)), [])

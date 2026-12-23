@@ -13,8 +13,7 @@ BASE_HOSTED_RUNNERS = {"ubuntu-24.04", "ubuntu-24.04-arm", "macos-26"}
 
 
 def allowed_hosted_runners(path: Path) -> set[str]:
-    if path.name in {"pr-ci-ios-macos.yml", "ios-release-cache-seed.yml", "main-ios-release-build.yml",
-                     "release-ios-nightly.yml"}:
+    if path.name in {"pr-ci-ios-macos.yml", "ios-release-cache-seed.yml", "main-ios-release-build.yml"}:
         return BASE_HOSTED_RUNNERS | {"xcode-27"}
     return BASE_HOSTED_RUNNERS
 

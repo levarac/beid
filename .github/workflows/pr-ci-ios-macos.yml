@@ -45,14 +45,13 @@ on:
         type: choice
         default: '5'
         options: ['5', '4']
-  # The release nightly has its own schedule in release-ios-nightly.yml.
 
 permissions:
   contents: read
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-  # Explicit full-suite requests, main, schedules and manual runs use every UI test.
+  # Explicit full-suite requests, main and manual runs use every UI test.
   FULL_UI_SET: >-
     ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'release/1.1.0' &&
         !contains(github.event.pull_request.labels.*.name, 'ci:full-ui') ||
@@ -70,7 +69,7 @@ concurrency:
 jobs:
   changes:
     name: Classify paths for iOS lane
-    # Pull requests only: merge groups, main pushes, nightly and manual runs bypass classification.
+    # Pull requests only: merge groups, main pushes and manual runs bypass classification.
     # The name differs from pr-ci.yml's "Determine changed paths" on purpose:
     # required status contexts are keyed by job name.
     if: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && (github.event.action != 'labeled' || (github.event.label.name == 'ci:full-ui' || github.event.pull_request.base.ref == 'release/1.1.0' && github.event.label.name == 'ci:gate-ui')) }}

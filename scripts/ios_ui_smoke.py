@@ -277,7 +277,7 @@ def validate_aggregate(event, needs, manifest, evidence, sha, *, ref=None, full_
     all_cases = []
     recoveries = recoveries or {}
     # Only the first attempt of a pull request's 18-test release gate may
-    # recover; merge queues, full, nightly and delivery runs fail first time.
+    # recover; merge queues, full and delivery runs fail first time.
     if recoveries and (scope != "release-gate" or event != "pull_request" or attempt != 1
                        or not recoveries.keys() <= lanes.keys()):
         raise ValueError("unexpected retry outside the first attempt of a release gate pull request")
