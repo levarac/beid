@@ -281,6 +281,71 @@ final class BeidIPadLayoutTests: XCTestCase {
     return isDrawn ? (crop.width, screenshot.scale, values) : nil
   }
 
+  /// Session rows end in the Record row's arrow, clear of their text, and
+  /// VoiceOver keeps the same label without the arrow (beid#1156).
+  func testSessionRowsShowTheRecordRowArrowClearOfTheirText() {
+    for size in [("default", UIContentSizeCategory.large), ("largest", .accessibilityExtraExtraExtraLarge)] {
+      openFixtureRecords(["-UIPreferredContentSizeCategoryName", size.1.rawValue])
+      app.selectRecordsGrouping("By event")
+      let event = app.buttons["home.past-event.DEVCON-BANGKOK"]
+      event.scrollToHittable(in: app, within: app.scrollViews["records.events"])
+      event.tap()
+      app.staticTexts["event-detail.heading"].assertExists()
+      let detail = app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch
+
+      let first = app.buttons["event-detail.observation.1"]
+      first.scrollToHittable(in: app, within: detail)
+      capture(named: "event-sessions-\(size.0)")
+      let firstTime = Date(timeIntervalSince1970: 1_763_380_800).formatted(date: .omitted, time: .shortened)
+      XCTAssertEqual(first.label, "Open session 1, \(firstTime), NO REPORTS LINKED TO THIS SESSION")
+      let firstArrow = arrow(endingRow: first, name: "session 1, \(size.0)")
+      let second = app.buttons["event-detail.observation.2"]
+      second.scrollToHittable(in: app, within: detail)
+      let secondArrow = arrow(endingRow: second, name: "session 2, \(size.0)")
+      let record = app.buttons["event-detail.proof.1"]
+      record.scrollToHittable(in: app, within: detail)
+      capture(named: "event-record-row-\(size.0)")
+      let recordArrow = arrow(endingRow: record, name: "Record, \(size.0)")
+      XCTAssertFalse(app.staticTexts["→"].exists, "VoiceOver must not read the arrow")
+
+      guard let recordArrow else { continue }
+      for (name, sessionArrow) in [("session 1", firstArrow), ("session 2", secondArrow)] {
+        guard let sessionArrow else { continue }
+        let frames = "\(size.0) \(name): \(sessionArrow), Record: \(recordArrow)"
+        XCTAssertEqual(sessionArrow.lowerBound, recordArrow.lowerBound, accuracy: 1, frames)
+        XCTAssertEqual(sessionArrow.upperBound, recordArrow.upperBound, accuracy: 1, frames)
+      }
+    }
+  }
+
+  /// The horizontal extent, in screen points, of what is drawn between the
+  /// end of the row's text and the row's trailing edge. The arrow has no
+  /// accessibility element, so it is read from the screenshot.
+  private func arrow(
+    endingRow row: XCUIElement, name: String, file: StaticString = #filePath, line: UInt = #line
+  ) -> ClosedRange<CGFloat>? {
+    let frame = row.frame
+    let textEnds = app.staticTexts.allElementsBoundByIndex.map(\.frame)
+      .filter { !$0.isEmpty && frame.insetBy(dx: -1, dy: -1).contains($0) }.map(\.maxX)
+    guard let textEnd = textEnds.max() else {
+      XCTFail("No text found in \(name)", file: file, line: line)
+      return nil
+    }
+    // Two points in from the top and bottom leave out the hairlines.
+    let area = CGRect(x: textEnd + 1, y: frame.minY + 2, width: frame.maxX - textEnd - 1, height: frame.height - 4)
+    guard area.width > 4, let pixels = grayPixels(in: area) else {
+      XCTFail("No room for an arrow after the text of \(name): text ends at \(textEnd), row \(frame)", file: file, line: line)
+      return nil
+    }
+    let columns = pixels.values.indices.filter { pixels.values[$0] < 200 }.map { $0 % pixels.columns }
+    guard let leading = columns.min(), let trailing = columns.max() else {
+      XCTFail("No arrow is drawn at the end of \(name)", file: file, line: line)
+      return nil
+    }
+    let origin = (area.minX * pixels.scale).rounded(.down)
+    return (origin + CGFloat(leading)) / pixels.scale...(origin + CGFloat(trailing)) / pixels.scale
+  }
+
   func testRecordsSplitRetainsSelectionAndSessionAcrossCollapse() {
     defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
     openFixtureRecords(["-beid-adaptive-continuity"])
