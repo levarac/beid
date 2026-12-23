@@ -166,12 +166,14 @@ struct EventReportRow: View {
           aggregate: aggregate,
           initialWindowIndex: window, initialReportID: record.id
         )
+        .pageInRecord()
       } else {
         ReportDetailView(
           recordID: record.id, reportIndex: ordinal, submissionStore: submissionStore,
           proofStore: proofStore, linkStore: linkStore, sensing: sensing
         )
         .toolbar(.visible, for: .navigationBar)
+        .pageInRecord()
       }
     } label: {
       VStack(alignment: .leading, spacing: DS.Space.xs) {

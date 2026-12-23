@@ -190,7 +190,7 @@ struct ItemDetailView: View {
             keyValueRow(String(localized: "METHOD"), value: presentation.method)
             keyValueRow(String(localized: "SIGNATURE"), value: presentation.signature)
             keyValueRow(String(localized: "WITH"), value: presentation.withValue)
-            NavigationLink { WhatWeSendView() } label: {
+            NavigationLink { WhatWeSendView().pageInRecord() } label: {
               BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
             }
             .buttonStyle(.plain)
@@ -304,6 +304,7 @@ private struct RecordSessionRoutes: View {
             aggregate: sensing.sessionAggregateSnapshot(forProofId: session.id),
             showsSessionRecordLink: session.id != proof.id
           )
+          .pageInRecord()
         } label: {
           VStack(alignment: .leading, spacing: DS.Space.xs) {
             Text(verbatim: date).beidTextStyle(DS.Font.Library.title15)

@@ -967,6 +967,87 @@ private struct OpenRowMark: ViewModifier {
   }
 }
 
+/// Which record or event stands open in Records, and who opened it (beid#1158).
+/// The app's own choice is never stored: it follows the list, the grouping and
+/// the width, so it cannot outlive a change in any of them.
+struct RecordsOpening: Equatable {
+  enum Grouping: Hashable {
+    case allRecords, byEvent
+  }
+
+  enum Item: Hashable {
+    case record(UUID)
+    case event(UUID)
+
+    var proofID: UUID {
+      switch self {
+      case .record(let id), .event(let id): id
+      }
+    }
+  }
+
+  private enum Choice: Equatable {
+    case app
+    case person(Item)
+    case closedByPerson
+  }
+
+  private var choice = Choice.app
+
+  var isLeftToApp: Bool { choice == .app }
+
+  /// `records` are the stored records in the list's order, newest first.
+  func item(in records: [UUID], grouping: Grouping, showsDetailBesideList: Bool) -> Item? {
+    switch choice {
+    case .closedByPerson:
+      return nil
+    case .person(let item) where records.contains(item.proofID):
+      return item
+    case .app, .person:
+      guard showsDetailBesideList, let newest = records.first else { return nil }
+      return grouping == .byEvent ? .event(newest) : .record(newest)
+    }
+  }
+
+  mutating func open(_ item: Item) { choice = .person(item) }
+
+  mutating func close() { choice = .closedByPerson }
+
+  /// Leaving the tab ends a close. An opened record stays, unless the person
+  /// had already gone back from it to a list that fills the window. Decided
+  /// here because the window can have another width when they come back.
+  mutating func leaveTab(showsOnlyList: Bool) {
+    if choice == .closedByPerson || showsOnlyList { choice = .app }
+  }
+}
+
+private struct OnPersonUsesRecordKey: EnvironmentKey {
+  static let defaultValue: () -> Void = {}
+}
+
+extension EnvironmentValues {
+  /// Records sets this to learn that the person opens a page or a sheet from
+  /// the open record, which then belongs to them.
+  var onPersonUsesRecord: () -> Void {
+    get { self[OnPersonUsesRecordKey.self] }
+    set { self[OnPersonUsesRecordKey.self] = newValue }
+  }
+}
+
+private struct PageInRecord: ViewModifier {
+  @Environment(\.onPersonUsesRecord) private var onPersonUsesRecord
+
+  func body(content: Content) -> some View {
+    content.onAppear(perform: onPersonUsesRecord)
+  }
+}
+
+extension View {
+  /// Goes on every page that a record or an event links to. A stack does not
+  /// report these links in its path.
+  func pageInRecord() -> some View { modifier(PageInRecord()) }
+}
+
 private struct RecordsHomeView: View {
   private struct EventGroup: Identifiable {
     let representative: Proof
@@ -980,20 +1061,7 @@ private struct RecordsHomeView: View {
     }
   }
 
-  private enum Grouping: Hashable {
-    case allRecords, byEvent
-  }
-
-  private enum Selection: Hashable {
-    case record(UUID)
-    case event(UUID)
-
-    var proofID: UUID {
-      switch self {
-      case .record(let id), .event(let id): id
-      }
-    }
-  }
+  private typealias Grouping = RecordsOpening.Grouping
 
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1003,7 +1071,7 @@ private struct RecordsHomeView: View {
   @ObservedObject var submissionStore: ReportSubmissionStore
   @ObservedObject var linkStore: ReportProofLinkStore
   @State private var grouping: Grouping = .allRecords
-  @State private var selection: Selection?
+  @State private var opening = RecordsOpening()
   @State private var columnVisibility = NavigationSplitViewVisibility.all
   @State private var compactColumn = NavigationSplitViewColumn.sidebar
   @State private var gridWidth: CGFloat = 0
@@ -1019,6 +1087,11 @@ private struct RecordsHomeView: View {
     EventGrouping.homeGroups(from: proofStore.proofs, activeEventCode: nil)
       .compactMap(EventGroup.init(members:))
   }
+  private var openItem: RecordsOpening.Item? { itemShown(besideList: showsDetailBesideList) }
+  private func itemShown(besideList: Bool) -> RecordsOpening.Item? {
+    let stored = eventGroups.flatMap(\.members).map(\.id).filter { proofStore.hasPersistedProof(withId: $0) }
+    return opening.item(in: stored, grouping: grouping, showsDetailBesideList: besideList)
+  }
   private var columns: [GridItem] {
     let minimum = horizontalSizeClass == .regular
       ? DS.Layout.regularGridCardMinimumWidth : DS.Layout.compactGridCardMinimumWidth
@@ -1028,20 +1101,36 @@ private struct RecordsHomeView: View {
   }
 
   var body: some View {
+    let openItem = self.openItem
     NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
-      records
+      records(openItem)
     } detail: {
-      // The stack owns its inner links for this selection. Width and grouping
-      // changes keep its identity; choosing another root discards its history.
+      // The stack owns its inner links for this item. Width and grouping
+      // changes keep the identity of an item the person opened; another root
+      // discards the history.
       NavigationStack {
-        detail
+        detail(openItem)
       }
-      .id(selection)
+      .id(openItem)
+      // Going on from the record the app opened makes it the person's, so
+      // that no later change takes the page or the sheet away.
+      .environment(\.onPersonUsesRecord, {
+        if opening.isLeftToApp, let openItem { select(openItem) }
+      })
     }
     .navigationSplitViewStyle(.balanced)
+    .onChange(of: coordinator.selectedHomeTab) { left, _ in
+      guard left == .records else { return }
+      opening.leaveTab(showsOnlyList: !showsDetailBesideList && compactColumn == .sidebar)
+    }
+    // Widening shows the person's record again, so narrowing must keep it,
+    // also after they had gone back from it to the list.
+    .onChange(of: showsDetailBesideList) { _, isBesideList in
+      if isBesideList { compactColumn = itemShown(besideList: false) == nil ? .sidebar : .detail }
+    }
   }
 
-  private var records: some View {
+  private func records(_ openItem: RecordsOpening.Item?) -> some View {
     ScrollView {
       BeidLargeTitleContent(regularMaxWidth: DS.Layout.recordsContentMaxWidth) {
         VStack(alignment: .leading, spacing: DS.Space.l) {
@@ -1049,11 +1138,11 @@ private struct RecordsHomeView: View {
             // Beside the list, the detail pane carries the one message.
             if !showsDetailBesideList { emptyRecords }
           } else if grouping == .byEvent {
-            eventList
+            eventList(openItem)
           } else {
             LazyVGrid(columns: columns, alignment: .leading, spacing: DS.Space.l) {
               ForEach(eventGroups) { group in
-                recordTile(group.representative, group: group.members)
+                recordTile(group.representative, group: group.members, isOpen: isOpen(group.members, openItem))
               }
             }
             .scrollTargetLayout()
@@ -1102,6 +1191,14 @@ private struct RecordsHomeView: View {
         }
         .accessibilityIdentifier("records.grouping")
       }
+      #if DEBUG
+      if coordinator.isRecordSaveFixture {
+        ToolbarItem(placement: .topBarLeading) {
+          Button { coordinator.saveRecordForUITesting() } label: { Text(verbatim: "Save") }
+            .accessibilityIdentifier("records.fixture.save")
+        }
+      }
+      #endif
     }
     .toolbarBackground(.hidden, for: .navigationBar)
     .toolbarColorScheme(.light, for: .navigationBar)
@@ -1116,10 +1213,10 @@ private struct RecordsHomeView: View {
     }
   }
 
-  @ViewBuilder private var detail: some View {
-    if let selection, let proof = proofStore.proof(withId: selection.proofID) {
+  @ViewBuilder private func detail(_ openItem: RecordsOpening.Item?) -> some View {
+    if let openItem, let proof = proofStore.proof(withId: openItem.proofID) {
       Group {
-        switch selection {
+        switch openItem {
         case .record:
           HomeRecordDetail(proof: proof)
         case .event:
@@ -1131,7 +1228,7 @@ private struct RecordsHomeView: View {
         if horizontalSizeClass == .regular {
           ToolbarItem(placement: .topBarTrailing) {
             Button("Back to Records", systemImage: "xmark") {
-              self.selection = nil
+              opening.close()
               compactColumn = .sidebar
             }
             .labelStyle(.iconOnly)
@@ -1161,20 +1258,20 @@ private struct RecordsHomeView: View {
     }
   }
 
-  private func select(_ selection: Selection) {
-    self.selection = selection
+  private func select(_ item: RecordsOpening.Item) {
+    opening.open(item)
     compactColumn = .detail
   }
 
   /// True for the row whose record or event is open beside the list. Any of
   /// the event's sessions counts: the open one stays marked after a grouping
   /// change and after a newer session becomes the row's representative.
-  private func isOpen(_ group: [Proof]) -> Bool {
-    guard showsDetailBesideList, let selection else { return false }
-    return group.contains { $0.id == selection.proofID }
+  private func isOpen(_ group: [Proof], _ openItem: RecordsOpening.Item?) -> Bool {
+    guard showsDetailBesideList, let openItem else { return false }
+    return group.contains { $0.id == openItem.proofID }
   }
 
-  private func recordTile(_ proof: Proof, group: [Proof]) -> some View {
+  private func recordTile(_ proof: Proof, group: [Proof], isOpen: Bool) -> some View {
     let stoppedMarker = stoppedReportMarker(for: group)
     let sigilInput = sensing.sigilInput(forProofId: proof.id)
     let artworkSummary = RecordSigilSlot.accessibilitySummary(
@@ -1213,15 +1310,16 @@ private struct RecordsHomeView: View {
       comment: "Opens the saved participation record for the named event."
     ))
     .modifier(OptionalAccessibilityValue(value: accessibilityValue))
-    .accessibilityAddTraits(isOpen(group) ? .isSelected : [])
+    .accessibilityAddTraits(isOpen ? .isSelected : [])
     .accessibilityIdentifier("records.record.\(proof.id.uuidString)")
-    .modifier(OpenRowMark(isShown: isOpen(group), verticalOutset: DS.Space.s))
+    .modifier(OpenRowMark(isShown: isOpen, verticalOutset: DS.Space.s))
   }
 
-  private var eventList: some View {
+  private func eventList(_ openItem: RecordsOpening.Item?) -> some View {
     LazyVStack(alignment: .leading, spacing: 0) {
       ForEach(eventGroups) { group in
         let proof = group.representative
+        let isOpen = self.isOpen(group.members, openItem)
         let stoppedMarker = stoppedReportMarker(for: group.members)
         let sigilInput = sensing.sigilInput(forProofId: proof.id)
         let artworkSummary = RecordSigilSlot.accessibilitySummary(
@@ -1290,9 +1388,9 @@ private struct RecordsHomeView: View {
           sessionCaption: sessionCaptionValue,
           accessibilityIdentifier: "home.past-event.\(proof.eventCode ?? proof.id.uuidString)"
         ))
-        .accessibilityAddTraits(isOpen(group.members) ? .isSelected : [])
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
         .accessibilityIdentifier("home.past-event.\(proof.eventCode ?? proof.id.uuidString)")
-        .modifier(OpenRowMark(isShown: isOpen(group.members), verticalOutset: -DS.Space.xs))
+        .modifier(OpenRowMark(isShown: isOpen, verticalOutset: -DS.Space.xs))
         Divider()
       }
     }

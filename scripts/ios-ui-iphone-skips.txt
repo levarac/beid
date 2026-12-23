@@ -4,6 +4,14 @@ BeidUITests/BeidIPadLayoutTests/testRecordCardsNavigateIndependentlyInPortrait
 BeidUITests/BeidIPadLayoutTests/testRecordCardsNavigateIndependentlyInLandscape
 # The open row is marked only while the Records list and detail stand side by side (beid#1153).
 BeidUITests/BeidIPadLayoutTests/testOpenRowIsMarkedInBothRecordsListsUntilClosed
+# The newest record opens by itself only beside the Records list (beid#1158).
+BeidUITests/BeidIPadLayoutTests/testClosedRecordStaysClosedUntilRecordsIsEnteredAgain
+BeidUITests/BeidIPadLayoutTests/testNarrowRecordsShowsTheListAndWideningOpensTheNewest
+BeidUITests/BeidIPadLayoutTests/testNewlySavedRecordReplacesOnlyTheOneTheAppOpened
+BeidUITests/BeidIPadLayoutTests/testOpenedRecordStaysAfterResizingAndVisitingNow
+BeidUITests/BeidIPadLayoutTests/testPageOpenedInsideTheNewestRecordStays
+BeidUITests/BeidIPadLayoutTests/testRecordsOpensTheNewestRecordBesideTheList
+BeidUITests/BeidIPadLayoutTests/testRejoinSheetInTheNewestEventSurvivesResizing
 # The app supports portrait only on iPhone; the independent landscape flow is iPad-only.
 BeidUITests/BeidIPadLayoutTests/testPrimaryFlowInLandscape
 # System window resizing needs a starting window at least 600 points wide; iPhone windows are narrower.

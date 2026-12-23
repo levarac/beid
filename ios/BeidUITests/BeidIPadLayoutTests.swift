@@ -53,8 +53,9 @@ final class BeidIPadLayoutTests: XCTestCase {
     let eventName = "International Community Gathering and Technology Festival Tokyo 2026"
     let event = app.buttons["home.past-event.ETHTOKYO2026"]
     event.assertExists()
-    let titleElement = app.staticTexts[eventName].firstMatch
-    let captionElement = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "3 sessions")).firstMatch
+    let list = app.scrollViews["records.events"]
+    let titleElement = list.staticTexts[eventName].firstMatch
+    let captionElement = list.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "3 sessions")).firstMatch
     titleElement.assertExists()
     captionElement.assertExists()
     let titleFrame = titleElement.frame
@@ -127,8 +128,9 @@ final class BeidIPadLayoutTests: XCTestCase {
       app.openRecordsByEvent()
       let row = app.buttons["home.past-event.ETHTOKYO2026"]
       row.assertExists()
-      let title = app.staticTexts[eventName].firstMatch
-      let caption = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "3 sessions")).firstMatch
+      let list = app.scrollViews["records.events"]
+      let title = list.staticTexts[eventName].firstMatch
+      let caption = list.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "3 sessions")).firstMatch
       title.assertExists()
       caption.assertExists()
       capture(named: "by-event-long-name-\(size.name)")
@@ -159,8 +161,13 @@ final class BeidIPadLayoutTests: XCTestCase {
     }
     let tokyo = recordTile(named: "ETH Tokyo 2026")
     let bangkok = recordTile(named: "DevCon Bangkok 2025")
-    assertOpenRowMark(on: tokyo, isShown: false)
+    // The newest record is open from the start (beid#1158).
+    app.scrollViews["proof.detail.content"].assertExists()
+    assertOpenRowMark(on: tokyo, isShown: true)
     assertOpenRowMark(on: bangkok, isShown: false)
+    app.returnToRecords()
+    app.staticTexts["Select a record"].assertHittable()
+    assertOpenRowMark(on: tokyo, isShown: false)
 
     tokyo.tap()
     app.scrollViews["proof.detail.content"].assertExists()
@@ -191,6 +198,247 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.returnToRecords()
     app.staticTexts["Select an event"].assertHittable()
     assertOpenRowMark(on: tokyoRow, isShown: false)
+  }
+
+  // MARK: - The newest record opens beside the list (beid#1158)
+
+  func testRecordsOpensTheNewestRecordBesideTheList() throws {
+    try openWideRecords()
+    assertOpenRecord("ETH Tokyo 2026")
+    XCTAssertFalse(recordTile(named: "DevCon Bangkok 2025").isSelected)
+    XCTAssertFalse(app.staticTexts["Select a record"].exists)
+    capture(named: "records-newest-open-portrait")
+    inLandscapeWhereSupported { _ in
+      self.assertOpenRecord("ETH Tokyo 2026")
+      self.capture(named: "records-newest-open-landscape")
+    }
+
+    app.selectRecordsGrouping("By event")
+    assertOpenEvent("ETH Tokyo 2026", row: "ACTIVE-EVENT")
+    XCTAssertFalse(app.buttons["home.past-event.DEVCON-BANGKOK"].isSelected)
+    capture(named: "events-newest-open-portrait")
+    inLandscapeWhereSupported { _ in
+      self.assertOpenEvent("ETH Tokyo 2026", row: "ACTIVE-EVENT")
+      self.capture(named: "events-newest-open-landscape")
+    }
+    app.selectRecordsGrouping("All records")
+    assertOpenRecord("ETH Tokyo 2026")
+  }
+
+  func testOpenedRecordStaysAfterResizingAndVisitingNow() throws {
+    try openWideRecords()
+    recordTile(named: "DevCon Bangkok 2025").tap()
+    assertOpenRecord("DevCon Bangkok 2025")
+    changeRecordsLayout("compact")
+    app.navigationBars["DevCon Bangkok 2025"].assertExists()
+    app.scrollViews["proof.detail.content"].assertHittable()
+    changeRecordsLayout("regular")
+    assertOpenRecord("DevCon Bangkok 2025")
+    visitNowAndReturn()
+    assertOpenRecord("DevCon Bangkok 2025")
+
+    app.selectRecordsGrouping("By event")
+    app.buttons["home.past-event.ETH-DENVER"].assertHittable()
+    app.buttons["home.past-event.ETH-DENVER"].tap()
+    assertOpenEvent("ETH Denver 2025", row: "ETH-DENVER")
+    visitNowAndReturn()
+    assertOpenEvent("ETH Denver 2025", row: "ETH-DENVER")
+  }
+
+  /// Going on inside the record the app opened makes it the person's: neither
+  /// the width nor the grouping nor a visit to Now takes the page away.
+  func testPageOpenedInsideTheNewestRecordStays() throws {
+    try openWideRecords()
+    assertOpenRecord("ETH Tokyo 2026")
+    let session = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record.session.")).firstMatch
+    session.scrollToHittable(in: app, within: app.scrollViews["proof.detail.content"])
+    session.tap()
+    let page = app.staticTexts["observation-detail.title"]
+    page.assertHittable()
+
+    changeRecordsLayout("compact")
+    page.assertHittable()
+    changeRecordsLayout("regular")
+    page.assertHittable()
+    app.selectRecordsGrouping("By event")
+    page.assertHittable()
+    visitNowAndReturn()
+    page.assertHittable()
+  }
+
+  func testClosedRecordStaysClosedUntilRecordsIsEnteredAgain() throws {
+    try openWideRecords()
+    assertOpenRecord("ETH Tokyo 2026")
+    app.returnToRecords()
+    app.staticTexts["Select a record"].assertHittable()
+    changeRecordsLayout("compact")
+    app.scrollViews["records.grid"].assertHittable()
+    changeRecordsLayout("regular")
+    app.staticTexts["Select a record"].assertHittable()
+    XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
+    XCTAssertFalse(recordTile(named: "ETH Tokyo 2026").isSelected)
+    app.selectRecordsGrouping("By event")
+    app.staticTexts["Select an event"].assertHittable()
+    app.selectRecordsGrouping("All records")
+    app.staticTexts["Select a record"].assertHittable()
+
+    visitNowAndReturn()
+    assertOpenRecord("ETH Tokyo 2026")
+  }
+
+  func testNarrowRecordsShowsTheListAndWideningOpensTheNewest() throws {
+    try launchToWideNow()
+    changeRecordsLayout("compact")
+    app.tabButton("Records").assertHittable()
+    app.tabButton("Records").tap()
+    app.scrollViews["records.grid"].assertHittable()
+    XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
+    changeRecordsLayout("regular")
+    assertOpenRecord("ETH Tokyo 2026")
+    changeRecordsLayout("compact")
+    app.scrollViews["records.grid"].assertHittable()
+    XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
+
+    // The person goes back from another one, then leaves the tab. Widening on
+    // Now does not bring it back.
+    openBangkokAndGoBack()
+    app.tabButton("Now").tap()
+    app.scrollViews["home.now"].assertHittable()
+    changeRecordsLayout("regular")
+    app.tabButton("Records").tap()
+    assertOpenRecord("ETH Tokyo 2026")
+
+    // Widening on the same visit does: the newest stays out.
+    changeRecordsLayout("compact")
+    app.scrollViews["records.grid"].assertHittable()
+    openBangkokAndGoBack()
+    changeRecordsLayout("regular")
+    assertOpenRecord("DevCon Bangkok 2025")
+    changeRecordsLayout("compact")
+    app.scrollViews["proof.detail.content"].assertHittable()
+    app.navigationBars["DevCon Bangkok 2025"].assertExists()
+  }
+
+  private func openBangkokAndGoBack() {
+    recordTile(named: "DevCon Bangkok 2025").tap()
+    app.scrollViews["proof.detail.content"].assertHittable()
+    app.returnToRecords()
+    app.scrollViews["records.grid"].assertHittable()
+  }
+
+  /// The Rejoin sheet belongs to the event page the app opened.
+  func testRejoinSheetInTheNewestEventSurvivesResizing() throws {
+    // The sealed fixture leaves the join slot idle, so Rejoin is available.
+    try launchToWideNow(["-beid-now-capture-sealed", "-firstUploadNotice.continued.v1_1", "NO"])
+    app.openRecordsByEvent()
+    assertOpenEvent("ETH Tokyo 2026", row: "ACTIVE-EVENT")
+    app.buttons["event-detail.rejoin"].assertHittable()
+    app.buttons["event-detail.rejoin"].tap()
+    let notNow = app.buttons["firstUpload.close"]
+    notNow.assertHittable()
+    changeRecordsLayout("compact")
+    notNow.assertHittable()
+    capture(named: "rejoin-sheet-narrow")
+    changeRecordsLayout("regular")
+    notNow.assertHittable()
+    // Its answer still reaches the join that waited for it.
+    notNow.tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+  }
+
+  /// Every record is saved while Records is on screen and is of another event.
+  func testNewlySavedRecordReplacesOnlyTheOneTheAppOpened() throws {
+    try openWideRecords(["-beid-record-save-fixture"])
+    let grid = app.scrollViews["records.grid"]
+    assertOpenRecord("ETH Tokyo 2026")
+    saveRecord(showingTopOf: grid)
+    assertOpenRecord("Saved event 1")
+
+    let tokyo = recordTile(named: "ETH Tokyo 2026")
+    tokyo.scrollToHittable(in: app, within: grid)
+    tokyo.tap()
+    app.navigationBars["ETH Tokyo 2026"].assertExists()
+    saveRecord(showingTopOf: grid)
+    recordTile(named: "Saved event 2").assertExists()
+    XCTAssertTrue(app.navigationBars["ETH Tokyo 2026"].exists, "A record the person opened must stay")
+
+    app.returnToRecords()
+    app.selectRecordsGrouping("By event")
+    let events = app.scrollViews["records.events"]
+    visitNowAndReturn()
+    assertOpenEvent("Saved event 2", row: "SAVED-2")
+    saveRecord(showingTopOf: events)
+    assertOpenEvent("Saved event 3", row: "SAVED-3")
+
+    let row = app.buttons["home.past-event.DEVCON-BANGKOK"]
+    row.scrollToHittable(in: app, within: events)
+    row.tap()
+    assertOpenEvent("DevCon Bangkok 2025", row: "DEVCON-BANGKOK")
+    saveRecord(showingTopOf: events)
+    app.buttons["home.past-event.SAVED-4"].assertExists()
+    XCTAssertEqual(app.staticTexts["event-detail.heading"].label, "DevCon Bangkok 2025")
+
+    let detail = app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch
+    let session = app.buttons["event-detail.observation.1"]
+    session.scrollToHittable(in: app, within: detail)
+    session.tap()
+    app.staticTexts["observation-detail.title"].assertHittable()
+    saveRecord(showingTopOf: events)
+    app.buttons["home.past-event.SAVED-5"].assertExists()
+    app.staticTexts["observation-detail.title"].assertHittable()
+  }
+
+  private static let needsBothSides = "Requires a window that shows the Records list and detail side by side"
+
+  /// Decided before launching where the device can never show both sides
+  /// (beid#878); the launched window decides the rest.
+  private func skipWhereListAndDetailNeverFit() throws {
+    if UITestLayoutLimits.appWindowCannotReach(width: 680) { throw XCTSkip(Self.needsBothSides) }
+  }
+
+  private func launchToWideNow(_ arguments: [String] = []) throws {
+    try skipWhereListAndDetailNeverFit()
+    addTeardownBlock { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    launchToNow(["-beid-home-frame-04", "-beid-adaptive-continuity"] + arguments)
+    guard layoutSizeClass() == "regular" else { throw XCTSkip(Self.needsBothSides) }
+  }
+
+  private func openWideRecords(_ arguments: [String] = []) throws {
+    try launchToWideNow(arguments)
+    app.tabButton("Records").assertHittable()
+    app.tabButton("Records").tap()
+    app.scrollViews["records.grid"].assertHittable()
+  }
+
+  private func visitNowAndReturn() {
+    app.tabButton("Now").tap()
+    app.scrollViews["home.now"].assertHittable()
+    app.tabButton("Records").tap()
+  }
+
+  /// The record is open beside the list and its row is the selected one.
+  private func assertOpenRecord(_ event: String, file: StaticString = #filePath, line: UInt = #line) {
+    app.navigationBars[event].assertExists(file: file, line: line)
+    app.scrollViews["proof.detail.content"].assertHittable(file: file, line: line)
+    let tile = recordTile(named: event)
+    tile.assertHittable(file: file, line: line)
+    XCTAssertTrue(tile.isSelected, "The open record must be marked in the list", file: file, line: line)
+  }
+
+  private func assertOpenEvent(_ event: String, row code: String, file: StaticString = #filePath, line: UInt = #line) {
+    app.staticTexts.matching(identifier: "event-detail.heading")
+      .matching(NSPredicate(format: "label == %@", event)).firstMatch.assertHittable(file: file, line: line)
+    let row = app.buttons["home.past-event.\(code)"]
+    row.assertHittable(file: file, line: line)
+    XCTAssertTrue(row.isSelected, "The open event must be marked in the list", file: file, line: line)
+  }
+
+  /// Saves the next "Saved event" through the fixture's button in the list's
+  /// bar. The list can keep its place, so its new first row is scrolled to.
+  private func saveRecord(showingTopOf list: XCUIElement) {
+    app.buttons["records.fixture.save"].assertHittable()
+    app.buttons["records.fixture.save"].tap()
+    list.swipeDown()
   }
 
   /// With no records there is one message and nothing to select, in both views
@@ -359,9 +607,10 @@ final class BeidIPadLayoutTests: XCTestCase {
     let startsWithBothPanes = app.hasRegularWidthLayout
     let layouts = startsWithBothPanes ? ["compact", "regular"] : ["compact"]
     if startsWithBothPanes {
-      app.staticTexts["Select a record"].assertHittable()
+      assertOpenRecord("ETH Tokyo 2026")
+    } else {
+      XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
     }
-    XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
     let proof = recordTile(named: "DevCon Bangkok 2025")
     proof.scrollToHittable(in: app, within: app.scrollViews["records.grid"])
     let recordID = String(proof.identifier.dropFirst("records.record.".count))
@@ -854,6 +1103,12 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.scrollViews["records.grid"].buttons.matching(NSPredicate(format: "label == %@", "Record for \(event)")).firstMatch
   }
 
+  /// The list's row: the event the app opened beside it has the same name.
+  private var demoEventRow: XCUIElement {
+    app.scrollViews["records.events"].buttons
+      .matching(NSPredicate(format: "label CONTAINS %@", "ETHGlobal Tokyo")).firstMatch
+  }
+
   private func assertFirstRecordTilesStacked() {
     let (first, second) = firstRecordTileFrames()
     XCTAssertEqual(first.minX, second.minX, accuracy: 1)
@@ -1097,7 +1352,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     XCTAssertTrue(app.scrollViews["records.grid"].waitForExistence(timeout: 5))
     capture(named: "collection-with-proof-\(orientation)")
     app.openRecordsByEvent()
-    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ETHGlobal Tokyo")).firstMatch.tap()
+    demoEventRow.tap()
     XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
     app.buttons["event-detail.proof.1"].tap()
     XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
@@ -1415,7 +1670,7 @@ final class BeidIPadLayoutTests: XCTestCase {
   private func openFirstProof() {
     XCTContext.runActivity(named: "Open Records by event and select the demo event") { _ in
       app.openRecordsByEvent()
-      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ETHGlobal Tokyo")).firstMatch.tap()
+      demoEventRow.tap()
       XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
     }
     XCTContext.runActivity(named: "Open the demo Record Detail") { _ in

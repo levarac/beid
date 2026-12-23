@@ -290,8 +290,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     Methods missing from the table get a 20-second weight. Identifier ordering
     and the lowest shard index break ties, so every new
     test is assigned exactly once. Runtime UI enumeration must also equal the
-    current Swift source inventory. The seven iPhone exclusions (portrait and
-    landscape Records navigation, the open-row mark in Records, the landscape primary flow, system window resizing, and
+    current Swift source inventory. The fourteen iPhone exclusions (portrait and
+    landscape Records navigation, the open-row mark in Records, the seven tests of the
+    newest record that opens beside the Records list, the landscape primary flow, system window resizing, and
     the Sensing side-by-side layout and system rotation tests, which need a window at
     least 600 points wide) in
     `scripts/ios-ui-iphone-skips.txt` remain selected and must have result nodes;

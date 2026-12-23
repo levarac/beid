@@ -1239,8 +1239,11 @@ and [ArrangementView documentation](https://developer.apple.com/documentation/sw
   with explicit selection, compact-column behavior and detail-path ownership.
   Selecting a different Record clears the old detail path; resizing preserves
   an intentional selection, scroll anchor, sheet and its inner navigation path.
-  With saved Records, no selection means a selection prompt, never implicit
-  newest-Record selection. With none, the empty state is the only message.
+  In regular width the newest Record, the first in the list, is open from the
+  start; in By event it is that Record's event. What the person opened stays
+  open, and after they close it the selection prompt stays until they come
+  back to the tab (§11). Compact width starts with the list. With no Records,
+  the empty state is the only message.
 - MUST: Keep Stop outside scrolling content and accessible at every supported
   size. Stop and other essential actions MUST NOT exist only in a secondary
   pane: `ArrangementView` can hide that pane in closed Duo landscape. Lay out
@@ -2452,7 +2455,7 @@ owners. Caps bound readable content; they do not force a pane count.
 | Sealed Record / Record saved / collected | Sigil and facts side by side when they fit; essential CTA remains accessible independently of the secondary pane | Tall/narrow layouts use the readable 600-point column |
 | Records, All records / By event | One balanced `NavigationSplitView`; same grid/list in its primary pane, selected content in detail | Computed columns, one at AX sizes; explicit compact navigation; grouping stays with its content |
 | Records empty | Existing empty block centered in the detail pane, with no other message. The primary pane keeps the title, grouping menu and Account | The empty block moves to the list, which is then the only pane; no selection prompt at any width |
-| Records, no selection | Shared selection prompt in detail | Do not auto-select a Record; preserve an existing intentional selection |
+| Records, nothing opened by the person | The newest Record, or its event in By event, is open in detail and marked in the list. After the person closes it, the shared selection prompt until they come back to the tab | The list; widening opens the newest Record unless the person opened or closed one on this visit. A Record the person opened is preserved |
 | Record / Event detail | Selected detail in a detail-owned `NavigationStack`, leading-aligned within 600 pt | Preserve Record/Event identity; clear nested path only when selection changes |
 | Session / observation / report detail | Push within the selected detail's stack, readable 600-point content | Preserve nested path across collapse and expansion |
 | Welcome, Bluetooth permission/off/denied | Centered 600-point state column with CTA inside the column | Compact body scrolls above pinned CTA; verify short windows and AX text |
@@ -2503,6 +2506,20 @@ VoiceOver does not read. The text sits beside the Sigil while at least
 `DS.Layout.eventRowTextMinimumWidth` (96, scaled with the event name) is left
 for it, and moves below the Sigil otherwise; the arrow stays at the trailing
 edge in both arrangements.
+
+**The newest Record opens beside the list (#1158).** While the list and the
+detail stand side by side, the app opens the first Record in the list, or its
+event in By event, until the person opens or closes one. A newly saved Record
+takes the place of one the app opened, never of one the person opened. Going on
+to a page inside the open Record, or choosing Rejoin in the open event, counts
+as opening it. A Record the person opened stays through resizing, a grouping
+change and a visit to Now, unless they had gone back from it to a list that
+fills the window before they left the tab. After the close button the prompt
+stays, also through resizing, until the person comes back to the tab. Narrowing
+shows the list unless the person had opened the Record. The automatic opening
+pushes nothing and MUST NOT move VoiceOver focus. Compact width, including
+iPhone, is unchanged, and so is Android, whose Records have no side-by-side
+layout.
 
 **Sheets and state screens (#894).** Account, the event-code sheet
 from Now and Welcome's About sensing sheet use
@@ -3471,6 +3488,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-11 | **Record created mark** (maintainer decision): once the first device is heard and the session's Record is stored, Now and Sensing details say "RECORD CREATED" and that anything more adds to it, so a person who sees only one device knows the Record already exists and that stopping is fine. The claim stops at devices having observed each other; it does not change with the count and has no goal or progress. The gate is `SensingCoordinator.currentRecordIsStored` (persisted Record, not the recording phase). Now gains one `checkmark.circle.fill` row (a second narrow exception to §12's no-icons rule, with an opacity-only entrance and none under Reduce Motion); Sensing details are text only. The instruction "Stay nearby. Keep the app open." becomes "You can stop or keep sensing." once the Record exists, with its reason sentence unchanged. The accessibility rule in §13 that quoted a cumulative recording sentence for VoiceOver is trimmed to its principle: the sentence was not in the code and used words §15 forbids | Adopted — maintainer decision |
 | 2026-12-14 | **By-event row at iPad accessibility sizes**: stack the Sigil above the full-width event title, followed by the session caption and action. Keep the regular-size layout and the iPhone row unchanged. **Superseded (2026-12-23, beid#1153):** the row's available width and text size choose the arrangement on every device | Adopted |
 | 2026-12-23 | **Records on iPad shows what is open** (beid#1153): the open row is marked in both groupings, an empty Records shows one message, and By event rows drop the record count, which is always 1 in 1.1, gain vertical space and choose their arrangement by width and text size (§11). No new color | Adopted |
+| 2026-12-23 | **Records opens the newest Record beside the list** (beid#1158): in regular width the first Record in the list, or its event in By event, is open from the start; what the person opened or closed comes first (§7, §11). Supersedes the #894 rule in §7 and the §11 table that Records never selects the newest Record by itself. Compact width still starts with the list | Adopted |
 | 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 
