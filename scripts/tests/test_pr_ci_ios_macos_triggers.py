@@ -76,10 +76,10 @@ class PrCiIosMacosTriggerTest(unittest.TestCase):
     def test_main_push_keeps_the_paths_filter(self) -> None:
         self.assertEqual(workflow_data(workflow_text())["on"]["push"]["paths"], EXPECTED_PATHS)
 
-    def test_release_nightly_replaces_the_default_branch_schedule(self) -> None:
+    def test_main_nightly_owns_the_schedule(self) -> None:
         events = workflow_data(workflow_text())["on"]
         self.assertNotIn("schedule", events)
-        nightly = workflow_data(WORKFLOW_PATH.with_name("release-ios-nightly.yml").read_text())
+        nightly = workflow_data(WORKFLOW_PATH.with_name("main-ios-nightly.yml").read_text())
         self.assertEqual(nightly["on"]["schedule"], [{"cron": "23 17 * * *"}])
         self.assertNotIn("unlabeled", events["pull_request"]["types"])
 

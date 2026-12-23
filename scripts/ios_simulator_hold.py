@@ -41,10 +41,10 @@ def image_version():
 
 
 def held(event, base_ref, ref, image):
-    """Only pull requests into main, the main merge queue and pushes to main, only on this exact image."""
+    """Only pull requests into main, the main merge queue, pushes to main and its nightly, on this exact image."""
     on_main = (event == "pull_request" and base_ref == "main"
                or event == "merge_group" and ref.startswith(QUEUE)
-               or event == "push" and ref == "refs/heads/main")
+               or event in ("push", "schedule") and ref == "refs/heads/main")
     return on_main and image == HELD_IMAGE
 
 

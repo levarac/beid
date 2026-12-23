@@ -31,7 +31,7 @@ class SimulatorHoldTest(unittest.TestCase):
             "tests": {"result": "skipped", "outputs": {}},
         }
 
-    def test_only_merges_into_main_are_held_on_the_exact_image(self):
+    def test_only_merges_into_main_and_its_nightly_are_held_on_the_exact_image(self):
         for event, base, ref, image, expected in (
             ("pull_request", "main", "refs/pull/42/merge", IMAGE, True),
             ("merge_group", "", QUEUE, IMAGE, True),
@@ -48,7 +48,10 @@ class SimulatorHoldTest(unittest.TestCase):
             ("merge_group", "", QUEUE, IMAGE + ".2", False),
             ("merge_group", "", QUEUE, IMAGE + "-preview", False),
             ("workflow_dispatch", "", "refs/heads/main", IMAGE, False),
-            ("schedule", "", "refs/heads/main", IMAGE, False),
+            ("schedule", "", "refs/heads/main", IMAGE, True),
+            ("schedule", "", "refs/heads/main", "20270104.0460.1", False),
+            ("schedule", "", "refs/heads/main", "unknown", False),
+            ("schedule", "", "refs/heads/release/1.1.0", IMAGE, False),
         ):
             with self.subTest(event=event, base=base, ref=ref, image=image):
                 self.assertIs(hold.held(event, base, ref, image), expected)

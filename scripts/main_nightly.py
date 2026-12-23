@@ -1,4 +1,4 @@
-"""Pin the release nightly and recognize only complete, exact-commit iOS evidence."""
+"""Pin the nightly run of main and recognize only complete, exact-commit iOS evidence."""
 
 import argparse
 from collections import Counter
@@ -12,10 +12,11 @@ import sys
 import time
 import zipfile
 
-BRANCH = "release/1.1.0"
-NIGHTLY = "release-ios-nightly.yml"
+BRANCH = "main"
+NIGHTLY = "main-ios-nightly.yml"
 PR_WORKFLOW = "pr-ci-ios-macos.yml"
-OBSERVED = "release-observation-"
+OBSERVED = "main-observation-"
+HELD = "main-held-"
 SHA = re.compile(r"[0-9a-f]{40}")
 EVIDENCE_ERRORS = (
     OSError,
@@ -28,9 +29,13 @@ EVIDENCE_ERRORS = (
 )
 
 
+class HeldNight(ValueError):
+    """The preceding night stopped on the held image, so its commit is untested."""
+
+
 def valid_sha(value):
     if not isinstance(value, str) or not SHA.fullmatch(value):
-        raise ValueError("invalid release commit")
+        raise ValueError("invalid main commit")
     return value
 
 
@@ -108,8 +113,13 @@ def pin(api, run_id, attempt):
         return pinned
     ref = json.loads(api.read(f"git/ref/heads/{BRANCH}"))
     if ref["ref"] != f"refs/heads/{BRANCH}" or ref["object"]["type"] != "commit":
-        raise ValueError("release ref is missing or is not a commit")
+        raise ValueError("main ref is missing or is not a commit")
     return valid_sha(ref["object"]["sha"])
+
+
+def was_held(api, run):
+    # A marker of an earlier attempt says nothing about the attempt that decided the run.
+    return f"{HELD}{run['run_attempt']}" in api.artifacts(run["id"])
 
 
 def previous(api, run_number):
@@ -120,6 +130,8 @@ def previous(api, run_number):
     )
     if prior is None:
         raise ValueError("preceding scheduled run absent")
+    if was_held(api, prior):
+        raise HeldNight("preceding night was held")
     sha = observation(api, prior["id"])
     if not sha:
         raise ValueError("preceding observation missing or expired")
@@ -143,7 +155,7 @@ def inventory(manifest, sha, suite):
         or not set(iphone) <= set(ui)
         or not set(debug) <= set(unit)
     ):
-        raise ValueError("environment exclusions differ from the release")
+        raise ValueError("environment exclusions differ from the pinned commit")
     return unit, ui, iphone + debug
 
 
@@ -167,8 +179,7 @@ def passed_pr(api, run, sha, suite):
     if run["head_sha"] != sha or run["status"] != "completed" or run["conclusion"] != "success":
         return False
     artifacts = api.artifacts(run["id"])
-    # A successful rerun may reuse earlier shards. This conservative check only
-    # suppresses a nightly when one attempt retains all of its own evidence.
+    # Only a run whose latest attempt holds all of its own evidence counts.
     prefix = f"ios-evidence-{run['run_attempt']}-"
     build = api.files(artifacts[prefix + "build"], "manifest.json", "enumerated-tests.json")
     manifest = build["manifest.json"]
@@ -201,7 +212,7 @@ def exact_pass(api, sha, suite):
             continue
     # Scheduled run metadata identifies main. A named artifact locates the
     # producer, and its manifest and case tree prove which SHA actually ran.
-    named = api.objects(f"actions/artifacts?name=release-full-{sha}", "artifacts")
+    named = api.objects(f"actions/artifacts?name=main-full-{sha}", "artifacts")
     for artifact in named:
         if artifact["expired"]:
             continue
@@ -214,7 +225,13 @@ def exact_pass(api, sha, suite):
                 "success",
             ):
                 continue
-            data = api.files(artifact, "manifest.json", "enumerated-tests.json", "test-tree.json")
+            data = api.files(
+                artifact, "manifest.json", "enumerated-tests.json", "test-tree.json", "execution.json"
+            )
+            # The run's success belongs to its latest attempt. Evidence that an
+            # earlier attempt uploaded stays in the run and must not borrow it.
+            if data["execution.json"]["attempt"] != run["run_attempt"] or was_held(api, run):
+                continue
             verify_single(
                 data["manifest.json"],
                 data["enumerated-tests.json"],
@@ -234,6 +251,8 @@ def decide(api, sha, run_number, suite):
     else:
         try:
             prior = previous(api, run_number)
+        except HeldNight:
+            reason = "previous night was held and tested nothing, checking exact full pass"
         except EVIDENCE_ERRORS:
             reason = "previous observation unreadable, checking exact full pass"
         else:
@@ -251,7 +270,7 @@ def decide(api, sha, run_number, suite):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["pin", "decide", "verify"])
+    parser.add_argument("operation", choices=["pin", "decide", "held", "verify"])
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
     args.evidence.mkdir(parents=True, exist_ok=True)
@@ -264,13 +283,22 @@ def main():
         )
         output = f"sha={sha}"
         summary = f"Observed {BRANCH} at {sha}."
+    elif args.operation == "held":
+        sha, image = valid_sha(os.environ["MAIN_SHA"]), os.environ["IMAGE"]
+        (args.evidence / "held.json").write_text(json.dumps({"sha": sha, "image": image}) + "\n")
+        output = "held=true"
+        summary = (
+            f"HELD: no test ran for {BRANCH} {sha}, because hosted image {image} cannot run "
+            "simulator tests. This green run is not full evidence. The next night checks again."
+        )
+        print(f"::warning title=HELD::{summary}")
     else:
         sys.path.insert(0, str(Path.cwd()))
         from scripts import ios_ui_smoke as suite
 
-        sha = valid_sha(os.environ["RELEASE_SHA"])
+        sha = valid_sha(os.environ["MAIN_SHA"])
         if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != sha:
-            raise ValueError("checkout differs from the resolved release")
+            raise ValueError("checkout differs from the pinned commit")
         if args.operation == "decide":
             run, reason = decide(
                 Actions(os.environ["GITHUB_REPOSITORY"]),
@@ -286,6 +314,8 @@ def main():
                 for name in ("manifest.json", "enumerated-tests.json", "test-tree.json")
             ]
             result = verify_single(manifest, enumeration, tree, sha, suite)
+            attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+            (args.evidence / "execution.json").write_text(json.dumps({"attempt": attempt}) + "\n")
             output = "verified=true"
             summary = f"{BRANCH} {sha}: full, {result['unit']} unit + {result['ui']} UI, {result['passed']} passed, {result['skipped']} expected skips."
     print(summary)

@@ -440,9 +440,8 @@ the same name shadows them.
   unit tests run. The release-only `ci:gate-ui` label requests the gate with
   two UI shards even on smoke paths. An explicit `ci:full-ui` label, nightly runs, and manual
   runs retain the complete UI inventory. A main push can credit a completed full merge-queue
-  run on the identical commit. On a retry, the queue's aggregate can accept
-  jobs that passed on an earlier attempt of the same run together with jobs
-  that passed on retry. The main push can credit that combined result, as
+  run on the identical commit. All lanes of a queue run must have passed in the
+  same attempt; the aggregate never combines results of different attempts, as
   described in `docs/delivery-ci.md`. With the main merge
   queue (active), the merge step is to add the PR to the queue; the queue's
   completed full-mode `iOS simulator` pass on the exact merge result satisfies
@@ -561,7 +560,7 @@ lanes via `test-without-building`, each with fresh simulator/DerivedData/results
 The full UI suite defaults to five UI jobs and one unit job. With five macOS
 slots, one job waits. Only manual dispatch can select four UI jobs via
 `ui_shards`. The release gate uses two UI jobs. The shared manifest generator
-accepts 2–5 partitions, including the release nightly's two-part manifest on
+accepts 2–5 partitions, including the nightly's two-part manifest on
 one runner. Product SHA, Xcode build, SDK
 and architecture must match before extraction; permissions/symlinks survive tar.
 **Compare proposed UI test selection** uses full-run artifacts to compare a
@@ -577,9 +576,11 @@ skip or a verified prior run. Merge groups always require fresh execution. Relea
 exact toolchain/lockfile keys without prefix restores; DerivedData and test
 results are never cached. A payload
 label `ci:full-ui` selects the full UI suite; merge groups, main pushes,
-and manual runs are full. The separate release nightly observes release/1.1.0 at
+and manual runs are full. The separate nightly (`main-ios-nightly.yml`) observes main at
 17:23 UTC (02:23 JST). A readable unchanged head skips. On the first night, a changed head or an
-unreadable prior observation, it runs unless retained evidence proves an exact full pass. See docs/delivery-ci.md.
+unreadable prior observation, it runs unless retained evidence proves an exact full pass. A green nightly marked HELD tested
+nothing and is not full evidence. After a held night, unchanged main is not skipped as unchanged:
+the night looks for complete evidence of the same commit and runs the tests when there is none. See docs/delivery-ci.md.
 The xcresult tree must prove exactly the smoke list Passed in smoke mode and
 every selected non-exempt UI case Passed in full mode. Summary counts and per-bundle
 durations come from xcresult Test Case nodes, summed without suite totals.
@@ -637,7 +638,8 @@ Ready-for-review waits behind an active execution for its PR; superseding update
 On hosted image `20261216.0451.1`, `iOS simulator` passes on the build alone for
 `main` pull requests, the `main` queue and `main` pushes. That green check is not
 a test result, also where this file calls a queue pass full-suite evidence. A
-local test record is then required on the PR. See "Temporary simulator test hold
+local test record is then required on the PR. The nightly tests nothing on that
+image and ends green as HELD. See "Temporary simulator test hold
 on main" in `docs/delivery-ci.md`.
 
 These three workflows remain the execution source of truth; the documentation
