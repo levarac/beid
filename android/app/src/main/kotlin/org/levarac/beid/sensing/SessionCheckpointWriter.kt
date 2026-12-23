@@ -4,17 +4,24 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.levarac.beid.persistence.SessionCheckpoint
 import org.levarac.beid.persistence.StoreWriteSerialization
 
-/** Coalesces immutable prefixes; preparation is independent of session file commits. */
+/**
+ * Coalesces immutable prefixes; preparation is independent of session file commits.
+ *
+ * A save that failed is tried again after [RETRY_DELAY_MILLIS] with the newest
+ * state, without waiting for a new detection (beid#1164).
+ */
 internal class SessionCheckpointWriter(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
@@ -25,42 +32,107 @@ internal class SessionCheckpointWriter(
 ) {
     private val pendingLock = Any()
     private var pending: (() -> SessionCheckpoint)? = null
+
+    /** The newest state of the running recording, which a retry saves, or `null` when none runs. */
+    private var latest: (() -> SessionCheckpoint)? = null
+
+    /**
+     * Counts the saves that have begun. A background save writes the file only
+     * while it is the newest one, and only the newest one plans or cancels the
+     * retry.
+     */
     private var generation = 0L
+    private var retryJob: Job? = null
     private val signals = Channel<Unit>(Channel.CONFLATED)
     private var recoveryJob: Job? = null
     private val job = scope.launch(dispatcher) {
         for (signal in signals) {
             delay(1_000)
-            coroutineContext.ensureActive()
-            val (snapshot, version) = synchronized(pendingLock) {
-                (pending to generation).also { pending = null }
-            }
-            if (snapshot != null) {
-                try {
-                    val commit = preparePersist(snapshot())
-                    backgroundTransaction {
-                        coroutineContext.ensureActive()
-                        if (synchronized(pendingLock) { version == generation }) commit()
-                    }
-                } catch (error: Exception) {
-                    onFailure(error)
-                }
-            }
+            save { pending.also { pending = null } }
         }
     }
 
+    /** Saves what [choose] returns under the lock, if anything. A cancelled job saves nothing and has not failed. */
+    private suspend fun save(choose: () -> (() -> SessionCheckpoint)?) {
+        val context = currentCoroutineContext()
+        val (snapshot, version) = synchronized(pendingLock) {
+            // Under the lock, because another save cancels a retry under it.
+            context.ensureActive()
+            val chosen = choose() ?: return
+            chosen to ++generation
+        }
+        try {
+            val commit = preparePersist(snapshot())
+            backgroundTransaction {
+                val isNewest = synchronized(pendingLock) {
+                    context.ensureActive()
+                    version == generation
+                }
+                if (isNewest) commit()
+            }
+            saveEnded(version, failed = false)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            onFailure(error)
+            saveEnded(version, failed = true)
+        }
+    }
+
+    private fun saveEnded(version: Long, failed: Boolean) {
+        synchronized(pendingLock) {
+            if (version != generation) return
+            retryJob?.cancel()
+            retryJob = if (failed && latest != null) launchRetry() else null
+        }
+    }
+
+    /** Leaves [pending] alone: the save of a newer detection still comes after its one second. */
+    private fun launchRetry(): Job = scope.launch(dispatcher) {
+        delay(RETRY_DELAY_MILLIS)
+        save { latest }
+    }
+
     fun schedule(snapshot: () -> SessionCheckpoint) {
-        synchronized(pendingLock) { pending = snapshot }
+        synchronized(pendingLock) {
+            pending = snapshot
+            latest = snapshot
+        }
         signals.trySend(Unit)
     }
 
     /** Does not depend on dispatching a coroutine while the main thread waits. */
     fun flush(snapshot: () -> SessionCheckpoint): SessionCheckpoint {
-        synchronized(pendingLock) { generation++; pending = null }
-        val checkpoint = snapshot()
-        val commit = preparePersist(checkpoint)
-        serialized { commit() }
-        return checkpoint
+        val version = synchronized(pendingLock) {
+            pending = null
+            if (latest != null) latest = snapshot
+            ++generation
+        }
+        try {
+            val checkpoint = snapshot()
+            val commit = preparePersist(checkpoint)
+            serialized { commit() }
+            saveEnded(version, failed = false)
+            return checkpoint
+        } catch (error: Exception) {
+            saveEnded(version, failed = true)
+            throw error
+        }
+    }
+
+    /**
+     * Ends the saves and retries of the current recording. Called before its
+     * last [flush], which is then not tried again: a later write would bring
+     * back a backup that the finished record has replaced.
+     */
+    fun recordingEnded() {
+        synchronized(pendingLock) {
+            generation++
+            pending = null
+            latest = null
+            retryJob?.cancel()
+            retryJob = null
+        }
     }
 
     /** One foreground recovery at a time; no checkpoint/store work on the caller. */
@@ -90,9 +162,13 @@ internal class SessionCheckpointWriter(
         recoveryJob?.cancel()
         // Only the in-flight transaction may delay disposal, never the backlog.
         serialized {
-            synchronized(pendingLock) { generation++; pending = null }
+            recordingEnded()
             signals.cancel()
         }
+    }
+
+    private companion object {
+        const val RETRY_DELAY_MILLIS = 10_000L
     }
 }
 

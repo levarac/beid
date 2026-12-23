@@ -1227,8 +1227,9 @@ class EventJoinCoordinator internal constructor(
         }
         persistSigilPresenceIfNeeded(proofId)
         return try {
-            val snapshot = currentSessionCheckpoint() ?: return null
             val writer = sessionCheckpointWriter
+            writer?.recordingEnded()
+            val snapshot = currentSessionCheckpoint() ?: return null
             if (writer == null) {
                 finalizeSessionCheckpoint(snapshot())
             } else {
