@@ -272,6 +272,17 @@
         }
       }
     },
+    "venue.broadcast.continues-at": {
+      "comment": "A started broadcast waits for the time from which its pack is valid again.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Broadcasting stopped. It continues by itself at %@. Keep this screen open."
+          }
+        }
+      }
+    },
     "venue.broadcast.starts-at": {
       "comment": "When a checked venue pack first becomes valid to broadcast.",
       "localizations": {
@@ -3186,6 +3197,7 @@
     "The camera is ready.": {},
     "The event record could not be reached, so it is unknown whether this may broadcast.": {},
     "The event record could not be reached, so the pack was not checked.": {},
+    "The event record could not be reached. Broadcasting stopped. beid checks again every 30 seconds and continues when a check passes. Keep this screen open.": {},
     "The link and the pack do not agree. Ask the organizer for a current link.": {},
     "The link carries the event's details itself. Use one the event's organizer gave you.": {},
     "The pack could not be fetched.": {},

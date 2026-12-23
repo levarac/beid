@@ -130,6 +130,7 @@ struct VenueSignedServingView: View {
   }
 
   private var primaryAction: PrimaryAction {
+    if isRechecking { return .checking }
     switch effectiveStatus {
     case .idle, .radioRefused:
       return viewModel.savedPack.hasPack ? .check : .scan
@@ -140,6 +141,7 @@ struct VenueSignedServingView: View {
     case .serving:
       return .stop
     case .blocked(let rejection):
+      if isInterrupted { return .checkAgain }
       switch rejection.reason {
       case .registryUnavailable, .clockUnavailable, .notStarted:
         return viewModel.savedPack.hasPack ? .checkAgain : .scan
@@ -159,14 +161,26 @@ struct VenueSignedServingView: View {
     case .scan:
       EmptyView()
     case .check, .checkAgain:
-      BeidPrimaryButton(primaryAction == .check ? "Check saved pack" : "Check again") {
-        requestTask?.cancel()
-        requestTask = Task { await viewModel.performPackAction() }
+      VStack(spacing: DS.Space.s) {
+        BeidPrimaryButton(primaryAction == .check ? "Check saved pack" : "Check again") {
+          requestTask?.cancel()
+          if viewModel.isInterrupted {
+            // Opening the scanner cancels `requestTask`, and that would end the
+            // broadcast this check is meant to bring back.
+            lifecycleTasks.start { await viewModel.performPackAction() }
+          } else {
+            requestTask = Task { await viewModel.performPackAction() }
+          }
+        }
+        .accessibilityIdentifier("venue.checkSavedPack")
+        if isInterrupted { stopButton }
       }
-      .accessibilityIdentifier("venue.checkSavedPack")
     case .checking:
-      ProgressView { Text(statusLabel) }
-        .frame(maxWidth: .infinity, minHeight: DS.Size.minHitTarget)
+      VStack(spacing: DS.Space.s) {
+        ProgressView { Text(statusLabel) }
+          .frame(maxWidth: .infinity, minHeight: DS.Size.minHitTarget)
+        if isInterrupted { stopButton }
+      }
     case .start:
       BeidPrimaryButton("Start broadcasting") {
         if fixtureCode != nil {
@@ -178,15 +192,19 @@ struct VenueSignedServingView: View {
       }
       .accessibilityIdentifier("Start broadcasting")
     case .stop:
-      BeidSecondaryButton(title: "Stop broadcasting") {
-        guard fixtureCode == nil else { return }
-        viewModel.stop()
-        venueLinkText = ""
-        requestTask?.cancel()
-        lifecycleTasks.cancelAll()
-      }
-      .accessibilityIdentifier("Stop broadcasting")
+      stopButton
     }
+  }
+
+  private var stopButton: some View {
+    BeidSecondaryButton(title: "Stop broadcasting") {
+      guard fixtureCode == nil else { return }
+      viewModel.stop()
+      venueLinkText = ""
+      requestTask?.cancel()
+      lifecycleTasks.cancelAll()
+    }
+    .accessibilityIdentifier("Stop broadcasting")
   }
 
   private var linkSection: some View {
@@ -350,7 +368,9 @@ struct VenueSignedServingView: View {
           .accessibilityIdentifier("venue.broadcast.interruptionWarning")
           .padding(.top, DS.Space.m)
       }
-      if let failure = effectiveRefreshFailure {
+      if isInterrupted {
+        EmptyView()
+      } else if let failure = effectiveRefreshFailure {
         outcome(
           title: "Pack refresh failed",
           message: isBroadcasting
@@ -412,8 +432,10 @@ struct VenueSignedServingView: View {
       uncheckedPackDetails
     case .acquiring, .importing, .imported, .evaluating:
       EmptyView()
+    case .blocked where isFetchingForRecheck:
+      EmptyView()
     case .blocked(let rejection):
-      outcome(title: rejectionTitle(rejection.reason), message: message(for: rejection))
+      outcome(title: blockedTitle(rejection.reason), message: message(for: rejection))
         .padding(.vertical, DS.Space.s)
     case .importRejected(let failure):
       outcome(
@@ -689,6 +711,7 @@ struct VenueSignedServingView: View {
   }
 
   private var statusLabel: LocalizedStringKey {
+    if isFetchingForRecheck { return "Getting pack" }
     switch effectiveStatus {
     case .idle: return viewModel.savedPack.hasPack ? "Unchecked pack" : "Not broadcasting"
     case .acquiring: return "Getting pack"
@@ -696,7 +719,7 @@ struct VenueSignedServingView: View {
     case .imported, .evaluating: return "Checking permission"
     case .ready: return "Ready to broadcast"
     case .serving: return "Asked to broadcast"
-    case .blocked(let rejection): return rejectionTitle(rejection.reason)
+    case .blocked(let rejection): return blockedTitle(rejection.reason)
     case .importRejected(.registryUnavailable): return "Could not check pack"
     case .importRejected: return "Pack rejected"
     case .acquisitionFailed: return "Pack unavailable"
@@ -729,7 +752,7 @@ struct VenueSignedServingView: View {
       let index = arguments.firstIndex(of: "-beid-venue-frame"),
       arguments.indices.contains(index + 1) else { return nil }
     let code = arguments[index + 1]
-    return ["14b", "14b-ready", "14b-refresh-failed", "14d", "14e", "14e2", "14e3", "14e-signature", "14e-event", "14e-expired", "14e-empty", "14e-refresh-ended", "14f", "14f2", "14f3", "14g"].contains(code) ? code : nil
+    return ["14b", "14b-ready", "14b-refresh-failed", "14d", "14e", "14e2", "14e3", "14e-signature", "14e-event", "14e-expired", "14e-empty", "14e-recheck", "14e-fetching", "14e-refresh-ended", "14f", "14f2", "14f3", "14g"].contains(code) ? code : nil
     #else
     return nil
     #endif
@@ -740,13 +763,28 @@ struct VenueSignedServingView: View {
     case "14d": return .idle
     case "14e-signature": return .importRejected(.definitionRejected)
     case "14e-event": return .acquisitionFailed(.eventIdentityMismatch)
-    case "14e-expired", "14e-refresh-ended": return .blocked(VenueServingRejection(reason: .expired)!)
+    case "14e-expired", "14e-fetching", "14e-refresh-ended": return .blocked(VenueServingRejection(reason: .expired)!)
+    case "14e-recheck": return .blocked(VenueServingRejection(reason: .registryUnavailable)!)
     case "14e-empty": return .blocked(VenueServingRejection(reason: .noCurrentEnvelope)!)
     default: break
     }
     if fixtureCode == "14b-ready", !fixtureStarted { return .ready(displayName: "ETH Tokyo 2026", stopAtUnixSeconds: 0) }
     if fixtureCode != nil { return .serving(displayName: "ETH Tokyo 2026", stopAtUnixSeconds: 0) }
     return viewModel.status
+  }
+
+  private var isInterrupted: Bool {
+    fixtureCode == "14e-recheck" || fixtureCode == "14e-fetching" || viewModel.isInterrupted
+  }
+
+  /// The running check of an interrupted broadcast has no result yet.
+  private var isRechecking: Bool {
+    fixtureCode == "14e-fetching" || (isInterrupted && viewModel.isRechecking)
+  }
+
+  private var isFetchingForRecheck: Bool {
+    guard isRechecking, case .blocked = effectiveStatus else { return false }
+    return true
   }
 
   private var effectiveEventId: String? {
@@ -790,7 +828,8 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func rejectionTitle(_ reason: VenueServingBlock) -> LocalizedStringKey {
+  private func blockedTitle(_ reason: VenueServingBlock) -> LocalizedStringKey {
+    if isInterrupted { return "Broadcast interrupted" }
     switch reason {
     case .expired: return "Lease ended"
     case .noCurrentEnvelope: return "No valid announcements"
@@ -895,6 +934,13 @@ struct VenueSignedServingView: View {
       return "This device needs a working clock to check when it can broadcast."
     case .notStarted:
       guard let start = rejection.recheckAtUnixSeconds else { return "This event has not started yet." }
+      if isInterrupted {
+        return LocalizedStringKey(String(
+          localized: "venue.broadcast.continues-at",
+          defaultValue: "Broadcasting stopped. It continues by itself at \(Self.instantText(start)). Keep this screen open.",
+          comment: "A started broadcast waits for the time from which its pack is valid again."
+        ))
+      }
       return LocalizedStringKey(String(
         localized: "venue.broadcast.starts-at",
         defaultValue: "Broadcasting can start at \(Self.instantText(start)).",
@@ -915,7 +961,9 @@ struct VenueSignedServingView: View {
     case .staleDefinition:
       return "This event has been updated. Ask the organizer for a current link."
     case .registryUnavailable:
-      return "The event record could not be reached, so it is unknown whether this may broadcast."
+      return isInterrupted
+        ? "The event record could not be reached. Broadcasting stopped. beid checks again every 30 seconds and continues when a check passes. Keep this screen open."
+        : "The event record could not be reached, so it is unknown whether this may broadcast."
     }
   }
 

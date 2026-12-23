@@ -51,7 +51,10 @@ final class VenueExpiryTimer: VenueExpiryScheduling {
     // The instant is exclusive, so an already-reached deadline fires at once
     // rather than being nudged forward to make it schedulable.
     guard seconds > 0 else {
-      task = Task { await fire() }
+      task = Task {
+        guard !Task.isCancelled else { return }
+        await fire()
+      }
       return
     }
     task = Task { [weak self] in
@@ -242,6 +245,31 @@ final class VenueSignedServingViewModel: ObservableObject {
   @Published private(set) var isRefreshing = false
   @Published private(set) var noNewerPack = false
 
+  /// A started broadcast that nobody stopped is off, and the app brings it
+  /// back by itself: a check runs, or the next one is planned. Computed from
+  /// those two, so it cannot last longer than they do.
+  var isInterrupted: Bool {
+    didRequestBroadcast && servingPermitIdentity == nil && (recheck != nil || recheckIsPlanned)
+  }
+
+  var isRechecking: Bool { recheck != nil }
+
+  /// The one running check of the loaded pack, from before the radio is
+  /// cleared to its result, with the fetch of a newer pack in between. A newer
+  /// check takes its place, and the older one then ends without effect.
+  @Published private var recheck: UUID? {
+    didSet { updateIdleTimer() }
+  }
+
+  /// True only while `expiry` holds the time of the next check.
+  @Published private var recheckIsPlanned = false {
+    didSet { updateIdleTimer() }
+  }
+
+  /// Short enough that a venue phone is back soon after the network is, long
+  /// enough to stay at two registry checks a minute during an outage.
+  static let registryRecheckSeconds: Int64 = 30
+
   /// The event id the pasted link's own fragment named, published the moment the
   /// fragment decodes and before anything is fetched.
   ///
@@ -295,6 +323,9 @@ final class VenueSignedServingViewModel: ObservableObject {
     var expectedCanonicalEventIdHex: String?
     var stage: Stage
     var refreshSource: VenueRefreshSource?
+    /// This pack got an answer and was refused, so its broadcast has ended.
+    /// Later checks of it are not repeated on their own.
+    var refused = false
   }
   private var workflow: Workflow?
   private var activeOperation: UUID?
@@ -305,7 +336,7 @@ final class VenueSignedServingViewModel: ObservableObject {
   private var checkSavedPackOnOpenRequested = false
 
   @Published private(set) var hasUnsavedArtifact = false
-  private(set) var didRequestBroadcast = false
+  @Published private(set) var didRequestBroadcast = false
 
   var savedPack: SavedPackRowState { store.savedPack }
 
@@ -498,11 +529,16 @@ final class VenueSignedServingViewModel: ObservableObject {
     wantsBroadcasting = !requiresStartConfirmation
     didRequestBroadcast = false
     invalidate()
+    abandonOperation()
+    workflow = Workflow(artifact: artifact, receipt: nil, expectedCanonicalEventIdHex: expectedCanonicalEventIdHex, stage: stage)
+    return workflow!.id
+  }
+
+  private func abandonOperation() {
+    recheck = nil
     operationTask?.cancel()
     operationTask = nil
     activeOperation = nil
-    workflow = Workflow(artifact: artifact, receipt: nil, expectedCanonicalEventIdHex: expectedCanonicalEventIdHex, stage: stage)
-    return workflow!.id
   }
 
   private func owns(_ owner: UUID, operation: UUID) -> Bool {
@@ -693,7 +729,8 @@ final class VenueSignedServingViewModel: ObservableObject {
 
   func performPackAction() async {
     guard case .serving = status else {
-      await restoreFromStorage()
+      // Reloading the stored pack would forget that the broadcast was started.
+      if isInterrupted { await refresh() } else { await restoreFromStorage() }
       return
     }
     guard eligible, !Task.isCancelled, !isRefreshing, let owner = workflow?.id else { return }
@@ -728,7 +765,18 @@ final class VenueSignedServingViewModel: ObservableObject {
   }
 
   func refresh() async {
+    let run = UUID()
+    await refresh(run: run)
+    if recheck == run { recheck = nil }
+  }
+
+  private func refresh(run: UUID) async {
     guard eligible, let owner = workflow?.id, activeOperation == nil else { return }
+    // Before the radio is cleared, so that the screen stays awake.
+    recheck = run
+    // Nothing runs beside a check of a started broadcast. The next permit
+    // plans the fetch of a newer pack again.
+    if didRequestBroadcast { cancelRenewal() }
     invalidate()
     await runOperation(owner: owner) { [self] operation in
       await resumeSelected(owner: owner, operation: operation)
@@ -739,12 +787,12 @@ final class VenueSignedServingViewModel: ObservableObject {
     // broadcasting is still wanted, re-acquire once from the recorded source
     // rather than waiting out the old deadline. Acquisition failures never
     // turn into an immediate retry loop.
-    guard workflow?.id == owner, eligible, wantsBroadcasting, activeOperation == nil,
+    guard recheck == run, workflow?.id == owner, eligible, wantsBroadcasting, activeOperation == nil,
       workflow?.receipt?.broadcastUntilUnixSeconds != nil,
       case .blocked(let rejection) = status else { return }
     switch rejection.reason {
     case .staleDefinition, .expired, .noCurrentEnvelope:
-      guard await refetch(owner: owner, trigger: .recovery), workflow?.id == owner, eligible, activeOperation == nil else { return }
+      guard await refetch(owner: owner, trigger: .recovery), recheck == run, workflow?.id == owner, eligible, activeOperation == nil else { return }
       invalidate()
       await runOperation(owner: owner) { [self] operation in
         await resumeSelected(owner: owner, operation: operation)
@@ -774,9 +822,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     wantsBroadcasting = false
     didRequestBroadcast = false
     invalidate()
-    operationTask?.cancel()
-    operationTask = nil
-    activeOperation = nil
+    abandonOperation()
     workflow = nil
     status = .idle
     // Both belong to the link that is no longer being acted on. Leaving them
@@ -817,7 +863,8 @@ final class VenueSignedServingViewModel: ObservableObject {
 
   private func updateIdleTimer() {
     guard let idleTimer else { return }
-    if screenIsOpen && screenIsActive && !isBackgrounded && servingPermitIdentity != nil {
+    // A locked phone would also stop the checks that bring the broadcast back.
+    if screenIsOpen && screenIsActive && !isBackgrounded && (servingPermitIdentity != nil || isInterrupted) {
       guard previousIdleTimerDisabled == nil else { return }
       previousIdleTimerDisabled = idleTimer.isIdleTimerDisabled
       if !idleTimer.isIdleTimerDisabled { idleTimer.isIdleTimerDisabled = true }
@@ -840,6 +887,8 @@ final class VenueSignedServingViewModel: ObservableObject {
   func sceneDidEnterBackground() {
     isBackgrounded = true
     screenIsActive = false
+    // The return starts a new check at once instead of waiting for this one.
+    if didRequestBroadcast { abandonOperation() }
     cancelRenewal()
     invalidate()
     status = .idle
@@ -915,10 +964,22 @@ final class VenueSignedServingViewModel: ObservableObject {
       switch decision {
       case .blocked(let rejection):
         workflow?.stage = .settled
+        switch rejection.reason {
+        case .expired, .noCurrentEnvelope, .envelopeRejected, .staleDefinition: workflow?.refused = true
+        case .clockUnavailable, .notStarted, .registryUnavailable: break
+        }
+        let unreachable = rejection.reason == .registryUnavailable && wantsBroadcasting && didRequestBroadcast
+          && workflow?.refused == false
+        if unreachable && packHasEnded {
+          // Another check of this pack cannot pass. `refresh` looks for a newer one.
+          status = .blocked(VenueServingRejection(reason: .expired)!)
+          return
+        }
         status = .blocked(rejection)
-        scheduleRecheckIfNeeded(for: rejection, generation: lease)
+        scheduleRecheckIfNeeded(for: rejection, unreachable: unreachable, generation: lease)
         return
       case .permitted(let permit):
+        workflow?.refused = false
         guard case .available(let now) = clock() else {
           workflow?.stage = .settled
           status = .blocked(VenueServingRejection(reason: .clockUnavailable)!)
@@ -942,18 +1003,52 @@ final class VenueSignedServingViewModel: ObservableObject {
         return
       }
     }
+    if wantsBroadcasting, didRequestBroadcast, workflow?.refused == false, !packHasEnded {
+      // Neither answer could be used, because the clock changed during both.
+      // That says nothing about the pack, so it counts as no answer.
+      let rejection = VenueServingRejection(reason: .registryUnavailable)!
+      workflow?.stage = .settled
+      status = .blocked(rejection)
+      scheduleRecheckIfNeeded(for: rejection, unreachable: true, generation: generation)
+      return
+    }
     workflow?.stage = .parked
     status = .blocked(VenueServingRejection(reason: .expired)!)
+  }
+
+  private var packHasEnded: Bool {
+    guard let end = workflow?.receipt?.broadcastUntilUnixSeconds, case .available(let now) = clock() else { return false }
+    return now >= end
   }
 
   /// `.notStarted` is the one rejection that names its own wake-up instant
   /// (`recheckAtUnixSeconds`). Without arming a timer for it, a device
   /// holding a not-yet-started pack never re-evaluates on its own and stays
   /// blocked until some unrelated event (foreground, clock change) happens
-  /// to trigger a refresh (beid#530).
-  private func scheduleRecheckIfNeeded(for rejection: VenueServingRejection, generation: UUID) {
-    guard rejection.reason == .notStarted, let recheckAt = rejection.recheckAtUnixSeconds else { return }
-    guard case .available(let now) = clock(), recheckAt > now else { return }
+  /// to trigger a refresh (beid#530). An unreachable registry names none, so
+  /// a started broadcast gets a fixed one, or the pack's end when that is
+  /// earlier: `handleExpiry` ends the waiting there.
+  private func scheduleRecheckIfNeeded(for rejection: VenueServingRejection, unreachable: Bool, generation: UUID) {
+    let now: Int64
+    if case .available(let reading) = clock() {
+      now = reading
+    } else {
+      // The timer only measures the time between the two, so 30 seconds need no clock.
+      guard unreachable else { return }
+      now = 0
+    }
+    let recheckAt: Int64
+    if unreachable {
+      let end = workflow?.receipt?.broadcastUntilUnixSeconds ?? .max
+      // Never at once: the check that failed has not returned yet.
+      recheckAt = max(now + 1, min(now + Self.registryRecheckSeconds, end))
+    } else {
+      guard rejection.reason == .notStarted, let named = rejection.recheckAtUnixSeconds else { return }
+      // The time can pass while the check runs. The next check then reads a later clock.
+      guard named > now || didRequestBroadcast else { return }
+      recheckAt = max(named, now + 1)
+    }
+    recheckIsPlanned = true
     expiry.schedule(stopAtUnixSeconds: recheckAt, now: now) { [weak self] in
       await self?.handleExpiry(generation: generation)
     }
@@ -1027,15 +1122,16 @@ final class VenueSignedServingViewModel: ObservableObject {
 
   private func handleExpiry(generation: UUID) async {
     guard generation == self.generation else { return }
+    let run = UUID()
+    recheck = run
+    defer { if recheck == run { recheck = nil } }
     let owner = workflow?.id
-    let end = workflow?.receipt?.broadcastUntilUnixSeconds
     let wasServing: Bool
     if case .serving = status { wasServing = true } else { wasServing = false }
     // Expiry clears first, irrespective of outstanding obsolete work.
     invalidate()
     status = .blocked(VenueServingRejection(reason: .expired)!)
-    let chainEnded: Bool
-    if let end, case .available(let now) = clock(), now >= end { chainEnded = true } else { chainEnded = false }
+    let chainEnded = packHasEnded
     // Only a permit that was on the radio is recorded. A prepared permit that
     // never passed Start and a not-started recheck also arrive here, and
     // neither had anything broadcasting.
@@ -1046,10 +1142,9 @@ final class VenueSignedServingViewModel: ObservableObject {
       // The old bytes are already stopped, including while a network read waits.
       cancelRenewal()
       let refreshed = await refetch(owner: owner, trigger: .expiry)
-      guard workflow?.id == owner, eligible else { return }
-      guard refreshed else { return }
+      guard refreshed, recheck == run, workflow?.id == owner, eligible else { return }
     }
-    await refresh()
+    await refresh(run: run)
   }
 
   private func cancelRenewal() {
@@ -1069,6 +1164,8 @@ final class VenueSignedServingViewModel: ObservableObject {
     scheduledRenewalEnd = end
     // Give the bounded network fetch a minute before the last loaded lease ends.
     renewal.schedule(stopAtUnixSeconds: max(now, end - 60), now: now) { [weak self] in
+      // A check that began meanwhile has cancelled this fetch.
+      guard self?.scheduledRenewalEnd == end else { return }
       _ = await self?.refetch(owner: owner, trigger: .scheduled)
     }
   }
@@ -1134,6 +1231,7 @@ final class VenueSignedServingViewModel: ObservableObject {
         }
         workflow?.artifact = artifact
         workflow?.receipt = receipt
+        workflow?.refused = false
         store.store(VenuePublicArtifactRecord(
           bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
           sourceDescription: storedSourceDescription ?? "Venue pack", storedAt: Date(), refreshSource: source))
@@ -1163,6 +1261,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     preparedPermit = nil
     installedRelayHopCount = nil
     expiry.cancel()
+    recheckIsPlanned = false
     generation = UUID()
     return generation
   }
