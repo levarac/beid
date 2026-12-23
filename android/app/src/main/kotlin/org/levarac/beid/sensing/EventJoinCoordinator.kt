@@ -1212,7 +1212,7 @@ class EventJoinCoordinator internal constructor(
     private fun finalizeSelfProofIfNeeded(): SelfProofRecord? {
         val proofId = activeProofId ?: return null
         // Before the self-proof: finalizing rebuilds a missing record and
-        // would date it with the signature instead of its collection.
+        // would date it with its first window instead of its collection.
         proofRecordingBridge?.let { bridge ->
             checkpointSerialization.serialized { bridge.onProofSessionEnding(proofId) }
         }
@@ -1313,9 +1313,13 @@ class EventJoinCoordinator internal constructor(
             try {
                 rows?.let {
                     if (it.recordForId(proofId) == null) {
-                        // Older checkpoints contain no collection timestamp. The signed
-                        // artifact supplies one only when reconstructing a missing row.
-                        it.add(ProofRecord(proofId, checkpoint.eventCode, record.signedAt, checkpoint.aggregate.deviceCount,
+                        // A checkpoint contains no collection timestamp, but it always
+                        // names its first window. The start of that window dates the
+                        // rebuilt row; the signature can be made days later.
+                        val firstWindowStart = java.time.Instant.ofEpochSecond(
+                            checkpoint.eninStart * BARNARD_ENGINE_ENIN_SECONDS,
+                        )
+                        it.add(ProofRecord(proofId, checkpoint.eventCode, firstWindowStart, checkpoint.aggregate.deviceCount,
                             hasSelfProof = true, hasBinding = binding != null,
                             eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex))
                     } else {

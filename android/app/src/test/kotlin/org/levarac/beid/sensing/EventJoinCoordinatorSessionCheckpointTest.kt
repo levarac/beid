@@ -2,6 +2,7 @@ package org.levarac.beid.sensing
 
 import java.io.File
 import java.nio.file.Files
+import java.time.Instant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -17,6 +18,7 @@ import org.levarac.beid.wireProofRecording
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -83,6 +85,45 @@ class EventJoinCoordinatorSessionCheckpointTest {
         assertEquals(1, SessionAggregateSnapshotStore(
             SessionAggregateSnapshotStore.defaultFile(directory),
         ).records.size)
+    }
+
+    /** beid#1115: the time of the relaunch must not become the time of the event. */
+    @Test
+    fun aRecordRebuiltFromALeftOverCheckpointIsDatedWithTheStartOfItsFirstWindow() = runTest {
+        val directory = Files.createTempDirectory("session-checkpoint-date").toFile()
+        val recordFile = ProofRecordStore.defaultFile(directory)
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        // Not wired to a record store, so the record of this session is never saved.
+        val first = coordinator(directory, engine, registry)
+        joinPromotedVectorEvent(first, engine, registry)
+        val firstWindow = NearbyEventPromotionFixture.ENIN
+        engine.emitDetection(enin = firstWindow, rpid = "aa", detectedDisplayId = "device-1")
+        engine.emitDetection(enin = firstWindow, rpid = "bb", detectedDisplayId = "device-2")
+        engine.emitDetection(enin = firstWindow, rpid = "cc", detectedDisplayId = "device-3")
+        engine.emitDetection(enin = firstWindow + 1, rpid = "dd", detectedDisplayId = "device-4")
+        val proofId = assertNotNull(first.currentProofId)
+        first.checkpointSession()
+        engine.onEvent = null
+        simulateCheckpointProcessDeath(directory)
+        val checkpoints = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
+        assertEquals(listOf(proofId), checkpoints.proofIds())
+        assertTrue(!recordFile.exists(), "the checkpoint must be the only trace of the session")
+
+        // The relaunch is one day later, so its time cannot pass for the event's.
+        val recovered = coordinator(directory, clockOffsetMillis = 86_400_000L)
+        wireProofRecording(recovered, ProofRecordingBridge(ProofRecordStore(recordFile)))
+        recovered.drainPendingSubmissionsOnForeground()
+        runCurrent()
+
+        val record = ProofRecordStore(recordFile).records.single()
+        assertEquals(proofId, record.id)
+        // Window 6,000,000 of 300 seconds each since 1970.
+        assertEquals(Instant.parse("2027-01-15T08:00:00Z"), record.createdAt)
+        assertNotEquals(selfProofs(directory).records.single().signedAt, record.createdAt)
+        assertTrue(record.hasSelfProof)
+        assertTrue(checkpoints.proofIds().isEmpty(), "the checkpoint is removed once the record is saved")
+        recovered.dispose()
     }
 
     @Test
@@ -286,9 +327,12 @@ class EventJoinCoordinatorSessionCheckpointTest {
         engine: FakeEventJoinEngine = FakeEventJoinEngine(),
         registry: FakeNearbyEventRegistry = FakeNearbyEventRegistry(),
         cryptography: FakeSensingCryptography = FakeSensingCryptography(),
+        clockOffsetMillis: Long = 0L,
     ) = EventJoinCoordinator(
         engine = engine,
-        nowEpochMillis = { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + testScheduler.currentTime },
+        nowEpochMillis = {
+            NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + clockOffsetMillis + testScheduler.currentTime
+        },
         coroutineScope = backgroundScope,
         nearbyRegistry = registry,
         sensingCryptography = cryptography,
