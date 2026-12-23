@@ -20,6 +20,10 @@ BeidUITests/BeidIPadLayoutTests/testNowShowsItsFiveStatesInTheCenteredGroup
 BeidUITests/BeidIPadLayoutTests/testSensingPanelIsLargeInPortrait
 BeidUITests/BeidIPadLayoutTests/testSensingPanelFollowsTheHeightInLandscape
 BeidUITests/BeidIPadLayoutTests/testSensingPanelResizeKeepsTheSessionAndTheClock
+# A wide window groups Welcome's and Bluetooth denied's text with the button, and a short wide window with the largest text pins it; iPhone windows are narrower than 600 points (beid#1161).
+BeidUITests/BeidIPadLayoutTests/testWelcomeAndBluetoothDeniedButtonStandsWithinOneGapOfTheText
+BeidUITests/BeidIPadLayoutTests/testWelcomeAndBluetoothDeniedTextAndButtonAreCenteredTopToBottom
+BeidUITests/BeidIPadLayoutTests/testWelcomeAndBluetoothDeniedButtonStaysAtBottomEdgeWhenContentDoesNotFit
 # The app supports portrait only on iPhone; the independent landscape flow is iPad-only.
 BeidUITests/BeidIPadLayoutTests/testPrimaryFlowInLandscape
 # System window resizing needs a starting window at least 600 points wide; iPhone windows are narrower.

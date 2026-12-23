@@ -431,6 +431,42 @@ final class DesignTokensTests: XCTestCase {
     }
   }
 
+  /// The rule that stands Welcome's and Bluetooth denied's text and button
+  /// together (beid#1161) fits them only when the content, the gap and the
+  /// button, with the real margins above and below, fit the available height.
+  /// Expected values are worked out by hand from the inputs below.
+  func testFootedScrollGroupsOnlyWhenContentGapAndButtonFit() throws {
+    // A content 600 tall with 48 above and 24 below its text, a button 62 tall
+    // with 6 below it, and a 24-point gap: 600 - 24 + 24 + 62 = 662 needed.
+    func placement(_ available: CGFloat) -> BeidFootedScrollRule.Placement? {
+      BeidFootedScrollRule.groupPlacement(
+        contentHeight: 600, footerHeight: 62, availableHeight: available,
+        contentTopMargin: 48, contentBottomMargin: 24, footerBottomMargin: 6, gap: 24
+      )
+    }
+    XCTAssertNil(placement(661), "One point short of the needed height does not group")
+    XCTAssertNil(placement(0))
+    let atLimit = try XCTUnwrap(placement(662), "Exactly the needed height groups")
+    XCTAssertEqual(atLimit, BeidFootedScrollRule.Placement(contentY: 0, footerY: 600))
+    let above = try XCTUnwrap(placement(663))
+    // Both margins stay real, so the group is as near the middle as allowed.
+    XCTAssertEqual(above, BeidFootedScrollRule.Placement(contentY: 0, footerY: 600))
+    // With room to spare the visible group (528 of text, 24, 56 of button) is
+    // centered: 196 above its text and 196 below its button.
+    let roomy = try XCTUnwrap(placement(1000))
+    XCTAssertEqual(roomy, BeidFootedScrollRule.Placement(contentY: 148, footerY: 748))
+    XCTAssertEqual(roomy.footerY + 62 - 6, 1000 - 196, "The button's bottom edge is as far from the end as the text is from the start")
+    // Symmetric margins need nothing more than the sum of the margins.
+    XCTAssertNotNil(BeidFootedScrollRule.groupPlacement(
+      contentHeight: 100, footerHeight: 50, availableHeight: 150,
+      contentTopMargin: 0, contentBottomMargin: 0, footerBottomMargin: 0, gap: 0
+    ))
+    XCTAssertNil(BeidFootedScrollRule.groupPlacement(
+      contentHeight: 100, footerHeight: 50, availableHeight: 149.5,
+      contentTopMargin: 0, contentBottomMargin: 0, footerBottomMargin: 0, gap: 0
+    ))
+  }
+
   /// `#RRGGBB` of `color` in 8-bit sRGB.
   private static func srgbHex(_ color: UIColor) -> String? {
     guard

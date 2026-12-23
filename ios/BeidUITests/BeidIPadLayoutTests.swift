@@ -2126,6 +2126,268 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.staticTexts["Signed and kept on this device"].scrollToHittable(in: app)
   }
 
+  // MARK: - Welcome and Bluetooth denied (beid#1161)
+
+  /// In a wide window with room for everything, the text and the button stand
+  /// together: at most 48 points lie between the last text and the button, on
+  /// both screens (DESIGN.md §7).
+  func testWelcomeAndBluetoothDeniedButtonStandsWithinOneGapOfTheText() throws {
+    try skipWithoutWideWindow()
+    for screen in StateScreen.allCases {
+      try XCTContext.runActivity(named: screen.rawValue) { _ in
+        try showStateScreen(screen)
+        let button = app.buttons[screen.button]
+        button.assertHittable()
+        let last = screen.lastText(in: app)
+        last.assertExists()
+        let gap = button.frame.minY - last.frame.maxY
+        XCTAssertGreaterThanOrEqual(gap, 0, "\(screen.rawValue): the button follows the last text")
+        XCTAssertLessThanOrEqual(gap, 48, "\(screen.rawValue): the button is within 48 points of the last text")
+        capture(named: "state-\(screen.rawValue)-together-portrait")
+        app.terminate()
+      }
+    }
+  }
+
+  /// The group of text and button is centered from top to bottom of the
+  /// window, not pushed to the top or to the bottom edge.
+  func testWelcomeAndBluetoothDeniedTextAndButtonAreCenteredTopToBottom() throws {
+    try skipWithoutWideWindow()
+    for screen in StateScreen.allCases {
+      try XCTContext.runActivity(named: screen.rawValue) { _ in
+        try showStateScreen(screen)
+        let button = app.buttons[screen.button]
+        button.assertHittable()
+        let first = screen.firstText(in: app)
+        first.assertExists()
+        let window = layoutWindow()
+        // The safe areas above and below differ by a few points.
+        XCTAssertEqual(
+          (first.frame.minY + button.frame.maxY) / 2, window.midY, accuracy: 12,
+          "\(screen.rawValue): the group is centered from top to bottom"
+        )
+        XCTAssertGreaterThan(first.frame.minY, window.minY + 24, "\(screen.rawValue): the group has room above it")
+        XCTAssertLessThan(button.frame.maxY, window.maxY - 24, "\(screen.rawValue): and room below it")
+        app.terminate()
+      }
+    }
+  }
+
+  /// When the content does not fit (the largest accessibility text size in a
+  /// short window), the button is fixed at the bottom edge and the text
+  /// scrolls above it: it moves with a swipe and its end can be reached. The
+  /// same window goes back to the same place when it is tall again, with the
+  /// same button and action.
+  func testWelcomeAndBluetoothDeniedButtonStaysAtBottomEdgeWhenContentDoesNotFit() throws {
+    try skipWithoutWideWindow()
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    for screen in StateScreen.allCases {
+      try XCTContext.runActivity(named: screen.rawValue) { _ in
+        try showStateScreen(screen, textSize: .accessibilityExtraExtraExtraLarge)
+        let button = app.buttons[screen.button]
+        button.assertHittable()
+        let tall = button.frame
+        let tallWindow = layoutWindow()
+        XCTAssertTrue(tallWindow.contains(tall), "\(screen.rawValue): the button is inside the window")
+        capture(named: "state-\(screen.rawValue)-ax5-portrait")
+
+        changeLayout("short")
+        let short = layoutWindow()
+        XCTAssertLessThan(short.height, tallWindow.height - 100, "The window became short")
+        button.assertHittable()
+        let fixed = button.frame
+        XCTAssertTrue(short.contains(fixed), "\(screen.rawValue): the button is inside the short window: \(fixed)")
+        XCTAssertGreaterThanOrEqual(fixed.maxY, short.maxY - 80, "\(screen.rawValue): the button is at the bottom edge")
+        let scroll = app.scrollViews.firstMatch
+        scroll.assertExists()
+        XCTAssertLessThanOrEqual(scroll.frame.maxY, fixed.minY + 1, "\(screen.rawValue): the text scrolls above the button")
+        let first = screen.firstText(in: app)
+        let last = screen.lastText(in: app)
+        first.assertExists()
+        last.assertExists()
+        let firstBefore = first.frame.minY
+        XCTAssertGreaterThan(last.frame.maxY, fixed.minY, "\(screen.rawValue): the end of the text starts out of reach")
+        capture(named: "state-\(screen.rawValue)-ax5-short")
+
+        scrollToEnd(scroll, of: last)
+        XCTAssertLessThan(first.frame.minY, firstBefore - 20, "\(screen.rawValue): the text moved with the swipe")
+        XCTAssertLessThanOrEqual(last.frame.maxY, scroll.frame.maxY + 1, "\(screen.rawValue): the end of the text can be reached")
+        XCTAssertEqual(button.frame.minY, fixed.minY, accuracy: 1, "\(screen.rawValue): the button stays fixed while the text scrolls")
+        for _ in 0..<12 where first.frame.minY < firstBefore - 1 { scroll.swipeDown() }
+
+        changeLayout("restore")
+        button.assertHittable()
+        XCTAssertEqual(button.frame.minY, tall.minY, accuracy: 1, "\(screen.rawValue): no flip after the window is tall again")
+        XCTAssertEqual(
+          app.buttons.matching(NSPredicate(format: "label == %@", screen.button)).count, 1,
+          "\(screen.rawValue): one button"
+        )
+        if screen == .welcome {
+          button.tap()
+          app.buttons["bluetooth.permission.continue"].assertExists()
+        }
+        app.terminate()
+      }
+    }
+  }
+
+  /// A compact window, and an iPhone, keep the button at the bottom edge
+  /// when the text would fit: only a regular-width window groups them.
+  func testWelcomeAndBluetoothDeniedKeepButtonAtBottomEdgeInCompactWindow() throws {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    for screen in StateScreen.allCases {
+      try XCTContext.runActivity(named: screen.rawValue) { _ in
+        try showCompactStateScreen(screen)
+        let button = app.buttons[screen.button]
+        button.assertHittable()
+        let window = layoutWindow()
+        XCTAssertTrue(window.contains(button.frame), "\(screen.rawValue): the button is inside the window")
+        XCTAssertGreaterThanOrEqual(
+          button.frame.maxY, window.maxY - 80, "\(screen.rawValue): the button is at the bottom edge"
+        )
+        capture(named: "state-\(screen.rawValue)-compact")
+        app.terminate()
+      }
+    }
+  }
+
+  /// Compact layouts keep their old spacing where the text scrolls to its ends
+  /// (the numbers of commit 5d11deb3): Bluetooth denied has 48 points above
+  /// its heading and 48 + 24 between its last line and the button; Welcome
+  /// starts at the 72-point eyebrow anchor and has 24 points between its last
+  /// control and the button.
+  func testWelcomeAndBluetoothDeniedKeepTheirCompactSpacingAtBothEndsOfTheScroll() throws {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    for screen in StateScreen.allCases {
+      try XCTContext.runActivity(named: screen.rawValue) { _ in
+        try showCompactStateScreen(screen, textSize: .accessibilityExtraExtraExtraLarge)
+        let button = app.buttons[screen.button]
+        button.assertHittable()
+        let scroll = app.scrollViews.firstMatch
+        scroll.assertExists()
+        let first = screen.firstText(in: app)
+        let last = screen.lastText(in: app)
+        first.assertExists()
+        last.assertExists()
+        for _ in 0..<12 where first.frame.minY < scroll.frame.minY { scroll.swipeDown() }
+        guard last.frame.maxY > scroll.frame.maxY else {
+          throw XCTSkip("\(screen.rawValue): the content fits this window, so it has no scrolled ends")
+        }
+        switch screen {
+        case .welcome:
+          XCTAssertEqual(first.frame.minY, 72, accuracy: 1, "Welcome starts at the eyebrow anchor")
+        case .denied:
+          XCTAssertEqual(first.frame.minY - scroll.frame.minY, 48, accuracy: 1, "48 points above the heading")
+        }
+        capture(named: "state-\(screen.rawValue)-compact-ax5-start")
+        scrollToEnd(scroll, of: last)
+        let expected: CGFloat = screen == .welcome ? 24 : 72
+        XCTAssertEqual(
+          button.frame.minY - last.frame.maxY, expected, accuracy: 1,
+          "\(screen.rawValue): the gap between the last text and the button at the end of the scroll"
+        )
+        capture(named: "state-\(screen.rawValue)-compact-ax5-end")
+        app.terminate()
+      }
+    }
+  }
+
+  private enum StateScreen: String, CaseIterable {
+    case welcome, denied
+
+    var button: String { self == .welcome ? "Continue" : "Open Settings" }
+    var fixture: [String] { self == .denied ? ["-beid-bluetooth-denied-fixture"] : [] }
+
+    /// The first text the screen shows: Welcome's brand label, Bluetooth
+    /// denied's heading.
+    func firstText(in app: XCUIApplication) -> XCUIElement {
+      switch self {
+      case .welcome:
+        return app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "beid")).firstMatch
+      case .denied:
+        return app.staticTexts["beid needs Bluetooth"]
+      }
+    }
+
+    /// The last text of the screen, named by what it is: Welcome's "How it
+    /// works" control and Bluetooth denied's explanation.
+    func lastText(in app: XCUIApplication) -> XCUIElement {
+      switch self {
+      case .welcome:
+        return app.buttons["welcome.howItWorks"]
+      case .denied:
+        return app.staticTexts[
+          "beid uses Bluetooth to find nearby events and hear nearby devices. Turn it on for beid in Settings."
+        ]
+      }
+    }
+  }
+
+  /// Decided before launching where the device can never give a wide window
+  /// (beid#878); `showStateScreen` checks the launched window.
+  private func skipWithoutWideWindow() throws {
+    if UITestLayoutLimits.appWindowCannotReach(width: 600) {
+      throw XCTSkip("Requires a regular-width window")
+    }
+  }
+
+  /// Launches the screen with the layout controls and, for Bluetooth denied,
+  /// walks Welcome and the permission request first. A test that needs a wide
+  /// window skips when the launched window is not one.
+  private func showStateScreen(
+    _ screen: StateScreen, textSize: UIContentSizeCategory? = nil, requiresWideWindow: Bool = true
+  ) throws {
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = ["-beid-ui-test", "-beid-adaptive-continuity"] + screen.fixture
+      + (textSize.map { ["-UIPreferredContentSizeCategoryName", $0.rawValue] } ?? [])
+    app.launchBeid()
+    if screen == .denied {
+      app.buttons["Continue"].assertHittable()
+      app.buttons["Continue"].tap()
+      let allow = app.buttons["bluetooth.permission.continue"]
+      allow.assertExists()
+      allow.scrollToHittable(in: app)
+      allow.tap()
+    }
+    app.buttons[screen.button].assertExists()
+    if requiresWideWindow, !app.hasRegularWidthLayout { throw XCTSkip("Requires a regular-width window") }
+  }
+
+  /// The screen in a compact window: the iPhone's own, or an iPad window
+  /// narrowed to 375 points.
+  private func showCompactStateScreen(_ screen: StateScreen, textSize: UIContentSizeCategory? = nil) throws {
+    try showStateScreen(screen, textSize: textSize, requiresWideWindow: false)
+    if app.hasRegularWidthLayout {
+      changeLayout("narrow")
+      guard layoutSizeClass() == "compact" else { throw XCTSkip("The narrow window did not become compact") }
+    }
+  }
+
+  /// Swipes up until `element` stops moving.
+  private func scrollToEnd(_ scroll: XCUIElement, of element: XCUIElement) {
+    var previous = element.frame.maxY
+    for _ in 0..<12 {
+      scroll.swipeUp()
+      let now = element.frame.maxY
+      if abs(now - previous) < 0.5 { return }
+      previous = now
+    }
+  }
+
+  /// The window's laid-out frame, from the layout receipt.
+  private func layoutWindow() -> CGRect {
+    var frame = CGRect.zero
+    let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let fields = self.receiptFields(), let width = fields["width"] as? Double,
+            let height = fields["height"] as? Double, let root = fields["rootWidth"] as? Double,
+            width > 0, abs(width - root) < 1 else { return false }
+      frame = CGRect(x: 0, y: 0, width: width, height: height)
+      return true
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [laidOut], timeout: UITestWait.timeout), .completed)
+    return frame
+  }
+
   private func assertWelcomeLayout(named name: String) {
     let getStarted = app.buttons["Continue"]
     let appWindow = app.windows.firstMatch

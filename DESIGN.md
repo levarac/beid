@@ -1193,8 +1193,18 @@ and `DS.Space.emptyBlockVertical` (40), the vertical padding of the
   **[Android counterpart: `BeidSpacing.*` — see §2 rule 3.]**
 - MUST: On state screens in compact width, full-width primary CTAs sit at
   the bottom with horizontal padding `DS.Space.pageMargin` (the pattern in
-  `WelcomeView` and `SignalLostView`). Sheets, regular-
-  width layouts, and secondary actions MAY deviate with a stated reason.
+  `WelcomeView` and `BluetoothDeniedView`). In a regular-width window,
+  Welcome and Bluetooth denied stand their text and CTA together as one group
+  centered from top to bottom (`DS.Space.l` between the last text and the CTA,
+  never more than 48 points) when both fit without scrolling. When they do not
+  (short windows, large text sizes) the CTA stays fixed at the bottom edge and
+  the text scrolls above it, with the spacing the screen had before at its
+  ends. `BeidFootedScroll` makes the choice by comparing the content's natural
+  height (measured on a copy of the content, which depends only on the width)
+  plus the gap and the CTA, with their real margins, against the height on
+  offer, so it cannot flip back and forth. The CTA keeps its identity and
+  action across the change (beid#1161). Sheets, other regular-width layouts, and secondary
+  actions MAY deviate with a stated reason.
   **[Android counterpart: verified in `WelcomeScreen`/`BluetoothOffScreen`
   — both use `BeidScreen`'s `footer` slot with `BeidSpacing.pageMargin`
   horizontal padding, matching this pattern. Android is phone-only today
@@ -2465,7 +2475,7 @@ owners. Caps bound readable content; they do not force a pane count.
 | Records, nothing opened by the person | The newest Record, or its event in By event, is open in detail and marked in the list. After the person closes it, the shared selection prompt until they come back to the tab | The list; widening opens the newest Record unless the person opened or closed one on this visit. A Record the person opened is preserved |
 | Record / Event detail | Selected detail in a detail-owned `NavigationStack`, leading-aligned within 600 pt | Preserve Record/Event identity; clear nested path only when selection changes |
 | Session / observation / report detail | Push within the selected detail's stack, readable 600-point content | Preserve nested path across collapse and expansion |
-| Welcome, Bluetooth permission/off/denied | Centered 600-point state column with CTA inside the column | Compact body scrolls above pinned CTA; verify short windows and AX text |
+| Welcome, Bluetooth permission/off/denied | Centered 600-point state column. Permission and off keep the CTA inside the column. Welcome and denied stand text and CTA together as one centered group when both fit without scrolling, and otherwise pin the CTA at the bottom edge with the text scrolling above it (#1161) | Compact body scrolls above pinned CTA; verify short windows and AX text |
 | Signal lost, Can't join | Readable state content with accessible recovery action | Keep recovery semantics; the existing 220-point heading cap belongs to **Can't join**, not live Sensing; changing it is a separate visible-layout slice |
 | Clock notice | Keep the system alert and its pending-join owner | Preserve the alert and recovery action across resizing |
 | Account, Organizer tools, About sensing, Share diagnostics | Form-sized sheet, same navigation stack, readable rows within 600 pt | Keep modal and nested route; preserve ink treatment and standard dismissal |
@@ -2584,9 +2594,12 @@ Account. On iPadOS 27.0 a sheet stacked on that form keeps the form size even
 when page sizing is requested (measured on a 13-inch iPad in portrait: 580
 points, against 928 for a page-sized sheet presented from the app root), so
 the scanner uses the form size until its presentation owner changes.
-Bluetooth denied now scrolls its text above the pinned Open Settings action
-inside the same 600-point column, as Welcome does, so the action stays in the
-window at accessibility sizes and in short windows. Its hero heading allows
+Bluetooth denied scrolls its text above the Open Settings action inside the
+same 600-point column, as Welcome does, so the action stays in the window at
+accessibility sizes and in short windows. In a regular-width window where the
+text and the action fit without scrolling, both screens stand them together
+as one group centered from top to bottom, `DS.Space.l` apart (#1161);
+compact windows keep the action at the bottom edge. Its hero heading allows
 up to three lines and then scales down (to half size at most, with
 tightening) instead of breaking inside a word, so "Bluetooth" stays whole at
 the largest text size; no other screen uses that heading. Bluetooth permission
@@ -3309,13 +3322,14 @@ Enforcement layers:
    above asks for. iOS only — Android is out of scope for beid#652, so
    nothing of this kind exists there.
 
-Known pre-existing lint debt is the exact five-entry set recorded in
+Known pre-existing lint debt is the exact four-entry set recorded in
 `lint/baseline.template.json`, all in `ios/Beid/DesignSystem.swift` at the
 last verification point. #628 shrank it from eight: it removed
 `BeidDesign`'s `soft` animation by moving its value into
 `DS.Motion.screenTransition`, and dropped two entries
 (`HStack(spacing: 12) {` and `.font(.body.weight(.semibold))`) that were
-already stale before #628 — neither text was in `DesignSystem.swift`. The
+already stale before #628 — neither text was in `DesignSystem.swift`.
+beid#1161 removed the 28-point padding below `BeidScreen`'s footer. The
 screen-level phase-2 migration has landed; do not describe every screen
 as scaffold debt or use the baseline as permission to add another
 violation. **[iOS-only as written: Android has
@@ -3543,6 +3557,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-11 | **Shipped 1.1 differs from the screen specification on purpose** (maintainer decision): where the 1.1 app and the 1.1 screen specification disagree, the shipped behavior is the intended one. Design adjustments are made in code and recorded in this file; the specification follows later. Recorded: the Account sheet's `.large` detent and the one-step "Stop sensing?" alert (§11), no separate frame 07 after Stop, with Now carrying `View record` and `WHAT WE SEND` (§11), the Welcome subtitle "Nearby devices say hello…" (§15), `ReportDetailView` kept as the report-only fallback (§11). The organizer tile is out of scope, and the wallet set is out until 2.0. The specification's items that the app does not build are listed in §11, "Screen-specification items not in 1.1" | Adopted — maintainer decision |
 | 2026-12-11 | **Record created mark** (maintainer decision): once the first device is heard and the session's Record is stored, Now and Sensing details say "RECORD CREATED" and that anything more adds to it, so a person who sees only one device knows the Record already exists and that stopping is fine. The claim stops at devices having observed each other; it does not change with the count and has no goal or progress. The gate is `SensingCoordinator.currentRecordIsStored` (persisted Record, not the recording phase). Now gains one `checkmark.circle.fill` row (a second narrow exception to §12's no-icons rule, with an opacity-only entrance and none under Reduce Motion); Sensing details are text only. The instruction "Stay nearby. Keep the app open." becomes "You can stop or keep sensing." once the Record exists, with its reason sentence unchanged. The accessibility rule in §13 that quoted a cumulative recording sentence for VoiceOver is trimmed to its principle: the sentence was not in the code and used words §15 forbids | Adopted — maintainer decision |
 | 2026-12-14 | **By-event row at iPad accessibility sizes**: stack the Sigil above the full-width event title, followed by the session caption and action. Keep the regular-size layout and the iPhone row unchanged. **Superseded (2026-12-23, beid#1153):** the row's available width and text size choose the arrangement on every device | Adopted |
+| 2026-12-23 | **Welcome and Bluetooth denied on iPad** (beid#1161): in a regular-width window where the text and the button fit without scrolling, they stand together as one centered group with at most 48 points between the last text and the button; otherwise (short windows, large text) the button stays fixed at the bottom edge and the text scrolls above it. Compact windows and iPhone are unchanged. This supersedes §11's "pinned at every width" wording for these two screens (Sheets and state screens, #894) and §7's bottom-edge rule at regular width. No new token. | Adopted |
 | 2026-12-23 | **Records on iPad shows what is open** (beid#1153): the open row is marked in both groupings, an empty Records shows one message, and By event rows drop the record count, which is always 1 in 1.1, gain vertical space and choose their arrangement by width and text size (§11). No new color | Adopted |
 | 2026-12-23 | **Records opens the newest Record beside the list** (beid#1158): in regular width the first Record in the list, or its event in By event, is open from the start; what the person opened or closed comes first (§7, §11). Supersedes the #894 rule in §7 and the §11 table that Records never selects the newest Record by itself. Compact width still starts with the list | Adopted |
 | 2026-12-23 | **Now is one centered group in a wide window** (beid#1159): in regular width, except at accessibility text sizes, all of Now's states are one group of at most 600 points in the middle of the screen, with left-aligned text (§11). The heading uses `display60` in regular width at every text size. **Supersedes** Now's leading column of at most 960 points, and 600 after Stop, from beid#894 in regular width. Two columns were considered and dropped: first-time visitors need one line to read from top to bottom, and the sensing screen is centered too | Adopted |

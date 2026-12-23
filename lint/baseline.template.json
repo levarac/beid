@@ -30,21 +30,6 @@
     }
   },
   {
-    "text": "        .padding(.bottom, 28)",
-    "violation": {
-      "ruleIdentifier": "no_hardcoded_spacing",
-      "location": {
-        "file": "file://__REPO_ROOT__/ios/Beid/DesignSystem.swift",
-        "line": 40,
-        "character": 9
-      },
-      "reason": "Use DS.Space.* for padding/spacing (0 and 1 are allowed literals).",
-      "ruleDescription": "",
-      "ruleName": "No hardcoded spacing",
-      "severity": "error"
-    }
-  },
-  {
     "text": "          .font(.system(size: size * 0.38, weight: .semibold))",
     "violation": {
       "ruleIdentifier": "no_hardcoded_swiftui_font",
