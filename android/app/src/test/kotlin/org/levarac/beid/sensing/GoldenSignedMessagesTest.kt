@@ -225,8 +225,9 @@ class GoldenSignedMessagesTest {
         val source = File("src/main/kotlin/org/levarac/beid/venue/VenuePackImporterAdapter.kt").readText()
         val code = source
             .replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("//.*"), "")
             .lines()
-            .filterNot { it.startsWith("import ") || it.trimStart().startsWith("//") }
+            .filterNot { it.startsWith("import ") }
             .joinToString("\n")
 
         assertTrue(source.contains("import org.levarac.parallax.venue.MAX_VENUE_BUNDLE_BYTES\n"), "shared bundle limit")
