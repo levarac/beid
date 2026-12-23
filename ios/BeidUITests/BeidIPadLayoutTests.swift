@@ -318,30 +318,36 @@ final class BeidIPadLayoutTests: XCTestCase {
     }
   }
 
-  /// The horizontal extent, in screen points, of what is drawn between the
-  /// end of the row's text and the row's trailing edge. The arrow has no
-  /// accessibility element, so it is read from the screenshot.
+  /// The horizontal extent, in screen points, of the arrow that ends the row,
+  /// after checking that the row's text stays clear of it. Both are read from
+  /// the screenshot: the arrow has no accessibility element, and an element
+  /// with the row's label can be as wide as the row.
   private func arrow(
     endingRow row: XCUIElement, name: String, file: StaticString = #filePath, line: UInt = #line
   ) -> ClosedRange<CGFloat>? {
     let frame = row.frame
-    let textEnds = app.staticTexts.allElementsBoundByIndex.map(\.frame)
-      .filter { !$0.isEmpty && frame.insetBy(dx: -1, dy: -1).contains($0) }.map(\.maxX)
-    guard let textEnd = textEnds.max() else {
-      XCTFail("No text found in \(name)", file: file, line: line)
-      return nil
-    }
+    // The end of the row holds the arrow and the end of any text beside it.
     // Two points in from the top and bottom leave out the hairlines.
-    let area = CGRect(x: textEnd + 1, y: frame.minY + 2, width: frame.maxX - textEnd - 1, height: frame.height - 4)
-    guard area.width > 4, let pixels = grayPixels(in: area) else {
-      XCTFail("No room for an arrow after the text of \(name): text ends at \(textEnd), row \(frame)", file: file, line: line)
+    let area = CGRect(x: frame.maxX - 80, y: frame.minY + 2, width: 80, height: frame.height - 4)
+    guard let pixels = grayPixels(in: area) else {
+      XCTFail("No pixels at the end of \(name): row \(frame)", file: file, line: line)
       return nil
     }
-    let columns = pixels.values.indices.filter { pixels.values[$0] < 200 }.map { $0 % pixels.columns }
-    guard let leading = columns.min(), let trailing = columns.max() else {
+    let columns = Set(pixels.values.indices.filter { pixels.values[$0] < 200 }.map { $0 % pixels.columns }).sorted()
+    guard let trailing = columns.last else {
       XCTFail("No arrow is drawn at the end of \(name)", file: file, line: line)
       return nil
     }
+    // The arrow is one unbroken shape. Without it, this is the last letter of
+    // the text, with the letter before it close by.
+    var start = columns.count - 1
+    while start > 0, columns[start - 1] == columns[start] - 1 { start -= 1 }
+    let leading = columns[start]
+    let textEnd = start > 0 ? columns[start - 1] : 0
+    XCTAssertGreaterThanOrEqual(
+      CGFloat(leading - textEnd) / pixels.scale, 12,
+      "No arrow clear of the text at the end of \(name)", file: file, line: line
+    )
     let origin = (area.minX * pixels.scale).rounded(.down)
     return (origin + CGFloat(leading)) / pixels.scale...(origin + CGFloat(trailing)) / pixels.scale
   }
