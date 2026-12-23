@@ -298,6 +298,9 @@ internal class WindowObservationAccumulator(
 
     /** What became of the last submission, while the ledger could not store it. See [applySubmissionResult]. */
     private var unsavedSubmissionResult: ((UnsentWindowLedger) -> UnsentWindowLedgerTransition)? = null
+
+    /** The last [beginNextSubmissionAttempt] had a report to start and could not store that in the ledger. */
+    private var submissionStartUnsaved = false
     private val writeWarnings = RecordWriteWarnings()
 
     /**
@@ -759,6 +762,7 @@ internal class WindowObservationAccumulator(
     @Synchronized
     internal fun beginNextSubmissionAttempt(nowEpochMilliseconds: Long): UnsentWindowSubmission? {
         unsavedSubmissionResult?.let { if (!applySubmissionResult(it)) return null }
+        submissionStartUnsaved = false
         val prepared = prepareNextUnsentWindowSubmission(
             ledger = ledger,
             maximumWindowCount = 1,
@@ -767,6 +771,7 @@ internal class WindowObservationAccumulator(
         )
         if (prepared.errorCode == LEDGER_FULL) {
             writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, LedgerFullException())
+            submissionStartUnsaved = true
             return null
         }
         check(prepared.isSuccess) { "Shared ledger rejected submission preparation: ${prepared.errorCode}" }
@@ -783,6 +788,7 @@ internal class WindowObservationAccumulator(
         } catch (error: IOException) {
             // Nothing has begun. The next drain trigger prepares it again.
             writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, error)
+            submissionStartUnsaved = true
             return null
         }
         val confirmed = confirmUnsentWindowLedgerPersistence(prepared.ledger, revision)
@@ -875,9 +881,9 @@ internal class WindowObservationAccumulator(
 
     private fun operatorInput() = submissionOperatorInput(submissionRecordStore.records)
 
-    /** Whether [beginNextSubmissionAttempt] must first store a result that could not be written. */
+    /** Whether the ledger could not take the last result or the start of the next report, so that a later try is needed. */
     @Synchronized
-    internal fun hasUnsavedSubmissionResult(): Boolean = unsavedSubmissionResult != null
+    internal fun hasUnsavedSubmissionStep(): Boolean = unsavedSubmissionResult != null || submissionStartUnsaved
 
     /**
      * Records a verified acceptance for [submissionKey], keyed by

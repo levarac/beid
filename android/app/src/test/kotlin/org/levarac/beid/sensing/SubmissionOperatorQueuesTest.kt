@@ -380,6 +380,19 @@ class SubmissionOperatorQueuesTest {
         waitUntil { accepted(FIRST) }
     }
 
+    /** No other report waits, so only this timer can start the queue again. */
+    @Test
+    fun aFirstReportThatCannotBeWrittenIsPlannedAgainWithAWait() {
+        val phone = Phone(beforeDrain = { ledgerWrites.failing = true })
+        phone.closeWindow(contextA)
+        assertEquals(listOf(START + BACKOFF), time.pending)
+        assertEquals(0, serverA.postCount, "nothing may be sent before it is recorded")
+
+        ledgerWrites.failing = false
+        time.moveTo(START + BACKOFF)
+        waitUntil { accepted(FIRST) }
+    }
+
     @Test
     fun anOperatorIsTheOriginOfItsEndpoint() {
         val origin = submissionOperatorOrigin("https://operator.example")
@@ -393,6 +406,7 @@ class SubmissionOperatorQueuesTest {
     /** One process: new objects over the same files. */
     private inner class Phone(
         beforeReceiptIsSaved: () -> Unit = {},
+        private val beforeDrain: () -> Unit = {},
         resolver: SubmissionConfigurationResolver? = null,
     ) {
         private val submissionRecordStore = SubmissionRecordStore(submissionRecordFile)
@@ -429,7 +443,10 @@ class SubmissionOperatorQueuesTest {
             origin: SubmissionEmissionOrigin,
         ) = drain.receiveEmittedSubmission(submission, origin)
 
-        private fun startDrain() = drain.drain()
+        private fun startDrain() {
+            beforeDrain()
+            drain.drain()
+        }
 
         /** The closing starts the drain, as in the app. */
         fun closeWindow(context: WindowObservationContext) {

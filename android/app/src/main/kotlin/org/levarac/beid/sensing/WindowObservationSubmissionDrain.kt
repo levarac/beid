@@ -156,12 +156,11 @@ internal class WindowObservationSubmissionDrain(
             if (closed) return
             val deadline = accumulator.retryNotBeforeEpochMilliseconds()
             val delay = when {
-                accumulator.hasUnsavedSubmissionResult() -> RETRY_BACKOFF_MILLIS
+                // Also without a waiting report: nothing else may start the queue again.
+                accumulator.hasUnsavedSubmissionStep() -> RETRY_BACKOFF_MILLIS
                 deadline == null -> return
                 deadline > now -> deadline - now
-                // The report was due and still could not start, because the
-                // ledger could not be written or is full. Do not try again at
-                // once.
+                // It became due after [now]. Do not try again at once.
                 else -> RETRY_BACKOFF_MILLIS
             }
             scheduledRetry = retryScheduler?.schedule(delay) { drain() }
