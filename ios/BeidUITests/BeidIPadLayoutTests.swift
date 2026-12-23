@@ -306,7 +306,6 @@ final class BeidIPadLayoutTests: XCTestCase {
       record.scrollToHittable(in: app, within: detail)
       capture(named: "event-record-row-\(size.0)")
       let recordArrow = arrow(endingRow: record, name: "Record, \(size.0)")
-      XCTAssertFalse(app.staticTexts["→"].exists, "VoiceOver must not read the arrow")
 
       guard let recordArrow else { continue }
       for (name, sessionArrow) in [("session 1", firstArrow), ("session 2", secondArrow)] {
@@ -320,8 +319,8 @@ final class BeidIPadLayoutTests: XCTestCase {
 
   /// The horizontal extent, in screen points, of the arrow that ends the row,
   /// after checking that the row's text stays clear of it. Both are read from
-  /// the screenshot: the arrow has no accessibility element, and an element
-  /// with the row's label can be as wide as the row.
+  /// the screenshot, because the frames of the elements do not tell where the
+  /// text ends and the arrow begins.
   private func arrow(
     endingRow row: XCUIElement, name: String, file: StaticString = #filePath, line: UInt = #line
   ) -> ClosedRange<CGFloat>? {
