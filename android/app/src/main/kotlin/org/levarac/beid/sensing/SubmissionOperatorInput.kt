@@ -21,7 +21,8 @@ import org.levarac.beid.shared.report.createUnsentWindowOperatorInput
  * window takes the endpoint that another window of the same event and
  * definition has, also one that is accepted or stopped. Another definition of
  * the event can name another operator (beid#1150). Without such a window, the
- * event is the key, and a failing registry read holds back that event only.
+ * event and the definition are the key, and a failing registry read holds back
+ * the windows of that definition only.
  * Once the registry answers, the drain puts the report back if an older one
  * waits for the same operator. This leaves one limit: while the address for a
  * definition was never learned, a later report of another one can be sent
@@ -44,7 +45,7 @@ internal fun submissionOperatorInput(records: List<SubmissionRecord>): UnsentWin
     val input = createUnsentWindowOperatorInput()
     unfinished.forEach { record ->
         val key = originsByEndpoint[record.submissionEndpoint ?: endpointsByDefinition[record.definition]]
-            ?: "event:${record.eventIdHex}"
+            ?: "definition:${record.eventIdHex}:${record.eventDefinitionDigestHex}"
         addUnsentWindowOperator(input, record.windowId, key)
     }
     return input

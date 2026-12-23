@@ -158,6 +158,22 @@ class WindowDefinitionTest {
         assertEquals(1, server2.postCount)
     }
 
+    @Test
+    fun aWindowOfALaterPeriodIsNotHeldBackWhileNeitherOperatorIsKnown() {
+        registry.unanswered = PERIOD_1
+        val phone = Phone()
+        joined = join(definition1).copy(submissionConfiguration = null)
+        phone.closeWindowAt(PERIOD_1.first + 60)
+        waitUntil { retryTimers.planned == 1 }
+
+        joined = join(definition2).copy(submissionConfiguration = null)
+        phone.closeWindowAt(CLOSING)
+
+        waitUntil { accepted(window(2)) }
+        assertFalse(accepted(window(1)))
+        assertEquals(listOf(0, 1), listOf(server1.postCount, server2.postCount))
+    }
+
     /** Two periods with one operator: its older report goes first, although the later address is learned late. */
     @Test
     fun aReportWhoseOperatorIsLearnedLateWaitsBehindTheOlderReportOfThatOperator() {
@@ -836,6 +852,9 @@ class WindowDefinitionTest {
     private inner class Registry : WindowDefinitionRequests.DefinitionSource {
         @Volatile
         var error: String? = null
+
+        /** Questions for these times get no answer. */
+        var unanswered: LongRange? = null
         var definitions: List<SubmissionOperatorConfiguration> = listOf(definition1, definition2, definition3)
         var holdsAnswers = false
         val asked = CopyOnWriteArrayList<Long>()
@@ -846,6 +865,7 @@ class WindowDefinitionTest {
 
         fun answerFor(time: Long): Pair<SubmissionOperatorConfiguration?, String?> {
             error?.let { return null to it }
+            if (unanswered?.contains(time) == true) return null to "timeout"
             val definition = definitions.firstOrNull { time in requireNotNull(it.validFrom)..requireNotNull(it.validUntil) }
             return definition to (if (definition == null) "definition_validity_mismatch" else null)
         }

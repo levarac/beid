@@ -111,8 +111,9 @@ PR#609 は、hold された（再送不可な）窓が送信 ledger の先頭に
 停止の条件でもない。
 
 閉じた時刻の定義がまだ分からない窓は署名されず、`closed-unsigned-windows-v1/` に
-閉じた時刻と一緒に残る（beid#1150、`ClosedUnsignedWindowStore.kt`）。ledger の行は
-開いたままなので、送信待ちの件数には入らない。定義が分かった時に、閉じた時刻で署名される。
+閉じた時刻と一緒に残る（beid#1150、`ClosedUnsignedWindowStore.kt`）。署名されるまで
+送信待ちの件数には入らない。ledger の行は開いたままで、再起動で消えた行は署名の時に
+作り直す。定義が分かった時に、閉じた時刻で署名される。
 
 未送信窓を持つ端末で drain を走らせる前に、ledger snapshot だけでなく
 `submission-records-v1.json`、`canonical-observations-v1/` の署名済みデータ、
