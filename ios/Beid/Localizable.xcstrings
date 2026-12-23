@@ -4570,29 +4570,6 @@
         }
       }
     },
-    "records.event.recordAction": {
-      "comment": "Count of participation records for an event, independent of its stored sessions; opens event details.",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld record →"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld records →"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "Records need an accurate clock. Check Date & Time in Settings.": {
       "comment": "Clock warning before joining an event.",
       "localizations": {

@@ -667,7 +667,8 @@ final class NowNavigationUITests: XCTestCase {
     let description = app.staticTexts["Saved records appear here after sensing."]
     title.assertHittable()
     description.assertHittable()
-    let viewport = app.scrollViews["records.grid"].frame
+    // Beside the list, the detail pane carries the message.
+    let viewport = app.scrollViews[app.hasRegularWidthLayout ? "records.empty" : "records.grid"].frame
     XCTAssertTrue(viewport.contains(title.frame))
     XCTAssertTrue(viewport.contains(description.frame))
     XCTAssertLessThanOrEqual(title.frame.maxY, description.frame.minY)

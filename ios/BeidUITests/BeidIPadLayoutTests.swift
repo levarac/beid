@@ -55,22 +55,19 @@ final class BeidIPadLayoutTests: XCTestCase {
     event.assertExists()
     let titleElement = app.staticTexts[eventName].firstMatch
     let captionElement = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "3 sessions")).firstMatch
-    let actionElement = app.staticTexts["1 record →"].firstMatch
     titleElement.assertExists()
     captionElement.assertExists()
-    actionElement.assertExists()
     let titleFrame = titleElement.frame
-    if UIDevice.current.userInterfaceIdiom == .pad {
+    if app.hasRegularWidthLayout {
       XCTAssertEqual(
         titleFrame.minX, event.frame.minX, accuracy: 1,
-        "At iPad accessibility sizes, the event title starts at the row's leading edge: title=\(titleFrame), row=\(event.frame)"
+        "In the narrow list pane, the event title starts at the row's leading edge: title=\(titleFrame), row=\(event.frame)"
       )
       XCTAssertGreaterThanOrEqual(
         titleFrame.width, event.frame.width * 0.9,
-        "At iPad accessibility sizes, the event title should span nearly all of the row content: title=\(titleFrame), row=\(event.frame)"
+        "In the narrow list pane, the event title should span nearly all of the row content: title=\(titleFrame), row=\(event.frame)"
       )
       XCTAssertLessThanOrEqual(titleFrame.maxY, captionElement.frame.minY + 1, "The caption follows the complete title")
-      XCTAssertLessThanOrEqual(captionElement.frame.maxY, actionElement.frame.minY + 1, "The action follows the caption")
       // Preserve the original geometry gate: this ceiling rejects the RED
       // one-character-per-line layout while allowing normal multiline wrapping.
       XCTAssertLessThan(
@@ -80,11 +77,11 @@ final class BeidIPadLayoutTests: XCTestCase {
     } else {
       XCTAssertGreaterThan(
         titleFrame.minX, event.frame.minX,
-        "On iPhone, the title stays beside the Sigil: title=\(titleFrame), row=\(event.frame)"
+        "In a full-width row, the title stays beside the Sigil: title=\(titleFrame), row=\(event.frame)"
       )
       XCTAssertLessThan(
         titleFrame.width, event.frame.width - 4,
-        "The iPhone title does not become a full-width stacked row: title=\(titleFrame), row=\(event.frame)"
+        "The title does not become a full-width stacked row: title=\(titleFrame), row=\(event.frame)"
       )
       XCTAssertLessThanOrEqual(titleFrame.maxY, captionElement.frame.minY + 1, "The caption follows the title")
     }
@@ -94,15 +91,13 @@ final class BeidIPadLayoutTests: XCTestCase {
       .formatted(.dateTime.month(.abbreviated).day()).lowercased()
     let date = label.range(of: dateText)
     let sessions = label.range(of: "3 sessions")
-    let action = label.range(of: "1 record →")
     XCTAssertNotNil(title, "The complete event title must remain in the sidebar row label: \(label)")
     XCTAssertNotNil(date, "The session date must remain in the row label: \(label)")
     XCTAssertNotNil(sessions, "The saved session count must remain in the row label: \(label)")
-    XCTAssertNotNil(action, "The event action must remain in the row label: \(label)")
-    if let title, let date, let sessions, let action {
+    XCTAssertFalse(label.contains("record"), "The row label must not count records: \(label)")
+    if let title, let date, let sessions {
       XCTAssertLessThan(title.lowerBound, date.lowerBound, "The title precedes the date")
       XCTAssertLessThan(date.lowerBound, sessions.lowerBound, "The date precedes the session count")
-      XCTAssertLessThan(sessions.lowerBound, action.lowerBound, "The action follows the title and date")
     }
     let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     screenshot.name = "by-event-sidebar-accessibility-extra-large"
@@ -112,6 +107,178 @@ final class BeidIPadLayoutTests: XCTestCase {
     hierarchy.name = "by-event-sidebar-accessibility-extra-large-hierarchy"
     hierarchy.lifetime = .keepAlways
     add(hierarchy)
+  }
+
+  /// The long name needs more height than the row's minimum in the list pane,
+  /// so only the row's own padding keeps the text off the dividers, which sit
+  /// on the row's top and bottom edges (beid#1153).
+  func testByEventRowKeepsFullNameClearOfDividers() {
+    let eventName = "International Community Gathering and Technology Festival Tokyo 2026"
+    // Two lines at the default size and five at the largest are fewer than
+    // any supported row needs for the whole name.
+    let sizes: [(name: String, category: UIContentSizeCategory, leastTitleHeight: CGFloat)] = [
+      ("default", .large, 40), ("largest", .accessibilityExtraExtraExtraLarge, 240)
+    ]
+    for size in sizes {
+      launchToNow([
+        "-beid-event-detail-frame-08", "-beid-long-record-name-fixture",
+        "-UIPreferredContentSizeCategoryName", size.category.rawValue
+      ])
+      app.openRecordsByEvent()
+      let row = app.buttons["home.past-event.ETHTOKYO2026"]
+      row.assertExists()
+      let title = app.staticTexts[eventName].firstMatch
+      let caption = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "3 sessions")).firstMatch
+      title.assertExists()
+      caption.assertExists()
+      capture(named: "by-event-long-name-\(size.name)")
+      let (rowFrame, titleFrame, captionFrame) = (row.frame, title.frame, caption.frame)
+      let frames = "\(size.name): row=\(rowFrame), title=\(titleFrame), caption=\(captionFrame)"
+      // DS.Space.m is 16 points.
+      XCTAssertGreaterThanOrEqual(titleFrame.minY - rowFrame.minY, 15, "No space above the name. \(frames)")
+      XCTAssertGreaterThanOrEqual(rowFrame.maxY - captionFrame.maxY, 15, "No space below the caption. \(frames)")
+      XCTAssertLessThanOrEqual(titleFrame.maxY, captionFrame.minY + 1, "The caption overlaps the name. \(frames)")
+      XCTAssertGreaterThan(titleFrame.height, size.leastTitleHeight, "The name is cut short. \(frames)")
+      XCTAssertTrue(row.label.contains(eventName), row.label)
+      XCTAssertFalse(row.label.localizedCaseInsensitiveContains("record"), row.label)
+      XCTAssertFalse(row.label.contains("→"), row.label)
+    }
+  }
+
+  /// The row whose record or event is open beside the list is marked until it
+  /// is closed or another one is opened (beid#1153).
+  func testOpenRowIsMarkedInBothRecordsListsUntilClosed() throws {
+    // Decided before launching where the device can never show both panes
+    // (beid#878); the launched window decides the rest.
+    if UITestLayoutLimits.appWindowCannotReach(width: 680) {
+      throw XCTSkip("Requires a window that shows the Records list and detail side by side")
+    }
+    openFixtureRecords([])
+    guard app.hasRegularWidthLayout else {
+      throw XCTSkip("Requires a window that shows the Records list and detail side by side")
+    }
+    let tokyo = recordTile(named: "ETH Tokyo 2026")
+    let bangkok = recordTile(named: "DevCon Bangkok 2025")
+    assertOpenRowMark(on: tokyo, isShown: false)
+    assertOpenRowMark(on: bangkok, isShown: false)
+
+    tokyo.tap()
+    app.scrollViews["proof.detail.content"].assertExists()
+    assertOpenRowMark(on: tokyo, isShown: true)
+    assertOpenRowMark(on: bangkok, isShown: false)
+    capture(named: "records-open-row-all-records")
+    bangkok.tap()
+    assertOpenRowMark(on: bangkok, isShown: true)
+    assertOpenRowMark(on: tokyo, isShown: false)
+    app.returnToRecords()
+    app.staticTexts["Select a record"].assertHittable()
+    assertOpenRowMark(on: bangkok, isShown: false)
+
+    // Changing the list's view closes nothing, so the event stays marked.
+    bangkok.tap()
+    app.scrollViews["proof.detail.content"].assertExists()
+    app.selectRecordsGrouping("By event")
+    let bangkokRow = app.buttons["home.past-event.DEVCON-BANGKOK"]
+    let tokyoRow = app.buttons["home.past-event.ACTIVE-EVENT"]
+    assertOpenRowMark(on: bangkokRow, isShown: true)
+    assertOpenRowMark(on: tokyoRow, isShown: false)
+
+    tokyoRow.tap()
+    app.staticTexts["event-detail.heading"].assertExists()
+    assertOpenRowMark(on: tokyoRow, isShown: true)
+    assertOpenRowMark(on: bangkokRow, isShown: false)
+    capture(named: "records-open-row-by-event")
+    app.returnToRecords()
+    app.staticTexts["Select an event"].assertHittable()
+    assertOpenRowMark(on: tokyoRow, isShown: false)
+  }
+
+  /// With no records there is one message and nothing to select, in both views
+  /// of the list and at every width (beid#1153).
+  func testEmptyRecordsShowsOneMessageInWideAndNarrowWindows() {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    launchToNow(["-beid-home-frame-04b", "-beid-adaptive-continuity"])
+    let startsWithBothPanes = layoutSizeClass() == "regular"
+    app.tabButton("Records").assertHittable()
+    app.tabButton("Records").tap()
+    assertOnlyEmptyRecordsMessage(besideList: startsWithBothPanes)
+    capture(named: "records-empty-full")
+    app.selectRecordsGrouping("By event")
+    assertOnlyEmptyRecordsMessage(besideList: startsWithBothPanes)
+    capture(named: "records-empty-full-by-event")
+
+    changeRecordsLayout("compact")
+    changeRecordsLayout("records-narrow")
+    assertOnlyEmptyRecordsMessage(besideList: false)
+    capture(named: "records-empty-narrow")
+    changeLayout("restore")
+    assertOnlyEmptyRecordsMessage(besideList: startsWithBothPanes)
+  }
+
+  private func assertOnlyEmptyRecordsMessage(
+    besideList: Bool, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let pane = besideList
+      ? app.scrollViews["records.empty"]
+      : app.scrollViews.matching(NSPredicate(format: "identifier IN %@", ["records.grid", "records.events"])).firstMatch
+    pane.assertExists(file: file, line: line)
+    let titles = app.staticTexts.matching(NSPredicate(format: "label == %@", "No records yet"))
+    let explainer = app.staticTexts["records.explainer"]
+    titles.firstMatch.assertHittable(file: file, line: line)
+    app.staticTexts["Saved records appear here after sensing."].assertHittable(file: file, line: line)
+    explainer.assertHittable(file: file, line: line)
+    XCTAssertEqual(titles.count, 1, "The empty message must appear once", file: file, line: line)
+    for prompt in ["Select a record", "Select an event"] {
+      XCTAssertFalse(app.staticTexts[prompt].exists, "Nothing can be selected: \(prompt)", file: file, line: line)
+    }
+    let (paneFrame, titleFrame) = (pane.frame, titles.firstMatch.frame)
+    XCTAssertTrue(paneFrame.contains(titleFrame), "\(titleFrame) outside \(paneFrame)", file: file, line: line)
+    guard besideList else { return }
+    XCTAssertEqual(titleFrame.midX, paneFrame.midX, accuracy: 2, "Centered in the wide pane", file: file, line: line)
+    // The bars take different heights at the top and bottom of the pane.
+    let messageMidY = (titleFrame.minY + explainer.frame.maxY) / 2
+    XCTAssertEqual(
+      messageMidY, paneFrame.midY, accuracy: paneFrame.height * 0.15, "Centered in the wide pane", file: file, line: line
+    )
+  }
+
+  /// The mark is decoration without an accessibility element, so this reads
+  /// what is drawn, in grayscale, in the strip before the row's leading edge:
+  /// the outline sits 8 points out and the fill is between it and the row.
+  private func assertOpenRowMark(
+    on row: XCUIElement, isShown: Bool, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    row.assertHittable(file: file, line: line)
+    var seen = "nothing read"
+    let drawn = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      let frame = row.frame
+      guard let outline = self.grayPixels(in: CGRect(x: frame.minX - 12, y: frame.midY, width: 8, height: 1)),
+            let fill = self.grayPixels(in: CGRect(x: frame.minX - 5, y: frame.midY, width: 2, height: 1)),
+            let outlineTone = outline.values.min(), let fillTone = fill.values.max() else { return false }
+      seen = "darkest outline pixel \(outlineTone), lightest fill pixel \(fillTone), row \(frame)"
+      return isShown ? outlineTone < 100 && fillTone < 250 : outlineTone > 250 && fillTone > 250
+    }, object: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [drawn], timeout: UITestWait.timeout), .completed,
+      "Expected the open-row mark to be \(isShown ? "drawn" : "absent"): \(seen)", file: file, line: line
+    )
+  }
+
+  /// The screen's pixels under `area` (in points) as 8-bit gray, row by row.
+  private func grayPixels(in area: CGRect) -> (columns: Int, scale: CGFloat, values: [UInt8])? {
+    let screenshot = XCUIScreen.main.screenshot().image
+    let pixelArea = area.applying(CGAffineTransform(scaleX: screenshot.scale, y: screenshot.scale)).integral
+    guard let crop = screenshot.cgImage?.cropping(to: pixelArea), crop.width > 0, crop.height > 0 else { return nil }
+    var values = [UInt8](repeating: 0, count: crop.width * crop.height)
+    let isDrawn = values.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(
+        data: buffer.baseAddress, width: crop.width, height: crop.height, bitsPerComponent: 8,
+        bytesPerRow: crop.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+      ) else { return false }
+      context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+      return true
+    }
+    return isDrawn ? (crop.width, screenshot.scale, values) : nil
   }
 
   func testRecordsSplitRetainsSelectionAndSessionAcrossCollapse() {
