@@ -13,7 +13,6 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -213,7 +212,7 @@ internal class JsonRecordFileStore<T>(
         } catch (_: IllegalArgumentException) {
             return FileRead.Damaged("empty or not valid JSON")
         }
-        if (!hasOnlyStrictJsonPrimitives(root)) {
+        if (!hasOnlyStrictJsonText(text)) {
             return FileRead.Damaged("not valid JSON")
         }
         val envelope = root as? JsonObject
@@ -242,24 +241,37 @@ internal class JsonRecordFileStore<T>(
     }
 
     /**
-     * The parser accepts any unquoted text as a primitive; JSON allows only three
-     * words and numbers. Not caught, on purpose: a duplicate key that hides
-     * garbage and an unescaped control character inside a string. Such a file
-     * still decodes completely or belongs to another version and stays untouched,
-     * so nothing is lost, and this store does not carry its own JSON parser.
+     * The parser is more lenient than JSON. It accepts any unquoted text as a
+     * value, hides it when the same name follows again, reads on after the end of
+     * an array, and accepts a raw control character inside a string. The last one
+     * matters after a power loss: a block of zero bytes that starts inside one
+     * string and ends inside another is taken as one string, the records in
+     * between are gone, and the rest still decodes.
+     * This only looks at what the parser lets through, so call it after parsing.
      */
-    private fun hasOnlyStrictJsonPrimitives(root: JsonElement): Boolean {
-        val pending = ArrayDeque<JsonElement>()
-        pending.add(root)
-        while (pending.isNotEmpty()) {
-            when (val element = pending.removeLast()) {
-                is JsonObject -> pending.addAll(element.values)
-                is JsonArray -> pending.addAll(element)
-                is JsonPrimitive -> if (!element.isString &&
-                    element.content != "true" && element.content != "false" && element.content != "null" &&
-                    !JSON_NUMBER.matches(element.content)
-                ) {
-                    return false
+    private fun hasOnlyStrictJsonText(text: String): Boolean {
+        var index = 0
+        // The last character or value that is not white space. The text starts like after a comma.
+        var before = ','
+        while (index < text.length) {
+            val character = text[index]
+            if (character !in "}]:, \t\n\r" && before !in "{[:,") return false
+            if (character !in " \t\n\r") before = character
+            when (character) {
+                '"' -> {
+                    index++
+                    while (index < text.length && text[index] != '"') {
+                        if (text[index] < ' ') return false
+                        // The escaped character never ends the string.
+                        index += if (text[index] == '\\') 2 else 1
+                    }
+                    index++
+                }
+                in JSON_BETWEEN_VALUES -> index++
+                else -> {
+                    val start = index
+                    while (index < text.length && text[index] != '"' && text[index] !in JSON_BETWEEN_VALUES) index++
+                    if (!JSON_LITERAL.matches(text.substring(start, index))) return false
                 }
             }
         }
@@ -325,8 +337,9 @@ internal class JsonRecordFileStore<T>(
 
     private companion object {
         const val LOG_TAG = "BeidRecordStore"
+        const val JSON_BETWEEN_VALUES = "{}[]:, \t\n\r"
         val INTEGER_LITERAL = Regex("-?(0|[1-9][0-9]*)")
-        val JSON_NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
+        val JSON_LITERAL = Regex("true|false|null|-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
 
         private val pathLocks = Array(64) { Any() }
 

@@ -16,9 +16,12 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Rule
@@ -236,6 +239,8 @@ class JsonRecordFileStoreTest {
             """{"schemaVersion":2,"records":garbage}""",
             """{"schemaVersion":01,"records":[]}""",
             """{"schemaVersion":1,"records":[],"x":garbage}""",
+            """{"schemaVersion":1,"records":garbage,"records":[]}""",
+            """{"schemaVersion":1,"records":[],"x":[1]2]}""",
             """{"schemaVersion":1,"records":[],"x":tru}""",
             """{"schemaVersion":1,"records":[],"x":+1}""",
             """{"schemaVersion":1,"records":[],"x":1.}""",
@@ -244,6 +249,46 @@ class JsonRecordFileStoreTest {
             """{"schemaVersion":1,"records":[],"x":Infinity}""",
             """{"schemaVersion":1,"records":[],"x":0x10}""",
         ).forEach { assertDamagedFileIsMovedAside(it, it.toByteArray()) }
+    }
+
+    @Test
+    fun aBlockOfZeroBytesAcrossSeveralRecordsIsDamagedEvenWhenTheRestStillDecodes() {
+        val text = """{"schemaVersion":1,"records":[{"id":"first","value":1},{"id":"second","value":2},""" +
+            """{"id":"third","value":3},{"id":"fourth","value":4}]}"""
+        val bytes = text.encodeToByteArray()
+        bytes.fill(0, text.indexOf("second") + 3, text.indexOf("fourth") + 3)
+        // The parser takes the block as part of one string: two of the four records are left, without an error.
+        val left = Json.parseToJsonElement(bytes.decodeToString()).jsonObject.getValue("records").jsonArray
+        assertEquals(listOf(1, 4), left.map { it.jsonObject.getValue("value").jsonPrimitive.int })
+
+        assertDamagedFileIsMovedAside("zero bytes from inside one string to inside another", bytes)
+    }
+
+    @Test
+    fun aRawControlCharacterIsDamagedInsideAStringAndOutside() {
+        assertDamagedFileIsMovedAside(
+            "a raw line feed inside a string",
+            "{\"schemaVersion\":1,\"records\":[{\"id\":\"a\nb\",\"value\":1}]}".encodeToByteArray(),
+        )
+        assertDamagedFileIsMovedAside(
+            "zero bytes after the end",
+            "{\"schemaVersion\":1,\"records\":[{\"id\":\"a\",\"value\":1}]}\u0000\u0000".encodeToByteArray(),
+        )
+    }
+
+    @Test
+    fun escapedControlCharactersAndLineBreaksBetweenTheNamesAreValid() {
+        val file = fileFrom(
+            "{\r\n\t\"schemaVersion\": 1,\n\t\"records\": [\n" +
+                "\t\t{\"id\": \"a\\nb\\u0000\", \"value\": 1},\n" +
+                "\t\t{\"id\": \"say \\\"hi\", \"value\": 2},\n" +
+                "\t\t{\"id\": \"ends with \\\\\", \"value\": 3}\n\t]\n}\n",
+        )
+
+        assertEquals(
+            listOf(TestRecord("a\nb\u0000", 1), TestRecord("say \"hi", 2), TestRecord("ends with \\", 3)),
+            store(file, neverMoved).records,
+        )
     }
 
     @Test
