@@ -122,8 +122,9 @@ struct SensingView: View {
 
   @ViewBuilder var body: some View {
     if isListeningAfterJoin {
-      SensingSessionSurface(sensing: sensing, event: nil, presentation: .waiting)
-        .accessibilityIdentifier("scan.sensing")
+      SensingSessionSurface(
+        sensing: sensing, event: nil, presentation: .waiting, scrollIdentifier: "scan.sensing"
+      )
     } else {
       prejoinContent
     }
@@ -574,6 +575,9 @@ struct SensingSessionSurface: View {
   @ObservedObject var sensing: SensingCoordinator
   let event: EventSession?
   let presentation: Presentation
+  /// Names the scroll view. Around the whole surface it would replace the
+  /// panel's own name when the panel does not scroll.
+  var scrollIdentifier: String = "scan.sensing-session"
   /// The session's Record is stored on this device (`currentRecordIsStored`).
   /// Only the steady presentation says so, once.
   var recordCreated: Bool = false
@@ -616,7 +620,7 @@ struct SensingSessionSurface: View {
               ScrollView {
                 supportingColumn(at: now)
               }
-              .accessibilityIdentifier("scan.sensing-session")
+              .accessibilityIdentifier(scrollIdentifier)
             }
             .padding(.horizontal, DS.Space.pageMargin)
             .padding(.vertical, DS.Space.m)
@@ -636,12 +640,10 @@ struct SensingSessionSurface: View {
               .padding(.vertical, DS.Space.m)
             }
           }
-          .accessibilityIdentifier("scan.sensing-session")
+          .accessibilityIdentifier(scrollIdentifier)
         }
       }
     }
-    // The name of the session stands on the scroll view in both branches. Out
-    // here it would replace the panel's own name when the panel does not scroll.
     .beidScreenBackground(DS.Color.surfaceCanvas)
   }
 
