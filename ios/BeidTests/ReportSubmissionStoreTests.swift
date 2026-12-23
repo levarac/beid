@@ -7,6 +7,134 @@ import XCTest
 
 @MainActor
 final class ReportSubmissionStoreTests: XCTestCase {
+  func testWaitingNoticeUsesClockGraceAndHidesThroughoutActiveSession() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-waiting-notice")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("submissions.json")
+    let store = ReportSubmissionStore(fileURL: url)
+    var now = Date(timeIntervalSince1970: 123)
+    let clock = { now }
+    let record = makeRecord()
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+    try store.add(record)
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+    try store.markSubmitting(for: record.id)
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false), "Submitting is not failure")
+    now += 60
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+    now += 0.001
+    XCTAssertTrue(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: true))
+    XCTAssertTrue(ReportSubmissionStore(fileURL: url).hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+    try store.storeReceipt(for: record.id, signedReceiptHex: "aabb")
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+  }
+
+  func testFailedAttemptShowsImmediatelySurvivesReloadAndExcludesTerminalRecords() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-failed-notice")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("submissions.json")
+    let store = ReportSubmissionStore(fileURL: url)
+    let now = Date(timeIntervalSince1970: 124)
+    let record = makeRecord()
+    try store.add(record)
+    try store.markSubmitting(for: record.id)
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: now, isSessionActive: false))
+    try store.markRetryableSendFailure(for: record.id)
+    XCTAssertTrue(store.hasRecordsWaitingToSend(at: now, isSessionActive: false))
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: now, isSessionActive: true))
+    XCTAssertTrue(ReportSubmissionStore(fileURL: url).hasRecordsWaitingToSend(at: now, isSessionActive: false))
+    try store.storeReceipt(for: record.id, signedReceiptHex: "aabb")
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: now, isSessionActive: false))
+    let failed = makeRecord()
+    try store.add(failed)
+    try store.markRetryableSendFailure(for: failed.id)
+    try store.markTerminalFailure(for: failed.id, code: "definition_validity_mismatch")
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: now + 300, isSessionActive: false))
+  }
+
+  func testPendingCaptureUsesTheSameGraceAndKeepsNoticeUntilAcceptance() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-pending-notice")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = ReportSubmissionStore(fileURL: directory.appendingPathComponent("submissions.json"))
+    var now = Date(timeIntervalSince1970: 123)
+    let clock = { now }
+    let capture = ReportSubmissionCapture(
+      id: UUID(), eventCode: "EXAMPLE", eventIdHex: nil, enin: 1,
+      peerRpids: ["peer"], reporterRpid: "reporter", participantCommitment: nil, createdAt: clock())
+    try store.addPendingCapture(capture)
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+    now += 60
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+    now += 0.001
+    XCTAssertTrue(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: true))
+    let record = makeRecord(id: capture.id)
+    try store.add(record)
+    try store.removePendingCapture(id: capture.id)
+    XCTAssertTrue(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+    try store.storeReceipt(for: record.id, signedReceiptHex: "aabb")
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: clock(), isSessionActive: false))
+  }
+
+  func testCaptureWithUnresolvableDefinitionLeavesNoticeButTransientFailureKeepsIt() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-terminal-capture-notice")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("submissions.json")
+    let store = ReportSubmissionStore(fileURL: url)
+    let created = Date(timeIntervalSince1970: 123)
+    let expired = ReportSubmissionCapture(
+      id: UUID(), eventCode: "EXAMPLE", eventIdHex: nil, enin: 1,
+      peerRpids: ["peer"], reporterRpid: "reporter", participantCommitment: nil, createdAt: created)
+    let transient = ReportSubmissionCapture(
+      id: UUID(), eventCode: "EXAMPLE", eventIdHex: nil, enin: 2,
+      peerRpids: ["peer"], reporterRpid: "reporter", participantCommitment: nil, createdAt: created)
+    try store.addPendingCapture(expired)
+    try store.addPendingCapture(transient)
+    let later = created + BeidConfig.unsentNoticeGracePeriod + 1
+    XCTAssertTrue(store.hasRecordsWaitingToSend(at: later, isSessionActive: false))
+    try store.markCaptureDefinitionUnavailable(id: expired.id, code: "definition_validity_mismatch")
+    XCTAssertTrue(
+      store.hasRecordsWaitingToSend(at: later, isSessionActive: false),
+      "A capture whose lookup failed transiently still counts")
+    try store.removePendingCapture(id: transient.id)
+    XCTAssertFalse(store.hasRecordsWaitingToSend(at: later, isSessionActive: false))
+    let reloaded = ReportSubmissionStore(fileURL: url)
+    XCTAssertFalse(reloaded.hasRecordsWaitingToSend(at: later, isSessionActive: false))
+    XCTAssertEqual(reloaded.pendingCaptures.map(\.id), [expired.id], "Saved evidence is kept")
+  }
+
+  func testSavedRecordsPendingInputsAndAcceptedReceiptsStayDistinctAfterRestart() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-restart-states")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let proofURL = directory.appendingPathComponent("proofs.json")
+    let submissionURL = directory.appendingPathComponent("submissions.json")
+    let proof = Proof(eventName: "Example event", date: Date(), peersVerified: 2, eventCode: "EXAMPLE")
+    XCTAssertTrue(ProofStore(fileURL: proofURL).add(proof))
+    let prepared = makeRecord()
+    let accepted = makeRecord()
+    let pending = ReportSubmissionCapture(
+      id: UUID(), eventCode: "EXAMPLE", eventIdHex: nil, enin: 1,
+      peerRpids: ["example-peer"], reporterRpid: "example-reporter", participantCommitment: nil)
+    let store = ReportSubmissionStore(fileURL: submissionURL)
+    try store.add(prepared)
+    try store.add(accepted)
+    try store.storeReceipt(for: accepted.id, signedReceiptHex: String(repeating: "ab", count: 24))
+    try store.addPendingCapture(pending)
+
+    let reopened = ReportSubmissionStore(fileURL: submissionURL)
+    XCTAssertEqual(ProofStore(fileURL: proofURL).proofs, [proof])
+    XCTAssertEqual(reopened.record(id: prepared.id)?.submissionState, .prepared)
+    XCTAssertNil(reopened.record(id: prepared.id)?.acceptanceReceiptHex)
+    XCTAssertEqual(reopened.record(id: accepted.id)?.submissionState, .accepted)
+    XCTAssertNotNil(reopened.record(id: accepted.id)?.acceptanceReceiptHex)
+    XCTAssertEqual(reopened.pendingCaptures, [pending])
+    XCTAssertNil(reopened.record(id: pending.id))
+    XCTAssertFalse(reopened.pendingCaptures.contains { $0.id == accepted.id })
+    // Pending inputs precede canonical signing. They are not a third-party
+    // evidence package, and a stored acceptance receipt does not create one.
+    XCTAssertEqual(reopened.records.count, 2)
+  }
   func testEventDetailReadsOnlyMatchingDurableSubmissionRecords() throws {
     let directory = try makeIsolatedDirectory(named: "beid-event-detail-submissions")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -204,6 +332,41 @@ final class ReportSubmissionStoreTests: XCTestCase {
     XCTAssertTrue(ReportSubmissionStore(fileURL: fileURL).pendingRecords.isEmpty)
   }
 
+  func testLegacyAcceptedRecordAndTimedRecordCanCoexistInOneQueue() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-report-delivery-time")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let legacy = makeRecord()
+    let timed = makeRecord()
+    let store = ReportSubmissionStore(fileURL: fileURL)
+    let receiptHex = String(repeating: "ab", count: 24)
+    for record in [legacy, timed] {
+      try store.add(record)
+      try store.storeReceipt(for: record.id, signedReceiptHex: receiptHex)
+    }
+
+    var rows = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [[String: Any]]
+    )
+    rows[0].removeValue(forKey: "sentAt")
+    let sentAt = Date(timeIntervalSince1970: 1_800_000_000)
+    rows[1]["sentAt"] = sentAt.timeIntervalSinceReferenceDate
+    try JSONSerialization.data(withJSONObject: rows).write(to: fileURL)
+
+    let reopened = ReportSubmissionStore(fileURL: fileURL)
+    XCTAssertEqual(reopened.records.map(\.id), [legacy.id, timed.id])
+    XCTAssertEqual(reopened.records.map(\.submissionState), [.accepted, .accepted])
+    XCTAssertEqual(reopened.records.map(\.acceptanceReceiptHex), [receiptHex, receiptHex])
+    XCTAssertEqual(reopened.records.map(\.sentAt), [nil, sentAt])
+    // A subsequent queue write must preserve the fields of both records.
+    try reopened.add(makeRecord())
+    let savedRows = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [[String: Any]]
+    )
+    XCTAssertNil(savedRows[0]["sentAt"])
+    XCTAssertEqual(savedRows[1]["sentAt"] as? Double, sentAt.timeIntervalSinceReferenceDate)
+  }
+
   func testDuplicateWindowAndReceiptWritesAreIdempotent() throws {
     let directory = try makeIsolatedDirectory(named: "beid-report-submission-idempotent")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -214,15 +377,19 @@ final class ReportSubmissionStoreTests: XCTestCase {
     XCTAssertEqual(try store.add(record), record)
     XCTAssertEqual(try store.add(record), record)
     let receiptHex = String(repeating: "cd", count: 24)
+    let sentAt = Date(timeIntervalSince1970: 1_800_000_000)
     XCTAssertEqual(
-      try store.storeReceipt(for: record.id, signedReceiptHex: receiptHex).acceptanceReceiptHex,
+      try store.storeReceipt(for: record.id, signedReceiptHex: receiptHex, sentAt: sentAt).acceptanceReceiptHex,
       receiptHex
     )
     XCTAssertEqual(
-      try store.storeReceipt(for: record.id, signedReceiptHex: receiptHex).acceptanceReceiptHex,
+      try store.storeReceipt(
+        for: record.id, signedReceiptHex: receiptHex, sentAt: sentAt.addingTimeInterval(60)
+      ).acceptanceReceiptHex,
       receiptHex
     )
     XCTAssertEqual(store.records.count, 1)
+    XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).record(id: record.id)?.sentAt, sentAt)
   }
 
   func testDifferentObservationBytesForOneWindowAreRejected() throws {

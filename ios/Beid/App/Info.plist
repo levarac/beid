@@ -2,6 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BeidDiagnosticsAvailable</key>
+	<string>$(BEID_DIAGNOSTICS_AVAILABLE)</string>
+	<key>BeidDiagnosticsOrigin</key>
+	<string>$(BEID_DIAGNOSTICS_ORIGIN)</string>
+	<key>BeidDiagnosticsSourceSHA</key>
+	<string>$(BEID_DIAGNOSTICS_SOURCE_SHA)</string>
+	<key>BeidDiagnosticsWriteToken</key>
+	<string>$(BEID_DIAGNOSTICS_WRITE_TOKEN)</string>
 	<key>BeidEtherscanAPIKey</key>
 	<string>$(BEID_ETHERSCAN_API_KEY)</string>
 	<key>BeidEventCodeHashLookupURLTemplate</key>
@@ -50,9 +58,9 @@
 		<string>metamask</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>beid uses Bluetooth to automatically sense nearby events and collect proof of attendance.</string>
+	<string>beid uses Bluetooth to exchange signals with nearby devices and keep a record of what it observes.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>beid uses Bluetooth to automatically sense nearby events and collect proof of attendance.</string>
+	<string>beid uses Bluetooth to exchange signals with nearby devices and keep a record of what it observes.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>beid uses the camera only to scan a venue link QR code when a venue device is set up.</string>
 	<key>UIAppFonts</key>

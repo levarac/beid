@@ -94,20 +94,66 @@ struct ResolvedDeviceSecretStorage: BarnardCoreKeyStorage, Equatable {
   func setBytes(_ bytes: [UInt8], forKey key: String) {}
 }
 
+enum EventSigningDiscardReason: String, Codable {
+  case keyChanged
+  case unverifiable
+
+  var failure: EventSigningKeyFailure {
+    self == .keyChanged ? .changed : .unverifiable
+  }
+}
+
 /// The UI reports availability without exposing storage details.
 enum EventSigningKeyFailure: String, Identifiable {
   case unavailable
+  case changed
+  case unverifiable
+  case discardFailed
 
   var id: String { rawValue }
+  var isDiscardNotice: Bool { self == .changed || self == .unverifiable }
 
   var title: String {
-    String(localized: "eventSigningKeyFailure.title", defaultValue: "Recording unavailable")
+    switch self {
+    case .changed, .unverifiable:
+      return String(localized: "eventSigningKeyFailure.changed.title", defaultValue: "Earlier session not fully signed")
+    case .discardFailed:
+      return String(
+        localized: "eventSigningKeyFailure.discardFailed.title", defaultValue: "Earlier record update failed"
+      )
+    case .unavailable:
+      return String(localized: "eventSigningKeyFailure.title", defaultValue: "Recording unavailable")
+    }
   }
 
   var message: String {
-    String(
-      localized: "eventSigningKeyFailure.unavailable",
-      defaultValue: "The device signing key is unavailable. Unlock your device and try again."
-    )
+    switch self {
+    case .unavailable:
+      return String(
+        localized: "eventSigningKeyFailure.unavailable",
+        defaultValue: "The device signing key is unavailable. Unlock your device and try again."
+      )
+    case .changed:
+      return String(
+        localized: "eventSigningKeyFailure.changed",
+        defaultValue: """
+          This device's signing key changed, so part of an earlier session couldn't be signed. \
+          Unsigned observations won't be sent. Any Record from that session stays in Records on this device.
+          """
+      )
+    case .unverifiable:
+      return String(
+        localized: "eventSigningKeyFailure.unverifiable",
+        defaultValue: """
+          Part of an earlier session couldn't be checked against this device's signing key, so it won't be signed or sent. \
+          Any Record from that session stays in Records on this device.
+          """
+      )
+    case .discardFailed:
+      return String(
+        localized: "eventSigningKeyFailure.discardFailed",
+        defaultValue: "Changes to a record from an earlier session could not be saved."
+      )
+    }
   }
 }

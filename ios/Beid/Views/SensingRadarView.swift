@@ -11,6 +11,7 @@ import SwiftUI
 struct SensingRadarPeer: Identifiable, Equatable {
   let id: String
   let signalStrength: NodeSignalStrength
+  var isDimmed = false
 }
 
 struct SensingRadarNode: Equatable {
@@ -18,6 +19,7 @@ struct SensingRadarNode: Equatable {
   let point: CGPoint
   let angleDegrees: Int
   let radius: CGFloat
+  let isDimmed: Bool
 }
 
 struct SensingRadarEdge: Equatable {
@@ -65,24 +67,24 @@ enum SensingRadarProjection {
     Int(stablePeerHash(peerID) % 360)
   }
 
-  /// Stronger measured signals sit nearer the core. An unmeasured peer sits
-  /// outermost. Defensive handling of 0 and non-finite values ensures a
-  /// malformed producer cannot turn Barnard's never-measured sentinel into
-  /// a claim of proximity. The -40/-100 display anchors are provisional,
-  /// not hardware-verified calibration.
+  /// Nodes sit exactly on one of the three hairline rings, chosen by signal
+  /// band: the stronger third of the strong..weak display range lands on the
+  /// inner ring, the middle third on the middle ring, and the weaker third on
+  /// the outer ring. An unmeasured peer sits on the outer ring. Defensive
+  /// handling of 0, positive and non-finite values ensures a malformed
+  /// producer cannot turn Barnard's never-measured sentinel into a claim of
+  /// proximity. The -40/-100 display anchors are provisional, not
+  /// hardware-verified calibration, and the bands are display only.
   static func radius(for signal: NodeSignalStrength, size: CGFloat) -> CGFloat {
-    let scale = scale(for: size)
-    let inner = (DS.Size.radarCoreSeparation / 2 + SensingRadarMetrics.coreClearance) * scale
-    let outer = max(inner, size / 2 - SensingRadarMetrics.outerInset * scale)
+    let diameters = ringDiameters(size: size)
     guard case let .measured(dBm) = signal, dBm.isFinite, dBm < 0 else {
-      return outer
+      return diameters[2] / 2
     }
-    let fraction = min(max(
-      (SensingRadarMetrics.strongSignalDbm - dBm)
-        / (SensingRadarMetrics.strongSignalDbm - SensingRadarMetrics.weakSignalDbm),
-      0
-    ), 1)
-    return inner + (outer - inner) * CGFloat(fraction)
+    let fraction = (SensingRadarMetrics.strongSignalDbm - dBm)
+      / (SensingRadarMetrics.strongSignalDbm - SensingRadarMetrics.weakSignalDbm)
+    if fraction < 1.0 / 3.0 { return diameters[0] / 2 }
+    if fraction < 2.0 / 3.0 { return diameters[1] / 2 }
+    return diameters[2] / 2
   }
 
   static func project(_ peers: [SensingRadarPeer], size: CGFloat, showsEdges: Bool = true) -> (
@@ -100,7 +102,8 @@ enum SensingRadarProjection {
           y: center.y - CGFloat(cos(radians)) * radius
         ),
         angleDegrees: angle,
-        radius: radius
+        radius: radius,
+        isDimmed: peer.isDimmed
       )
     }
     // 05a/05a2/05a3 show detected nodes without edges. When enabled, each
@@ -111,20 +114,19 @@ enum SensingRadarProjection {
     return (nodes, edges)
   }
 
-  /// Mutuality is the caller's real `SessionAggregate.mutualDeviceCount`, not
-  /// inferred from the detected-only drawing. A value of zero is spoken.
-  /// Never speak or expose private peer IDs.
+  /// Nearby observations do not establish whether another phone heard this
+  /// phone. Speak only the number heard and never expose peer identifiers.
   static func accessibilitySummary(
     peers: [SensingRadarPeer],
-    mutualDeviceCount: Int,
-    observedWindowCount: Int
+    mutualDeviceCount _: Int,
+    observedWindowCount _: Int
   ) -> String {
     String(
-      localized: "sensingRadar.accessibilitySummary",
-      defaultValue: "\(mutualDeviceCount) mutual, \(peers.count) detected, window \(observedWindowCount)",
-      comment: "VoiceOver summary of the sensing radar. The first count comes from the real session aggregate and may be zero; detected counts the drawn peers; window is the aggregate's observed-window count, including an open first window. No peer identifier is spoken. Mutuality does not determine any individual node's style."
+      localized: "radar.accessibility.devicesHeard",
+      defaultValue: "\(peers.count) devices heard in the last 5 minutes"
     )
   }
+
 }
 
 /// A reusable sensing-time radar. `peers` must include unmeasured detections;
@@ -192,6 +194,7 @@ struct SensingRadarView: View {
 
       ForEach(projection.nodes, id: \.peerID) { node in
         detectedGlyph(scale: scale)
+          .opacity(node.isDimmed ? DS.Opacity.radarSilentNode : 1)
           .position(node.point)
           .animation(reduceMotion ? nil : DS.Motion.standard, value: node.point)
       }

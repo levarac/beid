@@ -94,7 +94,7 @@ struct VenueScannerScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-        Text("Point at the organiser's QR code")
+        Text("Point at the organizer's QR code")
           .beidTextStyle(DS.Font.Library.labelMono10)
           .foregroundStyle(DS.Color.textSecondaryOnInk)
           .accessibilityIdentifier("venue.scanner.caption")
@@ -102,34 +102,20 @@ struct VenueScannerScreen: View {
       }
       .foregroundStyle(DS.Color.actionInverse)
       .background(DS.Color.textPrimary)
+      // The title uses the iOS system font like every navigation title (#856).
+      .navigationTitle("Scan QR code")
       .navigationBarTitleDisplayMode(.inline)
       .toolbarBackground(DS.Color.textPrimary, for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)
       .toolbarColorScheme(.dark, for: .navigationBar)
       .toolbar {
-        ToolbarItem(placement: .principal) {
-          Text("Scan QR code")
-            .beidTextStyle(DS.Font.Library.labelMono11)
-            .foregroundStyle(DS.Color.actionInverse)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("venue.scanner.title")
-        }
         ToolbarItem(placement: .topBarTrailing) {
-          closeButton
+          // The OS's own close item (DESIGN.md §12).
+          Button(role: .close, action: onCancel)
             .accessibilityLabel("Cancel scan")
             .accessibilityIdentifier("Cancel scan")
         }
       }
-    }
-  }
-
-  /// The OS's own close item (DESIGN.md §12); below iOS 26 the standard
-  /// toolbar button with the OS's `xmark` symbol.
-  @ViewBuilder private var closeButton: some View {
-    if #available(iOS 26, *) {
-      Button(role: .close, action: onCancel)
-    } else {
-      Button("Close", systemImage: "xmark", action: onCancel)
     }
   }
 }

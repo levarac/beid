@@ -15,7 +15,8 @@ App Store Connect の Web 画面で直接書き換えない。理由は 3 つあ
 | パス | 中身 | App Store Connect に反映するか |
 | --- | --- | --- |
 | `app-info/en-US.json` | サブタイトル | する |
-| `version/1.0/en-US.json` | 説明文・キーワード・プロモーションテキスト・What's New | する |
+| `version/1.0/en-US.json` | 説明文・キーワード・プロモーションテキスト・What's New（出荷済みの 1.0 の記録。書き換えない） | 済み |
+| `version/1.1/en-US.json` | 1.1 の説明文・キーワード・プロモーションテキスト・What's New | する（`apply-asc.sh` はまだ 1.0 を読む） |
 | `ja-draft/version.json` | 上記の日本語版 | **まだしない**（下記） |
 | `apply-asc.sh` | 上の JSON と年齢レーティングを App Store Connect に書き込むスクリプト | — |
 | `review-notes.en-US.md` | 審査ノート本文と連絡先の草案 | する（`asc review details-create`） |

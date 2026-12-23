@@ -1,0 +1,34 @@
+{
+  "id": 12,
+  "name": "iOS full tests (ui-1)",
+  "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+  "run_id": 10,
+  "run_attempt": 2,
+  "status": "completed",
+  "conclusion": "failure",
+  "runner_name": "GitHub Actions 1",
+  "runner_group_name": "GitHub Actions",
+  "labels": ["xcode-27"],
+  "started_at": "2026-11-29T09:00:00Z",
+  "completed_at": "2026-11-29T09:00:12Z",
+  "steps": [
+    {"name": "Validate and restore test products", "conclusion": "success"},
+    {"name": "Create shard-owned simulator", "conclusion": "success"},
+    {"name": "Boot shard-owned simulator", "conclusion": "success"},
+    {
+      "name": "Execute full-mode test lane",
+      "conclusion": "failure",
+      "started_at": "2026-11-29T09:00:02Z",
+      "completed_at": "2026-11-29T09:00:08Z"
+    },
+    {"name": "Collect shard structured results", "conclusion": "failure"},
+    {"name": "Report original test failures", "conclusion": "success"},
+    {"name": "Publish original failure evidence", "conclusion": "success"},
+    {"name": "Archive failed UI test result", "conclusion": "success"},
+    {"name": "Upload failed UI test result", "conclusion": "success"},
+    {"name": "Execute one isolated retry", "conclusion": "skipped"},
+    {"name": "Delete retry simulator", "conclusion": "skipped"},
+    {"name": "Upload shard test evidence", "conclusion": "success"},
+    {"name": "Delete shard-owned simulator", "conclusion": "success"}
+  ]
+}

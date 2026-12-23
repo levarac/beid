@@ -11,6 +11,7 @@ import XCTest
 func makeIsolatedSensingCoordinator(
   for testCase: XCTestCase,
   sensingCryptography: any SensingCryptography = DeterministicSensingCryptography(),
+  bindingRecordStore: BindingRecordStore? = nil,
   reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)? = nil,
   participantRelayControl: (any ParticipantRelayControlling)? = nil,
   eventJoinControl: (any EventJoinControlling)? = nil,
@@ -21,6 +22,7 @@ func makeIsolatedSensingCoordinator(
     Int64((Date().timeIntervalSince1970 * 1_000).rounded())
   },
   joinDiagnosticLog: @escaping (String) -> Void = { _ in },
+  joinRefusalLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinRefusalLog,
   relayCadenceNanoseconds: UInt64 = SensingCoordinator.relayDecisionBoundaryNanoseconds
 ) -> SensingCoordinator {
   let directory = FileManager.default.temporaryDirectory
@@ -43,7 +45,7 @@ func makeIsolatedSensingCoordinator(
     selfProofCheckpointStore: SelfProofCheckpointStore(
       fileURL: directory.appendingPathComponent("self-proof-checkpoint.json")
     ),
-    bindingRecordStore: BindingRecordStore(
+    bindingRecordStore: bindingRecordStore ?? BindingRecordStore(
       fileURL: directory.appendingPathComponent("binding-records.json")
     ),
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(
@@ -57,6 +59,7 @@ func makeIsolatedSensingCoordinator(
     nearbyDiscoveryStore: nearbyDiscoveryStore,
     nearbyDiscoveryClock: nearbyDiscoveryClock,
     joinDiagnosticLog: joinDiagnosticLog,
+    joinRefusalLog: joinRefusalLog,
     participantRelayControl: participantRelayControl,
     relayCadenceNanoseconds: relayCadenceNanoseconds
   )
@@ -154,6 +157,15 @@ final class SensingCoordinatorTests: XCTestCase {
     #endif
   }
 
+  func testControlledDemoLaunchGateCannotBeEnabledInRelease() {
+    let arguments = ["-beid-ui-test", "-beid-controlled-demo", "-beid-demo-event"]
+    #if DEBUG
+    XCTAssertTrue(SensingCoordinator.demoAdvanceIsEnabled(arguments: arguments))
+    #else
+    XCTAssertFalse(SensingCoordinator.demoAdvanceIsEnabled(arguments: arguments))
+    #endif
+  }
+
   func testEngineOnEventIsWired() {
     // Smoke test: constructing the coordinator wires BarnardEngine's
     // onEvent callback without crashing (barnard#56 engine integration).
@@ -172,6 +184,17 @@ final class SensingCoordinatorTests: XCTestCase {
     coordinator.stopSensing()
 
     XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testConfirmedStopLeavesJoinedEvent() {
+    let engine = RecordingEventJoinControl()
+    engine.currentEventCode = "EVENT-CODE"
+    let coordinator = makeIsolatedSensingCoordinator(for: self, eventJoinControl: engine)
+
+    coordinator.stopSensing()
+
+    XCTAssertEqual(engine.leaveJoinedEventCallCount, 1)
+    XCTAssertNil(engine.currentEventCode)
   }
 
   func testDemoSequenceReachesRecordingPhaseAtThreshold() async {
@@ -211,21 +234,14 @@ final class SensingCoordinatorTests: XCTestCase {
     let threshold = BeidConfig.eventConfirmThreshold
     let finalCount = threshold + 2
 
-    // Drive the sequence with a real delay short enough for a test, and
-    // sample intermediate phases via a manual polling loop instead of
-    // reaching into private state. Breaking on the known final count (not
-    // an observation tally) guarantees termination: once the sequence
-    // finishes, phase stays at `.recording(finalCount)` forever.
-    coordinator.runDemoSequence(demoEvent: event, stepDelayNanos: 10_000_000)
-    while true {
-      try? await Task.sleep(nanoseconds: 5_000_000)
-      if case .recording(_, let peersVerified) = coordinator.phase {
-        if observedPeerCounts.last != peersVerified {
-          observedPeerCounts.append(peersVerified)
-        }
-        if peersVerified == finalCount { break }
+    let observation = coordinator.$phase.sink { phase in
+      if case .recording(_, let peersVerified) = phase, observedPeerCounts.last != peersVerified {
+        observedPeerCounts.append(peersVerified)
       }
     }
+    defer { observation.cancel() }
+    coordinator.runDemoSequence(demoEvent: event, stepDelayNanos: 10_000_000)
+    await coordinator.waitForDemoSequenceToFinish()
 
     XCTAssertEqual(observedPeerCounts, [threshold, threshold + 1, finalCount])
   }
@@ -236,7 +252,7 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertEqual(coordinator.phase, .idle, "no-op outside .recording")
   }
 
-  func testResumeSensingPreservesPeersVerifiedAcrossSignalLostCycle() async {
+  func testResumeSensingPreservesPeersVerifiedAcrossSignalLostCycle() async throws {
     let coordinator = makeIsolatedSensingCoordinator(for: self)
     let event = EventSession(id: "TEST-EVENT", name: "Test Event", venue: nil)
 
@@ -247,6 +263,7 @@ final class SensingCoordinatorTests: XCTestCase {
       XCTFail("expected .recording phase before signal loss")
       return
     }
+    let recordID = try XCTUnwrap(coordinator.currentProofID)
 
     coordinator.simulateSignalLost()
     guard case .signalLost(let frozenEvent, let frozenPeersVerified) = coordinator.phase else {
@@ -262,6 +279,7 @@ final class SensingCoordinatorTests: XCTestCase {
       return
     }
     XCTAssertEqual(resumedEvent, event)
+    XCTAssertEqual(coordinator.currentProofID, recordID)
     XCTAssertEqual(resumedPeersVerified, frozenPeersVerified, "resume continues in place, not a restart")
   }
 
@@ -311,6 +329,7 @@ final class SensingCoordinatorTests: XCTestCase {
   /// `handleDetection` had been called directly after construction, once
   /// `isLedgerLoading` becomes `false`.
   func testDetectionsArrivingDuringLoadingWindowAreQueuedAndReplayedInOrder() async {
+    useThreePeerRecordingThreshold()
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("sensing-coordinator-loading-test-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -406,6 +425,7 @@ final class SensingCoordinatorTests: XCTestCase {
   /// function beid#189 removed; fixed to name the function this test
   /// actually exercises.
   func testOwnerKeyMismatchCheckCompletesDuringBackgroundLoadBeforeQueuedDetectionDrains() async {
+    useThreePeerRecordingThreshold()
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("sensing-coordinator-owner-key-loading-test-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -637,6 +657,7 @@ final class SensingCoordinatorTests: XCTestCase {
   /// counts — proving the phase the coordinator lands on isn't a native
   /// value that merely happens to agree with shared today.
   func testConfirmationDecisionMatchesBeidSharedKitForTheSameCounts() {
+    useThreePeerRecordingThreshold()
     let coordinator = makeIsolatedSensingCoordinator(for: self)
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "TEST-RUNTIME-AUTHORITY")
@@ -746,7 +767,60 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertEqual(engine.stopDiscoveryScanCallCount, 1)
   }
 
-  func testSuccessfulNearbyJoinTransfersDiscoveryScanOwnershipToAutomaticOperation() async {
+  func testBackgroundedStandbyJoinStopsDiscoveryAfterRefusal() async throws {
+    let validUntilEpochSeconds = Int64(Date().timeIntervalSince1970)
+    var nowEpochMillis = validUntilEpochSeconds * 1_000 + 900
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .answersLate
+    let sensing = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      nearbyDiscoveryStore: makeNearbyDiscoveryStore(
+        observedAtEpochMillis: nowEpochMillis,
+        validFromEpochSeconds: validUntilEpochSeconds - 60,
+        validUntilEpochSeconds: validUntilEpochSeconds
+      ),
+      nearbyDiscoveryClock: { nowEpochMillis }
+    )
+    sensing.useDemoEventMode = false
+    let defaults = UserDefaults(suiteName: "StandbyJoinRefusalTests.\(UUID().uuidString)")!
+    let app = AppCoordinator(sensingCoordinator: sensing, registryClient: nil, userDefaults: defaults)
+    app.screen = .home
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+    XCTAssertEqual(engine.startDiscoveryScanCallCount, 1)
+    XCTAssertTrue(app.homeStandbyDiscoveryActive)
+
+    let card = try XCTUnwrap(NearbyEventCardListPresentation(
+      candidates: sensing.nearbyEventCandidates,
+      nowEpochSeconds: sensing.nearbyDiscoveryNowEpochSeconds
+    ).cards.first)
+    XCTAssertEqual(card.joinActionEventCodeHashHex, nearbyVectorHashHex)
+    app.joinNearbyEventFromHome(card)
+    XCTAssertTrue(app.scanPresented)
+    XCTAssertTrue(engine.isHoldingPermissionRequest)
+    XCTAssertEqual(sensing.phase, .sensing)
+
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+    app.updateHomeStandby(isVisible: false, isSceneActive: false)
+    XCTAssertFalse(app.homeStandbyDiscoveryActive)
+    XCTAssertEqual(engine.stopDiscoveryScanCallCount, 0, "The in-flight join still needs discovery")
+
+    // The verified registration expires before the held permission grant resumes the join.
+    nowEpochMillis += 100
+    let refused = expectation(description: "The refused join returns the session to idle")
+    let observation = sensing.$phase.first { $0 == .idle }.sink { _ in refused.fulfill() }
+    defer { observation.cancel() }
+    engine.grantHeldPermissionRequest()
+    await fulfillment(of: [refused], timeout: 1)
+
+    XCTAssertEqual(sensing.joinRefusal, .definitionNotEligible)
+    XCTAssertEqual(sensing.joinRefusalReasonKey, "event_not_active")
+    XCTAssertEqual(sensing.phase, .idle)
+    XCTAssertFalse(engine.didJoin)
+    XCTAssertEqual(engine.stopDiscoveryScanCallCount, 1, "Refusal must stop standby discovery while Now is backgrounded")
+  }
+
+  func testSuccessfulNearbyJoinTransfersDiscoveryScanOwnershipToAutomaticOperation() async throws {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted
     let store = makeNearbyDiscoveryStore()
@@ -758,9 +832,21 @@ final class SensingCoordinatorTests: XCTestCase {
     )
     coordinator.useDemoEventMode = false
 
-    coordinator.startNearbyEventDiscovery()
+    coordinator.startHomeStandbyDiscovery()
     coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
-    try? await Task.sleep(nanoseconds: 20_000_000)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+    var stoppedCallbackReceived = false
+    let observation = coordinator.$isScanning.dropFirst().prefix(1).sink { _ in stoppedCallbackReceived = true }
+    // The same state handler publishes advertising after scanning, even if scanning was omitted.
+    var stateCallbackHandled = false
+    let stateObservation = coordinator.$isAdvertising.dropFirst().prefix(1).sink { _ in stateCallbackHandled = true }
+    engine.emitState(isScanning: false)
+    let handled = try await SubmissionTestWait.until(timeout: 1) { stateCallbackHandled }
+    XCTAssertTrue(handled && stoppedCallbackReceived, "A stopped-state callback reaches the admitted session")
+    stateObservation.cancel()
+    observation.cancel()
+    XCTAssertEqual(coordinator.phase, .sensing)
+    XCTAssertEqual(engine.startDiscoveryScanCallCount, 1, "An admitted session must not resume home discovery")
     coordinator.stopNearbyEventDiscovery()
 
     XCTAssertEqual(engine.startDiscoveryScanCallCount, 1)
@@ -897,14 +983,99 @@ final class SensingCoordinatorTests: XCTestCase {
     coordinator.useDemoEventMode = false
 
     coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
-    try await Task.sleep(nanoseconds: 20_000_000)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
 
     XCTAssertEqual(engine.joinAndStartContexts.count, 1)
     XCTAssertEqual(engine.joinedCodes, [nearbyVectorEventIdHex])
     XCTAssertEqual(coordinator.phase, .sensing)
   }
 
-  func testRenderedNearbyActionFailsClosedWhenCandidateExpiresDuringPermissionWait() async {
+  func testRepeatedVerifiedCardTapWhilePermissionIsPendingRequestsOnlyOneJoin() async throws {
+    let now: Int64 = 1_800_000_000_000
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .answersLate
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      nearbyDiscoveryStore: makeNearbyDiscoveryStore(observedAtEpochMillis: now),
+      nearbyDiscoveryClock: { now }
+    )
+    coordinator.useDemoEventMode = false
+    let card = try XCTUnwrap(
+      NearbyEventCardListPresentation(
+        candidates: coordinator.nearbyEventCandidates,
+        nowEpochSeconds: now / 1_000
+      ).cards.first
+    )
+    XCTAssertEqual(card.joinActionEventCodeHashHex, nearbyVectorHashHex)
+
+    coordinator.joinNearbyEvent(card: card, clockPreflight: nil)
+    coordinator.joinNearbyEvent(card: card, clockPreflight: nil)
+
+    XCTAssertTrue(engine.isHoldingPermissionRequest)
+    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
+    XCTAssertTrue(engine.joinAndStartContexts.isEmpty)
+
+    engine.grantHeldPermissionRequest()
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+
+    XCTAssertEqual(engine.joinedCodes, [nearbyVectorEventIdHex])
+    XCTAssertEqual(coordinator.phase, .sensing)
+  }
+
+  func testNearbyJoinLogsSharedExpiryReasonAfterPermissionWait() async throws {
+    let validUntilEpochSeconds: Int64 = 1_800_000_000
+    var nowEpochMillis = validUntilEpochSeconds * 1_000 + 900
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .answersLate
+    var refusalLines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: engine,
+      nearbyDiscoveryStore: makeNearbyDiscoveryStore(
+        observedAtEpochMillis: nowEpochMillis,
+        validFromEpochSeconds: validUntilEpochSeconds - 60,
+        validUntilEpochSeconds: validUntilEpochSeconds
+      ),
+      nearbyDiscoveryClock: { nowEpochMillis },
+      joinRefusalLog: { refusalLines.append($0) }
+    )
+    coordinator.useDemoEventMode = false
+    let actionHash = try XCTUnwrap(
+      NearbyEventCardListPresentation(
+        candidates: coordinator.nearbyEventCandidates,
+        nowEpochSeconds: nowEpochMillis / 1_000
+      ).cards.first?.joinActionEventCodeHashHex
+    )
+
+    coordinator.joinNearbyEvent(eventCodeHashHex: actionHash)
+    XCTAssertTrue(engine.isHoldingPermissionRequest)
+    XCTAssertEqual(coordinator.phase, .sensing)
+    var idlePublications = 0
+    let phaseObservation = coordinator.$phase.dropFirst().sink { phase in
+      if phase == .idle { idlePublications += 1 }
+    }
+    defer { phaseObservation.cancel() }
+
+    // Cross the inclusive validity boundary while retaining the candidate.
+    // Removing it would test NOT_REGISTRY_VERIFIED instead of DEFINITION_EXPIRED.
+    nowEpochMillis += 100
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 1)
+    engine.grantHeldPermissionRequest()
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+    XCTAssertEqual(idlePublications, 1, "expired nearby join returns to idle")
+
+    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
+    XCTAssertFalse(engine.didJoin)
+    XCTAssertTrue(engine.joinAndStartContexts.isEmpty)
+    XCTAssertEqual(coordinator.phase, .idle)
+    XCTAssertEqual(coordinator.joinRefusal, .definitionNotEligible)
+    XCTAssertEqual(refusalLines, [
+      "join_refused outcome=rejected_definition_not_eligible reason=event_not_active"
+    ])
+  }
+
+  func testRenderedNearbyActionFailsClosedWhenCandidateExpiresDuringPermissionWait() async throws {
     var nowEpochMillis: Int64 = 1_800_000_000_000
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .answersLate
@@ -928,9 +1099,39 @@ final class SensingCoordinatorTests: XCTestCase {
     coordinator.refreshNearbyEventDiscovery()
     XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 0)
     engine.grantHeldPermissionRequest()
-    try? await Task.sleep(nanoseconds: 20_000_000)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
 
     XCTAssertFalse(engine.didJoin)
+    XCTAssertEqual(coordinator.joinRefusal, .definitionNotEligible)
+  }
+
+  func testNearbyJoinRefusesExpiredSourceBeforeScheduledRefreshRuns() async throws {
+    let boundary: Int64 = 1_800_000_000_000
+    var now = boundary - 300_000
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .answersLate
+    let store = makeNearbyDiscoveryStore(observedAtEpochMillis: now)
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine,
+      nearbyDiscoveryStore: store, nearbyDiscoveryClock: { now }
+    )
+    coordinator.useDemoEventMode = false
+    defer { coordinator.reset() }
+    let action = try XCTUnwrap(NearbyEventCardListPresentation(
+      candidates: coordinator.nearbyEventCandidates, nowEpochSeconds: now / 1_000
+    ).cards.first?.joinActionEventCodeHashHex)
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateAt(index: 0)?.receiverState, .REGISTRY_VERIFIED)
+
+    coordinator.joinNearbyEvent(eventCodeHashHex: action)
+    XCTAssertTrue(engine.isHoldingPermissionRequest)
+    now = boundary
+    // The permission callback may reach MainActor before the queued expiry
+    // task. Issuance must apply the current source TTL in that ordering too.
+    engine.grantHeldPermissionRequest()
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+
+    XCTAssertFalse(engine.didJoin)
+    XCTAssertEqual(engine.joinAndStartContexts.count, 0)
     XCTAssertEqual(coordinator.joinRefusal, .definitionNotEligible)
   }
 
@@ -960,7 +1161,7 @@ final class SensingCoordinatorTests: XCTestCase {
     coordinator.joinNearbyEvent(eventCodeHashHex: renderedActionHash)
     XCTAssertTrue(engine.isHoldingPermissionRequest)
     engine.grantHeldPermissionRequest()
-    try? await Task.sleep(nanoseconds: 20_000_000)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
 
     XCTAssertFalse(engine.didJoin)
     XCTAssertEqual(engine.joinAndStartContexts.count, 0)
@@ -987,10 +1188,90 @@ final class SensingCoordinatorTests: XCTestCase {
     )
 
     coordinator.joinNearbyEvent(eventCodeHashHex: try XCTUnwrap(card.joinActionEventCodeHashHex))
-    try await Task.sleep(nanoseconds: 20_000_000)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
 
     XCTAssertEqual(engine.joinAndStartContexts.count, 1)
     XCTAssertEqual(engine.joinedCodes, [nearbyVectorEventIdHex])
+  }
+
+  private func waitForNearbyJoinToSettle(
+    _ coordinator: SensingCoordinator,
+    engine: RecordingEventJoinControl
+  ) async throws {
+    // .sensing is published before the permission callback. Observe either
+    // completed admission at the engine or refusal returning to .idle.
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      !engine.joinAndStartContexts.isEmpty || coordinator.phase == .idle
+    }
+    XCTAssertTrue(
+      settled,
+      "nearby join did not settle (phase \(coordinator.phase), refusal \(String(describing: coordinator.joinRefusal)))"
+    )
+  }
+
+  private func makeStandbyApp(
+    store: ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventDiscoveryStore,
+    clock: @escaping () -> Int64
+  ) -> (AppCoordinator, SensingCoordinator) {
+    let sensing = makeIsolatedSensingCoordinator(
+      for: self,
+      eventJoinControl: RecordingEventJoinControl(),
+      nearbyDiscoveryStore: store,
+      nearbyDiscoveryClock: clock
+    )
+    sensing.useDemoEventMode = false
+    let defaults = UserDefaults(suiteName: "SensingCoordinatorTests.standby.\(UUID().uuidString)")!
+    let app = AppCoordinator(sensingCoordinator: sensing, registryClient: nil, userDefaults: defaults)
+    app.screen = .home
+    return (app, sensing)
+  }
+
+  /// The code-entry timer follows joinability, not the candidate count: the
+  /// count stays 1 while a verified definition expires and comes back.
+  func testStandbyTimerFollowsJoinabilityWhileTheCandidateCountIsUnchanged() {
+    let validUntilEpochSeconds: Int64 = 1_800_000_000
+    var nowEpochMillis = (validUntilEpochSeconds - 30) * 1_000
+    let store = makeNearbyDiscoveryStore(
+      observedAtEpochMillis: nowEpochMillis,
+      validFromEpochSeconds: validUntilEpochSeconds - 60,
+      validUntilEpochSeconds: validUntilEpochSeconds
+    )
+    let (app, sensing) = makeStandbyApp(store: store, clock: { nowEpochMillis })
+
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+    XCTAssertEqual(sensing.nearbyEventCandidates.candidateCount, 1)
+    XCTAssertNil(app.homeStandby.listeningStartedAt, "a joinable candidate stops the timer")
+
+    nowEpochMillis = (validUntilEpochSeconds + 10) * 1_000
+    sensing.refreshNearbyEventDiscovery()
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+    XCTAssertEqual(sensing.nearbyEventCandidates.candidateCount, 1)
+    XCTAssertNotNil(app.homeStandby.listeningStartedAt, "an expired definition restarts the timer")
+
+    nowEpochMillis = (validUntilEpochSeconds - 30) * 1_000
+    sensing.refreshNearbyEventDiscovery()
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+    XCTAssertNil(app.homeStandby.listeningStartedAt, "becoming joinable again stops the timer")
+  }
+
+  func testUnverifiedCandidateDoesNotStopTheStandbyTimer() {
+    let store = ExportedKotlinPackages.org.levarac.parallax.discovery.createNearbyEventDiscoveryStore()
+    _ = ExportedKotlinPackages.org.levarac.parallax.discovery.recordNearbyEventHintFromHex(
+      store: store,
+      peripheralId: "peripheral-unresolved",
+      eventDisplayName: "Unverified beacon",
+      eventCodeHashHex: "0102030405060708",
+      censusHex: nil,
+      additionalNamesOmitted: false,
+      additionalEventsOmitted: false,
+      observedAtEpochMillis: 1_800_000_000_000
+    )
+    let (app, sensing) = makeStandbyApp(store: store, clock: { 1_800_000_000_000 })
+
+    app.updateHomeStandby(isVisible: true, isSceneActive: true)
+
+    XCTAssertEqual(sensing.nearbyEventCandidates.candidateCount, 1)
+    XCTAssertNotNil(app.homeStandby.listeningStartedAt)
   }
 
   func testDefinitionExpiryPublishesADisabledProjectionBeforeSourceTTL() async throws {
@@ -1015,12 +1296,14 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertEqual(initial.joinActionEventCodeHashHex, nearbyVectorHashHex)
 
     coordinator.refreshNearbyEventDiscovery()
-    let expiryPublished = expectation(description: "definition expiry republishes nearby projection")
+    var expiryPublications = 0
     let publication = coordinator.$nearbyEventCandidates.dropFirst().sink { _ in
-      expiryPublished.fulfill()
+      expiryPublications += 1
     }
     nowEpochMillis += 100
-    await fulfillment(of: [expiryPublished], timeout: 1)
+    let updated = try await SubmissionTestWait.until(timeout: 1) { expiryPublications > 0 }
+    XCTAssertTrue(updated, "definition expiry republishes nearby projection")
+    XCTAssertEqual(expiryPublications, 1)
     publication.cancel()
 
     let expired = try XCTUnwrap(
@@ -1428,7 +1711,7 @@ final class SensingCoordinatorTests: XCTestCase {
 
     coordinator.startNearbyEventDiscovery()
     coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
-    try await Task.sleep(nanoseconds: 20_000_000)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
 
     XCTAssertTrue(
       lines.contains(
@@ -1437,6 +1720,51 @@ final class SensingCoordinatorTests: XCTestCase {
       ),
       "diagnostic lines: \(lines)"
     )
+  }
+
+  func testNearbyJoinLogsPermissionRefusalBeforeASuccessfulRetry() async throws {
+    for (canScan, canAdvertise) in [(false, false), (false, true), (true, false)] {
+      let engine = RecordingEventJoinControl()
+      engine.permissionOutcome = .reports(canScan: canScan, canAdvertise: canAdvertise)
+      var lines: [String] = []
+      let coordinator = makeIsolatedSensingCoordinator(
+        for: self,
+        eventJoinControl: engine,
+        nearbyDiscoveryStore: makeNearbyDiscoveryStore(),
+        nearbyDiscoveryClock: { 1_800_000_000_000 },
+        joinDiagnosticLog: { lines.append($0) }
+      )
+      coordinator.useDemoEventMode = false
+
+      coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
+      try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+
+      XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
+      XCTAssertEqual(coordinator.phase, .idle)
+      XCTAssertFalse(engine.didJoin)
+      XCTAssertEqual(lines, [
+        "join_stage event_id=unknown stage=admission outcome=rejected_permission_denied " +
+          "attempt=none retry_at_epoch_ms=none"
+      ])
+
+      engine.permissionOutcome = .granted
+      coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
+      try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+
+      XCTAssertEqual(engine.requestJoinPermissionsCallCount, 2)
+      XCTAssertEqual(engine.joinAndStartContexts.count, 1)
+      XCTAssertEqual(coordinator.phase, .sensing)
+      // A granted retry refreshes candidates before admission. This fixture has
+      // no registry client, so the refresh reports that missing dependency.
+      XCTAssertEqual(lines, [
+        "join_stage event_id=unknown stage=admission outcome=rejected_permission_denied " +
+          "attempt=none retry_at_epoch_ms=none",
+        "join_stage event_id=unknown stage=registry_resolution outcome=rejected_no_registry " +
+          "attempt=none retry_at_epoch_ms=none",
+        "join_stage event_id=5d5891b9 stage=admission outcome=admitted " +
+          "attempt=none retry_at_epoch_ms=none"
+      ])
+    }
   }
 
   func testJoinDiagnosticsRejectMalformedIdentifiersAndKeepReceiptFieldsPrivate() {
@@ -1457,6 +1785,103 @@ final class SensingCoordinatorTests: XCTestCase {
       "join_stage event_id=unknown stage=registry_resolution outcome=rejected_no_registry " +
         "attempt=none retry_at_epoch_ms=none"
     ])
+  }
+
+  func testVerifiedNearbyEvidenceSurvivesAnEninBoundaryWithoutAnotherRead() throws {
+    let boundary: Int64 = 1_800_000_000_000
+    var now = boundary - 1_000
+    let registry = FakeEventJoinRegistry()
+    let store = makeNearbyDiscoveryStore(observedAtEpochMillis: now)
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinRegistry: registry,
+      nearbyDiscoveryStore: store, nearbyDiscoveryClock: { now }
+    )
+    defer { coordinator.reset() }
+
+    for instant in [boundary - 1, boundary, boundary + 1, boundary + 20_000] {
+      now = instant
+      coordinator.refreshNearbyEventDiscovery()
+      let candidate = try XCTUnwrap(coordinator.nearbyEventCandidates.candidateAt(index: 0))
+      XCTAssertEqual(candidate.receiverState, .REGISTRY_VERIFIED)
+      XCTAssertEqual(candidate.registryStatus, .REGISTERED_VIA_OPERATOR_LOOKUP)
+      let card = try XCTUnwrap(NearbyEventCardListPresentation(
+        candidates: coordinator.nearbyEventCandidates, nowEpochSeconds: now / 1_000
+      ).cards.first)
+      XCTAssertEqual(card.joinActionEventCodeHashHex, nearbyVectorHashHex)
+      XCTAssertEqual(card.eventIdHex, nearbyVectorEventIdHex)
+    }
+    XCTAssertTrue(registry.requestedEventIdHexes.isEmpty)
+  }
+
+  func testRetryDueAtAnEninBoundaryStartsAtThatBoundaryAndRemainsUnverified() async throws {
+    let boundary: Int64 = 1_800_000_000_000
+    var now = boundary - 5_000
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .readFails(errorCode: nil)
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinRegistry: registry, nearbyDiscoveryClock: { now },
+      joinDiagnosticLog: { lines.append($0) }
+    )
+    defer { coordinator.reset() }
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "boundary-source", eventDisplayName: "Example event",
+      eventCodeHash: Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc]),
+      rawContainer: Self.envelopeContainer,
+      verifiedEventIdHex: "0x" + String(repeating: "01", count: 32),
+      registryAgreement: { _ in true }
+    )
+    try await waitForRegistryResolution(attempt: 1, diagnostics: { lines })
+    XCTAssertEqual(lines.filter { $0.contains("outcome=rejected_verification_unavailable attempt=1 ") }.count, 1,
+                   "first failure publishes its retry deadline: \(lines)")
+    XCTAssertEqual(registry.requestedEventIdHexes.count, 1)
+    XCTAssertEqual(coordinator.nearbyEventCandidates.nextRegistryRetryAtEpochMillis, boundary)
+
+    now = boundary - 1
+    coordinator.refreshNearbyEventDiscovery()
+    XCTAssertEqual(registry.requestedEventIdHexes.count, 1)
+    now = boundary
+    coordinator.refreshNearbyEventDiscovery()
+    try await waitForRegistryResolution(attempt: 2, diagnostics: { lines })
+    XCTAssertEqual(lines.filter { $0.contains("outcome=rejected_verification_unavailable attempt=2 ") }.count, 1,
+                   "boundary retry publishes its failure: \(lines)")
+    XCTAssertEqual(registry.requestedEventIdHexes.count, 2)
+    XCTAssertEqual(coordinator.nearbyEventCandidates.nextRegistryRetryAtEpochMillis, boundary + 30_000)
+    XCTAssertNil(NearbyEventCardListPresentation(
+      candidates: coordinator.nearbyEventCandidates, nowEpochSeconds: now / 1_000
+    ).cards.first?.joinActionEventCodeHashHex)
+    XCTAssertNotEqual(coordinator.nearbyEventCandidates.candidateAt(index: 0)?.receiverState, .REGISTRY_VERIFIED)
+  }
+
+  func testExpiredDiscoverySourceCannotBeRestoredByItsLateDefinitionRead() async {
+    var now: Int64 = 1_800_000_000_000
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .holds
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinRegistry: registry, nearbyDiscoveryClock: { now }
+    )
+    defer { coordinator.reset() }
+    let eventId = "0x" + String(repeating: "01", count: 32)
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "expired-source", eventDisplayName: "Example event",
+      eventCodeHash: Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc]),
+      rawContainer: Self.envelopeContainer, verifiedEventIdHex: eventId,
+      registryAgreement: { _ in true }
+    )
+    XCTAssertTrue(registry.isHoldingRead)
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 1)
+    now += 300_000
+    coordinator.refreshNearbyEventDiscovery()
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 0)
+
+    registry.answerHeldRead(with: FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: eventId, nowEpochSeconds: now / 1_000,
+      eventCodeHashHex: "6c86c6aac5fb24bc"
+    ))
+    for _ in 0..<10 { await Task.yield() }
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 0)
+    XCTAssertEqual(coordinator.phase, .idle)
+    XCTAssertNil(coordinator.joinedEventCode)
   }
 
   func testRegistryFailureLogsRetryDeadlineAndRetriesWhenTheClockReachesIt() async throws {
@@ -1482,7 +1907,7 @@ final class SensingCoordinatorTests: XCTestCase {
       registryAgreement: { _ in true },
       observedAtEpochMillis: nowEpochMillis
     )
-    try await Task.sleep(nanoseconds: 20_000_000)
+    try await waitForRegistryResolution(attempt: 1, diagnostics: { lines })
 
     XCTAssertEqual(registry.requestedEventIdHexes, ["0x\(eventIdHex)"])
     XCTAssertTrue(
@@ -1496,7 +1921,7 @@ final class SensingCoordinatorTests: XCTestCase {
 
     nowEpochMillis += 5_000
     coordinator.refreshNearbyEventDiscovery()
-    try await Task.sleep(nanoseconds: 20_000_000)
+    try await waitForRegistryResolution(attempt: 2, diagnostics: { lines })
 
     XCTAssertEqual(
       registry.requestedEventIdHexes,
@@ -1527,6 +1952,16 @@ final class SensingCoordinatorTests: XCTestCase {
   // The values handed to barnard's `registryAgreement` decide whether a
   // candidate is promoted at all, so every rule that builds them is asserted
   // here. Mirrors Android's `barnardIsAskedWithTheDefinitionThisHostRead`.
+
+  private func waitForRegistryResolution(attempt: Int, diagnostics: () -> [String]) async throws {
+    let stage = "stage=registry_resolution outcome="
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      diagnostics().contains { line in
+        line.contains(stage) && !line.contains(stage + "started ") && line.contains(" attempt=\(attempt) ")
+      }
+    }
+    XCTAssertTrue(settled, "registry resolution \(attempt) did not settle: \(diagnostics())")
+  }
 
   func testOpenDefinitionMapsToJoinModeZeroAndCarriesEveryFieldThrough() throws {
     let definition = try XCTUnwrap(
@@ -1706,8 +2141,15 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     let failure = OwnerKeyOperationFailure.unavailable
 
     XCTAssertEqual(failure.id, "owner-key-unavailable")
-    XCTAssertEqual(failure.title, "Proof key is unavailable")
-    XCTAssertTrue(failure.message.contains("operations are paused"))
+    XCTAssertEqual(
+      failure.title, "Signing key is unavailable",
+      "Unavailable-key title must name the signing key"
+    )
+    XCTAssertEqual(
+      failure.message,
+      "beid could not access the key used to sign records. Operations that need this key are paused. Try again when your device is available.",
+      "Unavailable-key message must preserve the broader operation pause"
+    )
     XCTAssertNotEqual(failure.title, OwnerKeyRestorationNotice.identityWasReset.title)
   }
 
@@ -1757,10 +2199,14 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     )
 
     XCTAssertEqual(notice, .identityWasReset)
-    XCTAssertEqual(notice?.title, "Proof identity was reset")
+    XCTAssertEqual(
+      notice?.title, "Signing identity was reset",
+      "Identity-reset title must name the signing identity"
+    )
     XCTAssertEqual(
       notice?.message,
-      "beid could not restore the identity this device used to sign proofs, so it created a new one. This device can no longer use the previous identity."
+      "beid could not restore the identity this device used to sign records, so it created a new one. This device can no longer use the previous identity.",
+      "Identity-reset message must retain the previous-identity limitation"
     )
   }
 
@@ -1771,10 +2217,14 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     )
 
     XCTAssertEqual(notice, .savedRecordsUsePreviousIdentity)
-    XCTAssertEqual(notice?.title, "Some proof records use a previous identity")
+    XCTAssertEqual(
+      notice?.title, "Some records use a previous signing identity",
+      "Saved-record mismatch title must name the previous signing identity"
+    )
     XCTAssertEqual(
       notice?.message,
-      "Some saved proof records were created with a different identity. They still exist, but this device can no longer sign as that identity."
+      "Some saved records were created with a different signing identity. They still exist, but this device can no longer sign as that identity.",
+      "Saved-record mismatch message must retain the records and signing limitation"
     )
   }
 
@@ -1785,10 +2235,14 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     )
 
     XCTAssertEqual(notice, .identityWasResetWithSavedRecords)
-    XCTAssertEqual(notice?.title, "Proof identity could not be restored")
+    XCTAssertEqual(
+      notice?.title, "Signing identity could not be restored",
+      "Combined-reset title must name the signing identity"
+    )
     XCTAssertEqual(
       notice?.message,
-      "beid created a new identity because the saved one could not be restored. Some saved proof records still refer to the previous identity; they still exist, but this device can no longer sign as that identity."
+      "beid created a new signing identity because the saved one could not be restored. Some saved records still refer to the previous identity; they still exist, but this device can no longer sign as that identity.",
+      "Combined-reset message must retain both replacement and saved-record consequences"
     )
   }
 
@@ -1937,7 +2391,8 @@ private final class DiscoveryIsolationReportRuntimeSpy: WindowReportSubmissionRu
     enin: Int,
     peerRpids: Set<String>,
     reporterRpid: String?,
-    participantCommitment: Data?
+    participantCommitment: Data?,
+    eventSigningPublicKey: Data?
   ) {
     captureCalls += 1
   }

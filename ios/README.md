@@ -1,6 +1,6 @@
-# beid — native iOS (first slice)
+# beid — native iOS
 
-First slice of the native (Flutter-free) beid iOS app. SwiftUI, XcodeGen,
+The native beid iOS app uses SwiftUI and XcodeGen, and
 consumes the [levarac/barnard](https://github.com/levarac/barnard) BLE SDK.
 
 ## Build & run
@@ -19,10 +19,8 @@ curl -sSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 30 \
 unzip -q "$XCODEGEN_TMP/xcodegen.zip" -d "$XCODEGEN_TMP"
 export PATH="$XCODEGEN_TMP/xcodegen/bin:$PATH"
 test "$(xcodegen --version | awk '{print $2}')" = "$XCODEGEN_VERSION"
-cd ios
-xcodegen generate
-open Beid.xcodeproj
-cd ..
+scripts/xcodegen_generate_checked.sh
+open ios/Beid.xcodeproj
 ```
 
 `project.yml` is the source of truth, but `Beid.xcodeproj` is committed for
@@ -119,16 +117,16 @@ preserved. Choosing `--keep-simulator-state` is explicit acknowledgment that
 existing app state may contaminate the result; use `--erase-simulator` before
 interpreting a failure.
 
-Deployment target is iOS 17.0 (bumped from the barnard example's 16.0 —
-`navigationDestination(item:)` for the item-detail push requires it).
+Deployment target is iOS 26.0 (see `ios/project.yml`).
 
 ## Barnard SDK dependency
 
 `project.yml` consumes
 [`levarac/barnard`](https://github.com/levarac/barnard) as a remote SwiftPM
-package pinned to the exact `0.3.0` release. The committed
+package pinned to the exact `0.10.0` release. The committed
 `Package.resolved` records the release's precise revision for reproducible
-builds. Verified 2026-08-07 against `project.yml` and `Package.resolved`.
+builds. The pinned version agrees in `project.yml` and
+`Beid.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
 
 Historically, beid copied barnard's Swift package into the repository because
 barnard did not have a root `Package.swift`, which SwiftPM requires for a
@@ -138,40 +136,32 @@ manifest and published the `v0.1.0` tag.
 
 For local barnard development, drag a local `barnard` checkout into Xcode to
 create a package override, or temporarily point `project.yml` at a local
-`path:` and re-run `xcodegen generate`; do not commit the override.
+`path:` and re-run `scripts/xcodegen_generate_checked.sh` from the repository
+root; do not commit the override.
 
 ## Onboarding flag
 
-Resolved 2026-07-26: the default entry flow is event-first (`guestFirst`).
-Wallet connect and binding happen after event confirmation, not at Welcome —
-see `docs/specs/onboarding-redesign.md`. Both orders remain implemented
-behind a single flag so `walletFirst` stays flippable for demos:
+`OnboardingMode` retains its legacy values for compatibility. Both values
+now follow Welcome → Bluetooth permission → Now. Changing the flag does
+not introduce a wallet step or a recording-time binding sheet:
 
 ```swift
 // Beid/Models/OnboardingMode.swift
-static let current: OnboardingMode = .guestFirst  // or .walletFirst
+static let current: OnboardingMode = .guestFirst
 ```
 
-- `.walletFirst`: Welcome → Connect Wallet → Bluetooth permission → home,
-  with manual event-code entry as the wallet-optional secondary path.
-- `.guestFirst` (default): Welcome → Bluetooth permission → home, with wallet
-  connect deferred to the Account sheet.
-
-Flip the flag and rebuild to demo the other order — `OnboardingFlagTests`
-exercises both branches (the inapplicable one self-skips via `XCTSkip`
-rather than being commented out, so both stay compiled and typo-checked).
-
-The wallet step uses a direct app-to-app wallet connection (MetaMask) — see
-"WalletConnect" below.
+`OnboardingFlagTests` checks the Bluetooth entry and legacy return routes.
+Mode-specific compatibility tests remain compiled; an inapplicable mode
+self-skips via `XCTSkip`. Existing wallet bindings and connector support
+remain available to legacy record handling.
 
 ## WalletConnect
 
-`WalletConnectView` (onboarding) and the Account sheet's "Connect Wallet"
-action both use `WalletConnectPairingView`
-(`Beid/Views/WalletConnectView.swift`), which drives a `WalletConnector`:
-`MetaMaskConnector` wraps MetaMask's direct app-to-app mobile SDK. The
-selected connector is retained by `AppCoordinator`, so proof signing uses
-the same session that supplied the connected address.
+v1.1 has no wallet-connect entry in onboarding or the Account sheet. The
+unused pairing view and its previews have been removed. `WalletConnector`,
+`MetaMaskConnector`, and their tests remain for legacy record handling and
+compatibility. The connector history and SDK notes below describe that
+retained support, not a shipping v1.1 wallet flow.
 
 WalletConnect (Reown) — a relay-based pairing SDK that was beid's original
 third wallet option — was removed entirely (gh#250, DECISIONS 2026-08-20):
@@ -232,21 +222,17 @@ tests cover an absent MetaMask installation, disconnect cleanup despite stale
 SDK state, and a late connect response after cancellation.
 
 `cancelPendingOperation()` (dispatch#26 condition 3) is a separate, lighter
-primitive from `disconnect()`: it is what Cancel/Try Again/Start Over in
+primitive from `disconnect()`: it is what Cancel/Try again/Start Over in
 onboarding, the Account sheet, and the connect+binding interstitial call, and
 it leaves the wallet SDK's own persisted session and the cached
 `WalletHintStore` hint alone. `disconnect()` is reserved for the explicit
 "Disconnect Wallet" action — it is the one that tears down both.
 
-**Still requires a physical-device E2E, and it is a release gate, not a
-nice-to-have:** install a current MetaMask Mobile build and a beid build,
-then verify connect → `personal_sign` → automatic return to beid, including
-MetaMask and beid cold starts. The Simulator cannot settle this because it
-does not provide the installed-wallet round trip. The procedure lives in
-`docs/field-test-procedure.md`; per DECISIONS 2026-08-21, if that
-verification fails, the promotion to Release reverts — see the note above
-on what that means for wallet-connect availability now that Coinbase
-Wallet is gone.
+Before restoring any wallet UI, its physical-device E2E would need to verify
+connect → `personal_sign` → return to beid, including MetaMask and beid cold
+starts. The Simulator cannot settle the installed-wallet round trip. The
+historical procedure lives in `docs/field-test-procedure.md`; v1.1 ships no
+wallet flow to validate.
 
 ## DemoEvent mode
 
@@ -298,9 +284,8 @@ cards or text-only stand-ins.
 
 `05 Sensing → 06a Event Found → 06b Recording`. The proof lands in
 `ProofStore` when recording starts. Recording stays live as the peer count
-grows. On confirmed stop, successful finalization shows 06 Sealed; DONE
-advances to persistent 07 Proof Collected, whose View collection action
-returns to 04 home.
+grows. On confirmed stop, successful finalization shows 06 Sealed. Done
+returns to Now with discovery held. The saved Record is available in Records.
 
 Release configurations, including TestFlight and App Store archives, always
 report `useDemoEventMode == false` and ignore attempts to enable it. A future
@@ -309,21 +294,30 @@ reviewed release mechanism. Walkthroughs run from Debug builds, including on
 the Simulator, remain available without letting fabricated proof data enter
 the shipping sensing path.
 
-The collection home's “Sense Event” action starts a discovery-only Barnard
-scan while the full-screen `ScanFlowView` is in its pre-join state. This uses
-`startScan()` / `stopScan()` rather than joining or starting automatic
-operation: the flow stops only the scan it owns, and a successful verified
-join transfers cleanly into automatic operation. After beid#410,
-`AppCoordinator.startScan()` had called `startSensing()` with no selected
-event; the new registry gate correctly started nothing, so the action had
-become a no-op. Discovery-only scanning restores the button's intended
-walk-up meaning and feeds the existing shared discovery, deduplication,
-expiry, and registry-promotion pipeline. Nearby cards then issue a fresh
-`RegistryVerifiedJoinContext` from the current candidate snapshot at tap time;
-manual event-code entry remains available as the operator-lookup rescue path.
-Simulator Debug continues into the scripted DemoEvent from this entry point,
-because it has no BLE radio; that exception never calls Barnard and does not
-exist in Release builds.
+There is no “Sense Event” button in this version. The Now tab starts a
+discovery-only Barnard scan by itself: while Now is on screen, no session is
+active and Bluetooth is on, `AppCoordinator.updateHomeStandby` calls
+`SensingCoordinator.startHomeStandbyDiscovery()`, which reaches
+`startNearbyEventDiscovery()`. That is `EventJoinControlling.startDiscoveryScan()`
+/ `stopDiscoveryScan()` (Barnard's `startScan()` / `stopScan()`), not joining or
+starting automatic operation: the flow stops only the scan it owns, and a
+successful verified join transfers cleanly into automatic operation. The
+user-facing entry is Now itself, which reads “Listening.” and, after about 30
+seconds without a joinable event, “Not found yet.” with an “Enter event code”
+button; Account > “Join event” opens the same code entry while no session is
+active. `AppCoordinator.startScan()` ends in the same
+`startNearbyEventDiscovery()`; its only caller is `joinDemoEventFromHome()`, the
+demo event's JOIN control, which exists only in demo mode and never in Release
+builds. After beid#410 a `startScan()` that called `startSensing()` with no
+selected event started nothing, because the registry gate correctly refused,
+which is why the old “Sense Event” action had become a no-op; discovery-only
+scanning restores the walk-up meaning and feeds the existing shared discovery,
+deduplication, expiry, and registry-promotion pipeline. Nearby cards then issue
+a fresh `RegistryVerifiedJoinContext` from the current candidate snapshot at tap
+time; manual event-code entry remains available as the operator-lookup rescue
+path. Simulator Debug continues into the scripted DemoEvent from the demo
+event's JOIN, because it has no BLE radio; that exception never calls Barnard
+and does not exist in Release builds.
 
 When demo mode is off — including in every Release build — `startSensing()`
 instead asks for permissions and then, only if this host's own registry read
@@ -339,12 +333,11 @@ not a `BarnardIdentity`; the production initializer injects
 `BarnardSensingCryptography`. When an event is found, the coordinator obtains
 the per-event signing public key through `eventSigningPublicKey(eventCode:)`,
 whose production adapter forwards to
-`BarnardIdentity.signingPublicKey(eventCode:)`. Real BLE detections currently
-transition `.sensing → .eventFound` on the first detection, count distinct
-**devices**, and move to `.recording` when
-`BeidConfig.eventConfirmThreshold` is reached. That threshold is an app-wide
-constant today rather than an organizer-provided event setting; see "What's
-stubbed".
+`BarnardIdentity.signingPublicKey(eventCode:)`. On iOS the first BLE detection of another
+participant using the same event code moves the app directly from
+`.sensing` to `.recording`. A phone alone keeps sensing. A higher DEBUG
+threshold exercises the intermediate `.eventFound` phase before recording.
+The threshold is fixed for all events on this build.
 
 Devices are counted by `detectedDisplayId`, not by the proximity identifier
 the detection also carries. The proximity identifier rotates every ENIN
@@ -361,24 +354,15 @@ surfaced separately as `SensingCoordinator.unidentifiedRpidCount`.
 
 **Confirming an event and counting devices are deliberately two different
 questions.** `eventConfirmThreshold` decides only whether to *start
-recording*; it asserts nothing. The assertions live in the per-window
-reports, each of which records exactly who was present together in that
-window, independently of how confirmation was reached. That separation is
-what makes the gate safe to satisfy two ways:
+recording*; it asserts nothing. Each signed window reports the identifiers
+this phone detected. A public mutual relation requires both devices to report
+each other in the same event, definition and time window. A local Record can
+therefore exist when only one phone detected the other.
 
-- **Co-presence** — enough distinct proximity identifiers **within the
-  current ENIN window**. Needs no display id, so a total B003 outage cannot
-  stop a real event from being recorded. Sound for the same reason
-  `WindowReport.peerCount` is: identifiers do not rotate inside a window.
-- **Distinct devices** — `devicesVerified` reaching the threshold. Covers
-  sparse-but-real settings the first arm alone would decline to record: a
-  hallway, a booth, an arrival trickle, where three real devices pass by one
-  at a time and never overlap.
-
-Neither arm accumulates: the window set is cleared at every boundary, and the
-device count is keyed on the non-rotating display id. **A single lingering
-device satisfies neither**, however long it stays — that is the property this
-whole change exists to establish.
+The gate can count distinct rotating identifiers within one window, including
+peers without a readable display ID. It can also count stable, event-scoped
+display IDs across the session. When a test requires multiple peers, one
+lingering device still counts only once across windows.
 
 If every display-id read fails, the session still records, with
 `devicesVerified` at 0 and `unidentifiedRpidCount` above 0. The proof then
@@ -398,25 +382,23 @@ pause-and-resume scenario. It remains reachable manually through
 `SensingCoordinator.simulateSignalLost()`, exposed as a "Simulate Signal
 Lost" button on the Recording screen while in DemoEvent mode.
 
-## What's stubbed / out of scope for this slice
+## Runtime boundaries and remaining gaps
 
-- **Wallet**: direct app-to-app connect/sign for MetaMask is wired (see
-  "WalletConnect" above). Its real-device round trip has never been
-  verified at all — see "MetaMask connector" above and
-  `docs/field-test-procedure.md`. Once a
-  wallet is connected, Item Detail's `ProofSignatureControlsView` calls
-  `AppCoordinator.signProof(_:)`, which builds a `SignaturePayload`, hashes
-  its canonical JSON with `signingDigestHex()`, requests `personal_sign`
-  through the selected `WalletConnector`, and persists the returned
-  `SignatureRecord` in the proof's `signatureState`. This is the
-  **PROVISIONAL local convenience signature** defined in
-  `ProofSignature.swift`: it is not the protocol's self-proof, does not
-  prove physical attendance by itself, and no backend or verifier may
-  depend on its payload.
-- **Chain**: no on-chain calls anywhere (`BarnardIdentity.proveRpidOwnership`
-  is available in the barnard SDK but not called from the app in this
-  slice).
-- **Server**: no backend calls. Proofs are local-only.
+- **Wallet**: v1.1 exposes no wallet-connect or wallet-signing UI. The
+  connector, `AppCoordinator.signProof(_:)`, and legacy signature models
+  remain for compatibility and tests (see "WalletConnect" above). The
+  **PROVISIONAL local convenience signature** in `ProofSignature.swift`
+  is not the protocol's self-proof, does not prove physical attendance by
+  itself, and no backend or verifier may depend on its payload.
+- **Registry and reporting**: joining uses the configured registry and
+  operator lookup services. `ReportSubmissionRuntime` queues eligible signed
+  observations, submits them to the event's operator, and retains submission
+  state locally. It is constructed only when `BeidReportSubmissionEnabled`
+  is enabled and a definition provider exists. In `project.yml`, the default
+  `BEID_REPORT_SUBMISSION_ENABLED` build setting is `YES` for `Beid` and
+  `NO` for `BeidLab`; both targets expand that setting into the Info.plist
+  flag. A saved record does not by
+  itself establish receipt, inclusion, or third-party verification.
 - **Event-specific verification policy**: distinct-device counting and the
   app-wide `BeidConfig.eventConfirmThreshold` gate run on-device, but an
   organizer-provided per-event threshold is not wired yet.
@@ -430,7 +412,8 @@ Lost" button on the Recording screen while in DemoEvent mode.
 
 ## Local persistence
 
-The iOS app currently has five on-disk stores in its Documents directory:
+The iOS app uses native JSON files and the shared ledger snapshot rather
+than SwiftData. Its Documents stores include:
 
 - `proofs.json` — collected `Proof` values (`ProofStore`).
 - `window-reports.json` — durable native observations written before a
@@ -440,28 +423,43 @@ The iOS app currently has five on-disk stores in its Documents directory:
 - `binding-records-v2.json` — wallet/event binding records
   (`BindingRecordStore`).
 - `self-proofs.json` — owner-key-signed self-proofs (`SelfProofStore`).
+- `self-proof-checkpoint.json` — recoverable self-proof state
+  (`SelfProofCheckpointStore`).
+- `report-submissions.json` — durable submission records, with
+  `report-submissions.pending.json` for pending captures and
+  `report-submissions.exclusions.json` for exclusions (`ReportSubmissionStore`).
+- `report-proof-links.json` — durable window-to-record links, excluded from
+  backup (`ReportProofLinkStore`).
+- `session-aggregate-snapshots.json` — saved session aggregates
+  (`SessionAggregateSnapshotStore`).
+- `venue-device-assignments.json` — saved venue-device assignments
+  (`VenueDeviceAssignmentStore`).
+- `venue-public-artifact.json` — saved public bundle/handoff bytes and acquisition inputs
+  (`VenuePublicArtifactStore`).
 
-These flat files are used instead of SwiftData. The proof model is still a
-single unordered array with no relationships or migrations; revisit SwiftData
-when queries or relationships grow beyond "show them all, newest first".
+`SigilPresenceStore` separately stores `SigilPresence/sigil-presence.json`
+under Application Support, with that directory excluded from backup. This
+display data is not a submission input.
+
 The shared ledger owns its state transitions and snapshot format, while native
 iOS owns the file location and atomic write. The production
-`SensingCoordinator` uses this runtime. Android has a matching native snapshot
-store and portable-codec tests, but its production flow is still deferred to
-Issue #121.
+`SensingCoordinator` uses this runtime. Android also uses its native
+`UnsentWindowLedgerStore` in production: `WindowObservationAccumulator` writes
+windows and `WindowObservationSubmissionDrain` submits closed windows. The
+records list reads its separate `ProofRecordStore`; it is not a view of the
+unsent ledger.
 
 ## Screens
 
-01 Welcome, 02 Bluetooth permission guide, 03 Bluetooth-off, 04 Collection
-home (+04b empty state), 05 Scan (radar), 06a Event Found, 06b Recording,
-06d Signal Lost, 06 Sealed, 07 Proof Collected, 08 Item Detail, 09 Account sheet
-— plus Connect Wallet and manual Enter
-Event Code screens for the `.walletFirst` onboarding order (not in the
-original 9-screen list).
+`RootView` selects Welcome, event-code entry, Bluetooth permission, denied
+or off guidance, and the home. The home has Now and Records tabs, with
+Account and manual event-code entry presented as sheets. Stored event groups
+open Event Detail; individual records open Record detail (`ItemDetailView`).
 
-All screens use the repository design-system tokens, adaptive layouts, and
-current custom artwork documented in `DESIGN.md`; the original blue-accent
-scaffold is historical, not a current implementation guide.
+The Now flow presents sensing, Event Found, Recording, Signal Lost, stop
+confirmation, and the sealed outcome. These are flow
+states and presentations, not a numbered list of independent root screens.
+Wallet-connect and wallet-signing UI are absent from v1.1.
 
 ## Project layout
 

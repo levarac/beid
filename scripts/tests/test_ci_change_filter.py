@@ -1,14 +1,79 @@
+import json
+import re
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from scripts.ci_change_filter import classify
 
 
 class CIChangeFilterTests(unittest.TestCase):
+    def test_ios_and_shared_build_inputs_do_not_reference_android_app_sources(self):
+        # The independent-path exemption relies on this build-graph boundary.
+        root = Path(__file__).resolve().parents[2]
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "ios", "shared", "scripts",
+                                           "android", ".github/workflows/pr-ci-ios-macos.yml"], cwd=root)
+        suffixes = (".gradle", ".gradle.kts", ".xcconfig", ".pbxproj", ".xcfilelist", ".sh",
+                    "project.yml", "gradle.properties", "Package.swift")
+        repo_path = re.compile(r"(?:android/|(?:\.\./)+)app/src(?:/|[\s'\"),]|$)")
+        offenders = []
+        for raw in tracked.decode().split("\0"):
+            if not raw:
+                continue
+            relevant = (raw.startswith(("ios/", "shared/")) and raw.endswith(suffixes)
+                        or raw in ("android/build.gradle.kts", "android/settings.gradle.kts",
+                                   "android/app/build.gradle.kts", ".github/workflows/pr-ci-ios-macos.yml")
+                        or raw.startswith(("scripts/ios_", "scripts/xcodegen_", "scripts/resolve_kmp_"))
+                        and raw.endswith((".py", ".sh")))
+            if not relevant:
+                continue
+            contents = (root / raw).read_text()
+            if repo_path.search(contents) or (raw.startswith("android/") and "/app/" not in raw
+                                               and re.search(r"\bapp/src/", contents)):
+                offenders.append(raw)
+        self.assertEqual(offenders, [], "Reassess iOS classification and prior-result reuse for Android sources")
+
     def test_docs_only_skips_expensive_lanes_but_keeps_sanity(self):
         self.assertEqual(
             classify(["README.md", "docs/ci.md"]),
             {"android": False, "lint": False, "labcli": False, "sanity": True, "error": False, "ios": False},
         )
+
+    def test_ios_full_mode_output_preserves_deferred_coverage(self):
+        script = Path(__file__).resolve().parents[1] / "ci_change_filter.py"
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "changes.json"
+            full_paths = (
+                "ios/BeidTests/ReportSubmissionOperatorIntegrationTests.swift",
+                "ios/BeidTests/ProductionVenueBundleVerifierTests.swift",
+                "ios/BeidTests/ReportProofLinkContainmentTests.swift",
+                "ios/BeidTests/Support/ReportProofLinkTestSupport.swift",
+                "ios/Beid/Sensing/VenueBundleVerification.swift",
+                "ios/Beid/Persistence/ReportProofLinkStore.swift",
+                "ios/Beid/Navigation/AppCoordinator.swift",
+                "ios/Package.resolved",
+                "shared/src/commonMain/kotlin/org/levarac/parallax/submission/Report.kt",
+            )
+            inputs = [({"files": [name]}, "true") for name in full_paths]
+            inputs.extend([
+                ({"files": ["ios/Beid/Views/WelcomeView.swift"]}, "false"),
+                ({"files": ["ios/BeidUITests/WelcomeUITests.swift"]}, "false"),
+                ({"files": [".github/workflows/pr-ci-ios-macos.yml"]}, "false"),
+                ({"files": ["README.md"]}, "false"),
+                ({"files": ["ios/BeidUITests/WelcomeUITests.swift"], "ios_force_run": True}, "true"),
+                ({"files": ["ios/Beid/Views/../Sensing/Report.swift"]}, "true"),
+                ({"files": []}, "true"),
+                ({"error": "compare failed"}, "true"),
+            ])
+            for payload, expected in inputs:
+                with self.subTest(payload=payload):
+                    source.write_text(json.dumps(payload))
+                    completed = subprocess.run([sys.executable, str(script), "--input", str(source)],
+                                               check=True, capture_output=True, text=True)
+                    outputs = dict(line.split("=", 1) for line in completed.stdout.splitlines())
+                    self.assertEqual(outputs.get("ios_full"), expected)
 
     def test_android_change_runs_android_only(self):
         result = classify(["android/app/src/main/Foo.kt"])

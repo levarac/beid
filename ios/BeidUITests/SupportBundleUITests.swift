@@ -8,17 +8,20 @@ final class SupportBundleUITests: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-beid-ui-test"]
-    app.launch()
-    app.buttons["Get Started"].tap()
-    XCTAssertTrue(app.buttons["Allow Bluetooth"].waitForExistence(timeout: 5))
-    app.buttons["Allow Bluetooth"].tap()
+    app.launchBeid()
+    app.buttons["Continue"].tap()
+    XCTAssertTrue(app.buttons["bluetooth.permission.continue"].waitForExistence(timeout: 5))
+    app.buttons["bluetooth.permission.continue"].tap()
     XCTAssertTrue(app.buttons["home.account"].waitForExistence(timeout: 5))
     app.buttons["home.account"].tap()
-    let share = app.buttons["account.support.share"]
-    XCTAssertTrue(share.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.navigationBars["Account"].buttons["Close"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Connect Wallet"].exists)
+    XCTAssertFalse(app.buttons["Connect with MetaMask"].exists)
+    XCTAssertFalse(app.buttons["Disconnect wallet"].exists)
 
-    // Flat 2b v2: the share row is the Account sheet's last list row, and
-    // the ABOUT footer can cover it while XCTest still reports it hittable.
+    // The pinned version footer can cover the share row while XCTest
+    // still reports it hittable.
+    let share = app.buttons["account.support.share"]
     let list = app.collectionViews.firstMatch
     for _ in 0..<8 where !isUnobstructed(share, in: list, app: app) { list.swipeUp() }
     XCTAssertTrue(isUnobstructed(share, in: list, app: app))
@@ -33,7 +36,7 @@ final class SupportBundleUITests: XCTestCase {
 
   private func isUnobstructed(_ element: XCUIElement, in container: XCUIElement, app: XCUIApplication) -> Bool {
     guard element.exists, container.exists else { return false }
-    let footer = app.buttons["account.version.value"]
+    let footer = app.staticTexts["account.version.value"]
     let visibleBottom = min(
       container.frame.maxY - 60,
       footer.exists ? footer.frame.minY - 8 : container.frame.maxY

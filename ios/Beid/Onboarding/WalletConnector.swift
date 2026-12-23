@@ -12,7 +12,7 @@ enum WalletConnectorUnavailableReason: Equatable {
 /// read from `CachedWalletHint`/`WalletHintStore`. This is the structural
 /// half of dispatch#26 condition 4 (a cached address must never reach a
 /// binding signature): `performBinding`/`completeBinding`'s call site in
-/// `EventBindingSheetView` only ever accepts this type, and nothing in this
+/// The removed binding sheet only ever accepts this type, and nothing in this
 /// codebase converts a `CachedWalletHint`/`String` into one — the memberwise
 /// initializer is `private` to this file, and the only way to construct a
 /// value from any other file is `fromConnectorResult(address:chainId:)`
@@ -68,25 +68,9 @@ enum WalletConnectorError: Error, Equatable {
   case rejected
   case timedOut
   case relayFailure(String)
-  /// An in-flight operation that did not complete while the SDK session was
-  /// deliberately left intact. Both `cancelPendingOperation()` and a newer
-  /// connection attempt superseding an older one produce this result. The
-  /// active gate MUST resolve its `CheckedContinuation` with some value
-  /// before dropping the reference — an unresumed continuation traps on
-  /// deallocation, so the awaiting caller either crashes (debug) or hangs
-  /// forever (release). Of the other three existing cases, none is a
-  /// truthful value to resolve it with: `.rejected` means MetaMask error
-  /// 4001, a wallet-side decline, which never happened; `.notConnected` is
-  /// the literal string `EventBindingSheetView` shows a user ("Wallet not
-  /// connected"), which overclaims — it reads as "your wallet link is
-  /// broken, reconnect from zero," when the SDK session is deliberately
-  /// left intact; `.timedOut` claims a response timer lapsed, which also
-  /// never happened. `.cancelled` is the only honest value available — this
-  /// justifies the case's existence on its own, independent of whether any
-  /// UI path reaches it today. For direct user cancellation, it also
-  /// describes what happened: the user stopped this specific operation from
-  /// beid's own UI (Cancel, Try Again, Start Over) before it reached — or
-  /// heard back from — the wallet.
+  /// The caller cancelled an in-flight operation, or a newer connection or
+  /// signing attempt superseded it. The SDK session stays intact. Resolve the
+  /// pending continuation before releasing the gate so the caller can resume.
   case cancelled
 }
 
@@ -129,7 +113,7 @@ protocol WalletConnector: ObservableObject {
   /// Aborts whatever connect/sign attempt is currently in flight and returns
   /// to `.idle`, without touching the wallet SDK's own persisted session or
   /// `WalletHintStore` (dispatch#26 condition 3). Use this for a user
-  /// cancelling out of beid's own UI (Cancel, Try Again, Start Over) —
+  /// cancelling out of beid's own UI (Cancel, Try again, Start Over) —
   /// reserve `disconnect()` for an explicit "forget this wallet" action.
   func cancelPendingOperation()
   @discardableResult func handle(url: URL) -> Bool

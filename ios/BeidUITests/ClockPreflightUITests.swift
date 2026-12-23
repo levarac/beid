@@ -16,32 +16,32 @@ final class ClockPreflightUITests: XCTestCase {
 
   func testUndeterminableClockRendersItsNoticeOnTheScanScreen() {
     app.launchArguments = ["-beid-ui-test", "-beid-clock-preflight-fixture"]
-    app.launch()
+    app.launchBeid()
 
-    app.buttons["Get Started"].tap()
-    XCTAssertTrue(app.buttons["Allow Bluetooth"].waitForExistence(timeout: 5))
-    app.buttons["Allow Bluetooth"].tap()
+    let getStarted = app.buttons["Continue"]
+    XCTAssertTrue(getStarted.waitForExistence(timeout: 10))
+    getStarted.tap()
+    let allowBluetooth = app.buttons["bluetooth.permission.continue"]
+    XCTAssertTrue(allowBluetooth.waitForExistence(timeout: 10))
+    allowBluetooth.tap()
 
-    let senseEvent = app.buttons["home.scan"]
-    XCTAssertTrue(senseEvent.waitForExistence(timeout: 5))
+    let senseEvent = app.buttons["home.demo.join"]
+    XCTAssertTrue(senseEvent.waitForExistence(timeout: 10))
     senseEvent.tap()
 
     let title = app.staticTexts["Couldn't check this device's clock"]
     XCTAssertTrue(title.waitForExistence(timeout: 10))
-    XCTAssertTrue(
-      app.staticTexts[
-        "beid couldn't compare the clock with the network, so event times can't be trusted yet. Check your connection, then try again."
-      ].exists
-    )
-    XCTAssertTrue(app.buttons["scan.clock-preflight.retry"].exists)
+    // The clock explanation is checked in ClockPreflightTests. The retry action
+    // can be below the visible area of the pre-join screen.
+    app.buttons["scan.clock-preflight.retry"].scrollToHittable(in: app)
     XCTAssertFalse(app.staticTexts["This device's clock is off"].exists)
-    // A notice, not a refusal: code entry stays on the same screen and frame
-    // 05d's Can't join layout is not shown. (This fixture has no nearby event,
-    // so there is no list header to find; NearbyJoinUITests covers a list shown
-    // under the same undeterminable notice.)
-    // The pre-join manual-entry control is visible here but not found by its
-    // identifier in the accessibility tree; tracked separately (see the issue
-    // linked from the Flat 2b main PR) rather than asserted in this clock test.
+    // An unchecked clock must not replace the scan screen with a join refusal.
     XCTAssertFalse(app.descendants(matching: .any)["scan.cant-join"].exists)
+
+    // Preserve the pre-join notice frame before leaving this screen.
+    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    attachment.name = "05-clock-unchecked-notice"
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 }

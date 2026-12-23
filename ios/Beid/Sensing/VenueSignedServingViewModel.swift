@@ -3,6 +3,7 @@
 
 import BeidSharedKit
 import Foundation
+import os
 
 enum VenueBundleURLTemplate {
   static let placeholder = "{eventId}"
@@ -100,6 +101,7 @@ enum VenueServingStatus: Equatable {
   /// scheduled — nothing may be installed from this state.
   case imported(VenueArtifactIdentity)
   case evaluating(VenueArtifactIdentity)
+  case ready(displayName: String, stopAtUnixSeconds: Int64)
   /// The only state that means bytes were handed to the radio. Its facts are
   /// copied from the permit and never recomputed.
   case serving(displayName: String, stopAtUnixSeconds: Int64)
@@ -110,6 +112,112 @@ enum VenueServingStatus: Equatable {
   /// failure is never displayed as a verification verdict the verifier never
   /// issued.
   case radioRefused(VenueRadioFailure)
+}
+
+enum VenueRefreshFailure: Equatable {
+  case noUpdateSource
+  case acquisition(VenueAcquisitionFailure)
+  case rejected(VenueImportFailure)
+  case anotherEvent
+  case blocked(VenueServingBlock)
+}
+
+// MARK: - Refresh diagnostics (beid#589)
+
+/// Which step of a pack refresh failed.
+enum VenueRefreshStage: String, CaseIterable, Hashable {
+  /// The selected pack has no recorded source to fetch again.
+  case source
+  /// Fetching the public artifacts from the recorded source.
+  case acquisition
+  /// Identity verification of the fetched artifacts.
+  case importing = "import"
+  /// The fetched pack verified, but for a different event.
+  case eventMatch = "event_match"
+  /// The fetched pack has no permit for the current time.
+  case evaluation
+}
+
+/// What started a refresh.
+enum VenueRefreshTrigger: String, CaseIterable, Hashable {
+  /// The renewal timer, 60 seconds before the loaded chain ends.
+  case scheduled
+  /// The loaded chain reached its end.
+  case expiry
+  /// A re-evaluation (for example on return to the foreground or after a
+  /// clock change) found a stale definition, an expired permit or no current
+  /// envelope while broadcasting was still wanted, so the recorded source is
+  /// fetched once more.
+  case recovery
+  /// The operator pressed Check for pack update.
+  case manual
+}
+
+/// One diagnostic record. Every value is a fixed category: no URL, key,
+/// event id, digest, display name or payload byte is ever part of it.
+enum VenueRefreshDiagnostic: Equatable {
+  case refreshFailed(trigger: VenueRefreshTrigger, stage: VenueRefreshStage, category: String)
+  /// A permit that was on the radio (serving) reached its exclusive stop and
+  /// was cleared. A prepared permit that never passed Start is not recorded:
+  /// nothing was broadcasting. `chainEnded` says whether the loaded signed
+  /// chain ended too; if it did and a source is recorded, that source is
+  /// re-fetched, and without a source nothing is fetched and the stop stands.
+  /// If the chain has not ended, the next lease is re-evaluated from the
+  /// loaded chain without a fetch.
+  case stoppedAtExpiry(chainEnded: Bool, hasRefreshSource: Bool)
+}
+
+extension VenueRefreshFailure {
+  var diagnosticStage: VenueRefreshStage {
+    switch self {
+    case .noUpdateSource: .source
+    case .acquisition: .acquisition
+    case .rejected: .importing
+    case .anotherEvent: .eventMatch
+    case .blocked: .evaluation
+    }
+  }
+
+  var diagnosticCategory: String {
+    switch self {
+    case .noUpdateSource: "noUpdateSource"
+    case .acquisition(let failure): failure.rawValue
+    case .rejected(let failure): failure.rawValue
+    case .anotherEvent: "anotherEvent"
+    case .blocked(let block): block.rawValue
+    }
+  }
+}
+
+@MainActor
+protocol VenueRefreshDiagnosticsRecording: AnyObject {
+  func record(_ diagnostic: VenueRefreshDiagnostic)
+}
+
+/// Production sink: the unified log, subsystem `org.levarac.beid`, category
+/// `venue-refresh`. Read it with
+/// `log show --predicate 'subsystem == "org.levarac.beid" AND category == "venue-refresh"'`.
+@MainActor
+final class VenueRefreshLog: VenueRefreshDiagnosticsRecording {
+  private static let log = Logger(subsystem: "org.levarac.beid", category: "venue-refresh")
+
+  func record(_ diagnostic: VenueRefreshDiagnostic) {
+    switch diagnostic {
+    case let .refreshFailed(trigger, stage, category):
+      Self.log.error(
+        "venue_refresh failed trigger=\(trigger.rawValue, privacy: .public) stage=\(stage.rawValue, privacy: .public) category=\(category, privacy: .public)"
+      )
+    case let .stoppedAtExpiry(chainEnded, hasRefreshSource):
+      Self.log.notice(
+        "venue_serving stopped_at_expiry chain_ended=\(chainEnded, privacy: .public) refresh_source=\(hasRefreshSource, privacy: .public)"
+      )
+    }
+  }
+}
+
+@MainActor
+protocol VenueIdleTimer: AnyObject {
+  var isIdleTimerDisabled: Bool { get set }
 }
 
 /// Drives the signed venue-serving screen (beid#432).
@@ -130,6 +238,9 @@ final class VenueSignedServingViewModel: ObservableObject {
   @Published private(set) var status: VenueServingStatus = .idle
   @Published private(set) var radio: VenueRadioUpdate
   @Published private(set) var storedSourceDescription: String?
+  @Published private(set) var refreshFailure: VenueRefreshFailure?
+  @Published private(set) var isRefreshing = false
+  @Published private(set) var noNewerPack = false
 
   /// The event id the pasted link's own fragment named, published the moment the
   /// fragment decodes and before anything is fetched.
@@ -158,8 +269,19 @@ final class VenueSignedServingViewModel: ObservableObject {
   private let store: VenuePublicArtifactStore
   private let clock: () -> VenueClockReading
   private let expiry: any VenueExpiryScheduling
+  private let renewal: any VenueExpiryScheduling
+  private let diagnostics: any VenueRefreshDiagnosticsRecording
+  private var renewalTask: Task<Void, Never>?
+  private var renewalID = UUID()
+  private var scheduledRenewalEnd: Int64?
   private let canonicalEventIdHex: String?
   private let bundleURLTemplate: String?
+  private let requiresStartConfirmation: Bool
+  private let idleTimer: (any VenueIdleTimer)?
+  private var previousIdleTimerDisabled: Bool?
+  private var screenIsActive = false
+  private var wantsBroadcasting: Bool
+  private var preparedPermit: VenueServePermit?
 
   /// The effect lease and selected workflow have different lifetimes.
   /// Background revokes a lease but retains the selected public artifact.
@@ -172,14 +294,26 @@ final class VenueSignedServingViewModel: ObservableObject {
     var receipt: VenueImportedBundle?
     var expectedCanonicalEventIdHex: String?
     var stage: Stage
+    var refreshSource: VenueRefreshSource?
   }
   private var workflow: Workflow?
   private var activeOperation: UUID?
   private var operationTask: Task<Void, Never>?
   private var isBackgrounded = false
   private var sessionActive = true
+  private var screenIsOpen = false
+  private var checkSavedPackOnOpenRequested = false
 
   @Published private(set) var hasUnsavedArtifact = false
+  private(set) var didRequestBroadcast = false
+
+  var savedPack: SavedPackRowState { store.savedPack }
+
+  private var canCheckOnOpen: Bool {
+    guard activeOperation == nil, store.record != nil else { return false }
+    if case .serving = status { return false }
+    return true
+  }
 
   /// The event of the permit that reached `installAndStart`, shown beside the
   /// display name while serving (beid#531). Read off the installed permit, not
@@ -191,10 +325,21 @@ final class VenueSignedServingViewModel: ObservableObject {
     return servingPermitIdentity?.eventIdHex
   }
 
-  /// Written only immediately before `status = .serving`, and read only
-  /// through `servingEventIdHex`'s `.serving` guard, so a value left from an
-  /// earlier permit is never exposed once serving ends.
-  private var servingPermitIdentity: VenueArtifactIdentity?
+  /// Tracks the installed permit until the radio is cleared. A renewal may
+  /// spend time checking its replacement after this lease has ended.
+  private var servingPermitIdentity: VenueArtifactIdentity? {
+    didSet { updateIdleTimer() }
+  }
+  private var currentPermitEnd: Int64?
+  private var installedRelayHopCount: Int?
+
+  var broadcastUntilUnixSeconds: Int64? {
+    workflow?.receipt?.broadcastUntilUnixSeconds ?? currentPermitEnd
+  }
+
+  var registrarHex: String? { workflow?.receipt?.registrarHex }
+  var loadedIdentity: VenueArtifactIdentity? { workflow?.receipt?.identity }
+  var relayHopCount: Int? { preparedPermit?.relayHopCount ?? installedRelayHopCount }
 
   var canonicalEventIdHexForAcquisition: String? { canonicalEventIdHex }
 
@@ -207,8 +352,12 @@ final class VenueSignedServingViewModel: ObservableObject {
     store: VenuePublicArtifactStore,
     clock: @escaping () -> VenueClockReading,
     expiry: (any VenueExpiryScheduling)? = nil,
+    renewal: (any VenueExpiryScheduling)? = nil,
+    diagnostics: (any VenueRefreshDiagnosticsRecording)? = nil,
+    requiresStartConfirmation: Bool = true,
     canonicalEventIdHex: String? = nil,
-    bundleURLTemplate: String? = nil
+    bundleURLTemplate: String? = nil,
+    idleTimer: (any VenueIdleTimer)? = nil
   ) {
     self.verifier = verifier
     self.broadcasting = broadcasting
@@ -217,12 +366,19 @@ final class VenueSignedServingViewModel: ObservableObject {
     self.clock = clock
     self.canonicalEventIdHex = canonicalEventIdHex
     self.bundleURLTemplate = bundleURLTemplate
+    self.requiresStartConfirmation = requiresStartConfirmation
+    self.idleTimer = idleTimer
+    // The contract harness can enter with an already-confirmed operator intent.
+    // Production always uses the default and requires the visible Start action.
+    wantsBroadcasting = !requiresStartConfirmation
     // `VenueExpiryTimer` is `@MainActor`; a default-argument expression is not
     // evaluated in the initializer's own isolation, so the default is
     // constructed here in the (main-actor) init body instead of as a parameter
     // default. Same trap `VenueDeviceOrganizerViewModel` documents for
     // `VenueDeviceAssignmentStore`.
     self.expiry = expiry ?? VenueExpiryTimer()
+    self.renewal = renewal ?? VenueExpiryTimer()
+    self.diagnostics = diagnostics ?? VenueRefreshLog()
     // A view model starts stopped; nothing is on the air until a permit is.
     radio = VenueRadioUpdate(state: .stopped)!
     storedSourceDescription = store.record?.sourceDescription
@@ -266,9 +422,8 @@ final class VenueSignedServingViewModel: ObservableObject {
   /// the serving state, because the screen is the only thing telling the
   /// operator whether this device is actually serving.
   ///
-  /// beid#531 was decided to ship without an operator confirmation gate, on
-  /// the basis that the operator can see what is being broadcast once
-  /// advertising starts. That makes this display a safety control. Leaving
+  /// The operator checks the event identity before pressing Start (14b).
+  /// The status display remains a safety control after that action. Leaving
   /// `status` on `.serving` after the radio died would make the control lie in
   /// the direction hardest to notice: the operator believes they are serving,
   /// attendees cannot join, and nothing on screen disagrees.
@@ -337,6 +492,11 @@ final class VenueSignedServingViewModel: ObservableObject {
   /// Superseding an operation revokes its local authority without waiting for
   /// its network callback. Cancellation of cooperative ports releases resources.
   private func select(_ artifact: VenuePublicArtifact?, stage: Stage, expectedCanonicalEventIdHex: String? = nil) -> UUID {
+    cancelRenewal()
+    refreshFailure = nil
+    currentPermitEnd = nil
+    wantsBroadcasting = !requiresStartConfirmation
+    didRequestBroadcast = false
     invalidate()
     operationTask?.cancel()
     operationTask = nil
@@ -390,6 +550,7 @@ final class VenueSignedServingViewModel: ObservableObject {
   func supply(bundleSource: URL, handoffSource: URL, sourceDescription: String, expectedCanonicalEventIdHex: String? = nil) async {
     guard sessionActive else { return }
     let owner = select(nil, stage: .acquiring, expectedCanonicalEventIdHex: expectedCanonicalEventIdHex)
+    workflow?.refreshSource = .paired(bundle: bundleSource, handoff: handoffSource)
     status = eligible ? .acquiring : .idle
     await runOperation(owner: owner) { [self] operation in
       let artifact: VenuePublicArtifact
@@ -415,7 +576,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       }
       store.store(VenuePublicArtifactRecord(
         bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
-        sourceDescription: sourceDescription, storedAt: Date()))
+        sourceDescription: sourceDescription, storedAt: Date(), refreshSource: workflow?.refreshSource))
       hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
       storedSourceDescription = sourceDescription
     }
@@ -472,6 +633,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     }
 
     let owner = select(nil, stage: .acquiring)
+    workflow?.refreshSource = .link(bundle: bundleSource, handoff: Data(VenueKotlinBytes.swiftBytes(handoffBytes)))
     status = eligible ? .acquiring : .idle
     await runOperation(owner: owner) { [self] operation in
       let bundleBytes: Data
@@ -497,7 +659,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       let description = "link, bundle from \(bundleSource.host ?? bundleUrlText)"
       store.store(VenuePublicArtifactRecord(
         bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
-        sourceDescription: description, storedAt: Date()))
+        sourceDescription: description, storedAt: Date(), refreshSource: workflow?.refreshSource))
       hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
       storedSourceDescription = description
     }
@@ -529,6 +691,20 @@ final class VenueSignedServingViewModel: ObservableObject {
     await supply(bundleSource: bundleSource, handoffSource: handoffSource, sourceDescription: sourceDescription, expectedCanonicalEventIdHex: canonicalEventIdHex)
   }
 
+  func performPackAction() async {
+    guard case .serving = status else {
+      await restoreFromStorage()
+      return
+    }
+    guard eligible, !Task.isCancelled, !isRefreshing, let owner = workflow?.id else { return }
+    noNewerPack = false
+    guard workflow?.refreshSource != nil else {
+      reportRefreshFailure(.noUpdateSource, trigger: .manual)
+      return
+    }
+    _ = await refetch(owner: owner, trigger: .manual, reportUnchanged: true)
+  }
+
   /// Reload is a new explicit selection and supersedes every older operation.
   func restoreFromStorage() async {
     guard sessionActive else { return }
@@ -545,6 +721,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       return
     }
     storedSourceDescription = record.sourceDescription
+    workflow?.refreshSource = record.refreshSource
     await runOperation(owner: owner) { [self] operation in
       await resumeSelected(owner: owner, operation: operation)
     }
@@ -556,9 +733,46 @@ final class VenueSignedServingViewModel: ObservableObject {
     await runOperation(owner: owner) { [self] operation in
       await resumeSelected(owner: owner, operation: operation)
     }
+    // Re-evaluation, including on return to the foreground or after a clock
+    // change, can find a stale definition (an operator republished before
+    // the old chain ended), an expired permit or no current envelope. While
+    // broadcasting is still wanted, re-acquire once from the recorded source
+    // rather than waiting out the old deadline. Acquisition failures never
+    // turn into an immediate retry loop.
+    guard workflow?.id == owner, eligible, wantsBroadcasting, activeOperation == nil,
+      workflow?.receipt?.broadcastUntilUnixSeconds != nil,
+      case .blocked(let rejection) = status else { return }
+    switch rejection.reason {
+    case .staleDefinition, .expired, .noCurrentEnvelope:
+      guard await refetch(owner: owner, trigger: .recovery), workflow?.id == owner, eligible, activeOperation == nil else { return }
+      invalidate()
+      await runOperation(owner: owner) { [self] operation in
+        await resumeSelected(owner: owner, operation: operation)
+      }
+    case .clockUnavailable, .notStarted, .envelopeRejected, .registryUnavailable: break
+    }
+  }
+
+  /// A freshly checked permit can start offline. If time moved outside that
+  /// permit, request a fresh decision; never extend cached install authority.
+  func startBroadcasting() async {
+    guard eligible, activeOperation == nil, let permit = preparedPermit else { return }
+    guard case .ready = status else { return }
+    wantsBroadcasting = true
+    guard case .available(let now) = clock(), now >= permit.startAtUnixSeconds, now < permit.stopAtUnixSeconds else {
+      await refresh()
+      return
+    }
+    preparedPermit = nil
+    install(permit, generation: generation, now: now)
   }
 
   func stop() {
+    cancelRenewal()
+    refreshFailure = nil
+    currentPermitEnd = nil
+    wantsBroadcasting = false
+    didRequestBroadcast = false
     invalidate()
     operationTask?.cancel()
     operationTask = nil
@@ -573,18 +787,60 @@ final class VenueSignedServingViewModel: ObservableObject {
 
   // MARK: - Lifecycle
 
+  /// The shortcut may be tapped after the previous destination ended.
+  func requestSavedPackCheckOnOpen() {
+    guard canCheckOnOpen else { return }
+    checkSavedPackOnOpenRequested = true
+  }
+
+  /// Consume the shortcut after appearance, even if the screen is no longer idle.
+  func checkSavedPackOnOpen() async {
+    guard screenIsOpen, checkSavedPackOnOpenRequested else { return }
+    checkSavedPackOnOpenRequested = false
+    guard eligible, canCheckOnOpen, !Task.isCancelled else { return }
+    await restoreFromStorage()
+  }
+
   func beginSession(isForeground: Bool) {
+    screenIsOpen = true
     sessionActive = true
     isBackgrounded = !isForeground
+    updateIdleTimer()
+  }
+
+  /// A scene can become inactive before backgrounding. Gate the idle timer
+  /// on that transition while leaving the radio's background lifecycle intact.
+  func setScreenActive(_ isActive: Bool) {
+    screenIsActive = isActive
+    updateIdleTimer()
+  }
+
+  private func updateIdleTimer() {
+    guard let idleTimer else { return }
+    if screenIsOpen && screenIsActive && !isBackgrounded && servingPermitIdentity != nil {
+      guard previousIdleTimerDisabled == nil else { return }
+      previousIdleTimerDisabled = idleTimer.isIdleTimerDisabled
+      if !idleTimer.isIdleTimerDisabled { idleTimer.isIdleTimerDisabled = true }
+    } else if let previousIdleTimerDisabled {
+      self.previousIdleTimerDisabled = nil
+      if idleTimer.isIdleTimerDisabled != previousIdleTimerDisabled {
+        idleTimer.isIdleTimerDisabled = previousIdleTimerDisabled
+      }
+    }
   }
 
   func endSession() {
     stop()
     sessionActive = false
+    screenIsOpen = false
+    screenIsActive = false
+    checkSavedPackOnOpenRequested = false
   }
 
   func sceneDidEnterBackground() {
     isBackgrounded = true
+    screenIsActive = false
+    cancelRenewal()
     invalidate()
     status = .idle
   }
@@ -672,7 +928,16 @@ final class VenueSignedServingViewModel: ObservableObject {
           if attempt == 0 { continue }
           break
         }
-        install(permit, generation: lease, now: now)
+        if wantsBroadcasting {
+          install(permit, generation: lease, now: now)
+        } else {
+          preparedPermit = permit
+          currentPermitEnd = permit.stopAtUnixSeconds
+          status = .ready(displayName: permit.displayName, stopAtUnixSeconds: permit.stopAtUnixSeconds)
+          expiry.schedule(stopAtUnixSeconds: permit.stopAtUnixSeconds, now: now) { [weak self] in
+            await self?.handleExpiry(generation: lease)
+          }
+        }
         workflow?.stage = .settled
         return
       }
@@ -748,7 +1013,11 @@ final class VenueSignedServingViewModel: ObservableObject {
     }
 
     servingPermitIdentity = permit.identity
+    installedRelayHopCount = permit.relayHopCount
+    currentPermitEnd = permit.stopAtUnixSeconds
+    didRequestBroadcast = true
     status = .serving(displayName: permit.displayName, stopAtUnixSeconds: permit.stopAtUnixSeconds)
+    scheduleRenewal(now: installedAt)
 
     // Run a timer against the exclusive instant the permit fixed.
     expiry.schedule(stopAtUnixSeconds: permit.stopAtUnixSeconds, now: installedAt) { [weak self] in
@@ -758,10 +1027,129 @@ final class VenueSignedServingViewModel: ObservableObject {
 
   private func handleExpiry(generation: UUID) async {
     guard generation == self.generation else { return }
+    let owner = workflow?.id
+    let end = workflow?.receipt?.broadcastUntilUnixSeconds
+    let wasServing: Bool
+    if case .serving = status { wasServing = true } else { wasServing = false }
     // Expiry clears first, irrespective of outstanding obsolete work.
     invalidate()
     status = .blocked(VenueServingRejection(reason: .expired)!)
+    let chainEnded: Bool
+    if let end, case .available(let now) = clock(), now >= end { chainEnded = true } else { chainEnded = false }
+    // Only a permit that was on the radio is recorded. A prepared permit that
+    // never passed Start and a not-started recheck also arrive here, and
+    // neither had anything broadcasting.
+    if wasServing {
+      diagnostics.record(.stoppedAtExpiry(chainEnded: chainEnded, hasRefreshSource: workflow?.refreshSource != nil))
+    }
+    if chainEnded, let owner {
+      // The old bytes are already stopped, including while a network read waits.
+      cancelRenewal()
+      let refreshed = await refetch(owner: owner, trigger: .expiry)
+      guard workflow?.id == owner, eligible else { return }
+      guard refreshed else { return }
+    }
     await refresh()
+  }
+
+  private func cancelRenewal() {
+    renewal.cancel()
+    renewalTask?.cancel()
+    renewalTask = nil
+    renewalID = UUID()
+    scheduledRenewalEnd = nil
+    isRefreshing = false
+    noNewerPack = false
+  }
+
+  private func scheduleRenewal(now: Int64) {
+    guard let owner = workflow?.id, workflow?.refreshSource != nil,
+      let end = workflow?.receipt?.broadcastUntilUnixSeconds,
+      end > now, scheduledRenewalEnd != end else { return }
+    scheduledRenewalEnd = end
+    // Give the bounded network fetch a minute before the last loaded lease ends.
+    renewal.schedule(stopAtUnixSeconds: max(now, end - 60), now: now) { [weak self] in
+      _ = await self?.refetch(owner: owner, trigger: .scheduled)
+    }
+  }
+
+  private func reportRefreshFailure(_ failure: VenueRefreshFailure, trigger: VenueRefreshTrigger) {
+    refreshFailure = failure
+    diagnostics.record(.refreshFailed(trigger: trigger, stage: failure.diagnosticStage, category: failure.diagnosticCategory))
+  }
+
+  private func refetch(owner: UUID, trigger: VenueRefreshTrigger, reportUnchanged: Bool = false) async -> Bool {
+    guard eligible, workflow?.id == owner, let source = workflow?.refreshSource,
+      let expected = workflow?.receipt?.identity.eventIdHex else { return false }
+    renewalTask?.cancel()
+    let request = UUID()
+    renewalID = request
+    noNewerPack = false
+    isRefreshing = true
+    let task = Task { [self] in
+      let artifact: VenuePublicArtifact
+      do {
+        switch source {
+        case .paired(let bundle, let handoff):
+          artifact = try await acquisition.acquire(bundleSource: bundle, handoffSource: handoff)
+        case .link(let bundle, let handoff):
+          artifact = VenuePublicArtifact(bundleBytes: try await acquisition.acquireBundle(bundleSource: bundle), handoffBytes: handoff)
+        }
+      } catch {
+        guard acceptsRenewal(owner: owner, request: request) else { return }
+        reportRefreshFailure(.acquisition((error as? VenueAcquisitionFailure) ?? .transportFailure), trigger: trigger)
+        return
+      }
+      guard acceptsRenewal(owner: owner, request: request) else { return }
+      let result = await verifier.importBundle(bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes)
+      guard acceptsRenewal(owner: owner, request: request) else { return }
+      switch result {
+      case .rejected(let reason): reportRefreshFailure(.rejected(reason), trigger: trigger)
+      case .imported(let receipt):
+        guard VenueBundleURLTemplate.normalizedEventId(receipt.identity.eventIdHex)
+          == VenueBundleURLTemplate.normalizedEventId(expected) else {
+          reportRefreshFailure(.anotherEvent, trigger: trigger)
+          return
+        }
+        // A later end alone does not establish continuity. The new pack must
+        // have a freshly verified envelope covering now before replacing the
+        // loaded chain; otherwise retain the still-valid current pack.
+        let decision = await verifier.evaluate(receipt, clock: clock())
+        guard acceptsRenewal(owner: owner, request: request) else { return }
+        switch decision {
+        case .blocked(let rejection):
+          reportRefreshFailure(.blocked(rejection.reason), trigger: trigger)
+          return
+        case .permitted(let permit):
+          guard case .available(let now) = clock(),
+            now >= permit.startAtUnixSeconds, now < permit.stopAtUnixSeconds else {
+            reportRefreshFailure(.blocked(.expired), trigger: trigger)
+            return
+          }
+        }
+        refreshFailure = nil
+        if reportUnchanged, receipt.identity.bundleDigestHex == workflow?.receipt?.identity.bundleDigestHex {
+          noNewerPack = true
+          return
+        }
+        workflow?.artifact = artifact
+        workflow?.receipt = receipt
+        store.store(VenuePublicArtifactRecord(
+          bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
+          sourceDescription: storedSourceDescription ?? "Venue pack", storedAt: Date(), refreshSource: source))
+        hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
+      }
+    }
+    renewalTask = task
+    await task.value
+    guard renewalID == request else { return false }
+    renewalTask = nil
+    isRefreshing = false
+    return refreshFailure == nil
+  }
+
+  private func acceptsRenewal(owner: UUID, request: UUID) -> Bool {
+    eligible && workflow?.id == owner && renewalID == request && !Task.isCancelled
   }
 
   /// Clears the radio FIRST, then invalidates every in-flight request.
@@ -772,6 +1160,8 @@ final class VenueSignedServingViewModel: ObservableObject {
   @discardableResult
   private func invalidate() -> UUID {
     clearRadio()
+    preparedPermit = nil
+    installedRelayHopCount = nil
     expiry.cancel()
     generation = UUID()
     return generation
@@ -781,5 +1171,6 @@ final class VenueSignedServingViewModel: ObservableObject {
     isClearingRadio = true
     broadcasting.clearAndStop()
     isClearingRadio = false
+    servingPermitIdentity = nil
   }
 }

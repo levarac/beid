@@ -17,6 +17,8 @@ final class VenueSignedServingViewModelTests: XCTestCase {
   private var fixture: VenueServingContractFixture!
   private var now: Int64!
   private var clockReading: VenueClockReading!
+  private var renewal: FakeVenueExpiryScheduler!
+  private var diagnostics: RecordingVenueRefreshDiagnostics!
 
   override func setUp() async throws {
     try await super.setUp()
@@ -24,19 +26,29 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     acquisition = StubVenueArtifactAcquisition()
     store = makeTemporaryArtifactStore()
     expiry = FakeVenueExpiryScheduler()
+    renewal = FakeVenueExpiryScheduler()
+    diagnostics = RecordingVenueRefreshDiagnostics()
     fixture = try VenueServingContractFixture.load()
     now = VenueServingContractFixture.currentUnixSeconds
     clockReading = .available(unixSeconds: VenueServingContractFixture.currentUnixSeconds)
   }
 
-  private func makeViewModel(clock: (() -> VenueClockReading)? = nil) -> VenueSignedServingViewModel {
+  private func makeViewModel(
+    clock: (() -> VenueClockReading)? = nil,
+    requiresStartConfirmation: Bool = false,
+    idleTimer: (any VenueIdleTimer)? = nil
+  ) -> VenueSignedServingViewModel {
     VenueSignedServingViewModel(
       verifier: ports,
       broadcasting: ports,
       acquisition: acquisition,
       store: store,
       clock: clock ?? { [unowned self] in self.clockReading },
-      expiry: expiry
+      expiry: expiry,
+      renewal: renewal,
+      diagnostics: diagnostics,
+      requiresStartConfirmation: requiresStartConfirmation,
+      idleTimer: idleTimer
     )
   }
 
@@ -65,6 +77,919 @@ final class VenueSignedServingViewModelTests: XCTestCase {
       if case .installing = $0 { return true }
       return false
     }
+  }
+
+  private final class ScriptedIdleTimer: VenueIdleTimer {
+    private(set) var writes: [Bool] = []
+    var isIdleTimerDisabled: Bool {
+      didSet { writes.append(isIdleTimerDisabled) }
+    }
+
+    init(isIdleTimerDisabled: Bool = false) {
+      self.isIdleTimerDisabled = isIdleTimerDisabled
+    }
+  }
+
+  private func checkPackWithIdleTimer(_ timer: ScriptedIdleTimer) async -> VenueSignedServingViewModel {
+    seedStoredArtifact()
+    let model = makeViewModel(requiresStartConfirmation: true, idleTimer: timer)
+    model.beginSession(isForeground: true)
+    model.setScreenActive(true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await model.restoreFromStorage()
+    return model
+  }
+
+  func testIdleTimerChangesOnlyAfterExplicitStartAndRestoresOnStop() async throws {
+    let timer = ScriptedIdleTimer()
+    let model = await checkPackWithIdleTimer(timer)
+    guard case .ready = model.status else { return XCTFail("expected a checked pack") }
+    XCTAssertTrue(timer.writes.isEmpty)
+
+    await model.startBroadcasting()
+    ports.emit(try XCTUnwrap(VenueRadioUpdate(state: .waitingForBluetooth)))
+    model.setScreenActive(true)
+    XCTAssertEqual(timer.writes, [true])
+    XCTAssertNotNil(ports.installedPermit)
+
+    model.stop()
+    XCTAssertEqual(timer.writes, [true, false])
+    XCTAssertNil(ports.installedPermit)
+  }
+
+  func testIdleTimerPreservesPreviouslyDisabledSettingAndRechecksItOnNextVisit() async {
+    let timer = ScriptedIdleTimer(isIdleTimerDisabled: true)
+    let model = await checkPackWithIdleTimer(timer)
+
+    await model.startBroadcasting()
+    model.endSession()
+    XCTAssertTrue(timer.isIdleTimerDisabled)
+    XCTAssertTrue(timer.writes.isEmpty)
+    XCTAssertNil(ports.installedPermit)
+
+    // Another feature releases its own setting before the next visit.
+    timer.isIdleTimerDisabled = false
+    model.beginSession(isForeground: true)
+    model.setScreenActive(true)
+    XCTAssertFalse(timer.isIdleTimerDisabled)
+    XCTAssertNil(ports.installedPermit)
+
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await model.restoreFromStorage()
+    await model.startBroadcasting()
+    XCTAssertTrue(timer.isIdleTimerDisabled)
+    model.endSession()
+    XCTAssertEqual(timer.writes, [false, true, false])
+  }
+
+  func testIdleTimerRestoresOnBackgroundAndReacquiresForNewForegroundPermit() async {
+    let timer = ScriptedIdleTimer()
+    let model = await checkPackWithIdleTimer(timer)
+    await model.startBroadcasting()
+    XCTAssertTrue(timer.isIdleTimerDisabled)
+
+    model.sceneDidEnterBackground()
+    XCTAssertFalse(timer.isIdleTimerDisabled)
+    XCTAssertNil(ports.installedPermit)
+
+    model.setScreenActive(true)
+    XCTAssertFalse(timer.isIdleTimerDisabled)
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await model.sceneWillEnterForeground()
+    XCTAssertNotNil(ports.installedPermit)
+    XCTAssertEqual(timer.writes, [true, false, true])
+    model.endSession()
+    XCTAssertEqual(timer.writes, [true, false, true, false])
+  }
+
+  func testIdleTimerRestoresWhenNotActiveWithoutChangingManualLockRadioPath() async {
+    let timer = ScriptedIdleTimer()
+    let model = await checkPackWithIdleTimer(timer)
+    await model.startBroadcasting()
+    model.setScreenActive(false)
+
+    XCTAssertEqual(timer.writes, [true, false])
+    XCTAssertNotNil(ports.installedPermit, "the existing background transition owns the radio")
+    model.sceneDidEnterBackground()
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(timer.writes, [true, false], "background must release at most once")
+  }
+
+  func testIdleTimerRestoresWhenRadioReportsFailure() async throws {
+    let timer = ScriptedIdleTimer()
+    let model = await checkPackWithIdleTimer(timer)
+    await model.startBroadcasting()
+    ports.emit(try XCTUnwrap(VenueRadioUpdate(state: .failed, failure: .advertiseFailed)))
+
+    XCTAssertEqual(model.status, .radioRefused(.advertiseFailed))
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(timer.writes, [true, false])
+  }
+
+  func testIdleTimerRestoresWhenCurrentPermitExpires() async throws {
+    let timer = ScriptedIdleTimer()
+    let model = await checkPackWithIdleTimer(timer)
+    await model.startBroadcasting()
+    clockReading = .available(unixSeconds: VenueServingContractFixture.exclusiveStopUnixSeconds)
+    ports.evaluationReplies = [.immediate(.blocked(try rejection(.expired)))]
+
+    await expiry.fireAndWait()
+    XCTAssertEqual(model.status, .blocked(try rejection(.expired)))
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(timer.writes, [true, false])
+  }
+
+  // beid#589: injected deadlines, no sleeping and no network.
+  func testSavedPackShortcutAfterCloseChecksOnceOnlyAfterReopening() async {
+    seedStoredArtifact()
+    let model = makeViewModel(requiresStartConfirmation: true)
+    model.beginSession(isForeground: true)
+    model.endSession()
+    let callsBeforeShortcut = ports.calls
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+
+    model.requestSavedPackCheckOnOpen()
+    await model.checkSavedPackOnOpen()
+    XCTAssertEqual(ports.calls, callsBeforeShortcut)
+
+    model.beginSession(isForeground: true)
+    await model.checkSavedPackOnOpen()
+    let callsAfterCheck = ports.calls
+    let imports = callsAfterCheck.filter { call in
+      if case .importing = call { return true }
+      return false
+    }
+    XCTAssertEqual(imports.count, 1)
+    guard case .ready = model.status else { return XCTFail("the reopened screen must show Ready") }
+
+    await model.checkSavedPackOnOpen()
+    XCTAssertEqual(ports.calls, callsAfterCheck)
+  }
+
+  func testReopeningWhileWaitingForBluetoothDoesNotClearRadio() async throws {
+    let model = makeViewModel(requiresStartConfirmation: true)
+    model.beginSession(isForeground: true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(model)
+    await model.startBroadcasting()
+    ports.emit(try XCTUnwrap(VenueRadioUpdate(state: .waitingForBluetooth)))
+    let installed = try XCTUnwrap(ports.installedPermit)
+    let clears = ports.calls.filter { $0 == .clearing }.count
+
+    model.requestSavedPackCheckOnOpen()
+    model.beginSession(isForeground: true)
+    await model.checkSavedPackOnOpen()
+
+    XCTAssertEqual(ports.calls.filter { $0 == .clearing }.count, clears)
+    XCTAssertTrue(ports.installedPermit === installed)
+    XCTAssertEqual(model.radio.state, .waitingForBluetooth)
+    guard case .serving = model.status else { return XCTFail("reentry must preserve the current request") }
+  }
+
+  func testCheckingStoredPackToReadyInstallsNoRadioPayload() async {
+    seedStoredArtifact()
+    let model = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+
+    model.beginSession(isForeground: true)
+    await model.performPackAction()
+
+    guard case .ready = model.status else { return XCTFail("the saved pack must become Ready") }
+    XCTAssertEqual(model.loadedIdentity, fixture.identity)
+    XCTAssertTrue(installCalls.isEmpty)
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(model.radio.state, .stopped)
+  }
+
+  func testValidPackIsReadyWithIdentityBeforeExplicitStart() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 900)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    XCTAssertEqual(viewModel.status, .ready(displayName: VenueServingContractFixture.displayName,
+                                           stopAtUnixSeconds: now + 300))
+    XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 900)
+    XCTAssertTrue(installCalls.isEmpty)
+    XCTAssertEqual(viewModel.radio.state, .stopped)
+  }
+
+  func testExplicitStartUsesCheckedPackWithoutOriginalDeviceOrNetwork() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    // No acquisition or verification replies remain: any network-dependent start fails the test.
+    let calls = ports.calls.count
+    await viewModel.startBroadcasting()
+    XCTAssertEqual(acquisition.requestedSources.count, 1)
+    XCTAssertEqual(ports.calls.count, calls + 1)
+    XCTAssertEqual(installCalls.count, 1)
+    XCTAssertEqual(viewModel.status, .serving(displayName: VenueServingContractFixture.displayName,
+                                             stopAtUnixSeconds: now + 300))
+  }
+
+  func testExplicitStartAfterPreparedPermitEndsCannotInstallExpiredBytes() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())), .immediate(.blocked(try rejection(.expired)))]
+    await supply(viewModel)
+    clockReading = .available(unixSeconds: now + 300)
+    await viewModel.startBroadcasting()
+    XCTAssertTrue(installCalls.isEmpty)
+    XCTAssertEqual(viewModel.status, .blocked(try rejection(.expired)))
+  }
+
+  func testForegroundingPreparedPackStillRequiresExplicitStart() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())), .immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    viewModel.sceneDidEnterBackground()
+    await viewModel.sceneWillEnterForeground()
+    XCTAssertTrue(installCalls.isEmpty)
+    guard case .ready = viewModel.status else { return XCTFail("a foreground return cannot count as Start") }
+  }
+
+  func testOrganizerReportsHopFromCheckedPermitAndClearsItOnStop() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    let relayed = VenueServingContractTestFactory.permit(
+      identity: fixture.identity, container: fixture.container, displayName: "Relayed fixture",
+      payloadDigestHex: "fixture", currentEnin: 6_000_000,
+      startAtUnixSeconds: now, stopAtUnixSeconds: now + 300, relayHopCount: 1)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(relayed))]
+    await supply(viewModel)
+    XCTAssertEqual(viewModel.relayHopCount, 1)
+    await viewModel.startBroadcasting()
+    XCTAssertEqual(viewModel.relayHopCount, 1)
+    viewModel.stop()
+    XCTAssertNil(viewModel.relayHopCount)
+  }
+
+  func testUnavailableBatteryNeverBecomesAFabricatedPercentage() {
+    XCTAssertNil(VenueSignedServingView.batteryPercent(for: -1))
+    XCTAssertNil(VenueSignedServingView.batteryPercent(for: .nan))
+    XCTAssertNil(VenueSignedServingView.batteryPercent(for: 1.1))
+    XCTAssertEqual(VenueSignedServingView.batteryPercent(for: 0), 0)
+    XCTAssertEqual(VenueSignedServingView.batteryPercent(for: 0.78), 78)
+    XCTAssertEqual(VenueSignedServingView.batteryPercent(for: 1), 100)
+  }
+
+  private func renewalReceipt(until: Int64) -> VenueImportedBundle {
+    VenueImportedBundle(identity: fixture.identity, publicArtifact: fixture.artifact,
+                        broadcastUntilUnixSeconds: until)
+  }
+
+  func testManualUpdateLoadsValidatedNewPackWithoutClearingCurrentBroadcast() async throws {
+    let viewModel = makeViewModel()
+    let old = renewalReceipt(until: now + 300)
+    let newIdentity = VenueArtifactIdentity(
+      eventIdHex: fixture.identity.eventIdHex,
+      definitionSequence: fixture.identity.definitionSequence,
+      bundleDigestHex: String(repeating: fixture.identity.bundleDigestHex.hasPrefix("a") ? "b" : "a", count: 64)
+    )
+    let updated = VenueImportedBundle(
+      identity: newIdentity, publicArtifact: fixture.artifact, broadcastUntilUnixSeconds: now + 900
+    )
+    ports.importReplies = [.immediate(.imported(old)), .immediate(.imported(updated))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    let installed = try XCTUnwrap(ports.installedPermit)
+    let clears = ports.calls.filter { $0 == .clearing }.count
+    acquisition.replies = [.artifact(fixture.artifact)]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+
+    await viewModel.performPackAction()
+
+    XCTAssertEqual(acquisition.requestedSources.count, 2)
+    XCTAssertEqual(ports.calls.filter { $0 == .clearing }.count, clears)
+    XCTAssertTrue(ports.installedPermit === installed)
+    XCTAssertEqual(viewModel.loadedIdentity, newIdentity)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 900)
+    XCTAssertFalse(viewModel.noNewerPack)
+  }
+
+  func testManualUpdateReportsSameDigestAndKeepsExistingPack() async throws {
+    let viewModel = makeViewModel()
+    let old = renewalReceipt(until: now + 300)
+    let sameDigest = renewalReceipt(until: now + 900)
+    ports.importReplies = [.immediate(.imported(old)), .immediate(.imported(sameDigest))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    let installed = try XCTUnwrap(ports.installedPermit)
+    acquisition.replies = [.artifact(fixture.artifact)]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+
+    await viewModel.performPackAction()
+
+    XCTAssertEqual(acquisition.requestedSources.count, 2)
+    XCTAssertTrue(ports.installedPermit === installed)
+    XCTAssertTrue(viewModel.noNewerPack)
+    XCTAssertNil(viewModel.refreshFailure)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 300)
+  }
+
+  func testManualUpdateFailureKeepsCurrentBroadcastUntilItsExpiry() async throws {
+    let viewModel = makeViewModel()
+    let old = renewalReceipt(until: now + 300)
+    ports.importReplies = [.immediate(.imported(old))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    let installed = try XCTUnwrap(ports.installedPermit)
+    let clears = ports.calls.filter { $0 == .clearing }.count
+    acquisition.replies = [.failure(.transportFailure)]
+
+    await viewModel.performPackAction()
+
+    XCTAssertEqual(viewModel.refreshFailure, .acquisition(.transportFailure))
+    XCTAssertEqual(ports.calls.filter { $0 == .clearing }.count, clears)
+    XCTAssertTrue(ports.installedPermit === installed)
+    XCTAssertEqual(expiry.scheduledStopAt, now + 300)
+  }
+
+  func testLeaseRefreshBeforeEndKeepsValidRadioAndExtendsChainedEnd() async throws {
+    let viewModel = makeViewModel()
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300))),
+                           .immediate(.imported(renewalReceipt(until: now + 900)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    XCTAssertEqual(renewal.scheduledStopAt, now + 240)
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    acquisition.replies = [.artifact(fixture.artifact)]
+    clockReading = .available(unixSeconds: now + 240)
+    let clears = ports.calls.filter { $0 == .clearing }.count
+    await renewal.fireAndWait()
+    XCTAssertEqual(acquisition.requestedSources.count, 2)
+    XCTAssertEqual(acquisition.requestedSources.last?.handoff, URL(string: "https://venue.example/handoff"))
+    XCTAssertEqual(ports.calls.filter { $0 == .clearing }.count, clears)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 900)
+    XCTAssertEqual(
+      viewModel.status,
+      .serving(displayName: VenueServingContractFixture.displayName, stopAtUnixSeconds: now + 300),
+      "the visible serving deadline remains the currently permitted lease, not the receipt's chained end"
+    )
+    XCTAssertNotNil(ports.installedPermit)
+    XCTAssertNil(viewModel.refreshFailure)
+  }
+
+  func testFailedEarlyRefetchKeepsValidEnvelopeAndItsRealEnd() async throws {
+    let viewModel = makeViewModel()
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    let installed = try XCTUnwrap(ports.installedPermit)
+    XCTAssertEqual(expiry.scheduledStopAt, now + 300)
+    // Installing bytes does not confirm radio success. Script the SDK's
+    // request update explicitly; this still does not claim confirmed advertising.
+    ports.emit(try XCTUnwrap(VenueRadioUpdate(state: .advertisingRequested)))
+    acquisition.replies = [.failure(.transportFailure)]
+    clockReading = .available(unixSeconds: now + 240)
+    await renewal.fireAndWait()
+    XCTAssertEqual(viewModel.refreshFailure, .acquisition(.transportFailure))
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 300)
+    XCTAssertTrue(ports.installedPermit === installed)
+    XCTAssertEqual(expiry.scheduledStopAt, now + 300)
+    XCTAssertEqual(viewModel.radio.state, .advertisingRequested)
+  }
+
+  func testFailedRefetchAtLastLeaseEndStopsBeforeAwaitingNetwork() async throws {
+    let viewModel = makeViewModel()
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())),
+                               .immediate(.blocked(try rejection(.expired)))]
+    await supply(viewModel)
+    acquisition.replies = [.deferred]
+    clockReading = .available(unixSeconds: now + 300)
+    let fire = try XCTUnwrap(expiry.takeQueuedFire())
+    let task = Task { await fire() }
+    await acquisition.waitForAcquisitionCount(2)
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(viewModel.radio.state, .stopped)
+    acquisition.failAcquisition(id: 1, with: .timedOut)
+    await task.value
+    XCTAssertEqual(viewModel.refreshFailure, .acquisition(.timedOut))
+    XCTAssertEqual(viewModel.status, .blocked(try rejection(.expired)))
+    XCTAssertNil(ports.installedPermit)
+  }
+
+  func testRefetchAtLeaseEndContinuesWithFreshlyVerifiedLease() async throws {
+    let viewModel = makeViewModel()
+    let identity = VenueArtifactIdentity(eventIdHex: fixture.identity.eventIdHex, definitionSequence: 2,
+                                         bundleDigestHex: String(repeating: "bb", count: 32))
+    let renewed = VenueImportedBundle(identity: identity, publicArtifact: fixture.artifact,
+                                     broadcastUntilUnixSeconds: now + 900)
+    let replacement = VenueServingContractTestFactory.permit(
+      identity: identity, container: fixture.container, displayName: "Renewed event",
+      payloadDigestHex: "renewed", currentEnin: 6_000_001,
+      startAtUnixSeconds: now + 300, stopAtUnixSeconds: now + 600)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300))),
+                           .immediate(.imported(renewed))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())), .immediate(.permitted(replacement))]
+    await supply(viewModel)
+    acquisition.replies = [.artifact(fixture.artifact)]
+    ports.evaluationReplies = [.immediate(.permitted(replacement)), .immediate(.permitted(replacement))]
+    clockReading = .available(unixSeconds: now + 300)
+    await expiry.fireAndWait()
+    XCTAssertTrue(ports.installedPermit === replacement)
+    XCTAssertEqual(viewModel.loadedIdentity, identity)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 900)
+    XCTAssertEqual(
+      viewModel.status,
+      .serving(displayName: "Renewed event", stopAtUnixSeconds: now + 600),
+      "the replacement permit, rather than its longer receipt chain, owns the serving deadline"
+    )
+    XCTAssertEqual(expiry.scheduledStopAt, now + 600)
+  }
+
+  /// beid#589: a failed scheduled refetch, the stop at the chain's end and a
+  /// manual re-Supply from the same Bundle/Handoff pair that adopts the
+  /// organizer's newer pack. The diagnostics hold the two failures and the
+  /// stop, and recovery adds nothing.
+  func testFailedRefreshStopsAtExpiryAndManualResupplyFromSamePairAdoptsNewerPack() async throws {
+    let viewModel = makeViewModel()
+    let identity = VenueArtifactIdentity(eventIdHex: fixture.identity.eventIdHex, definitionSequence: 2,
+                                         bundleDigestHex: String(repeating: "bb", count: 32))
+    let newer = VenueImportedBundle(identity: identity, publicArtifact: fixture.artifact,
+                                   broadcastUntilUnixSeconds: now + 900)
+    let replacement = VenueServingContractTestFactory.permit(
+      identity: identity, container: fixture.container, displayName: "Republished event",
+      payloadDigestHex: "republished", currentEnin: 6_000_001,
+      startAtUnixSeconds: now + 300, stopAtUnixSeconds: now + 600)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    XCTAssertNotNil(ports.installedPermit)
+
+    acquisition.replies = [.failure(.transportFailure)]
+    await renewal.fireAndWait()
+    XCTAssertEqual(viewModel.refreshFailure, .acquisition(.transportFailure))
+    XCTAssertNotNil(ports.installedPermit, "a failed early refetch keeps the valid lease")
+
+    acquisition.replies = [.failure(.timedOut)]
+    clockReading = .available(unixSeconds: now + 300)
+    await expiry.fireAndWait()
+    XCTAssertEqual(viewModel.status, .blocked(try rejection(.expired)))
+    XCTAssertNil(ports.installedPermit)
+
+    ports.importReplies = [.immediate(.imported(newer))]
+    ports.evaluationReplies = [.immediate(.permitted(replacement))]
+    await supply(viewModel)
+    XCTAssertTrue(ports.installedPermit === replacement)
+    XCTAssertEqual(viewModel.status, .serving(displayName: "Republished event", stopAtUnixSeconds: now + 600))
+    XCTAssertEqual(viewModel.loadedIdentity, identity)
+    XCTAssertNil(viewModel.refreshFailure)
+    XCTAssertEqual(Set(acquisition.requestedSources.map { $0.bundle.absoluteString }), ["https://venue.example/bundle"])
+    XCTAssertEqual(Set(acquisition.requestedSources.map { $0.handoff?.absoluteString }), ["https://venue.example/handoff"])
+    XCTAssertEqual(acquisition.requestedSources.count, 4)
+    XCTAssertEqual(diagnostics.records, [
+      .refreshFailed(trigger: .scheduled, stage: .acquisition, category: "transportFailure"),
+      .stoppedAtExpiry(chainEnded: true, hasRefreshSource: true),
+      .refreshFailed(trigger: .expiry, stage: .acquisition, category: "timedOut"),
+    ])
+  }
+
+  /// A permit prepared but never started had nothing on the radio, so its
+  /// deadline is not logged as a stop, and the next lease is still not
+  /// installed without Start.
+  func testPreparedPermitExpiringWithoutStartRecordsNoStop() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 900)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    guard case .ready = viewModel.status else { return XCTFail("a valid load waits for Start: \(viewModel.status)") }
+    XCTAssertNil(ports.installedPermit)
+
+    ports.evaluationReplies = [.immediate(.blocked(try rejection(.expired)))]
+    clockReading = .available(unixSeconds: now + 300)
+    await expiry.fireAndWait()
+    XCTAssertEqual(viewModel.status, .blocked(try rejection(.expired)))
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertTrue(installCalls.isEmpty, "nothing was ever installed")
+    XCTAssertEqual(acquisition.requestedSources.count, 1, "the next lease is evaluated without a fetch")
+    XCTAssertEqual(diagnostics.records, [])
+  }
+
+  /// The logged values are fixed names. A failure category is the raw value
+  /// of a closed enum, never a message, URL or byte string.
+  func testRefreshDiagnosticsUseOnlyFixedStageAndCategoryNames() {
+    XCTAssertEqual(VenueRefreshFailure.noUpdateSource.diagnosticStage, .source)
+    XCTAssertEqual(VenueRefreshFailure.noUpdateSource.diagnosticCategory, "noUpdateSource")
+    XCTAssertEqual(VenueRefreshFailure.anotherEvent.diagnosticStage, .eventMatch)
+    XCTAssertEqual(VenueRefreshFailure.anotherEvent.diagnosticCategory, "anotherEvent")
+    for failure in VenueAcquisitionFailure.allCases {
+      XCTAssertEqual(VenueRefreshFailure.acquisition(failure).diagnosticStage, .acquisition)
+      XCTAssertEqual(VenueRefreshFailure.acquisition(failure).diagnosticCategory, failure.rawValue)
+    }
+    for failure in VenueImportFailure.allCases {
+      XCTAssertEqual(VenueRefreshFailure.rejected(failure).diagnosticStage, .importing)
+      XCTAssertEqual(VenueRefreshFailure.rejected(failure).diagnosticCategory, failure.rawValue)
+    }
+    for block in VenueServingBlock.allCases {
+      XCTAssertEqual(VenueRefreshFailure.blocked(block).diagnosticStage, .evaluation)
+      XCTAssertEqual(VenueRefreshFailure.blocked(block).diagnosticCategory, block.rawValue)
+    }
+    XCTAssertEqual(VenueRefreshStage.allCases.map(\.rawValue),
+                   ["source", "acquisition", "import", "event_match", "evaluation"])
+  }
+
+  func testStoppedWorkflowCannotAcceptLateRefetchAndManualResupplyStillWorks() async throws {
+    let viewModel = makeViewModel()
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300))),
+                           .immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())), .immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    acquisition.replies = [.deferred]
+    let fire = try XCTUnwrap(renewal.takeQueuedFire())
+    let task = Task { await fire() }
+    await acquisition.waitForAcquisitionCount(2)
+    viewModel.stop()
+    acquisition.completeAcquisition(id: 1, with: fixture.artifact)
+    await task.value
+    XCTAssertEqual(viewModel.status, .idle)
+    XCTAssertNil(ports.installedPermit)
+    await supply(viewModel)
+    XCTAssertNotNil(ports.installedPermit)
+    XCTAssertNil(viewModel.refreshFailure)
+  }
+
+  func testRefetchRejectsAnotherEventWithoutReplacingValidLoadedPack() async throws {
+    let viewModel = makeViewModel()
+    let otherIdentity = VenueArtifactIdentity(eventIdHex: String(repeating: "ab", count: 32),
+                                              definitionSequence: 1, bundleDigestHex: "other")
+    let other = VenueImportedBundle(identity: otherIdentity, publicArtifact: fixture.artifact,
+                                    broadcastUntilUnixSeconds: now + 900)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300))), .immediate(.imported(other))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    acquisition.replies = [.artifact(fixture.artifact)]
+    await renewal.fireAndWait()
+    XCTAssertEqual(viewModel.refreshFailure, .anotherEvent)
+    XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 300)
+    XCTAssertEqual(installCalls.count, 1)
+  }
+
+  func testFailedReplacementSignatureRetainsValidCurrentEnvelopeUntilItsEnd() async throws {
+    let viewModel = makeViewModel()
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300))), .immediate(.rejected(.definitionRejected))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    acquisition.replies = [.artifact(fixture.artifact)]
+    await renewal.fireAndWait()
+    XCTAssertEqual(viewModel.refreshFailure, .rejected(.definitionRejected))
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 300)
+    XCTAssertNotNil(ports.installedPermit)
+  }
+
+  func testReplacementWithoutCurrentEnvelopeCannotAdvertiseAGapAsContinuousCoverage() async throws {
+    let viewModel = makeViewModel()
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300))),
+                           .immediate(.imported(renewalReceipt(until: now + 900)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())),
+                               .immediate(.blocked(try rejection(.noCurrentEnvelope)))]
+    await supply(viewModel)
+    acquisition.replies = [.artifact(fixture.artifact)]
+    await renewal.fireAndWait()
+    XCTAssertEqual(viewModel.refreshFailure, .blocked(.noCurrentEnvelope))
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 300)
+    XCTAssertNotNil(ports.installedPermit)
+  }
+
+  func testZeroCurrentEnvelopesStopsAndLeavesNoExpiryLoop() async throws {
+    let viewModel = makeViewModel()
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())),
+                               .immediate(.blocked(try rejection(.noCurrentEnvelope)))]
+    await supply(viewModel)
+    clockReading = .available(unixSeconds: now + 300)
+    await expiry.fireAndWait()
+    XCTAssertEqual(viewModel.status, .blocked(try rejection(.noCurrentEnvelope)))
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(viewModel.radio.state, .stopped)
+    XCTAssertFalse(expiry.isScheduled)
+  }
+
+  func testManualResupplyAfterRefreshFailureRequiresConfirmationAgain() async throws {
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300))),
+                           .immediate(.imported(renewalReceipt(until: now + 900)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())), .immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    await viewModel.startBroadcasting()
+    acquisition.replies = [.failure(.transportFailure)]
+    await renewal.fireAndWait()
+    XCTAssertNotNil(viewModel.refreshFailure)
+    await supply(viewModel)
+    XCTAssertNil(viewModel.refreshFailure)
+    guard case .ready = viewModel.status else { return XCTFail("manual replacement requires Start again") }
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(installCalls.count, 1)
+    await viewModel.startBroadcasting()
+    XCTAssertEqual(installCalls.count, 2)
+  }
+
+  func testStoredRefreshSourceRoundTripsAndOldRecordsStillDecode() throws {
+    let source = VenueRefreshSource.paired(bundle: URL(string: "https://venue.example/bundle")!,
+                                           handoff: URL(string: "https://venue.example/handoff")!)
+    let record = VenuePublicArtifactRecord(bundleBytes: fixture.artifact.bundleBytes,
+      handoffBytes: fixture.artifact.handoffBytes, sourceDescription: "venue.example", storedAt: Date(), refreshSource: source)
+    let bytes = try JSONEncoder().encode(record)
+    XCTAssertEqual(try JSONDecoder().decode(VenuePublicArtifactRecord.self, from: bytes).refreshSource, source)
+    var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    legacy.removeValue(forKey: "refreshSource")
+    let restored = try JSONDecoder().decode(VenuePublicArtifactRecord.self, from: JSONSerialization.data(withJSONObject: legacy))
+    XCTAssertNil(restored.refreshSource)
+    XCTAssertEqual(restored.artifact, fixture.artifact)
+  }
+
+  func testRestoredPersistedPairedSourceRenewsAtLastLeaseEnd() async throws {
+    let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("venue-renewal-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    let source = VenueRefreshSource.paired(bundle: URL(string: "https://persisted.example/new-bundle")!,
+                                          handoff: URL(string: "https://persisted.example/new-handoff")!)
+    let record = VenuePublicArtifactRecord(bundleBytes: fixture.artifact.bundleBytes,
+      handoffBytes: fixture.artifact.handoffBytes, sourceDescription: "persisted.example", storedAt: Date(), refreshSource: source)
+    let writer = VenuePublicArtifactStore(fileURL: fileURL)
+    writer.store(record)
+    XCTAssertNil(writer.persistenceWriteFailure)
+    store = VenuePublicArtifactStore(fileURL: fileURL)
+    XCTAssertEqual(store.record, record, "restore must read a new store instance from disk")
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    let identity = VenueArtifactIdentity(eventIdHex: fixture.identity.eventIdHex, definitionSequence: 2,
+                                         bundleDigestHex: String(repeating: "bb", count: 32))
+    let renewed = VenueImportedBundle(identity: identity, publicArtifact: replacementArtifact,
+                                     broadcastUntilUnixSeconds: now + 900)
+    let replacement = VenueServingContractTestFactory.permit(
+      identity: identity, container: fixture.container, displayName: "Restored source renewal",
+      payloadDigestHex: "renewed", currentEnin: 6_000_001,
+      startAtUnixSeconds: now + 300, stopAtUnixSeconds: now + 600)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300))), .immediate(.imported(renewed))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())),
+                               .immediate(.permitted(replacement)), .immediate(.permitted(replacement))]
+    await viewModel.restoreFromStorage()
+    XCTAssertTrue(acquisition.requestedSources.isEmpty)
+    XCTAssertTrue(installCalls.isEmpty, "a restored pack still requires explicit Start")
+    await viewModel.startBroadcasting()
+    acquisition.replies = [.artifact(replacementArtifact)]
+    clockReading = .available(unixSeconds: now + 300)
+    await expiry.fireAndWait()
+    XCTAssertEqual(acquisition.requestedSources.count, 1)
+    XCTAssertEqual(acquisition.requestedSources.first?.bundle, URL(string: "https://persisted.example/new-bundle"))
+    XCTAssertEqual(acquisition.requestedSources.first?.handoff, URL(string: "https://persisted.example/new-handoff"))
+    XCTAssertEqual(viewModel.loadedIdentity, identity)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 900)
+    XCTAssertEqual(
+      viewModel.status,
+      .serving(displayName: "Restored source renewal", stopAtUnixSeconds: now + 600)
+    )
+    XCTAssertTrue(ports.installedPermit === replacement)
+    XCTAssertEqual(expiry.scheduledStopAt, now + 600)
+    XCTAssertNil(viewModel.refreshFailure)
+    XCTAssertEqual(store.record?.artifact, replacementArtifact)
+    XCTAssertEqual(VenuePublicArtifactStore(fileURL: fileURL).record?.refreshSource, source)
+    viewModel.stop()
+  }
+
+  func testStoppedWorkflowDiscardsDeferredRenewalImport() async throws {
+    try await assertLateRenewalIsDiscarded(at: .importing, background: false)
+  }
+
+  func testStoppedWorkflowDiscardsDeferredRenewalEvaluation() async throws {
+    try await assertLateRenewalIsDiscarded(at: .evaluating, background: false)
+  }
+
+  func testBackgroundedWorkflowDiscardsDeferredRenewalImport() async throws {
+    for foregroundBeforeResult in [false, true] {
+      try await assertLateRenewalIsDiscarded(at: .importing, background: true, foregroundBeforeResult: foregroundBeforeResult)
+    }
+  }
+
+  func testBackgroundedWorkflowDiscardsDeferredRenewalEvaluation() async throws {
+    for foregroundBeforeResult in [false, true] {
+      try await assertLateRenewalIsDiscarded(at: .evaluating, background: true, foregroundBeforeResult: foregroundBeforeResult)
+    }
+  }
+
+  func testForegroundAfterLateRenewalImportReevaluatesOriginalPermit() async throws {
+    try await assertForegroundAfterLateRenewalIsReevaluated(at: .importing)
+  }
+
+  func testForegroundAfterLateRenewalEvaluationReevaluatesOriginalPermit() async throws {
+    try await assertForegroundAfterLateRenewalIsReevaluated(at: .evaluating)
+  }
+
+  private func assertForegroundAfterLateRenewalIsReevaluated(at stage: RenewalPendingStage) async throws {
+    resetOwnershipHarness()
+    let fileURL = temporaryStoreURL()
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    store = VenuePublicArtifactStore(fileURL: fileURL)
+
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    let currentPermit = fixture.permit()
+    let renewedIdentity = VenueArtifactIdentity(
+      eventIdHex: fixture.identity.eventIdHex,
+      definitionSequence: fixture.identity.definitionSequence,
+      bundleDigestHex: String(repeating: "c", count: 64)
+    )
+    let latePermit = VenueServingContractTestFactory.permit(
+      identity: renewedIdentity, container: fixture.container, displayName: "Late renewal",
+      payloadDigestHex: "late", currentEnin: 6_000_001,
+      startAtUnixSeconds: now, stopAtUnixSeconds: now + 1_200)
+    let renewed = VenueImportedBundle(
+      identity: renewedIdentity, publicArtifact: replacementArtifact,
+      broadcastUntilUnixSeconds: now + 1_500
+    )
+
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300)))]
+    ports.evaluationReplies = [.immediate(.permitted(currentPermit))]
+    await supply(viewModel)
+    await viewModel.startBroadcasting()
+    XCTAssertTrue(ports.installedPermit === currentPermit)
+    XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+    XCTAssertEqual(viewModel.status, .serving(displayName: currentPermit.displayName,
+                                               stopAtUnixSeconds: currentPermit.stopAtUnixSeconds))
+
+    let stored = try XCTUnwrap(VenuePublicArtifactStore(fileURL: fileURL).record)
+    let bundleSource = URL(string: "https://venue.example/bundle")!
+    let handoffSource = URL(string: "https://venue.example/handoff")!
+    XCTAssertEqual(stored.artifact, fixture.artifact)
+    XCTAssertEqual(stored.refreshSource, .paired(bundle: bundleSource, handoff: handoffSource))
+
+    acquisition.replies = [.artifact(replacementArtifact)]
+    ports.importReplies = stage == .importing
+      ? [.deferred]
+      : [.immediate(.imported(renewed))]
+    ports.evaluationReplies = [.deferred]
+    clockReading = .available(unixSeconds: now + 240)
+    let callCount = ports.calls.count
+    let fire = try XCTUnwrap(renewal.takeQueuedFire())
+    let renewalTask = Task { await fire() }
+    await ports.waitForCallCount(callCount + (stage == .importing ? 1 : 2))
+    let pendingID = try XCTUnwrap(stage == .importing
+      ? ports.pendingImportIDs.first
+      : ports.pendingEvaluationIDs.first)
+
+    viewModel.sceneDidEnterBackground()
+    XCTAssertEqual(viewModel.status, .idle)
+    XCTAssertEqual(viewModel.radio.state, .stopped)
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+
+    let callsBeforeLateResult = ports.calls
+    if stage == .importing {
+      XCTAssertTrue(ports.completeImport(id: pendingID, with: .imported(renewed)))
+    } else {
+      XCTAssertTrue(ports.completeEvaluation(id: pendingID, with: .permitted(latePermit)))
+    }
+    await renewalTask.value
+
+    XCTAssertEqual(ports.calls, callsBeforeLateResult,
+                   "the late result must not evaluate, install, or clear after cancellation")
+    XCTAssertEqual(viewModel.status, .idle, "the late result must not authorize broadcasting")
+    XCTAssertEqual(viewModel.radio.state, .stopped)
+    XCTAssertNil(ports.installedPermit, "the renewal permit must not be installed in the background")
+    XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 300)
+    XCTAssertEqual(VenuePublicArtifactStore(fileURL: fileURL).record, stored,
+                   "late renewal must preserve the durable artifact and paired refresh source")
+
+    let callsBeforeForeground = ports.calls.count
+    let previousRequestIDs = ports.calls.compactMap { call -> Int? in
+      switch call {
+      case .importing(let id, _, _), .evaluating(let id, _, _): return id
+      case .installing, .clearing: return nil
+      }
+    }
+    let expectedForegroundEvaluationID = try XCTUnwrap(previousRequestIDs.last) + 1
+    let foregroundPermit = fixture.permit()
+    ports.evaluationReplies = [.immediate(.permitted(foregroundPermit))]
+    await viewModel.sceneWillEnterForeground()
+
+    XCTAssertEqual(
+      Array(ports.calls.dropFirst(callsBeforeForeground)),
+      [
+        .clearing,
+        .evaluating(id: expectedForegroundEvaluationID, identity: fixture.identity,
+                    clock: .available(unixSeconds: now + 240)),
+        .installing(container: foregroundPermit.container,
+                    stopAtUnixSeconds: foregroundPermit.stopAtUnixSeconds),
+      ],
+      "foreground return must evaluate the original selection before installing its current permit"
+    )
+    XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 300)
+    XCTAssertEqual(viewModel.status, .serving(displayName: foregroundPermit.displayName,
+                                               stopAtUnixSeconds: foregroundPermit.stopAtUnixSeconds))
+    XCTAssertEqual(foregroundPermit.identity, currentPermit.identity)
+    XCTAssertEqual(foregroundPermit.stopAtUnixSeconds, currentPermit.stopAtUnixSeconds)
+    XCTAssertFalse(foregroundPermit === currentPermit,
+                   "foreground must authorize a newly returned permit, not the old object")
+    XCTAssertTrue(ports.installedPermit === foregroundPermit,
+                  "only the fresh permit for the original identity may authorize broadcasting")
+    XCTAssertEqual(expiry.scheduledStopAt, foregroundPermit.stopAtUnixSeconds)
+    XCTAssertEqual(VenuePublicArtifactStore(fileURL: fileURL).record, stored)
+    viewModel.stop()
+  }
+
+  private enum RenewalPendingStage { case importing, evaluating }
+
+  private func assertLateRenewalIsDiscarded(
+    at stage: RenewalPendingStage, background: Bool, foregroundBeforeResult: Bool = false
+  ) async throws {
+    resetOwnershipHarness()
+    renewal = FakeVenueExpiryScheduler()
+    let viewModel = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 300)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(viewModel)
+    await viewModel.startBroadcasting()
+    XCTAssertNotNil(ports.installedPermit)
+    let stored = try XCTUnwrap(store.record)
+    let identity = VenueArtifactIdentity(eventIdHex: fixture.identity.eventIdHex, definitionSequence: 2,
+                                         bundleDigestHex: String(repeating: "bb", count: 32))
+    let renewed = VenueImportedBundle(identity: identity, publicArtifact: replacementArtifact,
+                                     broadcastUntilUnixSeconds: now + 900)
+    let replacement = VenueServingContractTestFactory.permit(
+      identity: identity, container: fixture.container, displayName: "Late renewal",
+      payloadDigestHex: "late", currentEnin: 6_000_000,
+      startAtUnixSeconds: now, stopAtUnixSeconds: now + 600)
+    acquisition.replies = [.artifact(replacementArtifact)]
+    ports.importReplies = stage == .importing ? [.deferred] : [.immediate(.imported(renewed))]
+    ports.evaluationReplies = [.deferred]
+    clockReading = .available(unixSeconds: now + 240)
+    let callCount = ports.calls.count
+    let fire = try XCTUnwrap(renewal.takeQueuedFire())
+    let task = Task { await fire() }
+    await ports.waitForCallCount(callCount + (stage == .importing ? 1 : 2))
+    let pendingID = try XCTUnwrap(stage == .importing ? ports.pendingImportIDs.first : ports.pendingEvaluationIDs.first)
+    if background { viewModel.sceneDidEnterBackground() }
+    else { viewModel.stop() }
+    XCTAssertEqual(viewModel.status, .idle)
+    XCTAssertEqual(viewModel.radio.state, .stopped)
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertFalse(expiry.isScheduled)
+    XCTAssertFalse(renewal.isScheduled)
+    XCTAssertFalse(viewModel.isRefreshing)
+    XCTAssertEqual(viewModel.loadedIdentity, background ? fixture.identity : nil)
+    if foregroundBeforeResult {
+      // A new foreground evaluation may resume the old checked selection;
+      // the cancelled renewal must not replace it even when eligible again.
+      ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+      await viewModel.sceneWillEnterForeground()
+      XCTAssertEqual(viewModel.loadedIdentity, fixture.identity)
+      XCTAssertEqual(ports.installedPermit?.identity, fixture.identity)
+    }
+    let callsBeforeResult = ports.calls.count
+    let statusBeforeResult = viewModel.status
+    let permitBeforeResult = ports.installedPermit
+    let expiryBeforeResult = expiry.isScheduled
+    let renewalBeforeResult = renewal.isScheduled
+    // Keep a valid reply available so an incorrect late import cannot hide
+    // behind an unrelated unscripted-evaluation failure.
+    ports.evaluationReplies = [.immediate(.permitted(replacement))]
+    if stage == .importing {
+      XCTAssertTrue(ports.completeImport(id: pendingID, with: .imported(renewed)))
+    } else {
+      XCTAssertTrue(ports.completeEvaluation(id: pendingID, with: .permitted(replacement)))
+    }
+    await task.value
+    XCTAssertEqual(ports.calls.count, callsBeforeResult, "late renewal must not evaluate or install")
+    XCTAssertEqual(viewModel.status, statusBeforeResult)
+    XCTAssertTrue(ports.installedPermit === permitBeforeResult)
+    XCTAssertEqual(viewModel.loadedIdentity, background ? fixture.identity : nil)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, background ? now + 300 : nil)
+    XCTAssertEqual(store.record, stored, "late renewal must not persist its replacement")
+    XCTAssertEqual(expiry.isScheduled, expiryBeforeResult)
+    XCTAssertEqual(renewal.isScheduled, renewalBeforeResult)
+    XCTAssertFalse(viewModel.isRefreshing)
+    XCTAssertNil(viewModel.refreshFailure)
+    viewModel.stop()
+  }
+
+  func testLeaseSwitchRefetchesWhenRegistryHasReplacedLoadedDefinition() async throws {
+    let viewModel = makeViewModel()
+    let replacement = VenueServingContractTestFactory.permit(
+      identity: fixture.identity, container: fixture.container, displayName: "Updated event",
+      payloadDigestHex: "updated", currentEnin: 6_000_001,
+      startAtUnixSeconds: now + 300, stopAtUnixSeconds: now + 600)
+    ports.importReplies = [.immediate(.imported(renewalReceipt(until: now + 900))),
+                           .immediate(.imported(renewalReceipt(until: now + 1_200)))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())),
+      .immediate(.blocked(try rejection(.staleDefinition))),
+      .immediate(.permitted(replacement)), .immediate(.permitted(replacement))]
+    await supply(viewModel)
+    acquisition.replies = [.artifact(fixture.artifact)]
+    clockReading = .available(unixSeconds: now + 300)
+    await expiry.fireAndWait()
+    XCTAssertEqual(acquisition.requestedSources.count, 2)
+    XCTAssertTrue(ports.installedPermit === replacement)
+    XCTAssertEqual(viewModel.broadcastUntilUnixSeconds, now + 1_200)
   }
 
   // MARK: - Scenario 1 — every import rejection
@@ -1327,7 +2252,7 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     // Checked twice because each misses something: the encoded keys omit a nil
     // optional (`encodeIfPresent`), and the declared fields do not show a key
     // smuggled in by a custom `encode(to:)`.
-    let publicFields: Set<String> = ["bundleBytes", "handoffBytes", "sourceDescription", "storedAt"]
+    let publicFields: Set<String> = ["bundleBytes", "handoffBytes", "sourceDescription", "storedAt", "refreshSource"]
     let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
     XCTAssertFalse(object.isEmpty, "the encoded record must have keys to compare")
     XCTAssertEqual(Set(object.keys), publicFields)
@@ -2048,7 +2973,8 @@ extension VenueSignedServingViewModelTests {
         acquisition: acquisition,
         store: store,
         clock: { [unowned self] in self.clockReading },
-        expiry: expiry
+        expiry: expiry,
+        requiresStartConfirmation: false
       )
     }
   }

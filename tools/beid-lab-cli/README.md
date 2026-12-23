@@ -127,26 +127,42 @@ Serves a signed event-info container and advertises.
 beid-lab-cli venue --container ~/event-05.container --timeout 900
 ```
 
-The container arrives already signed. `configureOwnEventInfoEnvelopeV2`
+`--container` takes a hop-zero B005 delivery container (the name the B005 v2
+specification gives it; Barnard's API calls it a container): the signed
+envelope preceded by a 4-byte header,
+`[3, relayHopCount (0), length >> 8, length & 255]` (what
+`BarnardB005EnvelopeV2.encodeContainer(relayHopCount: 0, signedEnvelope:)`
+produces). A bare envelope is rejected with `container_structure` /
+`formatVersion`. The time window belongs to the envelope inside, and phones
+accept it for about one hour, so a long event needs a fresh delivery
+container, passed to a new run, about hourly.
+
+The delivery container arrives already signed. `configureOwnEventInfoEnvelopeV2`
 serves those bytes verbatim — the SDK does not sign, re-encode or re-verify
 them — so this subcommand supplies bytes and performs **no venue policy**: it
 does not choose a slice from a schedule, extend a deadline, or treat reading
 a file as permission to serve.
 
 `configure(eventCode:)` is never called and `--event-code` is refused here. A
-signed container is served without the engine knowing any code, exactly as
+signed delivery container is served without the engine knowing any code, exactly as
 `BarnardVenueSignedContainerBroadcasting` does on iOS; joining one would put
 a participant B004 on the air beside real participants.
 
-The `venue_ready` line reports what the container claims about itself —
+The `venue_ready` line reports what the delivery container claims about itself —
 event id, display name, ENIN window, and the same window in Unix seconds
 next to the host's clock — so an operator who copied the wrong file finds out
-before the phones do. Whether the window is open *now* is deliberately not
-this tool's call.
+before the phones do. `receiverState` checks the signature at the
+envelope's own first ENIN, so it says whether the delivery container is genuine, not
+whether its window is open now; compare `nowUnix` with `validFromUnix` and
+`acceptedThroughUnix` for that. Phones stop accepting the envelope when the
+clock reaches its `relayExpiresAtEnin`, so `acceptedThroughUnix` is the last
+second to serve it; `validThroughUnix` is the envelope's outer bound and runs
+up to ten minutes later.
+Whether to serve is deliberately not this tool's call.
 
 | Option | Meaning |
 | --- | --- |
-| `--container <path>` | File holding the signed hop-zero B005 v2 container. |
+| `--container <path>` | File holding the signed hop-zero B005 v2 delivery container. |
 | `--container-hex <hex>` | The same bytes, pasted. |
 
 **Bundles are not supported, on purpose.** A venue *bundle* is CBOR and
@@ -155,7 +171,9 @@ selecting its current slice is lease logic; both live in
 here would be a second implementation of a shared decision, which
 `AGENTS.md`'s ownership boundary forbids, and issue #588's own scope says
 this CLI is Barnard-only with no shared macOS build. Extract the envelope
-with the tooling that owns bundle decoding and pass the container.
+with the tooling that owns bundle decoding and pass the delivery container:
+`tools/event-occurrence/bundle-to-delivery-container.mjs` in levarac/parallax writes
+the delivery container phones accept now from a published bundle.
 
 ### `participate`
 
@@ -244,7 +262,7 @@ room.
 | `payloadDigest` (relay) | full, `info` | A local dedup key over an envelope that is itself broadcast. It identifies a *message*, not a person or a device. |
 | `eventDisplayName` | full, `info` | On the wire by design — it is what a participant is shown. |
 | `peer` in **`observe`** — a `CBPeripheral.identifier` | full | A CoreBluetooth per-host UUID. It is not a hardware address and **not stable across machines**, so it identifies nothing outside this one run. Truncating it would create collisions and destroy the only way to correlate two lines about one device. |
-| `peer` in **`participate`** — a `displayId` | prefix below `trace` | A different value under the same key, with the opposite property. `displayId` is `SHA256(TEK)[0:4]`, served over B003 and rotating with the TEK, so it **is** on the wire and therefore identical on every machine that sees it — that is the whole reason two devices can recognise each other by it. Same rotating-pseudonym class as an RPID, so it is redacted on the same terms. |
+| `peer` in **`participate`** — a `displayId` | prefix below `trace` | A different value under the same key, with the opposite property. `displayId` is `SHA256(TEK)[0:4]`, served over B003. The TEK is derived from the device secret and the event code with no time input, so the display ID is stable for the event (the same again on a rejoin on the same device) and different for each event. It **is** on the wire and therefore identical on every machine that sees it — that is the whole reason two devices can recognise each other by it. A pseudonym that stays fixed for the event is still a pseudonym, so it is redacted on the same terms as an RPID. |
 | `myDisplayId` (this host's own) | prefix below `trace` | Same value class, same treatment. Correlating two hosts' logs by it needs `-vv`. |
 | RPID | prefix below `trace` | On the wire, but rotating and person-linked. |
 | Join string | prefix below `trace` | **Not** on the wire. Only its hash is. |
@@ -452,8 +470,13 @@ missing file. Copy the file to the host.
 
 ## Tests
 
+The Python script tests require PyYAML, matching the version installed by PR CI.
+Install it into your active Python environment (use a virtual environment if
+your Python installation is externally managed):
+
 ```sh
 swift test                                             # 86 tests
+python3 -m pip install PyYAML==6.0.2
 python3 -m unittest discover -s ../../scripts/tests -t ../..   # includes both checkers
 ```
 

@@ -83,6 +83,7 @@ final class SessionAggregateSnapshotPersistHookTests: XCTestCase {
   }
 
   func testDoesNotPersistASnapshotWhenNoProofWasEverCreated() {
+    useThreePeerRecordingThreshold()
     let (coordinator, store) = makeCoordinator()
     coordinator.startSensing(eventCode: "TEST-PERSIST-HOOK-NO-PROOF")
 

@@ -186,6 +186,7 @@ final class ReportProofLinkWiringTests: XCTestCase {
   }
 
   func testSessionThatNeverRecordsWritesNoLinkAndNoCapture() throws {
+    useThreePeerRecordingThreshold()
     let fixture = try makeFixture()
     fixture.coordinator.startSensing(eventCode: eventCode)
     for device in 0..<(BeidConfig.eventConfirmThreshold - 1) {

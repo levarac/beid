@@ -49,6 +49,23 @@ protocol EventDefinitionContextProvider: AnyObject {
     eventIdHex: String,
     completion: @escaping (VerifiedSubmissionDefinition?) -> Void
   )
+
+  /// Same lookup, but a failed lookup also reports the registry's terminal
+  /// error code when retrying later cannot succeed (for example no definition
+  /// is valid at the current time). `nil` means success or a retryable failure.
+  func resolveReportingTerminalCode(
+    eventIdHex: String,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
+  )
+}
+
+extension EventDefinitionContextProvider {
+  func resolveReportingTerminalCode(
+    eventIdHex: String,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
+  ) {
+    resolve(eventIdHex: eventIdHex) { completion($0, nil) }
+  }
 }
 
 /// Native adapter from the registry module's verified EventDefinitionContext
@@ -58,8 +75,11 @@ protocol EventDefinitionContextProvider: AnyObject {
 final class RegistryEventDefinitionContextProvider: EventDefinitionContextProvider {
   private let resolveByCanonicalEventId: (
     String,
-    @escaping (VerifiedSubmissionDefinition?) -> Void
+    @escaping (VerifiedSubmissionDefinition?, String?) -> Void
   ) -> Void
+
+  /// Registry error codes after which a later lookup cannot succeed.
+  static let terminalDefinitionErrorCodes: Set<String> = ["definition_validity_mismatch"]
 
   init(
     client: ExportedKotlinPackages.org.levarac.parallax.registry.RegistryClient,
@@ -80,10 +100,13 @@ final class RegistryEventDefinitionContextProvider: EventDefinitionContextProvid
                       allowInsecureLoopbackForTests: allowInsecureLoopbackForTests
                     )
           else {
-            completion(nil)
+            let code = resolution.errorCode.flatMap {
+              Self.terminalDefinitionErrorCodes.contains($0) ? $0 : nil
+            }
+            completion(nil, code)
             return
           }
-          completion(VerifiedSubmissionDefinition(configuration: configuration))
+          completion(VerifiedSubmissionDefinition(configuration: configuration), nil)
         }
       }
     }
@@ -98,15 +121,24 @@ final class RegistryEventDefinitionContextProvider: EventDefinitionContextProvid
       @escaping (VerifiedSubmissionDefinition?) -> Void
     ) -> Void
   ) {
-    self.resolveByCanonicalEventId = lookup
+    self.resolveByCanonicalEventId = { eventIdHex, completion in
+      lookup(eventIdHex) { completion($0, nil) }
+    }
   }
 
   func resolve(
     eventIdHex: String,
     completion: @escaping (VerifiedSubmissionDefinition?) -> Void
   ) {
+    resolveReportingTerminalCode(eventIdHex: eventIdHex) { verified, _ in completion(verified) }
+  }
+
+  func resolveReportingTerminalCode(
+    eventIdHex: String,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
+  ) {
     guard let normalized = eventIdHex.normalizedCanonicalEventIdHex else {
-      completion(nil)
+      completion(nil, nil)
       return
     }
     resolveByCanonicalEventId(normalized, completion)
@@ -152,7 +184,7 @@ private final class DefaultReportSubmissionRetryScheduler: ReportSubmissionRetry
 
 func submissionOperatorOrigin(_ endpoint: String) -> String? {
   guard let url = URLComponents(string: endpoint),
-        let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
+        let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty,
         scheme == "https" || scheme == "http" else { return nil }
   let port = url.port ?? (scheme == "https" ? 443 : 80)
   return "\(scheme)://\(host):\(port)"
@@ -276,7 +308,18 @@ final class ReportSubmissionRetryController {
 
 @MainActor
 protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
+  var hasSendingPermission: Bool { get }
+  var onFirstUploadNoticeRequired: (() -> Void)? { get set }
+  func continueAfterFirstUploadNotice()
+  func allowSendingAtJoin()
+  func withdrawSendingPermission()
   var onEventSigningKeyFailure: ((EventSigningKeyFailure) -> Void)? { get set }
+  var onRecoveryDeviceKeyRead: (() -> Void)? { get set }
+  var onSigningKeyChange: ((String, EventSigningDiscardReason) -> Void)? { get set }
+  var isSigningKeyChangeAcknowledged: ((String) -> Bool)? { get set }
+  var acknowledgedSigningKeyChangeEventCodes: Set<String> { get }
+  func acknowledgeSigningKeyChanges() throws
+  func acknowledgeSigningKeyChanges(forEventCode eventCode: String) throws
   func captureAndQueueWindow(
     id: UUID,
     eventCode: String,
@@ -284,11 +327,13 @@ protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
     enin: Int,
     peerRpids: Set<String>,
     reporterRpid: String?,
-    participantCommitment: Data?
+    participantCommitment: Data?,
+    eventSigningPublicKey: Data?
   )
 
   func submitPending()
   func submitPendingOnNaturalTrigger()
+  func endSigningSession()
   func stop()
 
   func labRecordProjection() -> Result<[LabRecordMetadata], ReportSubmissionStore.LabRecordProjectionError>
@@ -303,12 +348,41 @@ protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
 }
 
 extension WindowReportSubmissionRuntimeProtocol {
+  var hasSendingPermission: Bool { true }
+  var onFirstUploadNoticeRequired: (() -> Void)? {
+    get { nil }
+    set {}
+  }
+  func continueAfterFirstUploadNotice() {}
+  func allowSendingAtJoin() {}
+  func withdrawSendingPermission() {}
+  var onRecoveryDeviceKeyRead: (() -> Void)? {
+    get { nil }
+    set {}
+  }
+
+  var onSigningKeyChange: ((String, EventSigningDiscardReason) -> Void)? {
+    get { nil }
+    set {}
+  }
+  func acknowledgeSigningKeyChanges(forEventCode eventCode: String) throws {
+    try acknowledgeSigningKeyChanges()
+  }
+
+  var isSigningKeyChangeAcknowledged: ((String) -> Bool)? {
+    get { nil }
+    set {}
+  }
+  var acknowledgedSigningKeyChangeEventCodes: Set<String> { [] }
+  func acknowledgeSigningKeyChanges() throws {}
+
   var onEventSigningKeyFailure: ((EventSigningKeyFailure) -> Void)? {
     get { nil }
     set {}
   }
 
   func submitPendingOnNaturalTrigger() { submitPending() }
+  func endSigningSession() {}
 
   func stop() {}
 
@@ -317,7 +391,7 @@ extension WindowReportSubmissionRuntimeProtocol {
   }
 }
 
-/// Native composition boundary for the inactive-by-default report pipeline.
+/// Native composition boundary for the configuration-gated report pipeline.
 ///
 /// Barnard remains the only owner of the event signing key. This type maps
 /// the lossless close-window snapshot into the shared ObservationV1 decision,
@@ -325,8 +399,77 @@ extension WindowReportSubmissionRuntimeProtocol {
 /// shared HTTPS client. It does not alter the legacy WindowReport or ledger.
 @MainActor
 final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
-  var onEventSigningKeyFailure: ((EventSigningKeyFailure) -> Void)?
+  private static let firstUploadNoticeKey = "firstUploadNotice.continued.v1_1"
+  private let hasViewedFirstUploadNotice: () -> Bool
+  private let markFirstUploadNoticeViewed: () -> Void
+  private let clearSendingPermission: () -> Void
+  var hasSendingPermission: Bool { hasViewedFirstUploadNotice() }
+  private var firstUploadNoticeRequested = false
+  var onFirstUploadNoticeRequired: (() -> Void)? {
+    didSet {
+      if firstUploadNoticeRequested { onFirstUploadNoticeRequired?() }
+    }
+  }
+
+  func continueAfterFirstUploadNotice() {
+    guard firstUploadNoticeRequested else { return }
+    allowSendingAtJoin()
+  }
+
+  func withdrawSendingPermission() {
+    clearSendingPermission()
+    firstUploadNoticeRequested = false
+  }
+
+  func allowSendingAtJoin() {
+    guard !hasSendingPermission else { return }
+    markFirstUploadNoticeViewed()
+    firstUploadNoticeRequested = false
+    submitPendingOnNaturalTrigger()
+  }
+  /// A fresh key read ends the acknowledged outage even if later recovery
+  /// work cannot finish. Cached active-session snapshots do not end it.
+  var onRecoveryDeviceKeyRead: (() -> Void)?
+  var onEventSigningKeyFailure: ((EventSigningKeyFailure) -> Void)? {
+    didSet {
+      if let eventSigningKeyFailure { onEventSigningKeyFailure?(eventSigningKeyFailure) }
+    }
+  }
+  var onSigningKeyChange: ((String, EventSigningDiscardReason) -> Void)? {
+    didSet {
+      for eventCode in store.signingKeyChangeEventCodes.subtracting(store.acknowledgedSigningKeyChangeEventCodes).sorted()
+      where isSigningKeyChangeAcknowledged?(eventCode) != true {
+        onSigningKeyChange?(eventCode, store.signingDiscardReason(forEventCode: eventCode))
+      }
+    }
+  }
+  var isSigningKeyChangeAcknowledged: ((String) -> Bool)?
   private(set) var eventSigningKeyFailure: EventSigningKeyFailure?
+  private var notifiedSigningKeyChangeEvents: Set<String>
+
+  var acknowledgedSigningKeyChangeEventCodes: Set<String> { store.acknowledgedSigningKeyChangeEventCodes }
+
+  func acknowledgeSigningKeyChanges() throws {
+    try store.acknowledgeSigningKeyChanges()
+    if eventSigningKeyFailure?.isDiscardNotice == true { eventSigningKeyFailure = nil }
+  }
+
+  func acknowledgeSigningKeyChanges(forEventCode eventCode: String) throws {
+    try store.acknowledgeSigningKeyChanges(forEventCodes: [eventCode])
+    if eventSigningKeyFailure?.isDiscardNotice == true,
+       store.signingKeyChangeEventCodes.subtracting(store.acknowledgedSigningKeyChangeEventCodes).isEmpty {
+      eventSigningKeyFailure = nil
+    }
+  }
+
+  private func notifySigningKeyChange(forEventCode eventCode: String) {
+    guard !store.acknowledgedSigningKeyChangeEventCodes.contains(eventCode),
+          isSigningKeyChangeAcknowledged?(eventCode) != true,
+          notifiedSigningKeyChangeEvents.insert(eventCode).inserted else { return }
+    let reason = store.signingDiscardReason(forEventCode: eventCode)
+    onSigningKeyChange?(eventCode, reason)
+    recordSigningKeyFailure(reason.failure)
+  }
 
   private func recordSigningKeyFailure(_ failure: EventSigningKeyFailure) {
     eventSigningKeyFailure = failure
@@ -343,6 +486,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   private let allowInsecureLoopbackForTests: Bool
   private var inFlight = Set<UUID>()
   private var resolvingCaptures = Set<UUID>()
+  /// Membership only; durable inputs remain in the existing capture store.
+  private var activeSessionCaptureIds = Set<UUID>()
+
+  func endSigningSession() {
+    activeSessionCaptureIds.removeAll()
+  }
 
   #if DEBUG
   /// Test-only crash boundary: returning false leaves the durable record in
@@ -350,6 +499,16 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   /// death before the receipt write.
   var receiptPersistenceGate: (() -> Bool)?
   var activeSubmissionCountForTesting: Int { inFlight.count }
+
+  enum PostStageForTesting: String, CaseIterable, Sendable {
+    case beforePost
+    // The Kotlin client invokes its completion with the result of verification.
+    case verifiedReceiptResult
+    case clientResultWithoutVerifiedReceipt
+    case mainActorCallback
+  }
+
+  var postStageObserverForTesting: (@Sendable (PostStageForTesting) -> Void)?
   #endif
 
   private init(
@@ -360,17 +519,29 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     retryScheduler: any ReportSubmissionRetryScheduler,
     now: @escaping () -> TimeInterval,
     retryJitter: @escaping () -> Double,
+    hasViewedFirstUploadNotice: @escaping () -> Bool,
+    markFirstUploadNoticeViewed: @escaping () -> Void,
+    clearSendingPermission: @escaping () -> Void,
     allowInsecureLoopbackForTests: Bool
   ) {
     self.eventSigningCryptography = eventSigningCryptography
     self.definitionProvider = definitionProvider
     self.store = store
+    self.notifiedSigningKeyChangeEvents = store.signingKeyChangeEventCodes
+    if let eventCode = store.signingKeyChangeEventCodes
+      .subtracting(store.acknowledgedSigningKeyChangeEventCodes).sorted().first {
+      self.eventSigningKeyFailure = store.signingDiscardReason(forEventCode: eventCode).failure
+    }
     self.client = client
     self.retryController = ReportSubmissionRetryController(scheduler: retryScheduler, now: now, jitter: retryJitter)
     self.allowInsecureLoopbackForTests = allowInsecureLoopbackForTests
+    self.hasViewedFirstUploadNotice = hasViewedFirstUploadNotice
+    self.markFirstUploadNoticeViewed = markFirstUploadNoticeViewed
+    self.clearSendingPermission = clearSendingPermission
   }
 
   static func makeIfEnabled(
+    hasViewedFirstUploadNotice: (() -> Bool)? = nil,
     bundle: Bundle = .main,
     eventSigningCryptography: any SensingCryptography,
     definitionProvider: (any EventDefinitionContextProvider)? = nil,
@@ -379,6 +550,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     retryScheduler: (any ReportSubmissionRetryScheduler)? = nil,
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     retryJitter: @escaping () -> Double = { Double.random(in: 0...1) },
+    markFirstUploadNoticeViewed: (() -> Void)? = nil,
+    noticeDefaults: UserDefaults = .standard,
     allowInsecureLoopbackForTests: Bool = false
   ) -> ReportSubmissionRuntime? {
     guard isEnabled(bundle: bundle), let definitionProvider else { return nil }
@@ -391,6 +564,13 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       retryScheduler: retryScheduler ?? DefaultReportSubmissionRetryScheduler(),
       now: now,
       retryJitter: retryJitter,
+      hasViewedFirstUploadNotice: hasViewedFirstUploadNotice ?? {
+        noticeDefaults.bool(forKey: firstUploadNoticeKey)
+      },
+      markFirstUploadNoticeViewed: markFirstUploadNoticeViewed ?? {
+        noticeDefaults.set(true, forKey: firstUploadNoticeKey)
+      },
+      clearSendingPermission: { noticeDefaults.removeObject(forKey: firstUploadNoticeKey) },
       allowInsecureLoopbackForTests: allowInsecureLoopbackForTests
     )
   }
@@ -402,7 +582,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     enin: Int,
     peerRpids: Set<String>,
     reporterRpid: String?,
-    participantCommitment: Data?
+    participantCommitment: Data?,
+    eventSigningPublicKey: Data? = nil
   ) {
     guard !retryController.isStopped else { return }
     // A missing reporter RPID means this window has only legacy/count-style
@@ -443,6 +624,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       peerRpids: peerRpids.sorted(),
       reporterRpid: reporterRpid,
       participantCommitment: participantCommitment,
+      eventSigningPublicKey: eventSigningPublicKey,
       finalizedAt: Date().timeIntervalSince1970
     )
     do {
@@ -451,6 +633,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       Self.log.error("Unable to persist raw close-window capture: \(String(describing: error), privacy: .public)")
       return
     }
+    activeSessionCaptureIds.insert(capture.id)
     processPendingCapture(capture)
     submitPendingOnNaturalTrigger()
   }
@@ -464,28 +647,86 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       }
       return
     }
-    guard let eventIdHex = capture.eventIdHex,
-          eventIdHex.normalizedCanonicalEventIdHex != nil
-    else {
-      Self.log.error("Deferred canonical submission without a canonical Event ID")
+    guard store.hasReadableExclusions else {
+      recordSigningKeyFailure(.discardFailed)
+      return
+    }
+    // The exclusion is the terminal decision, including a crash between its
+    // write and removal of the raw input. Such an input must never sign.
+    if store.exclusions.contains(where: { $0.id == capture.id && $0.signingDiscardReason != nil }) {
+      removeExcludedCapture(capture)
       return
     }
     guard resolvingCaptures.insert(capture.id).inserted else { return }
     let signingCryptography: any SensingCryptography
     do {
-      signingCryptography = try eventSigningCryptography.signingSnapshot()
+      let snapshot: any SensingCryptography
+      if activeSessionCaptureIds.contains(capture.id) {
+        snapshot = try eventSigningCryptography.signingSnapshot()
+      } else {
+        snapshot = try eventSigningCryptography.recoverySigningSnapshot()
+        onRecoveryDeviceKeyRead?()
+      }
+      signingCryptography = try snapshot.signingSnapshot(
+        eventCode: capture.eventCode, matching: capture.eventSigningPublicKey
+      )
+    } catch let error as EventSigningKeyContinuityError {
+      resolvingCaptures.remove(capture.id)
+      discardCapture(capture, reason: error.discardReason)
+      return
     } catch {
       resolvingCaptures.remove(capture.id)
       recordSigningKeyFailure(.unavailable)
       Self.log.error("Deferred canonical submission while the device signing key is unavailable")
       return
     }
-    definitionProvider.resolve(eventIdHex: eventIdHex) { [weak self] verified in
+    guard let eventIdHex = capture.eventIdHex,
+          eventIdHex.normalizedCanonicalEventIdHex != nil
+    else {
+      resolvingCaptures.remove(capture.id)
+      Self.log.error("Deferred canonical submission without a canonical Event ID")
+      return
+    }
+    definitionProvider.resolveReportingTerminalCode(eventIdHex: eventIdHex) { [weak self] verified, terminalCode in
       Task { @MainActor [weak self] in
         guard let self, !self.retryController.isStopped else { return }
         self.resolvingCaptures.remove(capture.id)
+        if verified == nil, let terminalCode {
+          // Saved evidence stays; only the unsent notice stops counting it.
+          do {
+            try self.store.markCaptureDefinitionUnavailable(id: capture.id, code: terminalCode)
+          } catch {
+            Self.log.error("Unable to record a terminal definition outcome: \(String(describing: error), privacy: .public)")
+          }
+        }
         self.prepareAndQueueWindow(capture: capture, verified: verified, signingCryptography: signingCryptography)
       }
+    }
+  }
+
+  private func discardCapture(_ capture: ReportSubmissionCapture, reason: EventSigningDiscardReason) {
+    do {
+      try store.addExclusion(ReportSubmissionExclusion(
+        id: capture.id, eventCode: capture.eventCode, eventIdHex: capture.eventIdHex,
+        enin: capture.enin, peerCount: capture.peerRpids.count,
+        reasonCode: reason == .keyChanged ? "signing-key-changed" : "signing-key-unverifiable", createdAt: Date(),
+        signingKeyChangeNoticeAcknowledged: isSigningKeyChangeAcknowledged?(capture.eventCode) == true
+      ))
+      try store.removePendingCapture(id: capture.id)
+      notifySigningKeyChange(forEventCode: capture.eventCode)
+    } catch {
+      recordSigningKeyFailure(.discardFailed)
+      Self.log.error("Unable to remove an unsigned window that could not be saved")
+    }
+  }
+
+  private func removeExcludedCapture(_ capture: ReportSubmissionCapture) {
+    do {
+      try store.removePendingCapture(id: capture.id)
+      notifySigningKeyChange(forEventCode: capture.eventCode)
+    } catch {
+      recordSigningKeyFailure(.discardFailed)
+      Self.log.error("Unable to remove an excluded unsigned window")
     }
   }
 
@@ -651,6 +892,11 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         Self.log.error("Skipped a persisted submission with invalid queue metadata")
         continue
       }
+      guard hasSendingPermission else {
+        firstUploadNoticeRequested = true
+        onFirstUploadNoticeRequired?()
+        return
+      }
       guard retryController.beginAttempt(operatorOrigin: origin, allowEarlyProbe: allowEarlyProbe) else { continue }
       inFlight.insert(record.id)
       if record.submissionState == .submitting {
@@ -716,6 +962,15 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         } else if result.errorCode == "receipt_not_found" {
           // A durable SUBMITTING state means a POST may have reached the
           // operator. Only an explicit missing receipt permits the POST.
+          // Permission may have changed while the lookup was in flight.
+          // Keep SUBMITTING so a later grant checks for a receipt again.
+          guard self.hasSendingPermission else {
+            self.inFlight.remove(record.id)
+            if let origin = submissionOperatorOrigin(record.endpoint) {
+              self.retryController.finish(operatorOrigin: origin)
+            }
+            return
+          }
           self.post(for: record, stored: stored, configuration: configuration)
         } else {
           self.finishFailedSubmission(result, for: record)
@@ -729,8 +984,25 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     stored: ExportedKotlinPackages.org.levarac.parallax.submission.StoredObservationV1,
     configuration: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionOperatorConfiguration
   ) {
+    #if DEBUG
+    let observePostStage = postStageObserverForTesting
+    observePostStage?(.beforePost)
+    #endif
+    // Sample the device wall clock at dispatch of each POST. A verified 201
+    // ties this attempt to new acceptance. A failed attempt, a 200 replay,
+    // or receipt recovery cannot establish the original send time.
+    let postSentAt = Date()
     client.submit(observation: stored, configuration: configuration) { [weak self] result in
+      #if DEBUG
+      if let observePostStage {
+        let hasVerifiedReceipt = result.isSuccess && result.receipt != nil
+        observePostStage(hasVerifiedReceipt ? .verifiedReceiptResult : .clientResultWithoutVerifiedReceipt)
+      }
+      #endif
       Task { @MainActor [weak self] in
+        #if DEBUG
+        observePostStage?(.mainActorCallback)
+        #endif
         guard let self, !self.retryController.isStopped else { return }
         guard result.isSuccess, let receipt = result.receipt else {
           self.finishFailedSubmission(result, for: record)
@@ -743,14 +1015,15 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
           return
         }
         #endif
-        self.persistAcceptedReceipt(receipt, for: record)
+        self.persistAcceptedReceipt(receipt, for: record, sentAt: result.statusCode == 201 ? postSentAt : nil)
       }
     }
   }
 
   private func persistAcceptedReceipt(
     _ receipt: ExportedKotlinPackages.org.levarac.parallax.submission.AcceptanceReceipt,
-    for record: ReportSubmissionRecord
+    for record: ReportSubmissionRecord,
+    sentAt: Date? = nil
   ) {
     var shouldDrain = false
     defer {
@@ -762,7 +1035,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         for: record.id,
         signedReceiptHex: Data(
           bytesFromKotlinByteArray: receipt.signedBytes.toByteArray()
-        ).hexString
+        ).hexString,
+        sentAt: sentAt
       )
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
       shouldDrain = true
@@ -783,6 +1057,11 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     }
     let isNoResponseTransportFailure = result.statusCode == 0 && result.errorCode == "http_error"
     if result.isRetryable || isNoResponseTransportFailure {
+      do {
+        try store.markRetryableSendFailure(for: record.id)
+      } catch {
+        Self.log.error("Unable to persist waiting-notice metadata")
+      }
       if let origin = submissionOperatorOrigin(record.endpoint) {
         retryController.retry(operatorOrigin: origin) { [weak self] in self?.submitPending() }
       }

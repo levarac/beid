@@ -20,66 +20,114 @@ final class JoinRefusalUITests: XCTestCase {
     continueAfterFailure = false
   }
 
-  func testDeviceKeyFailureAppearsOnOpenScanFlowAndDismissesOnce() {
+  func testStorageRefusalShowsItsOwnReasonAndRetryAction() {
+    addTeardownBlock { [weak self, app = self.app] in
+      guard let self, let run = self.testRun, run.totalFailureCount > 0 else { return }
+      let hierarchy = XCTAttachment(string: app.debugDescription)
+      hierarchy.name = "Storage refusal failure accessibility tree"
+      hierarchy.lifetime = .keepAlways
+      self.add(hierarchy)
+    }
+
+    app.launchArguments = ["-beid-ui-test", "-beid-join-refusal-fixture", "-beid-storage-refusal-fixture"]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.buttons["home.demo.join"].assertHittable()
+    app.buttons["home.demo.join"].tap()
+    let panel = app.scrollViews["scan.cant-join"]
+    panel.assertExists()
+    let title = app.staticTexts["scan.join-refusal"]
+    title.assertHittable()
+    XCTAssertEqual(title.label, "Saved records unavailable")
+    panel.staticTexts["beid couldn't access saved records. Try again before joining another event."]
+      .scrollToHittable(in: app, within: panel)
+    XCTAssertFalse(app.buttons["scan.manual-entry"].exists)
+    let retry = panel.buttons["scan.storage-retry"]
+    retry.scrollToHittable(in: app, within: panel)
+    retry.tap()
+    title.assertDisappears()
+    app.scrollViews["scan.sensing"].assertExists()
+    app.staticTexts["Nearby events appear here. Tap your event’s card to join."].assertExists()
+    app.buttons["scan.manual-entry"].assertHittable()
+  }
+
+  func testDeviceKeyFailureDismissesOnceAcrossHomeAndScanFlow() {
     app.launchArguments = [
       "-beid-ui-test", "-beid-nearby-join-fixture", "-beid-device-key-unavailable-fixture"
     ]
-    app.launch()
-    app.buttons["Get Started"].assertHittable()
-    app.buttons["Get Started"].tap()
-    app.buttons["Allow Bluetooth"].assertHittable()
-    app.buttons["Allow Bluetooth"].tap()
-    app.buttons["home.scan"].assertHittable()
-    app.buttons["home.scan"].tap()
-
-    let receipt = app.staticTexts["fixture.nearby-join.receipt"]
-    receipt.assertHittable()
-    XCTAssertEqual(receipt.label, "joins=0 event=none")
-    let card = app.buttons.matching(NSPredicate(
-      format: "identifier == %@ AND label CONTAINS %@", "scan.nearby-events", "Community night"
-    )).firstMatch
-    XCTAssertTrue(card.waitForExistence(timeout: 5))
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    // Home standby reads the locked key on both idioms. Wait for that same
+    // failure before tapping the nearby card.
     let alert = app.alerts["Recording unavailable"]
-    XCTAssertFalse(alert.exists, "the failure must occur after the scan flow opens")
-    app.scrollViews["scan.sensing"].swipeUp()
-    card.assertHittable()
-    card.tap()
-
     let message = "The device signing key is unavailable. Unlock your device and try again."
+    XCTAssertTrue(alert.waitForExistence(timeout: UITestWait.timeout))
     alert.assertHittable()
     alert.staticTexts[message].assertHittable()
     XCTAssertEqual(app.alerts.count, 1)
     alert.buttons["Close"].tap()
     alert.assertDisappears()
-    XCTAssertEqual(receipt.label, "joins=0 event=none")
+
+    let home = app.scrollViews["home.now"]
+    home.assertExists()
+    let homeReceipt = home.staticTexts["fixture.nearby-join.receipt"]
+    // This diagnostic text is below the fold on iPhone. Read its value;
+    // prove Home is interactive by tapping the nearby card.
+    homeReceipt.assertExists()
+    XCTAssertEqual(homeReceipt.label, "joins=0 event=none")
+    XCTAssertEqual(app.alerts.count, 0)
+    let card = home.buttons["home.nearby.join.9adc61d60dda843e"]
+    card.scrollToHittable(in: app, within: home)
+    card.tap()
 
     let panel = app.scrollViews["scan.cant-join"]
-    panel.assertHittable()
+    panel.assertExists()
+    XCTAssertEqual(app.alerts.count, 0, "Tapping the card must not repeat the acknowledged device-key failure")
+    let receipt = app.staticTexts["fixture.nearby-join.receipt"]
+    receipt.assertHittable()
+    XCTAssertEqual(receipt.label, "joins=0 event=none")
     let title = panel.staticTexts["scan.join-refusal"]
-    title.scrollToHittable(in: app)
+    title.scrollToHittable(in: app, within: panel)
     XCTAssertEqual(title.label, "Recording unavailable")
-    panel.staticTexts[message].scrollToHittable(in: app)
+    panel.staticTexts[message].scrollToHittable(in: app, within: panel)
     XCTAssertFalse(app.staticTexts["beid couldn't join that event. Check the code and try again."].exists)
-    app.buttons["Close"].assertHittable()
-    app.buttons["Close"].tap()
+    app.navigationBars.buttons.firstMatch.assertHittable()
+    app.navigationBars.buttons.firstMatch.tap()
     panel.assertDisappears()
-    app.buttons["home.scan"].assertHittable()
+    // Leaving Home stops standby discovery and clears its transient cards.
+    // Scroll to the receipt before checking visibility on either idiom.
+    homeReceipt.scrollToHittable(in: app, within: home)
+    XCTAssertEqual(homeReceipt.label, "joins=0 event=none")
+    XCTAssertEqual(app.alerts.count, 0, "Back must not repeat the acknowledged device-key failure")
 
-    let repeatedAlert = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: alert)
-    repeatedAlert.isInverted = true
-    XCTAssertEqual(XCTWaiter.wait(for: [repeatedAlert], timeout: 1), .completed)
+    // Re-entering Now retries Home discovery with the same locked key.
+    // Real navigation and scrolling must remain usable after the one Close.
+    app.tabButton("Records").assertHittable()
+    app.tabButton("Records").tap()
+    home.assertDisappears()
+    app.tabButton("Now").assertHittable()
+    app.tabButton("Now").tap()
+    homeReceipt.scrollToHittable(in: app, within: home)
+    XCTAssertEqual(homeReceipt.label, "joins=0 event=none")
+    XCTAssertEqual(app.alerts.count, 0, "Home discovery must not repeat the acknowledged device-key failure")
   }
 
   func testJoinRefusalPanelIsVisibleAndClearsWhenScanCloses() {
     app.launchArguments = ["-beid-ui-test", "-beid-join-refusal-fixture"]
-    app.launch()
+    app.launchBeid()
 
-    app.buttons["Get Started"].assertHittable()
-    app.buttons["Get Started"].tap()
-    app.buttons["Allow Bluetooth"].assertHittable()
-    app.buttons["Allow Bluetooth"].tap()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
 
-    let senseEvent = app.buttons["home.scan"]
+    let senseEvent = app.buttons["home.demo.join"]
     senseEvent.assertHittable()
     senseEvent.tap()
 
@@ -92,11 +140,10 @@ final class JoinRefusalUITests: XCTestCase {
     ]
     // A refusal replaces the sensing screen; it is not a panel inside it.
     let refusalPanel = app.scrollViews["scan.cant-join"]
-    refusalPanel.assertHittable()
-    refusalTitle.scrollToHittable(in: app)
+    refusalTitle.scrollToHittable(in: app, within: refusalPanel)
 
-    app.buttons["Close"].assertHittable()
-    app.buttons["Close"].tap()
+    app.navigationBars.buttons.element(boundBy: 0).assertHittable()
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     refusalPanel.assertDisappears()
     refusalTitle.assertDisappears()
 
@@ -104,7 +151,137 @@ final class JoinRefusalUITests: XCTestCase {
     // this proves the user-visible refusal was cleared rather than left stale.
     senseEvent.assertHittable()
     senseEvent.tap()
-    refusalPanel.assertHittable()
-    refusalTitle.scrollToHittable(in: app)
+    refusalTitle.scrollToHittable(in: app, within: refusalPanel)
+  }
+
+  // "Event not open" is the refusal for an event whose join mode is not open.
+  // A development build cannot create such an event, so the DEBUG fixture in
+  // `SensingCoordinator.injectJoinRefusalForUITesting()` sets the same refusal
+  // state the join gate sets, and the screen below is the production one.
+  func testEventNotOpenRefusalShowsItsReasonAndOffersCodeEntry() {
+    addTeardownBlock { [weak self, app = self.app] in
+      guard let self, let run = self.testRun, run.totalFailureCount > 0 else { return }
+      let hierarchy = XCTAttachment(string: app.debugDescription)
+      hierarchy.name = "Event not open refusal failure accessibility tree"
+      hierarchy.lifetime = .keepAlways
+      self.add(hierarchy)
+    }
+
+    app.launchArguments = [
+      "-beid-ui-test", "-beid-join-refusal-fixture", "-beid-join-refusal-not-open-fixture"
+    ]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.buttons["home.demo.join"].assertHittable()
+    app.buttons["home.demo.join"].tap()
+
+    let panel = app.scrollViews["scan.cant-join"]
+    panel.assertExists()
+    let title = app.staticTexts["scan.join-refusal"]
+    title.assertHittable()
+    XCTAssertEqual(title.label, "Event not open")
+    panel.staticTexts["That event isn't open to join right now."]
+      .scrollToHittable(in: app, within: panel)
+    // Not a storage refusal: no retry. The one action is code entry.
+    XCTAssertFalse(panel.buttons["scan.storage-retry"].exists)
+    panel.buttons["scan.manual-entry"].scrollToHittable(in: app, within: panel)
+  }
+
+  // The two owner-key alerts below are raised only by the startup check, so a
+  // simulator or a development build cannot reach them without the DEBUG
+  // fixtures in `SensingCoordinator.applyOwnerKeyFixturesForUITesting()`. The
+  // alerts themselves are the production views in `RootView`; each test
+  // launches onto Welcome, where the alert is the only thing on screen.
+
+  private static let ownerKeyFailureTitle = "Signing key is unavailable"
+  private static let ownerKeyFailureMessage =
+    "beid could not access the key used to sign records. " +
+    "Operations that need this key are paused. Try again when your device is available."
+
+  func testOwnerKeyRestorationNoticeShowsEachNoticeAndClosesWithItsButton() {
+    // The first entry is the fixture's default; the other two are chosen by
+    // the optional value after the launch argument.
+    let notices: [(value: String?, title: String, message: String)] = [
+      (
+        nil, "Signing identity was reset",
+        "beid could not restore the identity this device used to sign records, " +
+        "so it created a new one. This device can no longer use the previous identity."
+      ),
+      (
+        "savedRecordsUsePreviousIdentity", "Some records use a previous signing identity",
+        "Some saved records were created with a different signing identity. " +
+        "They still exist, but this device can no longer sign as that identity."
+      ),
+      (
+        "identityWasResetWithSavedRecords", "Signing identity could not be restored",
+        "beid created a new signing identity because the saved one could not be restored. " +
+        "Some saved records still refer to the previous identity; they still exist, " +
+        "but this device can no longer sign as that identity."
+      ),
+    ]
+    for (index, notice) in notices.enumerated() {
+      if index > 0 { app.terminate() }
+      app.launchArguments = ["-beid-ui-test", "-beid-owner-key-restored-fixture"] +
+        (notice.value.map { [$0] } ?? [])
+      app.launchBeid()
+
+      let alert = app.alerts[notice.title]
+      alert.assertExists()
+      alert.assertMessage(notice.message)
+      XCTAssertEqual(app.alerts.count, 1, "Notice \(notice.value ?? "default") must be the only alert")
+      XCTAssertFalse(alert.buttons["Try again"].exists, "The restoration notice has no retry action")
+      let close = alert.buttons["Close warning"]
+      close.assertExists()
+      close.tap()
+      alert.assertDisappears()
+      XCTAssertEqual(app.alerts.count, 0, "Closing the notice must not present another alert")
+      app.buttons["Continue"].assertHittable()
+    }
+  }
+
+  func testOwnerKeyFailureAlertOffersTryAgainAndClosesWithClose() {
+    app.launchArguments = ["-beid-ui-test", "-beid-owner-key-failure-fixture"]
+    app.launchBeid()
+
+    let alert = app.alerts[Self.ownerKeyFailureTitle]
+    alert.assertExists()
+    alert.assertMessage(Self.ownerKeyFailureMessage)
+    XCTAssertEqual(app.alerts.count, 1)
+    alert.buttons["Try again"].assertExists()
+    let close = alert.buttons["Close"]
+    close.assertExists()
+    close.tap()
+    alert.assertDisappears()
+    XCTAssertEqual(app.alerts.count, 0, "Close must not present the failure alert again")
+    app.buttons["Continue"].assertHittable()
+  }
+
+  func testOwnerKeyFailureAlertTryAgainClearsItWhenTheKeyIsReadable() {
+    app.launchArguments = ["-beid-ui-test", "-beid-owner-key-failure-fixture"]
+    app.launchBeid()
+
+    let alert = app.alerts[Self.ownerKeyFailureTitle]
+    alert.assertExists()
+    let retry = alert.buttons["Try again"]
+    retry.assertExists()
+    retry.tap()
+    // The fixture seeds the failure once. Try again runs the production
+    // retry, and the simulator's owner key is readable, so the alert clears.
+    alert.assertDisappears()
+    XCTAssertEqual(app.alerts.count, 0)
+    app.buttons["Continue"].assertHittable()
+  }
+}
+
+private extension XCUIElement {
+  /// Waits for a static text with exactly this label. A subscript query
+  /// (`staticTexts["..."]`) is rejected once the text is longer than 128
+  /// characters, which the owner-key alert messages are.
+  func assertMessage(_ message: String, file: StaticString = #filePath, line: UInt = #line) {
+    staticTexts.matching(NSPredicate(format: "label == %@", message)).firstMatch
+      .assertExists(file: file, line: line)
   }
 }
