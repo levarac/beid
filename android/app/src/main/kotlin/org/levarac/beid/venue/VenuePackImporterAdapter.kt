@@ -14,12 +14,14 @@ import org.levarac.parallax.registry.EventJoinMode
 import org.levarac.parallax.registry.RegistryClient
 import org.levarac.parallax.registry.RegistryResolution
 import org.levarac.parallax.registry.safeRegistryReadPin
+import org.levarac.parallax.venue.MAX_VENUE_BUNDLE_BYTES
 import org.levarac.parallax.venue.VenueVerifiedScheduling
 import org.levarac.parallax.venue.classifyVenueDefinition
 import org.levarac.parallax.venue.decodeVenueBundle
 import org.levarac.parallax.venue.decodeVenueHandoffLink
 import org.levarac.parallax.venue.decodeVenueHandoffLinkBytes
 import org.levarac.parallax.venue.evaluateVenueCurrentLease
+import org.levarac.parallax.venue.venueFloorDiv
 import org.levarac.parallax.venue.verifyVenueBundleSchedule
 import org.levarac.parallax.venue.verifyVenueBundleIdentity
 import kotlin.coroutines.resume
@@ -52,19 +54,15 @@ internal class HttpsVenueBundleAcquirer : VenueBundleAcquirer {
             connection.connectTimeout = 30_000
             connection.readTimeout = 30_000
             if (connection.responseCode !in 200..299) return@withContext null
-            if (connection.contentLengthLong > MAX_BUNDLE_BYTES) return@withContext null
+            if (connection.contentLengthLong > MAX_VENUE_BUNDLE_BYTES) return@withContext null
             connection.inputStream.use { input ->
-                readBoundedVenueBundle(input, MAX_BUNDLE_BYTES)
+                readBoundedVenueBundle(input, MAX_VENUE_BUNDLE_BYTES)
             }
         } catch (_: Exception) {
             null
         } finally {
             connection.disconnect()
         }
-    }
-
-    private companion object {
-        const val MAX_BUNDLE_BYTES = 1_048_576
     }
 }
 
@@ -142,7 +140,7 @@ internal class SharedVenuePackImporter(
             val signed = bundle.envelopeAt(index)
             val container = signed?.let { BarnardB005EnvelopeV2.encodeContainer(0, it) }
             val hint = container?.let(BarnardB005EnvelopeV2::schedulingFields)
-            val currentEnin = hint?.eninSeconds?.takeIf { it > 0 }?.let { Math.floorDiv(now, it.toLong()) }
+            val currentEnin = hint?.eninSeconds?.takeIf { it > 0 }?.let { venueFloorDiv(now, it.toLong()) }
             val verified = container?.let { BarnardB005EnvelopeV2.verify(it, currentEnin) }
             if (verified == null || BarnardB005EnvelopeV2.registryAgreement(verified, barnardDefinition) !is BarnardRegistryAgreement.Agrees) {
                 candidates += null
