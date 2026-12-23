@@ -312,6 +312,23 @@ internal class NearbyEventDiscoverySession(
         _candidates.value = recordNearbyEventUnverifiedEnvelope(store).snapshot
     }
 
+    /**
+     * Applies the shared time rules at [atEpochMillis]: signals past their
+     * lifetime leave the list and due registry retries start. The wake-up
+     * timer uses it, and a nearby join uses it right before it looks its card
+     * up, with the same clock reading for both.
+     */
+    fun refresh(atEpochMillis: Long) {
+        if (disposed) return
+        val update = refreshNearbyEventDiscovery(store, atEpochMillis)
+        publishAndSchedule(update.snapshot, atEpochMillis)
+        // The refresh above is what arms a retry whose backoff elapsed;
+        // this is what starts it. The shared reducer clears the deadline
+        // as it arms, so a retry nothing consumes cannot re-arm the
+        // wake-up at a zero delay forever.
+        resolveUnresolvedCandidates(update.snapshot)
+    }
+
     fun reset() {
         callbackGeneration += 1
         registryRequests.forEach { it.cancel() }
@@ -464,8 +481,7 @@ internal class NearbyEventDiscoverySession(
         reset()
     }
 
-    private fun publishAndSchedule(snapshot: NearbyEventCandidates) {
-        val now = nowEpochMillis()
+    private fun publishAndSchedule(snapshot: NearbyEventCandidates, now: Long = nowEpochMillis()) {
         val nowEpochSeconds = now / 1_000L
         verifiedMetadataByHash.entries.removeAll { it.value.validUntilEpochSeconds < nowEpochSeconds }
         _candidates.value = snapshot
@@ -544,14 +560,7 @@ internal class NearbyEventDiscoverySession(
         expiryJob = coroutineScope.launch {
             delay(delayMillis)
             expiryJob = null
-            if (disposed) return@launch
-            val update = refreshNearbyEventDiscovery(store, nowEpochMillis())
-            publishAndSchedule(update.snapshot)
-            // The refresh above is what arms a retry whose backoff elapsed;
-            // this is what starts it. The shared reducer clears the deadline
-            // as it arms, so a retry nothing consumes cannot re-arm this
-            // wake-up at a zero delay forever.
-            resolveUnresolvedCandidates(update.snapshot)
+            refresh(nowEpochMillis())
         }
     }
 

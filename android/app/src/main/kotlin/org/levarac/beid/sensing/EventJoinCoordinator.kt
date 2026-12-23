@@ -659,11 +659,17 @@ class EventJoinCoordinator internal constructor(
                 // registry read: discovery already performed that read to
                 // promote this candidate. The shared issuer re-checks now that
                 // the promotion still holds and that the definition's window
-                // contains this instant.
+                // contains this instant. The refresh comes first, as on iOS:
+                // the card's last signal can become too old while the
+                // permission dialog is open. One clock reading serves both, so
+                // a signal cannot expire between the refresh and the check.
+                val checkedAtEpochMillis = nowEpochMillis()
+                nearbyDiscovery.refresh(checkedAtEpochMillis)
+                val nowEpochSeconds = checkedAtEpochMillis / 1_000L
                 val context = RegistryVerifiedJoinContext.fromNearbyCandidate(
                     candidates = nearbyDiscovery.candidates.value,
                     eventCodeHashHex = eventCodeHashHex,
-                    nowEpochSeconds = nowEpochMillis() / 1_000L,
+                    nowEpochSeconds = nowEpochSeconds,
                 )
                 if (context == null) {
                     refuseJoinWithoutVerification(
@@ -671,7 +677,7 @@ class EventJoinCoordinator internal constructor(
                             nearbyCandidateJoinEligibility(
                                 candidates = nearbyDiscovery.candidates.value,
                                 eventCodeHashHex = eventCodeHashHex,
-                                nowEpochSeconds = nowEpochMillis() / 1_000L,
+                                nowEpochSeconds = nowEpochSeconds,
                             ),
                         ),
                     )
@@ -786,11 +792,13 @@ class EventJoinCoordinator internal constructor(
                 // open admission, validity at use time and — beid#463 — the
                 // resolved Event ID actually being the one the pasted code
                 // names are all decided in `shared/`, so both platforms answer
-                // identically.
+                // identically. The clock is read now, after the answer: the
+                // event's period can end while the request is open.
+                val answeredAtEpochSeconds = nowEpochMillis() / 1_000L
                 val context = RegistryVerifiedJoinContext.fromOperatorLookup(
                     joinCode = eventCode,
                     resolution = resolution,
-                    nowEpochSeconds = useTimeEpochSeconds,
+                    nowEpochSeconds = answeredAtEpochSeconds,
                 )
                 if (context == null) {
                     // Asked rather than assumed. The gate refuses a verified
@@ -805,7 +813,7 @@ class EventJoinCoordinator internal constructor(
                             operatorLookupJoinEligibility(
                                 joinCode = eventCode,
                                 resolution = resolution,
-                                nowEpochSeconds = useTimeEpochSeconds,
+                                nowEpochSeconds = answeredAtEpochSeconds,
                             ),
                         ),
                         eventIdHex = eventIdHex,
