@@ -1564,7 +1564,7 @@ damping and response (`DS.Motion`), not fixed-duration curves.
 | `DS.Motion.entrance` | spring, response 0.5, damping 0.85 | Content entering (event card in `EventFoundView`) |
 | `DS.Motion.proofResolve` | spring, response 0.6, damping 0.8 | Proof seal ceremony |
 | `DS.Motion.sensingPulsePeriod` | 1.8 s | One radar pulse cycle in `SensingView` |
-| `DS.Motion.screenTransition` | spring, response 0.36, damping 1.0 | Root screen switches (`RootView`) and scan-flow phase switches (`ScanFlowView`) |
+| `DS.Motion.screenTransition` | spring, response 0.36, damping 1.0 | Root screen switches (`RootView`; in regular width Home appears at once, #1155) and scan-flow phase switches (`ScanFlowView`) |
 
 `DS.Motion.screenTransition` is `BeidDesign.Animation.soft` moved into
 `DS` unchanged by #628 (2026-09-23); #657 later corrected its damping to

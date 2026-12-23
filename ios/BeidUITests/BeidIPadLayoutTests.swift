@@ -485,6 +485,19 @@ final class BeidIPadLayoutTests: XCTestCase {
     }
   }
 
+  /// Now's Account button and heading start where they stay after every
+  /// return to Now, and Account shares the tab bar's row in a wide window
+  /// (beid#1155). Each orientation needs its own launch: rotating a running
+  /// app lays the bar out again and would hide a wrong first position. In a
+  /// narrow window the Back button keeps the name Now.
+  func testNowStartsWithAccountInItsLastingPosition() {
+    defer { XCUIDevice.shared.orientation = .portrait }
+    assertNowKeepsItsFirstPosition(orientation: .portrait, name: "portrait")
+    guard UITestLayoutLimits.appCanBecomeWiderThanTall else { return }
+    app.terminate()
+    assertNowKeepsItsFirstPosition(orientation: .landscapeLeft, name: "landscape")
+  }
+
   /// After Stop, Now's completion actions stay in the readable column, in
   /// order, at every width and at accessibility text sizes (beid#894).
   func testNowRecordSavedKeepsCompletionActionsInReadableColumn() {
@@ -536,6 +549,68 @@ final class BeidIPadLayoutTests: XCTestCase {
     ])
     assertSealedArrangement(sideBySide: false)
     capture(named: "record-saved-accessibility")
+  }
+
+  private func assertNowKeepsItsFirstPosition(orientation: UIDeviceOrientation, name: String) {
+    launchToNow(["-beid-home-frame-04"], orientation: orientation)
+    let window = app.windows.firstMatch.frame
+    XCTAssertEqual(window.width > window.height, orientation.isLandscape,
+                   "The \(name) check needs a \(name) window, not \(window.size)")
+    let account = app.buttons["home.account"]
+    let heading = app.staticTexts["Sensing."]
+    let atLaunch = settledFrames([account, heading])
+    capture(named: "now-first-display-\(name)")
+    guard atLaunch.count == 2 else { return }
+    let sharesTabBarRow = app.hasRegularWidthLayout
+    if sharesTabBarRow {
+      let tab = app.tabButton("Now").frame
+      XCTAssertEqual(atLaunch[0].midY, tab.midY, accuracy: tab.height / 2,
+                     "Account must share the tab bar's row at first display, \(name)")
+      XCTAssertGreaterThan(atLaunch[0].minX, tab.maxX)
+    }
+
+    let details = app.buttons["home.open-details"]
+    details.assertHittable()
+    details.tap()
+    let stop = app.buttons["scan.stop-sensing"]
+    stop.assertExists()
+    let back = app.navigationBars.buttons.firstMatch
+    if !sharesTabBarRow { XCTAssertEqual(back.label, "Now", "Back names the screen it returns to") }
+    back.tap()
+    stop.assertDisappears()
+    assertSamePosition([account, heading], as: atLaunch, after: "returning from Sensing, \(name)")
+    capture(named: "now-after-sensing-\(name)")
+
+    account.assertHittable()
+    account.tap()
+    let sheet = app.navigationBars["Account"]
+    let close = sheet.buttons["Close"]
+    close.assertHittable()
+    close.tap()
+    sheet.assertDisappears()
+    assertSamePosition([account, heading], as: atLaunch, after: "closing Account, \(name)")
+
+    let records = app.tabButton("Records")
+    records.assertHittable()
+    records.tap()
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "records.record.")).firstMatch.assertExists()
+    let now = app.tabButton("Now")
+    now.assertHittable()
+    now.tap()
+    heading.assertHittable()
+    assertSamePosition([account, heading], as: atLaunch, after: "visiting Records, \(name)")
+  }
+
+  private func assertSamePosition(
+    _ elements: [XCUIElement], as expected: [CGRect], after event: String,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let frames = settledFrames(elements, file: file, line: line)
+    guard frames.count == expected.count else { return }
+    for (frame, first) in zip(frames, expected) {
+      XCTAssertEqual(frame.minY, first.minY, accuracy: 1,
+                     "Now moved after \(event)", file: file, line: line)
+    }
   }
 
   private func assertNearbyCards(
@@ -685,8 +760,8 @@ final class BeidIPadLayoutTests: XCTestCase {
     return XCTWaiter.wait(for: [changed], timeout: UITestWait.timeout) == .completed ? width : nil
   }
 
-  private func launchToNow(_ arguments: [String]) {
-    XCUIDevice.shared.orientation = .portrait
+  private func launchToNow(_ arguments: [String], orientation: UIDeviceOrientation = .portrait) {
+    XCUIDevice.shared.orientation = orientation
     app.launchArguments = ["-beid-ui-test"] + arguments
     app.launchBeid()
     app.buttons["Continue"].assertHittable()

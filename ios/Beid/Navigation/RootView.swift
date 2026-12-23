@@ -6,6 +6,15 @@ import SwiftUI
 struct RootView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+  /// Beside iPad's tab bar, Now's first layout inside this animation puts the
+  /// Account button on a row of its own, and it stays there until the next
+  /// visit to another screen (beid#1155). In regular width Home appears at once.
+  private var screenAnimation: Animation? {
+    if reduceMotion || (coordinator.screen == .home && horizontalSizeClass == .regular) { return nil }
+    return DS.Motion.screenTransition
+  }
 
   var body: some View {
     Group {
@@ -47,7 +56,7 @@ struct RootView: View {
       coordinator: coordinator, sensingCoordinator: coordinator.sensingCoordinator
     ))
     .tint(DS.Color.actionPrimary)
-    .animation(reduceMotion ? nil : DS.Motion.screenTransition, value: coordinator.screen)
+    .animation(screenAnimation, value: coordinator.screen)
     #if DEBUG
     .background {
       if ProcessInfo.processInfo.arguments.contains("-beid-ui-test") {
