@@ -165,7 +165,7 @@ private final class ReportSubmissionRetryTask: ReportSubmissionRetryCancellation
 }
 
 @MainActor
-private final class DefaultReportSubmissionRetryScheduler: ReportSubmissionRetryScheduler {
+final class DefaultReportSubmissionRetryScheduler: ReportSubmissionRetryScheduler {
   func schedule(
     after delay: TimeInterval,
     action: @escaping @MainActor () -> Void
@@ -485,6 +485,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   private let store: ReportSubmissionStore
   private let client: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionClient
   private let retryController: ReportSubmissionRetryController
+  /// The phone's date and time, read once for the signed closing time.
+  private let wallClock: () -> Date
   private let allowInsecureLoopbackForTests: Bool
   private var inFlight = Set<UUID>()
   private var resolvingCaptures = Set<UUID>()
@@ -520,6 +522,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     client: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionClient,
     retryScheduler: any ReportSubmissionRetryScheduler,
     now: @escaping () -> TimeInterval,
+    wallClock: @escaping () -> Date,
     retryJitter: @escaping () -> Double,
     hasViewedFirstUploadNotice: @escaping () -> Bool,
     markFirstUploadNoticeViewed: @escaping () -> Void,
@@ -535,6 +538,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       self.eventSigningKeyFailure = store.signingDiscardReason(forEventCode: eventCode).failure
     }
     self.client = client
+    self.wallClock = wallClock
     self.retryController = ReportSubmissionRetryController(scheduler: retryScheduler, now: now, jitter: retryJitter)
     self.allowInsecureLoopbackForTests = allowInsecureLoopbackForTests
     self.hasViewedFirstUploadNotice = hasViewedFirstUploadNotice
@@ -551,6 +555,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     fileURL: URL? = nil,
     retryScheduler: (any ReportSubmissionRetryScheduler)? = nil,
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    wallClock: @escaping () -> Date = { Date() },
     retryJitter: @escaping () -> Double = { Double.random(in: 0...1) },
     markFirstUploadNoticeViewed: (() -> Void)? = nil,
     noticeDefaults: UserDefaults = .standard,
@@ -565,6 +570,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       client: ExportedKotlinPackages.org.levarac.parallax.submission.createSubmissionClient(),
       retryScheduler: retryScheduler ?? DefaultReportSubmissionRetryScheduler(),
       now: now,
+      wallClock: wallClock,
       retryJitter: retryJitter,
       hasViewedFirstUploadNotice: hasViewedFirstUploadNotice ?? {
         noticeDefaults.bool(forKey: firstUploadNoticeKey)
@@ -627,7 +633,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       reporterRpid: reporterRpid,
       participantCommitment: participantCommitment,
       eventSigningPublicKey: eventSigningPublicKey,
-      finalizedAt: Date().timeIntervalSince1970
+      finalizedAt: wallClock().timeIntervalSince1970
     )
     do {
       try store.addPendingCapture(capture)

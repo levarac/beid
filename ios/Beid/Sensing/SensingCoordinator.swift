@@ -1197,6 +1197,7 @@ final class SensingCoordinator: ObservableObject {
     ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventCandidates
 
   /// Epoch-milliseconds source, injected so tests drive expiry deterministically.
+  /// The closing of a window by the timer (beid#1121) follows it too.
   private let nearbyDiscoveryClock: () -> Int64
 
   /// False while a join or event session is in progress. A joined code
@@ -1385,6 +1386,18 @@ final class SensingCoordinator: ObservableObject {
   /// purely local state without re-deriving what `phase` was at the moment
   /// the now-closing window opened.
   private var currentWindowLedgerOpened = false
+  /// Runs the timer that closes a window whose five minutes are over
+  /// (beid#1121).
+  private let windowCloseScheduler: any ReportSubmissionRetryScheduler
+  /// How long after its five minutes a window closes by itself, the same as
+  /// on Android. Long enough for a detection that is still being delivered at
+  /// the boundary, and short against the 300 seconds before the end of the
+  /// event in which an operator no longer accepts an observation.
+  private static let windowCloseGraceMillis: Int64 = 30_000
+  /// The longest single wait before the clock is read again. A wait follows
+  /// neither a clock that is set forward nor the time the app is suspended,
+  /// so this is how late the closing can be after either.
+  private static let windowCloseLongestWaitMillis: Int64 = 30_000
   /// Policy-free, process-local redelivery of already-signed artifacts whose
   /// native durable write did not complete. Shared remains the sole owner of
   /// window/report status; this buffer stores no attempts, expiry, or backoff.
@@ -1883,6 +1896,7 @@ final class SensingCoordinator: ObservableObject {
     nearbyDiscoveryClock: @escaping () -> Int64 = {
       Int64((Date().timeIntervalSince1970 * 1_000).rounded())
     },
+    windowCloseScheduler: (any ReportSubmissionRetryScheduler)? = nil,
     joinDiagnosticLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinDiagnosticLog,
     joinRefusalLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinRefusalLog,
     participantRelayControl: (any ParticipantRelayControlling)? = nil,
@@ -1913,6 +1927,7 @@ final class SensingCoordinator: ObservableObject {
       eventJoinControl: eventJoinControl,
       eventJoinRegistry: eventJoinRegistry,
       nearbyDiscoveryStore: nearbyDiscoveryStore,
+      windowCloseScheduler: windowCloseScheduler,
       joinDiagnosticLog: joinDiagnosticLog,
       joinRefusalLog: joinRefusalLog,
       participantRelayControl: participantRelayControl,
@@ -1946,6 +1961,7 @@ final class SensingCoordinator: ObservableObject {
     eventJoinRegistry: (any EventJoinRegistry)? = nil,
     nearbyDiscoveryStore injectedNearbyDiscoveryStore:
       ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventDiscoveryStore? = nil,
+    windowCloseScheduler: (any ReportSubmissionRetryScheduler)? = nil,
     joinDiagnosticLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinDiagnosticLog,
     joinRefusalLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinRefusalLog,
     participantRelayControl: (any ParticipantRelayControlling)? = nil,
@@ -1997,6 +2013,7 @@ final class SensingCoordinator: ObservableObject {
     self.eventIdentityVerificationSource = eventIdentityVerificationSource
     self.ownerKeyRestorationAcknowledgementDefaults = ownerKeyRestorationAcknowledgementDefaults
     self.nearbyDiscoveryClock = nearbyDiscoveryClock
+    self.windowCloseScheduler = windowCloseScheduler ?? DefaultReportSubmissionRetryScheduler()
     self.nearbyRegistryClient = nearbyRegistryClient
     self.joinDiagnosticLog = joinDiagnosticLog
     self.joinRefusalLog = joinRefusalLog
@@ -2427,6 +2444,7 @@ final class SensingCoordinator: ObservableObject {
     for session: EventSession
   ) {
     advanceWindowBookkeepingIfNeeded(enin: enin, eventCode: session.id)
+    let couldCloseByTimer = currentWindowCanCloseByTimer
     if currentWindowReporterRpid == nil {
       currentWindowReporterRpid = reporterRpid
     }
@@ -2444,6 +2462,9 @@ final class SensingCoordinator: ObservableObject {
 
     if result.resultingPhase == .RECORDING {
       ensureLedgerWindowOpen()
+    }
+    if !couldCloseByTimer, currentWindowCanCloseByTimer {
+      startWindowCloseTimer(enin: enin)
     }
   }
 
@@ -5157,6 +5178,43 @@ final class SensingCoordinator: ObservableObject {
       }
     }
     currentWindowLedgerOpened = true
+  }
+
+  /// The Observation of a window needs the Bluetooth ID that this phone
+  /// itself sent in it. Without that ID, or before the session records, the
+  /// timer leaves the window for a later detection to complete.
+  private var currentWindowCanCloseByTimer: Bool {
+    currentWindowLedgerOpened && currentWindowReporterRpid != nil
+  }
+
+  /// Closes the current window `windowCloseGraceMillis` after its five
+  /// minutes, also when nothing more is sensed (beid#1121). The time comes
+  /// from the ENIN, so later detections do not move it. A window that a late
+  /// detection completes after that time closes the same time after that
+  /// detection.
+  private func startWindowCloseTimer(enin: Int) {
+    guard let windowId = currentWindowId else { return }
+    let windowEnd = (Int64(enin) + 1) * Int64(ClockPreflightController.barnardEngineEninSeconds) * 1_000
+    let closesAt = windowEnd + Self.windowCloseGraceMillis
+    let now = nearbyDiscoveryClock()
+    waitToCloseWindow(windowId, closesAt: now <= closesAt ? closesAt : now + Self.windowCloseGraceMillis)
+  }
+
+  /// A timer is never cancelled. Every window has its own identifier, so one
+  /// that finds another window, or none, ends without effect.
+  private func waitToCloseWindow(_ windowId: UUID, closesAt: Int64) {
+    let wait = min(closesAt - nearbyDiscoveryClock(), Self.windowCloseLongestWaitMillis)
+    _ = windowCloseScheduler.schedule(after: TimeInterval(max(0, wait)) / 1_000) { [weak self] in
+      guard let self, self.currentWindowId == windowId,
+            let enin = self.currentWindowEnin, let eventCode = self.currentSessionEventCode
+      else { return }
+      // One wait can be shorter than the rest, and the clock can be set back.
+      guard self.nearbyDiscoveryClock() >= closesAt else {
+        self.waitToCloseWindow(windowId, closesAt: closesAt)
+        return
+      }
+      self.closeWindow(enin: enin, eventCode: eventCode)
+    }
   }
 
   /// Closes whatever window is still open at explicit-stop time
