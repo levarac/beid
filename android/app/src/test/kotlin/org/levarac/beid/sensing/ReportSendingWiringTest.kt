@@ -6,6 +6,7 @@ import java.util.jar.JarFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.levarac.beid.BuildConfig
 import org.levarac.beid.methodReferencesWithDescriptors
 
 class ReportSendingWiringTest {
@@ -33,20 +34,26 @@ class ReportSendingWiringTest {
             }
         }
 
-        val output = File(type.protectionDomain.codeSource.location.toURI())
-        if (output.isDirectory) {
-            output.walkTopDown().filter { it.isFile }.forEach { file ->
-                inspect(file.relativeTo(output).invariantSeparatorsPath) { file.inputStream() }
-            }
-        } else {
-            JarFile(output).use { jar ->
-                for (entry in jar.entries()) inspect(entry.name) { jar.getInputStream(entry) }
+        // The runtime jar combines Kotlin and Java. With separate class directories
+        // the generated BuildConfig identifies the output of javac.
+        fun outputOf(clazz: Class<*>) = File(clazz.protectionDomain.codeSource.location.toURI())
+        val outputs = setOf(outputOf(type), outputOf(BuildConfig::class.java))
+        for (output in outputs) {
+            if (output.isDirectory) {
+                output.walkTopDown().filter { it.isFile }.forEach { file ->
+                    inspect(file.relativeTo(output).invariantSeparatorsPath) { file.inputStream() }
+                }
+            } else {
+                JarFile(output).use { jar ->
+                    for (entry in jar.entries()) inspect(entry.name) { jar.getInputStream(entry) }
+                }
             }
         }
-        assertTrue("org/levarac/beid/MainActivity.class" in seen, "Missing app classes in $output")
-        assertTrue("$owner.class" in seen, "Missing ReportSending in $output")
+        assertTrue("org/levarac/beid/MainActivity.class" in seen, "Missing app classes in $outputs")
+        assertTrue("org/levarac/beid/BuildConfig.class" in seen, "Missing Java classes in $outputs")
+        assertTrue("$owner.class" in seen, "Missing ReportSending in $outputs")
         assertTrue(callers.isEmpty(), callers.joinToString("\n"))
-        checkPrivateDelegation(output, type.name)
+        checkPrivateDelegation(outputOf(type), type.name)
     }
 
     // The constant pool records the private overload once, however many places call it.
