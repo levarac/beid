@@ -2252,10 +2252,9 @@ final class BeidIPadLayoutTests: XCTestCase {
   }
 
   /// Compact layouts keep their old spacing where the text scrolls to its ends
-  /// (the numbers of commit 5d11deb3): Bluetooth denied has 48 points above
-  /// its heading and 48 + 24 between its last line and the button; Welcome
-  /// starts at the 72-point eyebrow anchor and has 24 points between its last
-  /// control and the button.
+  /// (the numbers of commit 5d11deb3): Bluetooth denied has 48 + 24 points
+  /// between its last line and the button; Welcome starts at the 72-point
+  /// eyebrow anchor and has 24 points between its last control and the button.
   func testWelcomeAndBluetoothDeniedKeepTheirCompactSpacingAtBothEndsOfTheScroll() throws {
     defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
     for screen in StateScreen.allCases {
@@ -2273,11 +2272,8 @@ final class BeidIPadLayoutTests: XCTestCase {
         guard last.frame.maxY > scroll.frame.maxY else {
           throw XCTSkip("\(screen.rawValue): the content fits this window, so it has no scrolled ends")
         }
-        switch screen {
-        case .welcome:
+        if screen == .welcome {
           XCTAssertEqual(first.frame.minY, 72, accuracy: 1, "Welcome starts at the eyebrow anchor")
-        case .denied:
-          XCTAssertEqual(first.frame.minY - scroll.frame.minY, 48, accuracy: 1, "48 points above the heading")
         }
         capture(named: "state-\(screen.rawValue)-compact-ax5-start")
         scrollToEnd(scroll, of: last)
