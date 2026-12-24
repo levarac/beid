@@ -473,6 +473,31 @@ final class WindowCloseTimerTests: XCTestCase {
     XCTAssertEqual(captures.map(\.finalizedAt), [windowStart + 330, windowStart + 370])
   }
 
+  /// The closing keeps the window for another try at the signature. The late
+  /// detection must neither get lost nor change what was captured.
+  func testADetectionAfterAClosingWithoutSignatureStartsASecondWindow() throws {
+    let time = WindowTestTime()
+    let cryptography = FailingWindowSignatureCryptography()
+    let session = try startSession(time: time, cryptography: cryptography)
+    cryptography.failsWindowSignature = true
+    time.advance(60)
+    detect(session.coordinator)
+    time.advance(270)
+    XCTAssertEqual(session.store.pendingCaptures.count, 1)
+    XCTAssertTrue(cryptography.signedWindowPayloads.isEmpty)
+
+    cryptography.failsWindowSignature = false
+    time.advance(10)
+    detect(session.coordinator, device: 1)
+    XCTAssertEqual(cryptography.signedWindowPayloads.count, 1, "the first window gets its signature now")
+    time.advance(30)
+
+    let captures = session.store.pendingCaptures
+    XCTAssertEqual(captures.map(\.peerRpids), [[rpid(0)], [rpid(1)]])
+    XCTAssertEqual(captures.map(\.finalizedAt), [windowStart + 330, windowStart + 370])
+    XCTAssertEqual(cryptography.signedWindowPayloads.count, 2)
+  }
+
   func testTheTimerOfAWindowTheNextOneReplacedDoesNothing() throws {
     let time = WindowTestTime()
     let session = try startSession(time: time)
