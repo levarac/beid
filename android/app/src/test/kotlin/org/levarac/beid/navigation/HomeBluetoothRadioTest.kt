@@ -83,7 +83,9 @@ class HomeBluetoothRadioTest {
             initialBluetoothPermissionState = BluetoothPermissionState.Granted,
         )
         val store = ProofRecordStore(File(folder.root, "records.json"))
-        compose.setContent { BeidAppTheme { AppNavHost(coordinator, store) } }
+        compose.setContent {
+            BeidAppTheme { AppNavHost(coordinator, store, clockPreflight = { rememberUnansweredClockPreflight() }) }
+        }
         compose.onNodeWithTag(NowScreenTestTags.ROOT).assertIsDisplayed()
         assertEquals(1, engine.startScanCalls, "Now starts standby discovery once on launch")
     }
