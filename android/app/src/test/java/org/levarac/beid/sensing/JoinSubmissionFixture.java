@@ -62,7 +62,8 @@ public final class JoinSubmissionFixture implements SubmissionHttpTransport {
         return new EventDefinitionResolution(true,
                 new EventDefinitionContext(context.getEventIdHex(), context.getDefinitionHashHex(),
                         context.getSelectedAt(), context.getRecord(), definition),
-                base.getBlockNumber(), base.getBlockHashHex(), base.getDefinitionHashHex(), null, null);
+                base.getBlockNumber(), base.getBlockHashHex(), base.getDefinitionHashHex(), null, null,
+                base.getRecordingValidUntil());
     }
 
     private static byte[] hexBytes(String hex) {
