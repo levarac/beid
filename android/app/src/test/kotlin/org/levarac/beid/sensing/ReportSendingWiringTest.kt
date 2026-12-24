@@ -5,7 +5,7 @@ import java.io.InputStream
 import java.util.jar.JarFile
 import kotlin.test.Test
 import kotlin.test.assertTrue
-import org.levarac.beid.methodReferences
+import org.levarac.beid.methodReferencesWithDescriptors
 
 class ReportSendingWiringTest {
     @Test
@@ -18,10 +18,15 @@ class ReportSendingWiringTest {
 
         // Include generated classes for bound and unbound Kotlin callable references.
         fun inspect(path: String, open: () -> InputStream) {
-            if (!path.endsWith(".class") || path == "$owner.class") return
+            if (!path.endsWith(".class")) return
             seen += path
-            for ((receiver, name) in methodReferences(open())) {
-                if (receiver == owner && name in changes) callers += "$path calls ReportSending.$name"
+            for ((receiver, name, descriptor) in methodReferencesWithDescriptors(open())) {
+                if (receiver != owner || name !in changes) continue
+                // Both public answer methods delegate to this private overload.
+                if (path == "$owner.class" && name == "answer" && descriptor == "(ZLkotlin/jvm/functions/Function1;)V") {
+                    continue
+                }
+                callers += "$path calls ReportSending.$name$descriptor"
             }
         }
 
@@ -36,6 +41,7 @@ class ReportSendingWiringTest {
             }
         }
         assertTrue("org/levarac/beid/MainActivity.class" in seen, "Missing app classes in $output")
+        assertTrue("$owner.class" in seen, "Missing ReportSending in $output")
         assertTrue(callers.isEmpty(), callers.joinToString("\n"))
     }
 }
