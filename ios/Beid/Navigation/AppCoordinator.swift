@@ -1652,10 +1652,7 @@ final class AppCoordinator: ObservableObject {
   /// Returning with Back never calls this method. Only an explicit stop
   /// requests confirmation for the current participation.
   func requestScanClose() {
-    if sensingCoordinator.recordingPeriodHasEnded {
-      sensingCoordinator.reconcileRecordingPeriod()
-      return
-    }
+    guard sensingCoordinator.prepareForManualStop() else { return }
     guard sealedSnapshot == nil,
       stopConfirmSnapshot == nil, stopOutcome == nil else { return }
     sensingCoordinator.recordDiagnostic(.lifecycle(.stopRequested))
@@ -1688,10 +1685,7 @@ final class AppCoordinator: ObservableObject {
   func confirmStopSensing() {
     guard let snapshot = stopConfirmSnapshot else { return }
     stopConfirmSnapshot = nil
-    if sensingCoordinator.recordingPeriodHasEnded {
-      sensingCoordinator.reconcileRecordingPeriod()
-      return
-    }
+    guard sensingCoordinator.prepareForManualStop() else { return }
     finalizeStop(snapshot, periodEnded: false)
   }
 

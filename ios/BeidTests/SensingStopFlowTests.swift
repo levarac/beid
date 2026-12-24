@@ -282,6 +282,53 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertFalse(fixture.app.periodEndedWithoutRecord)
   }
 
+  func testManualStopDrainsEarlierCallbacksAndUsesTheEarliestTimestampForLiveElapsed() async throws {
+    let fixture = try await registeredFixture()
+    let start = fixture.clock.last - 86_400
+    fixture.clock.millis = (start + 4_000) * 1_000
+    fixture.detect(at: start + 60, device: 0)
+    fixture.detect(at: start, device: 0)
+    XCTAssertEqual(fixture.sensing.firstSightingAt, Date(timeIntervalSince1970: Double(start)))
+    fixture.app.requestScanClose()
+    let end = start + 3_840
+    fixture.sensing.enqueueRadioDetection { sensing in
+      let enin = Int(end / 300)
+      sensing.receiveRadioDetection(
+        enin: enin, rpid: DetectionFixture.rotatingRpid(device: 1, enin: enin),
+        detectedDisplayId: DetectionFixture.displayId(device: 1), reporterRpid: nil,
+        rssi: -60, observedAt: Date(timeIntervalSince1970: Double(end))
+      )
+    }
+    fixture.app.confirmStopSensing()
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertFalse(saved.periodEnded)
+    XCTAssertEqual(saved.detectedDeviceCount, 2)
+    XCTAssertEqual(saved.firstSightingAt, Date(timeIntervalSince1970: Double(start)))
+    XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(end)))
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testExtensionReceivedInTimeSurvivesAMainActorDelayPastExpiry() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    fixture.registry.answer = .holds
+    fixture.clock.millis = last * 1_000 + 999
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertTrue(fixture.registry.isHoldingRead)
+    fixture.registry.answerHeldRead(with: FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: "0x" + String(repeating: "a", count: 64), nowEpochSeconds: last
+    ))
+    // Advance without yielding to the queued UI update.
+    fixture.clock.millis += 1
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertEqual(fixture.sensing.phase, .sensing)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 0)
+    fixture.clock.millis = (last + 86_401) * 1_000
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertTrue(fixture.app.periodEndedWithoutRecord)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
   func testWakeBeforeRadioCallbacksDrainsAllInPeriodSamplesAndRejectsTheNextSecond() async throws {
     let fixture = try await registeredFixture()
     let last = fixture.clock.last
