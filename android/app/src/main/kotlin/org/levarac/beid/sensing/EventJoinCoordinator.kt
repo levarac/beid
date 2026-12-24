@@ -158,6 +158,7 @@ class EventJoinCoordinator internal constructor(
     checkpointDispatcher: CoroutineDispatcher = Dispatchers.IO,
     checkpointPersistence: ((SessionCheckpoint) -> Unit)? = null,
     private val checkpointRuntimeOwner: SessionCheckpointRuntimeOwner = ProcessSessionCheckpointRuntimeOwner,
+    private val eventConfirmThreshold: Int = BeidConfig.eventConfirmThreshold,
     /** Read by MainActivity to hand the Records screens the same store (beid#722 wiring). */
     internal val sigilPresenceStore: SigilPresenceStore? = null,
     private val sigilPresenceTokenSource: SigilPresenceTokenSource = SecureRandomSigilPresenceTokenSource(),
@@ -408,6 +409,8 @@ class EventJoinCoordinator internal constructor(
     } else {
         null
     }
+    override val reportSending: ReportSending? =
+        windowObservationRuntime?.reportSending?.also { it.follow(state) }
     private val windowAccumulator = injectedWindowAccumulator ?: windowObservationRuntime?.accumulator
 
     /**
@@ -624,9 +627,15 @@ class EventJoinCoordinator internal constructor(
                 verifyThenJoin(eventCode = code)
             } else {
                 stopParticipantRelay()
-                _state.value = mapPermissionResultToState(result)
+                endSession(mapPermissionResultToState(result))
             }
         }
+    }
+
+    /** Every way out of a join or a session. A "no" to sending ends with it (beid#951). */
+    private fun endSession(state: EventJoinUiState) {
+        _state.value = state
+        reportSending?.sessionEnded()
     }
 
     private fun canBeginJoin(): Boolean =
@@ -687,7 +696,7 @@ class EventJoinCoordinator internal constructor(
                 beginVerifiedJoin(context, nearbyDiscovery.definitionForJoin(eventCodeHashHex, context))
             } else {
                 stopParticipantRelay()
-                _state.value = mapPermissionResultToState(result)
+                endSession(mapPermissionResultToState(result))
             }
         }
     }
@@ -705,7 +714,7 @@ class EventJoinCoordinator internal constructor(
             outcome = "rejected_${reason.name.lowercase()}",
         )
         stopParticipantRelay()
-        _state.value = EventJoinUiState.JoinFailed(reason)
+        endSession(EventJoinUiState.JoinFailed(reason))
     }
 
     /**
@@ -843,7 +852,7 @@ class EventJoinCoordinator internal constructor(
             outcome = "rejected_${reason.name.lowercase()}",
         )
         stopParticipantRelay()
-        _state.value = EventJoinUiState.JoinFailed(reason)
+        endSession(EventJoinUiState.JoinFailed(reason))
     }
 
     /**
@@ -878,7 +887,7 @@ class EventJoinCoordinator internal constructor(
                 outcome = "rejected_owner_key_unavailable",
             )
             stopParticipantRelay()
-            _state.value = EventJoinUiState.OwnerKeyUnavailable(error.failure)
+            endSession(EventJoinUiState.OwnerKeyUnavailable(error.failure))
             return
         }
         emitJoinStageDiagnostic(
@@ -1078,7 +1087,7 @@ class EventJoinCoordinator internal constructor(
             coPresentDeviceCount = accounting.coPresentDeviceCount,
             distinctDeviceCount = accounting.distinctDeviceCount,
             distinctDeviceCountChanged = distinctDeviceCountChanged,
-            eventConfirmThreshold = BeidConfig.eventConfirmThreshold,
+            eventConfirmThreshold = eventConfirmThreshold,
         )
         onPhaseDecided(previousPhase)
         // The proof identity and range can change even when the aggregate is full.
@@ -1206,7 +1215,7 @@ class EventJoinCoordinator internal constructor(
         endRescueEntryCountdown()
         scanPhase = applyStopSensing()
         resetSessionState()
-        _state.value = EventJoinUiState.Idle
+        endSession(EventJoinUiState.Idle)
     }
 
     /**

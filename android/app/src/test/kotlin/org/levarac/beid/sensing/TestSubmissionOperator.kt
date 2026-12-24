@@ -8,9 +8,16 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.nio.file.Files
 import java.security.MessageDigest
 import org.levarac.parallax.submission.ACCEPTANCE_RECEIPT_MEDIA_TYPE
 import org.levarac.parallax.submission.restoreStoredObservation
+
+/** For tests of what happens after the person has allowed sending. */
+internal fun allowedReportSending(): ReportSending {
+    val file = Files.createTempDirectory("report-sending").resolve("allowed").toFile()
+    return ReportSending(file).also { it.answer(allows = true) }
+}
 
 /**
  * beid#525 test support: a REAL loopback HTTP operator, mirroring iOS's
@@ -60,6 +67,15 @@ internal class StubOperatorServer(
     /** With [unavailable]: a POST is stored all the same, as when only its answer is lost. */
     @Volatile var storesWhileUnavailable = false
 
+    /** Closes every connection without an answer, as when the network is gone. Such requests are not counted. */
+    @Volatile var unreachable = false
+
+    /** Answers a POST with this status and stores nothing. */
+    @Volatile var refusesWithStatus: Int? = null
+
+    /** Runs before a question for a receipt is answered. */
+    @Volatile var beforeLookupAnswer: () -> Unit = {}
+
     val postCount: Int get() = synchronized(lock) { postCountValue }
     val getCount: Int get() = synchronized(lock) { getCountValue }
     val postBodies: List<ByteArray> get() = synchronized(lock) { postBodiesValue.toList() }
@@ -93,6 +109,7 @@ internal class StubOperatorServer(
 
     private fun handleConnection(socket: Socket) {
         socket.use {
+            if (unreachable) return
             val request = readRequest(it.getInputStream()) ?: return
             val output = it.getOutputStream()
             when {
@@ -114,6 +131,10 @@ internal class StubOperatorServer(
             writeResponse(output, 503, ByteArray(0))
             return
         }
+        refusesWithStatus?.let {
+            writeResponse(output, it, ByteArray(0))
+            return
+        }
         val stored = restoreStoredObservation(request.body.toLowercaseHex())
         if (stored == null) {
             writeResponse(output, 422, ByteArray(0))
@@ -132,6 +153,7 @@ internal class StubOperatorServer(
 
     private fun handleGet(request: ParsedHttpRequest, output: OutputStream) {
         synchronized(lock) { getCountValue++ }
+        beforeLookupAnswer()
         if (unavailable) {
             writeResponse(output, 503, ByteArray(0))
             return

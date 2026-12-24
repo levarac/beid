@@ -285,6 +285,8 @@ class ReportProofLinkWiringTest {
             runtime.updateContext(WindowObservationContext("event", "21".repeat(32), "22".repeat(32), 1_700_000_000L..1_900_000_000L, "ab".repeat(32)))
             observe(runtime.accumulator, 6_000_000, PROOF)
             assertTrue(runtime.accumulator.close())
+            assertNull(lookupTime, "nothing begins without the permission to send")
+            runtime.reportSending.answer(allows = true)
             assertEquals(1_800_000_000L, lookupTime)
             assertEquals(1_800_000_030_750L, runtime.accumulator.retryNotBeforeEpochMilliseconds())
         } finally {

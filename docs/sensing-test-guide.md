@@ -1,6 +1,6 @@
 # Testing venue broadcast and mutual sensing with a test event
 
-How to check, on your own devices, that Beid can import an event, broadcast it as a venue, and that participants sense each other. It covers iPhones and Macs. For the measurement procedures behind specific issues, see [field-test-procedure.md](field-test-procedure.md); for the headless Mac tool, see [tools/beid-lab-cli/README.md](../tools/beid-lab-cli/README.md).
+How to check, on your own devices, that Beid can import an event, broadcast it as a venue, and that participants sense each other. The two-phone check works with iPhones or Android phones. The venue and Mac instructions below cover Apple devices. For the measurement procedures behind specific issues, see [field-test-procedure.md](field-test-procedure.md); for the headless Mac tool, see [tools/beid-lab-cli/README.md](../tools/beid-lab-cli/README.md).
 
 ## What you need before you start
 
@@ -16,11 +16,17 @@ Also check the event's validity window (its start and end time). Outside it, joi
 
 **The event code and the Event ID are different strings.** The app takes the event code. `beid-lab-cli --event-id` takes the Event ID. Mixing them up does not produce an error; it produces a run in which nobody is detected (see the lab CLI README).
 
-**Two participating devices.** An iPhone starts recording when it detects one other device using the same event code. A lone iPhone keeps sensing. A venue-only broadcaster does not count; a Mac running `beid-lab-cli participate` does.
+**Two phones in total.** For the [recording check](decisions/issue-1052-recording.md), use two participating phones with the same event code. Start with just one phone and check that it keeps sensing. Join on the second phone and keep both apps open nearby. Each phone starts recording when it first detects the other. No venue broadcast is needed for manual code entry. A Mac running `beid-lab-cli participate` can serve as a peer.
 
 **The same build on every device.** A mixed set of builds can fail silently. Read out the build number on each device before starting.
 
-## 1. Join on iPhone
+## 1. Join by code
+
+### Android
+
+Grant Bluetooth access, then open Account → Enter event code. Enter `<EVENT_CODE>` and tap Join event. Return to Now if needed. Keep the app in the foreground.
+
+### iPhone
 
 1. Install Beid (the current TestFlight build, or your own development build).
 2. On the Now tab, wait until it reads "Not found yet." (about 30 seconds with no joinable event nearby) and tap Enter event code, type `<EVENT_CODE>`, and tap Join event. To skip the wait, open Account (the person icon at the top right) → Join event instead.
@@ -75,8 +81,8 @@ cd tools/beid-lab-cli
 
 ## 4. Check mutual sensing
 
-1. Put the joined devices (two or more iPhones, or iPhones plus a Mac) near each other with Beid in the foreground, and wait a few minutes. The first same-event peer starts recording on iPhone. Stop sensing to finalize the local Record. Public mutual evidence requires both devices to submit observations of each other in the same window.
-2. On iPhone, the count of detected participants should rise. On the Mac, the JSON log should show lines for detected peers.
+1. Put the joined devices (two participating phones, or a phone and a participating Mac) near each other with Beid in the foreground, and wait a few minutes. Check each phone independently. One can record even if the other has yet to detect it. Stop sensing to finalize the local Record. A public mutual relation requires accepted observations in both directions in the same event, definition and time window.
+2. On each phone that started recording, check that a local Record appears after you stop and keep it. On the Mac, the JSON log should show lines for detected peers.
 3. If nothing is detected, check in this order: every device joined the same event (the Event ID matches), Bluetooth is granted, Beid is in the foreground, and all devices run the same build.
 
 When you report a result, include the device combination, the build number, any error text, and the Mac log if one was used.

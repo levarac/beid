@@ -9,11 +9,13 @@ import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.shared.report.UnsentWindowSubmission
 import org.levarac.parallax.submission.AcceptanceReceipt
+import org.levarac.parallax.submission.FailedSubmissionDisposition
 import org.levarac.parallax.submission.StoredObservationV1
 import org.levarac.parallax.submission.SubmissionClient
 import org.levarac.parallax.submission.SubmissionOperatorConfiguration
 import org.levarac.parallax.submission.SubmissionResult
 import org.levarac.parallax.submission.createSubmissionOperatorConfigurationWithOperatorId
+import org.levarac.parallax.submission.failedSubmissionDisposition
 import org.levarac.parallax.submission.restoreStoredObservation
 import org.levarac.parallax.submission.storedObservationDefinition
 
@@ -61,6 +63,8 @@ internal class WindowObservationSubmissionDrain(
      * `ReportSubmissionRuntime.receiptPersistenceGate`.
      */
     private val receiptPersistenceGate: () -> Boolean = { true },
+    /** Without its permission no operator is contacted (beid#951). */
+    private val sending: ReportSending,
     /**
      * A fresh, independent way to resolve a configuration by event id when
      * the window's own persisted record has none — beid#525's nearby-join
@@ -135,6 +139,10 @@ internal class WindowObservationSubmissionDrain(
     private fun startNextReport(hasAsked: Boolean) {
         if (closed) return
         val now = nowEpochMilliseconds()
+        if (!sending.isAllowed) {
+            if (accumulator.hasReportToStart(now)) sending.reportWaits() else planRetry(now)
+            return
+        }
         val submission = accumulator.beginNextSubmissionAttempt(now)
         if (submission != null) {
             if (!hasAsked && submission.attempt > 1) askForDefinitions()
@@ -340,13 +348,16 @@ internal class WindowObservationSubmissionDrain(
         // retry attempt this same process minted after a prior failure —
         // must look up before posting again.
         val lookupFirst = origin == SubmissionEmissionOrigin.UNCONFIRMED || submission.attempt > 1
-        if (lookupFirst) {
-            client.lookupReceipt(stored, configuration) { result ->
-                onLookupResult(result, submission, windowId, stored, configuration)
+        val hasStarted = sending.whileAllowed {
+            if (lookupFirst) {
+                client.lookupReceipt(stored, configuration) { result ->
+                    onLookupResult(result, submission, windowId, stored, configuration)
+                }
+            } else {
+                client.submit(stored, configuration) { result -> onSubmitResult(result, submission, windowId) }
             }
-        } else {
-            client.submit(stored, configuration) { result -> onSubmitResult(result, submission, windowId) }
         }
+        if (!hasStarted) waitForPermission(submission.submissionKey)
     }
 
     private fun onLookupResult(
@@ -364,7 +375,11 @@ internal class WindowObservationSubmissionDrain(
         if (result.errorCode == "receipt_not_found") {
             // The only condition that permits sending the same bytes again —
             // beid#525's crash-safety requirement.
-            client.submit(stored, configuration) { submitResult -> onSubmitResult(submitResult, submission, windowId) }
+            val hasStarted = sending.whileAllowed {
+                client.submit(stored, configuration) { submitResult -> onSubmitResult(submitResult, submission, windowId) }
+            }
+            // The permission has ended during the lookup.
+            if (!hasStarted) waitForPermission(submission.submissionKey)
             return
         }
         dispatchFailure(result, submission, windowId)
@@ -395,7 +410,10 @@ internal class WindowObservationSubmissionDrain(
     }
 
     private fun dispatchFailure(result: SubmissionResult, submission: UnsentWindowSubmission, windowId: String) {
-        if (result.isRetryable) {
+        // Without an answer the operator has refused nothing, so the report
+        // stays and waits (beid#783).
+        val disposition = failedSubmissionDisposition(result.isRetryable, result.statusCode, result.errorCode)
+        if (disposition == FailedSubmissionDisposition.RETRY) {
             logSubmissionOutcome("retry needed for window $windowId: ${result.errorCode}")
             waitAndContinue(submission.submissionKey)
         } else {
@@ -420,6 +438,16 @@ internal class WindowObservationSubmissionDrain(
             submissionKey,
             retryNotBeforeEpochMilliseconds = nowEpochMilliseconds() + RETRY_BACKOFF_MILLIS,
         )
+        drain()
+    }
+
+    /**
+     * Puts back a report that was already chosen when the permission was
+     * missing: after a restart, or when it ended in between. The report is due
+     * at once, and its next start looks up a receipt before a POST.
+     */
+    private fun waitForPermission(submissionKey: String) {
+        accumulator.completeSubmissionRetryable(submissionKey, nowEpochMilliseconds())
         drain()
     }
 

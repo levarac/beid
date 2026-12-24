@@ -1,5 +1,9 @@
 # Spec — Scan flow redesign, Slice 2: Event Found → Proof Collected + connect/binding
 
+> **Current recording rule.** [One same-event peer](../decisions/issue-1052-recording.md)
+> starts recording on both platforms. Two phones in total are enough.
+> The three-peer value and examples below describe the original design.
+
 Status: **APPROVED.** §0 records the 2026-07-30 PM+user ratification that
 closed §9.1 (owner-key continuity) and §9.2 (threshold formula/value) and
 confirmed §5.5's proposed 07→entrance-ceremony synthesis. §9.3
