@@ -449,9 +449,8 @@ the same name shadows them.
   unit tests run. The release-only `ci:gate-ui` label requests the gate with
   two UI shards even on smoke paths. An explicit `ci:full-ui` label, nightly runs, and manual
   runs retain the complete UI inventory. A main push can credit a completed full merge-queue
-  run on the identical commit. On a retry, the queue's aggregate can accept
-  jobs that passed on an earlier attempt of the same run together with jobs
-  that passed on retry. The main push can credit that combined result, as
+  run on the identical commit. All lanes of a queue run must have passed in the
+  same attempt; the aggregate never combines results of different attempts, as
   described in `docs/delivery-ci.md`. With the main merge
   queue (active), the merge step is to add the PR to the queue; the queue's
   completed full-mode `iOS simulator` pass on the exact merge result satisfies
@@ -570,14 +569,14 @@ lanes via `test-without-building`, each with fresh simulator/DerivedData/results
 The full UI suite defaults to five UI jobs and one unit job. With five macOS
 slots, one job waits. Only manual dispatch can select four UI jobs via
 `ui_shards`. The release gate uses two UI jobs. The shared manifest generator
-accepts 2–5 partitions, including the release nightly's two-part manifest on
+accepts 2–5 partitions, including the nightly's two-part manifest on
 one runner. Product SHA, Xcode build, SDK
 and architecture must match before extraction; permissions/symlinks survive tar.
 **Compare proposed UI test selection** uses full-run artifacts to compare a
 screen-based candidate list with observed UI failures. Its JSON is advisory.
 The aggregate requires every needed job to succeed, the UI shard union to equal
 the selected UI inventory without duplicates, and every enumerated test to be
-checked. Anything not on the per-environment skip list must pass. The six iPhone
+checked. Anything not on the per-environment skip list must pass. The seven iPhone
 UI exclusions in `scripts/ios-ui-iphone-skips.txt` and the Debug Simulator unit
 exclusions in `scripts/ios-unit-debug-simulator-skips.txt` must exist and report
 Skipped; a listed test that passes is a stale-list failure. Structured results and
@@ -586,9 +585,11 @@ skip or a verified prior run. Merge groups always require fresh execution. Relea
 exact toolchain/lockfile keys without prefix restores; DerivedData and test
 results are never cached. A payload
 label `ci:full-ui` selects the full UI suite; merge groups, main pushes,
-and manual runs are full. The separate release nightly observes release/1.1.0 at
+and manual runs are full. The separate nightly (`main-ios-nightly.yml`) observes main at
 17:23 UTC (02:23 JST). A readable unchanged head skips. On the first night, a changed head or an
-unreadable prior observation, it runs unless retained evidence proves an exact full pass. See docs/delivery-ci.md.
+unreadable prior observation, it runs unless retained evidence proves an exact full pass. A green nightly marked HELD tested
+nothing and is not full evidence. After a held night, unchanged main is not skipped as unchanged:
+the night looks for complete evidence of the same commit and runs the tests when there is none. See docs/delivery-ci.md.
 The xcresult tree must prove exactly the smoke list Passed in smoke mode and
 every selected non-exempt UI case Passed in full mode. Summary counts and per-bundle
 durations come from xcresult Test Case nodes, summed without suite totals.
@@ -608,7 +609,9 @@ a PR workflow path filter, so the required contexts are always created.
 Each workflow has its own small classification
 job (**Classify paths for iOS lane**, **Classify paths for lab CLI lane**) that
 runs the same collection step and `scripts/ci_change_filter.py` as Determine
-changed paths. Both lanes skip macOS work on a documentation-only PR; the iOS
+changed paths. On PRs, both lanes can skip documentation-only changes after
+successful classification, subject to build-input rules and iOS label
+overrides; the iOS
 aggregate succeeds only after validating that explicit skip. The iOS lane uses
 its independent ios output and also skips changes limited to Android app
 sources and resources. Only `android/app/src/**` after build-input rules and
@@ -628,11 +631,19 @@ downloader/generation guard and simulator helper), and unknown paths run iOS.
 There are no version catalogs or additional Android modules today; future
 catalogs/modules run conservatively. Renames, deletions, malformed/missing API
 metadata, empty/truncated lists and API errors run iOS. A missing ios output
-also runs it. Lab CLI selection is unchanged: labcli, lint or error runs it;
-a failed classification runs both. The optional iOS/lab CLI classifiers run
-only on PRs; merge groups bypass them and always execute both lanes. This
-reuses the existing non-PR path and ensures full iOS merge-result evidence,
-without adding another classification gate. Triggered main pushes execute the lab CLI
+also runs it. A failed classification runs both lanes. The lab CLI classifier
+runs on PRs and merge groups. Apart from the temporary exception below, the Mac
+job is skipped there only when
+classification succeeded with `labcli=false` and `error=false`, as for app and
+shared source code, because the package builds from its own files and Barnard.
+labcli is true for `tools/beid-lab-cli/**` except its `README.md`, for the
+build inputs that the classifier checks before documentation and platform paths
+(among them workflows, scripts, Gradle files, `Package.resolved` and
+`ios/project.yml`), and for unknown paths. The Barnard pin and the rule that
+`observe` never connects are also checked in Repository sanity on every PR and
+merge group. The iOS classifier runs only on PRs; merge groups bypass it and
+always execute the iOS lane, which ensures full iOS merge-result
+evidence. Triggered main pushes execute the lab CLI
 lane and can credit the main queue's full iOS result on the identical SHA.
 Manual dispatch executes the selected workflow afresh.
 The iOS classifier, planner and inherited-evidence verifier use the event base SHA.
@@ -646,8 +657,13 @@ Ready-for-review waits behind an active execution for its PR; superseding update
 On hosted image `20261216.0451.1`, `iOS simulator` passes on the build alone for
 `main` pull requests, the `main` queue and `main` pushes. That green check is not
 a test result, also where this file calls a queue pass full-suite evidence. A
-local test record is then required on the PR. See "Temporary simulator test hold
-on main" in `docs/delivery-ci.md`.
+local test record is then required on the PR. The nightly tests nothing on that
+image and ends green as HELD. Until that exception is removed, a PR into `main`
+does not build at all: `iOS simulator` passes without a Mac job and says so, the
+lab CLI job is skipped, and both builds run in the merge queue. The label
+`ci:full-ui` builds changed inputs on the PR, and so do a re-run and a failed
+classification. See "Temporary simulator test hold on main" in
+`docs/delivery-ci.md`.
 
 These three workflows remain the execution source of truth; the documentation
 drift check covers all three job lists and their distinguishing command tokens.

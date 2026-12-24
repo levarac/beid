@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BeidSharedKit
 import Foundation
 import SwiftUI
 
@@ -16,8 +17,12 @@ struct ReportDetailPresentation {
   }
 
   static func deliveryTime(for record: ReportSubmissionRecord) -> String {
-    guard !record.isTerminal, record.submissionState == .accepted, record.isReceiptStored,
-          let sentAt = record.sentAt else {
+    guard let sentAt = record.sentAt,
+          ExportedKotlinPackages.org.levarac.parallax.submission.isSubmissionSendTimeShown(
+            isStopped: record.isTerminal,
+            isAccepted: record.submissionState == .accepted,
+            hasStoredReceipt: record.isReceiptStored
+          ) else {
       return String(localized: "NOT YET AVAILABLE")
     }
     return sentAt.formatted(date: .abbreviated, time: .shortened)

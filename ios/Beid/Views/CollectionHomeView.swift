@@ -21,12 +21,11 @@ private struct StoppedGroupAccessibilityLabel: ViewModifier {
   let artworkSummary: String?
   let eventName: String
   let sessionCaption: String
-  let actionLabel: String
   let accessibilityIdentifier: String
 
   @ViewBuilder func body(content: Content) -> some View {
     if let status {
-      let parts = [status, artworkSummary, eventName, sessionCaption, actionLabel].compactMap { $0 }
+      let parts = [status, artworkSummary, eventName, sessionCaption].compactMap { $0 }
       content
         .accessibilityLabel(Text(verbatim: parts.joined(separator: ", ")))
         .accessibilityIdentifier(accessibilityIdentifier)
@@ -144,6 +143,8 @@ private struct NowHomeView: View {
   @State private var showWhatWeSend = false
   @State private var showsClockInstructions = false
   @State private var clockInstructionsForNetwork = false
+  /// Columns of nearby cards that fit Now's content width, before text size.
+  @State private var fittingNearbyColumns = 1
   #if DEBUG
   @State private var didAdvanceNowCaptureClock = false
   #endif
@@ -210,6 +211,14 @@ private struct NowHomeView: View {
               #endif
             }
             .padding(.vertical, DS.Space.s)
+            .frame(maxWidth: .infinity)
+            // Measured on the content that is always here, not on the cards,
+            // so the count is known before the first card appears.
+            .onGeometryChange(for: Int.self) { proxy in
+              NearbyCardColumns.columnCount(
+                fitting: proxy.size.width, minimumWidth: DS.Layout.nearbyCardMinimumWidth, gutter: DS.Space.l
+              )
+            } action: { fittingNearbyColumns = $0 }
           }
         }
         .accessibilityIdentifier("home.now")
@@ -343,14 +352,7 @@ private struct NowHomeView: View {
         } else {
           instructionTile(title: "Keep the app open and head to the venue.", body: "beid listens for nearby events over Bluetooth. Tap Join when your event appears.")
         }
-        if let first = nearby.cards.first {
-          // The primary card takes the first computed column; ALSO NEARBY
-          // cards follow in the same columns and order.
-          nearbyColumns {
-            candidateCard(first)
-          }
-          if nearby.cards.count > 1 { additionalCandidates }
-        }
+        if !nearby.cards.isEmpty { nearbyCards }
       }
       if nearby.hasOmittedEvents {
         Text("Some nearby events are not shown.")
@@ -466,25 +468,24 @@ private struct NowHomeView: View {
     .accessibilityIdentifier("home.nearby.card.\(card.eventCodeHashHex)")
   }
 
-  private var additionalCandidates: some View {
-    VStack(alignment: .leading, spacing: DS.Space.m) {
-      Text("ALSO NEARBY")
-        .beidTextStyle(DS.Font.Library.labelMono10)
-        .foregroundStyle(DS.Color.textSecondary)
-      nearbyColumns {
-        ForEach(Array(nearby.cards.dropFirst())) { card in
-          candidateCard(card, isAdditional: true)
-        }
+  /// Every card shares one container, so a column change moves the cards
+  /// without replacing them. ALSO NEARBY separates the first card from the
+  /// others only in one column; side by side, all cards are equal choices.
+  private var nearbyCards: some View {
+    let cards = nearby.cards
+    let columnCount = dynamicTypeSize.isAccessibilitySize ? 1 : fittingNearbyColumns
+    return NearbyCardColumns(columnCount: columnCount, gutter: DS.Space.l, rowSpacing: DS.Space.m) {
+      if let first = cards.first { candidateCard(first) }
+      if columnCount == 1 && cards.count > 1 {
+        Text("ALSO NEARBY")
+          .beidTextStyle(DS.Font.Library.labelMono10)
+          .foregroundStyle(DS.Color.textSecondary)
+          // The heading sits DS.Space.l below the first card.
+          .padding(.top, DS.Space.l - DS.Space.m)
       }
-    }
-  }
-
-  private func nearbyColumns<Cards: View>(@ViewBuilder cards: () -> Cards) -> some View {
-    NearbyCardColumns(
-      minimumWidth: DS.Layout.nearbyCardMinimumWidth, gutter: DS.Space.l, rowSpacing: DS.Space.m,
-      isSingleColumn: dynamicTypeSize.isAccessibilitySize
-    ) {
-      cards()
+      ForEach(Array(cards.dropFirst())) { card in
+        candidateCard(card, isAdditional: true)
+      }
     }
   }
 
@@ -897,16 +898,19 @@ private struct NowHomeView: View {
   #endif
 }
 
-/// Places nearby event cards row-major in equal columns computed from the
-/// proposed width: `max(1, floor((U + G) / (M + G)))` for usable width `U`,
-/// gutter `G` and minimum card width `M`, or one column at accessibility
-/// text sizes. A few cards at most, so every card stays in the hierarchy,
-/// and the same container keeps each card's identity when the count changes.
+/// Places nearby event cards row-major in equal columns. A few cards at most,
+/// so every card stays in the hierarchy, and the same container keeps each
+/// card's identity when the column count changes.
 private struct NearbyCardColumns: Layout {
-  let minimumWidth: CGFloat
+  let columnCount: Int
   let gutter: CGFloat
   let rowSpacing: CGFloat
-  let isSingleColumn: Bool
+
+  /// `max(1, floor((U + G) / (M + G)))` for usable width `U`, gutter `G` and
+  /// minimum card width `M`.
+  static func columnCount(fitting width: CGFloat, minimumWidth: CGFloat, gutter: CGFloat) -> Int {
+    max(1, Int((width + gutter) / (minimumWidth + gutter)))
+  }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let width = proposal.replacingUnspecifiedDimensions().width
@@ -915,12 +919,11 @@ private struct NearbyCardColumns: Layout {
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    let count = columnCount(width: bounds.width)
-    let cardWidth = columnWidth(bounds.width, count: count)
+    let cardWidth = columnWidth(bounds.width)
     var y = bounds.minY
     for (row, height) in rowHeights(subviews, width: bounds.width).enumerated() {
-      for column in 0..<count where row * count + column < subviews.count {
-        subviews[row * count + column].place(
+      for column in 0..<columnCount where row * columnCount + column < subviews.count {
+        subviews[row * columnCount + column].place(
           at: CGPoint(x: bounds.minX + CGFloat(column) * (cardWidth + gutter), y: y),
           anchor: .topLeading, proposal: ProposedViewSize(width: cardWidth, height: nil)
         )
@@ -929,19 +932,37 @@ private struct NearbyCardColumns: Layout {
     }
   }
 
-  private func columnCount(width: CGFloat) -> Int {
-    isSingleColumn ? 1 : max(1, Int((width + gutter) / (minimumWidth + gutter)))
-  }
-
-  private func columnWidth(_ width: CGFloat, count: Int) -> CGFloat {
-    max(0, (width - CGFloat(count - 1) * gutter) / CGFloat(count))
+  private func columnWidth(_ width: CGFloat) -> CGFloat {
+    max(0, (width - CGFloat(columnCount - 1) * gutter) / CGFloat(columnCount))
   }
 
   private func rowHeights(_ subviews: Subviews, width: CGFloat) -> [CGFloat] {
-    let count = columnCount(width: width)
-    let proposal = ProposedViewSize(width: columnWidth(width, count: count), height: nil)
-    return stride(from: 0, to: subviews.count, by: count).map { start in
-      subviews[start..<min(start + count, subviews.count)].map { $0.sizeThatFits(proposal).height }.max() ?? 0
+    let proposal = ProposedViewSize(width: columnWidth(width), height: nil)
+    return stride(from: 0, to: subviews.count, by: columnCount).map { start in
+      subviews[start..<min(start + columnCount, subviews.count)].map { $0.sizeThatFits(proposal).height }.max() ?? 0
+    }
+  }
+}
+
+/// Marks the row whose record or event is open beside the list. The mark is
+/// drawn behind the row and past its edges, so it moves nothing. The outline
+/// carries it in grayscale; the fill alone is too close to the page.
+private struct OpenRowMark: ViewModifier {
+  let isShown: Bool
+  /// Negative keeps the mark inside the row, clear of its divider.
+  let verticalOutset: CGFloat
+
+  func body(content: Content) -> some View {
+    content.background {
+      if isShown {
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+        shape
+          .fill(DS.Color.surfaceTile)
+          .overlay { shape.strokeBorder(DS.Color.textPrimary, lineWidth: DS.Size.hairline) }
+          .padding(.horizontal, -DS.Space.s)
+          .padding(.vertical, -verticalOutset)
+          .accessibilityHidden(true)
+      }
     }
   }
 }
@@ -987,10 +1008,13 @@ private struct RecordsHomeView: View {
   @State private var compactColumn = NavigationSplitViewColumn.sidebar
   @State private var gridWidth: CGFloat = 0
   @State private var gridAnchor: UUID?
+  @ScaledMetric(relativeTo: .headline) private var eventRowTextMinimumWidth: CGFloat = DS.Layout.eventRowTextMinimumWidth
 
   // The native split sidebar uses an inline centered toolbar title on iPad.
   // The regular-width pane keeps its title on the same leading edge as its content.
   private var showsPaneTitle: Bool { horizontalSizeClass == .regular }
+  /// The split view collapses in compact width, where the detail covers the list.
+  private var showsDetailBesideList: Bool { horizontalSizeClass == .regular }
   private var eventGroups: [EventGroup] {
     EventGrouping.homeGroups(from: proofStore.proofs, activeEventCode: nil)
       .compactMap(EventGroup.init(members:))
@@ -1022,12 +1046,8 @@ private struct RecordsHomeView: View {
       BeidLargeTitleContent(regularMaxWidth: DS.Layout.recordsContentMaxWidth) {
         VStack(alignment: .leading, spacing: DS.Space.l) {
           if eventGroups.isEmpty {
-            BeidEmptyState("No records yet", description: "Saved records appear here after sensing.") {
-              Text("record.explainer", comment: "One-line explanation of what a Record is, shown where people first meet one.")
-                .beidTextStyle(DS.Font.Library.body13)
-                .foregroundStyle(DS.Color.textSecondary)
-                .accessibilityIdentifier("records.explainer")
-            }
+            // Beside the list, the detail pane carries the one message.
+            if !showsDetailBesideList { emptyRecords }
           } else if grouping == .byEvent {
             eventList
           } else {
@@ -1087,6 +1107,15 @@ private struct RecordsHomeView: View {
     .toolbarColorScheme(.light, for: .navigationBar)
   }
 
+  private var emptyRecords: some View {
+    BeidEmptyState("No records yet", description: "Saved records appear here after sensing.") {
+      Text("record.explainer", comment: "One-line explanation of what a Record is, shown where people first meet one.")
+        .beidTextStyle(DS.Font.Library.body13)
+        .foregroundStyle(DS.Color.textSecondary)
+        .accessibilityIdentifier("records.explainer")
+    }
+  }
+
   @ViewBuilder private var detail: some View {
     if let selection, let proof = proofStore.proof(withId: selection.proofID) {
       Group {
@@ -1110,6 +1139,17 @@ private struct RecordsHomeView: View {
           }
         }
       }
+    } else if eventGroups.isEmpty {
+      ScrollView {
+        BeidAdaptiveContent {
+          emptyRecords
+            .padding(DS.Space.pageMargin)
+        }
+      }
+      // Centered while it fits; larger text scrolls from the top.
+      .defaultScrollAnchor(.center, for: .alignment)
+      .accessibilityIdentifier("records.empty")
+      .beidScreenBackground(DS.Color.surfaceCanvas)
     } else {
       ScrollView {
         BeidAdaptiveContent(alignment: .leading) {
@@ -1124,6 +1164,14 @@ private struct RecordsHomeView: View {
   private func select(_ selection: Selection) {
     self.selection = selection
     compactColumn = .detail
+  }
+
+  /// True for the row whose record or event is open beside the list. Any of
+  /// the event's sessions counts: the open one stays marked after a grouping
+  /// change and after a newer session becomes the row's representative.
+  private func isOpen(_ group: [Proof]) -> Bool {
+    guard showsDetailBesideList, let selection else { return false }
+    return group.contains { $0.id == selection.proofID }
   }
 
   private func recordTile(_ proof: Proof, group: [Proof]) -> some View {
@@ -1165,17 +1213,15 @@ private struct RecordsHomeView: View {
       comment: "Opens the saved participation record for the named event."
     ))
     .modifier(OptionalAccessibilityValue(value: accessibilityValue))
-    .accessibilityAddTraits(selection == .record(proof.id) ? .isSelected : [])
+    .accessibilityAddTraits(isOpen(group) ? .isSelected : [])
     .accessibilityIdentifier("records.record.\(proof.id.uuidString)")
+    .modifier(OpenRowMark(isShown: isOpen(group), verticalOutset: DS.Space.s))
   }
 
   private var eventList: some View {
     LazyVStack(alignment: .leading, spacing: 0) {
       ForEach(eventGroups) { group in
         let proof = group.representative
-        // v1.1 has one Attendance record per event, with multiple stored sessions.
-        let recordCount = 1
-        let usesStack = UIDevice.current.userInterfaceIdiom == .pad && dynamicTypeSize.isAccessibilitySize
         let stoppedMarker = stoppedReportMarker(for: group.members)
         let sigilInput = sensing.sigilInput(forProofId: proof.id)
         let artworkSummary = RecordSigilSlot.accessibilitySummary(
@@ -1186,54 +1232,53 @@ private struct RecordsHomeView: View {
           defaultValue: "\(proof.date.formatted(.dateTime.month(.abbreviated).day())) · \(group.members.count) sessions",
           comment: "Latest saved session date and count of stored sessions for this event."
         )
-        let actionValue = String(
-          localized: "records.event.recordAction",
-          defaultValue: "\(recordCount) records →",
-          comment: "Number of participation records for this event; opens event details, including its stored sessions."
-        )
-        let eventTitle = Text(verbatim: proof.eventName).beidTextStyle(DS.Font.Library.title17)
-        let sessionCaption = Text(verbatim: sessionCaptionValue)
-          .beidTextStyle(DS.Font.Library.labelMono10)
-          .foregroundStyle(DS.Color.textSecondary)
-        let eventAction = Text(verbatim: actionValue)
-          .beidTextStyle(DS.Font.Library.labelMono10Tight)
-        let markerText = stoppedMarker.map {
-          Text(verbatim: $0)
-            .beidTextStyle(DS.Font.Library.labelMono10Tight)
-            .foregroundStyle(DS.Color.textPrimary)
+        let rowText = VStack(alignment: .leading, spacing: DS.Space.xs) {
+          Text(verbatim: proof.eventName)
+            .beidTextStyle(DS.Font.Library.title17)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
+          Text(verbatim: sessionCaptionValue)
+            .beidTextStyle(DS.Font.Library.labelMono10)
+            .foregroundStyle(DS.Color.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+          if let stoppedMarker {
+            Text(verbatim: stoppedMarker)
+              .beidTextStyle(DS.Font.Library.labelMono10Tight)
+              .foregroundStyle(DS.Color.textPrimary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
         }
+        let arrow = Text(verbatim: "→")
+          .beidTextStyle(DS.Font.Library.labelMono10Tight)
+          .accessibilityHidden(true)
         let sigil = RecordSigilSlot(
           input: sigilInput, placement: .homePastRow, isDeviceRecord: true
         )
         Button {
           select(.event(proof.id))
         } label: {
-          Group {
-            if usesStack {
-              VStack(alignment: .leading, spacing: DS.Space.xs) {
-                sigil
-                eventTitle
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .fixedSize(horizontal: false, vertical: true)
-                sessionCaption.fixedSize(horizontal: false, vertical: true)
-                if let markerText { markerText }
-                eventAction.fixedSize(horizontal: false, vertical: true)
-              }
-              .frame(maxWidth: .infinity, minHeight: DS.Size.listRowMinHeight, alignment: .leading)
-            } else {
+          // The row's own width and text size choose the arrangement: the text
+          // moves below the Sigil when too little width is left beside it.
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.m) {
+              sigil
+              rowText
+                .frame(
+                  minWidth: eventRowTextMinimumWidth, idealWidth: eventRowTextMinimumWidth,
+                  maxWidth: .infinity, alignment: .leading
+                )
+              arrow
+            }
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
               HStack(spacing: DS.Space.m) {
                 sigil
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                  eventTitle
-                  sessionCaption
-                  if let markerText { markerText }
-                }
                 Spacer(minLength: 0)
-                eventAction
+                arrow
               }
+              rowText
             }
           }
+          .padding(.vertical, DS.Space.m)
           .frame(minHeight: DS.Size.listRowMinHeight)
           .contentShape(Rectangle())
         }
@@ -1243,11 +1288,11 @@ private struct RecordsHomeView: View {
           artworkSummary: artworkSummary,
           eventName: proof.eventName,
           sessionCaption: sessionCaptionValue,
-          actionLabel: actionValue,
           accessibilityIdentifier: "home.past-event.\(proof.eventCode ?? proof.id.uuidString)"
         ))
-        .accessibilityAddTraits(selection == .event(proof.id) ? .isSelected : [])
+        .accessibilityAddTraits(isOpen(group.members) ? .isSelected : [])
         .accessibilityIdentifier("home.past-event.\(proof.eventCode ?? proof.id.uuidString)")
+        .modifier(OpenRowMark(isShown: isOpen(group.members), verticalOutset: -DS.Space.xs))
         Divider()
       }
     }

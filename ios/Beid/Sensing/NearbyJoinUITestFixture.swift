@@ -53,21 +53,27 @@ enum NearbyJoinUITestFixture {
         verifiedDefinitionValidUntilEpochSeconds: now + 3_600
       )
     }
-    if arguments.contains("-beid-nearby-multiple-fixture") {
-      let otherHash = "eba7269617297b3b"
-      let otherId = String(repeating: "23", count: 32)
+    // Candidates are listed by ascending code hash, so these follow the first.
+    let additionalEvents = [
+      (name: "Second sample event", hash: "eba7269617297b3b", id: String(repeating: "23", count: 32)),
+      (name: "Third sample event", hash: "eec83231388ba5f6", id: String(repeating: "71", count: 32)),
+      (name: "Fourth sample event", hash: "ef10d747dfd582f6", id: String(repeating: "d1", count: 32))
+    ]
+    let additionalCount = arguments.contains("-beid-nearby-four-fixture") ? 3
+      : arguments.contains("-beid-nearby-multiple-fixture") ? 1 : 0
+    for other in additionalEvents.prefix(additionalCount) {
       _ = ExportedKotlinPackages.org.levarac.parallax.discovery.recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
-        store: store, peripheralId: "second-sample", eventDisplayName: "Second sample event",
-        eventCodeHashHex: otherHash, rawContainerHex: "03000004", agreesWithRegistry: false,
+        store: store, peripheralId: "sample-\(other.hash)", eventDisplayName: other.name,
+        eventCodeHashHex: other.hash, rawContainerHex: "03000004", agreesWithRegistry: false,
         additionalNamesOmitted: false, additionalEventsOmitted: false, observedAtEpochMillis: now * 1_000
       )
       guard let otherAttempt = ExportedKotlinPackages.org.levarac.parallax.discovery
-        .beginNearbyEventRegistryResolutionFromHex(store: store, eventCodeHashHex: otherHash)
+        .beginNearbyEventRegistryResolutionFromHex(store: store, eventCodeHashHex: other.hash)
       else { preconditionFailure("Expected sample registration request") }
       _ = ExportedKotlinPackages.org.levarac.parallax.discovery.completeNearbyEventRegistryResolutionFromHex(
         store: store, attempt: otherAttempt, result: .VERIFIED,
-        resolvedEventIdHex: otherId, verifiedDefinitionJoinMode: .OPEN,
-        verifiedDefinitionEventIdHex: otherId, verifiedDefinitionEventCodeHashHex: otherHash,
+        resolvedEventIdHex: other.id, verifiedDefinitionJoinMode: .OPEN,
+        verifiedDefinitionEventIdHex: other.id, verifiedDefinitionEventCodeHashHex: other.hash,
         envelopeAgreesWithRegistry: true,
         verifiedDefinitionHashHex: String(repeating: "ab", count: 32),
         registryBlockHashHex: String(repeating: "cd", count: 32),

@@ -1,21 +1,30 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BeidSharedKit
 import Foundation
 
 /// A visible, uninterrupted interval with nothing to join, measured by uptime.
 /// Only a joinable candidate ends it: a nearby event whose JOIN control is
-/// disabled (for example an expired registration) does not. This is
-/// presentation timing; event eligibility remains in shared code.
+/// disabled (for example an expired registration) does not.
+///
+/// `BeidSharedKit.event` decides when the interval starts, continues or resets
+/// and when code entry is offered. This type owns the clock readings only.
 struct HomeStandbyState: Equatable {
   private(set) var listeningStartedAt: TimeInterval?
 
   mutating func update(isEnabled: Bool, hasJoinableCandidates: Bool, now: TimeInterval) {
-    guard isEnabled, !hasJoinableCandidates else {
+    let action = BeidSharedKit.event.homeStandbyIntervalAction(
+      isListening: listeningStartedAt != nil,
+      isEnabled: isEnabled,
+      hasJoinableCandidates: hasJoinableCandidates
+    )
+    // Swift Export represents the Kotlin enum as a class of static members.
+    if action == .START {
+      listeningStartedAt = now
+    } else if action == .RESET {
       listeningStartedAt = nil
-      return
     }
-    if listeningStartedAt == nil { listeningStartedAt = now }
   }
 
   func elapsed(at now: TimeInterval) -> TimeInterval {
@@ -24,7 +33,10 @@ struct HomeStandbyState: Equatable {
   }
 
   func offersCodeEntry(at now: TimeInterval) -> Bool {
-    listeningStartedAt != nil && elapsed(at: now) >= 30
+    BeidSharedKit.event.homeStandbyOffersCodeEntry(
+      isListening: listeningStartedAt != nil,
+      elapsedSeconds: elapsed(at: now)
+    )
   }
 }
 

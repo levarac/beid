@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -21,7 +21,7 @@ from scripts.tests.test_pr_ci_lane_skip import ROOT, WORKFLOWS
 from scripts.tests.workflow_yaml import workflow_data
 
 IOS = "pr-ci-ios-macos.yml"
-NIGHTLY = "release-ios-nightly.yml"
+NIGHTLY = "main-ios-nightly.yml"
 CORE = "shared/src/commonMain/kotlin/Policy.kt"
 VIEW = "ios/Beid/Views/Home.swift"
 DOC = "docs/guide.md"
@@ -44,6 +44,9 @@ class Event:
     dispatch: str = IOS
     ui_shards: str = ""
     image: str = "20261123.0387.2"
+    # Without a base in the payload, a pull request is planned as if no exception
+    # left its build to the merge queue. The other tests keep that normal routing.
+    base_in_payload: bool = False
 
     @property
     def ref(self):
@@ -54,6 +57,8 @@ class Event:
     def payload(self):
         if self.name == "pull_request":
             data = {"action": self.action, "pull_request": {"labels": [{"name": name} for name in self.labels]}}
+            if self.base_in_payload:
+                data["pull_request"]["base"] = {"ref": self.branch}
             if self.added_label:
                 data["label"] = {"name": self.added_label}
             return data
@@ -143,6 +148,16 @@ def outputs(step, directory, **env):
     return dict(line.split("=", 1) for line in path.read_text().splitlines())
 
 
+def hold_outputs(job, event, directory):
+    """Run the job's own hold step on the event's hosted image."""
+    report = directory / "image-generation/output/software-report.md"
+    report.parent.mkdir(parents=True)
+    report.write_text(f"- Image Version: {event.image}\n")
+    step = next(s for s in job["steps"] if s.get("id") == "hold")
+    return outputs(step, directory, HOME=str(directory), GITHUB_EVENT_NAME=event.name, GITHUB_REF=event.ref,
+                   GITHUB_BASE_REF=event.branch if event.name == "pull_request" else "")
+
+
 def sharded_plan(workflow, event, directory):
     # Run the classifier and both planning shell steps exactly as the workflow supplies them.
     jobs = workflow["jobs"]
@@ -177,11 +192,11 @@ def sharded_plan(workflow, event, directory):
         if matrix["env"]["CHANGES_JSON"] != "${{ toJSON(needs.changes) }}":
             raise AssertionError("Matrix must receive the classifier result and outputs")
         planned = outputs(matrix, directory, TEST_MODE=ctx["steps.test-mode.outputs.mode"], FULL_UI_SET=ctx["env.FULL_UI_SET"], IOS_UI_SHARDS=str(value(workflow["env"]["IOS_UI_SHARDS"], event, ctx)),
-                         EVENT_NAME=value(matrix["env"]["EVENT_NAME"], event, ctx),
+                         EVENT_NAME=value(matrix["env"]["EVENT_NAME"], event, ctx), GITHUB_RUN_ATTEMPT=str(event.attempt),
                          PREVIOUS=value(matrix["env"]["PREVIOUS"], event, ctx),
                          CHANGES_JSON=json.dumps({"result": ctx["needs.changes.result"], "outputs": {key: ctx[f"needs.changes.outputs.{key}"] for key in ("error", "ios", "ios_full")}}))
         ctx.update({f"steps.plan.outputs.{key}": val for key, val in planned.items()})
-        for key in ("mode", "run", "matrix", "full_ui_set"):
+        for key in ("mode", "run", "queue_only", "matrix", "full_ui_set"):
             ctx[f"needs.plan.outputs.{key}"] = value(plan["outputs"][key], event, ctx)
         for step in plan["steps"][plan["steps"].index(matrix) + 1:]:
             if step.get("run") != "exit 1" or step.get("continue-on-error"):
@@ -194,12 +209,7 @@ def sharded_plan(workflow, event, directory):
     ctx["needs.build.result"] = "success" if value(build["if"], event, ctx) else "skipped"
     hold = {}
     if ctx["needs.build.result"] == "success":
-        report = directory / "image-generation/output/software-report.md"
-        report.parent.mkdir(parents=True)
-        report.write_text(f"- Image Version: {event.image}\n")
-        step = next(s for s in build["steps"] if s.get("id") == "hold")
-        hold = outputs(step, directory, HOME=str(directory), GITHUB_EVENT_NAME=event.name, GITHUB_REF=event.ref,
-                       GITHUB_BASE_REF=event.branch if event.name == "pull_request" else "")
+        hold = hold_outputs(build, event, directory)
     ctx["steps.hold.outputs.simulator_tests"] = hold.get("simulator_tests", "")
     ctx["needs.build.outputs.simulator_tests"] = value(build["outputs"]["simulator_tests"], event, ctx)
     return ctx
@@ -227,9 +237,12 @@ def full_executions(workflows, event, *, nightly_run=None):
         if any(step.get("id") == "test-mode" for step in jobs.get("plan", {}).get("steps", [])):
             with tempfile.TemporaryDirectory() as directory:
                 ctx = sharded_plan(workflow, event, Path(directory))
-        elif any("release_nightly.py decide" in s.get("run", "") for s in jobs.get("plan", {}).get("steps", [])):
+        elif any("main_nightly.py decide" in s.get("run", "") for s in jobs.get("plan", {}).get("steps", [])):
             # The nightly's plan is a real decision over fixture observations.
             ctx["needs.plan.outputs.run"] = str(nightly_run).lower()
+            with tempfile.TemporaryDirectory() as directory:
+                hold = hold_outputs(jobs["full"], event, Path(directory))
+            ctx["steps.hold.outputs.simulator_tests"] = hold["simulator_tests"]
         for job_id, step in commands:
             job = jobs[job_id]
             if not value(job.get("if", "true"), event, ctx) or not value(step.get("if", "true"), event, ctx):
@@ -343,6 +356,35 @@ class FullSuiteRoutingTests(unittest.TestCase):
                 self.assertEqual(ctx["needs.build.result"], "success")
                 self.assertEqual(value(workflow["jobs"]["selection-shadow"]["if"], event, ctx), bool(runs))
 
+    def test_pull_requests_into_main_build_only_in_the_queue(self):
+        workflow = self.workflows[IOS][0]
+
+        def pr(*paths, action="synchronize", **kwargs):
+            return Event("pull_request", paths, action=action, base_in_payload=True, **kwargs)
+
+        for event, queue_only, build in (
+            (pr(CORE), "true", "skipped"), (pr(VIEW), "true", "skipped"),
+            (pr(CORE, action="opened"), "true", "skipped"), (pr(CORE, labels=("triage",)), "true", "skipped"),
+            (pr(CORE, action="ready_for_review"), "true", "skipped"),
+            (pr(CORE, action="labeled", added_label="ci:full-ui", labels=("ci:full-ui",)), "false", "success"),
+            (pr(CORE, labels=("ci:full-ui",)), "false", "success"),
+            # An earlier attempt may have built and failed, so a re-run builds.
+            (pr(CORE, attempt=2), "false", "success"),
+            # A deletion or rename counts as an iOS change, and the queue builds it.
+            (pr(DOC, unsafe=True), "true", "skipped"),
+            # A classifier skip and a verified earlier run keep their own reason.
+            (pr(DOC), "false", "skipped"), (pr(CORE, receipt=True), "false", "skipped"),
+            (pr(), "false", "success"),  # An empty file list is a classifier error.
+            (pr(CORE, branch="feature/base"), "false", "success"),
+            (Event("pull_request", (CORE,), action="synchronize"), "false", "success"),
+            (Event("merge_group", (CORE,), action="checks_requested"), "false", "success"),
+            (Event("push", (CORE,)), "false", "success"), (Event("workflow_dispatch"), "false", "success"),
+        ):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as folder:
+                ctx = sharded_plan(workflow, event, Path(folder))
+                self.assertEqual((ctx["needs.plan.outputs.queue_only"], ctx["needs.build.result"]), (queue_only, build))
+                self.assertEqual(ctx["needs.plan.outputs.run"], str(build == "success").lower())
+
     def test_simulator_hold_skips_every_simulator_step_and_nothing_else(self):
         build = self.workflows[IOS][0]["jobs"]["build"]
         common = {"Boot owned simulator", "Enumerate built tests and compute shards"}
@@ -436,21 +478,23 @@ class FullSuiteRoutingTests(unittest.TestCase):
             with self.subTest(cron=cron):
                 event = Event("schedule", cron=cron)
                 if cron in crons.get(NIGHTLY, set()):
-                    self.check_release_nightly(event)
+                    self.check_main_nightly(event)
                 else:
                     runs = full_executions(self.workflows, event)
                     self.assertEqual([path[0] for path in runs], [IOS] if cron in crons[IOS] else [], runs)
 
-    def check_release_nightly(self, event):
-        from scripts import release_nightly as nightly
+    def check_main_nightly(self, event):
+        from scripts import main_nightly as nightly
 
         data = self.workflows[NIGHTLY][0]
         plan = data["jobs"]["plan"]
         decide = next(s for s in plan["steps"] if s.get("id") == "decide")
-        self.assertIn("release_nightly.py decide", decide["run"])
+        self.assertIn("main_nightly.py decide", decide["run"])
         self.assertEqual(plan["outputs"]["run"], "${{ steps.decide.outputs.run }}")
         for prior, proof, expected in [("a", None, []), ("b", None, [(NIGHTLY, "full")]), ("b", 41, [])]:
             with self.subTest(previous=prior, proof=proof), patch.object(nightly, "previous", return_value=prior * 40), \
                     patch.object(nightly, "exact_pass", return_value=proof):
                 run, _ = nightly.decide(Mock(), "a" * 40, 2, None)
                 self.assertEqual(full_executions(self.workflows, event, nightly_run=run), expected)
+                held = replace(event, image=HELD_IMAGE)
+                self.assertEqual(full_executions(self.workflows, held, nightly_run=run), [])

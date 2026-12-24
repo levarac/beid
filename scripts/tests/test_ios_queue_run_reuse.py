@@ -112,6 +112,12 @@ class QueueEvidenceTests(TestCase):
                           "conclusion": "skipped", "steps": []})
         self.assertIsNone(self.lookup())
 
+    def test_a_run_without_a_build_is_not_credited(self):
+        for job in self.jobs:
+            if job["name"].startswith(("Build iOS", "iOS full tests (")):
+                job.update(conclusion="skipped", steps=[])
+        self.assertIsNone(self.lookup())
+
     def test_full_queue_success_is_reported_on_the_main_push_only(self):
         receipt = self.lookup()
         self.assertEqual(receipt, dict(run_id=10, attempt=1, sha=self.sha, mode="full",

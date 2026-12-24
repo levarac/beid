@@ -286,15 +286,17 @@ final class FlatScreenshotTourB: XCTestCase {
     let multiDate = Date(timeIntervalSince1970: 1_763_467_200)
       .formatted(.dateTime.month(.abbreviated).day()).uppercased()
     XCTAssertTrue(multiSession.label.uppercased().contains("\(multiDate) · 2 SESSIONS"), multiSession.label)
-    XCTAssertTrue(multiSession.label.contains("1 record →"), multiSession.label)
-    XCTAssertFalse(multiSession.label.contains("2 records"), multiSession.label)
+    XCTAssertFalse(multiSession.label.localizedCaseInsensitiveContains("record"), multiSession.label)
+    XCTAssertFalse(multiSession.label.contains("→"), multiSession.label)
 
     let singleSession = app.buttons["home.past-event.ACTIVE-EVENT"]
     singleSession.assertExists()
     let singleDate = Date(timeIntervalSince1970: 1_774_526_400)
       .formatted(.dateTime.month(.abbreviated).day()).uppercased()
     XCTAssertTrue(singleSession.label.uppercased().contains("\(singleDate) · 1 SESSION"), singleSession.label)
-    XCTAssertTrue(singleSession.label.contains("1 record →"), singleSession.label)
+    XCTAssertFalse(singleSession.label.localizedCaseInsensitiveContains("record"), singleSession.label)
+    XCTAssertFalse(singleSession.label.contains("→"), singleSession.label)
+    capture("records-by-event")
 
     multiSession.assertHittable()
     multiSession.tap()
