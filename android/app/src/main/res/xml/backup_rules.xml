@@ -13,4 +13,6 @@
     <exclude domain="sharedpref" path="beid_owner_key.xml.bak" />
     <exclude domain="file" path="window-observation-draft-v1.snapshot" />
     <exclude domain="file" path="session-checkpoints-v1" />
+    <!-- Each phone asks for its own permission to send (beid#951). -->
+    <exclude domain="file" path="report-sending-allowed-v1" />
 </full-backup-content>

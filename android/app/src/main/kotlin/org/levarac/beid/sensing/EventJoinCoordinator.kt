@@ -408,6 +408,8 @@ class EventJoinCoordinator internal constructor(
     } else {
         null
     }
+    override val reportSending: ReportSending? =
+        windowObservationRuntime?.reportSending?.also { it.follow(state) }
     private val windowAccumulator = injectedWindowAccumulator ?: windowObservationRuntime?.accumulator
 
     /**
@@ -624,9 +626,15 @@ class EventJoinCoordinator internal constructor(
                 verifyThenJoin(eventCode = code)
             } else {
                 stopParticipantRelay()
-                _state.value = mapPermissionResultToState(result)
+                endSession(mapPermissionResultToState(result))
             }
         }
+    }
+
+    /** Every way out of a join or a session. A "no" to sending ends with it (beid#951). */
+    private fun endSession(state: EventJoinUiState) {
+        _state.value = state
+        reportSending?.sessionEnded()
     }
 
     private fun canBeginJoin(): Boolean =
@@ -687,7 +695,7 @@ class EventJoinCoordinator internal constructor(
                 beginVerifiedJoin(context, nearbyDiscovery.definitionForJoin(eventCodeHashHex, context))
             } else {
                 stopParticipantRelay()
-                _state.value = mapPermissionResultToState(result)
+                endSession(mapPermissionResultToState(result))
             }
         }
     }
@@ -705,7 +713,7 @@ class EventJoinCoordinator internal constructor(
             outcome = "rejected_${reason.name.lowercase()}",
         )
         stopParticipantRelay()
-        _state.value = EventJoinUiState.JoinFailed(reason)
+        endSession(EventJoinUiState.JoinFailed(reason))
     }
 
     /**
@@ -843,7 +851,7 @@ class EventJoinCoordinator internal constructor(
             outcome = "rejected_${reason.name.lowercase()}",
         )
         stopParticipantRelay()
-        _state.value = EventJoinUiState.JoinFailed(reason)
+        endSession(EventJoinUiState.JoinFailed(reason))
     }
 
     /**
@@ -878,7 +886,7 @@ class EventJoinCoordinator internal constructor(
                 outcome = "rejected_owner_key_unavailable",
             )
             stopParticipantRelay()
-            _state.value = EventJoinUiState.OwnerKeyUnavailable(error.failure)
+            endSession(EventJoinUiState.OwnerKeyUnavailable(error.failure))
             return
         }
         emitJoinStageDiagnostic(
@@ -1206,7 +1214,7 @@ class EventJoinCoordinator internal constructor(
         endRescueEntryCountdown()
         scanPhase = applyStopSensing()
         resetSessionState()
-        _state.value = EventJoinUiState.Idle
+        endSession(EventJoinUiState.Idle)
     }
 
     /**

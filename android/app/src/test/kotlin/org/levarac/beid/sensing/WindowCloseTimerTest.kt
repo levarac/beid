@@ -74,6 +74,7 @@ class WindowCloseTimerTest {
                 client = createSubmissionClient(),
                 nowEpochMilliseconds = { time.wallMillis },
                 allowInsecureLoopbackForTests = true,
+                sending = allowedReportSending(),
             )
 
             time.advance(60)

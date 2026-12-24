@@ -8,9 +8,16 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.nio.file.Files
 import java.security.MessageDigest
 import org.levarac.parallax.submission.ACCEPTANCE_RECEIPT_MEDIA_TYPE
 import org.levarac.parallax.submission.restoreStoredObservation
+
+/** For tests of what happens after the person has allowed sending. */
+internal fun allowedReportSending(): ReportSending {
+    val file = Files.createTempDirectory("report-sending").resolve("allowed").toFile()
+    return ReportSending(file).also { it.answer(allows = true) }
+}
 
 /**
  * beid#525 test support: a REAL loopback HTTP operator, mirroring iOS's
@@ -65,6 +72,9 @@ internal class StubOperatorServer(
 
     /** Answers a POST with this status and stores nothing. */
     @Volatile var refusesWithStatus: Int? = null
+
+    /** Runs before a question for a receipt is answered. */
+    @Volatile var beforeLookupAnswer: () -> Unit = {}
 
     val postCount: Int get() = synchronized(lock) { postCountValue }
     val getCount: Int get() = synchronized(lock) { getCountValue }
@@ -143,6 +153,7 @@ internal class StubOperatorServer(
 
     private fun handleGet(request: ParsedHttpRequest, output: OutputStream) {
         synchronized(lock) { getCountValue++ }
+        beforeLookupAnswer()
         if (unavailable) {
             writeResponse(output, 503, ByteArray(0))
             return

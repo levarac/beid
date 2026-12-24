@@ -240,7 +240,7 @@ class WindowDefinitionTest {
         assertEquals(2, registry.asked.size, "a report is retried")
         waitUntil { retryTimers.planned == 3 }
 
-        WindowObservationRuntime(phone.accumulator, phone.drain, WindowObservationContextState())
+        WindowObservationRuntime(phone.accumulator, phone.drain, WindowObservationContextState(), allowedReportSending())
             .drainPendingSubmissions()
         assertEquals(3, registry.asked.size, "the app comes to the foreground")
 
@@ -844,6 +844,7 @@ class WindowDefinitionTest {
                 WindowObservationSubmissionDrain.RetryHandle(retryTimers.plan(delayMillis, task))
             },
             askForDefinitions = { requests.ask() },
+            sending = allowedReportSending(),
         )
 
         private fun receive(

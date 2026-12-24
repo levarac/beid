@@ -5,11 +5,16 @@ import java.io.IOException
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.levarac.beid.persistence.StoreWriteSerialization
 import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
@@ -22,7 +27,8 @@ import org.levarac.parallax.submission.createSubmissionOperatorConfiguration
 
 /**
  * beid#1118: while one operator is unavailable, reports for another one are
- * sent. beid#783: a report that got no answer is sent again later. The production accumulator and drain run against two local servers.
+ * sent. beid#783: a report that got no answer is sent again later. beid#951: without the permission nothing is
+ * sent and no receipt is looked up. The production accumulator and drain run against two local servers.
  * Only the clock and the retry timer are fakes, so no test waits 30 seconds.
  */
 class SubmissionOperatorQueuesTest {
@@ -37,6 +43,12 @@ class SubmissionOperatorQueuesTest {
     private val contextB = joinContext("event-b", EVENT_B, configuration(serverB.start(), EVENT_B, RECEIPT_KEY_B))
     private val windowIds = ArrayDeque(listOf(FIRST, SECOND, THIRD))
     private var joined = contextA
+    private val permissionFile = directory.resolve("allowed")
+    private val session = MutableStateFlow<EventJoinUiState>(EventJoinUiState.Idle)
+
+    init {
+        ReportSending(permissionFile).answer(allows = true)
+    }
 
     @AfterTest
     fun stopServers() {
@@ -133,6 +145,181 @@ class SubmissionOperatorQueuesTest {
         waitUntil { accepted(SECOND) && inFlightCount() == 0 }
         assertEquals(listOf(observation(FIRST), observation(SECOND)), serverA.sent())
         assertEquals(0, time.planned, "nothing waits to be sent again")
+    }
+
+    @Test
+    fun nothingIsSentBeforeTheYesAndEverythingAfterIt() {
+        ReportSending(permissionFile).withdraw()
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        phone.closeWindow(contextA)
+        assertTrue(phone.sending.choice.value.isAsking)
+
+        // No, then the next window, the foreground and a new process.
+        phone.sending.answer(allows = false)
+        assertFalse(phone.sending.choice.value.isAsking)
+        phone.closeWindow(contextB)
+        phone.drain.start()
+        assertTrue(phone.sending.choice.value.isAsking)
+        phone.drain.close()
+        val relaunched = Phone()
+        assertFalse(relaunched.sending.choice.value.isAllowed)
+        relaunched.accumulator.recoverAfterRelaunch()
+        relaunched.drain.resumeAfterRestore()
+        assertTrue(relaunched.sending.choice.value.isAsking)
+        assertEquals(emptyList(), reportRows(), "no report has begun")
+        assertEquals(emptyList(), time.pending)
+        assertEquals(listOf(0, 0, 0, 0), contacts())
+
+        relaunched.sending.answer(allows = true)
+
+        waitUntil { accepted(FIRST) && accepted(SECOND) && accepted(THIRD) && inFlightCount() == 0 }
+        assertEquals(listOf(observation(FIRST), observation(SECOND)), serverA.sent())
+        assertEquals(listOf(observation(THIRD)), serverB.sent())
+        assertFalse(relaunched.sending.choice.value.isAsking)
+        assertTrue(Phone().sending.choice.value.isAllowed, "the yes stays after a restart")
+    }
+
+    @Test
+    fun aNoAtTheJoinIsAskedAgainOnlyAfterTheSession() {
+        ReportSending(permissionFile).withdraw()
+        val phone = Phone()
+        phone.sending.answerAtJoin(allows = false)
+        // A report can become due before the join has begun.
+        phone.closeWindow(contextA)
+        assertFalse(phone.sending.choice.value.isAsking)
+        session.value = EventJoinUiState.Sensing(ScanPhase.Sensing)
+        phone.drain.start()
+        assertFalse(phone.sending.choice.value.isAsking)
+
+        session.value = EventJoinUiState.Idle
+        phone.sending.sessionEnded()
+        phone.drain.start()
+
+        assertTrue(phone.sending.choice.value.isAsking)
+        assertEquals(listOf(0, 0, 0, 0), contacts())
+    }
+
+    /** The operator may already have the report, so the yes is followed by a question for the receipt. */
+    @Test
+    fun aReportSentBeforeThePermissionEndedIsLookedUpAfterTheNextYes() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        phone.sending.withdraw()
+        time.moveTo(START + BACKOFF)
+        phone.drain.close()
+        inFlightAgain()
+
+        val relaunched = Phone()
+        relaunched.accumulator.recoverAfterRelaunch()
+        relaunched.drain.resumeAfterRestore()
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+        assertTrue(relaunched.sending.choice.value.isAsking)
+
+        serverA.unavailable = false
+        relaunched.sending.answer(allows = true)
+        waitUntil { accepted(FIRST) && inFlightCount() == 0 }
+        assertEquals(listOf(2, 1, 0, 0), contacts())
+        assertEquals(listOf(observation(FIRST), observation(FIRST)), serverA.sent())
+    }
+
+    @Test
+    fun noPostFollowsALookupDuringWhichThePermissionEnded() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        serverA.unavailable = false
+        serverA.beforeLookupAnswer = { phone.sending.withdraw() }
+
+        time.moveTo(START + BACKOFF)
+
+        waitUntil { phone.sending.choice.value.isAsking && inFlightCount() == 0 }
+        assertEquals(listOf(1, 1, 0, 0), contacts())
+        assertFalse(accepted(FIRST))
+    }
+
+    @Test
+    fun theQuestionComesWhenTheTimeOfAWaitingReportHasCome() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        phone.sending.withdraw()
+        phone.drain.close()
+        val relaunched = Phone()
+        relaunched.accumulator.recoverAfterRelaunch()
+        relaunched.drain.resumeAfterRestore()
+        assertFalse(relaunched.sending.choice.value.isAsking)
+        assertEquals(listOf(START + BACKOFF), time.pending)
+
+        time.moveTo(START + BACKOFF)
+
+        assertTrue(relaunched.sending.choice.value.isAsking)
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+    }
+
+    @Test
+    fun theQuestionComesAlsoWhenTheQueueFileCouldNotBeWrittenAtFirst() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        phone.sending.withdraw()
+        phone.drain.close()
+        inFlightAgain()
+        val relaunched = Phone()
+        relaunched.accumulator.recoverAfterRelaunch()
+        ledgerWrites.failing = true
+        relaunched.drain.resumeAfterRestore()
+        assertFalse(relaunched.sending.choice.value.isAsking)
+
+        ledgerWrites.failing = false
+        time.moveTo(START + BACKOFF)
+
+        assertTrue(relaunched.sending.choice.value.isAsking)
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+    }
+
+    @Test
+    fun aWithdrawalThatCannotBeStoredIsReported() {
+        permissionFile.delete()
+        check(permissionFile.mkdir() && permissionFile.resolve("entry").createNewFile())
+        val sending = ReportSending(permissionFile)
+        assertTrue(sending.choice.value.isAllowed)
+
+        assertFalse(sending.withdraw())
+
+        assertFalse(sending.choice.value.isAllowed)
+        assertTrue(ReportSending(directory.resolve("other")).withdraw())
+    }
+
+    @Test
+    fun noRequestBeginsAfterAWithdrawal() {
+        val sending = ReportSending(permissionFile)
+        val starting = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        val request = thread { sending.whileAllowed { starting.countDown(); goOn.await() } }
+        starting.await()
+        val withdrawal = thread { sending.withdraw() }
+
+        waitUntil { withdrawal.state == Thread.State.BLOCKED }
+        assertTrue(sending.choice.value.isAllowed, "the withdrawal waits for the request that is starting")
+        goOn.countDown()
+        request.join()
+        withdrawal.join()
+
+        assertFalse(sending.whileAllowed { error("must not start") })
+    }
+
+    /** Otherwise data would be sent under a yes that the next start does not know. */
+    @Test
+    fun aYesThatCannotBeStoredSendsNothing() {
+        val sending = ReportSending(directory.resolve("missing/folder/allowed"))
+        sending.answerAtJoin(allows = true)
+        assertFalse(sending.choice.value.isAllowed)
     }
 
     @Test
@@ -469,6 +656,7 @@ class SubmissionOperatorQueuesTest {
             onWindowClosed = { startDrain() },
             reportProofLinkStore = null,
         )
+        val sending = ReportSending(permissionFile).also { it.follow(session) }
         val drain: WindowObservationSubmissionDrain = WindowObservationSubmissionDrain(
             accumulator = accumulator,
             submissionRecordStore = submissionRecordStore,
@@ -481,7 +669,12 @@ class SubmissionOperatorQueuesTest {
             },
             configurationResolver = resolver,
             retryScheduler = time,
+            sending = sending,
         )
+
+        init {
+            sending.onAllowed = { drain.start() }
+        }
 
         private fun receive(
             submission: UnsentWindowSubmission,
@@ -531,6 +724,23 @@ class SubmissionOperatorQueuesTest {
 
     private fun reportRows(): List<List<String>> =
         ledgerFile.readLines().map { it.split('\t') }.filter { it.first() == "report" }
+
+    /** POSTs and questions for a receipt, first those of server A. */
+    private fun contacts(): List<Int> = listOf(serverA.postCount, serverA.getCount, serverB.postCount, serverB.getCount)
+
+    /** The state in which a process ends between the choice of a report and its result. */
+    private fun inFlightAgain() {
+        val lines = ledgerFile.readLines().map { line ->
+            val fields = line.split('\t').toMutableList()
+            if (fields.first() == "report") {
+                check(fields[4] == "retryable_failed")
+                fields[4] = "in_flight"
+                fields[5] = "-"
+            }
+            fields.joinToString("\t")
+        }
+        ledgerFile.writeText(lines.joinToString("\n", postfix = "\n"))
+    }
 
     private fun inFlightCount(): Int = reportRows().count { it[4] == "in_flight" }
 
