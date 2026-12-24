@@ -34,6 +34,7 @@ import org.levarac.beid.sensing.BluetoothRadioMonitor
 import org.levarac.beid.sensing.BluetoothRouteScreen
 import org.levarac.beid.sensing.BluetoothRouteTarget
 import org.levarac.beid.sensing.BluetoothStateMonitor
+import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.HomeBluetoothStatus
 import org.levarac.beid.sensing.LocalHomeBluetoothStatus
 import org.levarac.beid.sensing.bluetoothRouteFor
@@ -50,6 +51,7 @@ import org.levarac.beid.ui.screens.RecordsByEventRoute
 import org.levarac.beid.ui.screens.RecordsRoute
 import org.levarac.beid.ui.screens.TodaySummaryRoute
 import org.levarac.beid.ui.screens.WelcomeScreen
+import org.levarac.beid.ui.screens.rememberOperatorClockPreflight
 import org.levarac.beid.venue.VenueActivity
 import org.levarac.beid.R
 import org.levarac.beid.support.SupportDiagnostics
@@ -76,6 +78,8 @@ fun AppNavHost(
     sigilPresenceStore: SigilPresenceStore? = null,
     walletState: WalletConnectorState = WalletConnectorState.Idle,
     onStartWalletBinding: () -> Unit = {},
+    /** Home's clock check, created when Home is shown. Tests pass one that needs no network. */
+    clockPreflight: @Composable () -> ClockPreflightController = { rememberOperatorClockPreflight() },
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -208,6 +212,7 @@ fun AppNavHost(
                     onOpenToday = { navController.navigate(Screen.TodaySummary.route) },
                     onOpenByEvent = { navController.navigate(Screen.RecordsByEvent.route) },
                     onStartWalletBinding = onStartWalletBinding,
+                    clockPreflight = clockPreflight(),
                     sigilPresenceStore = sigilPresenceStore,
                 )
             }
