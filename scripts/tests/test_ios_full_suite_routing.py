@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 
 import yaml
 
-from scripts.check_pr_ci_doc_drift import shell_command_lines
+from scripts.tests.shell_lines import shell_command_lines
 from scripts.tests.test_merge_group_workflows import expression_value
 from scripts.tests.test_pr_ci_lane_skip import ROOT, WORKFLOWS
 from scripts.tests.workflow_yaml import workflow_data

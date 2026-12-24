@@ -73,7 +73,7 @@ Issue #91 の correctness fix は KMP 導入を待ちません。sub-slice 1 の
 `shared/` は Maven / SwiftPM へ公開せず、この repository の Android と iOS だけが source checkout から build します。この選択は配布方法だけでなく、CI の証拠モデルを支える決定です。
 
 - toolchain を repo 内で pin する
-- PR の merge ref を clean checkout する
+- PR の head と、merge queue が作る merge 結果を clean checkout する
 - Android app と full iOS app を compile / link する
 
 この三条件により、checkout した tree が `shared/` の実体を一意に決めます。将来 published artifact に変える場合は KMP-001 の変更として扱い、resolved-version capture と publication provenance を CI の必須条件へ追加します。
@@ -130,11 +130,11 @@ shared/
 - CoreBluetooth、Android permission、background lifecycle
 - Keychain、Keystore、保存場所、atomic file write、SQLite transaction などの保存機構
 - WalletConnect / Coinbase / MetaMask の UI と callback
-- Ethereum RPC transport、key retrieval、署名の実行、blob upload の実行
+- key retrieval、署名の実行、blob upload の実行
 - report envelope / bundle の canonical byte layout の決定（facilitator spec が唯一の正本）
 - SwiftUI / Compose の画面、navigation、platform 文言
 
-effect は native が実行します。たとえば reducer が `PersistWindow` や `SubmitReport` を返し、native adapter が保存・送信し、その結果を `PersistSucceeded` / `SubmitFailed` として reducer へ戻します。shared から OS API を直接呼びません。
+effect は native が実行します。たとえば reducer が `PersistWindow` を返し、native adapter が保存し、その結果を `PersistSucceeded` として reducer へ戻します。registry の照会と report の送信の HTTP request は `shared/` が送り、HTTP client だけを `iosMain` / `androidMain` に置きます。`commonMain` から OS API を直接呼びません。
 
 署名も同じ分離です。shared が canonical to-be-signed payload と digest を作り、signer port へ digest だけを渡します。native は key を取得して署名を実行し、signature result を shared へ戻します。native が payload layout や digest preimage を手組みしません。beid#88 のように作成側と verifier の byte layout がずれる事故を、この境界で防ぎます。
 
@@ -304,7 +304,7 @@ link error が、この host の simulator に存在しない architecture を�
 
 ### GitHub-hosted Ubuntu
 
-現在の hosted job set と GitHub Actions / Xcode Cloud の分担は、repository の正本である [`AGENTS.md` の PR CI contract](../AGENTS.md#pr-ci) と実行定義 `.github/workflows/pr-ci.yml` を確認します。本書では task list を複製しません。KMP change は、上の local gate に加えてその PR CI contract を満たします。
+現在の hosted job set と GitHub Actions / Xcode Cloud の分担は、repository の正本である [`docs/delivery-ci.md` の PR CI contract](delivery-ci.md#pr-ci) と実行定義 `.github/workflows/pr-ci.yml` を確認します。本書では task list を複製しません。KMP change は、上の local gate に加えてその PR CI contract を満たします。
 
 toolchain は checkout だけから再現できるよう repo 内で pin します。Kotlin plugin version、Gradle wrapper と distribution checksum、CI の JDK version を暗黙の latest にしません。
 
@@ -320,11 +320,7 @@ Xcode Cloud で確認するもの:
 - iOS app build と tests が fresh output に対して通る。
 - ownership gate が iOS production caller を含めて通る。
 
-Xcode Cloud の iOS lane は metered です。open PR の branch へ push すると実費のある build が起動し得るため、反復は local build で行い、push はまとめます。
-
-自動 PR workflow では、green の有無を見る前に exact head SHA に iOS check が存在することを確認します。現在は workflow が無言で起動しない場合があり、Ubuntu の checks だけが green のまま残るためです。存在し、かつ同じ SHA で green になって初めて iOS gate を満たします。
-
-将来 workflow を manual trigger へ変えた場合、この存在確認の読み方は逆になります。trigger 前の不在は正常です。その場合は、意図して起動した run が exact head SHA を対象にし、green になったことを記録します。自動起動を前提にした「不在は異常」という規則を、そのまま manual workflow に適用しません。
+iOS の build と test は GitHub Actions の `iOS simulator` check が受け持ちます。この check は、test が動いた時だけでなく、build だけの時や何も動かさなかった時にも green になります。どれだったかを run の summary で確かめます。規則は [`docs/delivery-ci.md` の PR CI contract](delivery-ci.md#pr-ci) を正本とします。
 
 ### test scope
 
@@ -336,7 +332,7 @@ metered な CI の費用は、local で反復して push をまとめる理由�
 
 ### review gate
 
-作者が手配した review は有用な self-check ですが、独立 review gate を満たしません。独立 review は repository maintainer に依頼します。具体的には PR を開き、maintainer が reviewer を割り当てるまで待ちます。作者は reviewer を選定・招待・手配しません。maintainer が依頼をどう処理するかは maintainer-side operation であり、本書の範囲外です。self-check と independent gate は別の evidence として報告します。
+独立 review の gate は停止中です（[review-gate-suspended.md](review-gate-suspended.md)）。停止中は reviewer の割り当てを待たずに進めます。作者が手配した review は有用な self-check ですが、独立 review ではないので、そう書いて報告します。
 
 この train では二度、違いが具体化しました。walking-skeleton slice の maker-arranged audit は blocker なしでしたが、independent review は app-local class が shared type を置き換えても既存 check が green のままになる ownership hole を見つけました。ledger slice でも maker-arranged audit の後、independent review が二つの blocker を見つけ、その一つは shipped App Review path の regression と durable record の重複でした。どちらの self-check も不誠実ではなく、実装者の落ち度を示す事例でもありません。作者が review の範囲と入口を選ぶ構造と、独立した gate の構造が違うためです。
 
@@ -348,7 +344,7 @@ source を先に開くと、reader は既に知った答えの確認資料とし
 
 ### path filter
 
-current PR CI の job set と lane 分担は [`AGENTS.md` の PR CI contract](../AGENTS.md#pr-ci) を正本とし、ここでは複製しません。path 上の要点は、`shared/**`、`android/settings.gradle.kts`、Gradle wrapper/plugin version、JDK selector の変更が module build の前提を変えることです。repository の GitHub Actions workflow は PR に path filter を設けていません。Xcode Cloud の自動 PR workflow でも `shared/**` は start condition の対象ですが、無言で欠落する既知事象があるため、実際に exact head に存在することまで確認します。
+current PR CI の job set と lane 分担は [`docs/delivery-ci.md` の PR CI contract](delivery-ci.md#pr-ci) を正本とし、ここでは複製しません。path 上の要点は、`shared/**`、`android/settings.gradle.kts`、Gradle wrapper/plugin version、JDK selector の変更が module build の前提を変えることです。repository の GitHub Actions workflow は PR に path filter を設けていません。
 
 ## 7. build 成功を報告する時の証拠
 
@@ -356,7 +352,7 @@ current PR CI の job set と lane 分担は [`AGENTS.md` の PR CI contract](..
 
 証拠は dependency の種類で分けます。
 
-- project-internal `:shared`: exact target head の merge ref を clean checkout した CI で、shared test、Android app、full iOS app を compile / link すればよい。外部 artifact の版解決は存在しない。
+- project-internal `:shared`: exact target head を clean checkout した CI で、shared test、Android app、full iOS app を compile / link すればよい。外部 artifact の版解決は存在しない。
 - published dependency（Barnard など）を変更する PR: 上の clean-checkout build に加え、package manager が実際に選んだ version と取得経路を記録する。
 - local build: clean checkout でないなら、local composite build / substitution / Maven override の有無を別途示す。
 
@@ -383,7 +379,7 @@ JAVA_HOME="$(../scripts/resolve_kmp_java_home.sh)" \
 cd ..
 ```
 
-最終的な merge gate は clean checkout の hosted-Ubuntu CI と Xcode Cloud に置きます。PR CI は `refs/pull/<N>/merge` の merge ref を build し、実際に着地する tree を検証します。報告は `CI green on <exact head SHA>, run <run id>` の形にし、PR checks の集約表示ではなく SHA で filter した run を確認します。集約表示は古い attempt を見せる場合があるためです。
+最終的な merge gate は GitHub Actions の PR CI と merge queue に置きます。PR CI は PR の head を、merge queue は実際に着地する tree を検証します。報告は `CI green on <exact head SHA>, run <run id>` の形にし、PR checks の集約表示ではなく SHA で filter した run を確認します。集約表示は古い attempt を見せる場合があるためです。
 
 Gradle cache があっても構いませんが、source checkout、dependency graph、local substitution が曖昧な build を証拠にしません。
 
@@ -459,8 +455,8 @@ git diff origin/main HEAD -- "$untouched_path"         # 空であること
 source branch で通った結果を destination branch の証拠として使いません。release branch では Kotlin、Gradle、Barnard、SwiftPM の resolved set が異なる場合があります。
 
 1. destination branch の exact head を記録する。
-2. その branch を base にする PR の merge ref を clean checkout する。
-3. shared host tests、Android app build、full Xcode Cloud app build/test を merge ref で再実行する。
+2. その branch を base にする PR を base に追い付かせ、その head を clean checkout する。
+3. shared host tests、Android app build、iOS app の build と test をその head で再実行する。
 4. exact head SHA と CI run ID を記録し、SHA-filtered run が green であることを確認する。
 5. published dependency を変更する場合は、destination で package manager が選んだ resolved version も記録する。
 6. source と destination の resolved set が違えば、差を報告する。
@@ -478,16 +474,14 @@ source branch で通った結果を destination branch の証拠として使い�
 - [ ] native adapter に判断が残っていない
 - [ ] report の署名対象 payload と digest は shared が facilitator spec に従って作り、native signer は digest だけを受け取る
 - [ ] 相互確認数、window / time-band 集計、Contributor Proof 数値、anchor edge は shared output であり、native は表示だけを行う
-- [ ] Ethereum RPC transport は native、返却 bytes の decode / validation は shared に分かれている
+- [ ] registry の照会と report の送信に使う HTTP client は `iosMain` / `androidMain` に、返却 bytes の decode / validation は `commonMain` に分かれている
 - [ ] ledger snapshot codec は shared、保存場所と atomic write は native に分かれている
 - [ ] Barnard-shaped code を shared に置かず、境界確認を null / length / container shape に限定して semantic re-check を重複させていない
 - [ ] candidate scoring を含める場合、Issue #100 担当者の interface ACK が記録され、adoption / presentation を移していない
 - [ ] OS / wallet / storage engine の責務を shared に移していない
 - [ ] Android host test と app build が clean checkout で通り、期待した test task が `NO-SOURCE` でなく test 件数を記録した
 - [ ] 変更した各 file を覆う full covering suite を実行した。個別 test だけに絞った場合は、その下の code を変更していないことを確認した
-- [ ] Xcode Cloud が fresh Swift Export から app/test を build した
-- [ ] 自動 Xcode Cloud workflow では exact head SHA に iOS check が存在し、green であることを確認した。manual workflow なら exact head を対象に起動した run を記録した
-- [ ] PR を開いた後、repository maintainer が割り当てた独立 reviewer が gate を実施した。作者は reviewer を選定・手配せず、maker-arranged review は self-check として別に記録した
+- [ ] iOS の app と test を fresh Swift Export から build した。`iOS simulator` check が green の時、test が動いたのか、build だけか、何も動かさなかったのかを run の summary で確かめた
 - [ ] exact head SHA と SHA-filtered CI run ID を記録した
 - [ ] published dependency を変更した場合、resolved version と取得経路を記録した
 - [ ] squash merge 済みの commit を履歴に含む branch を rebase した場合、rebase 後の 4 点をすべて確認した

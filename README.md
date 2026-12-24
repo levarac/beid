@@ -10,15 +10,14 @@ implementation is preserved in full on the [`archive/flutter`](../../tree/archiv
 
 ## Layout
 
-Read [`AGENTS.md`](AGENTS.md) before changing the repository. It summarizes
-the current architecture and the required development and delivery contracts;
-the detailed KMP procedure lives in
+Read [`AGENTS.md`](AGENTS.md) before changing the repository. It holds the
+rules and traps that the code does not show; the detailed KMP procedure lives in
 [`docs/kmp-shared-foundation.md`](docs/kmp-shared-foundation.md).
 
 - `shared/` — project-internal Kotlin Multiplatform module built from the same checkout by both native apps
 - `ios/` — native iOS app (SwiftUI, consumes the [barnard](https://github.com/levarac/barnard) SwiftPM package)
 - `android/` — native Android app (Kotlin/Compose, consumes the barnard Gradle library)
-- `.github/` — GitHub Actions workflow definitions governed by the PR CI contract in `AGENTS.md`
+- `.github/` — GitHub Actions workflow definitions, explained in [`docs/delivery-ci.md`](docs/delivery-ci.md)
 - `docs/` — implementation contracts, design notes, and operational flow
 - `scripts/` — repository checks and local/CI toolchain helpers
 - `compile-fixtures/` — negative compile proofs for stale platform bindings

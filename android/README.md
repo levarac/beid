@@ -50,10 +50,10 @@ Gradle also needs to know where the Android SDK is. A fresh checkout has
 neither `ANDROID_HOME`/`ANDROID_SDK_ROOT` set nor an `android/local.properties`,
 so every task that touches the Android plugin — including
 `:app:testDebugUnitTest` and `:shared:testAndroidHostTest` — fails before
-running any test code with `SDK location not found`. Point it at a local SDK
-once, either by exporting `ANDROID_HOME` (a Homebrew
-`android-commandlinetools` install or Android Studio's bundled SDK both work)
-or by setting `sdk.dir` in `android/local.properties`, which is gitignored.
+running any test code with `SDK location not found`. Set `ANDROID_HOME` for
+each command (a Homebrew `android-commandlinetools` install or Android Studio's
+bundled SDK both work). `sdk.dir` in `android/local.properties` works too, but
+git ignores that file, so the next worktree fails in the same way.
 
 **This is a local-only step. CI never hits it** — GitHub-hosted
 `ubuntu-latest` runners ship a preinstalled Android SDK with `ANDROID_HOME`
@@ -241,7 +241,7 @@ UI/navigation evidence; they do not establish real-radio or device behavior.
 
 ## Localization
 
-Following the root `AGENTS.md` process, adapted for Android tooling: Android
+Following [`docs/localization-process.md`](../docs/localization-process.md), adapted for Android tooling: Android
 [string resources](https://developer.android.com/guide/topics/resources/string-resource)
 (`res/values*/strings.xml`) are this platform's equivalent of iOS's SwiftUI
 String Catalog. The target set is `en` only — owner decision 2026-08-21
@@ -271,7 +271,7 @@ partial translations safe.
 This is deliberate, not a placeholder pending emulator infrastructure:
 
 - CI's Android job (`.github/workflows/pr-ci.yml`, see the [PR CI
-  contract](../AGENTS.md#pr-ci)) only *runs* `:shared:testAndroidHostTest`,
+  contract](../docs/delivery-ci.md#pr-ci)) only *runs* `:shared:testAndroidHostTest`,
   `:app:testDebugUnitTest`, and `:app:assembleDebug` on Ubuntu — no emulator,
   no `connectedAndroidTest` step. It additionally *compiles* the instrumented
   source set via `:app:compileDebugAndroidTestKotlin`, which catches
@@ -368,5 +368,5 @@ as of 2026-08-19 — reverify before reusing if this doc is old):
   Robolectric-backed JVM tests, as described in "Testing" above; a passing
   JVM suite does not establish device or radio behavior. For the current
   hosted job set and the GitHub Actions / Xcode Cloud division, use the
-  repository's authoritative [PR CI contract](../AGENTS.md#pr-ci) together
+  repository's authoritative [PR CI contract](../docs/delivery-ci.md#pr-ci) together
   with its executable workflow, `.github/workflows/pr-ci.yml`.
