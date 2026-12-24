@@ -24,7 +24,9 @@ public class RecordingPeriod(
         if (joinedAtMillis < normalRead) return normalRead
         val last = validUntil * 1_000L
         if (joinedAtMillis < last - 60_000L) return last - 60_000L
-        val limit = if (joinedAtMillis < last) last else last + 1_000L
+        // If no millisecond remains before the final second, that second
+        // is still in the period. Use it for the halfway check too.
+        val limit = if (joinedAtMillis < last - 1L) last else last + 1_000L
         if (joinedAtMillis >= limit - 1L) return null
         return joinedAtMillis + (limit - joinedAtMillis) / 2L
     }
