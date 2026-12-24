@@ -134,8 +134,8 @@ enum ReportSubmissionGoldenScenario {
           receiptPublicKeyHex: receiptKeyHex,
           eventIdHex: eventIdHex,
           eventDefinitionDigestHex: definitionDigestHex,
-          validFrom: nil,
-          validUntil: nil,
+          validFrom: 0,
+          validUntil: 4_102_444_800,
           allowInsecureLoopbackForTests: true
         )
     )

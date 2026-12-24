@@ -251,6 +251,15 @@ private let windowStart: TimeInterval = 1_800_000_000
 private let firstEnin = 6_000_000
 private let ownRpid = "01" + String(repeating: "aa", count: 16)
 
+private func submissionEnabledBundle(in directory: URL) throws -> Bundle {
+  let plist = ["CFBundlePackageType": "BNDL", "BeidReportSubmissionEnabled": "1"]
+  let url = directory.appendingPathComponent("submission-enabled.bundle", isDirectory: true)
+  try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+  try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+    .write(to: url.appendingPathComponent("Info.plist"))
+  return try XCTUnwrap(Bundle(url: url))
+}
+
 /// The time of a test. `advance` lets time pass and runs the timers that are
 /// due. Setting `offset` changes the phone's clock without letting time pass.
 @MainActor
@@ -559,18 +568,13 @@ final class WindowCloseTimerTests: XCTestCase {
     definition: @escaping () -> VerifiedSubmissionDefinition? = { nil }
   ) throws -> Session {
     let directory = try makeReportProofLinkTestDirectory(for: self, named: "beid-window-close-timer")
-    let plist = ["CFBundlePackageType": "BNDL", "BeidReportSubmissionEnabled": "1"]
-    let bundleURL = directory.appendingPathComponent("submission-enabled.bundle", isDirectory: true)
-    try FileManager.default.createDirectory(at: bundleURL, withIntermediateDirectories: true)
-    try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-      .write(to: bundleURL.appendingPathComponent("Info.plist"))
     let fileURL = directory.appendingPathComponent("report-submissions.json")
     let store = ReportSubmissionStore(fileURL: fileURL)
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
       hasViewedFirstUploadNotice: { true },
-      bundle: try XCTUnwrap(Bundle(url: bundleURL)),
+      bundle: try submissionEnabledBundle(in: directory),
       eventSigningCryptography: cryptography,
-      definitionProvider: RegistryEventDefinitionContextProvider(lookup: { _, completion in completion(definition()) }),
+      definitionProvider: RegistryEventDefinitionContextProvider(lookup: { _, _, completion in completion(definition(), nil) }),
       store: store,
       wallClock: { Date(timeIntervalSince1970: time.clock) },
       allowInsecureLoopbackForTests: true
@@ -608,5 +612,397 @@ final class WindowCloseTimerTests: XCTestCase {
 
   private func rpid(_ device: Int) -> String {
     "01" + String(format: "%032x", device + 1)
+  }
+}
+
+/// One of the three periods of an event, 15 minutes each and one right after
+/// the other. Each has a definition, an operator and a receipt key of its own.
+private struct DefinitionPeriod {
+  let validFrom: Int64
+  let validUntil: Int64
+  let digestHex: String
+  let receiptKeyHex: String
+  let definition: VerifiedSubmissionDefinition
+
+  init(_ number: Int, endpoint: String? = nil) throws {
+    let start = Int64(windowStart) + Int64(number - 1) * 900
+    let digest = String(repeating: "2\(number)", count: 32)
+    let receiptKey = [
+      "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+      "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+      "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+    ][number - 1]
+    let configuration = try XCTUnwrap(
+      ExportedKotlinPackages.org.levarac.parallax.submission.createSubmissionOperatorConfiguration(
+        endpoint: endpoint ?? "https://operator-\(number).example",
+        receiptPublicKeyHex: receiptKey,
+        eventIdHex: String(repeating: "11", count: 32),
+        eventDefinitionDigestHex: digest,
+        validFrom: start,
+        validUntil: start + 899,
+        allowInsecureLoopbackForTests: true
+      )
+    )
+    validFrom = start
+    validUntil = start + 899
+    digestHex = digest
+    receiptKeyHex = receiptKey
+    definition = VerifiedSubmissionDefinition(configuration: configuration)
+  }
+}
+
+/// Answers like the registry: with the definition in force at the asked time.
+@MainActor
+private final class PeriodRegistry: EventDefinitionContextProvider {
+  var periods: [DefinitionPeriod] = []
+  /// Every question fails with this code while it is set.
+  var failure: String?
+  var holdsAnswers = false
+  var askedTimes: [Int64] = []
+  private var heldAnswers: [() -> Void] = []
+
+  func resolve(
+    eventIdHex: String,
+    observedAt: Int64,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
+  ) {
+    askedTimes.append(observedAt)
+    heldAnswers.append { [self] in
+      if let failure { return completion(nil, failure) }
+      if let period = periods.first(where: { ($0.validFrom...$0.validUntil).contains(observedAt) }) {
+        return completion(period.definition, nil)
+      }
+      completion(nil, periods.isEmpty ? "definition_not_found" : "definition_validity_mismatch")
+    }
+    if !holdsAnswers { releaseAnswers() }
+  }
+
+  func releaseAnswers() {
+    let answers = heldAnswers
+    heldAnswers.removeAll()
+    answers.forEach { $0() }
+  }
+}
+
+/// One phone over one folder. It sends nothing unless `sends` is set.
+@MainActor
+private final class DefinitionPhone {
+  let time: WindowTestTime
+  let registry: PeriodRegistry
+  let fileURL: URL
+  private(set) var store: ReportSubmissionStore
+  private(set) var runtime: ReportSubmissionRuntime
+  private let launch: @MainActor () throws -> (ReportSubmissionStore, ReportSubmissionRuntime)
+
+  init(for testCase: XCTestCase, sends: Bool = false) throws {
+    let directory = try makeReportProofLinkTestDirectory(for: testCase, named: "beid-window-definition")
+    let bundle = try submissionEnabledBundle(in: directory)
+    let submissionsURL = directory.appendingPathComponent("report-submissions.json")
+    let testTime = WindowTestTime()
+    let periodRegistry = PeriodRegistry()
+    let launchApp: @MainActor () throws -> (ReportSubmissionStore, ReportSubmissionRuntime) = {
+      let store = ReportSubmissionStore(fileURL: submissionsURL)
+      let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+        hasViewedFirstUploadNotice: { sends },
+        bundle: bundle,
+        eventSigningCryptography: TestSensingCryptography(),
+        definitionProvider: periodRegistry,
+        store: store,
+        retryScheduler: testTime.scheduler,
+        now: { testTime.scheduler.now },
+        wallClock: { Date(timeIntervalSince1970: testTime.clock) },
+        allowInsecureLoopbackForTests: true
+      ))
+      return (store, runtime)
+    }
+    time = testTime
+    registry = periodRegistry
+    fileURL = submissionsURL
+    launch = launchApp
+    (store, runtime) = try launchApp()
+  }
+
+  /// The app starts again: new objects over the same files.
+  func restart() throws {
+    runtime.stop()
+    (store, runtime) = try launch()
+  }
+
+  @discardableResult
+  func closeWindow(at closing: TimeInterval) -> UUID {
+    time.offset = closing
+    let id = UUID()
+    runtime.captureAndQueueWindow(
+      id: id,
+      eventCode: "WINDOW-DEFINITION",
+      eventIdHex: String(repeating: "11", count: 32),
+      enin: firstEnin,
+      peerRpids: ["01" + String(format: "%032x", 1)],
+      reporterRpid: ownRpid,
+      participantCommitment: nil,
+      eventSigningPublicKey: TestSensingCryptography().eventSigningPublicKey(eventCode: "WINDOW-DEFINITION")
+    )
+    return id
+  }
+
+  /// One occasion at which unsent reports are retried.
+  func retry(at clock: TimeInterval) async throws {
+    time.offset = clock
+    runtime.submitPending()
+    try await settle()
+  }
+
+  func settle() async throws {
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      !runtime.isResolvingDefinitionsForTesting
+    }
+    XCTAssertTrue(settled)
+  }
+
+  /// Reads the stored files, and the time and the definition from the signed bytes.
+  func assertSigned(
+    _ id: UUID, closedAt: Int64, by period: DefinitionPeriod, file: StaticString = #filePath, line: UInt = #line
+  ) throws {
+    let record = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).record(id: id), file: file, line: line)
+    let stored = try XCTUnwrap(ExportedKotlinPackages.org.levarac.parallax.submission
+      .restoreStoredObservation(signedBytesHex: record.signedObservationHex))
+    let signed = try XCTUnwrap(ExportedKotlinPackages.org.levarac.parallax.submission
+      .storedObservationDefinition(stored: stored))
+    XCTAssertEqual(signed.observedAtEpochSeconds, closedAt, file: file, line: line)
+    XCTAssertEqual(signed.eventDefinitionDigestHex, period.digestHex, file: file, line: line)
+    XCTAssertEqual(record.eventDefinitionDigestHex, period.digestHex, file: file, line: line)
+    XCTAssertEqual(record.endpoint, period.definition.configuration.submissionEndpoint, file: file, line: line)
+    XCTAssertEqual(record.receiptPublicKeyHex, period.receiptKeyHex, file: file, line: line)
+    let operatorId = domainDigest(
+      "levarac:operator-id:v1", bytes: try XCTUnwrap(goldenData(fromHex: period.receiptKeyHex))
+    )
+    XCTAssertEqual(record.operatorIdHex, goldenHex(operatorId), file: file, line: line)
+    XCTAssertEqual(record.validFrom, period.validFrom, file: file, line: line)
+    XCTAssertEqual(record.validUntil, period.validUntil, file: file, line: line)
+  }
+}
+
+/// beid#1120: a window is signed with the definition in force when it closed.
+@MainActor
+final class WindowDefinitionTests: XCTestCase {
+  func testEachWindowIsSignedWithTheDefinitionOfThePeriodInWhichItClosed() async throws {
+    let periods = try [DefinitionPeriod(1), DefinitionPeriod(2), DefinitionPeriod(3)]
+    let phone = try DefinitionPhone(for: self)
+    phone.registry.periods = periods
+
+    let first = phone.closeWindow(at: windowStart + 330)
+    try await phone.settle()
+    let second = phone.closeWindow(at: windowStart + 930)
+    try await phone.settle()
+    // A new process does not know the second definition yet.
+    try phone.restart()
+    phone.registry.failure = "timeout"
+    let third = phone.closeWindow(at: windowStart + 1_230)
+    try await phone.settle()
+    XCTAssertEqual(ReportSubmissionStore(fileURL: phone.fileURL).pendingCaptures.map(\.id), [third])
+
+    try phone.restart()
+    phone.registry.failure = nil
+    try await phone.retry(at: windowStart + 1_860)
+
+    try phone.assertSigned(first, closedAt: Int64(windowStart) + 330, by: periods[0])
+    try phone.assertSigned(second, closedAt: Int64(windowStart) + 930, by: periods[1])
+    try phone.assertSigned(third, closedAt: Int64(windowStart) + 1_230, by: periods[1])
+    XCTAssertTrue(phone.store.pendingCaptures.isEmpty)
+  }
+
+  /// The first window of a period asks. The second one is covered by the
+  /// answer, so the test also covers both ends of a definition already known.
+  func testTheFirstAndTheLastSecondBelongToAPeriodAndAFractionIsRoundedDown() async throws {
+    let periods = try [DefinitionPeriod(1), DefinitionPeriod(2)]
+    let phone = try DefinitionPhone(for: self)
+    phone.registry.periods = periods
+
+    let firstPeriodEnd = phone.closeWindow(at: windowStart + 899.9)
+    try await phone.settle()
+    let firstPeriodStart = phone.closeWindow(at: windowStart)
+    try await phone.settle()
+    let secondPeriodStart = phone.closeWindow(at: windowStart + 900)
+    try await phone.settle()
+    let secondPeriodEnd = phone.closeWindow(at: windowStart + 1_799.9)
+    try await phone.settle()
+
+    try phone.assertSigned(firstPeriodEnd, closedAt: periods[0].validUntil, by: periods[0])
+    try phone.assertSigned(firstPeriodStart, closedAt: periods[0].validFrom, by: periods[0])
+    try phone.assertSigned(secondPeriodStart, closedAt: periods[1].validFrom, by: periods[1])
+    try phone.assertSigned(secondPeriodEnd, closedAt: periods[1].validUntil, by: periods[1])
+    XCTAssertEqual(phone.registry.askedTimes, [periods[0].validUntil, periods[1].validFrom])
+  }
+
+  func testAWindowWithoutADefinitionIsKeptAndSentAfterALaterAnswerHasOne() async throws {
+    let server = try StubOperatorServer(
+      eventId: Data(repeating: 0x11, count: 32),
+      signingPrivateKey: [UInt8](repeating: 0, count: 31) + [2],
+      signingPublicKey: try XCTUnwrap(goldenData(fromHex: DefinitionPeriod(1).receiptKeyHex)),
+      receiptAcceptedAt: UInt64(windowStart)
+    )
+    defer { server.stop() }
+    let period = try DefinitionPeriod(1, endpoint: try await server.start().absoluteString)
+    let phone = try DefinitionPhone(for: self, sends: true)
+    phone.registry.periods = [try DefinitionPeriod(2)]
+
+    let window = phone.closeWindow(at: windowStart + 330)
+    try await phone.settle()
+    XCTAssertEqual(phone.store.pendingCaptures.map(\.id), [window])
+    XCTAssertTrue(phone.store.records.isEmpty)
+    XCTAssertEqual(server.postCount, 0)
+
+    phone.registry.periods = [period]
+    try await phone.retry(at: windowStart + 930)
+    try await server.waitFor(postCount: 1)
+    try await waitForSettledSubmissionState(
+      .accepted, at: phone.fileURL, runtime: phone.runtime, server: server
+    )
+
+    try phone.assertSigned(window, closedAt: Int64(windowStart) + 330, by: period)
+    XCTAssertTrue(phone.store.pendingCaptures.isEmpty)
+  }
+
+  func testNoDefinitionIsFinalMoreThan24HoursAfterTheClosing() async throws {
+    let day: TimeInterval = 86_400
+    let phone = try DefinitionPhone(for: self)
+    phone.registry.periods = [try DefinitionPeriod(2)]
+    let window = phone.closeWindow(at: windowStart)
+    try await phone.settle()
+
+    try await phone.retry(at: windowStart + day)
+    XCTAssertNil(phone.store.pendingCaptures.first?.definitionIsFinal, "24 hours exactly is not final")
+
+    try phone.restart()
+    phone.registry.failure = "timeout"
+    try await phone.retry(at: windowStart + day + 1)
+    XCTAssertNil(phone.store.pendingCaptures.first?.definitionIsFinal, "an unreachable registry is no answer")
+
+    // Asked after 24 hours exactly. The app handles the answer a second later.
+    phone.registry.failure = nil
+    phone.registry.holdsAnswers = true
+    phone.time.offset = windowStart + day
+    phone.runtime.submitPending()
+    phone.time.offset = windowStart + day + 1
+    phone.registry.releaseAnswers()
+    try await phone.settle()
+    XCTAssertNil(phone.store.pendingCaptures.first?.definitionIsFinal, "the question was not late enough")
+
+    phone.registry.holdsAnswers = false
+    try phone.restart()
+    try await phone.retry(at: windowStart + day + 1)
+    XCTAssertEqual(phone.store.pendingCaptures.first?.definitionIsFinal, true)
+    let questions = phone.registry.askedTimes.count
+
+    phone.registry.periods = [try DefinitionPeriod(1)]
+    try await phone.retry(at: windowStart + 2 * day)
+    try phone.restart()
+    try await phone.retry(at: windowStart + 2 * day)
+    XCTAssertEqual(phone.registry.askedTimes.count, questions, "a final window is not asked for again")
+    XCTAssertEqual(phone.store.pendingCaptures.map(\.id), [window])
+    XCTAssertTrue(phone.store.records.isEmpty)
+  }
+
+  func testAWindowWithoutADefinitionIsAskedForEveryTenMinutesThenEveryHourAndAtOnceAfterARestart() async throws {
+    let phone = try DefinitionPhone(for: self)
+    phone.registry.periods = [try DefinitionPeriod(2)]
+    phone.closeWindow(at: windowStart)
+    try await phone.settle()
+
+    func questions(after seconds: TimeInterval) async throws -> Int {
+      try await phone.retry(at: windowStart + seconds)
+      return phone.registry.askedTimes.count
+    }
+    let beforeTenMinutes = try await questions(after: 599)
+    let afterTenMinutes = try await questions(after: 600)
+    XCTAssertEqual([beforeTenMinutes, afterTenMinutes], [1, 2])
+
+    phone.registry.failure = "timeout"
+    let failed = try await questions(after: 1_200)
+    phone.registry.failure = nil
+    let tooSoonAfterTheFailure = try await questions(after: 1_799)
+    let afterTheFailure = try await questions(after: 1_800)
+    XCTAssertEqual([failed, tooSoonAfterTheFailure, afterTheFailure], [3, 3, 4], "a failed question counts too")
+
+    let beforeAnHour = try await questions(after: 5_399)
+    let afterAnHour = try await questions(after: 5_400)
+    XCTAssertEqual([beforeAnHour, afterAnHour], [4, 5])
+
+    try phone.restart()
+    let afterTheRestart = try await questions(after: 5_401)
+    XCTAssertEqual(afterTheRestart, 6)
+  }
+
+  func testOneQuestionIsOpenAtATimeAndItsAnswerSignsEveryWindowOfThePeriod() async throws {
+    let periods = try [DefinitionPeriod(1), DefinitionPeriod(2)]
+    let phone = try DefinitionPhone(for: self)
+    phone.registry.failure = "timeout"
+    var windows: [UUID] = []
+    for closing in [330.0, 630, 930] {
+      windows.append(phone.closeWindow(at: windowStart + closing))
+      try await phone.settle()
+    }
+    phone.registry.failure = nil
+    phone.registry.periods = periods
+    phone.registry.holdsAnswers = true
+    phone.registry.askedTimes = []
+    let start = Int64(windowStart)
+
+    phone.runtime.submitPending()
+    phone.runtime.submitPending()
+    XCTAssertEqual(phone.registry.askedTimes, [start + 330])
+    phone.registry.releaseAnswers()
+    let askedForTheNextPeriod = try await SubmissionTestWait.until { phone.registry.askedTimes.count > 1 }
+    XCTAssertTrue(askedForTheNextPeriod)
+    XCTAssertEqual(phone.registry.askedTimes, [start + 330, start + 930])
+    try phone.assertSigned(windows[0], closedAt: start + 330, by: periods[0])
+    try phone.assertSigned(windows[1], closedAt: start + 630, by: periods[0])
+
+    // A definition that is known signs without waiting for the open question.
+    let late = phone.closeWindow(at: windowStart + 899)
+    try phone.assertSigned(late, closedAt: start + 899, by: periods[0])
+
+    phone.registry.releaseAnswers()
+    try await phone.settle()
+    try phone.assertSigned(windows[2], closedAt: start + 930, by: periods[1])
+    XCTAssertEqual(phone.registry.askedTimes.count, 2)
+  }
+
+  func testAnUnreachableRegistryEndsTheRoundAndAnOccasionDuringTheQuestionStartsOneMore() async throws {
+    let phone = try DefinitionPhone(for: self)
+    phone.registry.failure = "timeout"
+    for closing in [30.0, 330] {
+      phone.closeWindow(at: windowStart + closing)
+      try await phone.settle()
+    }
+    let start = Int64(windowStart)
+    phone.registry.askedTimes = []
+    phone.registry.holdsAnswers = true
+
+    phone.runtime.submitPending()
+    phone.closeWindow(at: windowStart + 630)
+    phone.registry.holdsAnswers = false
+    phone.registry.releaseAnswers()
+    try await phone.settle()
+    XCTAssertEqual(phone.registry.askedTimes, [start + 30, start + 30], "one more round, which ends as well")
+
+    // Another window can need another file, so a failed download ends nothing.
+    phone.registry.askedTimes = []
+    phone.registry.failure = "definition_http_error"
+    try await phone.retry(at: windowStart + 631)
+    XCTAssertEqual(phone.registry.askedTimes, [start + 30, start + 330, start + 630])
+    XCTAssertEqual(phone.store.pendingCaptures.count, 3)
+  }
+
+  func testOnlyAMissingPeriodTakesAWindowOutOfTheUnsentNotice() async throws {
+    let phone = try DefinitionPhone(for: self)
+    phone.closeWindow(at: windowStart)
+    try await phone.settle()
+    let later = Date() + BeidConfig.unsentNoticeGracePeriod + 1
+    XCTAssertTrue(phone.store.hasRecordsWaitingToSend(at: later, isSessionActive: false))
+
+    phone.registry.periods = [try DefinitionPeriod(2)]
+    try await phone.retry(at: windowStart + 600)
+    XCTAssertFalse(phone.store.hasRecordsWaitingToSend(at: later, isSessionActive: false))
   }
 }

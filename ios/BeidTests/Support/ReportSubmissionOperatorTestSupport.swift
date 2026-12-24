@@ -26,9 +26,10 @@ final class StaticEventDefinitionContextProvider: EventDefinitionContextProvider
 
   func resolve(
     eventIdHex: String,
-    completion: @escaping (VerifiedSubmissionDefinition?) -> Void
+    observedAt: Int64,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
   ) {
-    completion(verified)
+    completion(verified, nil)
   }
 }
 

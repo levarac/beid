@@ -440,10 +440,11 @@ private final class CountingEventDefinitionContextProvider: EventDefinitionConte
 
   func resolve(
     eventIdHex _: String,
-    completion: @escaping (VerifiedSubmissionDefinition?) -> Void
+    observedAt _: Int64,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
   ) {
     resolveCallCount += 1
-    completion(nil)
+    completion(nil, nil)
   }
 }
 
@@ -492,9 +493,10 @@ private final class NeverInvokedSensingCryptography: SensingCryptography {
 private final class NeverInvokedEventDefinitionContextProvider: EventDefinitionContextProvider {
   func resolve(
     eventIdHex: String,
-    completion: @escaping (VerifiedSubmissionDefinition?) -> Void
+    observedAt: Int64,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
   ) {
     XCTFail("not expected to be invoked by this test")
-    completion(nil)
+    completion(nil, nil)
   }
 }
