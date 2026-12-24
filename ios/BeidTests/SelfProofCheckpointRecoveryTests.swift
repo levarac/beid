@@ -975,8 +975,8 @@ private func bytesFromHex(_ hex: String) -> [UInt8] {
 
 // MARK: - Clock moves back, and window signing failures
 
-private final class FailingWindowSignatureCryptography: SensingCryptography {
-  let inner = BarnardBackedSelfProofCryptography()
+final class FailingWindowSignatureCryptography: SensingCryptography {
+  private let inner = BarnardBackedSelfProofCryptography()
   var failsWindowSignature = false
   private(set) var signedWindowPayloads: [Data] = []
 
