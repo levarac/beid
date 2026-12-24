@@ -337,6 +337,7 @@ internal class WindowObservationAccumulator(
     private var rpids = linkedSetOf<String>()
     private var reporterRpid: String? = null
     private var openedWindowId: UUID? = null
+    private var openedWithoutLedgerRow = false
     private var openedContext: WindowObservationContext? = null
     private var openedReporterRpid: String? = null
 
@@ -419,7 +420,12 @@ internal class WindowObservationAccumulator(
         // about.
         restoreDurableDraftEvidence()
         removeClosedWindowsWithArtifact()
-        reconcileDurableArtifactsAfterRelaunch()
+        try {
+            reconcileDurableArtifactsAfterRelaunch()
+        } catch (error: LedgerFullException) {
+            // Keep the last durable snapshot and every signed file for a later launch.
+            writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, error)
+        }
     }
 
     @Synchronized
@@ -605,10 +611,16 @@ internal class WindowObservationAccumulator(
         val id = newWindowId()
         val prepared = preparedObservation(id, openingContext, openingReporter, rpids, openingPublicKeyHex)
         if (prepared == null) return false
-        val rowOpened = writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
-            apply(openUnsentWindow(ledger, id.toString().lowercase()))
+        // Keep the draft, submission metadata and signed file even when a row
+        // cannot fit. Relaunch reconciliation already handles signed files
+        // without a row. Never signal a durable close for such a file.
+        val opening = openUnsentWindow(ledger, id.toString().lowercase())
+        openedWithoutLedgerRow = opening.errorCode == LEDGER_FULL
+        if (openedWithoutLedgerRow) {
+            writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, LedgerFullException())
+        } else if (!writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) { apply(opening) }) {
+            return false
         }
-        if (!rowOpened) return false
         openedWindowId = id
         openedContext = openingContext
         openedReporterRpid = openingReporter
@@ -778,7 +790,7 @@ internal class WindowObservationAccumulator(
         // nothing, because `restoreDurableDraftEvidence` already discards a
         // draft whose window has a durable artifact rather than signing it
         // again.
-        val rowClosed = observationStored && writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
+        val rowClosed = observationStored && !openedWithoutLedgerRow && writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
             apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
         }
         clearCurrentWindow()
@@ -1062,6 +1074,7 @@ internal class WindowObservationAccumulator(
      * the way [beginNextSubmissionAttempt] can prove its own is.
      */
     private fun apply(transition: UnsentWindowLedgerTransition) {
+        if (transition.errorCode == LEDGER_FULL) throw LedgerFullException()
         check(transition.isSuccess) { "Shared ledger rejected transition: ${transition.errorCode}" }
         if (!transition.changed) {
             ledger = transition.ledger
@@ -1163,7 +1176,6 @@ internal class WindowObservationAccumulator(
         unsavedSubmissionResult = null
         return try {
             val transition = result(ledger)
-            if (transition.errorCode == LEDGER_FULL) throw LedgerFullException()
             apply(transition)
             true
         } catch (error: IOException) {
@@ -1498,6 +1510,7 @@ internal class WindowObservationAccumulator(
 
     private fun reconcileDurableArtifactsAfterRelaunch() {
         val recoveryInput = createUnsentWindowObservationRecoveryInput()
+        var previousWindowId: String? = null
         observationDirectory.listFiles().orEmpty()
             .filter { it.isFile && it.extension == "cose" }
             .sortedBy { it.name }
@@ -1510,9 +1523,15 @@ internal class WindowObservationAccumulator(
                 check(restored.observationDigest.toByteArray().toHex() == expectedDigest) {
                     "Durable observation digest mismatch: ${artifact.name}"
                 }
-                check(addPersistedUnsentWindowObservationForRecovery(recoveryInput, windowId, expectedDigest)) {
-                    "Invalid durable observation recovery input: ${artifact.name}"
+                if (!addPersistedUnsentWindowObservationForRecovery(recoveryInput, windowId, expectedDigest)) {
+                    // Names are validated and sorted by UUID. A rejected new UUID
+                    // means the recovery input itself is full. Never reconcile a prefix.
+                    check(previousWindowId != windowId) {
+                        "Conflicting durable observation recovery input: ${artifact.name}"
+                    }
+                    throw LedgerFullException()
                 }
+                previousWindowId = windowId
             }
         apply(reconcileUnsentWindowLedgerAfterRelaunch(ledger, recoveryInput))
     }
