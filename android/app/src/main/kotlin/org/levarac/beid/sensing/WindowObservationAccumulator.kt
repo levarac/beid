@@ -147,6 +147,7 @@ internal class WindowObservationRuntime internal constructor(
     val accumulator: WindowObservationAccumulator,
     val submissionDrain: WindowObservationSubmissionDrain,
     private val contextState: WindowObservationContextState,
+    val reportSending: ReportSending,
 ) {
     fun updateContext(context: WindowObservationContext?) {
         contextState.value = context
@@ -217,6 +218,7 @@ internal class WindowObservationRuntimeOwner(
         val observationDirectory = File(filesDir, "canonical-observations-v1")
         val submissionRecordStore = checkpointRuntimeOwner.submissionStore(SubmissionRecordStore.defaultFile(filesDir))
         val definitionSource = eventJoinRegistry?.let(::registryDefinitionSource)
+        val reportSending = ReportSending(ReportSending.defaultFile(filesDir))
         lateinit var drain: WindowObservationSubmissionDrain
         val accumulator = WindowObservationAccumulator(
             context = { contextState.value },
@@ -260,11 +262,14 @@ internal class WindowObservationRuntimeOwner(
             },
             retryScheduler = DefaultSubmissionRetryScheduler(),
             askForDefinitions = { definitionRequests?.ask() },
+            sending = reportSending,
         )
+        reportSending.onAllowed = { drain.start() }
         return WindowObservationRuntime(
             accumulator = accumulator,
             submissionDrain = drain,
             contextState = contextState,
+            reportSending = reportSending,
         ).also { runtime ->
             activeFilesPath = filesPath
             activeRuntime = runtime
@@ -1091,12 +1096,7 @@ internal class WindowObservationAccumulator(
     internal fun beginNextSubmissionAttempt(nowEpochMilliseconds: Long): UnsentWindowSubmission? {
         unsavedSubmissionResult?.let { if (!applySubmissionResult(it)) return null }
         submissionStartUnsaved = false
-        val prepared = prepareNextUnsentWindowSubmission(
-            ledger = ledger,
-            maximumWindowCount = 1,
-            nowEpochMilliseconds = nowEpochMilliseconds,
-            operatorInput = operatorInput(),
-        )
+        val prepared = prepareNextSubmission(nowEpochMilliseconds)
         if (prepared.errorCode == LEDGER_FULL) {
             writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, LedgerFullException())
             submissionStartUnsaved = true
@@ -1123,6 +1123,24 @@ internal class WindowObservationAccumulator(
         ledger = confirmed.ledger
         return confirmed.submission
     }
+
+    /**
+     * Whether [beginNextSubmissionAttempt] would find a report. It begins none,
+     * but it first stores a result that the ledger could not take before.
+     */
+    @Synchronized
+    internal fun hasReportToStart(nowEpochMilliseconds: Long): Boolean {
+        unsavedSubmissionResult?.let { if (!applySubmissionResult(it)) return false }
+        val prepared = prepareNextSubmission(nowEpochMilliseconds)
+        return prepared.errorCode == LEDGER_FULL || prepared.changed
+    }
+
+    private fun prepareNextSubmission(nowEpochMilliseconds: Long) = prepareNextUnsentWindowSubmission(
+        ledger = ledger,
+        maximumWindowCount = 1,
+        nowEpochMilliseconds = nowEpochMilliseconds,
+        operatorInput = operatorInput(),
+    )
 
     /**
      * Applies what became of a submission; `false` when it could not be

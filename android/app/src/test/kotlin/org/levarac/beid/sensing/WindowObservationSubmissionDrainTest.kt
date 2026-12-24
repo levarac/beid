@@ -270,7 +270,7 @@ class WindowObservationSubmissionDrainTest {
                 submissionConfiguration = configuration,
             )
             closeOneWindow(accumulator)
-            val runtime = WindowObservationRuntime(accumulator, drain, WindowObservationContextState())
+            val runtime = WindowObservationRuntime(accumulator, drain, WindowObservationContextState(), allowedReportSending())
 
             val ready = CountDownLatch(2)
             val go = CountDownLatch(1)
@@ -648,6 +648,7 @@ class WindowObservationSubmissionDrainTest {
             submissionRecordStore = emptyStore,
             client = createSubmissionClient(),
             nowEpochMilliseconds = { NOW_EPOCH_MILLIS },
+            sending = allowedReportSending(),
         )
 
         drain.drain()
@@ -996,6 +997,7 @@ class WindowObservationSubmissionDrainTest {
             receiptPersistenceGate = receiptPersistenceGate,
             configurationResolver = configurationResolver,
             retryScheduler = retryScheduler,
+            sending = allowedReportSending(),
         )
         return accumulator to drain
     }

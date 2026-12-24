@@ -100,6 +100,9 @@ private val emptyScanSessionMetrics = MutableStateFlow<() -> ScanSessionMetrics>
 interface EventJoinSession {
     val state: StateFlow<EventJoinUiState>
 
+    /** The permission to send observations (beid#951); `null` in a session that sends nothing. */
+    val reportSending: ReportSending? get() = null
+
     /** Live identity and stored presence are re-read when confirming a scan close. */
     val currentProofId: UUID? get() = null
     fun hasStoredProof(proofId: UUID): Boolean = false

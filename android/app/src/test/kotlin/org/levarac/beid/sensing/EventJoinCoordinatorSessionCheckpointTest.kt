@@ -350,9 +350,10 @@ class EventJoinCoordinatorSessionCheckpointTest {
         val directory = Files.createTempDirectory("unconfirmed-checkpoint").toFile()
         val engine = FakeEventJoinEngine()
         val registry = FakeNearbyEventRegistry()
-        val first = coordinator(directory, engine, registry)
+        val first = coordinator(directory, engine, registry, eventConfirmThreshold = 3)
         joinPromotedVectorEvent(first, engine, registry)
         engine.emitDetection(enin = 7, rpid = "aa", detectedDisplayId = "device-1")
+        assertIs<ScanPhase.EventFound>(assertIs<EventJoinUiState.Sensing>(first.state.value).phase)
         first.checkpointSession()
         first.dispose()
         val recovered = coordinator(directory)
@@ -387,6 +388,7 @@ class EventJoinCoordinatorSessionCheckpointTest {
         cryptography: FakeSensingCryptography = FakeSensingCryptography(),
         clockOffsetMillis: Long = 0L,
         checkpointRuntimeOwner: SessionCheckpointRuntimeOwner = ProcessSessionCheckpointRuntimeOwner,
+        eventConfirmThreshold: Int = BeidConfig.eventConfirmThreshold,
     ) = EventJoinCoordinator(
         engine = engine,
         nowEpochMillis = {
@@ -400,6 +402,7 @@ class EventJoinCoordinatorSessionCheckpointTest {
         ledgerFilesDir = directory,
         checkpointDispatcher = StandardTestDispatcher(testScheduler),
         checkpointRuntimeOwner = checkpointRuntimeOwner,
+        eventConfirmThreshold = eventConfirmThreshold,
     )
 }
 

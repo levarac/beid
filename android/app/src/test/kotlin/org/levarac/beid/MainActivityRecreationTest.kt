@@ -2,6 +2,9 @@ package org.levarac.beid
 
 import android.app.Activity
 import android.content.Context
+import android.os.Looper
+import android.view.ViewGroup
+import androidx.core.view.descendants
 import io.metamask.androidsdk.CommunicationClientModuleInterface
 import org.junit.Before
 import org.robolectric.annotation.Implements
@@ -32,8 +35,10 @@ import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.sensing.joinPromotedVectorEvent
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -80,7 +85,9 @@ class MainActivityRecreationTest {
             ReflectionHelpers.setField(coordinator, "windowAccumulator", null)
             ReflectionHelpers.setField(coordinator, "windowObservationRuntime", null)
 
+            assertFalse("before a session the screen may turn off", keepsScreenOn(oldActivity))
             joinPromotedVectorEvent(coordinator, engine, registry)
+            assertTrue("a session keeps the screen on", keepsScreenOn(oldActivity))
             repeat(3) { engine.emitDetection(enin = 7, rpid = "0$it", detectedDisplayId = "device-$it") }
             coordinator.markRecordingCeremonyShown()
             coordinator.beginBinding("0x14791697260e4c9a71f18484c9f997b308e59325", chainId = 1)
@@ -99,6 +106,7 @@ class MainActivityRecreationTest {
             assertNotSame(oldActivity, recreated)
             assertEquals("configuration destruction must not dispose", 0, engine.disposeCalls)
             assertSame(coordinator, recreated.eventJoinCoordinator)
+            assertTrue("also after the activity was created again", keepsScreenOn(recreated))
             assertEquals(state, recreated.eventJoinCoordinator!!.state.value)
             assertTrue(engine.engineState.isScanning)
             assertTrue(engine.engineState.isAdvertising)
@@ -176,6 +184,13 @@ class MainActivityRecreationTest {
                 controller.pause().stop().destroy()
             }
         }
+    }
+
+    private fun keepsScreenOn(activity: Activity): Boolean {
+        // Compose draws with the next frame, which is a little ahead of now.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        val content = activity.findViewById<ViewGroup>(android.R.id.content)
+        return content.descendants.any { it.keepScreenOn }
     }
 
     private fun retainedOwners(activity: MainActivity): List<Any> =

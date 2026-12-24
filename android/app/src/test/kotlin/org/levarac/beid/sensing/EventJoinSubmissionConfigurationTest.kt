@@ -18,8 +18,10 @@ import org.levarac.parallax.submission.createSubmissionOperatorConfiguration
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -53,6 +55,7 @@ class EventJoinSubmissionConfigurationTest {
         val secondClient = secondTransport.client(backgroundScope)
         try {
             // Finish the empty startup recovery before any observations arrive.
+            firstRuntime.reportSending.answer(allows = true)
             withContext(Dispatchers.IO) { firstRuntime.recoverAfterRelaunch() }
             if (nearby) {
                 engine.emitVerifiedEnvelopeV2("nearby", NearbyEventPromotionFixture.CONTAINER, NearbyEventPromotionFixture.ENIN)
@@ -63,6 +66,7 @@ class EventJoinSubmissionConfigurationTest {
             }
             runCurrent()
             assertEquals(1, engine.joinEventCalls)
+            assertSame(firstRuntime.reportSending, first.reportSending)
             assertEquals(1, registry.definitionReads, "one verified definition read at join/discovery")
             repeat(3) { index ->
                 engine.emitDetection(NearbyEventPromotionFixture.ENIN, "01" + "${index + 1}".repeat(32), "peer-$index", REPORTER)
@@ -71,7 +75,13 @@ class EventJoinSubmissionConfigurationTest {
             // died after the durable close and before its first network request.
             firstRuntime.submissionDrain.close()
             now += 10_000
+            firstRuntime.reportSending.withdraw()
+            firstRuntime.reportSending.reportWaits()
+            assertFalse(firstRuntime.reportSending.choice.value.isAsking, "nothing asks during the session")
             first.leaveEvent()
+            firstRuntime.reportSending.reportWaits()
+            assertTrue(firstRuntime.reportSending.choice.value.isAsking, "the session has ended")
+            firstRuntime.reportSending.answer(allows = true)
             first.dispose()
             val artifact = directory.resolve("canonical-observations-v1").listFiles().orEmpty().single()
             val signedBytes = artifact.readBytes()

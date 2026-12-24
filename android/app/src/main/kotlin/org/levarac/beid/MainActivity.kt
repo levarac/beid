@@ -5,12 +5,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
+import kotlinx.coroutines.flow.StateFlow
 import org.levarac.beid.navigation.AppNavHost
 import org.levarac.beid.registry.RegistryDependencies
 import org.levarac.beid.scenario.AndroidDataSource
@@ -25,11 +28,29 @@ import org.levarac.beid.sensing.WalletBindingFlow
 import org.levarac.beid.sensing.EventBindingState
 import org.levarac.beid.sensing.ProofRecordingBridge
 import org.levarac.beid.sensing.EventJoinSessionViewModel
+import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.ui.screens.EventJoinContent
 import org.levarac.beid.ui.screens.RecordsScreen
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.levarac.beid.ui.wallet.WalletBindingFailureDialog
 import org.levarac.parallax.registry.RegistryClient
+
+/**
+ * Without a foreground service Android may stop sensing once the screen turns
+ * off. So the screen stays on for as long as a session is open, on every
+ * screen of this activity (beid#975). The venue device screen is an activity
+ * of its own and is not covered.
+ */
+@Composable
+internal fun KeepScreenOnWhileSensing(state: StateFlow<EventJoinUiState>) {
+    val current by state.collectAsState()
+    val sensing = current is EventJoinUiState.Sensing
+    val view = LocalView.current
+    DisposableEffect(view, sensing) {
+        view.keepScreenOn = sensing
+        onDispose { view.keepScreenOn = false }
+    }
+}
 
 /**
  * Single-activity Compose host — the Android equivalent of iOS's
@@ -93,6 +114,7 @@ open class MainActivity : ComponentActivity() {
 
         setContent {
             BeidAppTheme {
+                KeepScreenOnWhileSensing(coordinator.state)
                 val walletState by walletConnector.state.collectAsState()
                 val bindingState by coordinator.bindingStateFlow.collectAsState()
                 AppNavHost(
