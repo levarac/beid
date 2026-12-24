@@ -3568,7 +3568,7 @@ final class SensingCoordinator: ObservableObject {
     let now = nearbyDiscoveryClock()
     let due = nextPeriodReadMillis.map { now >= $0 } ?? false
     if due || (onWake && now / 1_000 >= period.refreshAt) {
-      nextPeriodReadMillis = nil
+      if due { nextPeriodReadMillis = nil }
       periodRead?.cancel()
       periodRead = readPeriod(period)
     }

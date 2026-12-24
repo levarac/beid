@@ -1007,7 +1007,10 @@ final class SensingCoordinatorTests: XCTestCase {
     let last: Int64 = 1_800_000_000
     // Seconds before 18:00:00. At 17:56 the extension announced at 17:57
     // is visible on the 17:59 read. In the last minute read halfway through.
-    for (before, remaining, online) in [(240, 60, true), (40, 20, true), (240, 60, false), (600, 299, false)] {
+    for (before, remaining, online, wake) in [
+      (240, 60, true, false), (240, 60, true, true), (40, 20, true, false),
+      (240, 60, false, false), (600, 299, false, false),
+    ] {
       let joined = last - Int64(before)
       let clock = OSAllocatedUnfairLock(initialState: joined * 1_000)
       let engine = RecordingEventJoinControl()
@@ -1026,26 +1029,34 @@ final class SensingCoordinatorTests: XCTestCase {
       coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
       try await waitForNearbyJoinToSettle(coordinator, engine: engine)
       XCTAssertTrue(registry.isHoldingRead)
+      if wake {
+        // On returning at 17:56:30 there is still no extension. This
+        // foreground read must not consume the scheduled 17:59 check.
+        clock.withLock { $0 = (joined + 30) * 1_000 }
+        registry.answer = .readFails(errorCode: nil)
+        coordinator.reconcileRecordingPeriod()
+      }
+      let initialReads = wake ? 2 : 1
       let target = (last - Int64(remaining)) * 1_000
       clock.withLock { $0 = target - 1 }
       coordinator.reconcileRecordingPeriod(onWake: false)
-      XCTAssertEqual(registry.requestedEventIdHexes.count, 1)
+      XCTAssertEqual(registry.requestedEventIdHexes.count, initialReads)
       registry.answer = online ? .resolves(FakeEventJoinRegistry.admittingResolution(
         eventIdHex: "0x" + nearbyVectorEventIdHex, nowEpochSeconds: last
       )) : .readFails(errorCode: nil)
       clock.withLock { $0 = target }
       coordinator.reconcileRecordingPeriod(onWake: false)
-      XCTAssertEqual(registry.requestedEventIdHexes.count, 2)
-      XCTAssertEqual(registry.cancelCount, 0, "A pending join read must still be able to extend coverage")
+      XCTAssertEqual(registry.requestedEventIdHexes.count, initialReads + 1)
+      XCTAssertEqual(registry.cancelCount, wake ? 1 : 0, "A pending join read must still be able to extend coverage")
       registry.answerHeldReadAsFailure()
       clock.withLock { $0 = last * 1_000 + 999 }
       coordinator.reconcileRecordingPeriod(onWake: false)
-      XCTAssertEqual(registry.requestedEventIdHexes.count, 2)
+      XCTAssertEqual(registry.requestedEventIdHexes.count, initialReads + 1)
       XCTAssertEqual(coordinator.phase, .sensing)
       clock.withLock { $0 = (last + 1) * 1_000 }
       coordinator.reconcileRecordingPeriod(onWake: false)
       XCTAssertEqual(coordinator.phase, online ? .sensing : .idle)
-      XCTAssertEqual(registry.requestedEventIdHexes.count, 2)
+      XCTAssertEqual(registry.requestedEventIdHexes.count, initialReads + 1)
       if online { coordinator.stopSensing() }
       XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
     }
