@@ -364,6 +364,7 @@ final class NowNavigationUITests: XCTestCase {
               } else {
                 let original = try XCTUnwrap(defaultCodeLabel)
                 XCTAssertGreaterThan(frame.height, original.height)
+                XCTAssertGreaterThan(frame.width, original.width)
               }
             }
             button.tap()
@@ -472,6 +473,9 @@ final class NowNavigationUITests: XCTestCase {
          (.dynamicType, "code-entry", "accessibility-xxxl", "home.listening", "STILL LISTENING"):
       return "In both states the status glyph height grows from 14 to 53 px in the 2x iPad screenshots. "
         + "The status stays inside the viewport and clears the timer."
+    case (.dynamicType, "listening", "accessibility-xxxl", "", "ENTER EVENT CODE"):
+      return "The label grows from 120 × 44 to 445.5 × 53.5 points and stays fully inside the viewport. "
+        + "This test checks the growth and position at both sizes."
     case (.dynamicType, "listening", "accessibility-xxxl", "", "HOW SENSING WORKS"),
          (.dynamicType, "bluetooth-off", "accessibility-xxxl", "", "HOW SENSING WORKS"):
       return "The help title grows from 15 to 59 pixels in the 2x iPad screenshots and remains fully visible."
