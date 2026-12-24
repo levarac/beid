@@ -241,14 +241,15 @@ fun RecordDetailRoute(
     sigilPresenceStore: SigilPresenceStore? = null,
 ) {
     val viewModel: RecordDetailViewModel = viewModel(
-        factory = RecordDetailViewModel.Factory(proofRecordStore, recordId),
+        factory = RecordDetailViewModel.Factory(proofRecordStore, recordId, sessionAggregateSnapshotStore),
     )
     val record by viewModel.record.collectAsState()
+    val aggregate by viewModel.aggregate.collectAsState()
     val currentRecord = record
     if (currentRecord != null) {
         RecordDetailScreen(
             record = currentRecord,
-            aggregate = sessionAggregateSnapshotStore?.snapshot(recordId),
+            aggregate = aggregate,
             sigilInput = sigilPresenceStore?.sigilInput(recordId),
         )
     } else {

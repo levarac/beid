@@ -159,6 +159,13 @@ public class RegistryVerifiedJoinContext private constructor(
     /** The pinned registry block that definition was read at. */
     public val registryBlockHashHex: String,
     /**
+     * First and last second of the period of [definitionHashHex]; both belong
+     * to it. Filled on both evidence paths, so a host never has to look at
+     * [definition] for the period, which the nearby path does not carry.
+     */
+    public val definitionValidFromEpochSeconds: Long,
+    public val definitionValidUntilEpochSeconds: Long,
+    /**
      * The whole verified definition, present only for evidence shape (b),
      * where a live read produced it. Null on the nearby path — see the class
      * doc for why that is a deliberate difference and not an omission.
@@ -202,6 +209,8 @@ public class RegistryVerifiedJoinContext private constructor(
                 eventIdHex = canonicalEventIdHex,
                 definitionHashHex = canonicalDefinitionHashHex,
                 registryBlockHashHex = candidate.registryBlockHashHex ?: return null,
+                definitionValidFromEpochSeconds = candidate.definitionValidFromEpochSeconds ?: return null,
+                definitionValidUntilEpochSeconds = candidate.definitionValidUntilEpochSeconds ?: return null,
                 definition = null,
                 eventName = candidate.radioVerifiedEventName,
             )
@@ -240,6 +249,8 @@ public class RegistryVerifiedJoinContext private constructor(
                 eventIdHex = canonicalEventIdHex,
                 definitionHashHex = canonicalDefinitionHashHex,
                 registryBlockHashHex = resolution.blockHashHex ?: return null,
+                definitionValidFromEpochSeconds = definition.validFrom.value,
+                definitionValidUntilEpochSeconds = definition.validUntil.value,
                 definition = definition,
                 eventName = null,
             )

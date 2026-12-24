@@ -50,6 +50,8 @@ class RegistryVerifiedJoinContextTest {
         assertEquals(DEFINITION_HASH_HEX, issued.definitionHashHex)
         assertEquals(BLOCK_HASH_HEX, issued.registryBlockHashHex)
         assertNull(issued.eventName, "operator definitions contain no display name")
+        assertEquals(vectorValidFrom(), issued.definitionValidFromEpochSeconds)
+        assertEquals(vectorValidUntil(), issued.definitionValidUntilEpochSeconds)
     }
 
     @Test
@@ -310,6 +312,8 @@ class RegistryVerifiedJoinContextTest {
         assertEquals(DEFINITION_HASH_HEX, issued.definitionHashHex)
         assertEquals(BLOCK_HASH_HEX, issued.registryBlockHashHex)
         assertEquals("Event", issued.eventName)
+        assertEquals(VALID_FROM, issued.definitionValidFromEpochSeconds)
+        assertEquals(VALID_UNTIL, issued.definitionValidUntilEpochSeconds)
         assertNull(
             issued.definition,
             "shape (a) stands on retained promotion evidence, not on a live definition read",

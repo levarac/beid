@@ -20,14 +20,20 @@ package org.levarac.beid.persistence
  * event id) for a window whose join-time context carried no verified
  * definition at all — the nearby-card-tap join path.
  *
- * [submissionEndpoint] and its siblings are null exactly when
+ * [submissionEndpoint], [receiptPublicKeyHex] and [operatorIdHex] are null exactly when
  * [unresolvedReason] is non-null: this device had no verified Event
  * Definition to derive a configuration from when the window opened (or, once
  * resolved by a later registry lookup, has one now — see
  * [org.levarac.beid.sensing.WindowObservationSubmissionDrain]). A held
- * artifact keeps its record around ([unresolvedReason] set, everything else
- * but [eventIdHex] null) rather than being deleted, so the reason survives
- * for diagnosis.
+ * artifact keeps its record around with its [unresolvedReason] rather than
+ * being deleted, so the reason survives for diagnosis.
+ *
+ * [eventDefinitionDigestHex], [validFrom] and [validUntil] name the definition
+ * the window is signed with and its period. They are known without an address
+ * too, because every join verifies them (beid#1150). The draft of a window
+ * that a crash left open is signed with them when they cover the time of the
+ * recovery. They are null in records of earlier app versions and when a draft
+ * had no record at all.
  *
  * [acceptanceReceiptHex] is the reference persisted before
  * `recordUnsentWindowSubmissionAcceptance` is ever called, per beid#525's

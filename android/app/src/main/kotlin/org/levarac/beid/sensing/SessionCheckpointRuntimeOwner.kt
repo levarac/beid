@@ -2,6 +2,7 @@ package org.levarac.beid.sensing
 
 import java.io.File
 import org.levarac.beid.persistence.BindingRecordStore
+import org.levarac.beid.persistence.ClosedUnsignedWindowStore
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.persistence.SessionAggregateSnapshotStore
@@ -21,6 +22,7 @@ internal class SessionCheckpointRuntimeOwner {
     private val submissions = mutableMapOf<String, SubmissionRecordStore>()
     private val ledgers = mutableMapOf<String, UnsentWindowLedgerStore>()
     private val drafts = mutableMapOf<String, WindowObservationDraftStore>()
+    private val closedWindows = mutableMapOf<String, ClosedUnsignedWindowStore>()
 
     @Synchronized
     fun proofRecordStore(file: File, initial: ProofRecordStore? = null): ProofRecordStore =
@@ -51,6 +53,10 @@ internal class SessionCheckpointRuntimeOwner {
         drafts.getOrPut(file.canonicalPath) {
             WindowObservationDraftStore(file)
         }
+
+    @Synchronized
+    fun closedWindowStore(directory: File): ClosedUnsignedWindowStore =
+        closedWindows.getOrPut(directory.canonicalPath) { ClosedUnsignedWindowStore(directory) }
 
     fun serializationForFile(file: File): SessionCheckpointSerialization =
         serialization(SessionCheckpointStore.defaultDirectory(requireNotNull(file.canonicalFile.parentFile)))

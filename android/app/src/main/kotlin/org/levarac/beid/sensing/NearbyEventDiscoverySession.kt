@@ -145,21 +145,6 @@ internal class NearbyEventDiscoverySession(
     private val _cards = MutableStateFlow<List<NearbyEventCard>>(emptyList())
 
     /**
-     * A cache, never a gate (beid#454). The card projection reads
-     * `eventIdHex` / validity window from the shared candidate directly, the
-     * same source iOS's `SensingView` already reads, so joinability has
-     * exactly one shared answer on both platforms. This map exists only for
-     * [publishAndSchedule]'s expiry-scheduling scan below; it is pruned on
-     * the same live-hash and TTL rules as the other native per-hash caches,
-     * so it can go briefly missing for a candidate that source eviction
-     * (`NearbyEventDiscovery.kt`'s `MAX_LIVE_SOURCE_COUNT`) dropped and
-     * re-admitted, while the candidate's own registry evidence survives that
-     * eviction untouched. A card must never depend on this map being present
-     * -- that dependency is exactly what made Android and iOS disagree.
-     */
-    private val verifiedMetadataByHash = mutableMapOf<String, VerifiedNearbyEventMetadata>()
-
-    /**
      * Barnard's `registryAgreement` for the radio-self-verified envelope last
      * seen for a hash, held as a closure because `BarnardB005VerifiedEnvelope`
      * has no public constructor and so cannot be carried across a test seam.
@@ -312,6 +297,23 @@ internal class NearbyEventDiscoverySession(
         _candidates.value = recordNearbyEventUnverifiedEnvelope(store).snapshot
     }
 
+    /**
+     * Applies the shared time rules at [atEpochMillis]: signals past their
+     * lifetime leave the list and due registry retries start. The wake-up
+     * timer uses it, and a nearby join uses it right before it looks its card
+     * up, with the same clock reading for both.
+     */
+    fun refresh(atEpochMillis: Long) {
+        if (disposed) return
+        val update = refreshNearbyEventDiscovery(store, atEpochMillis)
+        publishAndSchedule(update.snapshot, atEpochMillis)
+        // The refresh above is what arms a retry whose backoff elapsed;
+        // this is what starts it. The shared reducer clears the deadline
+        // as it arms, so a retry nothing consumes cannot re-arm the
+        // wake-up at a zero delay forever.
+        resolveUnresolvedCandidates(update.snapshot)
+    }
+
     fun reset() {
         callbackGeneration += 1
         registryRequests.forEach { it.cancel() }
@@ -319,7 +321,6 @@ internal class NearbyEventDiscoverySession(
         expiryJob?.cancel()
         expiryJob = null
         _candidates.value = resetNearbyEventDiscovery(store).snapshot
-        verifiedMetadataByHash.clear()
         envelopeAgreementByHash.clear()
         verifiedDefinitionByHash.clear()
         verifiedJoinEvidenceByHash.clear()
@@ -428,13 +429,6 @@ internal class NearbyEventDiscoverySession(
                                     verifiedDefinitionValidUntilEpochSeconds = verified.validUntilEpochSeconds,
                                 )
                             val armed = refreshNearbyEventDiscovery(store, nowEpochMillis())
-                            updateVerifiedCard(
-                                hash,
-                                eventId,
-                                verified.validFromEpochSeconds,
-                                verified.validUntilEpochSeconds,
-                                armed.snapshot,
-                            )
                             logResolutionOutcome(hash, eventId, result, attemptNumber, armed.snapshot)
                             publishAndSchedule(armed.snapshot)
                             resolveUnresolvedCandidates(armed.snapshot)
@@ -464,19 +458,17 @@ internal class NearbyEventDiscoverySession(
         reset()
     }
 
-    private fun publishAndSchedule(snapshot: NearbyEventCandidates) {
-        val now = nowEpochMillis()
+    private fun publishAndSchedule(snapshot: NearbyEventCandidates, now: Long = nowEpochMillis()) {
         val nowEpochSeconds = now / 1_000L
-        verifiedMetadataByHash.entries.removeAll { it.value.validUntilEpochSeconds < nowEpochSeconds }
         _candidates.value = snapshot
         val liveHashes = buildSet {
             repeat(snapshot.candidateCount) { index -> snapshot.candidateAt(index)?.let { add(it.eventCodeHashHex) } }
         }
-        verifiedMetadataByHash.keys.retainAll(liveHashes)
         envelopeAgreementByHash.keys.retainAll(liveHashes)
         verifiedDefinitionByHash.keys.removeAll { !store.retainsVerifiedRegistryDefinitionForHashHex(it) }
         verifiedJoinEvidenceByHash.keys.removeAll { !store.retainsVerifiedRegistryDefinitionForHashHex(it) }
         verifiedEventIdByHash.keys.retainAll(liveHashes)
+        val joinableUntilEpochSeconds = mutableListOf<Long>()
         _cards.value = buildList {
             repeat(snapshot.candidateCount) { index ->
                 snapshot.candidateAt(index)?.let { candidate ->
@@ -500,9 +492,12 @@ internal class NearbyEventDiscoverySession(
                         eventCodeHashHex = candidate.eventCodeHashHex,
                         nowEpochSeconds = nowEpochSeconds,
                     ) == NearbyEventJoinEligibility.ELIGIBLE
+                    if (joinable) {
+                        candidate.definitionValidUntilEpochSeconds?.let(joinableUntilEpochSeconds::add)
+                    }
                     // beid#454, the third thing found on this same object: the
-                    // fields themselves used to come from verifiedMetadataByHash,
-                    // a native cache the shared gate above never consults. A
+                    // fields themselves used to come from a native cache of
+                    // verified periods the shared gate above never consults. A
                     // source-eviction edge case (NearbyEventDiscovery.kt's
                     // MAX_LIVE_SOURCE_COUNT) can drop and re-admit a candidate
                     // while that cache stays empty for it, so a candidate this
@@ -528,9 +523,11 @@ internal class NearbyEventDiscoverySession(
         expiryJob?.cancel()
         expiryJob = null
 
-        val definitionExpiryAt = verifiedMetadataByHash.values.minOfOrNull {
-            firstEpochMillisAfter(it.validUntilEpochSeconds)
-        }
+        // The end of a period changes a card only while the shared gate calls
+        // it joinable, so only those candidates are waited for (beid#1115).
+        // Their last second is still inside the period, so the wake-up is
+        // always ahead of `now` and an ended event cannot repeat it.
+        val definitionExpiryAt = joinableUntilEpochSeconds.minOrNull()?.let(::firstEpochMillisAfter)
         // A due registry retry is a reason to wake up as much as an expiry is
         // (beid#584). Without it a failed candidate waits for the next beacon
         // to be re-observed, which is the retry trigger the field capture
@@ -544,14 +541,7 @@ internal class NearbyEventDiscoverySession(
         expiryJob = coroutineScope.launch {
             delay(delayMillis)
             expiryJob = null
-            if (disposed) return@launch
-            val update = refreshNearbyEventDiscovery(store, nowEpochMillis())
-            publishAndSchedule(update.snapshot)
-            // The refresh above is what arms a retry whose backoff elapsed;
-            // this is what starts it. The shared reducer clears the deadline
-            // as it arms, so a retry nothing consumes cannot re-arm this
-            // wake-up at a zero delay forever.
-            resolveUnresolvedCandidates(update.snapshot)
+            refresh(nowEpochMillis())
         }
     }
 
@@ -611,34 +601,6 @@ internal class NearbyEventDiscoverySession(
     }
 
     /**
-     * The shared reducer remains the sole trust predicate. Native code only
-     * carries period fields from the already verified context after that
-     * reducer exposes REGISTERED_VIA_OPERATOR_LOOKUP for the same candidate.
-     *
-     * Whether those fields reach a card is decided in [publishAndSchedule], so
-     * that a candidate reaching RADIO_SELF_VERIFIED after this ran is still
-     * withheld from joining.
-     */
-    private fun updateVerifiedCard(
-        hash: String,
-        eventIdHex: String,
-        validFrom: Long?,
-        validUntil: Long?,
-        snapshot: NearbyEventCandidates,
-    ) {
-        val candidate = (0 until snapshot.candidateCount)
-            .mapNotNull(snapshot::candidateAt)
-            .firstOrNull { it.eventCodeHashHex == hash }
-        if (candidate?.registryStatus == NearbyEventRegistryStatus.REGISTERED_VIA_OPERATOR_LOOKUP &&
-            candidate.resolvedEventIdHex == eventIdHex && validFrom != null && validUntil != null
-        ) {
-            verifiedMetadataByHash[hash] = VerifiedNearbyEventMetadata(eventIdHex, validFrom, validUntil)
-        } else {
-            verifiedMetadataByHash.remove(hash)
-        }
-    }
-
-    /**
      * Builds barnard's `BarnardEventDefinitionV1` from a verified registry
      * read. `joinMode` is the wire value the Event Definition CBOR carries
      * (`0` open, `1` gated), not an enum ordinal that happens to match. Any
@@ -673,12 +635,6 @@ internal class NearbyEventDiscoverySession(
             ((high shl 4) or low).toByte()
         }
     }
-
-    private data class VerifiedNearbyEventMetadata(
-        val eventIdHex: String,
-        val validFromEpochSeconds: Long,
-        val validUntilEpochSeconds: Long,
-    )
 
     private fun firstEpochMillisAfter(epochSecond: Long): Long {
         val latestConvertibleSecond = Long.MAX_VALUE / 1_000L

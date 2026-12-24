@@ -1,6 +1,5 @@
 package org.levarac.beid.sensing
 
-import java.io.IOException
 import java.nio.file.Files
 import java.util.UUID
 import kotlin.test.Test
@@ -9,7 +8,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertFailsWith
 import org.levarac.beid.shared.report.confirmUnsentWindowLedgerPersistence
 import org.levarac.beid.shared.report.createUnsentWindowLedger
 import org.levarac.beid.shared.report.openUnsentWindow
@@ -185,8 +183,8 @@ class WindowObservationAccumulatorTest {
     }
 
     @Test
-    fun failedOpenPersistenceDoesNotAdvanceMemoryAndCanRetryTheSameWindow() {
-        val directory = Files.createTempDirectory("window-open-persistence-retry").toFile()
+    fun failedOpenPersistenceDoesNotAdvanceMemoryAndLetsTheNextWindowOpen() {
+        val directory = Files.createTempDirectory("window-open-persistence-failure").toFile()
         val ledgerFile = directory.resolve("ledger.snapshot")
         val accumulator = WindowObservationAccumulator(
             context = { VECTOR_CONTEXT }, cryptography = VectorCryptography(),
@@ -199,11 +197,11 @@ class WindowObservationAccumulatorTest {
         )
         check(ledgerFile.mkdir())
 
-        assertFailsWith<IOException> {
-            accumulator.observe(6_000_000, RPID_ONE, REPORTER_RPID, recording = true)
-        }
+        accumulator.observe(5_999_999, RPID_ONE, REPORTER_RPID, recording = true)
 
         check(ledgerFile.delete())
+        accumulator.observe(5_999_999, RPID_TWO, REPORTER_RPID, recording = true)
+        assertFalse(ledgerFile.exists(), "beid#1114: the window whose open failed must not be written again")
         accumulator.observe(6_000_000, RPID_ONE, REPORTER_RPID, recording = true)
         accumulator.observe(6_000_000, RPID_TWO, REPORTER_RPID, recording = true)
         accumulator.close()
@@ -278,7 +276,7 @@ class WindowObservationAccumulatorTest {
         const val SIGNATURE_S = "462b3ecfaa8305881ad1a8b8960e9f3f1e6770683e0c178543613de942c8b765"
         const val EXPECTED_SIGNATURE_STRUCTURE = "846a5369676e6174757265315839a301382e0378286170706c69636174696f6e2f766e642e6c6576617261632e6f62736572766174696f6e2b63626f7204485ef036280edf16eb40590109a80101025000112233445566778899aabbccddeeff0378196c6576617261632e6d757475616c2d73656e73696e672f763104582021212121212121212121212121212121212121212121212121212121212121210558210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798061a6b49d20007510110101010101010101010101010101010085875a50158202222222222222222222222222222222222222222222222222222222222222222021a005b8d80038251011111111111111111111111111111111151012222222222222222222222222222222204f6055820abababababababababababababababababababababababababababababababab"
         const val WINDOW_ID = "00112233-4455-6677-8899-aabbccddeeff"
-        val VECTOR_CONTEXT = WindowObservationContext("event", "21".repeat(32), "22".repeat(32), "ab".repeat(32))
+        val VECTOR_CONTEXT = WindowObservationContext("event", "21".repeat(32), "22".repeat(32), 1_700_000_000L..1_900_000_000L, "ab".repeat(32))
     }
 }
 

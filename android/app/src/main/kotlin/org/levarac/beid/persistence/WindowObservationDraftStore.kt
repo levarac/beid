@@ -1,12 +1,8 @@
 package org.levarac.beid.persistence
 
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import org.levarac.beid.shared.report.WindowObservationDraft
 import org.levarac.beid.shared.report.decodeWindowObservationDraftSnapshot
@@ -40,27 +36,7 @@ internal class WindowObservationDraftStore(private val file: File) {
             if (!parent.exists() && !parent.mkdirs()) {
                 throw IOException("Unable to create observation draft directory")
             }
-            val temporary = File.createTempFile("${file.name}.", ".tmp", parent)
-            try {
-                FileOutputStream(temporary).use { output ->
-                    output.write(snapshotText.toByteArray(StandardCharsets.UTF_8))
-                    output.fd.sync()
-                }
-                try {
-                    Files.move(
-                        temporary.toPath(),
-                        file.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING,
-                    )
-                } catch (error: AtomicMoveNotSupportedException) {
-                    throw IOException("Draft storage does not support atomic replacement", error)
-                }
-            } finally {
-                if (temporary.exists()) {
-                    temporary.delete()
-                }
-            }
+            DurableFiles.replace(file, snapshotText.toByteArray(StandardCharsets.UTF_8))
         }
     }
 

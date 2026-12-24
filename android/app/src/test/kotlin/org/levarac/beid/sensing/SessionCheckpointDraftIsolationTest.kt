@@ -56,7 +56,7 @@ class SessionCheckpointDraftIsolationTest {
             assertTrue(entered.await(30, TimeUnit.SECONDS), "aggregation must be in flight")
             val detection = detector.submit { draft.persist(org.levarac.beid.shared.report.createWindowObservationDraft(
                 "00112233-4455-6677-8899-aabbccddeeff", 7, "event", "21".repeat(32),
-                "22".repeat(32), "ab".repeat(32), "01" + "10".repeat(15)).draft!!); acquired.countDown() }
+                "22".repeat(32), "ab".repeat(32), "01" + "10".repeat(15), "02" + "33".repeat(32)).draft!!); acquired.countDown() }
             assertTrue(acquired.await(2, TimeUnit.SECONDS), "detection must acquire storage while aggregation is paused")
             release.countDown()
             writing.get(30, TimeUnit.SECONDS)
