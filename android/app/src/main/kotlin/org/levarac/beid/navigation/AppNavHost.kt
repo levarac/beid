@@ -262,7 +262,7 @@ fun AppNavHost(
             }
 
             composable(Screen.TodaySummary.route) {
-                TodaySummaryRoute(proofRecordStore)
+                TodaySummaryRoute(proofRecordStore, session.reportSending)
             }
 
             composable(
