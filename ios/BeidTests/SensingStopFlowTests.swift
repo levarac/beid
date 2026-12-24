@@ -266,8 +266,10 @@ final class SensingStopFlowTests: XCTestCase {
   func testPeriodTimerStopsInSilenceAndExplainsTheEmptyResultOnNow() async throws {
     let fixture = try await registeredFixture()
     fixture.app.selectedHomeTab = .records
+    fixture.registry.answer = .holds
     fixture.clock.millis = fixture.clock.last * 1_000 + 999
     fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertTrue(fixture.registry.isHoldingRead)
     XCTAssertEqual(fixture.sensing.phase, .sensing)
     fixture.clock.millis += 1
     for _ in 0..<100 where fixture.sensing.phase != .idle { try await Task.sleep(for: .milliseconds(10)) }
@@ -281,6 +283,32 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(try fixture.effects().recordWrites, 0)
     fixture.app.lookForEvents()
     XCTAssertFalse(fixture.app.periodEndedWithoutRecord)
+  }
+
+  func testExpiryStopsRelayAndDrainsTheLastCallbackDeliveredByRadioShutdown() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    XCTAssertNotNil(fixture.relay.verifier)
+    fixture.engine.onStopAutomaticOperation = { [weak fixture] in
+      guard let fixture else { return XCTFail("Fixture released before radio shutdown") }
+      XCTAssertNil(fixture.relay.verifier)
+      XCTAssertNil(fixture.sensing.relayGateJoinedEventIdHexForTesting)
+      fixture.sensing.enqueueRadioDetection { sensing in
+        let enin = Int(last / 300)
+        sensing.receiveRadioDetection(
+          enin: enin, rpid: DetectionFixture.rotatingRpid(device: 0, enin: enin),
+          detectedDisplayId: DetectionFixture.displayId(device: 0),
+          reporterRpid: nil, rssi: -50, observedAt: Date(timeIntervalSince1970: Double(last))
+        )
+      }
+    }
+    fixture.clock.millis = (last + 1) * 1_000
+    fixture.sensing.reconcileRecordingPeriod()
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertTrue(saved.periodEnded)
+    XCTAssertEqual(saved.firstSightingAt, saved.sealedAt)
+    XCTAssertEqual(saved.detectedDeviceCount, 1)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
   }
 
   func testManualStopDrainsEarlierCallbacksAndUsesTheEarliestTimestampForLiveElapsed() async throws {
@@ -1484,6 +1512,7 @@ private final class StopNoticeBoundaryFixture {
   }
   let clock = Clock()
   let registry = FakeEventJoinRegistry()
+  let relay = RecordingParticipantRelayControl()
 
   func detect(at second: Int64, device: Int) {
     let enin = Int(second / 300)
@@ -1521,7 +1550,7 @@ private final class StopNoticeBoundaryFixture {
       ownerKeyRestorationAcknowledgementDefaults: defaults,
       nearbyDiscoveryClock: { [clock] in registered ? clock.millis : Int64(Date().timeIntervalSince1970 * 1_000) },
       eventJoinControl: engine, eventJoinRegistry: registered ? registry : nil,
-      participantRelayControl: RecordingParticipantRelayControl(), proofStore: proofStore
+      participantRelayControl: relay, proofStore: proofStore
     )
     app = AppCoordinator(
       proofStore: proofStore, sensingCoordinator: sensing,

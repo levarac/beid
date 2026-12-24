@@ -425,9 +425,11 @@ final class SensingCoordinator: ObservableObject {
   private var stoppedAtExpiry = false
   // Keep the callbacks waiting for their MainActor hop available to a wake
   // that runs first. Never call the engine or a callback under this lock.
-  private nonisolated let pendingDetections = OSAllocatedUnfairLock(
-    initialState: [@MainActor @Sendable (SensingCoordinator) -> Void]()
-  )
+  private struct RadioInbox: Sendable {
+    var acceptsDetections = false
+    var callbacks: [@MainActor @Sendable (SensingCoordinator) -> Void] = []
+  }
+  private nonisolated let pendingDetections = OSAllocatedUnfairLock(initialState: RadioInbox())
   /// Stable display IDs actually resolved during this live session. The radar
   /// needs the IDs even before a usable RSSI arrives; neither this set nor
   /// signal strength is persisted. All peers remain detected-only until a
@@ -2127,8 +2129,9 @@ final class SensingCoordinator: ObservableObject {
 
   nonisolated func enqueueRadioDetection(_ receive: @escaping @MainActor @Sendable (SensingCoordinator) -> Void) {
     let needsDrain = pendingDetections.withLock { queue in
-      queue.append(receive)
-      return queue.count == 1
+      guard queue.acceptsDetections else { return false }
+      queue.callbacks.append(receive)
+      return queue.callbacks.count == 1
     }
     if needsDrain {
       Task { @MainActor [weak self] in self?.drainRadioDetections() }
@@ -2148,8 +2151,8 @@ final class SensingCoordinator: ObservableObject {
     replayingDetections = true
     if settlePeriodAndCheckExpiry() { stopRadioAtExpiry() }
     let batch = pendingDetections.withLock { queue in
-      let pending = queue
-      queue.removeAll()
+      let pending = queue.callbacks
+      queue.callbacks.removeAll()
       return pending
     }
     for receive in batch { receive(self) }
@@ -2244,7 +2247,7 @@ final class SensingCoordinator: ObservableObject {
   private var isBeforeJoinAdmission: Bool {
     switch phase {
     case .idle: return true
-    case .sensing: return relayGateEventIdHex == nil
+    case .sensing: return relayGateEventIdHex == nil && !(stoppedAtExpiry && replayingDetections)
     case .eventFound, .recording, .signalLost: return false
     }
   }
@@ -3068,7 +3071,7 @@ final class SensingCoordinator: ObservableObject {
   /// whichever manual or nearby join code is current.
   func leaveEvent() {
     clearRecordingPeriod()
-    pendingDetections.withLock { $0.removeAll() }
+    pendingDetections.withLock { $0 = RadioInbox() }
     firstUploadNoticeDeferredForSession = false
     sensingNavigationRequestID = nil
     if joinedEventCode != nil { recordDiagnostic(.lifecycle(.left)) }
@@ -3457,6 +3460,7 @@ final class SensingCoordinator: ObservableObject {
         extendRecordingPeriod(with: resolution)
       }
       guard !settlePeriodAndCheckExpiry() else { finishExpiredRecording(); return }
+      pendingDetections.withLock { $0.acceptsDetections = true }
       engine.joinAndStart(context)
       recordDiagnostic(.lifecycle(.joined))
       // The relay gate opens here, from the capability the gate just admitted,
@@ -3488,14 +3492,19 @@ final class SensingCoordinator: ObservableObject {
   private func stopRadioAtExpiry() {
     guard !stoppedAtExpiry else { return }
     stoppedAtExpiry = true
+    stopParticipantRelay()
+    // Barnard delivers CoreBluetooth events on the main queue and stops
+    // scanning and advertising synchronously. Include callbacks delivered
+    // by stop itself, then close the producer side under the enqueue lock.
     engine.stopAutomaticOperation()
+    pendingDetections.withLock { $0.acceptsDetections = false }
   }
 
   private func finishExpiredRecording() {
     guard settlePeriodAndCheckExpiry() else { return }
     stopRadioAtExpiry()
     guard !isLedgerLoading && !replayingDetections else { return }
-    if pendingDetections.withLock({ !$0.isEmpty }) {
+    if pendingDetections.withLock({ !$0.callbacks.isEmpty }) {
       drainRadioDetections()
       return
     }
@@ -3752,7 +3761,7 @@ final class SensingCoordinator: ObservableObject {
     // Both stop and reset end relay. Relay is a property of an active sensing
     // session, not of the engine's transport, so a reset that leaves scanning
     // running must still stop re-broadcasting.
-    stopParticipantRelay()
+    if !stoppedAtExpiry { stopParticipantRelay() }
     clearNearbyEventDiscovery()
     if stopEngine {
       discoveryOnlyScanOwned = false
@@ -3774,7 +3783,7 @@ final class SensingCoordinator: ObservableObject {
     if !keepingPeriod {
       clearRecordingPeriod()
       stoppedAtExpiry = false
-      pendingDetections.withLock { $0.removeAll() }
+      pendingDetections.withLock { $0 = RadioInbox() }
     }
     detectionSpan = nil
     if !keepingNavigationRequest { sensingNavigationRequestID = nil }
