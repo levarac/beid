@@ -197,6 +197,7 @@ final class NowNavigationUITests: XCTestCase {
     ]
 
     var failures: [String] = []
+    var defaultCodeLabel: CGRect?
     for (size, category) in sizes {
       for state in states {
         let mode = contentOnly ? "now-audit-content-only" : "now-audit"
@@ -332,6 +333,40 @@ final class NowNavigationUITests: XCTestCase {
               failures.append("\(name) — could not locate the status and timer")
             }
           }
+          // Keep the audit and the initial screenshot at the top of Now. At
+          // large sizes scroll only after checking the status and timer.
+          if state.name == "listening" {
+            let button = state.marker
+            let scroll = app.scrollViews["home.now"]
+            if size == "accessibility-xxxl" {
+              button.scrollToHittable(in: app, within: scroll)
+            }
+            button.assertHittable()
+            XCTAssertEqual(button.label, "Enter event code")
+            let label = app.staticTexts["ENTER EVENT CODE"]
+            label.assertExists()
+            let frame = label.frame
+            let visible = app.visibleScrollFrame(for: scroll.frame)
+            report["codeLabelFrame"] = NSCoder.string(for: frame)
+            report["codeButtonFrame"] = NSCoder.string(for: button.frame)
+            report["codeViewport"] = NSCoder.string(for: visible)
+            XCTAssertFalse(frame.isEmpty)
+            XCTAssertTrue(visible.contains(frame), "Code label \(frame) outside \(visible)")
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            if size == "default" {
+              defaultCodeLabel = frame
+            } else {
+              let original = try XCTUnwrap(defaultCodeLabel)
+              XCTAssertGreaterThan(frame.height, original.height)
+              let visibleAction = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+              visibleAction.name = "\(name)-action-screen"
+              visibleAction.lifetime = .keepAlways
+              activity.add(visibleAction)
+            }
+            button.tap()
+            app.navigationBars["Enter event code"].buttons["Cancel"].assertHittable()
+          }
           let attachment = XCTAttachment(
             data: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
             uniformTypeIdentifier: "public.json"
@@ -399,9 +434,11 @@ final class NowNavigationUITests: XCTestCase {
          (.textClipped, "bluetooth-off", "accessibility-xxxl", "Listening paused."):
       return "The Display/46 headline wraps vertically and displays every word and punctuation at both sizes."
     case (.textClipped, "listening", "default", "HOW SENSING WORKS"),
+         (.textClipped, "listening", "default", "ENTER EVENT CODE"),
          (.textClipped, "bluetooth-off", "default", "HOW SENSING WORKS"):
-      return "The entire help title and arrow fit on the default-size row."
+      return "Both text controls fit in full. The code label is measured before and after scaling, and both sizes open the sheet."
     case (.dynamicType, "listening", "default", "HOW SENSING WORKS"),
+         (.dynamicType, "listening", "default", "ENTER EVENT CODE"),
          (.dynamicType, "bluetooth-off", "default", "HOW SENSING WORKS"):
       return "The shared control uses Label/Mono 11 with a relative text style; its title grows and wraps at the largest size."
     case (.dynamicType, "listening", "default", "→"),
