@@ -17,6 +17,42 @@ import org.levarac.parallax.submission.restoreStoredObservation
 
 class WindowObservationAccumulatorTest {
     @Test
+    fun capacityAtOpenKeepsTheObservationAcrossRelaunch() = checkCapacity(Long.MAX_VALUE - 1)
+
+    @Test
+    fun capacityAtCloseKeepsTheObservationAcrossRelaunch() = checkCapacity(Long.MAX_VALUE - 2)
+
+    // The last legal revision triggers the same capacity rejection as an 8 MiB snapshot.
+    private fun checkCapacity(revision: Long) {
+        val directory = Files.createTempDirectory("window-capacity").toFile()
+        val ledgerFile = directory.resolve("ledger.snapshot")
+        val observations = directory.resolve("observations")
+        val empty = assertNotNull(createUnsentWindowLedger("000102030405060708090a0b0c0d0e0f").ledger)
+        ledgerFile.writeText(
+            org.levarac.beid.shared.report.encodeUnsentWindowLedgerSnapshot(empty)
+                .replace("revision\t0\n", "revision\t$revision\n"),
+        )
+        fun launch() = WindowObservationAccumulator(
+            context = { VECTOR_CONTEXT }, cryptography = VectorCryptography(),
+            ledgerStore = UnsentWindowLedgerStore(ledgerFile),
+            draftStore = WindowObservationDraftStore(directory.resolve("draft.snapshot")),
+            observationDirectory = observations, nowEpochSeconds = { 1_800_000_000.75 },
+            newWindowId = sequenceIds(), onWindowClosed = { error("No durable ledger close") },
+        )
+        val writer = launch()
+        writer.observe(6_000_000, RPID_ONE, REPORTER_RPID, recording = true)
+        writer.observe(6_000_000, RPID_TWO, REPORTER_RPID, recording = true)
+        val beforeClose = ledgerFile.readBytes()
+        writer.close()
+        val artifact = observations.listFiles().orEmpty().single()
+        val bytes = artifact.readBytes()
+        assertNotNull(restoreStoredObservation(bytes.toHex()))
+        launch().recoverAfterRelaunch()
+        assertContentEquals(beforeClose, ledgerFile.readBytes())
+        assertContentEquals(bytes, artifact.readBytes())
+    }
+
+    @Test
     fun boundaryClosesSignsAndDurablyWritesWithoutAUiObserver() {
         val directory = Files.createTempDirectory("window-accumulator").toFile()
         val ledgerFile = directory.resolve("ledger.snapshot")
