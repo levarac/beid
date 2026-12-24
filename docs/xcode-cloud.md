@@ -149,7 +149,7 @@ so back-to-back merges cancel the earlier `main` run — a run is guaranteed to
 *start* per merge, not to finish.
 
 The repository's authoritative statement of PR CI lane responsibilities is the
-[PR CI contract](../AGENTS.md#pr-ci); this section summarizes it for delivery
+[PR CI contract](delivery-ci.md#pr-ci); this section summarizes it for delivery
 readers and defers to it on any disagreement. The trigger list itself is pinned
 by `scripts/tests/test_pr_ci_ios_macos_triggers.py`, which runs in the
 Repository sanity job, so a silent return to per-push runs turns that check
@@ -364,7 +364,7 @@ iOS/native Swift paths remain outside the configured set.
 
 **This section is the source of truth for what has actually been measured about
 `DO_NOT_START_IF_ALL_FILES_MATCH`.** The *rule* for citing that behaviour in a
-merge record lives in the [PR CI / review-gate carve-out](../AGENTS.md#review-gate--suspended-as-of-2026-08-19),
+merge record lives in the [PR CI / review-gate carve-out](review-gate-suspended.md),
 which points here rather than restating the evidence. Rule and evidence are
 split because the rule is read on every merge and should stay short, while the
 evidence accretes an entry per observation.
@@ -569,7 +569,7 @@ The other two workflows:
 
   **Until it is fixed**, a code-only PR's green Ubuntu checks prove only the
   hosted jobs named in the repository's authoritative
-  [PR CI contract](../AGENTS.md#pr-ci). They do not prove that anything was
+  [PR CI contract](delivery-ci.md#pr-ci). They do not prove that anything was
   built or tested on macOS. Tracked as gh#93.
 - **Default** — the leftover initial-setup workflow. Disable-or-delete
   candidate; kept only until the maintainer rules on it.

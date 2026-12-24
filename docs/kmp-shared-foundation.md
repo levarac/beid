@@ -130,7 +130,7 @@ shared/
 - CoreBluetooth、Android permission、background lifecycle
 - Keychain、Keystore、保存場所、atomic file write、SQLite transaction などの保存機構
 - WalletConnect / Coinbase / MetaMask の UI と callback
-- Ethereum RPC transport、key retrieval、署名の実行、blob upload の実行
+- key retrieval、署名の実行、blob upload の実行
 - report envelope / bundle の canonical byte layout の決定（facilitator spec が唯一の正本）
 - SwiftUI / Compose の画面、navigation、platform 文言
 
@@ -304,7 +304,7 @@ link error が、この host の simulator に存在しない architecture を�
 
 ### GitHub-hosted Ubuntu
 
-現在の hosted job set と GitHub Actions / Xcode Cloud の分担は、repository の正本である [`AGENTS.md` の PR CI contract](../AGENTS.md#pr-ci) と実行定義 `.github/workflows/pr-ci.yml` を確認します。本書では task list を複製しません。KMP change は、上の local gate に加えてその PR CI contract を満たします。
+現在の hosted job set と GitHub Actions / Xcode Cloud の分担は、repository の正本である [`docs/delivery-ci.md` の PR CI contract](delivery-ci.md#pr-ci) と実行定義 `.github/workflows/pr-ci.yml` を確認します。本書では task list を複製しません。KMP change は、上の local gate に加えてその PR CI contract を満たします。
 
 toolchain は checkout だけから再現できるよう repo 内で pin します。Kotlin plugin version、Gradle wrapper と distribution checksum、CI の JDK version を暗黙の latest にしません。
 
@@ -348,7 +348,7 @@ source を先に開くと、reader は既に知った答えの確認資料とし
 
 ### path filter
 
-current PR CI の job set と lane 分担は [`AGENTS.md` の PR CI contract](../AGENTS.md#pr-ci) を正本とし、ここでは複製しません。path 上の要点は、`shared/**`、`android/settings.gradle.kts`、Gradle wrapper/plugin version、JDK selector の変更が module build の前提を変えることです。repository の GitHub Actions workflow は PR に path filter を設けていません。Xcode Cloud の自動 PR workflow でも `shared/**` は start condition の対象ですが、無言で欠落する既知事象があるため、実際に exact head に存在することまで確認します。
+current PR CI の job set と lane 分担は [`docs/delivery-ci.md` の PR CI contract](delivery-ci.md#pr-ci) を正本とし、ここでは複製しません。path 上の要点は、`shared/**`、`android/settings.gradle.kts`、Gradle wrapper/plugin version、JDK selector の変更が module build の前提を変えることです。repository の GitHub Actions workflow は PR に path filter を設けていません。Xcode Cloud の自動 PR workflow でも `shared/**` は start condition の対象ですが、無言で欠落する既知事象があるため、実際に exact head に存在することまで確認します。
 
 ## 7. build 成功を報告する時の証拠
 
@@ -478,7 +478,7 @@ source branch で通った結果を destination branch の証拠として使い�
 - [ ] native adapter に判断が残っていない
 - [ ] report の署名対象 payload と digest は shared が facilitator spec に従って作り、native signer は digest だけを受け取る
 - [ ] 相互確認数、window / time-band 集計、Contributor Proof 数値、anchor edge は shared output であり、native は表示だけを行う
-- [ ] Ethereum RPC transport は native、返却 bytes の decode / validation は shared に分かれている
+- [ ] HTTP transport は `iosMain` / `androidMain` に、返却 bytes の decode / validation は `commonMain` に分かれている
 - [ ] ledger snapshot codec は shared、保存場所と atomic write は native に分かれている
 - [ ] Barnard-shaped code を shared に置かず、境界確認を null / length / container shape に限定して semantic re-check を重複させていない
 - [ ] candidate scoring を含める場合、Issue #100 担当者の interface ACK が記録され、adoption / presentation を移していない

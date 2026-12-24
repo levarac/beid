@@ -241,7 +241,7 @@ UI/navigation evidence; they do not establish real-radio or device behavior.
 
 ## Localization
 
-Following the root `AGENTS.md` process, adapted for Android tooling: Android
+Following [`docs/localization-process.md`](../docs/localization-process.md), adapted for Android tooling: Android
 [string resources](https://developer.android.com/guide/topics/resources/string-resource)
 (`res/values*/strings.xml`) are this platform's equivalent of iOS's SwiftUI
 String Catalog. The target set is `en` only — owner decision 2026-08-21
@@ -271,7 +271,7 @@ partial translations safe.
 This is deliberate, not a placeholder pending emulator infrastructure:
 
 - CI's Android job (`.github/workflows/pr-ci.yml`, see the [PR CI
-  contract](../AGENTS.md#pr-ci)) only *runs* `:shared:testAndroidHostTest`,
+  contract](../docs/delivery-ci.md#pr-ci)) only *runs* `:shared:testAndroidHostTest`,
   `:app:testDebugUnitTest`, and `:app:assembleDebug` on Ubuntu — no emulator,
   no `connectedAndroidTest` step. It additionally *compiles* the instrumented
   source set via `:app:compileDebugAndroidTestKotlin`, which catches
@@ -368,5 +368,5 @@ as of 2026-08-19 — reverify before reusing if this doc is old):
   Robolectric-backed JVM tests, as described in "Testing" above; a passing
   JVM suite does not establish device or radio behavior. For the current
   hosted job set and the GitHub Actions / Xcode Cloud division, use the
-  repository's authoritative [PR CI contract](../AGENTS.md#pr-ci) together
+  repository's authoritative [PR CI contract](../docs/delivery-ci.md#pr-ci) together
   with its executable workflow, `.github/workflows/pr-ci.yml`.

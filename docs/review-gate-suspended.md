@@ -12,7 +12,7 @@ mergeable. A gate that is documented but never runs is worse than no gate,
 because it gets cited as though it were in force.
 
 For the current required checks, skip conditions, and merge queue
-requirements, see [AGENTS.md — PR CI](../AGENTS.md#pr-ci).
+requirements, see [Delivery / CI contract — PR CI](delivery-ci.md#pr-ci).
 
 Re-enable when either becomes true: a way to dispatch reviewers independently
 of the author exists, or a defect reaches a shipped path that an author's own

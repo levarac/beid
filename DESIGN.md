@@ -336,7 +336,7 @@ step. Onboarding and sensing MUST remain coherent without a wallet.
 > author's own review, rules 5–12 have only the author's own review, and
 > rule 13 alone is test-backed (below) — the independent-review gate
 > described later in this document is currently suspended repo-wide
-> (AGENTS.md).
+> (`docs/review-gate-suspended.md`).
 
 Rules 1–4 are lint-backed for their *common surface forms*
 (`.swiftlint.yml` catches the direct call-site patterns — roughly the 80%
@@ -2095,17 +2095,8 @@ and deliberately omitted empty sections are not empty-state layouts.
 > **Platform scope:** iOS-specific mechanism — Android counterpart named
 > per bullet below, verified 2026-09-07 directly against
 > `android/app/src/main/kotlin/org/levarac/beid/navigation/{Screen.kt,
-> AppNavHost.kt}` and `ui/screens/*.kt` — not against AGENTS.md's own
-> prose summary, which states it was last checked 2026-09-03 and warns its
-> own snapshot can go stale. It already has, in one respect: AGENTS.md
-> currently states Android has "six screens" (Welcome, Bluetooth
-> permission, Bluetooth off, Join event, Account, Records); the verified
-> current navigation graph has **nine** real destinations — those six plus
-> `ManualEventCode`, `TodaySummary`, and `RecordDetail` — none of which are
-> hidden or dead code (`AppNavHost.kt` wires all nine into `NavHost`). This
-> is not a claim this document is authorized to fix in AGENTS.md; it is
-> named here because §11 must describe Android's *current* shape
-> accurately, not repeat a prose summary that has already drifted.
+> AppNavHost.kt}` and `ui/screens/*.kt`. `AppNavHost.kt` is the source of
+> truth for the current list of screens.
 >
 > Direction note: this section states what each screen's current shape
 > *is*, not which platform's shape a future convergence would adopt. At
@@ -2950,14 +2941,13 @@ these screens offer no new wallet connection.
 > **Platform scope:** mixed, annotated per bullet. The voice/vocabulary/
 > forbidden-term/trust-model/error-formula/CTA-shape rules are
 > platform-neutral. The localization *mechanism* (String Catalog) is
-> iOS-specific — Android's counterpart is named below, worded like
-> AGENTS.md's `LocalizedStringKey`-never-`String` framing for Compose, per
-> this task's own brief. **This document does not restate which specific
+> iOS-specific — Android's counterpart is named below, worded like the
+> `LocalizedStringKey`-never-`String` rule of
+> `docs/localization-process.md`, for Compose. **This document does not restate which specific
 > locales are currently targeted** — that list has moved at least twice
-> (§C decision log shows the 2026-07-10 ratification; AGENTS.md's own
-> Localization Process section records further changes since) — see
-> AGENTS.md's Localization Process section for the current locale set
-> rather than treating any list repeated here as current.
+> (§C decision log shows the 2026-07-10 ratification) — see
+> `docs/localization-process.md` for the current locale set rather than
+> treating any list repeated here as current.
 >
 > **Flat 2b (2026-09-22):** every rule in this section stays, including
 > the forbidden vocabulary; this change only adds annotations. They bind
@@ -2966,7 +2956,7 @@ these screens offer no new wallet connection.
 Language model (Ken decision, 2026-07-10): the app's primary language is
 **English**, localized via String Catalogs to the confirmed locale set
 `en` (source) + `ja`, `zh-Hans`, `es`, `fr` — the full localization process
-lives in `AGENTS.md`.
+lives in `docs/localization-process.md`.
 
 > **Annotation 2026-09-22 (beid#627,
 > [D-627](docs/decisions/issue-627-flat-2b.md)).** The sentence above is
@@ -2988,19 +2978,19 @@ lives in `AGENTS.md`.
   (e.g. the Japanese equivalents of "mint"/"NFT" jargon are equally
   forbidden). **[Platform-neutral principle. Which locales this applies to
   is exactly the point this section's platform-scope note above declines
-  to restate — see AGENTS.md.]**
+  to restate — see `docs/localization-process.md`.]**
 - MUST: User-facing strings go through the String Catalog — no hardcoded
   display strings that bypass localization. **[Android counterpart:
   Android string resources (`res/values/strings.xml`) via
   `stringResource()`, never a hardcoded literal in a `Text()`/composable —
-  the same rule AGENTS.md's Localization Process states for
+  the same rule `docs/localization-process.md` states for
   `LocalizedStringKey`, worded for Compose. Verified consistent with
   current Android source: every user-facing string found in `ui/screens/`
   is resolved via `stringResource(R.string.*)`, none hardcoded (test tags
   are the one deliberate exception — `EventJoinScreenTestTags`'s own kdoc
   states test tags are not user-facing copy and so deliberately bypass the
   string catalog, mirroring this rule's own carve-out logic). One gap
-  worth naming, not fixing here: AGENTS.md's MUST rule requires
+  worth naming, not fixing here: that document's MUST rule requires
   design-system components to take `LocalizedStringKey`, never `String`,
   specifically so a genuinely dynamic runtime value can't be mistaken for
   copy. Every Android design-system component (`BeidBulletRow`,
@@ -3018,7 +3008,7 @@ lives in `AGENTS.md`.
   wins over internal jargon. Future translators: this is a deliberate,
   ratified choice, not an oversight. **[iOS-only as written today: Android
   has no Japanese string resources at all (the target locale set is
-  `en`-only per AGENTS.md) — this term mapping has no current Android
+  `en`-only per `docs/localization-process.md`) — this term mapping has no current Android
   application, not a missing port.]**
 
   > **Annotation 2026-09-22 (beid#627).** Stale while the target locale
@@ -3169,7 +3159,7 @@ Enforcement layers:
    a migration lands. Lint fixtures proving pass/fail behavior live in
    `lint-fixtures/` (see its README for the proof-run procedure).
    Hosted enforcement and lane ownership follow the repository's
-   authoritative [PR CI contract](AGENTS.md#pr-ci) and its executable
+   authoritative [PR CI contract](docs/delivery-ci.md#pr-ci) and its executable
    workflow, `.github/workflows/pr-ci.yml`; this document does not duplicate
    that job list.
 
@@ -3207,8 +3197,8 @@ Enforcement layers:
    §2). That means what actually happens per PR is not symmetric with
    "lint-level + review-level" on either platform, and it must not be
    described that way: this repository's independent-review gate is
-   currently **suspended repo-wide** (AGENTS.md's "Review gate — SUSPENDED
-   as of 2026-08-19" section) — a PR merges once CI is green, with no
+   currently **suspended repo-wide**
+   ([`docs/review-gate-suspended.md`](docs/review-gate-suspended.md)) — a PR merges once CI is green, with no
    independently dispatched reviewer required, on *either* platform.
    Stated plainly, per platform:
    - **iOS**: `scripts/lint.sh` (SwiftLint, items 1–4 and 8's cap) runs in
@@ -3221,7 +3211,7 @@ Enforcement layers:
    calls MUST/FORBIDDEN, checked by nobody but the person who wrote the
    code, is discovered when it's violated, not enforced beforehand — which
    is the exact failure shape beid#335/#339 exist to fix in the first
-   place. AGENTS.md's own stated reason for suspending the independent-
+   place. The stated reason for suspending the independent-
    review gate applies directly here, not as an outside argument: "A gate
    that is documented but never runs is worse than no gate, because it
    gets cited as though it were in force." A DESIGN.md that quietly reads

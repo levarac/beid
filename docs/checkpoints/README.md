@@ -1,14 +1,44 @@
 # Checkpoints — format, and the worked example that produced it
 
 This directory holds one checkpoint record per feature, named for the feature
-(`event-join-card.md`, and so on). The format and the pilot's standing are
-defined in `AGENTS.md` under "Cross-platform checkpoint". The trial is voluntary.
-A checkpoint is an optional review artifact.
+(`event-join-card.md`, and so on). A checkpoint is an optional review artifact
+and changes no merge requirement.
 
-This file is not itself a checkpoint. It is the worked example the format was
-derived from, kept because the format's least obvious rule — trace backward
-from the bound output, and ask where each input is *cleared* as well as
-written — only makes sense alongside the case that produced it.
+This file is not itself a checkpoint. It holds the format and the worked example
+the format was derived from, kept because the format's least obvious rule —
+trace backward from the bound output, and ask where each input is *cleared* as
+well as written — only makes sense alongside the case that produced it.
+
+## Format
+
+Write one field per product decision that the pull request changes.
+
+**Decision route.** The unit is the output that the screen uses, not the shared
+call. For each visible output that depends on the decision, name the field that
+the UI binds to, for example `NearbyEventCard.eventIdHex`. Then record, for each
+platform:
+
+- the expression that assigns it, with file and line;
+- every input of that expression that is **not** the return value of the shared
+  call;
+- for each such input, where it is written and where it is cleared. A difference
+  of this kind sits between one narrow write path and several broader clear
+  paths, so the place of the write alone does not show it.
+
+`unmatched conditions: none` says that the expression has no input other than
+the shared return value. Write `unknown` if you could not finish a trace. An
+answer at the level of the shared entry point ("native path, shared call,
+result") can be entirely true and still miss the difference.
+
+If the platforms reach the same decision by different shared entry points, trace
+both to their common source and list every condition that differs on the way. The
+reviewer does not decide which platform is right: record an unmatched condition
+as `owner ruling required`.
+
+The pull request description states the scope under the Both-OS feature rule; the
+checkpoint does not repeat it. Record the path of the checkpoint, its result and
+the exact head SHA in the pull request, not in the file, because committing a SHA
+changes the head. A later push voids the record.
 
 ---
 
@@ -22,7 +52,7 @@ express the defect; it does **not** claim the procedure found it, and no PR was
 gated on it.
 
 A standing, author-independent pre-merge review would satisfy re-enable
-condition 1 of "Review gate — SUSPENDED as of 2026-08-19" in `AGENTS.md`. The
+condition 1 of [the suspended review gate](../review-gate-suspended.md). The
 maintainer's decision on the independent-review gate is separate from approval
 of the voluntary checkpoint trial.
 
@@ -180,8 +210,8 @@ concluded "no divergence," because both traced *forward* from the shared call
 and stopped when the shared functions proved equivalent. The divergence is
 downstream of that, in native consumption.
 
-`AGENTS.md:242-243` already states the hazard: "Shared tests alone also do not
-prove that either app calls the shared implementation." Two reviewers walked
+`AGENTS.md` states the hazard under "Both-OS feature rule": passing tests in
+`shared/` do not show that an app uses the shared answer. Two reviewers walked
 into it anyway, within an hour, on the very issue about catching this class.
 That is why this field traces **backward from the observable** and demands
 *every* input, rather than forward from the shared entry point: forward-tracing
