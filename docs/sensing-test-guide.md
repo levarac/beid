@@ -82,7 +82,7 @@ cd tools/beid-lab-cli
 ## 4. Check mutual sensing
 
 1. Put the joined devices (two participating phones, or a phone and a participating Mac) near each other with Beid in the foreground, and wait a few minutes. Check each phone independently. One can record even if the other has yet to detect it. Stop sensing to finalize the local Record. A public mutual relation requires accepted observations in both directions in the same event, definition and time window.
-2. On each phone, check that a local Record appears after you stop and keep it. On the Mac, the JSON log should show lines for detected peers.
+2. On each phone that started recording, check that a local Record appears after you stop and keep it. On the Mac, the JSON log should show lines for detected peers.
 3. If nothing is detected, check in this order: every device joined the same event (the Event ID matches), Bluetooth is granted, Beid is in the foreground, and all devices run the same build.
 
 When you report a result, include the device combination, the build number, any error text, and the Mac log if one was used.
