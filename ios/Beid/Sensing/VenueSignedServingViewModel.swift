@@ -336,7 +336,25 @@ final class VenueSignedServingViewModel: ObservableObject {
   private var checkSavedPackOnOpenRequested = false
 
   @Published private(set) var hasUnsavedArtifact = false
-  @Published private(set) var didRequestBroadcast = false
+  /// The event of the started broadcast. It stays while a problem takes the
+  /// permit away, until the broadcast is stopped or another pack is loaded.
+  @Published private(set) var startedEventName: String? {
+    didSet { if showsFullScreen { fullScreenWasUsed = true } }
+  }
+
+  var didRequestBroadcast: Bool { startedEventName != nil }
+
+  /// The sheet sets this: its window is wide, and no scanner is in the way.
+  @Published var windowFitsFullScreen = false {
+    didSet { if showsFullScreen { fullScreenWasUsed = true } }
+  }
+  private var fullScreenWasUsed = false
+  private var shownScreens: Set<BroadcastScreen> = []
+  private var appearanceCount = 0
+
+  /// A started broadcast fills a wide window until it is stopped, also while
+  /// a problem interrupts it.
+  var showsFullScreen: Bool { windowFitsFullScreen && didRequestBroadcast }
 
   var savedPack: SavedPackRowState { store.savedPack }
 
@@ -527,7 +545,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     refreshFailure = nil
     currentPermitEnd = nil
     wantsBroadcasting = !requiresStartConfirmation
-    didRequestBroadcast = false
+    startedEventName = nil
     invalidate()
     abandonOperation()
     workflow = Workflow(artifact: artifact, receipt: nil, expectedCanonicalEventIdHex: expectedCanonicalEventIdHex, stage: stage)
@@ -806,6 +824,8 @@ final class VenueSignedServingViewModel: ObservableObject {
   func startBroadcasting() async {
     guard eligible, activeOperation == nil, let permit = preparedPermit else { return }
     guard case .ready = status else { return }
+    // Start is pressed in the sheet, so an earlier broadcast's full screen is gone.
+    fullScreenWasUsed = showsFullScreen
     wantsBroadcasting = true
     guard case .available(let now) = clock(), now >= permit.startAtUnixSeconds, now < permit.stopAtUnixSeconds else {
       await refresh()
@@ -820,7 +840,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     refreshFailure = nil
     currentPermitEnd = nil
     wantsBroadcasting = false
-    didRequestBroadcast = false
+    startedEventName = nil
     invalidate()
     abandonOperation()
     workflow = nil
@@ -835,6 +855,7 @@ final class VenueSignedServingViewModel: ObservableObject {
 
   /// The shortcut may be tapped after the previous destination ended.
   func requestSavedPackCheckOnOpen() {
+    if hiddenSince != nil { endSession() }
     guard canCheckOnOpen else { return }
     checkSavedPackOnOpenRequested = true
   }
@@ -845,6 +866,75 @@ final class VenueSignedServingViewModel: ObservableObject {
     checkSavedPackOnOpenRequested = false
     guard eligible, canCheckOnOpen, !Task.isCancelled else { return }
     await restoreFromStorage()
+  }
+
+  /// The two views of one broadcast.
+  enum BroadcastScreen { case sheet, fullScreen }
+
+  /// Returns whether this began the session. The sheet can also come back
+  /// from below the full screen, which begins nothing. A sheet that was opened
+  /// anew ends the session of the one that was left just before.
+  func sheetDidAppear(isNew: Bool, isForeground: Bool) -> Bool {
+    if isNew, screenIsOpen {
+      let checksSavedPack = checkSavedPackOnOpenRequested
+      endSession()
+      checkSavedPackOnOpenRequested = checksSavedPack
+    }
+    screenDidAppear(.sheet)
+    guard !screenIsOpen else { return false }
+    beginSession(isForeground: isForeground)
+    return true
+  }
+
+  func screenDidAppear(_ screen: BroadcastScreen) {
+    shownScreens.insert(screen)
+    appearanceCount += 1
+  }
+
+  /// Ends the session when the route was left, and returns whether it did.
+  ///
+  /// The session lasts as long as one of its screens is shown. Once a full
+  /// screen was asked for, one screen can leave before the other appears, in
+  /// any order, so then only `endIfHidden(since:)` ends it.
+  func screenDidDisappear(_ screen: BroadcastScreen) -> Bool {
+    shownScreens.remove(screen)
+    guard hiddenSince != nil, !fullScreenWasUsed else { return false }
+    endSession()
+    return true
+  }
+
+  /// How long the broadcast may go on without a screen. The change from one
+  /// screen to the other is over by then.
+  static let timeWithoutScreen: Duration = .seconds(2)
+
+  /// Ends the session at once or after `timeWithoutScreen`, whichever applies,
+  /// and calls `onEnd` when it did. When the other screen does not follow, the
+  /// route was left, and then no one could stop the broadcast.
+  @discardableResult
+  func screenDidDisappear(_ screen: BroadcastScreen, onEnd: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
+    if screenDidDisappear(screen) {
+      onEnd()
+      return nil
+    }
+    guard let period = hiddenSince else { return nil }
+    return Task {
+      try? await Task.sleep(for: Self.timeWithoutScreen)
+      if endIfHidden(since: period) { onEnd() }
+    }
+  }
+
+  /// Names the time without any screen that runs now. Nil while one is shown,
+  /// and before the first one is.
+  var hiddenSince: Int? {
+    screenIsOpen && appearanceCount > 0 && shownScreens.isEmpty ? appearanceCount : nil
+  }
+
+  /// Ends a session that no screen has shown since `period` was read, and
+  /// returns whether it did.
+  func endIfHidden(since period: Int) -> Bool {
+    guard hiddenSince == period else { return false }
+    endSession()
+    return true
   }
 
   func beginSession(isForeground: Bool) {
@@ -881,6 +971,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     sessionActive = false
     screenIsOpen = false
     screenIsActive = false
+    fullScreenWasUsed = false
     checkSavedPackOnOpenRequested = false
   }
 
@@ -1110,7 +1201,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     servingPermitIdentity = permit.identity
     installedRelayHopCount = permit.relayHopCount
     currentPermitEnd = permit.stopAtUnixSeconds
-    didRequestBroadcast = true
+    startedEventName = permit.displayName
     status = .serving(displayName: permit.displayName, stopAtUnixSeconds: permit.stopAtUnixSeconds)
     scheduleRenewal(now: installedAt)
 

@@ -927,7 +927,7 @@ spec §3.2; §0 records which styles were observed in Figma.
 
 | Library style | Family | Base size | Tracking | Line height | Role |
 | --- | --- | --- | --- | --- | --- |
-| Display/60 | Bricolage Grotesque ExtraBold | 60 | −2% | 100% | Home title "Events" |
+| Display/60 | Bricolage Grotesque ExtraBold | 60 | −2% | 100% | Home title "Events"; Now's state heading in a wide window (§11) |
 | Display/52 | 〃 | 52 | −2% | 100% | Onboarding titles (spec only; not observed in Figma, §0) |
 | Display/46 | 〃 | 46 | −1.5% | 100% | Screen titles (event name, Session 1, Report #2) |
 | Display/Number 40 | 〃 | 40 | −1% | auto | Sensing figures |
@@ -985,8 +985,10 @@ Flat 2b rules:
 - **Tabular figures (#629, 2026-09-23):** `Display/Number 40` only. Those
   are the digits that change while someone is watching them, and
   proportional digits make the figure jitter sideways as it counts. DM Mono
-  needs no such setting — it is already monospaced — and no other style
-  displays a live number.
+  needs no such setting: it is already monospaced. Two other live numbers
+  use tabular digits: the numbers of the large Sensing panel (beid#1160), and
+  the remaining time on the full-screen venue broadcast (§11, beid#1162),
+  `Display/52` with monospaced digits set at the call site.
 - **Language (owner decision 2026-09-22, settled item B in D-627):** the
   UI is English-only, so the three families having no Japanese glyphs is
   not a gap. This matches the existing locale policy — target locales are
@@ -1036,6 +1038,11 @@ and line heights are the ramp table above):
 | Label/Mono 10 tight | `labelMono10Tight` | 10 | `.caption2` |
 | Label/Mono 11 time | `labelMono11Time` | 11 | `.caption2` |
 | Label/Mono 13 value | `labelMono13Value` | 13 | `.footnote` |
+
+One style is not in the Library: `DS.Font.largeSensingNumber` (beid#1160), the
+two numbers in the large Sensing panel. It is Display/Number 40 at 52 points:
+the bundled 52-point cut, −1% tracking, line height auto, tabular digits,
+`.largeTitle`. iOS only.
 
 Tier 2 — the roles Views use. Names and call sites are unchanged from the
 superseded SF Pro ramp; #629 re-pointed them, so no View changed:
@@ -1188,8 +1195,18 @@ and `DS.Space.emptyBlockVertical` (40), the vertical padding of the
   **[Android counterpart: `BeidSpacing.*` — see §2 rule 3.]**
 - MUST: On state screens in compact width, full-width primary CTAs sit at
   the bottom with horizontal padding `DS.Space.pageMargin` (the pattern in
-  `WelcomeView` and `SignalLostView`). Sheets, regular-
-  width layouts, and secondary actions MAY deviate with a stated reason.
+  `WelcomeView` and `BluetoothDeniedView`). In a regular-width window,
+  Welcome and Bluetooth denied stand their text and CTA together as one group
+  centered from top to bottom (`DS.Space.l` between the last text and the CTA,
+  never more than 48 points) when both fit without scrolling. When they do not
+  (short windows, large text sizes) the CTA stays fixed at the bottom edge and
+  the text scrolls above it, with the spacing the screen had before at its
+  ends. `BeidFootedScroll` makes the choice by comparing the content's natural
+  height (measured on a copy of the content, which depends only on the width)
+  plus the gap and the CTA, with their real margins, against the height on
+  offer, so it cannot flip back and forth. The CTA keeps its identity and
+  action across the change (beid#1161). Sheets, other regular-width layouts, and secondary
+  actions MAY deviate with a stated reason.
   **[Android counterpart: verified in `WelcomeScreen`/`BluetoothOffScreen`
   — both use `BeidScreen`'s `footer` slot with `BeidSpacing.pageMargin`
   horizontal padding, matching this pattern. Android is phone-only today
@@ -1239,8 +1256,11 @@ and [ArrangementView documentation](https://developer.apple.com/documentation/sw
   with explicit selection, compact-column behavior and detail-path ownership.
   Selecting a different Record clears the old detail path; resizing preserves
   an intentional selection, scroll anchor, sheet and its inner navigation path.
-  With saved Records, no selection means a selection prompt, never implicit
-  newest-Record selection. With none, the empty state is the only message.
+  In regular width the newest Record, the first in the list, is open from the
+  start; in By event it is that Record's event. What the person opened stays
+  open, and after they close it the selection prompt stays until they come
+  back to the tab (§11). Compact width starts with the list. With no Records,
+  the empty state is the only message.
 - MUST: Keep Stop outside scrolling content and accessible at every supported
   size. Stop and other essential actions MUST NOT exist only in a secondary
   pane: `ArrangementView` can hide that pane in closed Duo landscape. Lay out
@@ -1262,7 +1282,9 @@ and [ArrangementView documentation](https://developer.apple.com/documentation/sw
   iOS 26. Toolbar actions use meaningful labels and symbols;
   the Records grouping action must not take the system overflow ellipsis.
 - MUST: Keep sheets as sheets and preserve their presentation owner and path
-  while their size changes. Account and event-code entry use form sizing
+  while their size changes. One exception: a running venue broadcast covers a
+  regular-width window (§11, beid#1162), and its sheet stays open underneath.
+  Account and event-code entry use form sizing
   (`presentationSizing(.form)`) on every supported OS version. The scanner may
   use page sizing. Verify keyboard avoidance and accessibility text.
 - MUST: A resize must preserve the live session and Record identity, advancing
@@ -1320,7 +1342,9 @@ static Figma geometry when fitting the available space or preserving actions.
 - The live-session panel on Now and Sensing is an `ink` card, radius 20
   (#635, #883). Both panels use Title/19 for the event name. Sensing's
   radar fits inside its padded bounds; the 240pt field preserves the graph's
-  proportions and leaves room for measurements. Saved Record content also
+  proportions and leaves room for measurements. In a window with room in both
+  directions Sensing's panel is wider and its field is 312pt (§11, "Size of
+  the Sensing panel"). Saved Record content also
   keeps a bounded ink card on the light page; a refused join uses the light
   page palette.
   Content can scroll at large Dynamic Type sizes without covering Stop.
@@ -1564,7 +1588,7 @@ damping and response (`DS.Motion`), not fixed-duration curves.
 | `DS.Motion.entrance` | spring, response 0.5, damping 0.85 | Content entering (event card in `EventFoundView`) |
 | `DS.Motion.proofResolve` | spring, response 0.6, damping 0.8 | Proof seal ceremony |
 | `DS.Motion.sensingPulsePeriod` | 1.8 s | One radar pulse cycle in `SensingView` |
-| `DS.Motion.screenTransition` | spring, response 0.36, damping 1.0 | Root screen switches (`RootView`) and scan-flow phase switches (`ScanFlowView`) |
+| `DS.Motion.screenTransition` | spring, response 0.36, damping 1.0 | Root screen switches (`RootView`; in regular width Home appears at once, #1155) and scan-flow phase switches (`ScanFlowView`) |
 
 `DS.Motion.screenTransition` is `BeidDesign.Animation.soft` moved into
 `DS` unchanged by #628 (2026-09-23); #657 later corrected its damping to
@@ -2420,7 +2444,7 @@ decision. Each line names its tracking issue, or says none.
   records the constraints a future rescue-path screen must follow.
 - Tap-a-dot on the radar and the window bars (09b): neither has a tap
   action (`ios/Beid/Views/SensingRadarView.swift`,
-  `ios/Beid/Views/SensingView.swift:929-1039`). Tracking issue: none.
+  `SensingWindowBars` in `ios/Beid/Views/SensingView.swift`). Tracking issue: none.
 - Contributor and named records: the app shows one "Record". Tracking
   issues: beid#82 and dispatch#28.
 - Live Activity during sensing: the app uses no ActivityKit. Tracking
@@ -2437,30 +2461,47 @@ owners. Caps bound readable content; they do not force a pane count.
 | Screen / surface | Regular-width plan | Compact / fit and continuity requirements |
 | --- | --- | --- |
 | Tabs and shell | Two system tabs; retain platform bar placement | Legacy `tabItem` shell; no extra sidebar |
-| Now, standby and nearby events | Content within 960 pt; nearby cards use computed columns; joined card may arrange its contents side by side | Account for gutters; an adaptive minimum alone does not guarantee an even column count; preserve card order and live session |
-| Sensing / recording | Radar and caption beside live facts when both panes fit inside the ink panel after insets and gutter. On iOS 27.1+, use a horizontal `ArrangementView` with the panel header fixed only when the window height fits the measured header, the panes and a supporting viewport that shows guidance and one whole control; otherwise, and on earlier versions, place the panes with `AnyLayout` in the shared scroll view. Stop stays outside the arrangement and scrolling content. | Compact widths, insufficient pane width and accessibility text stack the content in one scroll view. The compact outer display keeps both panes' content in the stack. |
+| Now, every state | One group of at most 600 pt in the middle of the screen, with text left-aligned inside it and a larger heading; nearby cards use computed columns; joined card may arrange its contents side by side | The leading column stays in compact width and at accessibility sizes. A group taller than the visible area starts at the top and scrolls. Account for gutters; preserve card order and live session |
+| Sensing / recording | Radar and caption beside live facts when both panes fit inside the ink panel after insets and gutter. On iOS 27.1+, use a horizontal `ArrangementView` with the panel header fixed only when the window height fits the measured header, the panes and a supporting viewport that shows guidance and one whole control; otherwise, and on earlier versions, place the panes with `AnyLayout` in the shared scroll view. Stop stays outside the arrangement and scrolling content. The panel has two sizes, chosen from the width and height above Stop (see "Size of the Sensing panel" below). | Compact widths, insufficient pane width and accessibility text stack the content in one scroll view. The compact outer display keeps both panes' content in the stack. |
 | Stop confirmation | System alert on the same live session | Remains open across resize; Cancel continues that session; explicit Stop finalizes once |
 | Sealed Record / Record saved / collected | Sigil and facts side by side when they fit; essential CTA remains accessible independently of the secondary pane | Tall/narrow layouts use the readable 600-point column |
 | Records, All records / By event | One balanced `NavigationSplitView`; same grid/list in its primary pane, selected content in detail | Computed columns, one at AX sizes; explicit compact navigation; grouping stays with its content |
 | Records empty | Existing empty block centered in the detail pane, with no other message. The primary pane keeps the title, grouping menu and Account | The empty block moves to the list, which is then the only pane; no selection prompt at any width |
-| Records, no selection | Shared selection prompt in detail | Do not auto-select a Record; preserve an existing intentional selection |
+| Records, nothing opened by the person | The newest Record, or its event in By event, is open in detail and marked in the list. After the person closes it, the shared selection prompt until they come back to the tab | The list; widening opens the newest Record unless the person opened or closed one on this visit. A Record the person opened is preserved |
 | Record / Event detail | Selected detail in a detail-owned `NavigationStack`, leading-aligned within 600 pt | Preserve Record/Event identity; clear nested path only when selection changes |
 | Session / observation / report detail | Push within the selected detail's stack, readable 600-point content | Preserve nested path across collapse and expansion |
-| Welcome, Bluetooth permission/off/denied | Centered 600-point state column with CTA inside the column | Compact body scrolls above pinned CTA; verify short windows and AX text |
+| Welcome, Bluetooth permission/off/denied | Centered 600-point state column. Permission and off keep the CTA inside the column. Welcome and denied stand text and CTA together as one centered group when both fit without scrolling, and otherwise pin the CTA at the bottom edge with the text scrolling above it (#1161) | Compact body scrolls above pinned CTA; verify short windows and AX text |
 | Signal lost, Can't join | Readable state content with accessible recovery action | Keep recovery semantics; the existing 220-point heading cap belongs to **Can't join**, not live Sensing; changing it is a separate visible-layout slice |
 | Clock notice | Keep the system alert and its pending-join owner | Preserve the alert and recovery action across resizing |
 | Account, Organizer tools, About sensing, Share diagnostics | Form-sized sheet, same navigation stack, readable rows within 600 pt | Keep modal and nested route; preserve ink treatment and standard dismissal |
 | Privacy policy | Keep the existing external link and system browser presentation | The link is not a native sheet destination; retain the return path to Account |
 | Event-code entry | Form-sized sheet with field and CTA in one keyboard-safe column | Keep entry and validation state; standard cancel action |
-| Venue broadcast / signed serving (#1043) | One readable column inside the form sheet, including on iPad. Keep the verified event, current broadcast permit end, remaining time and reported Bluetooth state before Scan/Paste and technical details. | Keep the same order on iPhone and after rotation or text resizing. The primary action stays outside the scroll view when a pack is checked or a broadcast is requested. |
+| Venue broadcast, setting up (#1043) | One readable column inside the form sheet, including on iPad. Keep the verified event, current broadcast permit end, remaining time and reported Bluetooth state before Scan/Paste and technical details. | Keep the same order on iPhone and after rotation or text resizing. The primary action stays outside the scroll view when a pack is checked or a broadcast is requested. |
+| Venue broadcast, started (#1162) | The whole screen shows the event name, the remaining time or the problem, the reported Bluetooth state and Stop broadcasting; see below | The sheet of the row above. Resizing changes between the two and neither starts nor ends the broadcast |
 | Venue link scanner | Page-sized sheet where supported (not when stacked on the Account form; see below); aspect-fit preview with reserved-region-aware reticle where supported | Keep scanner lifecycle and dismissal across resize; hardware camera checks remain separate |
 
 **Current implementation corrections (baseline `691c9501`).** Records uses
 two flexible columns, or **one at accessibility sizes**, and 24-point
 `DS.Space.l` gutters. Neither grid-minimum token is currently consumed.
-Records uses the 680-point cap listed in §17 A; Now uses 960 and state
-content 600. The permission screen's 440-point literal and Can't join's
-220-point heading cap remain unchanged by the continuity-only slice.
+Records uses the 680-point cap listed in §17 A; state content uses 600, and so
+does Now's centered group, while Now at accessibility sizes keeps 960. The
+permission screen's 440-point literal and Can't join's 220-point heading cap remain unchanged by the continuity-only slice.
+
+**Now in a wide window (#1159).** In the regular horizontal size class, except
+at accessibility text sizes, everything on Now is one group in all of its
+states: listening, not found yet, events found, joining and sensing, and
+finished. The group is at most `DS.Layout.stateContentMaxWidth` (600) wide,
+inside 20-point margins, and centered from left to right. It is also centered
+from top to bottom in the area between the bars while it fits there; a taller
+group starts at the top and scrolls. Notices above the heading belong to the
+group. Text stays left-aligned inside it, and panels and buttons span its
+width, so elapsed time and status lines that change their width move nothing.
+The state heading uses `display60` instead of `display46` at every text size, so
+a larger text size never makes it smaller. Compact width and
+accessibility text sizes keep the leading column: 16-point margins and no cap in
+compact width, 20-point margins and a 960-point cap (600 after Stop) at
+accessibility sizes in regular width. Both arrangements are values of one
+layout, so a resize keeps the views, the session and any open sheet.
 
 **Now and Record saved (#894, #1154).** Now places all nearby cards in one
 grid of equal columns computed from the width offered to the
@@ -2470,15 +2511,45 @@ at accessibility sizes. The first card takes the first cell and the others
 follow in their original order, filling a row before the next one starts. In
 one column the ALSO NEARBY heading stands between the first card and the
 others; with two or more columns it is omitted, because all cards are equal
-choices under "Choose your event to join." After Stop, Now's completion content
-(saved Record or Sensing stopped) stays in the leading 600-point readable
-column in regular width. Record saved places the 300-point Sigil beside the
+choices under "Choose your event to join." The centered group holds two columns.
+There a last row with fewer cards than columns is centered and its cards keep
+the column width, and a single card spans the group, like the cards of the other
+states. After Stop, Now's completion content (saved Record or Sensing stopped)
+fills the centered group. Record saved places the 300-point Sigil beside the
 facts (window bars, metrics and the completion note) when it has regular
 width and its ink panel, capped at 960 points, holds the Sigil, the gutter and
 a 260-point facts column scaled with Dynamic Type. Otherwise it keeps the
 stacked 600-point column. One `AnyLayout` switches the arrangement so both
 views keep their identity, and Done stays in the navigation bar outside
 either pane. The live joined panel on Now is unchanged.
+
+**Size of the Sensing panel (#1160).** An iPad often stands on a table during an
+event, further from the eyes than a phone. The live panel therefore has two
+sizes, chosen by `SensingPanelSize.resolve` from the size class and the space
+above Stop, never from the device or the orientation:
+
+| Size | When | Panel width | Radar field | Numbers |
+| --- | --- | --- | --- | --- |
+| Large | Regular width, at least 744 points wide and at least 700 points high | 696 | 312 | 52 |
+| Standard | Every other window | up to 552 in regular width; window width less 48 in compact | up to 240 | 40 |
+
+The width is the large panel with its two 24-point page margins. The height
+holds, at the default text size, a heading on two lines with a venue, the large
+panes, and guidance with one whole control below the panel. Both thresholds are
+fixed values, so the size cannot depend on content that the size changes. Panel,
+radar and numbers change together in one step and by at least 25 percent; the
+radar drawing scales with its field and keeps its meaning. A full-screen
+13-inch iPad gets the large panel in both orientations and iPad mini only in
+portrait; in landscape iPad mini has too little height. In every regular-width
+window all text in the panel is at least 11 points at the default text size:
+captions and metric labels use Label/Mono 11, the times below the window bars
+Label/Mono 11 time. Compact width keeps Label/Mono 10 and 10 tight. Text keeps
+scaling with Dynamic Type in both sizes; at accessibility sizes the panes stack
+and scroll above Stop. A number wider than half of the large facts pane, such as
+an elapsed time of 100 minutes, keeps its size and takes the space from the
+other number. The guidance and
+controls below the panel keep the readable width of the Stop button. The live
+panel on Now and the panel of Record saved are unchanged.
 
 **Open row and By event rows in Records (#1153).** While the list and the
 detail stand side by side, the row whose Record or event is open has a mark in
@@ -2495,6 +2566,45 @@ VoiceOver does not read. The text sits beside the Sigil while at least
 for it, and moves below the Sigil otherwise; the arrow stays at the trailing
 edge in both arrangements.
 
+**The newest Record opens beside the list (#1158).** While the list and the
+detail stand side by side, the app opens the first Record in the list, or its
+event in By event, until the person opens or closes one. A newly saved Record
+takes the place of one the app opened, never of one the person opened. Going on
+to a page inside the open Record, or choosing Rejoin in the open event, counts
+as opening it. A Record the person opened stays through resizing, a grouping
+change and a visit to Now, unless they had gone back from it to a list that
+fills the window before they left the tab. After the close button the prompt
+stays, also through resizing, until the person comes back to the tab. Narrowing
+shows the list unless the person had opened the Record. The automatic opening
+pushes nothing and MUST NOT move VoiceOver focus. Compact width, including
+iPhone, is unchanged, and so is Android, whose Records have no side-by-side
+layout.
+
+**Venue broadcast on the whole screen (#1162).** Staff read an unattended iPad
+from a few meters away. From Start until Stop, also while a problem interrupts
+the broadcast, a window of regular width shows a `fullScreenCover` over the
+Account sheet. The sheet and its view model stay below it. The session lasts as
+long as one of the two is shown. Their change may happen in any order, so once
+the session has asked for the full screen it ends when neither has been shown
+for two seconds, or when the route is opened again; before that, leaving the
+sheet ends it at once. The width
+is the window's, passed on by the view that presents Account, because a form
+sheet reports a compact width to its content. The event name uses `Display/60`,
+the remaining time `Display/52`, and the Bluetooth state `Display/Address 34`,
+all at least twice their size in the sheet and leading-aligned within 960
+points. The name wraps and is never cut off; the content is centered vertically
+and scrolls only when it does not fit. A problem has the text of the sheet: its
+title takes the place and the style of the remaining time, and its explanation
+the style of the Bluetooth state. Not saved and Pack refresh failed do not
+interrupt the broadcast, so they stand in that style below the remaining time
+and the Bluetooth state. Stop broadcasting stays below the scrolling content,
+asks for no confirmation as in the sheet, and is the only control that ends the
+broadcast. Check again appears where the sheet shows it for an interrupted
+broadcast. After a problem that ended the broadcast, loading a pack needs Stop
+first. A swipe or a tap elsewhere closes nothing. VoiceOver meets the event
+name first and does not announce the remaining time by itself. Technical
+details, Scan, Paste and Check for pack update stay in the sheet.
+
 **Sheets and state screens (#894).** Account, the event-code sheet
 from Now and Welcome's About sensing sheet use
 `presentationSizing(.form)`. Compact
@@ -2505,9 +2615,12 @@ Account. On iPadOS 27.0 a sheet stacked on that form keeps the form size even
 when page sizing is requested (measured on a 13-inch iPad in portrait: 580
 points, against 928 for a page-sized sheet presented from the app root), so
 the scanner uses the form size until its presentation owner changes.
-Bluetooth denied now scrolls its text above the pinned Open Settings action
-inside the same 600-point column, as Welcome does, so the action stays in the
-window at accessibility sizes and in short windows. Its hero heading allows
+Bluetooth denied scrolls its text above the Open Settings action inside the
+same 600-point column, as Welcome does, so the action stays in the window at
+accessibility sizes and in short windows. In a regular-width window where the
+text and the action fit without scrolling, both screens stand them together
+as one group centered from top to bottom, `DS.Space.l` apart (#1161);
+compact windows keep the action at the bottom edge. Its hero heading allows
 up to three lines and then scales down (to half size at most, with
 tightening) instead of breaking inside a word, so "Bluetooth" stays whole at
 the largest text size; no other screen uses that heading. Bluetooth permission
@@ -3229,13 +3342,15 @@ Enforcement layers:
    above asks for. iOS only — Android is out of scope for beid#652, so
    nothing of this kind exists there.
 
-Known pre-existing lint debt is the exact five-entry set recorded in
+Known pre-existing lint debt is the exact four-entry set recorded in
 `lint/baseline.template.json`, all in `ios/Beid/DesignSystem.swift` at the
 last verification point. #628 shrank it from eight: it removed
 `BeidDesign`'s `soft` animation by moving its value into
 `DS.Motion.screenTransition`, and dropped two entries
 (`HStack(spacing: 12) {` and `.font(.body.weight(.semibold))`) that were
-already stale before #628 — neither text was in `DesignSystem.swift`. The
+already stale before #628 — neither text was in `DesignSystem.swift`.
+beid#1161 dropped the entry for the 28-point padding below `BeidScreen`'s
+footer: the padding is the same, now written with spacing tokens. The
 screen-level phase-2 migration has landed; do not describe every screen
 as scaffold debt or use the baseline as permission to add another
 violation. **[iOS-only as written: Android has
@@ -3287,7 +3402,9 @@ to.]**
 | `radius.card` | `DS.Radius.card` | 16 pt | Cards |
 | `radius.emptyBlock` | `DS.Radius.emptyBlock` | 16 pt | `Block/Empty` frame |
 | `radius.nowCard` | `DS.Radius.nowCard` | 20 pt | The now-sensing `ink` card on Home (#635) |
-| `layout.state.content.maxWidth` | `DS.Layout.stateContentMaxWidth` | 600 pt | Readable state-screen and CTA width in regular size classes |
+| `layout.state.content.maxWidth` | `DS.Layout.stateContentMaxWidth` | 600 pt | Readable state-screen and CTA width in regular size classes; Now's centered group |
+| `layout.sensing.large.width` | `DS.Layout.largeSensingColumnWidth` | 744 pt | Column of the large Sensing panel (696 plus page margins) and the least window width at which the panel grows (#1160) |
+| `layout.sensing.large.minHeight` | `DS.Layout.largeSensingMinimumHeight` | 700 pt | Least height above Stop at which the Sensing panel grows (#1160) |
 | `layout.collection.content.maxWidth` | `DS.Layout.collectionContentMaxWidth` | 960 pt | Maximum collection width in regular size classes |
 | `layout.records.content.maxWidth` | `DS.Layout.recordsContentMaxWidth` | 680 pt | Current Records content cap in regular size classes |
 | `layout.grid.card.minimum.regular` | `DS.Layout.regularGridCardMinimumWidth` | 260 pt | Defined but unused; adaptive Records slice must adopt or retire explicitly |
@@ -3310,6 +3427,7 @@ to.]**
 | `size.step.badge` | `DS.Size.stepBadge` | 28 pt | `BeidNumberedStepList` index badge (from `BeidDesign`) |
 | `size.radar.field` | `DS.Size.radarField` | 362 pt | Flat 2b 05 sensing graph frame; also read by the interim `SensingView` pulse until integration |
 | `size.radar.field.compact` | `DS.Size.liveSessionRadarField` | 240 pt | Compact radar field inside the bounded live-session panel (beid#883); radar geometry still scales from the 362 pt field |
+| `size.radar.field.large` | `DS.Size.liveSessionRadarFieldLarge` | 312 pt | Radar field in the large Sensing panel (#1160); same geometry, scaled from the 362 pt field |
 | `size.radar.rings` | `DS.Size.radarRingInner` / `radarRingMiddle` / `radarRingOuter` | 133.22 / 233.12 / 333.04 pt | Three circle path diameters measured from the 05 graph SVG |
 | `size.radar.core` | `DS.Size.radarCore` | 38 pt | White centre disc in the 05 sensing graph |
 | `size.radar.coreSeparation` | `DS.Size.radarCoreSeparation` | 48 pt | Ink separation around the white centre disc |
@@ -3460,7 +3578,12 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-11 | **Shipped 1.1 differs from the screen specification on purpose** (maintainer decision): where the 1.1 app and the 1.1 screen specification disagree, the shipped behavior is the intended one. Design adjustments are made in code and recorded in this file; the specification follows later. Recorded: the Account sheet's `.large` detent and the one-step "Stop sensing?" alert (§11), no separate frame 07 after Stop, with Now carrying `View record` and `WHAT WE SEND` (§11), the Welcome subtitle "Nearby devices say hello…" (§15), `ReportDetailView` kept as the report-only fallback (§11). The organizer tile is out of scope, and the wallet set is out until 2.0. The specification's items that the app does not build are listed in §11, "Screen-specification items not in 1.1" | Adopted — maintainer decision |
 | 2026-12-11 | **Record created mark** (maintainer decision): once the first device is heard and the session's Record is stored, Now and Sensing details say "RECORD CREATED" and that anything more adds to it, so a person who sees only one device knows the Record already exists and that stopping is fine. The claim stops at devices having observed each other; it does not change with the count and has no goal or progress. The gate is `SensingCoordinator.currentRecordIsStored` (persisted Record, not the recording phase). Now gains one `checkmark.circle.fill` row (a second narrow exception to §12's no-icons rule, with an opacity-only entrance and none under Reduce Motion); Sensing details are text only. The instruction "Stay nearby. Keep the app open." becomes "You can stop or keep sensing." once the Record exists, with its reason sentence unchanged. The accessibility rule in §13 that quoted a cumulative recording sentence for VoiceOver is trimmed to its principle: the sentence was not in the code and used words §15 forbids | Adopted — maintainer decision |
 | 2026-12-14 | **By-event row at iPad accessibility sizes**: stack the Sigil above the full-width event title, followed by the session caption and action. Keep the regular-size layout and the iPhone row unchanged. **Superseded (2026-12-23, beid#1153):** the row's available width and text size choose the arrangement on every device | Adopted |
+| 2026-12-23 | **Welcome and Bluetooth denied on iPad** (beid#1161): in a regular-width window where the text and the button fit without scrolling, they stand together as one centered group with at most 48 points between the last text and the button; otherwise (short windows, large text) the button stays fixed at the bottom edge and the text scrolls above it. Compact windows are unchanged. This supersedes §11's "pinned at every width" wording for these two screens (Sheets and state screens, #894) and §7's bottom-edge rule at regular width. No new token. | Adopted |
 | 2026-12-23 | **Records on iPad shows what is open** (beid#1153): the open row is marked in both groupings, an empty Records shows one message, and By event rows drop the record count, which is always 1 in 1.1, gain vertical space and choose their arrangement by width and text size (§11). No new color | Adopted |
+| 2026-12-23 | **Records opens the newest Record beside the list** (beid#1158): in regular width the first Record in the list, or its event in By event, is open from the start; what the person opened or closed comes first (§7, §11). Supersedes the #894 rule in §7 and the §11 table that Records never selects the newest Record by itself. Compact width still starts with the list | Adopted |
+| 2026-12-23 | **Now is one centered group in a wide window** (beid#1159): in regular width, except at accessibility text sizes, all of Now's states are one group of at most 600 points in the middle of the screen, with left-aligned text (§11). The heading uses `display60` in regular width at every text size. **Supersedes** Now's leading column of at most 960 points, and 600 after Stop, from beid#894 in regular width. Two columns were considered and dropped: first-time visitors need one line to read from top to bottom, and the sensing screen is centered too | Adopted |
+| 2026-12-23 | **Sensing panel in two sizes** (beid#1160): with at least 744 points of width and 700 points of height above Stop, the live panel is 696 points wide with a 312-point radar and 52-point numbers; text in it is at least 11 points in every regular-width window (§11). For the live Sensing panel this supersedes the 600-point column, and for its large size the 240-point radar of the 2026-11-24 row "Bounded live-session panels". Compact width is unchanged | Adopted |
+| 2026-12-23 | **A started venue broadcast covers a wide window** (beid#1162): the event, the remaining time or the problem, the Bluetooth state and Stop broadcasting fill the screen in existing Display styles (§11). Setting up stays in the sheet, and compact windows keep it throughout. Supersedes the #1043 rule that Venue broadcast stays inside the form sheet on iPad while it broadcasts. No new token | Adopted |
 | 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 | 2026-12-24 | **Android keeps the screen on during a session** (beid#975): from joining until Stop the screen does not turn off by itself, because Android may stop sensing without it. The venue device screen is an exception. iOS goes on sensing in the background and lets the screen turn off. This ends when Android has a foreground service | Adopted |

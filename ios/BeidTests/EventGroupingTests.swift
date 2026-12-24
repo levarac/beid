@@ -261,3 +261,106 @@ final class EventGroupingTests: XCTestCase {
     XCTAssertTrue(EventGrouping.pastEvents(from: []).isEmpty)
   }
 }
+
+/// beid#1158: which record stands open in Records. The app opens the newest
+/// one beside the list; what the person opened or closed comes first.
+final class RecordsOpeningTests: XCTestCase {
+  private let newest = UUID()
+  private let middle = UUID()
+  private let oldest = UUID()
+  private var records: [UUID] { [newest, middle, oldest] }
+
+  func testNewestRecordIsOpenOnlyBesideTheList() {
+    let opening = RecordsOpening()
+    XCTAssertEqual(item(opening, wide: true), .record(newest))
+    XCTAssertNil(item(opening, wide: false), "A window with one side starts with the list")
+    XCTAssertEqual(item(opening, .byEvent, wide: true), .event(newest))
+    XCTAssertNil(item(opening, .byEvent, wide: false))
+  }
+
+  func testNothingIsOpenWithoutRecords() {
+    XCTAssertNil(item(RecordsOpening(), in: [], wide: true))
+    var opened = RecordsOpening()
+    opened.open(.record(middle))
+    XCTAssertNil(item(opened, in: [], wide: true))
+  }
+
+  func testNewlySavedRecordTakesThePlaceOfTheOneTheAppOpened() {
+    let opening = RecordsOpening()
+    let saved = UUID()
+    XCTAssertEqual(item(opening, in: [saved] + records, wide: true), .record(saved))
+    XCTAssertEqual(item(opening, .byEvent, in: [saved] + records, wide: true), .event(saved))
+  }
+
+  func testRecordThePersonOpenedOutlastsEveryOtherChange() {
+    for opened in [RecordsOpening.Item.record(middle), .event(middle)] {
+      var opening = RecordsOpening()
+      opening.open(opened)
+      for grouping in [RecordsOpening.Grouping.allRecords, .byEvent] {
+        XCTAssertEqual(item(opening, grouping, wide: true), opened)
+        XCTAssertEqual(item(opening, grouping, wide: false), opened)
+        XCTAssertEqual(item(opening, grouping, in: [UUID()] + records, wide: true), opened)
+      }
+      opening.leaveTab(showsOnlyList: false)
+      XCTAssertEqual(item(opening, wide: true), opened, "Visiting Now must not change it")
+    }
+  }
+
+  /// Going on inside the newest record opens it a second time, as the person.
+  func testOpeningTheRecordTheAppHadOpenedKeepsItWhenAnotherIsSaved() {
+    var opening = RecordsOpening()
+    XCTAssertTrue(opening.isLeftToApp)
+    opening.open(.record(newest))
+    XCTAssertFalse(opening.isLeftToApp)
+    XCTAssertEqual(item(opening, in: [UUID()] + records, wide: true), .record(newest))
+    XCTAssertEqual(item(opening, .byEvent, wide: true), .record(newest))
+  }
+
+  func testClosingKeepsEverythingClosedUntilTheTabIsLeft() {
+    var opening = RecordsOpening()
+    opening.close()
+    for grouping in [RecordsOpening.Grouping.allRecords, .byEvent] {
+      XCTAssertNil(item(opening, grouping, wide: true))
+      XCTAssertNil(item(opening, grouping, wide: false))
+      XCTAssertNil(item(opening, grouping, in: [UUID()] + records, wide: true))
+    }
+    opening.leaveTab(showsOnlyList: false)
+    XCTAssertEqual(item(opening, wide: true), .record(newest))
+    XCTAssertNil(item(opening, wide: false))
+  }
+
+  func testClosingARecordThePersonOpenedAlsoLeavesNothingOpen() {
+    var opening = RecordsOpening()
+    opening.open(.record(middle))
+    opening.close()
+    XCTAssertNil(item(opening, wide: true))
+  }
+
+  /// In a window with one side, the person can go back to the list without
+  /// closing. The record is theirs for this visit and no longer after it.
+  /// The width on coming back does not matter: Now may have been widened.
+  func testRecordLeftForTheListIsForgottenOnTheNextVisit() {
+    var opening = RecordsOpening()
+    opening.open(.record(middle))
+    XCTAssertEqual(item(opening, wide: true), .record(middle), "Widening must not open the newest")
+    opening.leaveTab(showsOnlyList: true)
+    XCTAssertTrue(opening.isLeftToApp)
+    XCTAssertEqual(item(opening, wide: true), .record(newest))
+    XCTAssertEqual(item(opening, .byEvent, wide: true), .event(newest))
+    XCTAssertNil(item(opening, wide: false))
+  }
+
+  func testNewestTakesThePlaceOfARecordThatIsGone() {
+    var opening = RecordsOpening()
+    opening.open(.record(middle))
+    XCTAssertEqual(item(opening, in: [newest, oldest], wide: true), .record(newest))
+    XCTAssertNil(item(opening, in: [newest, oldest], wide: false))
+  }
+
+  private func item(
+    _ opening: RecordsOpening, _ grouping: RecordsOpening.Grouping = .allRecords,
+    in stored: [UUID]? = nil, wide: Bool
+  ) -> RecordsOpening.Item? {
+    opening.item(in: stored ?? records, grouping: grouping, showsDetailBesideList: wide)
+  }
+}

@@ -10,16 +10,19 @@ struct VenueSignedServingView: View {
   @StateObject private var viewModel: VenueSignedServingViewModel
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.windowHasRegularWidth) private var windowHasRegularWidth
   @State private var requestTask: Task<Void, Never>?
   @StateObject private var lifecycleTasks = VenueLifecycleTaskOwner()
   @State private var venueLinkText = ""
   @State private var isScanning = false
+  /// Stays true until the scanner has left the screen.
+  @State private var scannerIsOnScreen = false
   @State private var scannerStartFailure: String?
   @State private var scannerRefusal: VenueLinkScanner.Authorization?
   @State private var showsLinkInput = false
   @State private var fixtureStarted = false
   @State private var batteryPercent: Int?
-  @State private var previouslyMonitoredBattery = false
+  @State private var hasAppeared = false
 
   init(viewModel: @autoclosure @escaping () -> VenueSignedServingViewModel) {
     _viewModel = StateObject(wrappedValue: viewModel())
@@ -55,18 +58,26 @@ struct VenueSignedServingView: View {
     .toolbarBackground(DS.Color.surfaceCanvas, for: .navigationBar)
     .toolbarColorScheme(.light, for: .navigationBar)
     .safeAreaInset(edge: .bottom) {
-      primaryControls
-        .frame(maxWidth: DS.Layout.stateContentMaxWidth, alignment: .leading)
-        .padding(.horizontal, DS.Space.pageMargin)
-        .padding(.bottom, DS.Space.l)
-        .frame(maxWidth: .infinity)
-        .background(DS.Color.surfaceCanvas)
+      // The full screen above has its own controls. Hiding the sheet from
+      // accessibility does not reach this inset.
+      if !viewModel.showsFullScreen {
+        primaryControls
+          .frame(maxWidth: DS.Layout.stateContentMaxWidth, alignment: .leading)
+          .padding(.horizontal, DS.Space.pageMargin)
+          .padding(.bottom, DS.Space.l)
+          .frame(maxWidth: .infinity)
+          .background(DS.Color.surfaceCanvas)
+      }
+    }
+    .accessibilityHidden(viewModel.showsFullScreen)
+    // The scanner and the full screen have the same presenter, so one waits
+    // until the other is gone.
+    .onChange(of: windowHasRegularWidth && !scannerIsOnScreen, initial: true) { _, fits in
+      viewModel.windowFitsFullScreen = fits
     }
     .onAppear {
-      previouslyMonitoredBattery = UIDevice.current.isBatteryMonitoringEnabled
-      UIDevice.current.isBatteryMonitoringEnabled = true
-      batteryPercent = Self.batteryPercent(for: UIDevice.current.batteryLevel)
       if let fixtureCode {
+        startBatteryMonitoring()
         showsLinkInput = ["14e", "14e2", "14e3"].contains(fixtureCode)
         switch fixtureCode {
         case "14e": venueLinkText = "https://organizer.eth/eth-tokyo-26"
@@ -75,19 +86,17 @@ struct VenueSignedServingView: View {
         default: break
         }
       } else {
-        viewModel.beginSession(isForeground: scenePhase != .background)
-        viewModel.setScreenActive(scenePhase == .active)
-        lifecycleTasks.start { await viewModel.checkSavedPackOnOpen() }
+        sheetDidAppear()
       }
     }
     .onDisappear {
-      UIDevice.current.isBatteryMonitoringEnabled = previouslyMonitoredBattery
-      guard fixtureCode == nil else { return }
+      guard fixtureCode == nil else {
+        UIDevice.current.isBatteryMonitoringEnabled = false
+        return
+      }
       // The camera uses a sheet, which leaves this presenting route mounted.
       // A real route departure always ends the session and clears the radio.
-      viewModel.endSession()
-      requestTask?.cancel()
-      lifecycleTasks.cancelAll()
+      screenDidDisappear(.sheet)
     }
     .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
       batteryPercent = Self.batteryPercent(for: UIDevice.current.batteryLevel)
@@ -110,7 +119,7 @@ struct VenueSignedServingView: View {
       guard fixtureCode == nil else { return }
       lifecycleTasks.start { await viewModel.systemClockDidChange() }
     }
-    .sheet(isPresented: $isScanning) {
+    .sheet(isPresented: $isScanning, onDismiss: { scannerIsOnScreen = false }) {
       VenueScannerScreen(isFixture: fixtureCode != nil, onCancel: { isScanning = false }, onScan: { payload in
         isScanning = false
         guard fixtureCode == nil else { return }
@@ -123,6 +132,111 @@ struct VenueSignedServingView: View {
       .presentationDetents([.large])
       .presentationDragIndicator(.hidden)
     }
+    // Only Stop broadcasting and a narrow window close it.
+    .fullScreenCover(isPresented: Binding(get: { viewModel.showsFullScreen }, set: { _ in })) {
+      fullScreenBroadcast
+        .interactiveDismissDisabled()
+        .presentationBackground(DS.Color.surfaceCanvas)
+        .onAppear { viewModel.screenDidAppear(.fullScreen) }
+        .onDisappear { screenDidDisappear(.fullScreen) }
+    }
+  }
+
+  private func startBatteryMonitoring() {
+    UIDevice.current.isBatteryMonitoringEnabled = true
+    batteryPercent = Self.batteryPercent(for: UIDevice.current.batteryLevel)
+  }
+
+  private func sheetDidAppear() {
+    let isNew = !hasAppeared
+    hasAppeared = true
+    guard viewModel.sheetDidAppear(isNew: isNew, isForeground: scenePhase != .background) else { return }
+    startBatteryMonitoring()
+    viewModel.setScreenActive(scenePhase == .active)
+    lifecycleTasks.start { await viewModel.checkSavedPackOnOpen() }
+  }
+
+  private func screenDidDisappear(_ screen: VenueSignedServingViewModel.BroadcastScreen) {
+    let (model, request, tasks) = (viewModel, requestTask, lifecycleTasks)
+    model.screenDidDisappear(screen) {
+      UIDevice.current.isBatteryMonitoringEnabled = false
+      request?.cancel()
+      tasks.cancelAll()
+    }
+  }
+
+  // MARK: - Full screen
+
+  /// The started broadcast for staff who look at an unattended iPad from a few
+  /// meters away. A problem takes the place and the size of the remaining time.
+  private var fullScreenBroadcast: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: DS.Space.l) {
+        Text(verbatim: viewModel.startedEventName ?? "")
+          .beidTextStyle(DS.Font.Library.display60)
+          .accessibilityAddTraits(.isHeader)
+          .accessibilityIdentifier("venue.fullScreen.event")
+        if case .serving(_, let stopAt) = effectiveStatus {
+          TimelineView(.periodic(from: .now, by: 1)) { context in
+            let remaining = remainingText(at: context.date, until: stopAt)
+            Text(verbatim: remaining)
+              .monospacedDigit()
+              .beidTextStyle(DS.Font.Library.display52)
+              .accessibilityLabel("Time remaining")
+              .accessibilityValue(Text(verbatim: remaining))
+              .accessibilityIdentifier("venue.fullScreen.remaining")
+          }
+        } else {
+          Text(statusProblem?.title ?? statusLabel)
+            .beidTextStyle(DS.Font.Library.display52)
+            .accessibilityIdentifier("venue.fullScreen.problem")
+          if let message = statusProblem?.message {
+            fullScreenMessage(message).accessibilityIdentifier("venue.fullScreen.message")
+          }
+        }
+        fullScreenMessage(message(for: effectiveRadio.state)).accessibilityIdentifier("venue.fullScreen.bluetooth")
+        if let warning = unsavedWarning {
+          VStack(alignment: .leading, spacing: DS.Space.s) {
+            fullScreenMessage(warning.title).accessibilityIdentifier("venue.fullScreen.notSaved")
+            fullScreenMessage(warning.message).accessibilityIdentifier("venue.fullScreen.notSavedMessage")
+          }
+        }
+        if !isInterrupted, let failure = effectiveRefreshFailure {
+          VStack(alignment: .leading, spacing: DS.Space.s) {
+            fullScreenMessage("Pack refresh failed")
+            fullScreenMessage(refreshFailureSummary)
+            fullScreenMessage(refreshFailureMessage(failure))
+          }
+        }
+        if isBroadcasting { interruptionWarning }
+      }
+      .foregroundStyle(DS.Color.textPrimary)
+      .frame(maxWidth: DS.Layout.collectionContentMaxWidth, alignment: .leading)
+      .padding(.horizontal, DS.Space.pageMargin)
+      .padding(.vertical, DS.Space.l)
+      .frame(maxWidth: .infinity)
+    }
+    .defaultScrollAnchor(.center, for: .alignment)
+    .scrollBounceBehavior(.basedOnSize)
+    .accessibilityIdentifier("venue.fullScreen")
+    .background(DS.Color.surfaceCanvas)
+    .safeAreaInset(edge: .bottom) {
+      Group {
+        // After any other problem the sheet's action loads a pack, which would
+        // end this broadcast. Here only Stop broadcasting does.
+        if isBroadcasting || isInterrupted { primaryControls } else { stopButton }
+      }
+      .frame(maxWidth: DS.Layout.stateContentMaxWidth, alignment: .leading)
+      .frame(maxWidth: DS.Layout.collectionContentMaxWidth, alignment: .leading)
+      .padding(.horizontal, DS.Space.pageMargin)
+      .padding(.bottom, DS.Space.l)
+      .frame(maxWidth: .infinity)
+      .background(DS.Color.surfaceCanvas)
+    }
+  }
+
+  private func fullScreenMessage(_ message: LocalizedStringKey) -> some View {
+    Text(message).beidTextStyle(DS.Font.Library.displayAddress34)
   }
 
   private enum PrimaryAction: Equatable {
@@ -269,7 +383,7 @@ struct VenueSignedServingView: View {
   }
 
   private func scan() {
-    if fixtureCode != nil { isScanning = true; return }
+    if fixtureCode != nil { openScanner(); return }
     guard VenueLinkScanner.isSupported else {
       scannerRefusal = .unavailableAnyway
       return
@@ -279,11 +393,16 @@ struct VenueSignedServingView: View {
     requestTask?.cancel()
     requestTask = Task {
       switch await VenueLinkScanner.authorize() {
-      case .granted: isScanning = true
+      case .granted: openScanner()
       case .denied: scannerRefusal = .denied
       case .unavailableAnyway: scannerRefusal = .unavailableAnyway
       }
     }
+  }
+
+  private func openScanner() {
+    scannerIsOnScreen = true
+    isScanning = true
   }
 
   private var scannerOutcome: some View {
@@ -352,30 +471,19 @@ struct VenueSignedServingView: View {
           .accessibilityHidden(true)
           .padding(.top, DS.Space.s)
       }
-      if (isReady || isBroadcasting) && effectiveUnsavedArtifact {
-        outcome(
-          title: "Not saved",
-          message: "This pack could not be saved. It stays on this device only until the app closes.",
-          dotColor: DS.Color.statusPending
-        )
-        .padding(.top, DS.Space.m)
+      if let warning = unsavedWarning {
+        outcome(title: warning.title, message: warning.message, dotColor: DS.Color.statusPending)
+          .padding(.top, DS.Space.m)
       }
       if isBroadcasting {
-        Text("Leaving this screen or locking this device interrupts broadcasting. Keeping the screen awake uses more battery. Connect to power for long events.")
-          .beidTextStyle(DS.Font.Library.body13)
-          .foregroundStyle(DS.Color.textSecondary)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityIdentifier("venue.broadcast.interruptionWarning")
-          .padding(.top, DS.Space.m)
+        interruptionWarning.padding(.top, DS.Space.m)
       }
       if isInterrupted {
         EmptyView()
       } else if let failure = effectiveRefreshFailure {
         outcome(
           title: "Pack refresh failed",
-          message: isBroadcasting
-            ? "The pack could not be refreshed. Broadcasting can continue only until the time shown."
-            : refreshStoppedMessage
+          message: refreshFailureSummary
         )
         .padding(.top, DS.Space.m)
         statusMessage(refreshFailureMessage(failure))
@@ -391,6 +499,23 @@ struct VenueSignedServingView: View {
         }
       }
     }
+  }
+
+  /// The broadcast goes on, so this stands beside its state and replaces nothing.
+  private var unsavedWarning: (title: LocalizedStringKey, message: LocalizedStringKey)? {
+    guard (isReady || isBroadcasting) && effectiveUnsavedArtifact else { return nil }
+    return (
+      title: "Not saved",
+      message: "This pack could not be saved. It stays on this device only until the app closes."
+    )
+  }
+
+  private var interruptionWarning: some View {
+    Text("Leaving this screen or locking this device interrupts broadcasting. Keeping the screen awake uses more battery. Connect to power for long events.")
+      .beidTextStyle(DS.Font.Library.body13)
+      .foregroundStyle(DS.Color.textSecondary)
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityIdentifier("venue.broadcast.interruptionWarning")
   }
 
   @ViewBuilder
@@ -425,33 +550,37 @@ struct VenueSignedServingView: View {
 
   @ViewBuilder
   private var statusOutcome: some View {
-    switch effectiveStatus {
-    case .ready, .serving:
-      EmptyView()
-    case .idle:
-      uncheckedPackDetails
-    case .acquiring, .importing, .imported, .evaluating:
-      EmptyView()
-    case .blocked where isFetchingForRecheck:
-      EmptyView()
-    case .blocked(let rejection):
-      outcome(title: blockedTitle(rejection.reason), message: message(for: rejection))
+    if let problem = statusProblem {
+      outcome(title: problem.title, message: problem.message)
         .padding(.vertical, DS.Space.s)
+    }
+    if case .idle = effectiveStatus { uncheckedPackDetails }
+  }
+
+  /// The sheet and the full screen say the same about a problem.
+  private var statusProblem: (title: LocalizedStringKey, message: LocalizedStringKey)? {
+    switch effectiveStatus {
+    case .ready, .serving, .acquiring, .importing, .imported, .evaluating:
+      return nil
+    case .idle:
+      guard viewModel.didRequestBroadcast else { return nil }
+      return (title: "Broadcast interrupted", message: "Check the saved pack before starting again.")
+    case .blocked where isFetchingForRecheck:
+      return nil
+    case .blocked(let rejection):
+      return (title: blockedTitle(rejection.reason), message: message(for: rejection))
     case .importRejected(let failure):
-      outcome(
+      return (
         title: failure == .registryUnavailable ? "Could not check pack" : "Pack rejected",
         message: message(for: failure)
       )
-      .padding(.vertical, DS.Space.s)
     case .acquisitionFailed(let failure):
-      outcome(title: "Pack unavailable", message: message(for: failure))
-        .padding(.vertical, DS.Space.s)
+      return (title: "Pack unavailable", message: message(for: failure))
     case .radioRefused(let failure):
-      outcome(
+      return (
         title: viewModel.didRequestBroadcast ? "Broadcast interrupted" : "Could not start broadcasting",
         message: message(for: failure)
       )
-      .padding(.vertical, DS.Space.s)
     }
   }
 
@@ -518,10 +647,6 @@ struct VenueSignedServingView: View {
 
   @ViewBuilder
   private var uncheckedPackDetails: some View {
-    if viewModel.didRequestBroadcast {
-      outcome(title: "Broadcast interrupted", message: "Check the saved pack before starting again.")
-        .padding(.vertical, DS.Space.s)
-    }
     switch viewModel.savedPack {
     case .none:
       BeidEmptyState(
@@ -810,7 +935,10 @@ struct VenueSignedServingView: View {
     return viewModel.refreshFailure
   }
 
-  private var refreshStoppedMessage: LocalizedStringKey {
+  private var refreshFailureSummary: LocalizedStringKey {
+    if isBroadcasting {
+      return "The pack could not be refreshed. Broadcasting can continue only until the time shown."
+    }
     if case .blocked(let rejection) = effectiveStatus,
       rejection.reason == .expired || rejection.reason == .noCurrentEnvelope {
       return "The lease ended and the pack could not be refreshed. Broadcasting stopped. Load a current pack."

@@ -53,8 +53,9 @@ final class BeidIPadLayoutTests: XCTestCase {
     let eventName = "International Community Gathering and Technology Festival Tokyo 2026"
     let event = app.buttons["home.past-event.ETHTOKYO2026"]
     event.assertExists()
-    let titleElement = app.staticTexts[eventName].firstMatch
-    let captionElement = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "3 sessions")).firstMatch
+    let list = app.scrollViews["records.events"]
+    let titleElement = list.staticTexts[eventName].firstMatch
+    let captionElement = list.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "3 sessions")).firstMatch
     titleElement.assertExists()
     captionElement.assertExists()
     let titleFrame = titleElement.frame
@@ -127,8 +128,9 @@ final class BeidIPadLayoutTests: XCTestCase {
       app.openRecordsByEvent()
       let row = app.buttons["home.past-event.ETHTOKYO2026"]
       row.assertExists()
-      let title = app.staticTexts[eventName].firstMatch
-      let caption = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "3 sessions")).firstMatch
+      let list = app.scrollViews["records.events"]
+      let title = list.staticTexts[eventName].firstMatch
+      let caption = list.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "3 sessions")).firstMatch
       title.assertExists()
       caption.assertExists()
       capture(named: "by-event-long-name-\(size.name)")
@@ -159,8 +161,13 @@ final class BeidIPadLayoutTests: XCTestCase {
     }
     let tokyo = recordTile(named: "ETH Tokyo 2026")
     let bangkok = recordTile(named: "DevCon Bangkok 2025")
-    assertOpenRowMark(on: tokyo, isShown: false)
+    // The newest record is open from the start (beid#1158).
+    app.scrollViews["proof.detail.content"].assertExists()
+    assertOpenRowMark(on: tokyo, isShown: true)
     assertOpenRowMark(on: bangkok, isShown: false)
+    app.returnToRecords()
+    app.staticTexts["Select a record"].assertHittable()
+    assertOpenRowMark(on: tokyo, isShown: false)
 
     tokyo.tap()
     app.scrollViews["proof.detail.content"].assertExists()
@@ -191,6 +198,275 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.returnToRecords()
     app.staticTexts["Select an event"].assertHittable()
     assertOpenRowMark(on: tokyoRow, isShown: false)
+  }
+
+  // MARK: - The newest record opens beside the list (beid#1158)
+
+  func testRecordsOpensTheNewestRecordBesideTheList() throws {
+    try openWideRecords()
+    assertOpenRecord("ETH Tokyo 2026")
+    XCTAssertFalse(recordTile(named: "DevCon Bangkok 2025").isSelected)
+    XCTAssertFalse(app.staticTexts["Select a record"].exists)
+    capture(named: "records-newest-open-portrait")
+    inLandscapeWhereSupported { _ in
+      self.assertOpenRecord("ETH Tokyo 2026")
+      self.capture(named: "records-newest-open-landscape")
+    }
+
+    app.selectRecordsGrouping("By event")
+    assertOpenEvent("ETH Tokyo 2026", row: "ACTIVE-EVENT")
+    XCTAssertFalse(app.buttons["home.past-event.DEVCON-BANGKOK"].isSelected)
+    capture(named: "events-newest-open-portrait")
+    inLandscapeWhereSupported { _ in
+      self.assertOpenEvent("ETH Tokyo 2026", row: "ACTIVE-EVENT")
+      self.capture(named: "events-newest-open-landscape")
+    }
+    app.selectRecordsGrouping("All records")
+    assertOpenRecord("ETH Tokyo 2026")
+  }
+
+  func testOpenedRecordStaysAfterResizingAndVisitingNow() throws {
+    try openWideRecords()
+    recordTile(named: "DevCon Bangkok 2025").tap()
+    assertOpenRecord("DevCon Bangkok 2025")
+    changeRecordsLayout("compact")
+    app.navigationBars["DevCon Bangkok 2025"].assertExists()
+    app.scrollViews["proof.detail.content"].assertHittable()
+    changeRecordsLayout("regular")
+    assertOpenRecord("DevCon Bangkok 2025")
+    visitNowAndReturn()
+    assertOpenRecord("DevCon Bangkok 2025")
+
+    app.selectRecordsGrouping("By event")
+    app.buttons["home.past-event.ETH-DENVER"].assertHittable()
+    app.buttons["home.past-event.ETH-DENVER"].tap()
+    assertOpenEvent("ETH Denver 2025", row: "ETH-DENVER")
+    visitNowAndReturn()
+    assertOpenEvent("ETH Denver 2025", row: "ETH-DENVER")
+  }
+
+  /// Going on inside the record the app opened makes it the person's: neither
+  /// the width nor the grouping nor a visit to Now takes the page away.
+  func testPageOpenedInsideTheNewestRecordStays() throws {
+    try openWideRecords(["-beid-record-save-fixture"])
+    assertOpenRecord("ETH Tokyo 2026")
+    let session = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record.session.")).firstMatch
+    session.scrollToHittable(in: app, within: app.scrollViews["proof.detail.content"])
+    session.tap()
+    let page = app.staticTexts["observation-detail.title"]
+    page.assertHittable()
+
+    changeRecordsLayout("compact")
+    page.assertHittable()
+    changeRecordsLayout("regular")
+    page.assertHittable()
+    app.selectRecordsGrouping("By event")
+    page.assertHittable()
+    visitNowAndReturn()
+    page.assertHittable()
+
+    // The record under the page is the person's as well. A newer one that is
+    // saved meanwhile does not take its place.
+    app.selectRecordsGrouping("All records")
+    saveRecord(showingTopOf: app.scrollViews["records.grid"])
+    recordTile(named: "Saved event 1").assertExists()
+    page.assertHittable()
+    app.popRecordsDetail(leaving: page)
+    assertOpenRecord("ETH Tokyo 2026")
+  }
+
+  /// The same for an event, which has links of its own to its sessions.
+  func testPageOpenedInsideTheNewestEventStays() throws {
+    try openWideRecords(["-beid-record-save-fixture"])
+    app.selectRecordsGrouping("By event")
+    assertOpenEvent("ETH Tokyo 2026", row: "ACTIVE-EVENT")
+    let session = app.buttons["event-detail.observation.1"]
+    session.scrollToHittable(
+      in: app, within: app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch)
+    session.tap()
+    let page = app.staticTexts["observation-detail.title"]
+    page.assertHittable()
+
+    saveRecord(showingTopOf: app.scrollViews["records.events"])
+    app.buttons["home.past-event.SAVED-1"].assertExists()
+    page.assertHittable()
+    app.popRecordsDetail(leaving: page)
+    assertOpenEvent("ETH Tokyo 2026", row: "ACTIVE-EVENT")
+  }
+
+  func testClosedRecordStaysClosedUntilRecordsIsEnteredAgain() throws {
+    try openWideRecords()
+    assertOpenRecord("ETH Tokyo 2026")
+    app.returnToRecords()
+    app.staticTexts["Select a record"].assertHittable()
+    changeRecordsLayout("compact")
+    app.scrollViews["records.grid"].assertHittable()
+    changeRecordsLayout("regular")
+    app.staticTexts["Select a record"].assertHittable()
+    XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
+    XCTAssertFalse(recordTile(named: "ETH Tokyo 2026").isSelected)
+    app.selectRecordsGrouping("By event")
+    app.staticTexts["Select an event"].assertHittable()
+    app.selectRecordsGrouping("All records")
+    app.staticTexts["Select a record"].assertHittable()
+
+    visitNowAndReturn()
+    assertOpenRecord("ETH Tokyo 2026")
+  }
+
+  func testNarrowRecordsShowsTheListAndWideningOpensTheNewest() throws {
+    try launchToWideNow()
+    changeRecordsLayout("compact")
+    app.tabButton("Records").assertHittable()
+    app.tabButton("Records").tap()
+    app.scrollViews["records.grid"].assertHittable()
+    XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
+    changeRecordsLayout("regular")
+    assertOpenRecord("ETH Tokyo 2026")
+    changeRecordsLayout("compact")
+    app.scrollViews["records.grid"].assertHittable()
+    XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
+
+    // The person goes back from another one, then leaves the tab. Widening on
+    // Now does not bring it back.
+    openBangkokAndGoBack()
+    app.tabButton("Now").tap()
+    app.scrollViews["home.now"].assertHittable()
+    changeRecordsLayout("regular")
+    app.tabButton("Records").tap()
+    assertOpenRecord("ETH Tokyo 2026")
+
+    // Widening on the same visit does: the newest stays out.
+    changeRecordsLayout("compact")
+    app.scrollViews["records.grid"].assertHittable()
+    openBangkokAndGoBack()
+    changeRecordsLayout("regular")
+    assertOpenRecord("DevCon Bangkok 2025")
+    changeRecordsLayout("compact")
+    app.scrollViews["proof.detail.content"].assertHittable()
+    app.navigationBars["DevCon Bangkok 2025"].assertExists()
+  }
+
+  private func openBangkokAndGoBack() {
+    recordTile(named: "DevCon Bangkok 2025").tap()
+    app.scrollViews["proof.detail.content"].assertHittable()
+    app.returnToRecords()
+    app.scrollViews["records.grid"].assertHittable()
+  }
+
+  /// The Rejoin sheet belongs to the event page the app opened.
+  func testRejoinSheetInTheNewestEventSurvivesResizing() throws {
+    // The sealed fixture leaves the join slot idle, so Rejoin is available.
+    try launchToWideNow(["-beid-now-capture-sealed", "-firstUploadNotice.continued.v1_1", "NO"])
+    app.openRecordsByEvent()
+    assertOpenEvent("ETH Tokyo 2026", row: "ACTIVE-EVENT")
+    app.buttons["event-detail.rejoin"].assertHittable()
+    app.buttons["event-detail.rejoin"].tap()
+    let notNow = app.buttons["firstUpload.close"]
+    notNow.assertHittable()
+    changeRecordsLayout("compact")
+    notNow.assertHittable()
+    capture(named: "rejoin-sheet-narrow")
+    changeRecordsLayout("regular")
+    notNow.assertHittable()
+    // Its answer still reaches the join that waited for it.
+    notNow.tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+  }
+
+  /// Every record is saved while Records is on screen and is of another event.
+  func testNewlySavedRecordReplacesOnlyTheOneTheAppOpened() throws {
+    try openWideRecords(["-beid-record-save-fixture"])
+    let grid = app.scrollViews["records.grid"]
+    assertOpenRecord("ETH Tokyo 2026")
+    saveRecord(showingTopOf: grid)
+    assertOpenRecord("Saved event 1")
+
+    let tokyo = recordTile(named: "ETH Tokyo 2026")
+    tokyo.scrollToHittable(in: app, within: grid)
+    tokyo.tap()
+    app.navigationBars["ETH Tokyo 2026"].assertExists()
+    saveRecord(showingTopOf: grid)
+    recordTile(named: "Saved event 2").assertExists()
+    XCTAssertTrue(app.navigationBars["ETH Tokyo 2026"].exists, "A record the person opened must stay")
+
+    app.returnToRecords()
+    app.selectRecordsGrouping("By event")
+    let events = app.scrollViews["records.events"]
+    visitNowAndReturn()
+    assertOpenEvent("Saved event 2", row: "SAVED-2")
+    saveRecord(showingTopOf: events)
+    assertOpenEvent("Saved event 3", row: "SAVED-3")
+
+    let row = app.buttons["home.past-event.DEVCON-BANGKOK"]
+    row.scrollToHittable(in: app, within: events)
+    row.tap()
+    assertOpenEvent("DevCon Bangkok 2025", row: "DEVCON-BANGKOK")
+    saveRecord(showingTopOf: events)
+    app.buttons["home.past-event.SAVED-4"].assertExists()
+    XCTAssertEqual(app.staticTexts["event-detail.heading"].label, "DevCon Bangkok 2025")
+
+    let detail = app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch
+    let session = app.buttons["event-detail.observation.1"]
+    session.scrollToHittable(in: app, within: detail)
+    session.tap()
+    app.staticTexts["observation-detail.title"].assertHittable()
+    saveRecord(showingTopOf: events)
+    app.buttons["home.past-event.SAVED-5"].assertExists()
+    app.staticTexts["observation-detail.title"].assertHittable()
+  }
+
+  private static let needsBothSides = "Requires a window that shows the Records list and detail side by side"
+
+  /// Decided before launching where the device can never show both sides
+  /// (beid#878); the launched window decides the rest.
+  private func skipWhereListAndDetailNeverFit() throws {
+    if UITestLayoutLimits.appWindowCannotReach(width: 680) { throw XCTSkip(Self.needsBothSides) }
+  }
+
+  private func launchToWideNow(_ arguments: [String] = []) throws {
+    try skipWhereListAndDetailNeverFit()
+    addTeardownBlock { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    launchToNow(["-beid-home-frame-04", "-beid-adaptive-continuity"] + arguments)
+    guard layoutSizeClass() == "regular" else { throw XCTSkip(Self.needsBothSides) }
+  }
+
+  private func openWideRecords(_ arguments: [String] = []) throws {
+    try launchToWideNow(arguments)
+    app.tabButton("Records").assertHittable()
+    app.tabButton("Records").tap()
+    app.scrollViews["records.grid"].assertHittable()
+  }
+
+  private func visitNowAndReturn() {
+    app.tabButton("Now").tap()
+    app.scrollViews["home.now"].assertHittable()
+    app.tabButton("Records").tap()
+  }
+
+  /// The record is open beside the list and its row is the selected one.
+  private func assertOpenRecord(_ event: String, file: StaticString = #filePath, line: UInt = #line) {
+    app.navigationBars[event].assertExists(file: file, line: line)
+    app.scrollViews["proof.detail.content"].assertHittable(file: file, line: line)
+    let tile = recordTile(named: event)
+    tile.assertHittable(file: file, line: line)
+    XCTAssertTrue(tile.isSelected, "The open record must be marked in the list", file: file, line: line)
+  }
+
+  private func assertOpenEvent(_ event: String, row code: String, file: StaticString = #filePath, line: UInt = #line) {
+    app.staticTexts.matching(identifier: "event-detail.heading")
+      .matching(NSPredicate(format: "label == %@", event)).firstMatch.assertHittable(file: file, line: line)
+    let row = app.buttons["home.past-event.\(code)"]
+    row.assertHittable(file: file, line: line)
+    XCTAssertTrue(row.isSelected, "The open event must be marked in the list", file: file, line: line)
+  }
+
+  /// Saves the next "Saved event" through the fixture's button in the list's
+  /// bar. The list can keep its place, so its new first row is scrolled to.
+  private func saveRecord(showingTopOf list: XCUIElement) {
+    app.buttons["records.fixture.save"].assertHittable()
+    app.buttons["records.fixture.save"].tap()
+    list.swipeDown()
   }
 
   /// With no records there is one message and nothing to select, in both views
@@ -359,9 +635,10 @@ final class BeidIPadLayoutTests: XCTestCase {
     let startsWithBothPanes = app.hasRegularWidthLayout
     let layouts = startsWithBothPanes ? ["compact", "regular"] : ["compact"]
     if startsWithBothPanes {
-      app.staticTexts["Select a record"].assertHittable()
+      assertOpenRecord("ETH Tokyo 2026")
+    } else {
+      XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
     }
-    XCTAssertFalse(app.scrollViews["proof.detail.content"].exists)
     let proof = recordTile(named: "DevCon Bangkok 2025")
     proof.scrollToHittable(in: app, within: app.scrollViews["records.grid"])
     let recordID = String(proof.identifier.dropFirst("records.record.".count))
@@ -485,8 +762,22 @@ final class BeidIPadLayoutTests: XCTestCase {
     }
   }
 
+  /// Now's Account button and heading start where they stay after every
+  /// return to Now, and Account shares the tab bar's row in a wide window
+  /// (beid#1155). Each orientation needs its own launch: rotating a running
+  /// app lays the bar out again and would hide a wrong first position. In a
+  /// narrow window the Back button keeps the name Now.
+  func testNowStartsWithAccountInItsLastingPosition() {
+    defer { XCUIDevice.shared.orientation = .portrait }
+    assertNowKeepsItsFirstPosition(orientation: .portrait, name: "portrait")
+    guard UITestLayoutLimits.appCanBecomeWiderThanTall else { return }
+    app.terminate()
+    assertNowKeepsItsFirstPosition(orientation: .landscapeLeft, name: "landscape")
+  }
+
   /// After Stop, Now's completion actions stay in the readable column, in
-  /// order, at every width and at accessibility text sizes (beid#894).
+  /// order, at every width and at accessibility text sizes (beid#894). The
+  /// column is centered in regular width, except at those sizes (beid#1159).
   func testNowRecordSavedKeepsCompletionActionsInReadableColumn() {
     defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
     launchToNow(["-beid-home-frame-04", "-beid-now-capture-sealed", "-beid-adaptive-continuity"])
@@ -505,8 +796,133 @@ final class BeidIPadLayoutTests: XCTestCase {
       "-beid-home-frame-04", "-beid-now-capture-sealed", "-beid-adaptive-continuity",
       "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
     ])
-    assertNowCompletionActions(windowWidth: layoutWidth())
+    assertNowCompletionActions(windowWidth: layoutWidth(), isAccessibilitySize: true)
     capture(named: "now-saved-accessibility")
+  }
+
+  /// In a wide window the cards and the text above them are one group in the
+  /// middle of the screen. One card spans the group, two share its row, and
+  /// the third is centered in a row of its own (beid#1159).
+  func testNowCentersItsGroupWhenEventsAreFound() throws {
+    try skipWhereNowIsNeverWide()
+    let hashes = ["9adc61d60dda843e", "eba7269617297b3b", "eec83231388ba5f6"]
+    let fixtures: [[String]] = [[], ["-beid-nearby-multiple-fixture"], ["-beid-nearby-three-fixture"]]
+    for (index, fixture) in fixtures.enumerated() {
+      let count = index + 1
+      let heading = launchNowState(
+        ["-beid-home-frame-04b", "-beid-nearby-join-fixture"] + fixture, heading: "Event found."
+      )
+      try requireWideNow()
+      let cards = hashes.prefix(count).map { app.otherElements["home.nearby.card.\($0)"].firstMatch }
+      assertFoundGroupIsCentered(heading, cards, windowWidth: layoutWidth())
+      capture(named: "now-centered-found-\(count)-portrait")
+      inLandscapeWhereSupported { width in
+        self.assertFoundGroupIsCentered(heading, cards, windowWidth: width)
+        self.capture(named: "now-centered-found-\(count)-landscape")
+      }
+    }
+  }
+
+  /// After Stop, the same group holds the saved Record and what the person can
+  /// do next (beid#1159).
+  func testNowCentersItsGroupWhenFinished() throws {
+    try skipWhereNowIsNeverWide()
+    let heading = launchNowState(["-beid-home-frame-04", "-beid-now-capture-sealed"], heading: "You're done.")
+    try requireWideNow()
+    let content = [heading, app.otherElements["home.saved-record"].firstMatch, app.buttons["home.saved.view-record"]]
+    assertNowGroupIsCentered(content, windowWidth: layoutWidth())
+    capture(named: "now-centered-finished-portrait")
+    inLandscapeWhereSupported { width in
+      self.assertNowGroupIsCentered(content, windowWidth: width)
+      self.capture(named: "now-centered-finished-landscape")
+    }
+  }
+
+  /// Takes the picture of each of Now's five states in both orientations, and
+  /// checks that all five share the group's leading edge and the larger
+  /// heading (beid#1159).
+  func testNowShowsItsFiveStatesInTheCenteredGroup() throws {
+    try skipWhereNowIsNeverWide()
+    let states: [(name: String, arguments: [String], heading: String)] = [
+      ("listening", ["-beid-home-frame-04b"], "Listening."),
+      (
+        "not-found", ["-beid-home-frame-04b", "-beid-now-standby-fixture", "-beid-now-capture-not-found"],
+        "Not found yet."
+      ),
+      (
+        "found", ["-beid-home-frame-04b", "-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture"],
+        "Event found."
+      ),
+      ("sensing", ["-beid-home-frame-04"], "Sensing."),
+      ("finished", ["-beid-home-frame-04", "-beid-now-capture-sealed"], "You're done.")
+    ]
+    for state in states {
+      let heading = launchNowState(state.arguments, heading: state.heading)
+      try requireWideNow()
+      assertWideHeading(heading, windowWidth: layoutWidth(), state: state.name)
+      capture(named: "now-state-\(state.name)-portrait")
+      inLandscapeWhereSupported { width in
+        self.assertWideHeading(heading, windowWidth: width, state: state.name)
+        self.capture(named: "now-state-\(state.name)-landscape")
+      }
+    }
+  }
+
+  /// The first accessibility text size changes the layout in a wide window, but
+  /// it must not make the heading smaller, on any device (beid#1159).
+  func testNowHeadingGrowsAtTheFirstAccessibilitySize() throws {
+    let heights = try [UIContentSizeCategory.large, .accessibilityMedium].map { size in
+      let heading = launchNowState([
+        "-beid-home-frame-04b", "-beid-nearby-join-fixture", "-UIPreferredContentSizeCategoryName", size.rawValue
+      ], heading: "Event found.")
+      return try XCTUnwrap(settledFrames([heading]).first).height
+    }
+    capture(named: "now-found-first-accessibility-size")
+    XCTAssertGreaterThan(heights[1], heights[0])
+  }
+
+  /// Compact width and accessibility text sizes keep the leading column that
+  /// starts at the top, on every device. Resizing changes only the layout: the
+  /// session's owner, phase and start and stop counts stay (beid#1159).
+  func testNowKeepsTheLeadingColumnInCompactWidthAndAtAccessibilitySize() {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    let found = (
+      name: "found", heading: "Event found.", content: app.otherElements["home.nearby.card.9adc61d60dda843e"].firstMatch,
+      arguments: ["-beid-home-frame-04b", "-beid-nearby-join-fixture", "-beid-nearby-multiple-fixture"]
+    )
+    let sensing = (
+      name: "sensing", heading: "Sensing.", content: app.otherElements["home.live-panel"].firstMatch,
+      arguments: ["-beid-home-frame-04"]
+    )
+    let finished = (
+      name: "finished", heading: "You're done.", content: app.buttons["home.saved.view-record"],
+      arguments: ["-beid-home-frame-04", "-beid-now-capture-sealed"]
+    )
+    for state in [found, sensing, finished] {
+      let heading = launchNowState(state.arguments, heading: state.heading)
+      let initialSizeClass = layoutSizeClass()
+      let session = sessionReceipt()
+      changeRecordsLayout("compact")
+      assertNowIsLeadingColumn(heading, state.content, state: "\(state.name), compact")
+      capture(named: "now-leading-\(state.name)-compact")
+      changeLayout("narrow")
+      assertNowIsLeadingColumn(heading, state.content, state: "\(state.name), narrow")
+      if let frame = settledFrames([heading]).first {
+        XCTAssertLessThan(frame.height, 52, "Compact width keeps the 46-point heading, \(state.name)")
+      }
+      capture(named: "now-leading-\(state.name)-narrow")
+      let width = changeLayout("restore")
+      waitForSizeClass(initialSizeClass)
+      if initialSizeClass == "regular" { assertStartsAtGroupEdge(heading, windowWidth: width, state: state.name) }
+      XCTAssertEqual(sessionReceipt(), session, "Resizing must not touch the session, \(state.name)")
+    }
+    for state in [found, finished] {
+      let heading = launchNowState(state.arguments + [
+        "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+      ], heading: state.heading)
+      assertNowIsLeadingColumn(heading, state.content, state: "\(state.name), accessibility size")
+      capture(named: "now-leading-\(state.name)-accessibility")
+    }
   }
 
   /// Record saved places the Sigil beside the facts when both fit, and stacks
@@ -536,6 +952,364 @@ final class BeidIPadLayoutTests: XCTestCase {
     ])
     assertSealedArrangement(sideBySide: false)
     capture(named: "record-saved-accessibility")
+  }
+
+  /// Decided before launching where the device can never give the app a wide
+  /// window (beid#878); `requireWideNow` decides the rest.
+  private func skipWhereNowIsNeverWide() throws {
+    if UITestLayoutLimits.appWindowCannotReach(width: 680) {
+      throw XCTSkip("Requires a regular-width window, which centers Now's group")
+    }
+  }
+
+  private func requireWideNow() throws {
+    guard layoutSizeClass() == "regular" else {
+      throw XCTSkip("Requires a regular-width window, which centers Now's group")
+    }
+  }
+
+  /// Opens Now directly in one of its states, without the fixture controls
+  /// that other launches add below the content.
+  private func launchNowState(
+    _ arguments: [String], heading: String, file: StaticString = #filePath, line: UInt = #line
+  ) -> XCUIElement {
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = ["-beid-ui-test", "-beid-now-capture", "-beid-adaptive-continuity"] + arguments
+    app.launchBeid()
+    let title = app.staticTexts[heading]
+    title.assertExists(file: file, line: line)
+    return title
+  }
+
+  /// Now's group is at most 600 points wide (DS.Layout.stateContentMaxWidth)
+  /// inside margins of 20 points.
+  private func nowGroupWidth(in windowWidth: CGFloat) -> CGFloat { min(600, windowWidth - 2 * 20) }
+
+  /// `elements` starts with the heading and together spans the whole group.
+  @discardableResult
+  private func assertNowGroupIsCentered(
+    _ elements: [XCUIElement], windowWidth: CGFloat, file: StaticString = #filePath, line: UInt = #line
+  ) -> [CGRect] {
+    let frames = settledFrames(elements, file: file, line: line)
+    guard frames.count == elements.count, let heading = frames.first else { return [] }
+    let group = frames.reduce(CGRect.null) { $0.union($1) }
+    let area = app.visibleScrollFrame(for: app.scrollViews["home.now"].frame)
+    let context = "group=\(group), visible area=\(area), window width=\(windowWidth)"
+    XCTAssertEqual(group.midX, windowWidth / 2, accuracy: 1, "Not centered from left to right. \(context)", file: file, line: line)
+    // A card's outline is 2 points thick and half of it lies outside the card.
+    XCTAssertEqual(group.width, nowGroupWidth(in: windowWidth), accuracy: 2, context, file: file, line: line)
+    XCTAssertEqual(heading.minX, group.minX, accuracy: 1, "The text stays left-aligned. \(context)", file: file, line: line)
+    // The area ends at the window's edge, below the home indicator's inset, so
+    // the middle the app uses is a little higher.
+    if group.height + 2 * 24 <= area.height {
+      XCTAssertEqual(group.midY, area.midY, accuracy: 24, "Not centered from top to bottom. \(context)", file: file, line: line)
+    } else {
+      XCTAssertEqual(group.minY, area.minY, accuracy: 24, "A tall group starts at the top. \(context)", file: file, line: line)
+    }
+    return frames
+  }
+
+  private func assertFoundGroupIsCentered(
+    _ heading: XCUIElement, _ cards: [XCUIElement], windowWidth: CGFloat,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let fitting = app.nowNearbyCardColumns(file: file, line: line)
+    XCTAssertEqual(fitting, 2, "The group holds two cards in a row", file: file, line: line)
+    let cardFrames = assertNowGroupIsCentered([heading] + cards, windowWidth: windowWidth, file: file, line: line).dropFirst()
+    let columns = min(fitting, cards.count)
+    let lastRow = cardFrames.suffix((cards.count - 1) % columns + 1)
+    guard let first = cardFrames.first, let rowStart = lastRow.first, let rowEnd = lastRow.last else { return }
+    XCTAssertEqual((rowStart.minX + rowEnd.maxX) / 2, windowWidth / 2, accuracy: 1,
+                   "The last row is centered: \(Array(cardFrames))", file: file, line: line)
+    for card in cardFrames {
+      XCTAssertEqual(card.width, first.width, accuracy: 1, "All cards are equally wide", file: file, line: line)
+    }
+  }
+
+  @discardableResult
+  private func assertStartsAtGroupEdge(
+    _ heading: XCUIElement, windowWidth: CGFloat, state: String, file: StaticString = #filePath, line: UInt = #line
+  ) -> CGRect? {
+    guard let frame = settledFrames([heading], file: file, line: line).first else { return nil }
+    XCTAssertEqual(frame.minX, (windowWidth - nowGroupWidth(in: windowWidth)) / 2, accuracy: 1,
+                   "\(state) starts at the centered group's leading edge", file: file, line: line)
+    return frame
+  }
+
+  private func assertWideHeading(
+    _ heading: XCUIElement, windowWidth: CGFloat, state: String, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    guard let frame = assertStartsAtGroupEdge(
+      heading, windowWidth: windowWidth, state: state, file: file, line: line
+    ) else { return }
+    // The line is as high as the type: 60 points here, 46 on iPhone.
+    XCTAssertGreaterThan(frame.height, 52, "\(state) needs the larger heading", file: file, line: line)
+  }
+
+  private func assertNowIsLeadingColumn(
+    _ heading: XCUIElement, _ content: XCUIElement, state: String, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let margin: CGFloat = layoutSizeClass() == "regular" ? 20 : 16
+    let frames = settledFrames([heading, content], file: file, line: line)
+    guard frames.count == 2 else { return }
+    let area = app.visibleScrollFrame(for: app.scrollViews["home.now"].frame)
+    for frame in frames {
+      XCTAssertEqual(frame.minX, margin, accuracy: 1, "\(state) must start at the leading margin: \(frames)", file: file, line: line)
+    }
+    XCTAssertLessThanOrEqual(frames[0].minY - area.minY, 60,
+                             "\(state) must start at the top: \(frames[0]) in \(area)", file: file, line: line)
+  }
+
+  /// What a resize must leave alone, from the layout receipt.
+  private func sessionReceipt() -> [String] {
+    let fields = receiptFields() ?? [:]
+    return ["owner", "session", "phase", "starts", "stops", "finalizations"].map { "\($0)=\(fields[$0] ?? "missing")" }
+  }
+
+  private func waitForSizeClass(_ sizeClass: String, file: StaticString = #filePath, line: UInt = #line) {
+    let delivered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.receiptFields()?["sizeClass"] as? String == sizeClass
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: UITestWait.timeout), .completed,
+                   "The window did not return to \(sizeClass) width", file: file, line: line)
+  }
+
+  /// Upright, every full-screen iPad window has the room in both directions:
+  /// the panel, the radar and the two numbers are at least 25 percent larger
+  /// than the 552-point panel's (beid#1160).
+  func testSensingPanelIsLargeInPortrait() throws {
+    try requireWindowForLargeSensingPanel()
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    try launchSensingPanel(orientation: .portrait)
+    let large = sensingPanelFrames()
+    XCTAssertGreaterThanOrEqual(large.panel.width, 690)
+    XCTAssertGreaterThanOrEqual(large.radar.width, 240 * 1.25)
+    // One line of the 40-point number is 48 points high.
+    XCTAssertGreaterThanOrEqual(large.number.height, 48 * 1.25)
+    assertStopVisible(below: large.panel)
+    capture(named: "sensing-panel-portrait")
+
+    app.terminate()
+    try launchSensingPanel(orientation: .portrait, arguments: [
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ])
+    let accessible = sensingPanelFrames()
+    XCTAssertEqual(accessible.panel.width, large.panel.width, accuracy: 1)
+    XCTAssertGreaterThan(accessible.number.height, large.number.height * 1.25,
+                         "Dynamic Type must still scale the larger numbers")
+    assertStopVisible()
+    capture(named: "sensing-panel-portrait-accessibility")
+  }
+
+  /// On its side a 13-inch iPad keeps the large panel. A shorter window, such
+  /// as iPad mini's, has the width but not the height, and keeps 552 points.
+  func testSensingPanelFollowsTheHeightInLandscape() throws {
+    try requireWindowForLargeSensingPanel()
+    defer {
+      _ = notify_post("org.levarac.beid.ui-test.adaptive.restore")
+      XCUIDevice.shared.orientation = .portrait
+    }
+    let window = try launchSensingPanel(orientation: .landscapeLeft)
+    XCTAssertGreaterThan(window.width, window.height)
+    let frames = sensingPanelFrames()
+    // The bars and Stop take less than 300 points, so 1000 points of window
+    // leave the 700 the large panel needs. iPad landscape windows are either
+    // at least 1024 points high (13-inch) or at most 834.
+    if window.height >= 1000 {
+      XCTAssertGreaterThanOrEqual(frames.panel.width, 690)
+    } else {
+      XCTAssertEqual(frames.panel.width, 552, accuracy: 1)
+      XCTAssertEqual(frames.radar.width, 240, accuracy: 1)
+      XCTAssertEqual(frames.number.height, 48, accuracy: 2)
+    }
+    assertStopVisible(below: frames.panel)
+    capture(named: "sensing-panel-landscape")
+  }
+
+  /// A window that becomes too low and high again changes the panel's size
+  /// and nothing else: same session and Record, and the clock goes on.
+  func testSensingPanelResizeKeepsTheSessionAndTheClock() throws {
+    try requireWindowForLargeSensingPanel()
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    launchToNow(["-beid-adaptive-continuity", "-beid.sensing.firstTimeHintShown", "NO"])
+    app.buttons["home.demo.join"].assertHittable()
+    app.buttons["home.demo.join"].tap()
+    let recording = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      let fields = self.receiptFields()
+      return fields?["phase"] as? String == "recording" && fields?["record"] as? String != ""
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [recording], timeout: UITestWait.timeout), .completed)
+    let session = try sensingSessionIdentity()
+    XCTAssertGreaterThanOrEqual(sensingPanelFrames().panel.width, 690)
+    var clock = try displayedClockSeconds()
+
+    for (command, name) in [("short", "sensing-panel-low-window"), ("full", "sensing-panel-full-window")] {
+      changeLayout(command)
+      let panel = sensingPanelFrames().panel
+      if command == "short" {
+        XCTAssertEqual(panel.width, 552, accuracy: 1, "A low window has no room for the large panel")
+      } else {
+        XCTAssertGreaterThanOrEqual(panel.width, 690)
+      }
+      assertStopVisible()
+      XCTAssertEqual(try sensingSessionIdentity(), session, "after \(command)")
+      let previous = clock
+      let advanced = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        guard let current = try? self.displayedClockSeconds(), current > previous else { return false }
+        clock = current
+        return true
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [advanced], timeout: UITestWait.timeout), .completed,
+                     "The elapsed time must go on from \(previous) seconds after \(command)")
+      capture(named: name)
+    }
+  }
+
+  /// Labels in the panel are 11 points in regular width and stay 10 points in
+  /// compact width, where the radar and the numbers also keep their size. The
+  /// layout host sets the size class, so this runs on every device.
+  func testSensingPanelLabelsGrowOnlyInRegularWidth() throws {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    try launchSensingPanel(orientation: .portrait)
+    changeSensingSizeClass("regular")
+    let regular = sensingPanelFrames()
+    changeSensingSizeClass("compact")
+    let compact = sensingPanelFrames()
+    XCTAssertEqual(regular.label.width / compact.label.width, 1.1, accuracy: 0.03)
+    XCTAssertEqual(compact.panel.width, layoutWidth() - 2 * 24, accuracy: 1)
+    XCTAssertEqual(compact.radar.width, 240, accuracy: 1)
+    XCTAssertEqual(compact.number.height, 48, accuracy: 2)
+    assertStopVisible()
+    capture(named: "sensing-panel-compact")
+  }
+
+  /// Known before launch on iPhone (beid#878).
+  private func requireWindowForLargeSensingPanel() throws {
+    if UITestLayoutLimits.appWindowCannotReach(width: 744) {
+      throw XCTSkip("The large Sensing panel needs a window at least 744 points wide")
+    }
+  }
+
+  /// Opens the fixed 05 sample, whose clock stands at 25:00.
+  @discardableResult
+  private func launchSensingPanel(orientation: UIDeviceOrientation, arguments: [String] = []) throws -> CGSize {
+    launchToNow(["-beid-sensing-shot", "05", "-beid-adaptive-continuity"] + arguments, orientation: orientation)
+    app.buttons["home.demo.join"].scrollToHittable(in: app)
+    app.buttons["home.demo.join"].tap()
+    app.otherElements["scan.live-panel"].assertExists()
+    let width = layoutWidth()
+    return CGSize(width: width, height: try XCTUnwrap(receiptFields()?["height"] as? Double))
+  }
+
+  private var sensingClock: XCUIElement {
+    app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+:[0-9]{2}$")).firstMatch
+  }
+
+  private func displayedClockSeconds() throws -> Int {
+    let parts = sensingClock.label.split(separator: ":").compactMap { Int($0) }
+    let minutes = try XCTUnwrap(parts.first)
+    let seconds = try XCTUnwrap(parts.last)
+    return minutes * 60 + seconds
+  }
+
+  private func sensingPanelFrames(
+    file: StaticString = #filePath, line: UInt = #line
+  ) -> (panel: CGRect, radar: CGRect, number: CGRect, label: CGRect) {
+    let radar = app.descendants(matching: .any).matching(identifier: "sensing.radar").firstMatch
+    let frames = settledFrames([
+      app.otherElements["scan.live-panel"], radar, sensingClock, app.staticTexts["DEVICES HEARD"]
+    ], file: file, line: line)
+    guard frames.count == 4 else { return (.zero, .zero, .zero, .zero) }
+    return (frames[0], frames[1], frames[2], frames[3])
+  }
+
+  private func assertStopVisible(
+    below panel: CGRect? = nil, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let stop = app.buttons["scan.stop-sensing"]
+    stop.assertHittable(file: file, line: line)
+    let window = app.windows.containing(.button, identifier: "scan.stop-sensing").firstMatch.frame
+    XCTAssertTrue(window.contains(stop.frame), "Stop must stay wholly inside the window", file: file, line: line)
+    if let panel {
+      XCTAssertLessThanOrEqual(panel.maxY, stop.frame.minY, "The panel must end above Stop", file: file, line: line)
+    }
+  }
+
+  private func sensingSessionIdentity() throws -> [String] {
+    let fields = try XCTUnwrap(receiptFields())
+    let identity = ["owner", "session", "record"].compactMap { fields[$0] as? String }
+    XCTAssertEqual(identity.filter { !$0.isEmpty }.count, 3)
+    return identity + ["starts", "stops"].map { "\($0)=\(fields[$0] as? Int ?? -1)" }
+  }
+
+  private func changeSensingSizeClass(_ sizeClass: String) {
+    changeLayout(sizeClass)
+    let applied = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.receiptFields()?["sizeClass"] as? String == sizeClass
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [applied], timeout: UITestWait.timeout), .completed)
+  }
+
+  private func assertNowKeepsItsFirstPosition(orientation: UIDeviceOrientation, name: String) {
+    launchToNow(["-beid-home-frame-04"], orientation: orientation)
+    let window = app.windows.firstMatch.frame
+    XCTAssertEqual(window.width > window.height, orientation.isLandscape,
+                   "The \(name) check needs a \(name) window, not \(window.size)")
+    let account = app.buttons["home.account"]
+    let heading = app.staticTexts["Sensing."]
+    let atLaunch = settledFrames([account, heading])
+    capture(named: "now-first-display-\(name)")
+    guard atLaunch.count == 2 else { return }
+    let sharesTabBarRow = app.hasRegularWidthLayout
+    if sharesTabBarRow {
+      let tab = app.tabButton("Now").frame
+      XCTAssertEqual(atLaunch[0].midY, tab.midY, accuracy: tab.height / 2,
+                     "Account must share the tab bar's row at first display, \(name)")
+      XCTAssertGreaterThan(atLaunch[0].minX, tab.maxX)
+    }
+
+    let details = app.buttons["home.open-details"]
+    details.assertHittable()
+    details.tap()
+    let stop = app.buttons["scan.stop-sensing"]
+    stop.assertExists()
+    let back = app.navigationBars.buttons.firstMatch
+    if !sharesTabBarRow { XCTAssertEqual(back.label, "Now", "Back names the screen it returns to") }
+    back.tap()
+    stop.assertDisappears()
+    assertSamePosition([account, heading], as: atLaunch, after: "returning from Sensing, \(name)")
+    capture(named: "now-after-sensing-\(name)")
+
+    account.assertHittable()
+    account.tap()
+    let sheet = app.navigationBars["Account"]
+    let close = sheet.buttons["Close"]
+    close.assertHittable()
+    close.tap()
+    sheet.assertDisappears()
+    assertSamePosition([account, heading], as: atLaunch, after: "closing Account, \(name)")
+
+    let records = app.tabButton("Records")
+    records.assertHittable()
+    records.tap()
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "records.record.")).firstMatch.assertExists()
+    let now = app.tabButton("Now")
+    now.assertHittable()
+    now.tap()
+    heading.assertHittable()
+    assertSamePosition([account, heading], as: atLaunch, after: "visiting Records, \(name)")
+  }
+
+  private func assertSamePosition(
+    _ elements: [XCUIElement], as expected: [CGRect], after event: String,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let frames = settledFrames(elements, file: file, line: line)
+    guard frames.count == expected.count else { return }
+    for (frame, first) in zip(frames, expected) {
+      XCTAssertEqual(frame.minY, first.minY, accuracy: 1,
+                     "Now moved after \(event)", file: file, line: line)
+    }
   }
 
   private func assertNearbyCards(
@@ -610,8 +1384,11 @@ final class BeidIPadLayoutTests: XCTestCase {
   }
 
   private func assertNowCompletionActions(
-    windowWidth: CGFloat, file: StaticString = #filePath, line: UInt = #line
+    windowWidth: CGFloat, isAccessibilitySize: Bool = false, file: StaticString = #filePath, line: UInt = #line
   ) {
+    let isRegular = layoutSizeClass() == "regular"
+    let leadingEdge = isRegular && !isAccessibilitySize
+      ? (windowWidth - nowGroupWidth(in: windowWidth)) / 2 : (isRegular ? 20 : 16)
     let view = app.buttons["home.saved.view-record"]
     let look = app.buttons["home.look-for-events"]
     let what = app.buttons["home.saved.what-was-sent"]
@@ -622,6 +1399,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     XCTAssertLessThan(view.frame.maxY, look.frame.minY, file: file, line: line)
     XCTAssertLessThan(look.frame.maxY, what.frame.minY, file: file, line: line)
     XCTAssertEqual(view.frame.minX, look.frame.minX, accuracy: 1, file: file, line: line)
+    XCTAssertEqual(view.frame.minX, leadingEdge, accuracy: 1, file: file, line: line)
     // The readable state column is 600 points (DS.Layout.stateContentMaxWidth).
     XCTAssertLessThanOrEqual(view.frame.width, 600 + 1, file: file, line: line)
     XCTAssertEqual(view.frame.width, look.frame.width, accuracy: 1, file: file, line: line)
@@ -685,8 +1463,8 @@ final class BeidIPadLayoutTests: XCTestCase {
     return XCTWaiter.wait(for: [changed], timeout: UITestWait.timeout) == .completed ? width : nil
   }
 
-  private func launchToNow(_ arguments: [String]) {
-    XCUIDevice.shared.orientation = .portrait
+  private func launchToNow(_ arguments: [String], orientation: UIDeviceOrientation = .portrait) {
+    XCUIDevice.shared.orientation = orientation
     app.launchArguments = ["-beid-ui-test"] + arguments
     app.launchBeid()
     app.buttons["Continue"].assertHittable()
@@ -777,6 +1555,12 @@ final class BeidIPadLayoutTests: XCTestCase {
 
   private func recordTile(named event: String) -> XCUIElement {
     app.scrollViews["records.grid"].buttons.matching(NSPredicate(format: "label == %@", "Record for \(event)")).firstMatch
+  }
+
+  /// The list's row: the event the app opened beside it has the same name.
+  private var demoEventRow: XCUIElement {
+    app.scrollViews["records.events"].buttons
+      .matching(NSPredicate(format: "label CONTAINS %@", "ETHGlobal Tokyo")).firstMatch
   }
 
   private func assertFirstRecordTilesStacked() {
@@ -1022,7 +1806,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     XCTAssertTrue(app.scrollViews["records.grid"].waitForExistence(timeout: 5))
     capture(named: "collection-with-proof-\(orientation)")
     app.openRecordsByEvent()
-    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ETHGlobal Tokyo")).firstMatch.tap()
+    demoEventRow.tap()
     XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
     app.buttons["event-detail.proof.1"].tap()
     XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
@@ -1052,6 +1836,185 @@ final class BeidIPadLayoutTests: XCTestCase {
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "signal lost"))
       .firstMatch.waitForExistence(timeout: 30))
     capture(named: "signal-lost-\(orientation)")
+  }
+
+  // MARK: - Venue broadcast on the whole screen (beid#1162)
+
+  /// A broadcast fills a wide window. Rotation, a touch by a person who
+  /// passes by and a narrow window leave it running until Stop.
+  func testVenueBroadcastFillsWideWindowThroughRotationAndResizeUntilStop() throws {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    try openCheckedVenuePack()
+    let sheetNameHeight = app.staticTexts["Simulator Venue Event"].frame.height
+    let sheetRemainingHeight = app.staticTexts["venue.remaining"].frame.height
+    XCTAssertFalse(venueFullScreen.exists, "Setting up stays in the sheet")
+    capture(named: "venue-sheet-ready")
+
+    app.buttons["Start broadcasting"].tap()
+    assertVenueFullScreen(showing: "remaining")
+    XCTAssertGreaterThanOrEqual(venueText("event").frame.height, 2 * sheetNameHeight)
+    XCTAssertGreaterThanOrEqual(venueText("remaining").frame.height, 2 * sheetRemainingHeight)
+    capture(named: "venue-full-screen-portrait")
+
+    venueFullScreen.swipeDown(velocity: .fast)
+    venueFullScreen.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+    assertVenueFullScreen(showing: "remaining")
+    inLandscapeWhereSupported { _ in
+      self.assertVenueFullScreen(showing: "remaining")
+      self.capture(named: "venue-full-screen-landscape")
+    }
+
+    let stop = app.buttons["Stop broadcasting"]
+    changeLayout("compact")
+    venueFullScreen.assertDisappears()
+    app.staticTexts["venue.remaining"].assertHittable()
+    stop.assertHittable()
+    capture(named: "venue-narrow-broadcasting")
+    changeLayout("restore")
+    assertVenueFullScreen(showing: "remaining")
+
+    stop.tap()
+    venueFullScreen.assertDisappears()
+    app.buttons["venue.checkSavedPack"].assertHittable()
+    XCTAssertEqual(app.staticTexts["venue.savedPack.source"].label, "Simulator fixture")
+    XCTAssertFalse(stop.exists)
+    capture(named: "venue-sheet-after-stop")
+  }
+
+  /// A broadcast that started in a narrow window fills it once it is wide. A
+  /// long name is readable to its last word, and nothing needs scrolling.
+  func testVenueBroadcastStartedInNarrowWindowFillsItWhenWideWithLongName() throws {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    try openCheckedVenuePack(["-beid-venue-long-name"])
+    changeLayout("compact")
+    let start = app.buttons["Start broadcasting"]
+    start.assertHittable()
+    start.tap()
+    app.buttons["Stop broadcasting"].assertHittable()
+    XCTAssertFalse(venueFullScreen.exists, "A narrow window keeps the sheet")
+
+    changeLayout("restore")
+    let assertName = { (name: String) in
+      self.assertVenueFullScreen(showing: "remaining")
+      let event = self.venueText("event")
+      XCTAssertEqual(
+        event.label, "International Community Gathering and Open Technology Festival of Greater Tokyo 2026")
+      // On one 60-point line the name is about 2380 points wide. One line less
+      // than it needs has no room for the last words, in either orientation.
+      let room = event.frame.width * event.frame.height / 60
+      XCTAssertGreaterThan(room, 2300, "The end of the name is cut off: \(event.frame)")
+      self.capture(named: name)
+    }
+    assertName("venue-full-screen-long-name-portrait")
+    inLandscapeWhereSupported { _ in assertName("venue-full-screen-long-name-landscape") }
+  }
+
+  /// Bluetooth that turns off is as large as the remaining time was, and only
+  /// Stop is offered.
+  func testVenueBluetoothProblemKeepsFullScreenAndItsSize() throws {
+    try openCheckedVenuePack()
+    app.buttons["Start broadcasting"].tap()
+    assertVenueFullScreen(showing: "remaining")
+    let normalHeight = venueText("remaining").frame.height
+
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.venue.radio-off"), 0)
+    assertVenueFullScreen(showing: "problem")
+    XCTAssertEqual(venueText("problem").label, "Broadcast interrupted")
+    XCTAssertEqual(venueText("message").label, "Bluetooth is unavailable for this device.")
+    XCTAssertEqual(venueText("bluetooth").label, "Bluetooth failed.")
+    XCTAssertGreaterThanOrEqual(venueText("problem").frame.height, normalHeight - 1)
+    XCTAssertFalse(app.buttons["venue.checkSavedPack"].exists, "Loading a pack would end the broadcast")
+    capture(named: "venue-full-screen-bluetooth-off-portrait")
+    inLandscapeWhereSupported { _ in
+      self.assertVenueFullScreen(showing: "problem")
+      self.capture(named: "venue-full-screen-bluetooth-off-landscape")
+    }
+    app.buttons["Stop broadcasting"].tap()
+    venueFullScreen.assertDisappears()
+    app.buttons["venue.checkSavedPack"].assertHittable()
+  }
+
+  /// A refreshed pack that cannot be saved is told beside the remaining time
+  /// and the Bluetooth state, because the broadcast goes on.
+  func testVenuePackThatIsNotSavedIsToldBesideTheRunningBroadcast() throws {
+    try openCheckedVenuePack(["-beid-venue-refresh-not-saved"])
+    XCTAssertFalse(app.staticTexts["Not saved"].exists, "The pack is saved until its refresh")
+    app.buttons["Start broadcasting"].tap()
+    let assertWarning = { (name: String) in
+      self.assertVenueFullScreen(showing: "remaining", "notSaved", "notSavedMessage")
+      XCTAssertEqual(self.venueText("notSaved").label, "Not saved")
+      XCTAssertEqual(
+        self.venueText("notSavedMessage").label,
+        "This pack could not be saved. It stays on this device only until the app closes.")
+      XCTAssertGreaterThanOrEqual(self.venueText("notSaved").frame.height, 34, "As large as the Bluetooth state")
+      self.capture(named: name)
+    }
+    assertWarning("venue-full-screen-not-saved-portrait")
+    inLandscapeWhereSupported { _ in assertWarning("venue-full-screen-not-saved-landscape") }
+  }
+
+  /// A return from the background that cannot reach the registry stays on the
+  /// full screen, and Check again brings the broadcast back.
+  func testVenueRegistryProblemKeepsFullScreenAndChecksAgain() throws {
+    try openCheckedVenuePack()
+    app.buttons["Start broadcasting"].tap()
+    assertVenueFullScreen(showing: "remaining")
+
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.venue.registry-off"), 0)
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: UITestWait.timeout))
+    app.activate()
+    let checkAgain = app.buttons["venue.checkSavedPack"]
+    checkAgain.assertHittable()
+    assertVenueFullScreen(showing: "problem")
+    XCTAssertEqual(checkAgain.label, "Check again")
+    XCTAssertTrue(venueText("message").label.hasPrefix("The event record could not be reached."))
+    capture(named: "venue-full-screen-registry-unreachable")
+
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.venue.registry-on"), 0)
+    checkAgain.tap()
+    assertVenueFullScreen(showing: "remaining")
+  }
+
+  private var venueFullScreen: XCUIElement { app.scrollViews["venue.fullScreen"] }
+
+  private func venueText(_ name: String) -> XCUIElement { app.staticTexts["venue.fullScreen.\(name)"] }
+
+  /// Opens Venue broadcast in the Account sheet and checks the saved pack.
+  private func openCheckedVenuePack(_ arguments: [String] = []) throws {
+    let requirement = "Requires a wide window, which shows a venue broadcast on the whole screen"
+    if UITestLayoutLimits.appWindowCannotReach(width: 680) { throw XCTSkip(requirement) }
+    launchToNow(["-beid-venue-saved-flow", "-beid-adaptive-continuity"] + arguments)
+    guard layoutSizeClass() == "regular" else { throw XCTSkip(requirement) }
+    app.buttons["home.account"].assertHittable()
+    app.buttons["home.account"].tap()
+    app.navigationBars["Account"].buttons["Close"].assertHittable()
+    let organizer = app.buttons["Organizer tools"]
+    let list = app.collectionViews.firstMatch
+    for _ in 0..<8 where !organizer.isHittable { list.swipeUp() }
+    organizer.assertHittable()
+    organizer.tap()
+    app.buttons["organizer.venueBroadcast"].assertHittable()
+    app.buttons["organizer.venueBroadcast"].tap()
+    app.buttons["venue.checkSavedPack"].assertHittable()
+    app.buttons["venue.checkSavedPack"].tap()
+    app.buttons["Start broadcasting"].assertHittable()
+  }
+
+  /// The screen fills the window and shows everything above Stop at once.
+  private func assertVenueFullScreen(
+    showing details: String..., file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let stop = app.buttons["Stop broadcasting"]
+    let texts = (["event"] + details + ["bluetooth"]).map(venueText)
+    for element in texts + [stop] { element.assertHittable(file: file, line: line) }
+    let screen = venueFullScreen.frame
+    XCTAssertEqual(screen.width, layoutWidth(), accuracy: 1, "The broadcast fills the window", file: file, line: line)
+    for text in texts {
+      let frame = text.frame
+      XCTAssertTrue(screen.contains(frame), "\(text.identifier) \(frame) in \(screen)", file: file, line: line)
+      XCTAssertLessThanOrEqual(frame.maxY, stop.frame.minY, text.identifier, file: file, line: line)
+    }
   }
 
   /// A finished DemoEvent creates a matching SelfProofRecord. That record
@@ -1340,7 +2303,7 @@ final class BeidIPadLayoutTests: XCTestCase {
   private func openFirstProof() {
     XCTContext.runActivity(named: "Open Records by event and select the demo event") { _ in
       app.openRecordsByEvent()
-      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ETHGlobal Tokyo")).firstMatch.tap()
+      demoEventRow.tap()
       XCTAssertTrue(app.staticTexts["event-detail.heading"].waitForExistence(timeout: 5))
     }
     XCTContext.runActivity(named: "Open the demo Record Detail") { _ in
@@ -1368,6 +2331,264 @@ final class BeidIPadLayoutTests: XCTestCase {
     XCTAssertEqual(recordID.label.count, "Record ID ".count + 36, "VoiceOver needs the full UUID")
     assertVisibleInWindow(recordID)
     app.staticTexts["Signed and kept on this device"].scrollToHittable(in: app)
+  }
+
+  // MARK: - Welcome and Bluetooth denied (beid#1161)
+
+  /// In a wide window with room for everything, the text and the button stand
+  /// together: at most 48 points lie between the last text and the button, on
+  /// both screens (DESIGN.md §7).
+  func testWelcomeAndBluetoothDeniedButtonStandsWithinOneGapOfTheText() throws {
+    try skipWithoutWideWindow()
+    for screen in StateScreen.allCases {
+      try XCTContext.runActivity(named: screen.rawValue) { _ in
+        try showStateScreen(screen)
+        let button = app.buttons[screen.button]
+        button.assertHittable()
+        let last = screen.lastText(in: app)
+        last.assertExists()
+        let gap = button.frame.minY - last.frame.maxY
+        XCTAssertGreaterThanOrEqual(gap, 0, "\(screen.rawValue): the button follows the last text")
+        XCTAssertLessThanOrEqual(gap, 48, "\(screen.rawValue): the button is within 48 points of the last text")
+        capture(named: "state-\(screen.rawValue)-together-portrait")
+        app.terminate()
+      }
+    }
+  }
+
+  /// The group of text and button is centered from top to bottom of the
+  /// window, not pushed to the top or to the bottom edge.
+  func testWelcomeAndBluetoothDeniedTextAndButtonAreCenteredTopToBottom() throws {
+    try skipWithoutWideWindow()
+    for screen in StateScreen.allCases {
+      try XCTContext.runActivity(named: screen.rawValue) { _ in
+        try showStateScreen(screen)
+        let button = app.buttons[screen.button]
+        button.assertHittable()
+        let first = screen.firstText(in: app)
+        first.assertExists()
+        let window = layoutWindow()
+        // The safe areas above and below differ by a few points.
+        XCTAssertEqual(
+          (first.frame.minY + button.frame.maxY) / 2, window.midY, accuracy: 12,
+          "\(screen.rawValue): the group is centered from top to bottom"
+        )
+        XCTAssertGreaterThan(first.frame.minY, window.minY + 24, "\(screen.rawValue): the group has room above it")
+        XCTAssertLessThan(button.frame.maxY, window.maxY - 24, "\(screen.rawValue): and room below it")
+        app.terminate()
+      }
+    }
+  }
+
+  /// When the content does not fit (the largest accessibility text size in a
+  /// short window), the button is fixed at the bottom edge and the text
+  /// scrolls above it: it moves with a swipe and its end can be reached. The
+  /// same window goes back to the same place when it is tall again, with the
+  /// same button and action.
+  func testWelcomeAndBluetoothDeniedButtonStaysAtBottomEdgeWhenContentDoesNotFit() throws {
+    try skipWithoutWideWindow()
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    for screen in StateScreen.allCases {
+      try XCTContext.runActivity(named: screen.rawValue) { _ in
+        try showStateScreen(screen, textSize: .accessibilityExtraExtraExtraLarge)
+        let button = app.buttons[screen.button]
+        button.assertHittable()
+        let tall = button.frame
+        let tallWindow = layoutWindow()
+        XCTAssertTrue(tallWindow.contains(tall), "\(screen.rawValue): the button is inside the window")
+        capture(named: "state-\(screen.rawValue)-ax5-portrait")
+
+        changeLayout("short")
+        let short = layoutWindow()
+        XCTAssertLessThan(short.height, tallWindow.height - 100, "The window became short")
+        button.assertHittable()
+        let fixed = button.frame
+        XCTAssertTrue(short.contains(fixed), "\(screen.rawValue): the button is inside the short window: \(fixed)")
+        XCTAssertGreaterThanOrEqual(fixed.maxY, short.maxY - 80, "\(screen.rawValue): the button is at the bottom edge")
+        let scroll = app.scrollViews.firstMatch
+        scroll.assertExists()
+        XCTAssertLessThanOrEqual(scroll.frame.maxY, fixed.minY + 1, "\(screen.rawValue): the text scrolls above the button")
+        let first = screen.firstText(in: app)
+        let last = screen.lastText(in: app)
+        first.assertExists()
+        last.assertExists()
+        let firstBefore = first.frame.minY
+        XCTAssertGreaterThan(last.frame.maxY, fixed.minY, "\(screen.rawValue): the end of the text starts out of reach")
+        capture(named: "state-\(screen.rawValue)-ax5-short")
+
+        scrollToEnd(scroll, of: last)
+        XCTAssertLessThan(first.frame.minY, firstBefore - 20, "\(screen.rawValue): the text moved with the swipe")
+        XCTAssertLessThanOrEqual(last.frame.maxY, scroll.frame.maxY + 1, "\(screen.rawValue): the end of the text can be reached")
+        XCTAssertEqual(button.frame.minY, fixed.minY, accuracy: 1, "\(screen.rawValue): the button stays fixed while the text scrolls")
+        for _ in 0..<12 where first.frame.minY < firstBefore - 1 { scroll.swipeDown() }
+
+        changeLayout("restore")
+        button.assertHittable()
+        XCTAssertEqual(button.frame.minY, tall.minY, accuracy: 1, "\(screen.rawValue): no flip after the window is tall again")
+        XCTAssertEqual(
+          app.buttons.matching(NSPredicate(format: "label == %@", screen.button)).count, 1,
+          "\(screen.rawValue): one button"
+        )
+        if screen == .welcome {
+          button.tap()
+          app.buttons["bluetooth.permission.continue"].assertExists()
+        }
+        app.terminate()
+      }
+    }
+  }
+
+  /// A compact window, and an iPhone, keep the button at the bottom edge
+  /// when the text would fit: only a regular-width window groups them.
+  func testWelcomeAndBluetoothDeniedKeepButtonAtBottomEdgeInCompactWindow() throws {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    for screen in StateScreen.allCases {
+      try XCTContext.runActivity(named: screen.rawValue) { _ in
+        try showCompactStateScreen(screen)
+        let button = app.buttons[screen.button]
+        button.assertHittable()
+        let window = layoutWindow()
+        XCTAssertTrue(window.contains(button.frame), "\(screen.rawValue): the button is inside the window")
+        XCTAssertGreaterThanOrEqual(
+          button.frame.maxY, window.maxY - 80, "\(screen.rawValue): the button is at the bottom edge"
+        )
+        capture(named: "state-\(screen.rawValue)-compact")
+        app.terminate()
+      }
+    }
+  }
+
+  /// Compact layouts keep their old spacing where the text scrolls to its ends
+  /// (the numbers of commit 5d11deb3): Bluetooth denied has 48 + 24 points
+  /// between its last line and the button; Welcome starts at the 72-point
+  /// eyebrow anchor and has 24 points between its last control and the button.
+  func testWelcomeAndBluetoothDeniedKeepTheirCompactSpacingAtBothEndsOfTheScroll() throws {
+    defer { _ = notify_post("org.levarac.beid.ui-test.adaptive.restore") }
+    for screen in StateScreen.allCases {
+      try XCTContext.runActivity(named: screen.rawValue) { _ in
+        try showCompactStateScreen(screen, textSize: .accessibilityExtraExtraExtraLarge)
+        let button = app.buttons[screen.button]
+        button.assertHittable()
+        let scroll = app.scrollViews.firstMatch
+        scroll.assertExists()
+        let first = screen.firstText(in: app)
+        let last = screen.lastText(in: app)
+        first.assertExists()
+        last.assertExists()
+        for _ in 0..<12 where first.frame.minY < scroll.frame.minY { scroll.swipeDown() }
+        guard last.frame.maxY > scroll.frame.maxY else {
+          throw XCTSkip("\(screen.rawValue): the content fits this window, so it has no scrolled ends")
+        }
+        if screen == .welcome {
+          XCTAssertEqual(first.frame.minY, 72, accuracy: 1, "Welcome starts at the eyebrow anchor")
+        }
+        capture(named: "state-\(screen.rawValue)-compact-ax5-start")
+        scrollToEnd(scroll, of: last)
+        let expected: CGFloat = screen == .welcome ? 24 : 72
+        XCTAssertEqual(
+          button.frame.minY - last.frame.maxY, expected, accuracy: 1,
+          "\(screen.rawValue): the gap between the last text and the button at the end of the scroll"
+        )
+        capture(named: "state-\(screen.rawValue)-compact-ax5-end")
+        app.terminate()
+      }
+    }
+  }
+
+  private enum StateScreen: String, CaseIterable {
+    case welcome, denied
+
+    var button: String { self == .welcome ? "Continue" : "Open Settings" }
+    var fixture: [String] { self == .denied ? ["-beid-bluetooth-denied-fixture"] : [] }
+
+    /// The first text the screen shows: Welcome's brand label, Bluetooth
+    /// denied's heading.
+    func firstText(in app: XCUIApplication) -> XCUIElement {
+      switch self {
+      case .welcome:
+        return app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "beid")).firstMatch
+      case .denied:
+        return app.staticTexts["beid needs Bluetooth"]
+      }
+    }
+
+    /// The last text of the screen, named by what it is: Welcome's "How it
+    /// works" control and Bluetooth denied's explanation.
+    func lastText(in app: XCUIApplication) -> XCUIElement {
+      switch self {
+      case .welcome:
+        return app.buttons["welcome.howItWorks"]
+      case .denied:
+        return app.staticTexts[
+          "beid uses Bluetooth to find nearby events and hear nearby devices. Turn it on for beid in Settings."
+        ]
+      }
+    }
+  }
+
+  /// Decided before launching where the device can never give a wide window
+  /// (beid#878); `showStateScreen` checks the launched window.
+  private func skipWithoutWideWindow() throws {
+    if UITestLayoutLimits.appWindowCannotReach(width: 600) {
+      throw XCTSkip("Requires a regular-width window")
+    }
+  }
+
+  /// Launches the screen with the layout controls and, for Bluetooth denied,
+  /// walks Welcome and the permission request first. A test that needs a wide
+  /// window skips when the launched window is not one.
+  private func showStateScreen(
+    _ screen: StateScreen, textSize: UIContentSizeCategory? = nil, requiresWideWindow: Bool = true
+  ) throws {
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = ["-beid-ui-test", "-beid-adaptive-continuity"] + screen.fixture
+      + (textSize.map { ["-UIPreferredContentSizeCategoryName", $0.rawValue] } ?? [])
+    app.launchBeid()
+    if screen == .denied {
+      app.buttons["Continue"].assertHittable()
+      app.buttons["Continue"].tap()
+      let allow = app.buttons["bluetooth.permission.continue"]
+      allow.assertExists()
+      allow.scrollToHittable(in: app)
+      allow.tap()
+    }
+    app.buttons[screen.button].assertExists()
+    if requiresWideWindow, !app.hasRegularWidthLayout { throw XCTSkip("Requires a regular-width window") }
+  }
+
+  /// The screen in a compact window: the iPhone's own, or an iPad window
+  /// narrowed to 375 points.
+  private func showCompactStateScreen(_ screen: StateScreen, textSize: UIContentSizeCategory? = nil) throws {
+    try showStateScreen(screen, textSize: textSize, requiresWideWindow: false)
+    if app.hasRegularWidthLayout {
+      changeLayout("narrow")
+      guard layoutSizeClass() == "compact" else { throw XCTSkip("The narrow window did not become compact") }
+    }
+  }
+
+  /// Swipes up until `element` stops moving.
+  private func scrollToEnd(_ scroll: XCUIElement, of element: XCUIElement) {
+    var previous = element.frame.maxY
+    for _ in 0..<12 {
+      scroll.swipeUp()
+      let now = element.frame.maxY
+      if abs(now - previous) < 0.5 { return }
+      previous = now
+    }
+  }
+
+  /// The window's laid-out frame, from the layout receipt.
+  private func layoutWindow() -> CGRect {
+    var frame = CGRect.zero
+    let laidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let fields = self.receiptFields(), let width = fields["width"] as? Double,
+            let height = fields["height"] as? Double, let root = fields["rootWidth"] as? Double,
+            width > 0, abs(width - root) < 1 else { return false }
+      frame = CGRect(x: 0, y: 0, width: width, height: height)
+      return true
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [laidOut], timeout: UITestWait.timeout), .completed)
+    return frame
   }
 
   private func assertWelcomeLayout(named name: String) {

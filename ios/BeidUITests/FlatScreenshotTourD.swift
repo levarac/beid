@@ -380,10 +380,13 @@ final class FlatScreenshotTourD: XCTestCase {
     attachVenueHierarchy("venue-ready-portrait")
 
     start.tap()
+    // A wide window shows the broadcast on the whole screen (beid#1162).
+    let fillsWindow = app.hasRegularWidthLayout
+    if fillsWindow { app.staticTexts["venue.fullScreen.event"].assertHittable() }
     stop.assertHittable()
     XCTAssertFalse(start.exists)
     XCTAssertTrue(app.staticTexts["venue.broadcast.interruptionWarning"].exists)
-    assertVenueBluetoothLabel("Asked to broadcast. Reception is unconfirmed.")
+    assertVenueBluetoothLabel("Asked to broadcast. Reception is unconfirmed.", inFullScreen: fillsWindow)
     assertVenueActionOnScreen(stop, named: "Stop broadcasting")
     attachVenueHierarchy("venue-requested-portrait")
     try assertStopAfterRotationIfSupported(stop: stop, event: event)
@@ -428,12 +431,19 @@ final class FlatScreenshotTourD: XCTestCase {
     start.tap()
     let stop = app.buttons["Stop broadcasting"]
     assertVenueActionOnScreen(stop, named: "Stop broadcasting")
-    attachVenueHierarchy("venue-requested-ax5")
-    let digest = app.staticTexts["venue.digest"]
-    scrollVenueDetailsTo(digest, above: stop)
-    XCTAssertEqual(digest.label, String(repeating: "b", count: 64))
-    assertVenueActionOnScreen(stop, named: "Stop broadcasting")
-    attachVenueHierarchy("venue-details-ax5")
+    if app.hasRegularWidthLayout {
+      // The technical details stay in the sheet (beid#1162).
+      app.staticTexts["venue.fullScreen.event"].assertHittable()
+      assertVenueActionOnScreen(stop, named: "Stop broadcasting")
+      attachVenueHierarchy("venue-requested-ax5")
+    } else {
+      attachVenueHierarchy("venue-requested-ax5")
+      let digest = app.staticTexts["venue.digest"]
+      scrollVenueDetailsTo(digest, above: stop)
+      XCTAssertEqual(digest.label, String(repeating: "b", count: 64))
+      assertVenueActionOnScreen(stop, named: "Stop broadcasting")
+      attachVenueHierarchy("venue-details-ax5")
+    }
     stop.tap()
     assertVenueActionOnScreen(check, named: "Check saved pack")
   }
@@ -449,7 +459,9 @@ final class FlatScreenshotTourD: XCTestCase {
       let start = app.buttons["Start broadcasting"]
       start.assertHittable()
       start.tap()
-      assertVenueBluetoothLabel(expectedLabel)
+      // A start that fails stays in the sheet at every width.
+      let fillsWindow = argument == "-beid-venue-radio-waiting" && app.hasRegularWidthLayout
+      assertVenueBluetoothLabel(expectedLabel, inFullScreen: fillsWindow)
       let stop = app.buttons["Stop broadcasting"]
       if argument == "-beid-venue-radio-waiting" {
         assertVenueActionOnScreen(stop, named: "Stop broadcasting")
@@ -498,8 +510,10 @@ final class FlatScreenshotTourD: XCTestCase {
     detail.assertHittable()
   }
 
-  private func assertVenueBluetoothLabel(_ expected: String, file: StaticString = #filePath, line: UInt = #line) {
-    let radio = app.staticTexts["venue.bluetooth"]
+  private func assertVenueBluetoothLabel(
+    _ expected: String, inFullScreen: Bool = false, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let radio = app.staticTexts[inFullScreen ? "venue.fullScreen.bluetooth" : "venue.bluetooth"]
     radio.assertExists(file: file, line: line)
     XCTAssertEqual(radio.label, expected, file: file, line: line)
   }
@@ -551,7 +565,12 @@ final class FlatScreenshotTourD: XCTestCase {
     }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 5), .completed)
     assertVenueActionOnScreen(stop, named: "Stop broadcasting")
-    try assertCheckedVenueOrder(event: event)
+    if app.hasRegularWidthLayout {
+      app.staticTexts["venue.fullScreen.event"].assertHittable()
+      app.staticTexts["venue.fullScreen.remaining"].assertHittable()
+    } else {
+      try assertCheckedVenueOrder(event: event)
+    }
     attachVenueHierarchy("venue-requested-landscape")
   }
 

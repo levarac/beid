@@ -3,9 +3,11 @@
 
 import SwiftUI
 
-/// Shared layout for the three Flat 2b onboarding frames. The content starts
-/// at the export's 72 pt eyebrow anchor on a 402 pt screen. A scroll view
-/// keeps enlarged text reachable while the primary action stays at the foot.
+/// Layout of the Flat 2b onboarding frames (today only Welcome uses it). The
+/// content starts at the export's 72 pt eyebrow anchor on a 402 pt screen. A
+/// scroll view keeps enlarged text reachable while the primary action stays at
+/// the foot; in a regular-width window with room for both, the text and the
+/// action stand together as one centered group instead (`BeidFootedScroll`).
 struct FlatOnboardingPage<Content: View, Footer: View>: View {
   let content: Content
   let footer: Footer
@@ -23,29 +25,29 @@ struct FlatOnboardingPage<Content: View, Footer: View>: View {
 
   var body: some View {
     GeometryReader { geometry in
+      let eyebrowInset = max(0, DS.Onboarding.eyebrowY - geometry.safeAreaInsets.top)
+      let footerBottom = DS.Onboarding.footerBottom - min(footerInsetReduction, geometry.safeAreaInsets.bottom)
       ZStack {
         DS.Color.surfaceCanvas.ignoresSafeArea()
 
+        // Regular width with room for both: text and button stand together,
+        // centered. Otherwise the button is fixed at the foot (BeidFootedScroll).
         BeidAdaptiveContent {
-          VStack(spacing: 0) {
-            ScrollView {
-              content
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, max(0, DS.Onboarding.eyebrowY - geometry.safeAreaInsets.top))
-                .padding(.horizontal, DS.Space.pageMargin)
-                .padding(.bottom, DS.Space.l)
-            }
-            .scrollIndicators(.hidden)
-
+          BeidFootedScroll(
+            hidesScrollIndicators: true, gap: DS.Space.l, contentTopMargin: eyebrowInset,
+            contentBottomMargin: DS.Space.l, footerBottomMargin: footerBottom
+          ) {
+            content
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.top, eyebrowInset)
+              .padding(.horizontal, DS.Space.pageMargin)
+              .padding(.bottom, DS.Space.l)
+          } footer: {
             footer
               .padding(.horizontal, DS.Space.pageMargin)
               // A screen may use some of the bottom safe area, but its
               // controls always stay inside the physical screen edge.
-              .padding(
-                .bottom,
-                DS.Onboarding.footerBottom
-                  - min(footerInsetReduction, geometry.safeAreaInsets.bottom)
-              )
+              .padding(.bottom, footerBottom)
           }
         }
       }
