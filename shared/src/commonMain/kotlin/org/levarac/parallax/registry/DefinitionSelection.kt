@@ -12,12 +12,13 @@ internal object DefinitionSelection {
 
 /**
  * Last covered second of this event, starting with the verified definition.
- * Anchors are in registry sequence order. Only an anchor that covers the next
- * second can extend coverage. A later period beyond a gap needs a new join.
+ * The codec checks chronological order for registry responses. Keep this
+ * calculation independent of input order for callers combining periods.
+ * A later period beyond a gap needs a new join.
  */
 internal fun recordingPeriodEnd(initialEnd: Long, records: List<RegistryDefinitionRecord>): Long {
     var end = initialEnd
-    for (record in records) {
+    for (record in records.sortedBy { it.validFrom }) {
         if (end == Long.MAX_VALUE) break
         if (end + 1 in record.validFrom..record.validUntil) end = record.validUntil
     }
