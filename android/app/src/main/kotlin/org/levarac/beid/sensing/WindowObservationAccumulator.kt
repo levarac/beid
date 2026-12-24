@@ -244,6 +244,7 @@ internal class WindowObservationRuntimeOwner(
             // `drain` is assigned below, before this lambda can ever run.
             onSubmissionEmitted = { submission, origin -> drain.receiveEmittedSubmission(submission, origin) },
             onWindowClosed = { drain.start() },
+            onDefinitionNeeded = { drain.requestDefinitions() },
             windowCloseScheduler = windowCloseScheduler,
         )
         val definitionRequests = definitionSource?.let {
@@ -330,6 +331,8 @@ internal class WindowObservationAccumulator(
      * [observe]. Without one, only a later window or [close] closes a window.
      */
     private val windowCloseScheduler: WindowCloseScheduler? = null,
+    /** A window without a ledger row still needs a definition before it can be signed. */
+    private val onDefinitionNeeded: () -> Unit = {},
 ) {
     private var ledger: UnsentWindowLedger = ledgerStore.load()?.ledger
         ?: requireNotNull(createUnsentWindowLedger(ledgerInstanceId()).ledger)
@@ -576,6 +579,7 @@ internal class WindowObservationAccumulator(
         windowGivenUp = true
         draftStored = false
         openedWindowId = null
+        openedWithoutLedgerRow = false
         openedContext = null
         openedReporterRpid = null
         openedSigningPublicKeyHex = null
@@ -809,7 +813,7 @@ internal class WindowObservationAccumulator(
 
     /**
      * Stores the window with its closing time instead of signing it, and has
-     * the definition asked for. Its ledger row stays open, so it is neither
+     * the definition asked for. Any existing ledger row stays open, so it is neither
      * sent nor counted as waiting. If the window cannot be stored, it is
      * given up as after any other failed write.
      */
@@ -822,8 +826,11 @@ internal class WindowObservationAccumulator(
             )
         }
         // The draft goes only after the closed window is on the disk.
+        val missingRow = openedWithoutLedgerRow
         clearCurrentWindow()
-        if (kept) onWindowClosed()
+        if (kept) {
+            if (missingRow) onDefinitionNeeded() else onWindowClosed()
+        }
         if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=waits_for_definition stored=$kept")
         return true
     }
@@ -1054,6 +1061,7 @@ internal class WindowObservationAccumulator(
         rpids.clear()
         reporterRpid = null
         openedWindowId = null
+        openedWithoutLedgerRow = false
         openedContext = null
         openedReporterRpid = null
         openedSigningPublicKeyHex = null
