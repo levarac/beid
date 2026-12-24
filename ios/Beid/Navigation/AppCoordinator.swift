@@ -1701,8 +1701,9 @@ final class AppCoordinator: ObservableObject {
       return
     }
     guard event.sessionID == snapshot.event.sessionID else { return }
+    if let expectedID = snapshot.proofID, sensingCoordinator.currentProofID != expectedID { return }
+    if !periodEnded, !sensingCoordinator.stopRadioForConfirmedStop() { return }
     let proofID = sensingCoordinator.currentProofID
-    if let expectedID = snapshot.proofID, proofID != expectedID { return }
     sensingCoordinator.recordDiagnostic(.lifecycle(.stopConfirmed))
     let aggregate = sensingCoordinator.sessionAggregate
     let detectedDeviceCount = sensingCoordinator.devicesVerified
