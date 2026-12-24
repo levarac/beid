@@ -376,7 +376,8 @@ final class WindowCloseTimerTests: XCTestCase {
     XCTAssertEqual(session.store.pendingCaptures.map(\.finalizedAt), [windowStart + 330])
   }
 
-  func testAnOwnIdThatArrivesExactlyAtTheClosingTimeDoesNotDelayTheClosing() throws {
+  /// The shared rule, as on Android: exactly at the closing time is too late for it.
+  func testAnOwnIdThatArrivesExactlyAtTheClosingTimeMovesTheClosingByThirtySeconds() throws {
     let time = WindowTestTime()
     let session = try startSession(time: time)
     time.advance(60)
@@ -384,9 +385,11 @@ final class WindowCloseTimerTests: XCTestCase {
     time.advance(270)
     detect(session.coordinator, device: 1)
 
-    time.scheduler.advance(by: 0)
+    time.advance(29)
+    XCTAssertTrue(session.store.pendingCaptures.isEmpty)
+    time.advance(1)
 
-    XCTAssertEqual(session.store.pendingCaptures.map(\.finalizedAt), [windowStart + 330])
+    XCTAssertEqual(session.store.pendingCaptures.map(\.finalizedAt), [windowStart + 360])
   }
 
   /// A window is reported only once the session records.
