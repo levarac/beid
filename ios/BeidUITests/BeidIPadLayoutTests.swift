@@ -840,6 +840,19 @@ final class BeidIPadLayoutTests: XCTestCase {
     }
   }
 
+  /// The first accessibility text size changes the layout in a wide window, but
+  /// it must not make the heading smaller, on any device (beid#1159).
+  func testNowHeadingGrowsAtTheFirstAccessibilitySize() throws {
+    let heights = try [UIContentSizeCategory.large, .accessibilityMedium].map { size in
+      let heading = launchNowState([
+        "-beid-home-frame-04b", "-beid-nearby-join-fixture", "-UIPreferredContentSizeCategoryName", size.rawValue
+      ], heading: "Event found.")
+      return try XCTUnwrap(settledFrames([heading]).first).height
+    }
+    capture(named: "now-found-first-accessibility-size")
+    XCTAssertGreaterThan(heights[1], heights[0])
+  }
+
   /// Compact width and accessibility text sizes keep the leading column that
   /// starts at the top, on every device. Resizing changes only the layout: the
   /// session's owner, phase and start and stop counts stay (beid#1159).
@@ -955,7 +968,8 @@ final class BeidIPadLayoutTests: XCTestCase {
     let area = app.visibleScrollFrame(for: app.scrollViews["home.now"].frame)
     let context = "group=\(group), visible area=\(area), window width=\(windowWidth)"
     XCTAssertEqual(group.midX, windowWidth / 2, accuracy: 1, "Not centered from left to right. \(context)", file: file, line: line)
-    XCTAssertEqual(group.width, nowGroupWidth(in: windowWidth), accuracy: 1, context, file: file, line: line)
+    // A card's outline is 2 points thick and half of it lies outside the card.
+    XCTAssertEqual(group.width, nowGroupWidth(in: windowWidth), accuracy: 2, context, file: file, line: line)
     XCTAssertEqual(heading.minX, group.minX, accuracy: 1, "The text stays left-aligned. \(context)", file: file, line: line)
     // The area ends at the window's edge, below the home indicator's inset, so
     // the middle the app uses is a little higher.

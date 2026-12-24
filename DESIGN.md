@@ -2483,7 +2483,8 @@ from top to bottom in the area between the bars while it fits there; a taller
 group starts at the top and scrolls. Notices above the heading belong to the
 group. Text stays left-aligned inside it, and panels and buttons span its
 width, so elapsed time and status lines that change their width move nothing.
-The state heading uses `display60` instead of `display46`. Compact width and
+The state heading uses `display60` instead of `display46` at every text size, so
+a larger text size never makes it smaller. Compact width and
 accessibility text sizes keep the leading column: 16-point margins and no cap in
 compact width, 20-point margins and a 960-point cap (600 after Stop) at
 accessibility sizes in regular width. Both arrangements are values of one
@@ -3506,7 +3507,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-14 | **By-event row at iPad accessibility sizes**: stack the Sigil above the full-width event title, followed by the session caption and action. Keep the regular-size layout and the iPhone row unchanged. **Superseded (2026-12-23, beid#1153):** the row's available width and text size choose the arrangement on every device | Adopted |
 | 2026-12-23 | **Records on iPad shows what is open** (beid#1153): the open row is marked in both groupings, an empty Records shows one message, and By event rows drop the record count, which is always 1 in 1.1, gain vertical space and choose their arrangement by width and text size (§11). No new color | Adopted |
 | 2026-12-23 | **Records opens the newest Record beside the list** (beid#1158): in regular width the first Record in the list, or its event in By event, is open from the start; what the person opened or closed comes first (§7, §11). Supersedes the #894 rule in §7 and the §11 table that Records never selects the newest Record by itself. Compact width still starts with the list | Adopted |
-| 2026-12-23 | **Now is one centered group in a wide window** (beid#1159): in regular width, except at accessibility text sizes, all of Now's states are one group of at most 600 points in the middle of the screen, with a `display60` heading and left-aligned text (§11). **Supersedes** Now's leading column of at most 960 points, and 600 after Stop, from beid#894 in regular width. Two columns were considered and dropped: first-time visitors need one line to read from top to bottom, and the sensing screen is centered too | Adopted |
+| 2026-12-23 | **Now is one centered group in a wide window** (beid#1159): in regular width, except at accessibility text sizes, all of Now's states are one group of at most 600 points in the middle of the screen, with left-aligned text (§11). The heading uses `display60` in regular width at every text size. **Supersedes** Now's leading column of at most 960 points, and 600 after Stop, from beid#894 in regular width. Two columns were considered and dropped: first-time visitors need one line to read from top to bottom, and the sensing screen is centered too | Adopted |
 | 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 

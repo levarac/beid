@@ -804,8 +804,10 @@ private struct NowHomeView: View {
     return "Sensing."
   }
 
+  /// Depends on the width alone. If accessibility text sizes went back to the
+  /// smaller style, the first of them would make the heading smaller.
   private var headingStyle: DS.Font.Style {
-    centersContent ? DS.Font.Library.display60 : DS.Font.Library.display46
+    horizontalSizeClass == .regular ? DS.Font.Library.display60 : DS.Font.Library.display46
   }
 
   private func stateHeading(_ title: LocalizedStringKey) -> some View {
