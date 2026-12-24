@@ -13,6 +13,22 @@ public class RecordingPeriod(
     /** The first of the final 300 seconds, or the start of a shorter period. */
     public val refreshAt: Long = maxOf(validFrom, validUntil - 299L)
 
+    /**
+     * A normal join gets the five-minute check. If that check would
+     * coincide with admission, read once more a minute before the last
+     * second, or halfway to it for a later join. Never read at expiry.
+     */
+    public fun nextReadAfterJoin(joinedAtMillis: Long): Long? {
+        if (validUntil >= Long.MAX_VALUE / 1_000L) return null
+        val normalRead = refreshAt * 1_000L
+        if (joinedAtMillis < normalRead) return normalRead
+        val last = validUntil * 1_000L
+        if (joinedAtMillis < last - 60_000L) return last - 60_000L
+        val limit = if (joinedAtMillis < last) last else last + 1_000L
+        if (joinedAtMillis >= limit - 1L) return null
+        return joinedAtMillis + (limit - joinedAtMillis) / 2L
+    }
+
     public fun contains(second: Long): Boolean = second in validFrom..validUntil
 
     public fun hasEnded(now: Long): Boolean = now > validUntil

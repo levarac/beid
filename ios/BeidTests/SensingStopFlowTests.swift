@@ -311,13 +311,13 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
   }
 
-  func testManualStopDrainsEarlierCallbacksAndUsesTheEarliestTimestampForLiveElapsed() async throws {
+  func testManualStopDrainsQueuedSamplesAndOnlyTheSavedRangeUsesTheEarliestTimestamp() async throws {
     let fixture = try await registeredFixture()
     let start = fixture.clock.last - 86_400
     fixture.clock.millis = (start + 4_000) * 1_000
     fixture.detect(at: start + 60, device: 0)
     fixture.detect(at: start, device: 0)
-    XCTAssertEqual(fixture.sensing.firstSightingAt, Date(timeIntervalSince1970: Double(start)))
+    XCTAssertEqual(fixture.sensing.firstSightingAt, Date(timeIntervalSince1970: Double(start + 60)))
     fixture.app.requestScanClose()
     let end = start + 3_840
     fixture.sensing.enqueueRadioDetection { sensing in

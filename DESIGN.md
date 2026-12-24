@@ -2224,7 +2224,9 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   On iOS a registered session also ends after the last covered second,
   even while waiting for the first detection. At join, retain the periods
   of this event that cover consecutive seconds. Check again in the final
-  five minutes and on wake. Coverage of the next second keeps the session
+  five minutes and on wake. If joining in that interval, check again one
+  minute before the last second or, for a later join, halfway through
+  the remaining time. Coverage of the next second keeps the session
   running, even offline. Any gap ends it. Silence alone changes nothing.
   On return, apply the same boundary to queued detections using their
   original timestamps. A late registry answer cannot restart a session.
@@ -2232,7 +2234,8 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   saved. With no detection show that message on Now and create no Record.
   Preserve the existing error if saving fails.
 
-  Live ELAPSED still measures time since the first detection. Record saved
+  Live ELAPSED keeps the timestamp of the first callback even when an
+  earlier detection arrives late. Record saved
   shows the range and elapsed time between the first and last detections,
   including a zero duration for one detection. Show both local dates if
   they differ. Use m:ss below one hour and h:mm:ss from 1:00:00 onward.

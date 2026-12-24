@@ -19,6 +19,18 @@ class RecordingPeriodTest {
     }
 
     @Test
+    fun oneReadAfterJoiningEvenInTheFinalMinute() {
+        val period = RecordingPeriod("aa", 100, 600)
+        assertEquals(301_000L, period.nextReadAfterJoin(joinedAtMillis = 200_000))
+        assertEquals(540_000L, period.nextReadAfterJoin(joinedAtMillis = 360_000))
+        assertEquals(570_000L, period.nextReadAfterJoin(joinedAtMillis = 540_000))
+        assertEquals(590_000L, period.nextReadAfterJoin(joinedAtMillis = 580_000))
+        assertEquals(600_500L, period.nextReadAfterJoin(joinedAtMillis = 600_000))
+        assertEquals(null, period.nextReadAfterJoin(joinedAtMillis = 600_999))
+        assertEquals(null, period.nextReadAfterJoin(joinedAtMillis = 601_000))
+    }
+
+    @Test
     fun onlyKnownContinuousCoverageExtendsTheSameSession() {
         val period = RecordingPeriod("aa", 100, 600)
         assertTrue(period.extending("0xAA", 601, 700).contains(650))

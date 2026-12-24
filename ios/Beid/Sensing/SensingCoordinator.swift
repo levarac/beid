@@ -411,6 +411,8 @@ final class SensingCoordinator: ObservableObject {
   private var recordingPeriod: BeidSharedKit.sensing.RecordingPeriod?
   private var periodWake: Task<Void, Never>?
   private var periodRead: (any EventIdentityVerificationRequest)?
+  private var nearbyJoinRead: (any EventIdentityVerificationRequest)?
+  private var nextPeriodReadMillis: Int64?
   private struct CoverageReply: Sendable {
     let received: Int64
     let eventID: String
@@ -2462,9 +2464,9 @@ final class SensingCoordinator: ObservableObject {
     let second = timestamp.timeIntervalSince1970
     detectionSpan = detectionSpan?.including(second: second)
       ?? BeidSharedKit.sensing.DetectionSpan(first: second, last: second)
-    if let first = detectionSpan?.first, firstSightingAt?.timeIntervalSince1970 != first {
-      firstSightingAt = Date(timeIntervalSince1970: first)
-    }
+    // Live ELAPSED stays anchored to the first callback even if a delayed
+    // sample moves the saved range's lower bound earlier.
+    if firstSightingAt == nil { firstSightingAt = timestamp }
   }
 
   /// Records the detection against the running device count and window, then
@@ -3474,7 +3476,11 @@ final class SensingCoordinator: ObservableObject {
       startParticipantRelay()
       // Nearby discovery can precede the tap by minutes. Keep its verified
       // coverage while checking for any newly registered continuation.
-      reconcileRecordingPeriod(refreshAtJoin: context.definition == nil)
+      if let period = recordingPeriod {
+        nextPeriodReadMillis = period.nextReadAfterJoin(joinedAtMillis: nearbyDiscoveryClock())
+        if context.definition == nil { nearbyJoinRead = readPeriod(period) }
+        schedulePeriodWake(period)
+      }
     case .refuse(let refusal, let message, let reasonKey):
       refuseJoin(refusal, message, reasonKey: reasonKey)
     }
@@ -3485,8 +3491,11 @@ final class SensingCoordinator: ObservableObject {
     periodWake?.cancel()
     periodWake = nil
     pendingCoverage = OSAllocatedUnfairLock(initialState: [CoverageReply]())
+    nearbyJoinRead?.cancel()
+    nearbyJoinRead = nil
     periodRead?.cancel()
     periodRead = nil
+    nextPeriodReadMillis = nil
   }
 
   private func stopRadioAtExpiry() {
@@ -3543,44 +3552,57 @@ final class SensingCoordinator: ObservableObject {
     }
     if updated.validUntil != period.validUntil {
       recordingPeriod = updated
-      schedulePeriodWake(updated, lookAhead: now >= updated.refreshAt)
+      if now < updated.refreshAt {
+        nextPeriodReadMillis = Self.firstEpochMillisAfter(updated.refreshAt - 1)
+      }
+      schedulePeriodWake(updated)
     }
     return updated.hasEnded(now: now)
   }
 
   /// Called after admission and on wake. There is never a network wait at
   /// expiry. Even a read for the same event cannot outlive this admission.
-  func reconcileRecordingPeriod(refreshAtJoin: Bool = false) {
+  func reconcileRecordingPeriod(onWake: Bool = true) {
     guard !settlePeriodAndCheckExpiry() else { finishExpiredRecording(); return }
     guard let period = recordingPeriod else { return }
-    let lookAhead = nearbyDiscoveryNowEpochSeconds >= period.refreshAt
-    if lookAhead || refreshAtJoin, let registry = eventJoinRegistry {
+    let now = nearbyDiscoveryClock()
+    let due = nextPeriodReadMillis.map { now >= $0 } ?? false
+    if due || (onWake && now / 1_000 >= period.refreshAt) {
+      nextPeriodReadMillis = nil
       periodRead?.cancel()
-      let pending = pendingCoverage
-      let clock = nearbyDiscoveryClock
-      periodRead = registry.readRecordingCoverage(
-        eventIdHex: period.eventId, nowEpochSeconds: nearbyDiscoveryNowEpochSeconds
-      ) { [weak self] answer in
-        guard answer.isSuccess, let verified = answer.context, let end = answer.recordingValidUntil else { return }
-        pending.withLock {
-          $0.append(CoverageReply(
-            received: clock() / 1_000, eventID: verified.eventIdHex, start: verified.validFrom.value, end: end
-          ))
-        }
-        Task { @MainActor in self?.finishExpiredRecording() }
-      }
+      periodRead = readPeriod(period)
     }
-    schedulePeriodWake(period, lookAhead: lookAhead)
+    schedulePeriodWake(period)
   }
 
-  private func schedulePeriodWake(_ period: BeidSharedKit.sensing.RecordingPeriod, lookAhead: Bool) {
+  private func readPeriod(
+    _ period: BeidSharedKit.sensing.RecordingPeriod
+  ) -> (any EventIdentityVerificationRequest)? {
+    let pending = pendingCoverage
+    let clock = nearbyDiscoveryClock
+    let now = clock() / 1_000
+    guard !period.hasEnded(now: now) else { return nil }
+    return eventJoinRegistry?.readRecordingCoverage(
+      eventIdHex: period.eventId, nowEpochSeconds: now
+    ) { [weak self] answer in
+      guard answer.isSuccess, let verified = answer.context, let end = answer.recordingValidUntil else { return }
+      pending.withLock {
+        $0.append(CoverageReply(
+          received: clock() / 1_000, eventID: verified.eventIdHex, start: verified.validFrom.value, end: end
+        ))
+      }
+      Task { @MainActor in self?.finishExpiredRecording() }
+    }
+  }
+
+  private func schedulePeriodWake(_ period: BeidSharedKit.sensing.RecordingPeriod) {
     periodWake?.cancel()
-    let next = Self.firstEpochMillisAfter(lookAhead ? period.validUntil : period.refreshAt - 1)
+    let next = nextPeriodReadMillis ?? Self.firstEpochMillisAfter(period.validUntil)
     periodWake = Task { @MainActor [weak self] in
       guard !Task.isCancelled, let now = self?.nearbyDiscoveryClock() else { return }
       if next > now { try? await Task.sleep(for: .milliseconds(next - now)) }
       guard !Task.isCancelled else { return }
-      self?.reconcileRecordingPeriod()
+      self?.reconcileRecordingPeriod(onWake: false)
     }
   }
 
