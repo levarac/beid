@@ -45,27 +45,13 @@ struct VerifiedSubmissionDefinition {
 
 @MainActor
 protocol EventDefinitionContextProvider: AnyObject {
+  /// Asks which definition is in force at `observedAt`, the closing time of a
+  /// window. A failed question reports the registry client's error code.
   func resolve(
     eventIdHex: String,
-    completion: @escaping (VerifiedSubmissionDefinition?) -> Void
-  )
-
-  /// Same lookup, but a failed lookup also reports the registry's terminal
-  /// error code when retrying later cannot succeed (for example no definition
-  /// is valid at the current time). `nil` means success or a retryable failure.
-  func resolveReportingTerminalCode(
-    eventIdHex: String,
+    observedAt: Int64,
     completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
   )
-}
-
-extension EventDefinitionContextProvider {
-  func resolveReportingTerminalCode(
-    eventIdHex: String,
-    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
-  ) {
-    resolve(eventIdHex: eventIdHex) { completion($0, nil) }
-  }
 }
 
 /// Native adapter from the registry module's verified EventDefinitionContext
@@ -73,23 +59,23 @@ extension EventDefinitionContextProvider {
 /// identity, digest, and validity all come from one context object.
 @MainActor
 final class RegistryEventDefinitionContextProvider: EventDefinitionContextProvider {
-  private let resolveByCanonicalEventId: (
+  typealias Lookup = (
     String,
+    Int64,
     @escaping (VerifiedSubmissionDefinition?, String?) -> Void
   ) -> Void
 
-  /// Registry error codes after which a later lookup cannot succeed.
-  static let terminalDefinitionErrorCodes: Set<String> = ["definition_validity_mismatch"]
+  private let lookup: Lookup
 
   init(
     client: ExportedKotlinPackages.org.levarac.parallax.registry.RegistryClient,
     allowInsecureLoopbackForTests: Bool = false
   ) {
-    self.resolveByCanonicalEventId = { eventIdHex, completion in
+    self.lookup = { eventIdHex, observedAt, completion in
       client.resolveEventDefinition(
         eventIdHex: eventIdHex,
         pin: ExportedKotlinPackages.org.levarac.parallax.registry.safeRegistryReadPin(),
-        useTimeEpochSeconds: Int64(Date().timeIntervalSince1970)
+        useTimeEpochSeconds: observedAt
       ) { resolution in
         Task { @MainActor in
           guard resolution.isSuccess, let context = resolution.context,
@@ -100,10 +86,7 @@ final class RegistryEventDefinitionContextProvider: EventDefinitionContextProvid
                       allowInsecureLoopbackForTests: allowInsecureLoopbackForTests
                     )
           else {
-            let code = resolution.errorCode.flatMap {
-              Self.terminalDefinitionErrorCodes.contains($0) ? $0 : nil
-            }
-            completion(nil, code)
+            completion(nil, resolution.errorCode)
             return
           }
           completion(VerifiedSubmissionDefinition(configuration: configuration), nil)
@@ -115,33 +98,20 @@ final class RegistryEventDefinitionContextProvider: EventDefinitionContextProvid
   /// Hermetic registry lookup seam used by the integration test. It still
   /// exercises this concrete production adapter and requires the caller to
   /// supply the canonical Event ID; it does not restore event-code hashing.
-  init(
-    lookup: @escaping (
-      String,
-      @escaping (VerifiedSubmissionDefinition?) -> Void
-    ) -> Void
-  ) {
-    self.resolveByCanonicalEventId = { eventIdHex, completion in
-      lookup(eventIdHex) { completion($0, nil) }
-    }
+  init(lookup: @escaping Lookup) {
+    self.lookup = lookup
   }
 
   func resolve(
     eventIdHex: String,
-    completion: @escaping (VerifiedSubmissionDefinition?) -> Void
-  ) {
-    resolveReportingTerminalCode(eventIdHex: eventIdHex) { verified, _ in completion(verified) }
-  }
-
-  func resolveReportingTerminalCode(
-    eventIdHex: String,
+    observedAt: Int64,
     completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
   ) {
     guard let normalized = eventIdHex.normalizedCanonicalEventIdHex else {
       completion(nil, nil)
       return
     }
-    resolveByCanonicalEventId(normalized, completion)
+    lookup(normalized, observedAt, completion)
   }
 }
 
@@ -165,7 +135,7 @@ private final class ReportSubmissionRetryTask: ReportSubmissionRetryCancellation
 }
 
 @MainActor
-private final class DefaultReportSubmissionRetryScheduler: ReportSubmissionRetryScheduler {
+final class DefaultReportSubmissionRetryScheduler: ReportSubmissionRetryScheduler {
   func schedule(
     after delay: TimeInterval,
     action: @escaping @MainActor () -> Void
@@ -479,15 +449,31 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   }
 
   private static let log = Logger(subsystem: "org.levarac.beid", category: "submission")
+  /// After this answer the unsent notice no longer counts the window.
+  private static let noticeExemptDefinitionErrorCode = "definition_validity_mismatch"
 
   private let eventSigningCryptography: any SensingCryptography
   private let definitionProvider: any EventDefinitionContextProvider
   private let store: ReportSubmissionStore
   private let client: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionClient
   private let retryController: ReportSubmissionRetryController
+  /// The phone's date and time: the signed closing time, and the time of a
+  /// question about the definition of a window.
+  private let wallClock: () -> Date
   private let allowInsecureLoopbackForTests: Bool
   private var inFlight = Set<UUID>()
-  private var resolvingCaptures = Set<UUID>()
+  /// Closed windows that wait for their definition, in the order of their closing.
+  private var definitionQueue: [UnsignedWindow] = []
+  private var isDefinitionAnswerPending = false
+  /// An occasion to ask came while a question was open, for example because the
+  /// app came back to the front after the connection returned.
+  private var shouldAskAgain = false
+  /// Every definition the registry has answered, by event ID. A past one
+  /// cannot change, and the periods of an event do not overlap.
+  private var knownDefinitions: [String: [VerifiedSubmissionDefinition]] = [:]
+  /// Set once the registry has answered that a window has no definition. In
+  /// memory only, so a restarted app asks at once.
+  private var lastDefinitionQuestionEndedAt: [UUID: Int64] = [:]
   /// Membership only; durable inputs remain in the existing capture store.
   private var activeSessionCaptureIds = Set<UUID>()
 
@@ -501,6 +487,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   /// death before the receipt write.
   var receiptPersistenceGate: (() -> Bool)?
   var activeSubmissionCountForTesting: Int { inFlight.count }
+  var isResolvingDefinitionsForTesting: Bool { !definitionQueue.isEmpty }
 
   enum PostStageForTesting: String, CaseIterable, Sendable {
     case beforePost
@@ -520,6 +507,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     client: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionClient,
     retryScheduler: any ReportSubmissionRetryScheduler,
     now: @escaping () -> TimeInterval,
+    wallClock: @escaping () -> Date,
     retryJitter: @escaping () -> Double,
     hasViewedFirstUploadNotice: @escaping () -> Bool,
     markFirstUploadNoticeViewed: @escaping () -> Void,
@@ -535,6 +523,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       self.eventSigningKeyFailure = store.signingDiscardReason(forEventCode: eventCode).failure
     }
     self.client = client
+    self.wallClock = wallClock
     self.retryController = ReportSubmissionRetryController(scheduler: retryScheduler, now: now, jitter: retryJitter)
     self.allowInsecureLoopbackForTests = allowInsecureLoopbackForTests
     self.hasViewedFirstUploadNotice = hasViewedFirstUploadNotice
@@ -551,6 +540,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     fileURL: URL? = nil,
     retryScheduler: (any ReportSubmissionRetryScheduler)? = nil,
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    wallClock: @escaping () -> Date = { Date() },
     retryJitter: @escaping () -> Double = { Double.random(in: 0...1) },
     markFirstUploadNoticeViewed: (() -> Void)? = nil,
     noticeDefaults: UserDefaults = .standard,
@@ -565,6 +555,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       client: ExportedKotlinPackages.org.levarac.parallax.submission.createSubmissionClient(),
       retryScheduler: retryScheduler ?? DefaultReportSubmissionRetryScheduler(),
       now: now,
+      wallClock: wallClock,
       retryJitter: retryJitter,
       hasViewedFirstUploadNotice: hasViewedFirstUploadNotice ?? {
         noticeDefaults.bool(forKey: firstUploadNoticeKey)
@@ -627,7 +618,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       reporterRpid: reporterRpid,
       participantCommitment: participantCommitment,
       eventSigningPublicKey: eventSigningPublicKey,
-      finalizedAt: Date().timeIntervalSince1970
+      finalizedAt: wallClock().timeIntervalSince1970
     )
     do {
       try store.addPendingCapture(capture)
@@ -636,7 +627,6 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       return
     }
     activeSessionCaptureIds.insert(capture.id)
-    processPendingCapture(capture)
     submitPendingOnNaturalTrigger()
   }
 
@@ -659,7 +649,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       removeExcludedCapture(capture)
       return
     }
-    guard resolvingCaptures.insert(capture.id).inserted else { return }
+    guard capture.definitionIsFinal != true else { return }
+    guard !definitionQueue.contains(where: { $0.capture.id == capture.id }) else { return }
     let signingCryptography: any SensingCryptography
     do {
       let snapshot: any SensingCryptography
@@ -673,37 +664,130 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         eventCode: capture.eventCode, matching: capture.eventSigningPublicKey
       )
     } catch let error as EventSigningKeyContinuityError {
-      resolvingCaptures.remove(capture.id)
       discardCapture(capture, reason: error.discardReason)
       return
     } catch {
-      resolvingCaptures.remove(capture.id)
       recordSigningKeyFailure(.unavailable)
       Self.log.error("Deferred canonical submission while the device signing key is unavailable")
       return
     }
-    guard let eventIdHex = capture.eventIdHex,
-          eventIdHex.normalizedCanonicalEventIdHex != nil
-    else {
-      resolvingCaptures.remove(capture.id)
+    guard let eventIdHex = capture.eventIdHex?.normalizedCanonicalEventIdHex else {
       Self.log.error("Deferred canonical submission without a canonical Event ID")
       return
     }
-    definitionProvider.resolveReportingTerminalCode(eventIdHex: eventIdHex) { [weak self] verified, terminalCode in
+    let window = UnsignedWindow(
+      capture: capture,
+      eventIdHex: eventIdHex,
+      observedAt: BeidSharedKit.report.windowObservedAtEpochSeconds(closedAtEpochSeconds: capture.finalizedAt),
+      signingCryptography: signingCryptography
+    )
+    if let known = knownDefinition(for: window) {
+      prepareAndQueueWindow(capture: capture, verified: known, signingCryptography: signingCryptography)
+      return
+    }
+    guard BeidSharedKit.report.isDefinitionQuestionDue(
+      observedAt: window.observedAt,
+      lastQuestionEndedAt: lastDefinitionQuestionEndedAt[capture.id],
+      now: Int64(wallClock().timeIntervalSince1970)
+    ) else { return }
+    definitionQueue.append(window)
+  }
+
+  private struct UnsignedWindow {
+    let capture: ReportSubmissionCapture
+    let eventIdHex: String
+    /// The closing time as the signed Observation carries it.
+    let observedAt: Int64
+    /// The key read before the question. The same one signs after the answer.
+    let signingCryptography: any SensingCryptography
+  }
+
+  private func knownDefinition(for window: UnsignedWindow) -> VerifiedSubmissionDefinition? {
+    knownDefinitions[window.eventIdHex]?.first { known in
+      guard let validFrom = known.configuration.validFrom,
+            let validUntil = known.configuration.validUntil else { return false }
+      return BeidSharedKit.report.knownDefinitionCoversWindow(
+        observedAt: window.observedAt, validFrom: validFrom, validUntil: validUntil
+      )
+    }
+  }
+
+  /// Works on one waiting window at a time. The windows that an earlier answer
+  /// covers come first, each in its own turn so that signing many of them does
+  /// not block the screen. Only then is the registry asked again.
+  private func advanceDefinitionQueue() {
+    guard !isDefinitionAnswerPending,
+          let window = definitionQueue.first(where: { knownDefinition(for: $0) != nil }) ?? definitionQueue.first
+    else { return }
+    isDefinitionAnswerPending = true
+    shouldAskAgain = false
+    let askedAt = Int64(wallClock().timeIntervalSince1970)
+    let finish: (VerifiedSubmissionDefinition?, String?) -> Void = { [weak self] definition, errorCode in
       Task { @MainActor [weak self] in
         guard let self, !self.retryController.isStopped else { return }
-        self.resolvingCaptures.remove(capture.id)
-        if verified == nil, let terminalCode {
-          // Saved evidence stays; only the unsent notice stops counting it.
-          do {
-            try self.store.markCaptureDefinitionUnavailable(id: capture.id, code: terminalCode)
-          } catch {
-            Self.log.error("Unable to record a terminal definition outcome: \(String(describing: error), privacy: .public)")
-          }
-        }
-        self.prepareAndQueueWindow(capture: capture, verified: verified, signingCryptography: signingCryptography)
+        self.isDefinitionAnswerPending = false
+        self.finishDefinitionAnswer(
+          for: window, definition: definition, errorCode: errorCode, askedAt: askedAt
+        )
+        self.advanceDefinitionQueue()
       }
     }
+    if let known = knownDefinition(for: window) {
+      finish(known, nil)
+    } else {
+      definitionProvider.resolve(
+        eventIdHex: window.eventIdHex, observedAt: window.observedAt, completion: finish
+      )
+    }
+  }
+
+  private func finishDefinitionAnswer(
+    for window: UnsignedWindow,
+    definition: VerifiedSubmissionDefinition?,
+    errorCode: String?,
+    askedAt: Int64
+  ) {
+    let id = window.capture.id
+    let decision = BeidSharedKit.report.windowDefinitionDecision(
+      observedAt: window.observedAt,
+      answerValidFrom: definition?.configuration.validFrom,
+      answerValidUntil: definition?.configuration.validUntil,
+      errorCode: errorCode,
+      // iOS can suspend the app between an answer and this line. The time of the
+      // question is never too late, so an old answer cannot become final.
+      answeredAt: askedAt
+    )
+    definitionQueue.removeAll { $0.capture.id == id }
+    if decision.hasNoDefinition || lastDefinitionQuestionEndedAt[id] != nil {
+      lastDefinitionQuestionEndedAt[id] = Int64(wallClock().timeIntervalSince1970)
+    }
+    do {
+      try store.markCaptureDefinitionUnavailable(
+        id: id,
+        code: errorCode == Self.noticeExemptDefinitionErrorCode ? errorCode : nil,
+        isFinal: decision.isFinal
+      )
+    } catch {
+      Self.log.error("Unable to record a missing definition: \(String(describing: error), privacy: .public)")
+    }
+    if BeidSharedKit.report.isRegistryUnreachable(errorCode: errorCode) {
+      // The other questions would fail too. Their windows stay in the store
+      // until the next occasion, which may have come during this question.
+      definitionQueue.removeAll()
+      if shouldAskAgain { submitPending() }
+      return
+    }
+    guard decision.canSign, let definition else {
+      Self.log.error("Deferred canonical submission without a verified Event Definition")
+      return
+    }
+    if knownDefinition(for: window) == nil {
+      knownDefinitions[window.eventIdHex, default: []].append(definition)
+    }
+    prepareAndQueueWindow(
+      capture: window.capture, verified: definition, signingCryptography: window.signingCryptography
+    )
+    if store.record(id: id) != nil { submitPending() }
   }
 
   private func discardCapture(_ capture: ReportSubmissionCapture, reason: EventSigningDiscardReason) {
@@ -734,11 +818,10 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
 
   private func prepareAndQueueWindow(
     capture: ReportSubmissionCapture,
-    verified: VerifiedSubmissionDefinition?,
+    verified: VerifiedSubmissionDefinition,
     signingCryptography: any SensingCryptography
   ) {
-    guard let verified,
-          let eventId = verified.configuration.eventId,
+    guard let eventId = verified.configuration.eventId,
           let definitionDigest = verified.configuration.eventDefinitionDigest,
           let requestedEventIdHex = capture.eventIdHex
     else {
@@ -838,7 +921,6 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     } catch {
       Self.log.error("Unable to persist canonical Observation: \(String(describing: error), privacy: .public)")
     }
-    submitPending()
   }
 
   func submissionState(forEventCode eventCode: String) -> ReportSubmissionState? {
@@ -869,6 +951,9 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     for capture in store.pendingCaptures {
       processPendingCapture(capture)
     }
+    // Only now, so that an unreachable registry ends the round for all of them.
+    if isDefinitionAnswerPending { shouldAskAgain = true }
+    advanceDefinitionQueue()
     guard inFlight.isEmpty else { return }
     let oldestFirst = store.pendingRecords.sorted {
       if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
@@ -924,7 +1009,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     retryController.stop()
     client.close()
     inFlight.removeAll()
-    resolvingCaptures.removeAll()
+    definitionQueue.removeAll()
   }
 
   isolated deinit {

@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
+import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.shared.report.*
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
@@ -24,8 +25,11 @@ class TodaySummarySubmissionRouteTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val file get() = UnsentWindowLedgerStore.defaultFile(context.filesDir)
 
+    private val sending get() = ReportSending(context.filesDir.resolve("route-test-sending"))
+
     @Before fun resetLedger() {
         file.delete()
+        context.filesDir.resolve("route-test-sending").delete()
         context.filesDir.resolve("route-test-proofs.json").delete()
     }
 
@@ -83,14 +87,31 @@ class TodaySummarySubmissionRouteTest {
         compose.onNodeWithText("Sending status is unavailable.").assertIsDisplayed()
     }
 
+    /** Nothing is sent without the permission, so nothing may be called waiting (beid#951). */
+    @Test fun sendingStatusIsShownOnlyWhileSendingIsAllowed() {
+        persistReport("retry")
+        val sending = sending
+        showRoute(sending)
+        awaitText("No records yet today")
+        compose.onNodeWithText("Sending status · All saved observations").assertDoesNotExist()
+        compose.onNodeWithText("Waiting to retry: 1").assertDoesNotExist()
+
+        sending.answer(allows = true)
+        awaitText("Waiting to retry: 1")
+
+        sending.withdraw()
+        compose.waitForIdle()
+        compose.onNodeWithText("Sending status · All saved observations").assertDoesNotExist()
+    }
+
     private fun awaitText(text: String) {
         compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text).assertIsDisplayed()
     }
 
-    private fun showRoute() {
+    private fun showRoute(sending: ReportSending = this.sending.also { it.answer(allows = true) }) {
         val proofs = ProofRecordStore(context.filesDir.resolve("route-test-proofs.json"))
-        compose.setContent { BeidAppTheme { TodaySummaryRoute(proofs) } }
+        compose.setContent { BeidAppTheme { TodaySummaryRoute(proofs, sending) } }
     }
 
     private fun persistReport(state: String) {
