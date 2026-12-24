@@ -109,7 +109,10 @@ class SigilWiringTest {
     ) {
         compose.setContent {
             CompositionLocalProvider(LocalSessionRadarClock provides radarClock) {
-                BeidAppTheme { AppNavHost(session, store, sigilPresenceStore = sigilStore) }
+                BeidAppTheme {
+                    AppNavHost(session, store, sigilPresenceStore = sigilStore,
+                        clockPreflight = { rememberUnansweredClockPreflight() })
+                }
             }
         }
         compose.onNodeWithTag(HomeScreenTestTags.ROOT).assertIsDisplayed()

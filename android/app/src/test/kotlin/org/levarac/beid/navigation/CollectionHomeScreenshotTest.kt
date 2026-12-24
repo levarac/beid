@@ -59,8 +59,7 @@ import org.robolectric.annotation.GraphicsMode
  *
  * Pass -Dbeid.screenshots.dir=<absolute-directory> to the TEST JVM, e.g. through
  * JAVA_TOOL_OPTIONS (Gradle does not forward arbitrary -D flags to test workers).
- * Run :app:testDebugUnitTest --tests '*CollectionHomeScreenshotTest' with
- * -Pbeid.eventCodeLookupUrlTemplate= to disable outbound clock preflight.
+ * Run :app:testDebugUnitTest --tests '*CollectionHomeScreenshotTest'.
  * Pin -Duser.timezone=UTC for reproducible date labels. The class is skipped
  * before activity/rule setup when the opt-in property is absent.
  */
@@ -149,7 +148,7 @@ class CollectionHomeScreenshotTest {
             composeTestRule.activity.setContentView(screenshotView)
             screenshotView.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                    BeidAppTheme { AppNavHost(session, store) }
+                    BeidAppTheme { AppNavHost(session, store, clockPreflight = { rememberUnansweredClockPreflight() }) }
                 }
             }
         }
