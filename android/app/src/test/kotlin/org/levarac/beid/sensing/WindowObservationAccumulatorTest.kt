@@ -43,6 +43,8 @@ class WindowObservationAccumulatorTest {
         writer.observe(6_000_000, RPID_ONE, REPORTER_RPID, recording = true)
         writer.observe(6_000_000, RPID_TWO, REPORTER_RPID, recording = true)
         val beforeClose = ledgerFile.readBytes()
+        // The open case must leave the revision alone. The close case must use the last one.
+        assertEquals("revision\t${Long.MAX_VALUE - 1}", beforeClose.decodeToString().lineSequence().elementAt(1))
         writer.close()
         val artifact = observations.listFiles().orEmpty().single()
         val bytes = artifact.readBytes()
