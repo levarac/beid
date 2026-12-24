@@ -275,6 +275,25 @@ final class BeidIPadLayoutTests: XCTestCase {
     assertOpenRecord("ETH Tokyo 2026")
   }
 
+  /// The same for an event, which has links of its own to its sessions.
+  func testPageOpenedInsideTheNewestEventStays() throws {
+    try openWideRecords(["-beid-record-save-fixture"])
+    app.selectRecordsGrouping("By event")
+    assertOpenEvent("ETH Tokyo 2026", row: "ACTIVE-EVENT")
+    let session = app.buttons["event-detail.observation.1"]
+    session.scrollToHittable(
+      in: app, within: app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch)
+    session.tap()
+    let page = app.staticTexts["observation-detail.title"]
+    page.assertHittable()
+
+    saveRecord(showingTopOf: app.scrollViews["records.events"])
+    app.buttons["home.past-event.SAVED-1"].assertExists()
+    page.assertHittable()
+    app.popRecordsDetail(leaving: page)
+    assertOpenEvent("ETH Tokyo 2026", row: "ACTIVE-EVENT")
+  }
+
   func testClosedRecordStaysClosedUntilRecordsIsEnteredAgain() throws {
     try openWideRecords()
     assertOpenRecord("ETH Tokyo 2026")

@@ -1079,25 +1079,13 @@ private struct OnPersonUsesRecordKey: EnvironmentKey {
 
 extension EnvironmentValues {
   /// Records sets this to learn that the person opens a page or a sheet from
-  /// the open record, which then belongs to them.
+  /// the open record, which then belongs to them. The record or the event reads
+  /// it for every page it links to: a page that a stack has pushed gets only
+  /// the default value.
   var onPersonUsesRecord: () -> Void {
     get { self[OnPersonUsesRecordKey.self] }
     set { self[OnPersonUsesRecordKey.self] = newValue }
   }
-}
-
-private struct PageInRecord: ViewModifier {
-  @Environment(\.onPersonUsesRecord) private var onPersonUsesRecord
-
-  func body(content: Content) -> some View {
-    content.onAppear(perform: onPersonUsesRecord)
-  }
-}
-
-extension View {
-  /// Goes on every page that a record or an event links to. A stack does not
-  /// report these links in its path.
-  func pageInRecord() -> some View { modifier(PageInRecord()) }
 }
 
 private struct RecordsHomeView: View {

@@ -131,7 +131,7 @@ struct EventDetailView: View {
       : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
     return NavigationLink {
       ObservationDetailView(proof: proof, sessionNumber: index, aggregate: aggregate, showsSessionRecordLink: true)
-        .pageInRecord()
+        .onAppear(perform: onPersonUsesRecord)
     } label: {
       HStack(spacing: DS.Space.m) {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -199,7 +199,7 @@ struct EventDetailView: View {
           .padding(.bottom, DS.Space.s)
         hairline
         NavigationLink {
-          ItemDetailView(proof: anchor).pageInRecord()
+          ItemDetailView(proof: anchor).onAppear(perform: onPersonUsesRecord)
         } label: {
           HStack(spacing: DS.Space.m) {
             RecordSigilSlot(input: sensing.sigilInput(forProofId: anchor.id), placement: .eventDetailRow, isDeviceRecord: true)

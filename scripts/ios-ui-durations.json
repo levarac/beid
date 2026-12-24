@@ -19,6 +19,7 @@
     "BeidUITests/BeidIPadLayoutTests/testNowShowsItsFiveStatesInTheCenteredGroup": 1.0,
     "BeidUITests/BeidIPadLayoutTests/testOpenRowIsMarkedInBothRecordsListsUntilClosed": 1.0,
     "BeidUITests/BeidIPadLayoutTests/testOpenedRecordStaysAfterResizingAndVisitingNow": 1.0,
+    "BeidUITests/BeidIPadLayoutTests/testPageOpenedInsideTheNewestEventStays": 1.0,
     "BeidUITests/BeidIPadLayoutTests/testPageOpenedInsideTheNewestRecordStays": 1.0,
     "BeidUITests/BeidIPadLayoutTests/testParticipationSummaryHeadlineHidesNumericMutualCount": 123.185,
     "BeidUITests/BeidIPadLayoutTests/testPrimaryFlowInLandscape": 1.0,

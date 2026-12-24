@@ -107,6 +107,7 @@ struct ProofDetailPresentation {
 struct ItemDetailView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.onPersonUsesRecord) private var onPersonUsesRecord
   let proof: Proof
   var presentationOverride: ProofDetailPresentation? = nil
 
@@ -190,7 +191,7 @@ struct ItemDetailView: View {
             keyValueRow(String(localized: "METHOD"), value: presentation.method)
             keyValueRow(String(localized: "SIGNATURE"), value: presentation.signature)
             keyValueRow(String(localized: "WITH"), value: presentation.withValue)
-            NavigationLink { WhatWeSendView().pageInRecord() } label: {
+            NavigationLink { WhatWeSendView().onAppear(perform: onPersonUsesRecord) } label: {
               BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
             }
             .buttonStyle(.plain)
@@ -286,6 +287,7 @@ struct ItemDetailView: View {
 /// Each row stays scoped to one stored session. Observing the report stores
 /// lets a stop completed elsewhere update only the session that owns its link.
 private struct RecordSessionRoutes: View {
+  @Environment(\.onPersonUsesRecord) private var onPersonUsesRecord
   let proof: Proof
   @ObservedObject var proofStore: ProofStore
   @ObservedObject var submissionStore: ReportSubmissionStore
@@ -304,7 +306,7 @@ private struct RecordSessionRoutes: View {
             aggregate: sensing.sessionAggregateSnapshot(forProofId: session.id),
             showsSessionRecordLink: session.id != proof.id
           )
-          .pageInRecord()
+          .onAppear(perform: onPersonUsesRecord)
         } label: {
           VStack(alignment: .leading, spacing: DS.Space.xs) {
             Text(verbatim: date).beidTextStyle(DS.Font.Library.title15)
