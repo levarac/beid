@@ -178,7 +178,7 @@ class ProofRecordWriteFailureTest {
         return coordinator
     }
 
-    private fun startRecording() = (1..3).forEach(::detect)
+    private fun startRecording() = detect(1)
 
     private fun detect(device: Int) =
         engine.emitDetection(enin = device.toLong(), rpid = "peer-$device", detectedDisplayId = "device-$device")

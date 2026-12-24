@@ -1,5 +1,9 @@
 # Spec — beid#114: defer window signing/persistence to `.recording`
 
+> **Current recording rule.** [One same-event peer](../decisions/issue-1052-recording.md)
+> starts recording on both platforms. Two phones in total are enough.
+> The three-peer value and examples below describe the original design.
+
 Status: **APPROVED** (PM ruling, 2026-08-09 — Option B below, §1-§7).
 **Amended 2026-08-09** (§8 — venue-device threshold-counting, Option A):
 also approved. Recorded in `DECISIONS.md`: *"2026-08-09 #114 は Option B —

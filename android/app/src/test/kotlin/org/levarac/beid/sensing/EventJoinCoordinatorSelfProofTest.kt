@@ -9,6 +9,7 @@ import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -104,15 +105,59 @@ class EventJoinCoordinatorSelfProofTest {
         val engine = FakeEventJoinEngine()
         val registry = FakeNearbyEventRegistry()
         val store = SelfProofRecordStore(newTempRecordFile("self-proofs"))
-        val coordinator = coordinator(engine, FakeSensingCryptography(), selfProofRecordStore = store, nearbyRegistry = registry)
+        val coordinator = EventJoinCoordinator(
+            engine = engine,
+            nearbyRegistry = registry,
+            nowEpochMillis = { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + testScheduler.currentTime },
+            coroutineScope = backgroundScope,
+            sensingCryptography = FakeSensingCryptography(),
+            selfProofRecordStore = store,
+            bindingRecordStore = BindingRecordStore(newTempRecordFile("binding-records")),
+            eventConfirmThreshold = 3,
+        )
 
         joinPromotedVectorEvent(coordinator, engine, registry)
-        // Only one detection: below defaultEventConfirmThreshold (3), never reaches Recording.
+        // One detection is below the explicit three-peer threshold.
         engine.emitDetection(enin = 1, rpid = "aa", detectedDisplayId = "device-1")
+        assertIs<ScanPhase.EventFound>(assertIs<EventJoinUiState.Sensing>(coordinator.state.value).phase)
 
         coordinator.leaveEvent()
 
         assertTrue(store.records.isEmpty(), "EventFound/Sensing never produced a Proof")
+    }
+
+    @Test
+    fun defaultThresholdSignsOnlyAfterTheFirstQualifyingDetection() = runTest {
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val cryptography = FakeSensingCryptography()
+        val store = SelfProofRecordStore(newTempRecordFile("self-proofs"))
+        val coordinator = coordinator(engine, cryptography, selfProofRecordStore = store, nearbyRegistry = registry)
+
+        joinPromotedVectorEvent(coordinator, engine, registry)
+        assertIs<ScanPhase.Sensing>(assertIs<EventJoinUiState.Sensing>(coordinator.state.value).phase)
+        coordinator.leaveEvent()
+        assertTrue(cryptography.calls.none { it is FakeSensingCryptography.Call.SignSelfProof })
+        assertTrue(store.records.isEmpty(), "joining alone does not create proof evidence")
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+
+        joinPromotedVectorEvent(coordinator, engine, registry, peripheralId = "peripheral-after-leave")
+        val firstEnin = 7L
+        engine.emitDetection(enin = firstEnin, rpid = "aa", detectedDisplayId = "device-1")
+        assertIs<ScanPhase.Recording>(assertIs<EventJoinUiState.Sensing>(coordinator.state.value).phase)
+        assertTrue(store.records.isEmpty(), "self-proof is finalized only when leaving")
+        assertTrue(cryptography.calls.none { it is FakeSensingCryptography.Call.SignSelfProof })
+
+        coordinator.leaveEvent()
+
+        val signature = cryptography.calls.filterIsInstance<FakeSensingCryptography.Call.SignSelfProof>().single()
+        assertEquals(firstEnin, signature.eninStart)
+        assertEquals(firstEnin, signature.eninEnd)
+        val record = store.records.single()
+        assertEquals(NearbyEventPromotionFixture.EVENT_ID_HEX, record.eventCode)
+        assertEquals(firstEnin, record.eninStart)
+        assertEquals(firstEnin, record.eninEnd)
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
     }
 
     @Test

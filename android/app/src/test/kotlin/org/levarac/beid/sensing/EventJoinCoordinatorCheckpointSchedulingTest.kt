@@ -93,7 +93,7 @@ class EventJoinCoordinatorCheckpointSchedulingTest {
         val engine = FakeEventJoinEngine()
         val registry = FakeNearbyEventRegistry()
         val writes = mutableListOf<SessionCheckpoint>()
-        val coordinator = coordinator(directory, engine, registry) { writes += it }
+        val coordinator = coordinator(directory, engine, registry, eventConfirmThreshold = 3) { writes += it }
         try {
             joinPromotedVectorEvent(coordinator, engine, registry)
             repeat(100_000) {
@@ -374,7 +374,7 @@ class EventJoinCoordinatorCheckpointSchedulingTest {
         persistence: ((SessionCheckpoint) -> Unit)? = null,
     ): EventJoinCoordinator {
         val registry = FakeNearbyEventRegistry()
-        val coordinator = coordinator(directory, engine, registry, persistence)
+        val coordinator = coordinator(directory, engine, registry, persistence = persistence)
         joinPromotedVectorEvent(coordinator, engine, registry)
         repeat(3) { engine.emitDetection(enin = 7, rpid = "peer-$it", detectedDisplayId = "device-$it") }
         assertIs<ScanPhase.Recording>((coordinator.state.value as EventJoinUiState.Sensing).phase)
@@ -385,6 +385,7 @@ class EventJoinCoordinatorCheckpointSchedulingTest {
         directory: File,
         engine: FakeEventJoinEngine = FakeEventJoinEngine(),
         registry: FakeNearbyEventRegistry = FakeNearbyEventRegistry(),
+        eventConfirmThreshold: Int = BeidConfig.eventConfirmThreshold,
         persistence: ((SessionCheckpoint) -> Unit)? = null,
     ) = EventJoinCoordinator(
         engine = engine,
@@ -397,5 +398,6 @@ class EventJoinCoordinatorCheckpointSchedulingTest {
         ledgerFilesDir = directory,
         checkpointDispatcher = StandardTestDispatcher(testScheduler),
         checkpointPersistence = persistence,
+        eventConfirmThreshold = eventConfirmThreshold,
     )
 }
