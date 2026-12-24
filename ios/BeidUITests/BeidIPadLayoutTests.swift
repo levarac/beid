@@ -248,7 +248,7 @@ final class BeidIPadLayoutTests: XCTestCase {
   /// Going on inside the record the app opened makes it the person's: neither
   /// the width nor the grouping nor a visit to Now takes the page away.
   func testPageOpenedInsideTheNewestRecordStays() throws {
-    try openWideRecords()
+    try openWideRecords(["-beid-record-save-fixture"])
     assertOpenRecord("ETH Tokyo 2026")
     let session = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record.session.")).firstMatch
     session.scrollToHittable(in: app, within: app.scrollViews["proof.detail.content"])
@@ -264,6 +264,15 @@ final class BeidIPadLayoutTests: XCTestCase {
     page.assertHittable()
     visitNowAndReturn()
     page.assertHittable()
+
+    // The record under the page is the person's as well. A newer one that is
+    // saved meanwhile does not take its place.
+    app.selectRecordsGrouping("All records")
+    saveRecord(showingTopOf: app.scrollViews["records.grid"])
+    recordTile(named: "Saved event 1").assertExists()
+    page.assertHittable()
+    app.popRecordsDetail(leaving: page)
+    assertOpenRecord("ETH Tokyo 2026")
   }
 
   func testClosedRecordStaysClosedUntilRecordsIsEnteredAgain() throws {
