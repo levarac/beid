@@ -337,6 +337,31 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
   }
 
+  func testImmediateStopDoesNotCreateARecordFromTheFirstDetectionDuringShutdown() async throws {
+    let fixture = try await registeredFixture()
+    let now = fixture.clock.millis / 1_000
+    XCTAssertEqual(fixture.sensing.phase, .sensing)
+    fixture.engine.onStopAutomaticOperation = { [weak fixture] in
+      fixture?.sensing.enqueueRadioDetection { sensing in
+        let enin = Int(now / 300)
+        sensing.receiveRadioDetection(
+          enin: enin, rpid: DetectionFixture.rotatingRpid(device: 0, enin: enin),
+          detectedDisplayId: DetectionFixture.displayId(device: 0), reporterRpid: nil,
+          rssi: -60, observedAt: Date(timeIntervalSince1970: Double(now))
+        )
+      }
+    }
+    fixture.app.requestScanClose()
+    await Task.yield()
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+    XCTAssertEqual(fixture.sensing.phase, .idle)
+    XCTAssertNil(fixture.app.stopConfirmSnapshot)
+    XCTAssertNil(fixture.app.sealedSnapshot)
+    XCTAssertNil(fixture.app.stoppedSessionRecordID)
+    XCTAssertEqual(try fixture.effects().recordWrites, 0)
+    XCTAssertTrue(fixture.proofStore.proofs.isEmpty)
+  }
+
   func testConfirmedManualStopIncludesDetectionsDeliveredByRadioShutdown() async throws {
     let fixture = try await registeredFixture()
     let end = fixture.clock.last - 600
