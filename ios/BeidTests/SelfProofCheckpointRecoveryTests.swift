@@ -1072,17 +1072,23 @@ private func bytesFromHex(_ hex: String) -> [UInt8] {
 
 // MARK: - Clock moves back, and window signing failures
 
-private final class FailingWindowSignatureCryptography: SensingCryptography {
-  let inner = BarnardBackedSelfProofCryptography()
+final class FailingWindowSignatureCryptography: SensingCryptography {
+  private let inner: any SensingCryptography
   var failsWindowSignature = false
   private(set) var signedWindowPayloads: [Data] = []
+  private(set) var failedWindowSignatures = 0
 
-  func eventSigningPublicKey(eventCode: String) -> Data { inner.eventSigningPublicKey(eventCode: eventCode) }
+  init(inner: any SensingCryptography = BarnardBackedSelfProofCryptography()) { self.inner = inner }
+
+  func eventSigningPublicKey(eventCode: String) throws -> Data { try inner.eventSigningPublicKey(eventCode: eventCode) }
   func ownerPublicKey() throws -> Data { try inner.ownerPublicKey() }
   func signWindowReport(eventCode: String, bytes: Data) throws -> SensingRecoverableSignature {
-    if failsWindowSignature { throw CocoaError(.fileReadNoPermission) }
+    if failsWindowSignature {
+      failedWindowSignatures += 1
+      throw CocoaError(.fileReadNoPermission)
+    }
     signedWindowPayloads.append(bytes)
-    return inner.signWindowReport(eventCode: eventCode, bytes: bytes)
+    return try inner.signWindowReport(eventCode: eventCode, bytes: bytes)
   }
   func signSelfProof(
     eventIdHash: Data, eventSigningPublicKey: Data, eninStart: UInt64, eninEnd: UInt64
