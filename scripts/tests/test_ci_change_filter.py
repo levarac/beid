@@ -206,6 +206,26 @@ class CIChangeFilterTests(unittest.TestCase):
             {"android": False, "lint": False, "labcli": False, "sanity": True, "error": False, "ios": False},
         )
 
+    def test_only_the_readme_of_the_lab_cli_is_documentation(self):
+        # Markdown in an .lproj folder of a target, without a default
+        # localization, already stops the package from loading.
+        for path in ("tools/beid-lab-cli/Sources/BeidLabCliCore/ja.lproj/Help.md",
+                     "tools/beid-lab-cli/sources/BeidLabCliCore/ja.lproj/Help.md",
+                     "tools/beid-lab-cli/Tests/BeidLabCliCoreTests/Fixtures/a.md"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    classify([path]),
+                    {"android": False, "lint": False, "labcli": True, "sanity": True, "error": False, "ios": False},
+                )
+
+    def test_markdown_in_a_differently_cased_lab_cli_folder_fails_closed(self):
+        # The second path ends "tools" with U+017F, which a Mac also folds to "s".
+        for folder in ("Tools", "tool\u017f"):
+            with self.subTest(folder=folder):
+                result = classify([f"{folder}/beid-lab-cli/Sources/BeidLabCliCore/ja.lproj/Help.md"])
+                self.assertTrue(result["labcli"])
+                self.assertTrue(result["error"])
+
     def test_a_lab_cli_change_beside_a_product_change_runs_both(self):
         result = classify(
             ["tools/beid-lab-cli/Package.swift", "android/app/src/main/Foo.kt"]

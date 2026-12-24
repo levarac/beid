@@ -57,7 +57,7 @@ class PrCiIosMacosTriggerTest(unittest.TestCase):
                     if job_id in ("changes", "plan"):
                         expected = "${{ github.event.pull_request.base.sha || github.sha }}"
                     elif job_id == "ios-simulator":
-                        expected = "${{ needs.plan.outputs.previous && github.event.pull_request.base.sha || github.event.pull_request.head.sha || github.sha }}"
+                        expected = "${{ (needs.plan.outputs.previous || needs.plan.outputs.queue_only == 'true') && github.event.pull_request.base.sha || github.event.pull_request.head.sha || github.sha }}"
                     else:
                         expected = "${{ github.event.pull_request.head.sha || github.sha }}"
                     self.assertEqual(step["with"]["ref"], expected)

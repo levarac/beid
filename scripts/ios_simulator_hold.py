@@ -1,4 +1,5 @@
-"""Skip simulator tests on the one hosted image that cannot run them.
+"""Skip simulator tests on the one hosted image that cannot run them, and
+meanwhile leave the Mac builds of pull requests into main to the merge queue.
 
 Temporary, see "Temporary simulator test hold on main" in docs/delivery-ci.md.
 """
@@ -8,7 +9,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
+# An empty value ends both the hold and the queue-only builds.
 HELD_IMAGE = "20261216.0451.1"
 QUEUE = "refs/heads/gh-readonly-queue/main/"
 
@@ -70,7 +73,58 @@ def held_verdict(event, base_ref, ref, needs, attempt):
             "A local test record on the pull request is required. See docs/delivery-ci.md.")
 
 
+def event_payload():
+    try:
+        return json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    except (KeyError, OSError, ValueError):
+        return None  # Without a payload, the build runs.
+
+
+def queue_only(event, payload):
+    """Only pull requests into main without ci:full-ui. Anything unclear builds."""
+    try:
+        pr = payload["pull_request"]
+        labels = pr["labels"]
+        return (HELD_IMAGE != "" and event == "pull_request" and pr["base"]["ref"] == "main"
+                and isinstance(labels, list)
+                and all(isinstance(label["name"], str) and label["name"] != "ci:full-ui" for label in labels))
+    except (KeyError, TypeError):
+        return False
+
+
+def first_attempt():
+    """A re-run builds: an earlier attempt may have built and failed."""
+    return os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
+
+
+def ios_queue_only(event, payload, needs):
+    """The iOS build also needs a clean classification that found iOS changes."""
+    changes = needs.get("changes", {})
+    outputs = changes.get("outputs", {})
+    return (queue_only(event, payload) and changes.get("result") == "success"
+            and outputs.get("ios") == "true" and outputs.get("error") == "false")
+
+
+def queue_only_verdict(event, payload, needs):
+    """Accept a pull request whose iOS build is left to the merge queue, or raise ValueError."""
+    plan = needs.get("plan", {})
+    outputs = plan.get("outputs", {})
+    if not ios_queue_only(event, payload, needs):
+        raise ValueError("the iOS build was left to the merge queue without a valid reason")
+    if (plan.get("result") != "success" or outputs.get("run") != "false" or outputs.get("previous")
+            or any(needs.get(job, {}).get("result") != "skipped" for job in ("build", "tests"))):
+        raise ValueError("queue-only run has inconsistent job results")
+    return ("This green check is not a build or test result. Nothing was built for this pull request: "
+            "hosted Macs are scarce and cannot run simulator tests at the moment, so the iOS build runs "
+            "in the merge queue, on the merged result. Add the label ci:full-ui to build here. "
+            "A local test record on the pull request is required. See docs/delivery-ci.md.")
+
+
 def main():
+    if sys.argv[1:] == ["queue-only"]:
+        left_to_queue = first_attempt() and queue_only(os.environ["GITHUB_EVENT_NAME"], event_payload())
+        print(f"queue_only={str(left_to_queue).lower()}")
+        return
     try:
         image = image_version()
     except (AttributeError, OSError, TypeError, ValueError, subprocess.SubprocessError):

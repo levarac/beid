@@ -600,7 +600,9 @@ a PR workflow path filter, so the required contexts are always created.
 Each workflow has its own small classification
 job (**Classify paths for iOS lane**, **Classify paths for lab CLI lane**) that
 runs the same collection step and `scripts/ci_change_filter.py` as Determine
-changed paths. Both lanes skip macOS work on a documentation-only PR; the iOS
+changed paths. On PRs, both lanes can skip documentation-only changes after
+successful classification, subject to build-input rules and iOS label
+overrides; the iOS
 aggregate succeeds only after validating that explicit skip. The iOS lane uses
 its independent ios output and also skips changes limited to Android app
 sources and resources. Only `android/app/src/**` after build-input rules and
@@ -620,11 +622,19 @@ downloader/generation guard and simulator helper), and unknown paths run iOS.
 There are no version catalogs or additional Android modules today; future
 catalogs/modules run conservatively. Renames, deletions, malformed/missing API
 metadata, empty/truncated lists and API errors run iOS. A missing ios output
-also runs it. Lab CLI selection is unchanged: labcli, lint or error runs it;
-a failed classification runs both. The optional iOS/lab CLI classifiers run
-only on PRs; merge groups bypass them and always execute both lanes. This
-reuses the existing non-PR path and ensures full iOS merge-result evidence,
-without adding another classification gate. Triggered main pushes execute the lab CLI
+also runs it. A failed classification runs both lanes. The lab CLI classifier
+runs on PRs and merge groups. Apart from the temporary exception below, the Mac
+job is skipped there only when
+classification succeeded with `labcli=false` and `error=false`, as for app and
+shared source code, because the package builds from its own files and Barnard.
+labcli is true for `tools/beid-lab-cli/**` except its `README.md`, for the
+build inputs that the classifier checks before documentation and platform paths
+(among them workflows, scripts, Gradle files, `Package.resolved` and
+`ios/project.yml`), and for unknown paths. The Barnard pin and the rule that
+`observe` never connects are also checked in Repository sanity on every PR and
+merge group. The iOS classifier runs only on PRs; merge groups bypass it and
+always execute the iOS lane, which ensures full iOS merge-result
+evidence. Triggered main pushes execute the lab CLI
 lane and can credit the main queue's full iOS result on the identical SHA.
 Manual dispatch executes the selected workflow afresh.
 The iOS classifier, planner and inherited-evidence verifier use the event base SHA.
@@ -639,8 +649,12 @@ On hosted image `20261216.0451.1`, `iOS simulator` passes on the build alone for
 `main` pull requests, the `main` queue and `main` pushes. That green check is not
 a test result, also where this file calls a queue pass full-suite evidence. A
 local test record is then required on the PR. The nightly tests nothing on that
-image and ends green as HELD. See "Temporary simulator test hold
-on main" in `docs/delivery-ci.md`.
+image and ends green as HELD. Until that exception is removed, a PR into `main`
+does not build at all: `iOS simulator` passes without a Mac job and says so, the
+lab CLI job is skipped, and both builds run in the merge queue. The label
+`ci:full-ui` builds changed inputs on the PR, and so do a re-run and a failed
+classification. See "Temporary simulator test hold on main" in
+`docs/delivery-ci.md`.
 
 These three workflows remain the execution source of truth; the documentation
 drift check covers all three job lists and their distinguishing command tokens.

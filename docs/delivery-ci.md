@@ -23,6 +23,28 @@ tests").
 Where this file or `AGENTS.md` calls a queue pass full-suite evidence, a pass on
 that image is the exception.
 
+While the hold is in place, a pull request into `main` starts no Mac job of its
+own, because hosted Macs are scarce and its run would only repeat the build of
+the merge queue. The planner decides this with `queue_only` in the same script.
+`iOS simulator` then passes without a build, and its summary says so. The queue
+builds the merged result, and nothing enters `main` without that build. A
+deletion or rename counts as an iOS change and is left to the queue too. The pull
+request still builds when it changes iOS inputs and has the label `ci:full-ui`,
+when its base is another branch, when the run is a re-run, or when the
+classification failed or the event data cannot be read. A pull request without
+iOS changes, or with a verified earlier run, reports that reason as before. A
+pass without a build is never credited to another run.
+`beid-lab-cli build and test` follows the same rule: if its inputs changed, it is
+skipped on the pull request and runs in the queue. Its workflow does not start
+when a label is added, so for this job `ci:full-ui` counts from the next push,
+reopening or ready-for-review.
+
+The planner runs on Ubuntu and cannot read the Mac image. This part therefore
+does not end by itself with a newer image. Both parts end together: with the
+script and its uses, or with an empty `HELD_IMAGE` in it, and with their tests in
+the same change. An open pull request that still carries the old script follows
+after its next update from `main`.
+
 Before such a pull request enters the queue, record a local run on the PR: all
 unit tests, the 17 release UI tests and all changed test classes. The merge of
 1.1 into `main` needs the complete UI suite. Include base and head SHAs, Xcode
@@ -122,21 +144,29 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     required context always reports. A small `Classify paths for lab CLI lane`
     job runs the same collection step and `scripts/ci_change_filter.py` as
     `Determine changed paths`, and the lane has a job-level `if:` on its
-    output: it runs when the classifier reports `labcli`, `lint` or `error`,
-    and is skipped (reported as skipped) otherwise, for example on a
-    documentation-only PR. A failed classification job runs the lane. Main
-    pushes retain the lab path filter and always build; manual dispatch always
-    builds. On `merge_group`, the optional classifier is skipped and the
-    required build/test job always executes, including documentation-only
-    changes. Reusing the existing non-PR condition is simpler than another
-    comparison path. This standalone package has its own lane so its result
+    output. On pull requests and on `merge_group` it is skipped (reported as
+    skipped) only when classification succeeded with `labcli=false` and
+    `error=false`, and temporarily on pull requests into `main` that leave the
+    build to the queue (see "Temporary simulator test hold on main").
+    App and shared source code and documentation therefore ask
+    for no Mac, because the package builds only from its own files and Barnard.
+    Build inputs such as `ios/project.yml`, `Package.resolved`, Gradle files,
+    workflows and scripts, every file of the package except its `README.md`, and
+    unknown paths report `labcli`. A classification job that failed, was
+    cancelled or was skipped, or a missing output, runs the lane. Main pushes
+    retain the lab path filter and always build; manual dispatch always
+    builds. Repository sanity checks the Barnard pin and the rule that
+    `observe` never connects on every PR and merge group. Hosted Macs are
+    scarce (actions/runner-images#15291), and this rule saves one of them in
+    most merge groups. This standalone package has its own lane so its result
     does not wait for the simulator suite.
 
   - **`.github/workflows/pr-ci-ios-macos.yml`** — `iOS simulator` is the
     hosted iOS PR gate. `pull_request` includes `opened`, `synchronize`,
     `reopened`, `ready_for_review`, `labeled`, and `closed`, with no
     path filter or draft guard.
-    Adding `ci:full-ui` requests full coverage. Other label additions run only
+    Adding `ci:full-ui` requests full coverage, and on `release/1.1.0` PRs
+    `ci:gate-ui` requests the release gate. Other label additions run only
     an Ubuntu summary step in an isolated group, even when the PR already has
     `ci:full-ui`. Closing or merging a PR cancels its outstanding iOS run by
     entering the same PR-number concurrency group. Both inactive event types
@@ -178,15 +208,16 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     Workflow and script changes run conservatively, including the iOS workflow,
     classifier, JDK resolver, XcodeGen downloader/generation guard and simulator
     helper. Documentation retains the shared classifier's existing definition
-    (`docs/**`, `.md`, `.mdx`, after force-all build-input rules).
+    (`docs/**`, `.md`, `.mdx`, after force-all build-input rules; in
+    `tools/beid-lab-cli/` only its `README.md`).
     Unknown or malformed paths, empty lists, renames, deletions, missing or
     unrecognized API file metadata, truncated comparisons and API errors run
     iOS. Compare pagination is by commit; file metadata is validated only on
     the first page, which contains all changed files (up to the 300-file cap).
     Later pages without a files array do not force iOS to run. A missing,
     malformed or empty first-page file list and the 300-file cap still run iOS.
-    Rename/deletion metadata affects only iOS; lab CLI selection is
-    unchanged. Failed classification or a missing iOS output also runs iOS.
+    Rename and deletion metadata forces only iOS to run. The lab CLI lane
+    classifies both the current and the previous path of a file. Failed classification or a missing iOS output also runs iOS.
     The lane uses `!cancelled()` so a superseded run does not start a macOS job.
     Main pushes retain their iOS/build-input path filter (including catalogs,
     classifier and generation guard). A matching push reports the full iOS result

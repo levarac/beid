@@ -23,6 +23,7 @@ def expression_value(expression, *, event, ref, sha="a" * 40, pr=None, labels=No
         "needs.changes.result": changes_result,
         "matrix.context": matrix_context,
         "needs.plan.outputs.previous": previous,
+        "needs.plan.outputs.queue_only": "",
         "github.ref": ref,
         "github.ref_name": ref.removeprefix("refs/heads/"),
         "github.sha": sha,
@@ -121,6 +122,9 @@ class MergeGroupWorkflowTest(unittest.TestCase):
                     self.assertEqual(render(ref, **pr), ("c" if trusted else "b") * 40)
                     if job_id == "ios-simulator":
                         self.assertEqual(render(ref, **pr, previous="validated receipt"), "c" * 40)
+                        # The base decided to leave the build to the queue, so its code checks that.
+                        queue_only = {"needs.plan.outputs.queue_only": "true"}
+                        self.assertEqual(render(ref, **pr, bindings=queue_only), "c" * 40)
 
     def test_ios_run_name_displays_full_for_queue_and_labelled_prs(self):
         text = (WORKFLOWS / "pr-ci-ios-macos.yml").read_text()

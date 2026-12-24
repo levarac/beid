@@ -30,6 +30,97 @@ class SimulatorHoldTest(unittest.TestCase):
                 "evidence_attempt": "1", "image": IMAGE, "simulator_tests": "false"}},
             "tests": {"result": "skipped", "outputs": {}},
         }
+        self.queue_only_needs = {
+            "changes": {"result": "success", "outputs": {"ios": "true", "error": "false"}},
+            "plan": {"result": "success", "outputs": {
+                "run": "false", "queue_only": "true", "mode": "full", "previous": ""}},
+            "build": {"result": "skipped", "outputs": {}},
+            "tests": {"result": "skipped", "outputs": {}},
+        }
+
+    @staticmethod
+    def pull_request(*labels, base="main"):
+        return {"pull_request": {"base": {"ref": base}, "labels": [{"name": name} for name in labels]}}
+
+    def test_only_clear_unlabelled_pull_requests_into_main_leave_the_build_to_the_queue(self):
+        malformed = [None, [], {}, {"pull_request": None}, {"pull_request": {"base": {"ref": "main"}}}]
+        for labels in (None, {}, "", ["ci:full-ui"], [{}], [{"name": None}]):
+            malformed.append({"pull_request": {"base": {"ref": "main"}, "labels": labels}})
+        for event, payload, expected in (
+            ("pull_request", self.pull_request(), True),
+            ("pull_request", self.pull_request("triage"), True),
+            ("pull_request", self.pull_request("triage", "ci:full-ui"), False),
+            ("pull_request", self.pull_request(base="release/1.1.0"), False),
+            ("pull_request", self.pull_request(base="feature/main"), False),
+            *((event, self.pull_request(), False)
+              for event in ("merge_group", "push", "schedule", "workflow_dispatch", "pull_request_target", "")),
+            *(("pull_request", payload, False) for payload in malformed),
+        ):
+            with self.subTest(event=event, payload=payload):
+                self.assertIs(hold.queue_only(event, payload), expected)
+
+    def test_uncertain_classification_builds_on_the_pull_request(self):
+        payload = self.pull_request()
+        self.assertTrue(hold.ios_queue_only("pull_request", payload, self.queue_only_needs))
+        for changes in ({}, {"result": "success"}, {"result": "success", "outputs": {"ios": "true"}},
+                        {"result": "success", "outputs": {"error": "false"}},
+                        {"result": "success", "outputs": {"ios": "true", "error": "true"}},
+                        *({"result": result, "outputs": {"ios": "true", "error": "false"}}
+                          for result in ("failure", "cancelled", "skipped"))):
+            with self.subTest(changes=changes):
+                self.assertFalse(hold.ios_queue_only("pull_request", payload, {"changes": changes}))
+
+    def test_one_switch_ends_the_hold_and_the_queue_only_builds(self):
+        with mock.patch.object(hold, "HELD_IMAGE", ""):
+            self.assertFalse(hold.queue_only("pull_request", self.pull_request()))
+            self.assertFalse(hold.held("pull_request", "main", "refs/pull/42/merge", IMAGE))
+            self.assertFalse(hold.held("pull_request", "main", "refs/pull/42/merge", "unknown"))
+
+    def test_queue_only_command_reads_the_event(self):
+        for labels, attempt, expected in (((), "1", "true"), ((), "2", "false"), (("ci:full-ui",), "1", "false"),
+                                          (None, "1", "false")):
+            with self.subTest(labels=labels, attempt=attempt), tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "event.json"
+                if labels is not None:  # Otherwise the payload is missing.
+                    path.write_text(json.dumps(self.pull_request(*labels)))
+                output = io.StringIO()
+                with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(path),
+                                                  "GITHUB_RUN_ATTEMPT": attempt}), \
+                        mock.patch("sys.argv", ["hold", "queue-only"]), redirect_stdout(output):
+                    hold.main()
+                self.assertEqual(output.getvalue(), f"queue_only={expected}\n")
+
+    def test_aggregate_accepts_a_missing_build_only_when_the_queue_builds(self):
+        def run(needs, payload, event="pull_request"):
+            return self.aggregate(needs, event=event, base="main", ref="refs/pull/42/merge", payload=payload)
+
+        result, summary = run(self.queue_only_needs, self.pull_request())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in ("not a build or test result", "in the merge queue", "hosted Macs are scarce", "ci:full-ui"):
+            self.assertIn(text, summary)
+
+        cases = [("label", self.queue_only_needs, self.pull_request("ci:full-ui"), "pull_request"),
+                 ("release base", self.queue_only_needs, self.pull_request(base="release/1.1.0"), "pull_request"),
+                 ("no payload", self.queue_only_needs, None, "pull_request"),
+                 ("merge group", self.queue_only_needs, self.pull_request(), "merge_group"),
+                 ("main push", self.queue_only_needs, self.pull_request(), "push")]
+        for job, value in (("plan", "failure"), ("plan", "cancelled"), ("changes", "failure"),
+                           *((job, value) for job in ("build", "tests") for value in ("failure", "cancelled", "success"))):
+            needs = copy.deepcopy(self.queue_only_needs)
+            needs[job]["result"] = value
+            if (job, value) == ("build", "success"):
+                needs[job]["outputs"]["evidence_attempt"] = "1"
+            cases.append((f"{job} {value}", needs, self.pull_request(), "pull_request"))
+        for job, key, value in (("plan", "queue_only", ""), ("plan", "queue_only", "false"), ("plan", "run", "true"),
+                                ("plan", "previous", "{}"), ("changes", "error", "true"), ("changes", "ios", "")):
+            needs = copy.deepcopy(self.queue_only_needs)
+            needs[job]["outputs"][key] = value
+            cases.append((f"{job} {key}={value}", needs, self.pull_request(), "pull_request"))
+        for name, needs, payload, event in cases:
+            with self.subTest(case=name):
+                result, summary = run(needs, payload, event)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertNotIn("green check", summary)
 
     def test_only_merges_into_main_and_its_nightly_are_held_on_the_exact_image(self):
         for event, base, ref, image, expected in (
@@ -93,13 +184,14 @@ class SimulatorHoldTest(unittest.TestCase):
                     report.write_text(f"- Image Version: {IMAGE}{suffix}\n")
                     self.assertEqual(hold.image_version(), IMAGE + suffix)
 
-    def aggregate(self, needs, *, event="merge_group", base="", ref=QUEUE, attempt=1):
+    def aggregate(self, needs, *, event="merge_group", base="", ref=QUEUE, attempt=1, payload=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "needs.json").write_text(json.dumps(needs))
             build = root / "evidence" / f"ios-evidence-{attempt}-build"
             build.mkdir(parents=True)
             (build / "build-timings.jsonl").write_text("{}")
+            (root / "event.json").write_text(json.dumps(payload))
             summary = root / "summary.md"
             result = subprocess.run(
                 [sys.executable, "-m", "scripts.ios_ui_smoke", "aggregate", "--event-name", event,
@@ -107,7 +199,8 @@ class SimulatorHoldTest(unittest.TestCase):
                  "--evidence-root", str(root / "evidence"), "--attempt", str(attempt),
                  "--sha", "b" * 40, "--summary", str(summary)],
                 cwd=ROOT, capture_output=True, text=True,
-                env={**os.environ, "GITHUB_BASE_REF": base, "GITHUB_REF": ref})
+                env={**os.environ, "GITHUB_BASE_REF": base, "GITHUB_REF": ref,
+                     "GITHUB_EVENT_PATH": str(root / "event.json")})
             return result, summary.read_text() if summary.exists() else ""
 
     def test_aggregate_passes_on_the_build_and_says_that_no_test_ran(self):

@@ -35,10 +35,11 @@ concurrency:
 jobs:
   changes:
     name: Classify paths for lab CLI lane
-    # Pull requests only: merge groups, main pushes and manual runs bypass classification.
+    # Pull requests and merge groups. Main pushes (path-filtered above) and manual
+    # runs bypass classification and always build.
     # The name differs from pr-ci.yml's "Determine changed paths" on purpose:
     # required status contexts are keyed by job name.
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
@@ -46,7 +47,7 @@ jobs:
       pull-requests: read
     outputs:
       labcli: ${{ steps.classify.outputs.labcli }}
-      lint: ${{ steps.classify.outputs.lint }}
+      queue_only: ${{ steps.queue.outputs.queue_only }}
       error: ${{ steps.classify.outputs.error }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -119,15 +120,26 @@ jobs:
         if: always()
         run: python3 scripts/ci_change_filter.py --input "$RUNNER_TEMP/beid-changed-files.json" >> "$GITHUB_OUTPUT"
 
+      # Temporary: see "Temporary simulator test hold on main" in docs/delivery-ci.md.
+      # An older head without this command leaves the output unset, and the lane runs.
+      - name: Check whether the merge queue builds this pull request
+        id: queue
+        if: ${{ steps.classify.outputs.labcli == 'true' }}
+        continue-on-error: true
+        run: python3 -m scripts.ios_simulator_hold queue-only >> "$GITHUB_OUTPUT"
+
   lab-cli:
     name: beid-lab-cli build and test
     needs: changes
-    # Still created on every PR head so the required context reports; a PR that
-    # touches neither the lab CLI nor the iOS app reports it as skipped. Fail
-    # closed: a failed classification runs the lane. `!cancelled()` rather than
-    # `always()` so a superseded run does not start a macOS job. Merge groups
-    # always build and test, even for docs-only changes.
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.labcli == 'true' || needs.changes.outputs.lint == 'true' || needs.changes.outputs.error == 'true') }}
+    # Hosted Macs are scarce, so this job asks for one only when something it
+    # builds or checks changed. It is still created for every PR head and merge
+    # group, and a skipped job reports the required context as passing. App and
+    # shared code are no input of this package; its two repository checks also
+    # run in pr-ci.yml's always-on sanity job. Fail closed: a classification
+    # that failed, was skipped (main pushes, manual runs) or left an output
+    # unset runs the lane. `!cancelled()` rather than `always()` so a superseded
+    # run does not start a macOS job.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.labcli != 'false' && needs.changes.outputs.queue_only != 'true' || needs.changes.outputs.error != 'false') }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:

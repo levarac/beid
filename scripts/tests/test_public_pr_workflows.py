@@ -55,7 +55,7 @@ class PublicPrWorkflowTests(unittest.TestCase):
                     if name == "pr-ci-ios-macos.yml" and job_id in ("changes", "plan"):
                         self.assertEqual(source, "${{ github.event.pull_request.base.sha || github.sha }}")
                     elif job_id == "ios-simulator":
-                        self.assertEqual(source, "${{ needs.plan.outputs.previous && github.event.pull_request.base.sha || github.event.pull_request.head.sha || github.sha }}")
+                        self.assertEqual(source, "${{ (needs.plan.outputs.previous || needs.plan.outputs.queue_only == 'true') && github.event.pull_request.base.sha || github.event.pull_request.head.sha || github.sha }}")
                     else:
                         self.assertEqual(source, "${{ github.event.pull_request.head.sha || github.sha }}")
                     self.assertIn(step["with"]["persist-credentials"], (False, "false"))
