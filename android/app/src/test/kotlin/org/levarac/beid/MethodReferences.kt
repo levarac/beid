@@ -5,10 +5,16 @@ import java.io.InputStream
 import kotlin.test.assertEquals
 
 /** Owner and name of every Methodref in the constant pool (JVM specification, section 4.4). */
-internal fun methodReferences(stream: InputStream): List<Pair<String, String>> {
+internal fun methodReferences(stream: InputStream): List<Pair<String, String>> =
+    methodReferencesWithDescriptors(stream).map { it.owner to it.name }
+
+internal data class MethodReference(val owner: String, val name: String, val descriptor: String)
+
+internal fun methodReferencesWithDescriptors(stream: InputStream): List<MethodReference> {
     val text = mutableMapOf<Int, String>()
     val classNameIndex = mutableMapOf<Int, Int>()
     val memberNameIndex = mutableMapOf<Int, Int>()
+    val descriptorIndex = mutableMapOf<Int, Int>()
     val methods = mutableListOf<Pair<Int, Int>>()
     DataInputStream(stream.buffered()).use { input ->
         assertEquals(0xCAFEBABE.toInt(), input.readInt())
@@ -26,7 +32,7 @@ internal fun methodReferences(stream: InputStream): List<Pair<String, String>> {
                 10 -> methods += input.readUnsignedShort() to input.readUnsignedShort()
                 12 -> {
                     memberNameIndex[index] = input.readUnsignedShort()
-                    input.readUnsignedShort() // descriptor
+                    descriptorIndex[index] = input.readUnsignedShort()
                 }
                 15 -> {
                     input.readUnsignedByte()
@@ -39,6 +45,10 @@ internal fun methodReferences(stream: InputStream): List<Pair<String, String>> {
         }
     }
     return methods.map { (owner, member) ->
-        text.getValue(classNameIndex.getValue(owner)) to text.getValue(memberNameIndex.getValue(member))
+        MethodReference(
+            text.getValue(classNameIndex.getValue(owner)),
+            text.getValue(memberNameIndex.getValue(member)),
+            text.getValue(descriptorIndex.getValue(member)),
+        )
     }
 }
