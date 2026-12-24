@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.levarac.beid.R
 import org.levarac.beid.persistence.ProofRecordStore
+import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.ui.designsystem.BeidPanel
 import org.levarac.beid.ui.designsystem.BeidStatusPill
 import org.levarac.beid.ui.theme.BeidSpacing
@@ -51,7 +52,12 @@ object TodaySummaryScreenTestTags {
  * which is right for state screens but left a large gap above this title.
  */
 @Composable
-fun TodaySummaryScreen(recordCount: Int, submissionStatus: UnsentWindowSubmissionSummary? = null) {
+fun TodaySummaryScreen(
+    recordCount: Int,
+    submissionStatus: UnsentWindowSubmissionSummary? = null,
+    /** `false` while the person has not allowed sending: nothing is on its way then. */
+    showsSendingStatus: Boolean = true,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -97,7 +103,7 @@ fun TodaySummaryScreen(recordCount: Int, submissionStatus: UnsentWindowSubmissio
             }
         }
 
-        BeidPanel {
+        if (showsSendingStatus) BeidPanel {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(BeidSpacing.s),
@@ -152,9 +158,14 @@ private fun SubmissionStatusRow(row: SubmissionRow) {
 }
 
 @Composable
-fun TodaySummaryRoute(proofRecordStore: ProofRecordStore) {
+fun TodaySummaryRoute(proofRecordStore: ProofRecordStore, reportSending: ReportSending?) {
     val viewModel: TodaySummaryViewModel = viewModel(factory = TodaySummaryViewModel.Factory(proofRecordStore))
     val recordCount by viewModel.recordCount.collectAsState()
+    val isSendingAllowed = reportSending?.choice?.collectAsStateWithLifecycle()?.value?.isAllowed == true
+    if (!isSendingAllowed) {
+        TodaySummaryScreen(recordCount = recordCount, showsSendingStatus = false)
+        return
+    }
     val filesDir = LocalContext.current.filesDir
     val statusFlow = remember(filesDir) { observeTodaySubmissionStatus(filesDir) }
     // Lifecycle collection cancels polling when the screen stops or leaves composition.

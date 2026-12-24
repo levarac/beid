@@ -10,8 +10,12 @@ import SwiftUI
 
 /// Permit only a fixture's saved configuration. Never query the live registry.
 final class SavedRecordsOnlyFixtureProvider: EventDefinitionContextProvider {
-  func resolve(eventIdHex: String, completion: @escaping (VerifiedSubmissionDefinition?) -> Void) {
-    completion(nil)
+  func resolve(
+    eventIdHex: String,
+    observedAt: Int64,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
+  ) {
+    completion(nil, nil)
   }
 }
 
