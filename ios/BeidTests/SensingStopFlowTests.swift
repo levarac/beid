@@ -337,6 +337,56 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
   }
 
+  func testConfirmedManualStopIncludesDetectionsDeliveredByRadioShutdown() async throws {
+    let fixture = try await registeredFixture()
+    let end = fixture.clock.last - 600
+    fixture.clock.millis = end * 1_000
+    fixture.detect(at: end - 30, device: 0)
+    fixture.app.requestScanClose()
+    fixture.engine.onStopAutomaticOperation = { [weak fixture] in
+      fixture?.sensing.enqueueRadioDetection { sensing in
+        let enin = Int(end / 300)
+        sensing.receiveRadioDetection(
+          enin: enin, rpid: DetectionFixture.rotatingRpid(device: 1, enin: enin),
+          detectedDisplayId: DetectionFixture.displayId(device: 1), reporterRpid: nil,
+          rssi: -60, observedAt: Date(timeIntervalSince1970: Double(end))
+        )
+      }
+    }
+    fixture.app.confirmStopSensing()
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertFalse(saved.periodEnded)
+    XCTAssertEqual(saved.detectedDeviceCount, 2)
+    XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(end)))
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testShortExtensionSchedulesAnotherReadBeforeItsOwnEnd() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    let eventID = "0x" + String(repeating: "a", count: 64)
+    let initialReads = fixture.registry.requestedEventIdHexes.count
+    // The first scheduled read extends coverage by two minutes. Its own
+    // five-minute check would already be in the past.
+    fixture.clock.millis = (last - 60) * 1_000
+    fixture.registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: eventID, nowEpochSeconds: last + 120 - 86_400
+    ))
+    fixture.sensing.reconcileRecordingPeriod(onWake: false)
+    fixture.sensing.reconcileRecordingPeriod(onWake: false)
+    XCTAssertEqual(fixture.registry.requestedEventIdHexes.count, initialReads + 1)
+    fixture.registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: eventID, nowEpochSeconds: last + 240 - 86_400
+    ))
+    fixture.clock.millis = (last + 60) * 1_000
+    fixture.sensing.reconcileRecordingPeriod(onWake: false)
+    XCTAssertEqual(fixture.registry.requestedEventIdHexes.count, initialReads + 2)
+    fixture.clock.millis = (last + 121) * 1_000
+    fixture.sensing.reconcileRecordingPeriod(onWake: false)
+    XCTAssertEqual(fixture.sensing.phase, .sensing)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 0)
+  }
+
   func testRefreshRetainsAnExtensionDeliveredWhileReplacingThePreviousRequest() async throws {
     let fixture = try await registeredFixture()
     let last = fixture.clock.last

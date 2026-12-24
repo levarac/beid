@@ -425,6 +425,7 @@ final class SensingCoordinator: ObservableObject {
   private var pendingCoverage = OSAllocatedUnfairLock(initialState: [CoverageReply]())
   private var replayingDetections = false
   private var stoppedAtExpiry = false
+  private var participantRadioStopped = false
   // Keep the callbacks waiting for their MainActor hop available to a wake
   // that runs first. Never call the engine or a callback under this lock.
   private struct RadioInbox: Sendable {
@@ -3519,8 +3520,20 @@ final class SensingCoordinator: ObservableObject {
   }
 
   private func stopRadioAtExpiry() {
-    guard !stoppedAtExpiry else { return }
     stoppedAtExpiry = true
+    stopParticipantRadio()
+  }
+
+  /// Only after confirming the current session. Expiry during the final
+  /// drain consumes the Stop and owns the resulting presentation.
+  func stopRadioForConfirmedStop() -> Bool {
+    stopParticipantRadio()
+    return prepareForManualStop()
+  }
+
+  private func stopParticipantRadio() {
+    guard !participantRadioStopped else { return }
+    participantRadioStopped = true
     stopParticipantRelay()
     // Barnard delivers CoreBluetooth events on the main queue and stops
     // scanning and advertising synchronously. Include callbacks delivered
@@ -3572,9 +3585,8 @@ final class SensingCoordinator: ObservableObject {
     }
     if updated.validUntil != period.validUntil {
       recordingPeriod = updated
-      if now < updated.refreshAt {
-        nextPeriodReadMillis = Self.firstEpochMillisAfter(updated.refreshAt - 1)
-      }
+      // A short continuation can already be inside its last five minutes.
+      nextPeriodReadMillis = updated.nextReadAfterJoin(joinedAtMillis: clock())
       schedulePeriodWake(updated)
     }
     return updated.hasEnded(now: now)
@@ -3803,11 +3815,11 @@ final class SensingCoordinator: ObservableObject {
     // Both stop and reset end relay. Relay is a property of an active sensing
     // session, not of the engine's transport, so a reset that leaves scanning
     // running must still stop re-broadcasting.
-    if !stoppedAtExpiry { stopParticipantRelay() }
+    if !participantRadioStopped { stopParticipantRelay() }
     clearNearbyEventDiscovery()
     if stopEngine {
       discoveryOnlyScanOwned = false
-      if !stoppedAtExpiry { engine.stopAutomaticOperation() }
+      if !participantRadioStopped { engine.stopAutomaticOperation() }
       // An explicit Stop ends Barnard participation, not only scan/advertise.
       // Keep the selected code and canonical id locally so the user can rejoin
       // the same event without typing it again. Reset's `stopEngine: false`
@@ -3825,6 +3837,7 @@ final class SensingCoordinator: ObservableObject {
     if !keepingPeriod {
       clearRecordingPeriod()
       stoppedAtExpiry = false
+      participantRadioStopped = false
       pendingDetections.withLock { $0 = RadioInbox() }
     }
     detectionSpan = nil
