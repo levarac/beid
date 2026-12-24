@@ -172,7 +172,7 @@ final class NowNavigationUITests: XCTestCase {
         "code-entry", ["-beid-now-standby-fixture", "-beid-now-capture-not-found"], "Not found yet.",
         app.buttons["home.enter-code"]
       ),
-      ("listening", ["-beid-home-frame-04b"], "Listening.", app.staticTexts["home.listening"]),
+      ("listening", ["-beid-home-frame-04b"], "Listening.", app.buttons["home.enter-code"]),
       (
         "paused", ["-beid-home-frame-04", "-beid-now-capture-recent", "-beid-now-bluetooth-off-fixture"],
         "Sensing paused.", app.otherElements["home.live-panel"]
@@ -784,45 +784,67 @@ final class NowNavigationUITests: XCTestCase {
 
   func testCodeFallbackAppearsAtThirtySecondsAndResetsAfterCandidates() {
     launchHome(["-beid-now-standby-fixture"])
-    let fallback = app.buttons["home.enter-code"]
-    XCTAssertTrue(app.staticTexts["Listening."].exists)
-    XCTAssertFalse(fallback.exists)
-    app.buttons["fixture.now.advance29"].tap()
-    XCTAssertFalse(fallback.exists, "29 seconds is below the fallback boundary")
-    app.buttons["fixture.now.advance1"].tap()
-    XCTAssertTrue(fallback.waitForExistence(timeout: 5))
-    XCTAssertTrue(app.staticTexts["Not found yet."].exists)
-    XCTAssertGreaterThanOrEqual(fallback.frame.height, 48)
-    app.buttons["fixture.now.add-candidate"].tap()
-    XCTAssertTrue(app.buttons["home.demo.join"].waitForExistence(timeout: 5))
-    XCTAssertFalse(fallback.exists, "a candidate cancels the empty-discovery interval")
-    app.buttons["fixture.now.remove-candidate"].tap()
-    app.buttons["fixture.now.advance29"].tap()
-    XCTAssertFalse(fallback.exists)
-    app.buttons["fixture.now.advance1"].tap()
-    XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+    let entry = app.buttons["home.enter-code"]
+    let promoted = app.staticTexts["Not found yet."]
+    entry.assertHittable()
+    XCTAssertEqual(app.buttons.matching(identifier: "home.enter-code").count, 1)
+    XCTAssertEqual(entry.label, "Enter event code")
+    XCTAssertGreaterThanOrEqual(entry.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(entry.frame.height, 44)
+    let compactWidth = entry.frame.width
+    entry.tap()
+    let sheet = app.navigationBars["Enter event code"]
+    sheet.buttons["Cancel"].assertHittable()
+    sheet.buttons["Cancel"].tap()
+    sheet.assertDisappears()
+    app.staticTexts["Listening."].assertExists()
+    advanceStandby("advance29")
+    XCTAssertEqual(entry.frame.width, compactWidth, accuracy: 1)
+    XCTAssertFalse(promoted.exists)
+    advanceStandby("advance1")
+    promoted.assertExists()
+    XCTAssertEqual(app.buttons.matching(identifier: "home.enter-code").count, 1)
+    XCTAssertEqual(entry.label, "Enter event code")
+    XCTAssertGreaterThan(entry.frame.width, compactWidth)
+    XCTAssertGreaterThanOrEqual(entry.frame.height, 48)
+    advanceStandby("add-candidate")
+    app.buttons["home.demo.join"].assertExists()
+    XCTAssertFalse(entry.exists, "a joinable candidate ends the empty-discovery interval")
+    advanceStandby("remove-candidate")
+    advanceStandby("advance29")
+    XCTAssertEqual(entry.frame.width, compactWidth, accuracy: 1)
+    XCTAssertFalse(promoted.exists)
+    advanceStandby("advance1")
+    promoted.assertExists()
     capture("now-fallback")
+  }
+
+  private func advanceStandby(_ action: String) {
+    let control = app.buttons["fixture.now." + action]
+    control.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+    control.tap()
   }
 
   func testLeavingNowAndBackgroundingRestartTheFallbackInterval() {
     launchHome(["-beid-now-standby-fixture"])
-    let fallback = app.buttons["home.enter-code"]
-    app.buttons["fixture.now.advance29"].tap()
+    let promoted = app.staticTexts["Not found yet."]
+    advanceStandby("advance29")
     app.tabButton("Records").tap()
     app.tabButton("Now").tap()
-    XCTAssertFalse(fallback.exists)
-    app.buttons["fixture.now.advance1"].tap()
-    XCTAssertFalse(fallback.exists, "time from the previous visible interval is discarded")
-    app.buttons["fixture.now.advance29"].tap()
-    XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+    app.buttons["home.enter-code"].assertExists()
+    advanceStandby("advance1")
+    XCTAssertFalse(promoted.exists, "time from the previous visible interval is discarded")
+    advanceStandby("advance29")
+    promoted.assertExists()
     XCUIDevice.shared.press(.home)
     app.activate()
-    XCTAssertTrue(app.staticTexts["home.listening"].waitForExistence(timeout: 5))
-    XCTAssertFalse(fallback.exists, "background discovery time must not show a fallback")
-    app.buttons["fixture.now.advance29"].tap()
-    XCTAssertFalse(fallback.exists)
-    app.buttons["fixture.now.advance1"].tap()
-    XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+    app.staticTexts["home.listening"].assertExists()
+    app.buttons["home.enter-code"].assertExists()
+    XCTAssertFalse(promoted.exists, "background discovery time must not promote code entry")
+    advanceStandby("advance29")
+    XCTAssertFalse(promoted.exists)
+    advanceStandby("advance1")
+    promoted.assertExists()
   }
 
   func testCaptureNotFoundShowsCodeActionWithoutFixtureControls() {

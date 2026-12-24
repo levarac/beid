@@ -2161,19 +2161,15 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   navigation bar, with an inline grouping picker (§12). Selecting either
   grouping changes the same screen, including when it has no saved records;
   the by-event rows retain their date and session count.
-  There is no start button on Now. While Now is on screen, idle and with
-  Bluetooth on, the app listens for nearby events by itself with a
-  discovery-only scan that joins and records nothing
-  (`ios/Beid/Navigation/AppCoordinator.swift:1353-1373`,
-  `ios/Beid/Sensing/SensingCoordinator.swift:3545,3564`). Until a joinable
-  event appears Now reads "Listening."; when Bluetooth is off, it reads
-  "Listening paused.". After about 30 seconds of active listening without a
-  joinable event, it reads "Not found yet." and shows the
-  `Enter event code` button
-  (`ios/Beid/Views/CollectionHomeView.swift:283,337`,
-  `ios/Beid/Navigation/HomeStandbyState.swift:26-27`). Account >
-  `Join event` opens the same code entry whenever no session is active
-  (`ios/Beid/Views/AccountSheetView.swift:278-290`).
+  Now starts discovery while visible and idle with Bluetooth on. Discovery
+  alone never joins or records an event. While listening with nothing
+  joinable, Now reads "Listening." and offers a compact `Enter event code`
+  text control with a minimum 44-point tap target. At 30 seconds of
+  uninterrupted listening, Now reads "Not found yet." and replaces the
+  text control with the primary button. Both open the same code sheet.
+  A joinable event ends the wait. With Bluetooth off, Now reads
+  "Listening paused." and hides the action. See `updateHomeStandby` in
+  `AppCoordinator.swift` and `standbyContent` in `CollectionHomeView.swift`.
   The primary nearby candidate card on Now presents the announced name
   and, when known, the registration period; the card itself does not
   join. Its `Join` button (`ios/Beid/Views/CollectionHomeView.swift:413`)
@@ -3671,8 +3667,8 @@ exist, so a Release build never enters it
 (`ios/Beid/Sensing/SensingCoordinator.swift:3310` and `:5795`; demo mode is
 hard-wired off in Release, `:1439-1442`). Unlike the Figma examples, it
 shows no mutual count, threshold, fabricated fraction, progress bar, or
-sealed-phone instruction. Code entry appears after the existing 30-second
-visible, uninterrupted no-joinable-candidate interval, not 20 seconds.
+sealed-phone instruction. On iOS the code action is available from the start
+of the listening interval and becomes prominent at 30 seconds.
 Existing event selection, additional candidate ordering, Record navigation,
 and post-stop discovery hold remain in place. A missing or unsigned Record
 never receives the green sealed state in production. The opt-in UI-test
