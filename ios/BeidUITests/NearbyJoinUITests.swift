@@ -335,34 +335,36 @@ final class NowNavigationUITests: XCTestCase {
           }
           // Keep the audit and the initial screenshot at the top of Now. At
           // large sizes scroll only after checking the status and timer.
-          if state.name == "listening" {
+          if state.name == "listening" || state.name == "code-entry" {
             let button = state.marker
             let scroll = app.scrollViews["home.now"]
             if size == "accessibility-xxxl" {
               button.scrollToHittable(in: app, within: scroll)
-            }
-            button.assertHittable()
-            XCTAssertEqual(button.label, "Enter event code")
-            let label = app.staticTexts["ENTER EVENT CODE"]
-            label.assertExists()
-            let frame = label.frame
-            let visible = app.visibleScrollFrame(for: scroll.frame)
-            report["codeLabelFrame"] = NSCoder.string(for: frame)
-            report["codeButtonFrame"] = NSCoder.string(for: button.frame)
-            report["codeViewport"] = NSCoder.string(for: visible)
-            XCTAssertFalse(frame.isEmpty)
-            XCTAssertTrue(visible.contains(frame), "Code label \(frame) outside \(visible)")
-            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
-            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
-            if size == "default" {
-              defaultCodeLabel = frame
-            } else {
-              let original = try XCTUnwrap(defaultCodeLabel)
-              XCTAssertGreaterThan(frame.height, original.height)
               let visibleAction = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
               visibleAction.name = "\(name)-action-screen"
               visibleAction.lifetime = .keepAlways
               activity.add(visibleAction)
+            }
+            button.assertHittable()
+            XCTAssertEqual(button.label, "Enter event code")
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            report["codeButtonFrame"] = NSCoder.string(for: button.frame)
+            if state.name == "listening" {
+              let label = app.staticTexts["ENTER EVENT CODE"]
+              label.assertExists()
+              let frame = label.frame
+              let visible = app.visibleScrollFrame(for: scroll.frame)
+              report["codeLabelFrame"] = NSCoder.string(for: frame)
+              report["codeViewport"] = NSCoder.string(for: visible)
+              XCTAssertFalse(frame.isEmpty)
+              XCTAssertTrue(visible.contains(frame), "Code label \(frame) outside \(visible)")
+              if size == "default" {
+                defaultCodeLabel = frame
+              } else {
+                let original = try XCTUnwrap(defaultCodeLabel)
+                XCTAssertGreaterThan(frame.height, original.height)
+              }
             }
             button.tap()
             app.navigationBars["Enter event code"].buttons["Cancel"].assertHittable()
