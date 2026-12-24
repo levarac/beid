@@ -504,9 +504,9 @@ final class DeviceSecretSessionTests: XCTestCase {
       .createSubmissionOperatorConfiguration(
         endpoint: endpoint.absoluteString, receiptPublicKeyHex: receiptKeyHex,
         eventIdHex: eventIdHex, eventDefinitionDigestHex: String(repeating: "22", count: 32),
-        validFrom: nil, validUntil: nil, allowInsecureLoopbackForTests: true
+        validFrom: 0, validUntil: 4_102_444_800, allowInsecureLoopbackForTests: true
       ))
-    try XCTUnwrap(provider.completion)(VerifiedSubmissionDefinition(configuration: configuration))
+    try XCTUnwrap(provider.completion)(VerifiedSubmissionDefinition(configuration: configuration), nil)
     try await server.waitFor(postCount: 1)
     let signed = try XCTUnwrap(store.records.first)
     let evidence = try XCTUnwrap(ExportedKotlinPackages.org.levarac.parallax.observation
@@ -919,14 +919,14 @@ final class DeviceSecretSessionTests: XCTestCase {
       enin: 1, peerRpids: [], reporterRpid: "01" + String(repeating: "bb", count: 16),
       participantCommitment: nil, eventSigningPublicKey: publicKey
     )
-    try XCTUnwrap(provider.completion)(nil)
+    try XCTUnwrap(provider.completion)(nil, nil)
     try await Task.sleep(nanoseconds: 20_000_000)
     provider.completion = nil
     runtime.submitPending()
     XCTAssertNotNil(provider.completion)
     XCTAssertEqual(keychain.readCount, reads)
     XCTAssertNil(runtime.eventSigningKeyFailure)
-    try XCTUnwrap(provider.completion)(nil)
+    try XCTUnwrap(provider.completion)(nil, nil)
     try await Task.sleep(nanoseconds: 20_000_000)
     provider.completion = nil
     keychain.readResults = []
@@ -1294,7 +1294,7 @@ final class DeviceSecretSessionTests: XCTestCase {
       .createSubmissionOperatorConfiguration(
         endpoint: endpoint.absoluteString, receiptPublicKeyHex: receiptKeyHex,
         eventIdHex: capture.eventIdHex, eventDefinitionDigestHex: String(repeating: "22", count: 32),
-        validFrom: nil, validUntil: nil, allowInsecureLoopbackForTests: true
+        validFrom: 0, validUntil: 4_102_444_800, allowInsecureLoopbackForTests: true
       ))
     let provider = DelayedDeviceSecretDefinitionProvider()
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
@@ -1305,7 +1305,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     defer { runtime.stop() }
 
     runtime.submitPending()
-    try XCTUnwrap(provider.completion)(VerifiedSubmissionDefinition(configuration: configuration))
+    try XCTUnwrap(provider.completion)(VerifiedSubmissionDefinition(configuration: configuration), nil)
     try await server.waitFor(postCount: 1)
 
     let record = try XCTUnwrap(store.records.first)
@@ -1851,7 +1851,7 @@ final class DeviceSecretSessionTests: XCTestCase {
         endpoint: endpoint.absoluteString, receiptPublicKeyHex: receiptKeyHex,
         eventIdHex: String(repeating: "11", count: 32),
         eventDefinitionDigestHex: String(repeating: "22", count: 32),
-        validFrom: nil, validUntil: nil, allowInsecureLoopbackForTests: true
+        validFrom: 0, validUntil: 4_102_444_800, allowInsecureLoopbackForTests: true
       ))
     let store = ReportSubmissionStore(fileURL: directory.appendingPathComponent("submissions.json"))
     let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
@@ -1874,7 +1874,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let reads = keychain.readCount
     keychain.readResults = Array(repeating: .failure(errSecInteractionNotAllowed), count: 8)
 
-    completion(VerifiedSubmissionDefinition(configuration: configuration))
+    completion(VerifiedSubmissionDefinition(configuration: configuration), nil)
     try await server.waitFor(postCount: 1)
 
     let record = try XCTUnwrap(store.records.first)
@@ -2013,8 +2013,12 @@ private final class SessionJoinControl: EventJoinControlling {
 
 @MainActor
 private final class DelayedDeviceSecretDefinitionProvider: EventDefinitionContextProvider {
-  var completion: ((VerifiedSubmissionDefinition?) -> Void)?
-  func resolve(eventIdHex: String, completion: @escaping (VerifiedSubmissionDefinition?) -> Void) {
+  var completion: ((VerifiedSubmissionDefinition?, String?) -> Void)?
+  func resolve(
+    eventIdHex: String,
+    observedAt: Int64,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
+  ) {
     self.completion = completion
   }
 }

@@ -22,6 +22,7 @@ func makeIsolatedSensingCoordinator(
   nearbyDiscoveryClock: @escaping () -> Int64 = {
     Int64((Date().timeIntervalSince1970 * 1_000).rounded())
   },
+  windowCloseScheduler: (any ReportSubmissionRetryScheduler)? = nil,
   joinDiagnosticLog: @escaping (String) -> Void = { _ in },
   joinRefusalLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinRefusalLog,
   relayCadenceNanoseconds: UInt64 = SensingCoordinator.relayDecisionBoundaryNanoseconds
@@ -59,6 +60,7 @@ func makeIsolatedSensingCoordinator(
     eventJoinRegistry: eventJoinRegistry,
     nearbyDiscoveryStore: nearbyDiscoveryStore,
     nearbyDiscoveryClock: nearbyDiscoveryClock,
+    windowCloseScheduler: windowCloseScheduler,
     joinDiagnosticLog: joinDiagnosticLog,
     joinRefusalLog: joinRefusalLog,
     participantRelayControl: participantRelayControl,

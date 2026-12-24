@@ -63,6 +63,14 @@ object HomeScreenTestTags {
     const val RECORDS_TAB = "home_tab_records"
 }
 
+/** The production clock check of beid#464: it asks the operator for its date over the network. */
+@Composable
+internal fun rememberOperatorClockPreflight(): ClockPreflightController = remember {
+    ClockPreflightController(
+        OperatorDateHeaderSource(operatorOriginOrNull(BuildConfig.EVENT_CODE_LOOKUP_URL_TEMPLATE)),
+    )
+}
+
 /**
  * Home after iOS #795 (`CollectionHomeView`): two tabs, Now and Records, with
  * Account in the top bar on both.
@@ -94,11 +102,7 @@ fun HomeRoute(
     onOpenByEvent: () -> Unit,
     onStartWalletBinding: () -> Unit = {},
     /** beid#464. Injectable so tests can pass a fake date source; production uses the default. */
-    clockPreflight: ClockPreflightController = remember {
-        ClockPreflightController(
-            OperatorDateHeaderSource(operatorOriginOrNull(BuildConfig.EVENT_CODE_LOOKUP_URL_TEMPLATE)),
-        )
-    },
+    clockPreflight: ClockPreflightController = rememberOperatorClockPreflight(),
     standbyUptimeMillis: () -> Long = SystemClock::uptimeMillis,
     showSimulateSignalLost: Boolean = BuildConfig.DEBUG,
     /** beid#722: stored Sigil rows for the Records tab; `null` draws every record's ring. */

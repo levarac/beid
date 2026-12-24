@@ -26,9 +26,10 @@ final class StaticEventDefinitionContextProvider: EventDefinitionContextProvider
 
   func resolve(
     eventIdHex: String,
-    completion: @escaping (VerifiedSubmissionDefinition?) -> Void
+    observedAt: Int64,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
   ) {
-    completion(verified)
+    completion(verified, nil)
   }
 }
 
@@ -185,6 +186,7 @@ final class StubOperatorServer {
   private let eventId: Data
   private let signingPrivateKey: [UInt8]
   private let signingPublicKey: Data
+  private let receiptAcceptedAt: UInt64
   private var receipt: Data?
   private var startupError: Error?
   private var isReady = false
@@ -406,6 +408,7 @@ final class StubOperatorServer {
     holdSuccessfulPostResponses: Bool = false,
     terminalPostFailures: Int = 0,
     terminalStatus: Int = 422,
+    receiptAcceptedAt: UInt64 = 1,
     port: NWEndpoint.Port = .any
   ) throws {
     self.eventId = eventId
@@ -414,6 +417,7 @@ final class StubOperatorServer {
     self.transientPostFailures = transientPostFailures
     self.terminalPostFailures = terminalPostFailures
     self.terminalStatus = terminalStatus
+    self.receiptAcceptedAt = receiptAcceptedAt
     self.holdResponses = holdResponses
     self.holdSuccessfulPostResponses = holdSuccessfulPostResponses
     let parameters = NWParameters.tcp
@@ -705,8 +709,8 @@ final class StubOperatorServer {
       (TestCbor.uint(2), TestCbor.bytes(operatorId)),
       (TestCbor.uint(3), TestCbor.bytes(observationDigest)),
       (TestCbor.uint(4), TestCbor.bytes(eventId)),
-      (TestCbor.uint(5), TestCbor.uint(1)),
-      (TestCbor.uint(6), TestCbor.uint(2)),
+      (TestCbor.uint(5), TestCbor.uint(receiptAcceptedAt)),
+      (TestCbor.uint(6), TestCbor.uint(receiptAcceptedAt + 1)),
       (TestCbor.uint(7), TestCbor.bytes(Data(repeating: 0, count: 32)))
     ])
     let sigStructure = TestCbor.array([

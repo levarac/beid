@@ -104,6 +104,30 @@ final class ReportSubmissionStoreTests: XCTestCase {
     XCTAssertEqual(reloaded.pendingCaptures.map(\.id), [expired.id], "Saved evidence is kept")
   }
 
+  func testACaptureFileFromBeforeTheFinalMarkLoadsAndTheMarkSurvivesAReload() throws {
+    let directory = try makeIsolatedDirectory(named: "beid-final-capture")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("submissions.json")
+    let created = Date(timeIntervalSince1970: 123)
+    let capture = ReportSubmissionCapture(
+      id: UUID(), eventCode: "EXAMPLE", eventIdHex: nil, enin: 1,
+      peerRpids: ["peer"], reporterRpid: "reporter", participantCommitment: nil, createdAt: created)
+    let olderFile = try JSONEncoder().encode([capture])
+    XCTAssertFalse(String(decoding: olderFile, as: UTF8.self).contains("definitionIsFinal"))
+    try olderFile.write(to: directory.appendingPathComponent("submissions.pending.json"))
+    let store = ReportSubmissionStore(fileURL: url)
+    XCTAssertEqual(store.pendingCaptures, [capture])
+
+    try store.markCaptureDefinitionUnavailable(id: capture.id, code: nil, isFinal: true)
+
+    let reloaded = ReportSubmissionStore(fileURL: url)
+    XCTAssertEqual(reloaded.pendingCaptures.map(\.definitionIsFinal), [true])
+    XCTAssertTrue(
+      reloaded.hasRecordsWaitingToSend(
+        at: created + BeidConfig.unsentNoticeGracePeriod + 1, isSessionActive: false),
+      "The mark alone does not change the notice")
+  }
+
   func testSavedRecordsPendingInputsAndAcceptedReceiptsStayDistinctAfterRestart() throws {
     let directory = try makeIsolatedDirectory(named: "beid-restart-states")
     defer { try? FileManager.default.removeItem(at: directory) }

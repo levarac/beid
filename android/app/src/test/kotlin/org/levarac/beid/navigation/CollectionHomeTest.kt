@@ -86,7 +86,7 @@ class CollectionHomeTest {
         fontScale: Float = 1f) {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                BeidAppTheme { AppNavHost(session, store) }
+                BeidAppTheme { AppNavHost(session, store, clockPreflight = { rememberUnansweredClockPreflight() }) }
             }
         }
     }
