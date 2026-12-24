@@ -373,6 +373,12 @@ final class ReportSubmissionStore: ObservableObject {
     return record
   }
 
+  /// Whether the window was captured before: it waits for its signature, is
+  /// signed, or is excluded.
+  func hasClosedWindow(id: UUID) -> Bool {
+    pendingCaptures.contains { $0.id == id } || record(id: id) != nil || exclusions.contains { $0.id == id }
+  }
+
   @discardableResult
   func addPendingCapture(_ capture: ReportSubmissionCapture) throws -> ReportSubmissionCapture {
     try ensureWritable()
