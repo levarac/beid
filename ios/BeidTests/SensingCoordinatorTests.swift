@@ -970,6 +970,31 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertTrue(presentation.cards.isEmpty)
   }
 
+  func testNearbyAdmissionEndsAfterTheLastRegisteredSecondEvenInSilence() async throws {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let last: Int64 = 1_800_000_000
+    var now = last * 1_000
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine,
+      nearbyDiscoveryStore: makeNearbyDiscoveryStore(
+        observedAtEpochMillis: now, validFromEpochSeconds: last - 60, validUntilEpochSeconds: last
+      ),
+      nearbyDiscoveryClock: { now }
+    )
+    coordinator.useDemoEventMode = false
+    coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+    now += 999
+    coordinator.reconcileRecordingPeriod()
+    XCTAssertEqual(coordinator.phase, .sensing)
+    now += 1
+    coordinator.reconcileRecordingPeriod()
+    XCTAssertEqual(coordinator.phase, .idle)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
+    XCTAssertEqual(engine.leaveJoinedEventCallCount, 1)
+  }
+
   func testEligibleNearbyCandidateJoinsExactlyOnceThroughCapabilitySeam() async throws {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted

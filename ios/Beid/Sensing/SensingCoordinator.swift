@@ -406,6 +406,13 @@ final class SensingCoordinator: ObservableObject {
   /// it never enters a record, signature, or submission. A direct test/demo
   /// detection without a timestamp leaves this nil instead of inventing one.
   @Published private(set) var firstSightingAt: Date?
+  private(set) var detectionSpan: BeidSharedKit.sensing.DetectionSpan?
+  var onRecordingPeriodEnded: (() -> Void)?
+  private var recordingPeriod: BeidSharedKit.sensing.RecordingPeriod?
+  private var periodWake: Task<Void, Never>?
+  private var periodRead: (any EventIdentityVerificationRequest)?
+  private var periodReadID: UUID?
+  private var replayingDetections = false
   /// Stable display IDs actually resolved during this live session. The radar
   /// needs the IDs even before a usable RSSI arrives; neither this set nor
   /// signal strength is persisted. All peers remain detected-only until a
@@ -1259,6 +1266,8 @@ final class SensingCoordinator: ObservableObject {
   /// completed still has something to be compared against. Shared owns its
   /// retention lifetime, including source eviction followed by re-observation.
   private var nearbyVerifiedDefinitions: [String: BarnardEventDefinitionV1] = [:]
+  private var nearbyPeriodResolutions:
+    [String: ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution] = [:]
 
   /// Canonical Event IDs carried by Barnard's radio-self-verified B005 v2
   /// envelopes, keyed by the same hash as the discovery reducer.
@@ -2071,6 +2080,7 @@ final class SensingCoordinator: ObservableObject {
   }
 
   isolated deinit {
+    clearRecordingPeriod()
     // Stop on the owning actor before releasing the coordinator. Enqueueing
     // this stop in the cleanup task lets an already queued retry run first.
     reportSubmissionRuntime?.stop()
@@ -2301,6 +2311,16 @@ final class SensingCoordinator: ObservableObject {
     reporterRpid: String? = nil,
     observedAt: Date? = nil
   ) {
+    // Admission uses the radio timestamp. A wake can deliver an in-period
+    // sample after the deadline. Finish only after counting that sample.
+    let expired = recordingPeriodHasEnded
+    defer {
+      if expired && !isLedgerLoading && !replayingDetections { finishExpiredRecording() }
+    }
+    if let period = recordingPeriod {
+      let second = observedAt.map { Int64($0.timeIntervalSince1970.rounded(.down)) } ?? nearbyDiscoveryNowEpochSeconds
+      guard period.contains(second: second) else { return }
+    }
     // beid#134 Decision 1: while the background load is still recovering
     // stores, queue the whole raw detection instead of processing it —
     // every ledger-relevant native state field this function's cases would
@@ -2349,7 +2369,7 @@ final class SensingCoordinator: ObservableObject {
         observedAt: observedAt,
         for: session
       )
-      rememberFirstSighting(at: observedAt)
+      rememberSighting(at: observedAt)
     case .eventFound(let session):
       observe(
         enin: enin,
@@ -2359,7 +2379,7 @@ final class SensingCoordinator: ObservableObject {
         observedAt: observedAt,
         for: session
       )
-      rememberFirstSighting(at: observedAt)
+      rememberSighting(at: observedAt)
     case .recording(let session, _):
       observe(
         enin: enin,
@@ -2369,7 +2389,7 @@ final class SensingCoordinator: ObservableObject {
         observedAt: observedAt,
         for: session
       )
-      rememberFirstSighting(at: observedAt)
+      rememberSighting(at: observedAt)
     case .idle, .signalLost:
       // `.signalLost` is frozen — real signal-loss *detection* doesn't
       // exist yet (only the demo-only manual trigger does), so this branch
@@ -2383,9 +2403,12 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  private func rememberFirstSighting(at timestamp: Date?) {
-    guard firstSightingAt == nil, let timestamp else { return }
-    firstSightingAt = timestamp
+  private func rememberSighting(at timestamp: Date?) {
+    guard let timestamp else { return }
+    if firstSightingAt == nil { firstSightingAt = timestamp }
+    let second = timestamp.timeIntervalSince1970
+    detectionSpan = detectionSpan?.including(second: second)
+      ?? BeidSharedKit.sensing.DetectionSpan(first: second, last: second)
   }
 
   /// Records the detection against the running device count and window, then
@@ -2844,6 +2867,10 @@ final class SensingCoordinator: ObservableObject {
   func handleSignalStrength(
     rssi: Int, detectedDisplayId: String?, at timestamp: Date, diagnosticRpid: String? = nil
   ) {
+    guard !recordingPeriodHasEnded else {
+      if !replayingDetections && !isLedgerLoading { finishExpiredRecording() }
+      return
+    }
     // Deferred with, and replayed after, the detection it arrived beside; see
     // `queuedSignalStrengthWhileLoading`.
     guard !isLedgerLoading else {
@@ -2987,6 +3014,7 @@ final class SensingCoordinator: ObservableObject {
   /// Calls the Barnard SDK's leave API (`BarnardEngine.leaveEvent`) to clear
   /// whichever manual or nearby join code is current.
   func leaveEvent() {
+    clearRecordingPeriod()
     firstUploadNoticeDeferredForSession = false
     sensingNavigationRequestID = nil
     if joinedEventCode != nil { recordDiagnostic(.lifecycle(.left)) }
@@ -3205,7 +3233,8 @@ final class SensingCoordinator: ObservableObject {
               resolution: resolution,
               readFailureErrorCode: failureErrorCode,
               nowEpochSeconds: self.nearbyDiscoveryClock() / 1000
-            )
+            ),
+            resolution: resolution
           )
         }
       }
@@ -3329,7 +3358,10 @@ final class SensingCoordinator: ObservableObject {
   /// deleting that one call turns every refusal test red rather than one.
   ///
   /// Not `private`, for the reason given on `JoinGateDecision`.
-  func applyJoinGateDecision(_ decision: JoinGateDecision) {
+  func applyJoinGateDecision(
+    _ decision: JoinGateDecision,
+    resolution: ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution? = nil
+  ) {
     switch decision {
     case .admit(let context):
       let code = pendingEventCode ?? context.joinCode
@@ -3361,6 +3393,16 @@ final class SensingCoordinator: ObservableObject {
       homeStandbyDiscoveryRequested = false
       stopHomeStandbyDiscoveryOnIdle = nil
       discoveryOnlyScanOwned = false
+      clearRecordingPeriod()
+      recordingPeriod = BeidSharedKit.sensing.RecordingPeriod(
+        eventId: context.eventIdHex, validFrom: context.definitionValidFromEpochSeconds,
+        validUntil: context.definitionValidUntilEpochSeconds
+      )
+      if let digest = resolution?.definitionHashHex, let hash = Data(hexEncoded: digest),
+        hash == Data(hexEncoded: context.definitionHashHex) {
+        extendRecordingPeriod(with: resolution)
+      }
+      guard !recordingPeriodHasEnded else { finishExpiredRecording(); return }
       engine.joinAndStart(context)
       recordDiagnostic(.lifecycle(.joined))
       // The relay gate opens here, from the capability the gate just admitted,
@@ -3372,8 +3414,80 @@ final class SensingCoordinator: ObservableObject {
       // would otherwise close the gate that was just opened.
       relayGateEventIdHex = context.eventIdHex
       startParticipantRelay()
+      reconcileRecordingPeriod()
     case .refuse(let refusal, let message, let reasonKey):
       refuseJoin(refusal, message, reasonKey: reasonKey)
+    }
+  }
+
+  var recordingPeriodHasEnded: Bool {
+    recordingPeriod?.hasEnded(now: nearbyDiscoveryNowEpochSeconds) == true
+  }
+
+  private func clearRecordingPeriod() {
+    recordingPeriod = nil
+    periodWake?.cancel()
+    periodWake = nil
+    periodReadID = nil
+    periodRead?.cancel()
+    periodRead = nil
+  }
+
+  private func finishExpiredRecording() {
+    guard recordingPeriodHasEnded else { return }
+    // Consume before callbacks. A pending Stop and the timer share one
+    // finalization, even when a store publishes a change synchronously.
+    clearRecordingPeriod()
+    if let onRecordingPeriodEnded { onRecordingPeriodEnded() }
+    else { _ = stopSensingWithResult() }
+  }
+
+  private func extendRecordingPeriod(
+    with resolution: ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution?
+  ) {
+    guard let resolution, resolution.isSuccess, let verified = resolution.context,
+      let end = resolution.recordingValidUntil else { return }
+    recordingPeriod = recordingPeriod?.extending(
+      id: verified.eventIdHex, from: verified.validFrom.value, until: end
+    )
+  }
+
+  /// Called after admission and on wake. There is never a network wait at
+  /// expiry. Even a read for the same event cannot outlive this admission.
+  func reconcileRecordingPeriod() {
+    guard let period = recordingPeriod else { return }
+    guard !recordingPeriodHasEnded else { finishExpiredRecording(); return }
+    let lookAhead = nearbyDiscoveryNowEpochSeconds >= period.refreshAt
+    if lookAhead, let registry = eventJoinRegistry {
+      periodRead?.cancel()
+      let id = UUID()
+      periodReadID = id
+      periodRead = registry.resolveEventDefinition(
+        eventIdHex: period.eventId, nowEpochSeconds: nearbyDiscoveryNowEpochSeconds
+      ) { [weak self] answer, _ in
+        Task { @MainActor in
+          guard let self, self.periodReadID == id else { return }
+          self.periodReadID = nil
+          self.periodRead = nil
+          guard !self.recordingPeriodHasEnded else { self.finishExpiredRecording(); return }
+          self.extendRecordingPeriod(with: answer)
+          if let updated = self.recordingPeriod, updated.validUntil != period.validUntil {
+            self.schedulePeriodWake(updated, lookAhead: self.nearbyDiscoveryNowEpochSeconds >= updated.refreshAt)
+          }
+        }
+      }
+    }
+    schedulePeriodWake(period, lookAhead: lookAhead)
+  }
+
+  private func schedulePeriodWake(_ period: BeidSharedKit.sensing.RecordingPeriod, lookAhead: Bool) {
+    periodWake?.cancel()
+    let next = Self.firstEpochMillisAfter(lookAhead ? period.validUntil : period.refreshAt - 1)
+    let millis = max(0, next - nearbyDiscoveryClock())
+    periodWake = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(millis))
+      guard !Task.isCancelled else { return }
+      self?.reconcileRecordingPeriod()
     }
   }
 
@@ -3572,7 +3686,9 @@ final class SensingCoordinator: ObservableObject {
     return result
   }
 
-  private func resetSessionState(keepingNavigationRequest: Bool = false) {
+  private func resetSessionState(keepingNavigationRequest: Bool = false, keepingPeriod: Bool = false) {
+    if !keepingPeriod { clearRecordingPeriod() }
+    detectionSpan = nil
     if !keepingNavigationRequest { sensingNavigationRequestID = nil }
     homeStandbyDiscoveryRequested = false
     reportSubmissionRuntime?.endSigningSession()
@@ -4043,7 +4159,7 @@ final class SensingCoordinator: ObservableObject {
         self.joinedCanonicalEventIdHex = context.eventIdHex
         self.pendingEventCode = context.joinCode
         self.pendingCanonicalEventIdHex = context.eventIdHex
-        self.applyJoinGateDecision(.admit(context))
+        self.applyJoinGateDecision(.admit(context), resolution: self.nearbyPeriodResolutions[eventCodeHashHex])
       }
     }
   }
@@ -4245,6 +4361,7 @@ final class SensingCoordinator: ObservableObject {
     nearbyVerifiedDefinitions = nearbyVerifiedDefinitions.filter {
       nearbyDiscoveryStore.retainsVerifiedRegistryDefinitionForHashHex(hashHex: $0.key)
     }
+    nearbyPeriodResolutions = nearbyPeriodResolutions.filter { nearbyVerifiedDefinitions[$0.key] != nil }
     nearbyVerifiedEventIds = nearbyVerifiedEventIds.filter { liveHashes.contains($0.key) }
     republishRelayGateState()
     nearbyDiscoveryExpiryTask?.cancel()
@@ -4430,6 +4547,7 @@ final class SensingCoordinator: ObservableObject {
     nearbyEventDefinitionRequests.removeAll()
     nearbyEnvelopeAgreements.removeAll()
     nearbyVerifiedDefinitions.removeAll()
+    nearbyPeriodResolutions.removeAll()
     nearbyVerifiedEventIds.removeAll()
     nearbyDiscoveryExpiryTask?.cancel()
     nearbyDiscoveryExpiryTask = nil
@@ -4569,8 +4687,10 @@ final class SensingCoordinator: ObservableObject {
         let definition = verified?.context.flatMap(Self.barnardDefinition(from:))
         if result == .VERIFIED, let definition {
           self.nearbyVerifiedDefinitions[hash] = definition
+          self.nearbyPeriodResolutions[hash] = verified
         } else {
           self.nearbyVerifiedDefinitions.removeValue(forKey: hash)
+          self.nearbyPeriodResolutions.removeValue(forKey: hash)
         }
         let agrees = definition.map { self.nearbyEnvelopeAgreements[hash]?($0) ?? false } ?? false
         _ = ExportedKotlinPackages.org.levarac.parallax.discovery
@@ -4725,7 +4845,7 @@ final class SensingCoordinator: ObservableObject {
                          navigationRequestID: navigationRequestID)
     }) else { return false }
     let capturedPublicKey = activeEventSigningPublicKey
-    resetSessionState(keepingNavigationRequest: true)
+    resetSessionState(keepingNavigationRequest: true, keepingPeriod: true)
     guard let eventSigningKey = capturedPublicKey ?? resolvedEventSigningPublicKey(eventCode: session.id) else { return false }
     activeEventSigningPublicKey = eventSigningKey
     guard let ownerKey = resolvedOwnerPublicKey() else { return false }
@@ -6178,7 +6298,7 @@ final class SensingCoordinator: ObservableObject {
   @discardableResult
   private func observeOneDemoDevice(displayId: String?, rpid: String, enin: Int) -> Bool {
     #if DEBUG
-    rememberFirstSighting(at: AdaptiveLayoutUITestFixture.observationTimestamp())
+    rememberSighting(at: AdaptiveLayoutUITestFixture.observationTimestamp())
     if demoBarsFirstSightingAt == nil { demoBarsFirstSightingAt = Date() }
     #endif
     demoDeviceSequence += 1
@@ -6236,6 +6356,11 @@ final class SensingCoordinator: ObservableObject {
   /// why the whole raw detection was queued rather than only its
   /// store-touching calls.
   private func drainQueuedDetectionsAfterLoad() {
+    replayingDetections = true
+    defer {
+      replayingDetections = false
+      finishExpiredRecording()
+    }
     let queued = queuedDetectionsWhileLoading
     var signalSamples = queuedSignalStrengthWhileLoading[...]
     queuedDetectionsWhileLoading = []

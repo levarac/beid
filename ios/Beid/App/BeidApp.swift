@@ -67,8 +67,14 @@ struct BeidApp: App {
         }
       }
       .onChange(of: scenePhase, initial: true) { _, phase in
-        if phase == .active { diagnostics.setForeground(true) }
+        if phase == .active {
+          coordinator.sensingCoordinator.reconcileRecordingPeriod()
+          diagnostics.setForeground(true)
+        }
         if phase == .background { diagnostics.setForeground(false) }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+        coordinator.sensingCoordinator.reconcileRecordingPeriod()
       }
       .onOpenURL { url in
         MetaMaskConnector.shared.handle(url: url)
