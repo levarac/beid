@@ -3,7 +3,7 @@ package org.levarac.beid.sensing
 import java.io.File
 import java.io.IOException
 import java.util.UUID
-import kotlin.math.ceil
+import kotlin.math.roundToLong
 import org.levarac.beid.persistence.ClosedUnsignedWindowStore
 import org.levarac.beid.persistence.DurableFiles
 import org.levarac.beid.persistence.ReportProofLinkStore
@@ -42,6 +42,7 @@ import org.levarac.beid.shared.report.reconcileUnsentWindowLedgerAfterRelaunch
 import org.levarac.beid.shared.report.recordUnsentWindowSubmissionAcceptance
 import org.levarac.beid.shared.report.retryNotBeforeEpochMilliseconds as sharedRetryNotBeforeEpochMilliseconds
 import org.levarac.beid.shared.report.resumeUnsentWindowSubmissionAfterRestore
+import org.levarac.beid.shared.report.windowCloseWaitMillis
 import org.levarac.beid.shared.report.windowDefinitionDecision
 import org.levarac.beid.shared.report.windowObservedAtEpochSeconds
 import org.levarac.parallax.observation.InvalidObservationSignatureException
@@ -490,27 +491,27 @@ internal class WindowObservationAccumulator(
     }
 
     /**
-     * Sets the time at which the window of [enin] closes by itself:
-     * [WINDOW_CLOSE_GRACE_SECONDS] after its five minutes. The time comes from
-     * the ENIN, so later detections do not move it. A window that a late
-     * detection opens after that time closes the same number of seconds after
-     * its opening.
+     * Starts the timer that closes the window of [enin] by itself.
+     * [windowCloseWaitMillis] owns the closing time and how long one wait is.
      */
     private fun armClosingTimer(enin: Long) {
-        val now = nowEpochSeconds()
-        val windowEnd = (enin + 1) * BARNARD_ENGINE_ENIN_SECONDS
-        val deadline = (windowEnd + WINDOW_CLOSE_GRACE_SECONDS).toDouble()
-        scheduleClosing(if (now < deadline) deadline else now + WINDOW_CLOSE_GRACE_SECONDS)
+        val windowEndEpochMillis = (enin + 1) * BARNARD_ENGINE_ENIN_SECONDS * 1_000L
+        scheduleClosing(windowEndEpochMillis, completedAtEpochMillis = nowEpochMillis())
     }
 
-    private fun scheduleClosing(deadlineEpochSeconds: Double) {
+    private fun scheduleClosing(windowEndEpochMillis: Long, completedAtEpochMillis: Long) {
         cancelClosingTimer()
         val scheduler = windowCloseScheduler ?: return
-        val timer = ClosingTimer(deadlineEpochSeconds)
+        val timer = ClosingTimer(windowEndEpochMillis, completedAtEpochMillis)
         closingTimer = timer
-        val restMillis = ceil((deadlineEpochSeconds - nowEpochSeconds()) * 1_000.0).toLong()
-        timer.cancel = scheduler.schedule(minOf(restMillis, WINDOW_CLOSE_LONGEST_WAIT_MILLIS)) { onClosingTimer(timer) }
+        timer.cancel = scheduler.schedule(waitMillis(timer)) { onClosingTimer(timer) }
     }
+
+    private fun waitMillis(timer: ClosingTimer): Long =
+        windowCloseWaitMillis(timer.windowEndEpochMillis, timer.completedAtEpochMillis, nowEpochMillis())
+
+    /** The clock counts whole milliseconds. Rounding gives back exactly the one it was read at. */
+    private fun nowEpochMillis(): Long = (nowEpochSeconds() * 1_000.0).roundToLong()
 
     private fun cancelClosingTimer() {
         closingTimer?.cancel?.invoke()
@@ -531,8 +532,8 @@ internal class WindowObservationAccumulator(
         if (closingTimer !== timer) return
         closingTimer = null
         // One wait can be shorter than the rest, and the clock can be set back.
-        if (nowEpochSeconds() < timer.deadlineEpochSeconds) {
-            scheduleClosing(timer.deadlineEpochSeconds)
+        if (waitMillis(timer) > 0L) {
+            scheduleClosing(timer.windowEndEpochMillis, timer.completedAtEpochMillis)
             return
         }
         openCurrentWindowIfEligible()
@@ -1517,26 +1518,11 @@ internal class WindowObservationAccumulator(
     }
 
     /** Compared by identity: each arming is a timer of its own. */
-    private class ClosingTimer(val deadlineEpochSeconds: Double) {
+    private class ClosingTimer(val windowEndEpochMillis: Long, val completedAtEpochMillis: Long) {
         var cancel: (() -> Unit)? = null
     }
 
     private companion object {
-        /**
-         * How long after its five minutes a window closes by itself. Long
-         * enough for a detection that is still being delivered at the
-         * boundary, and short against the 300 seconds before the end of the
-         * event in which an operator no longer accepts an observation.
-         */
-        const val WINDOW_CLOSE_GRACE_SECONDS = 30L
-
-        /**
-         * The longest single wait before the clock is read again. A wait
-         * follows neither a clock that is set forward nor the time the phone
-         * sleeps, so this is how late the closing can be after either.
-         */
-        const val WINDOW_CLOSE_LONGEST_WAIT_MILLIS = 30_000L
-
         /** The shared ledger's error code when a change does not fit into it. */
         const val LEDGER_FULL = "ledger_capacity_exceeded"
 
