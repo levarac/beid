@@ -516,6 +516,10 @@ final class WindowCloseTimerTests: XCTestCase {
     time.advance(60)
     detect(session.coordinator)
     time.advance(270)
+    // The report is signed after the closing returned. The key comes back only
+    // when both signatures have failed.
+    let bothFailed = try await SubmissionTestWait.until { cryptography.failedWindowSignatures == 2 }
+    XCTAssertTrue(bothFailed)
     XCTAssertEqual(session.store.pendingCaptures.map(\.finalizedAt), [windowStart + 330])
     XCTAssertTrue(session.store.records.isEmpty)
 
