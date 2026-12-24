@@ -345,6 +345,42 @@ class EventJoinCoordinatorBindingTest {
     }
 
     @Test
+    fun anotherTapAfterSuccessCannotReplaceTheConfirmedLink() = runTest {
+        val folder = newTempRecordFile("confirmed-wallet")
+        assertTrue(folder.mkdir())
+        val file = BindingRecordStore.defaultFile(folder).apply { deleteOnExit() }
+        val store = BindingRecordStore(file)
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val coordinator = coordinator(engine, FakeSensingCryptography(), bindingRecordStore = store, nearbyRegistry = registry)
+        joinPromotedVectorEvent(coordinator, engine, registry)
+        confirmRecording(engine)
+        val wallet = FakeWalletConnector(
+            WalletConnectOutcome.Connected(live(walletAddress)),
+            WalletConnectOutcome.Signed("0x" + "0a".repeat(65)),
+        )
+        val flow = WalletBindingFlow(coordinator, wallet)
+        flow.start()
+        val confirmed = assertIs<EventBindingState.Bound>(coordinator.bindingState)
+        val sync = DurableFiles.syncDirectory
+        try {
+            DurableFiles.syncDirectory = {
+                if (it == folder) throw IOException("Cannot sync a second link")
+                sync(it)
+            }
+            flow.start()
+        } finally {
+            DurableFiles.syncDirectory = sync
+        }
+
+        assertEquals(1, wallet.signCalls)
+        assertNull(coordinator.beginBinding(walletAddress, chainId = 1))
+        assertEquals(confirmed, coordinator.bindingState)
+        assertEquals(confirmed.record, store.recordForProofId(confirmed.record.proofId))
+        assertEquals(listOf(confirmed.record), BindingRecordStore(file).records)
+    }
+
+    @Test
     fun walletCancellationShowsRetryableFailureWithoutPersistence() = runTest {
         val engine = FakeEventJoinEngine(); val registry = FakeNearbyEventRegistry()
         val coordinator = coordinator(engine, FakeSensingCryptography(), nearbyRegistry = registry)
