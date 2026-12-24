@@ -88,72 +88,15 @@ The GitHub Actions export also uses manual signing and maps
 `org.levarac.beid` to that profile in `provisioningProfiles`, so export uses
 the runner-local identity and profile instead of ASC cloud signing.
 
-## The GitHub-hosted iOS lane, and when it runs
+## iOS checks on pull requests
 
-Updated 2026-09-26 against `.github/workflows/pr-ci-ios-macos.yml`.
+GitHub Actions builds and tests pull requests. The rules are in the
+[PR CI contract](delivery-ci.md#pr-ci).
 
-Xcode Cloud is not the only thing that builds iOS for a pull request.
-`.github/workflows/pr-ci-ios-macos.yml` runs a Debug simulator build/test on
-the fixed GitHub-hosted `macos-26` runner. This simulator lane is
-**informational** — it gates nothing, and Xcode Cloud's
-`Beid | PR Build & Test | Test - iOS` remains the effective gate on the head
-under review. Since gh#479 it fires on exactly three triggers, **not on every
-push to a PR**: `pull_request` of types `opened` and `ready_for_review`, `push`
-to `main`, and `workflow_dispatch`. The first two keep the `paths` filter that
-limits the lane to `ios/`, `shared/`, the Android build-configuration files,
-and `scripts/resolve_kmp_java_home.sh`; `paths` does not apply to
-`workflow_dispatch`, so a manual run always executes.
-
-Unsigned Release device builds use the separate main-only
-`main-ios-release-build.yml` workflow.
-
-The narrow triggers date from gh#479, when this lane shared a persistent
-runner with TestFlight delivery. The public-release preparation moved all
-PR code to GitHub-hosted runners; that delivery contention no longer describes
-this lane. Historical measurements and the correction of the original
-local-machine contention claim remain in gh#479 and Git history. Later PR
-pushes do not rerun this lane, so require evidence on the actual review head.
-
-The pairing of `opened` with a job-level draft guard is deliberate and the two
-halves are not separable. `ready_for_review` fires **only** on a draft→ready
-transition, so on its own it would miss every PR opened directly as non-draft —
-13 of the 22 settled PRs in the last 25 measured on 2026-09-10, iOS-affecting
-ones among them. Adding `opened` covers those, but `opened` also fires for
-draft pulls, so the job carries
-`if: github.event_name != 'pull_request' || github.event.pull_request.draft == false`.
-Keep the `event_name` clause: `github.event.pull_request` does not exist for
-`push` or `workflow_dispatch`, so removing it would silently disable the lane
-on `main`.
-
-Three further points are easy to misread, so read them before citing this lane
-as evidence.
-
-**A run on a PR is not a run on the head that gets merged.** Because
-`synchronize` is not a trigger, a non-draft PR runs this lane exactly once, on
-the head it was opened with; every push after that changes the head without
-re-running it. The same holds after an un-draft. So "this lane was green on the
-PR" licenses no claim about the commit actually being merged — the `push` to
-`main` is what covers the merged result, and it runs after the fact. Do not
-read a green run here as iOS coverage of the merge candidate.
-
-**"Did not run" has two different shapes here**: opening a *draft* PR still
-records a run whose job is `skipped`, whereas pushing to a draft PR records no
-run at all, because `synchronize` is not a trigger. A skipped job holds the
-runner for **zero seconds** — first observed on PR #486, 2026-09-10, where the
-job reported `steps=0` with identical `started_at` and `completed_at`. That is
-what makes the draft guard worth having given the cost model above: a draft PR
-cannot delay a TestFlight build, because it never occupies the runner at all.
-
-**`concurrency` is still keyed on `github.ref` with `cancel-in-progress: true`**,
-so back-to-back merges cancel the earlier `main` run — a run is guaranteed to
-*start* per merge, not to finish.
-
-The repository's authoritative statement of PR CI lane responsibilities is the
-[PR CI contract](../AGENTS.md#pr-ci); this section summarizes it for delivery
-readers and defers to it on any disagreement. The trigger list itself is pinned
-by `scripts/tests/test_pr_ci_ios_macos_triggers.py`, which runs in the
-Repository sanity job, so a silent return to per-push runs turns that check
-red.
+The Xcode Cloud workflow **PR Build & Test** is paused. What this document says
+about its check, its start condition and the empty commit that restarts it
+records how it behaved while it ran. It is a rule again only if that workflow is
+resumed.
 
 ## Build position vs store number (git height)
 
@@ -363,11 +306,8 @@ other build inputs can change the iOS/shared build graph. Shared and
 iOS/native Swift paths remain outside the configured set.
 
 **This section is the source of truth for what has actually been measured about
-`DO_NOT_START_IF_ALL_FILES_MATCH`.** The *rule* for citing that behaviour in a
-merge record lives in the [PR CI / review-gate carve-out](../AGENTS.md#review-gate--suspended-as-of-2026-08-19),
-which points here rather than restating the evidence. Rule and evidence are
-split because the rule is read on every merge and should stay short, while the
-evidence accretes an entry per observation.
+`DO_NOT_START_IF_ALL_FILES_MATCH`.** The PR workflow itself is paused. The
+rules in force for a merge are in the [PR CI contract](delivery-ci.md#pr-ci).
 
 The 2026-09-22 readback is configuration/predicate evidence only. No Xcode
 Cloud run was triggered, so it does not demonstrate runtime no-run behaviour
@@ -500,11 +440,11 @@ scheme:
 
 The other two workflows:
 
-- **PR Build & Test** (id `a465d6ac-e3b5-4fe0-b586-db7285435990`) — the PR
-  CI gate: build + test on pull requests targeting `main` (created
-  2026-07-27; CI required, GitHub branch protection does not require an
-  approving review). That repository setting does not waive the separate
-  independent KMP review gate documented in `AGENTS.md`. Its start condition
+- **PR Build & Test** (id `a465d6ac-e3b5-4fe0-b586-db7285435990`) — paused.
+  It was the PR CI gate: build + test on pull requests targeting `main`
+  (created 2026-07-27). GitHub Actions has taken over this gate; see the
+  [PR CI contract](delivery-ci.md#pr-ci). The rest of this entry records how
+  it behaved while it ran. Its start condition
   carries a files-and-folders rule
   intended to read `DO_NOT_START_IF_ALL_FILES_MATCH` with matchers
   `docs/` (directory), `.github/` (directory), and `md` (file extension),
@@ -564,13 +504,8 @@ The other two workflows:
   make (that a misconfiguration "can waste compute but never silently skip
   CI for a code change"). That claim was an assumption about ASC's matcher
   semantics, never tested in the code-only direction. It has now been
-  tested and it is false. Per `AGENTS.md`, ASC is the source of truth over
-  this doc — the fix belongs in the ASC GUI, not here.
-
-  **Until it is fixed**, a code-only PR's green Ubuntu checks prove only the
-  hosted jobs named in the repository's authoritative
-  [PR CI contract](../AGENTS.md#pr-ci). They do not prove that anything was
-  built or tested on macOS. Tracked as gh#93.
+  tested and it is false. ASC is the source of truth over this doc — the fix
+  belongs in the ASC GUI, not here. Tracked as gh#93.
 - **Default** — the leftover initial-setup workflow. Disable-or-delete
   candidate; kept only until the maintainer rules on it.
 

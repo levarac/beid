@@ -19,12 +19,12 @@
 ### ⚠️ イベントがレジストリに登録されていること(2026-09-10 追記、最重要)
 
 **beid#410(2026-09-08 着地)以降、レジストリ検証を通らないイベントでは
-ラジオが一切開始しない。** `SensingCoordinator.beginRegistryVerifiedJoin` の
+参加後のセンシングが一切開始しない。** `SensingCoordinator.beginRegistryVerifiedJoin` の
 doc がそう書いている ——「Verifies the selected event against the registry
 and, **only if the shared issuer grants a capability**, joins it and starts
 sensing」。
 
-**任意のイベントコードを打っても、何台並べても検知しない。** 電波が出て
+**任意のイベントコードを打っても、何台並べても検知しない。** 参加して
 いないためであり、これは #218 が測ろうとしている現象とは別物である。
 
 **開始前に、使うイベントコードがレジストリに登録済みであることを確認する

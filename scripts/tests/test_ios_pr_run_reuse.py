@@ -116,6 +116,17 @@ class PreviousRunTests(unittest.TestCase):
         self.jobs[self.old][1]["conclusion"] = "skipped"
         self.assertIsNone(self.resolve())
 
+    def test_a_run_that_left_the_build_to_the_queue_is_never_evidence(self):
+        for mode in ("smoke", "full"):
+            self.record(self.old, mode)
+            for job in self.jobs[self.old]:
+                if job["name"].startswith(("Build iOS", "iOS full tests (")):
+                    job.update(conclusion="skipped", steps=[])
+            for action, head in (("synchronize", self.new), ("ready_for_review", self.old)):
+                self.event["action"], self.pr["head"]["sha"] = action, head
+                with self.subTest(mode=mode, action=action):
+                    self.assertIsNone(self.resolve(mode))
+
     def test_newer_failure_prevents_reusing_an_older_pass(self):
         self.runs.insert(0, {**self.run, "id": 81, "conclusion": "failure"})
         self.assertIsNone(self.resolve())

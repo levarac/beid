@@ -16,9 +16,34 @@ that version it builds the test bundles and skips every simulator test. The
 `iOS simulator` check then passes on the build alone. That green check is not a
 test result, and its summary says so. On any other version, or when the version
 cannot be read, all selected tests run, so a newer image needs no change here.
+The nightly run of `main` reads the version with the same script. On exactly that
+version it neither builds nor tests, and it ends as HELD (see "Nightly main iOS
+tests").
 
-Where this file or `AGENTS.md` calls a queue pass full-suite evidence, a pass on
+Where this file calls a queue pass full-suite evidence, a pass on
 that image is the exception.
+
+While the hold is in place, a pull request into `main` starts no Mac job of its
+own, because hosted Macs are scarce and its run would only repeat the build of
+the merge queue. The planner decides this with `queue_only` in the same script.
+`iOS simulator` then passes without a build, and its summary says so. The queue
+builds the merged result, and nothing enters `main` without that build. A
+deletion or rename counts as an iOS change and is left to the queue too. The pull
+request still builds when it changes iOS inputs and has the label `ci:full-ui`,
+when its base is another branch, when the run is a re-run, or when the
+classification failed or the event data cannot be read. A pull request without
+iOS changes, or with a verified earlier run, reports that reason as before. A
+pass without a build is never credited to another run.
+`beid-lab-cli build and test` follows the same rule: if its inputs changed, it is
+skipped on the pull request and runs in the queue. Its workflow does not start
+when a label is added, so for this job `ci:full-ui` counts from the next push,
+reopening or ready-for-review.
+
+The planner runs on Ubuntu and cannot read the Mac image. This part therefore
+does not end by itself with a newer image. Both parts end together: with the
+script and its uses, or with an empty `HELD_IMAGE` in it, and with their tests in
+the same change. An open pull request that still carries the old script follows
+after its next update from `main`.
 
 Before such a pull request enters the queue, record a local run on the PR: all
 unit tests, the 17 release UI tests and all changed test classes. The merge of
@@ -105,13 +130,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     every fail marker must match its line and rule exactly, and the pass fixture
     and application must have zero violations. The checker itself exits 0
     only for that expected negative result; other exits or report drift fail.
-  - repository sanity: XcodeGen YAML と TestFlight notes の JSON / 構造検証、
-    `scripts/check_pr_ci_doc_drift.py` による本 subsection と workflow の
-    drift 検査、`python3 -m unittest discover -s scripts/tests -t .` による
-    `scripts/` の契約テスト (1 秒未満。gh#423 で追加するまで、この
-    テスト群はどの workflow からも実行されていなかった)。**件数をここに書かない** —
-    追加するたびに古くなり、しかもそれを検査するものが無い。drift 検出を説明する
-    文書に、手で維持する数字を置かないこと
+  - repository sanity: the XcodeGen YAML, the JSON and structure of the
+    TestFlight notes, and the contract tests of `scripts/`
+    (`python3 -m unittest discover -s scripts/tests -t .`).
 
   - **`.github/workflows/pr-ci-lab-cli.yml`** — `beid-lab-cli build and test`
     runs `swift build -c release` and `swift test` on standard `macos-26`
@@ -119,21 +140,29 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     required context always reports. A small `Classify paths for lab CLI lane`
     job runs the same collection step and `scripts/ci_change_filter.py` as
     `Determine changed paths`, and the lane has a job-level `if:` on its
-    output: it runs when the classifier reports `labcli`, `lint` or `error`,
-    and is skipped (reported as skipped) otherwise, for example on a
-    documentation-only PR. A failed classification job runs the lane. Main
-    pushes retain the lab path filter and always build; manual dispatch always
-    builds. On `merge_group`, the optional classifier is skipped and the
-    required build/test job always executes, including documentation-only
-    changes. Reusing the existing non-PR condition is simpler than another
-    comparison path. This standalone package has its own lane so its result
+    output. On pull requests and on `merge_group` it is skipped (reported as
+    skipped) only when classification succeeded with `labcli=false` and
+    `error=false`, and temporarily on pull requests into `main` that leave the
+    build to the queue (see "Temporary simulator test hold on main").
+    App and shared source code and documentation therefore ask
+    for no Mac, because the package builds only from its own files and Barnard.
+    Build inputs such as `ios/project.yml`, `Package.resolved`, Gradle files,
+    workflows and scripts, every file of the package except its `README.md`, and
+    unknown paths report `labcli`. A classification job that failed, was
+    cancelled or was skipped, or a missing output, runs the lane. Main pushes
+    retain the lab path filter and always build; manual dispatch always
+    builds. Repository sanity checks the Barnard pin and the rule that
+    `observe` never connects on every PR and merge group. Hosted Macs are
+    scarce (actions/runner-images#15291), and this rule saves one of them in
+    most merge groups. This standalone package has its own lane so its result
     does not wait for the simulator suite.
 
   - **`.github/workflows/pr-ci-ios-macos.yml`** — `iOS simulator` is the
     hosted iOS PR gate. `pull_request` includes `opened`, `synchronize`,
     `reopened`, `ready_for_review`, `labeled`, and `closed`, with no
     path filter or draft guard.
-    Adding `ci:full-ui` requests full coverage. Other label additions run only
+    Adding `ci:full-ui` requests full coverage, and on `release/1.1.0` PRs
+    `ci:gate-ui` requests the release gate. Other label additions run only
     an Ubuntu summary step in an isolated group, even when the PR already has
     `ci:full-ui`. Closing or merging a PR cancels its outstanding iOS run by
     entering the same PR-number concurrency group. Both inactive event types
@@ -150,7 +179,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     rules) and the standalone `tools/beid-lab-cli/**`.
     On a PR update, classification compares the event's base and head. A PR
     that only edits `docs/delivery-ci.md` skips the iOS build and still runs
-    the documentation drift check in Repository sanity. If the PR also changes
+    Repository sanity. If the PR also changes
     UI tests, a final commit that only edits this document still requires iOS
     evidence. On a synchronize event the planner can carry an earlier execution
     under the rules below. Otherwise it builds and tests the new head.
@@ -175,20 +204,21 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     Workflow and script changes run conservatively, including the iOS workflow,
     classifier, JDK resolver, XcodeGen downloader/generation guard and simulator
     helper. Documentation retains the shared classifier's existing definition
-    (`docs/**`, `.md`, `.mdx`, after force-all build-input rules).
+    (`docs/**`, `.md`, `.mdx`, after force-all build-input rules; in
+    `tools/beid-lab-cli/` only its `README.md`).
     Unknown or malformed paths, empty lists, renames, deletions, missing or
     unrecognized API file metadata, truncated comparisons and API errors run
     iOS. Compare pagination is by commit; file metadata is validated only on
     the first page, which contains all changed files (up to the 300-file cap).
     Later pages without a files array do not force iOS to run. A missing,
     malformed or empty first-page file list and the 300-file cap still run iOS.
-    Rename/deletion metadata affects only iOS; lab CLI selection is
-    unchanged. Failed classification or a missing iOS output also runs iOS.
+    Rename and deletion metadata forces only iOS to run. The lab CLI lane
+    classifies both the current and the previous path of a file. Failed classification or a missing iOS output also runs iOS.
     The lane uses `!cancelled()` so a superseded run does not start a macOS job.
     Main pushes retain their iOS/build-input path filter (including catalogs,
     classifier and generation guard). A matching push reports the full iOS result
     and can credit a preceding merge-queue run on the identical commit. Manual
-    dispatch executes the full suite. The release nightly runs separately. All three workflows' concurrency groups include event name
+    dispatch executes the full suite. The nightly run of main has its own workflow. All three workflows' concurrency groups include event name
     and ref (or PR number). A queue ref identifies its entry, so queue runs,
     PR synchronizations, main pushes, nightly and dispatch runs cannot cancel
     each other; same-event/ref superseded runs still cancel.
@@ -280,7 +310,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     inputs. The release gate still uses two UI jobs.
 
     The shared manifest generator, `scripts/ios_ui_smoke.py shards`, accepts
-    counts from 2 through 5. The single-runner release nightly uses `--count 2`
+    counts from 2 through 5. The single-runner nightly uses `--count 2`
     to build its full-suite manifest. The generator balances methods longest-first using
     `scripts/ios-ui-durations.json`. The weights use the inclusive 75th
     percentile of passing hosted iPhone case durations in `test-tree.json`
@@ -516,19 +546,14 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     signing or real-device BLE tests. ASC workflow settings are operator-owned
     and are not changed by this CI migration.
 
-  **`scripts/check_pr_ci_doc_drift.py` checks all three PR build workflows**
-  against `AGENTS.md`, including the separate iOS and lab CLI job names and
-  distinguishing commands. The scripts unittest discovery command is checked
-  in both directions, including whitespace and continued-line forms; an echo
-  or comment mentioning it is not execution evidence. Trigger, head checkout, hosted runner and secret
-  boundaries are guarded by the contract tests in `scripts/tests`.
+  Trigger, head checkout, hosted runner and secret boundaries are guarded by
+  the contract tests in `scripts/tests`.
 
-  To run the script tests or documentation checker locally, install PyYAML
+  To run the script tests locally, install PyYAML
   into the active Python environment (a virtual environment is suitable):
 
   ```sh
   python3 -m pip install PyYAML==6.0.2
-  python3 scripts/check_pr_ci_doc_drift.py
   python3 -m unittest discover -s scripts/tests -t .
   ```
 
@@ -550,10 +575,8 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   concurrent full macOS suites; it does not serialize jobs within a run. Pull
   requests enter the queue instead of being merged directly. See [GitHub's merge
   queue settings](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
-- GitHub branch protection は approving review を merge 条件にしない。
-  これは 2026-07-27 のオーナー判断による repository setting であり、
-  上の KMP review gate を免除しない。KMP の independent review は作業上の
-  gate、GitHub の approving review は merge button の設定で、別の条件である。
+- GitHub does not require an approving review, and the independent review of KMP
+  changes is [suspended](review-gate-suspended.md).
 
 ### Offline report for saved full UI shards
 
@@ -668,23 +691,23 @@ restricted file permissions; values must never appear in logs.
   identifiers, or signing settings are rejected unless the maintainer
   authored them.
 
-### Nightly release iOS tests
+### Nightly main iOS tests
 
-The scheduler runs from main at 17:23 UTC (02:23 JST). This replaces the
-former 03:23 UTC main schedule. PRs, main pushes, queue entries and manual
+`.github/workflows/main-ios-nightly.yml` tests the head of `main` at 17:23 UTC
+(02:23 JST). `release/1.1.0` is no longer observed. PRs, main pushes, queue entries and manual
 checks keep their existing triggers. One concurrency group serializes the
 nightly observations. GitHub may delay a schedule or runner assignment.
 
-The Ubuntu planning job resolves `release/1.1.0` once. A 30-day observation
+The Ubuntu planning job resolves `main` once. A 30-day observation
 artifact records the branch, commit, run ID and attempt before the decision
 or any macOS work. Even a skipped or failed test night therefore records the
-observed head. An unchanged head skips, including after a failed night. On the first scheduled run, a confirmed head change or an
+observed head. An unchanged head skips, including after a failed night but not after a held one (below). On the first scheduled run, a confirmed head change or an
 unreadable previous observation, the planner looks for a successful full pass at
 that SHA. It compares the compiled enumeration, full manifest, unit and UI
-case ledgers and the release's expected skip lists. Prior sharded runs must
+case ledgers and the pinned commit's expected skip lists. Prior sharded runs must
 retain all evidence and successful jobs from one attempt. A previous nightly
-can prove its release SHA even though GitHub records main as the scheduled
-event SHA. The preceding scheduled run is identified by workflow run number, which is unchanged on retries.
+proves the SHA it pinned, which can differ from the event SHA that GitHub
+records. The preceding scheduled run is identified by workflow run number, which is unchanged on retries.
 When the preceding run or its observation is missing, expired or unreadable, the planner
 records the reason and checks for an exact full pass before starting or skipping macOS.
 Without verified full evidence it runs the suite that night, before the next night
@@ -692,15 +715,27 @@ can see an unchanged head.
 A retry of an observed night reuses that run's pinned commit. A retry without
 its original observation stops so that it cannot test a moved ref.
 
-On a test night a single standard hosted `xcode-27` runner builds the release,
+The first step on the Mac after the workflow checkout reads the hosted image
+version with `scripts/ios_simulator_hold.py`, as the PR workflow does. On the
+held image the night ends there with a successful run. Its summary and a warning
+say HELD, and an artifact `main-held-<attempt>` marks it. A held night builds
+nothing, runs no test and publishes no `main-full-<sha>` artifact, so its green
+result is not full evidence. After a held night, unchanged `main` is not skipped
+as unchanged: the night looks for complete evidence of the same commit and runs
+the tests when there is none. Only the marker of the run's latest attempt counts.
+
+On a test night a single standard hosted `xcode-27` runner builds the pinned commit,
 enumerates both compiled bundles and executes all their methods serially.
-The release PR workflow distributes full tests across jobs. The nightly uses
-the release's own validators with the same expected skip lists and verifies
-the complete runtime inventory against the result tree. The macOS job has
+The PR workflow distributes full tests across jobs. The nightly uses
+the same Xcode, validators and expected skip lists and verifies
+the complete runtime inventory against the result tree. The six iPad-only UI
+tests in `scripts/ios-ui-iphone-skips.txt` stay skipped on its iPhone simulator. The macOS job has
 a 300-minute limit, including setup, the 55-minute build/enumeration limit,
 the 210-minute test limit and evidence upload. A passing evidence artifact
-contains the pinned SHA in its name and manifest. Cancellation, a test
-failure, a case count mismatch or a failed verification prevents publication.
+contains the pinned SHA in its name and manifest, and the attempt that produced it
+in `execution.json`. It counts only while that attempt is the run's latest, successful one. A test
+failure, a case count mismatch or a failed verification prevents publication. An attempt that
+is cancelled after its upload leaves an artifact behind, which never counts.
 The observation remains distinct from the successful execution evidence.
 
 09:00 JST is the reporting target. The first activated nightly must establish

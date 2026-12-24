@@ -45,7 +45,7 @@ on:
         type: choice
         default: '5'
         options: ['5', '4']
-  # The release nightly has its own schedule in release-ios-nightly.yml.
+  # The nightly run of main has its own schedule in main-ios-nightly.yml.
 
 permissions:
   contents: read
@@ -183,6 +183,7 @@ jobs:
       actions: read
     outputs:
       run: ${{ steps.plan.outputs.run }}
+      queue_only: ${{ steps.plan.outputs.queue_only }}
       mode: ${{ steps.test-mode.outputs.mode }}
       full_ui_set: ${{ steps.plan.outputs.full_ui_set }}
       ui_shards: ${{ steps.plan.outputs.ui_shards }}
@@ -253,14 +254,23 @@ jobs:
               # helper cannot justify a skip, so the iOS jobs run.
               def classifier_skip(event, needs):
                   return False
+          try:
+              # Temporary: see "Temporary simulator test hold on main" in docs/delivery-ci.md.
+              from scripts.ios_simulator_hold import event_payload, first_attempt, ios_queue_only
+          except ImportError:
+              event_payload = first_attempt = ios_queue_only = lambda *_: False
           count = int(os.environ['IOS_UI_SHARDS'])
           if count not in (4, 5):
               raise SystemExit('IOS_UI_SHARDS must be 4 or 5')
           if os.environ.get('FULL_UI_SET') == 'release-gate' and os.environ.get('TEST_MODE') == 'full':
               count = 2
           print(f'ui_shards={count}')
-          skip = classifier_skip(os.environ['EVENT_NAME'], {'changes': json.loads(os.environ['CHANGES_JSON'])})
-          print(f'run={str(not skip and not os.environ.get("PREVIOUS")).lower()}')
+          needs = {'changes': json.loads(os.environ['CHANGES_JSON'])}
+          skip = classifier_skip(os.environ['EVENT_NAME'], needs)
+          run = not skip and not os.environ.get('PREVIOUS')
+          queue_only = run and first_attempt() and ios_queue_only(os.environ['EVENT_NAME'], event_payload(), needs)
+          print(f'run={str(run and not queue_only).lower()}')
+          print(f'queue_only={str(queue_only).lower()}')
           print('full_ui_set=' + os.environ.get('FULL_UI_SET', 'all'))
           print('matrix=' + json.dumps({'lane': ['unit'] + [f'ui-{i + 1}' for i in range(count)]}))
           PY
@@ -1062,7 +1072,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: ${{ matrix.context == 'iOS simulator' }}
         with:
-          ref: ${{ needs.plan.outputs.previous && github.event.pull_request.base.sha || github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ (needs.plan.outputs.previous || needs.plan.outputs.queue_only == 'true') && github.event.pull_request.base.sha || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Download structured test evidence
