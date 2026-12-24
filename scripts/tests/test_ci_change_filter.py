@@ -6,7 +6,10 @@ import sys
 import tempfile
 import unittest
 
+from scripts import ci_change_filter
 from scripts.ci_change_filter import classify
+
+LAB_CLI_EXEMPT = ("lint/baseline.template.json", "scripts/ios-ui-durations.json", "scripts/ios-ui-iphone-skips.txt")
 
 
 class CIChangeFilterTests(unittest.TestCase):
@@ -251,6 +254,70 @@ class CIChangeFilterTests(unittest.TestCase):
         # A workflow or scripts/ change can alter how the lab CLI is built or
         # checked, so the conservative branch stays conservative about it too.
         self.assertEqual(classify([".github/workflows/pr-ci.yml"])["labcli"], True)
+
+    def test_a_file_the_lab_cli_does_not_read_runs_every_other_lane(self):
+        expected = {"android": True, "lint": True, "labcli": False, "sanity": True, "error": False, "ios": True}
+        for path in LAB_CLI_EXEMPT:
+            with self.subTest(path=path):
+                self.assertEqual(classify([path]), expected)
+                self.assertEqual(classify(["./" + path, "docs/ci.md", "ios/Beid/App.swift"]), expected)
+        self.assertEqual(classify(LAB_CLI_EXEMPT), expected)
+
+    def test_the_list_of_files_the_lab_cli_does_not_read_is_exact(self):
+        self.assertEqual(ci_change_filter.LAB_CLI_INDEPENDENT_FILES, set(LAB_CLI_EXEMPT))
+
+    def test_a_file_the_lab_cli_does_not_read_exempts_only_itself(self):
+        for path in LAB_CLI_EXEMPT:
+            for other, forces_all in [
+                ("scripts/ios-ui-other.json", True),
+                ("scripts/check_lab_cli_barnard_pin.py", True),
+                ("scripts/ci_change_filter.py", True),
+                (".github/workflows/pr-ci-lab-cli.yml", True),
+                ("ios/project.yml", True),
+                ("tools/beid-lab-cli/Package.swift", False),
+                ("lint/other.json", False),
+                ("new-product-area/config.toml", False),
+            ]:
+                # As without the exemption: a file that forces every lane
+                # settles an unknown one beside it.
+                error = not (forces_all or path.startswith("scripts/"))
+                with self.subTest(path=path, other=other):
+                    self.assertEqual(
+                        classify([path, other]),
+                        {"android": True, "lint": True, "labcli": True, "sanity": True, "error": error, "ios": True},
+                    )
+                    self.assertEqual(classify([other])["labcli"], True)
+
+    def test_a_file_the_lab_cli_does_not_read_keeps_the_full_ios_suite(self):
+        root = Path(__file__).resolve().parents[2]
+        for path in LAB_CLI_EXEMPT:
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as folder:
+                source = Path(folder) / "input.json"
+                source.write_text(json.dumps({"files": [path]}), encoding="utf-8")
+                output = subprocess.run(
+                    [sys.executable, str(root / "scripts/ci_change_filter.py"), "--input", str(source)],
+                    capture_output=True, text=True, check=True,
+                ).stdout
+                self.assertIn("ios_full=true\n", output)
+                self.assertIn("labcli=false\n", output)
+
+    def test_no_lab_cli_input_names_an_exempt_file(self):
+        root = Path(__file__).resolve().parents[2]
+        inputs = [
+            root / ".github/workflows/pr-ci-lab-cli.yml",
+            root / "scripts/check_lab_cli_barnard_pin.py",
+            root / "scripts/check_observe_never_connects.py",
+        ]
+        package = root / "tools/beid-lab-cli"
+        inputs += [
+            path for path in package.rglob("*")
+            if path.is_file() and ".build" not in path.relative_to(package).parts
+        ]
+        self.assertGreater(len(inputs), 20)
+        for source in inputs:
+            text = source.read_text(encoding="utf-8", errors="replace")
+            for path in LAB_CLI_EXEMPT:
+                self.assertNotIn(Path(path).name, text, f"{source} reads {path}; it must run the lab CLI")
 
 
 if __name__ == "__main__":

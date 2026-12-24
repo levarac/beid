@@ -148,8 +148,13 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     for no Mac, because the package builds only from its own files and Barnard.
     Build inputs such as `ios/project.yml`, `Package.resolved`, Gradle files,
     workflows and scripts, every file of the package except its `README.md`, and
-    unknown paths report `labcli`. A classification job that failed, was
-    cancelled or was skipped, or a missing output, runs the lane. Main pushes
+    unknown paths report `labcli`. The three files in
+    `LAB_CLI_INDEPENDENT_FILES` of the classifier are the exception:
+    `lint/baseline.template.json`, `scripts/ios-ui-durations.json` and
+    `scripts/ios-ui-iphone-skips.txt` select every other lane, but the package,
+    this workflow and its two checks do not read them. A classification job
+    that failed, was cancelled or was skipped, or a missing output, runs the
+    lane. Main pushes
     retain the lab path filter and always build; manual dispatch always
     builds. Repository sanity checks the Barnard pin and the rule that
     `observe` never connects on every PR and merge group. Hosted Macs are
