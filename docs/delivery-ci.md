@@ -20,7 +20,7 @@ The nightly run of `main` reads the version with the same script. On exactly tha
 version it neither builds nor tests, and it ends as HELD (see "Nightly main iOS
 tests").
 
-Where this file or `AGENTS.md` calls a queue pass full-suite evidence, a pass on
+Where this file calls a queue pass full-suite evidence, a pass on
 that image is the exception.
 
 While the hold is in place, a pull request into `main` starts no Mac job of its
@@ -130,13 +130,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     every fail marker must match its line and rule exactly, and the pass fixture
     and application must have zero violations. The checker itself exits 0
     only for that expected negative result; other exits or report drift fail.
-  - repository sanity: XcodeGen YAML と TestFlight notes の JSON / 構造検証、
-    `scripts/check_pr_ci_doc_drift.py` による本 subsection と workflow の
-    drift 検査、`python3 -m unittest discover -s scripts/tests -t .` による
-    `scripts/` の契約テスト (1 秒未満。gh#423 で追加するまで、この
-    テスト群はどの workflow からも実行されていなかった)。**件数をここに書かない** —
-    追加するたびに古くなり、しかもそれを検査するものが無い。drift 検出を説明する
-    文書に、手で維持する数字を置かないこと
+  - repository sanity: the XcodeGen YAML, the JSON and structure of the
+    TestFlight notes, and the contract tests of `scripts/`
+    (`python3 -m unittest discover -s scripts/tests -t .`).
 
   - **`.github/workflows/pr-ci-lab-cli.yml`** — `beid-lab-cli build and test`
     runs `swift build -c release` and `swift test` on standard `macos-26`
@@ -183,7 +179,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     rules) and the standalone `tools/beid-lab-cli/**`.
     On a PR update, classification compares the event's base and head. A PR
     that only edits `docs/delivery-ci.md` skips the iOS build and still runs
-    the documentation drift check in Repository sanity. If the PR also changes
+    Repository sanity. If the PR also changes
     UI tests, a final commit that only edits this document still requires iOS
     evidence. On a synchronize event the planner can carry an earlier execution
     under the rules below. Otherwise it builds and tests the new head.
@@ -545,19 +541,14 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     signing or real-device BLE tests. ASC workflow settings are operator-owned
     and are not changed by this CI migration.
 
-  **`scripts/check_pr_ci_doc_drift.py` checks all three PR build workflows**
-  against `AGENTS.md`, including the separate iOS and lab CLI job names and
-  distinguishing commands. The scripts unittest discovery command is checked
-  in both directions, including whitespace and continued-line forms; an echo
-  or comment mentioning it is not execution evidence. Trigger, head checkout, hosted runner and secret
-  boundaries are guarded by the contract tests in `scripts/tests`.
+  Trigger, head checkout, hosted runner and secret boundaries are guarded by
+  the contract tests in `scripts/tests`.
 
-  To run the script tests or documentation checker locally, install PyYAML
+  To run the script tests locally, install PyYAML
   into the active Python environment (a virtual environment is suitable):
 
   ```sh
   python3 -m pip install PyYAML==6.0.2
-  python3 scripts/check_pr_ci_doc_drift.py
   python3 -m unittest discover -s scripts/tests -t .
   ```
 
@@ -579,10 +570,8 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   concurrent full macOS suites; it does not serialize jobs within a run. Pull
   requests enter the queue instead of being merged directly. See [GitHub's merge
   queue settings](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
-- GitHub branch protection は approving review を merge 条件にしない。
-  これは 2026-07-27 のオーナー判断による repository setting であり、
-  上の KMP review gate を免除しない。KMP の independent review は作業上の
-  gate、GitHub の approving review は merge button の設定で、別の条件である。
+- GitHub does not require an approving review, and the independent review of KMP
+  changes is [suspended](review-gate-suspended.md).
 
 ### Offline report for saved full UI shards
 

@@ -107,8 +107,7 @@ Usage:
 --target is a file or directory of JVM-testable Kotlin production sources
 (shared/src/commonMain or android/app/src/main); --test-task is one or more
 comma-separated Gradle test tasks to rerun after each mutation, run via
-android/gradlew per this repo's convention (AGENTS.md: "The only Gradle
-wrapper is android/gradlew").
+android/gradlew, the only Gradle wrapper in this repository.
 
 This is a manually run, on-demand tool. It is intentionally NOT wired into
 .github/workflows/pr-ci.yml: one full test-suite run per mutation site is far
