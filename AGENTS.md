@@ -61,7 +61,7 @@ A pull request that adds or moves a feature changes both apps, or its descriptio
 ## Pull requests and CI
 
 - A green `iOS simulator` check can mean that the tests ran, that the app was only built, or that nothing ran. The summary of the run says which. Only the first one is a test result. [`docs/delivery-ci.md`](docs/delivery-ci.md) has the rules.
-- A green check says that the tests it selected passed, not that the behavior is right. If you add a guard, also add a test that fails when the guard fires where it should not.
+- A green check says that the selected tests met their expected outcomes, not that the behavior is right. If you add a guard, also add a test that fails when the guard fires where it should not.
 - Changes reach `main` through the merge queue, as merge commits. The label `ci:full-ui` requests the full iOS run before that.
 - `Closes #N`, in the description or in a commit message, closes the issue when the change reaches `main`, and not when it reaches another branch. For another base, link the issue in its Development sidebar, and close it by hand with the evidence after the merge. Before a merge, read `closingIssuesReferences` and the commit messages: a mention is not a link, and a link added after the merge closes nothing.
 - Write issues, pull requests, commits and new docs in English.
