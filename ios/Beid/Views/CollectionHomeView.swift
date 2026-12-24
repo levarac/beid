@@ -691,6 +691,11 @@ private struct NowHomeView: View {
           .beidTextStyle(headingStyle)
           .accessibilityAddTraits(.isHeader)
           .accessibilityIdentifier("home.stopped.title")
+        if coordinator.periodEndedWithoutRecord {
+          Text("sensing.period.ended")
+            .beidTextStyle(DS.Font.Library.body15)
+            .foregroundStyle(secondary)
+        }
         if let recordID = coordinator.stoppedSessionRecordID,
           let record = coordinator.proofStore.proof(withId: recordID) {
           Text("home.stopped.body.record", comment: "Now after Stop when a Record was saved. A Record is kept in the Records tab on this device.")

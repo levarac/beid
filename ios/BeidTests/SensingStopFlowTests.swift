@@ -246,6 +246,99 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(try fixture.effects(), acknowledged)
   }
 
+  private func registeredFixture(signer: StopWindowSigner? = nil) async throws -> StopNoticeBoundaryFixture {
+    let fixture = try makeNoticeBoundaryFixture(windowSigner: signer, registered: true)
+    fixture.app.screen = .home
+    fixture.sensing.useDemoEventMode = false
+    fixture.engine.permissionOutcome = .granted
+    let eventID = "0x" + String(repeating: "a", count: 64)
+    fixture.registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: eventID, nowEpochSeconds: fixture.clock.last - 86_400
+    ))
+    fixture.sensing.joinEvent("ethtokyo2026", canonicalEventIdHex: eventID)
+    fixture.sensing.startSensing()
+    for _ in 0..<100 where !fixture.engine.didJoin { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertTrue(fixture.engine.didJoin)
+    return fixture
+  }
+
+  func testPeriodTimerStopsInSilenceAndExplainsTheEmptyResultOnNow() async throws {
+    let fixture = try await registeredFixture()
+    fixture.app.selectedHomeTab = .records
+    fixture.clock.millis = fixture.clock.last * 1_000 + 999
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertEqual(fixture.sensing.phase, .sensing)
+    fixture.clock.millis += 1
+    for _ in 0..<100 where fixture.sensing.phase != .idle { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(fixture.sensing.phase, .idle)
+    XCTAssertEqual(fixture.app.selectedHomeTab, .now)
+    XCTAssertTrue(fixture.app.periodEndedWithoutRecord)
+    XCTAssertNil(fixture.app.sealedSnapshot)
+    XCTAssertNil(fixture.app.stoppedSessionRecordID)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+    XCTAssertEqual(fixture.engine.leaveJoinedEventCallCount, 1)
+    XCTAssertEqual(try fixture.effects().recordWrites, 0)
+    fixture.app.lookForEvents()
+    XCTAssertFalse(fixture.app.periodEndedWithoutRecord)
+  }
+
+  func testDelayedInPeriodDetectionIsCountedBeforeClosingAndPendingStopCannotRepeatIt() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    fixture.detect(at: last - 3_840, device: 0)
+    fixture.app.requestScanClose()
+    XCTAssertNotNil(fixture.app.stopConfirmSnapshot)
+    fixture.clock.millis = (last + 1) * 1_000
+    fixture.detect(at: last, device: 0)
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertTrue(saved.periodEnded)
+    XCTAssertNil(fixture.app.stopConfirmSnapshot)
+    XCTAssertEqual(saved.detectedDeviceCount, 1)
+    XCTAssertEqual(saved.firstSightingAt, Date(timeIntervalSince1970: Double(last - 3_840)))
+    XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(last)))
+    XCTAssertTrue(fixture.app.scanPresented)
+    XCTAssertEqual(fixture.sensing.phase, .idle)
+    let effects = try fixture.effects()
+    XCTAssertEqual(effects.engineStops, 1)
+    fixture.app.confirmStopSensing()
+    fixture.sensing.reconcileRecordingPeriod()
+    fixture.detect(at: last + 1, device: 1)
+    XCTAssertEqual(try fixture.effects(), effects)
+    XCTAssertEqual(fixture.app.sealedSnapshot?.detectedDeviceCount, 1)
+  }
+
+  func testStopAtExpiryKeepsTheExistingErrorInsteadOfShowingSuccess() async throws {
+    let fixture = try await registeredFixture(signer: StopWindowSigner(fails: true))
+    fixture.detect(at: fixture.clock.last - 100, device: 0)
+    fixture.app.requestScanClose()
+    fixture.clock.millis = (fixture.clock.last + 1) * 1_000
+    fixture.app.confirmStopSensing()
+    XCTAssertEqual(fixture.sensing.phase, .idle)
+    XCTAssertNil(fixture.app.sealedSnapshot)
+    XCTAssertFalse(fixture.app.periodEndedWithoutRecord)
+    XCTAssertEqual(fixture.sensing.eventSigningKeyFailure, .unavailable)
+    XCTAssertEqual(fixture.windowSigner?.throwsCount, 1)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testSavedRangeEndsAtTheLastDetectionEvenForARepeatedDevice() throws {
+    let fixture = try makeNoticeBoundaryFixture()
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let end = start.addingTimeInterval(1_526)
+    _ = try prepareRealWindowRecording(fixture)
+    for instant in [start, end, start.addingTimeInterval(900)] {
+      fixture.sensing.handleDetection(
+        enin: 7, rpid: DetectionFixture.rotatingRpid(device: 0, enin: 7),
+        detectedDisplayId: DetectionFixture.displayId(device: 0), observedAt: instant
+      )
+    }
+    fixture.app.requestScanClose()
+    fixture.app.confirmStopSensing()
+    let snapshot = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertEqual(snapshot.firstSightingAt, start)
+    XCTAssertEqual(snapshot.sealedAt, end)
+  }
+
   private func prepareRealWindowRecording(_ fixture: StopNoticeBoundaryFixture) throws -> UUID {
     fixture.sensing.useDemoEventMode = false
     // The existing engine fake never answers permissions. Synthetic detections
@@ -467,8 +560,10 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(try fixture.effects(), stopped)
   }
 
-  private func makeNoticeBoundaryFixture(windowSigner: StopWindowSigner? = nil) throws -> StopNoticeBoundaryFixture {
-    let fixture = try StopNoticeBoundaryFixture(windowSigner: windowSigner)
+  private func makeNoticeBoundaryFixture(
+    windowSigner: StopWindowSigner? = nil, registered: Bool = false
+  ) throws -> StopNoticeBoundaryFixture {
+    let fixture = try StopNoticeBoundaryFixture(windowSigner: windowSigner, registered: registered)
     addTeardownBlock { @MainActor in
       fixture.runtime.onNextCapture = nil
       fixture.runtime.onNextSubmit = nil
@@ -1282,7 +1377,23 @@ private final class StopNoticeBoundaryFixture {
   let app: AppCoordinator
   private let writes: WriteCounter
 
-  init(windowSigner: StopWindowSigner? = nil) throws {
+  final class Clock {
+    let last: Int64 = 1_800_086_400
+    var millis: Int64 = 1_800_000_000_000
+  }
+  let clock = Clock()
+  let registry = FakeEventJoinRegistry()
+
+  func detect(at second: Int64, device: Int) {
+    let enin = Int(second / 300)
+    sensing.handleDetection(
+      enin: enin, rpid: DetectionFixture.rotatingRpid(device: device, enin: enin),
+      detectedDisplayId: DetectionFixture.displayId(device: device),
+      observedAt: Date(timeIntervalSince1970: Double(second))
+    )
+  }
+
+  init(windowSigner: StopWindowSigner? = nil, registered: Bool = false) throws {
     let defaultsName = "stop-notice-\(UUID().uuidString)"
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(defaultsName, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1307,7 +1418,9 @@ private final class StopNoticeBoundaryFixture {
       sigilPresenceStore: SigilPresenceStore(fileURL: directory.appendingPathComponent("presence.json")),
       unsentWindowLedgerRuntime: nil, sensingCryptography: signing, reportSubmissionRuntime: runtime,
       ownerKeyRestorationAcknowledgementDefaults: defaults,
-      eventJoinControl: engine, participantRelayControl: RecordingParticipantRelayControl(), proofStore: proofStore
+      nearbyDiscoveryClock: { [clock] in registered ? clock.millis : Int64(Date().timeIntervalSince1970 * 1_000) },
+      eventJoinControl: engine, eventJoinRegistry: registered ? registry : nil,
+      participantRelayControl: RecordingParticipantRelayControl(), proofStore: proofStore
     )
     app = AppCoordinator(
       proofStore: proofStore, sensingCoordinator: sensing,

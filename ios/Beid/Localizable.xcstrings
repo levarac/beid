@@ -1489,6 +1489,18 @@
         }
       }
     },
+    "sensing.period.ended" : {
+      "comment" : "Shown after the registered event period ends, on Now or on the saved Record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The event period has ended."
+          }
+        }
+      }
+    },
     "home.stopped.title" : {
       "comment" : "Now after an explicit Stop: the session has ended and nothing is being recorded.",
       "extractionState" : "manual",

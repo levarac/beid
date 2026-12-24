@@ -2221,6 +2221,24 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   that the app can be closed. A stop before the first detection, while the
   session is still waiting and no Record can exist, ends participation
   immediately with no confirmation (`AppCoordinator.requestScanClose`).
+  On iOS a registered session also ends after the last covered second,
+  even while waiting for the first detection. At join, retain the periods
+  of this event that cover consecutive seconds. Check again in the final
+  five minutes and on wake. Coverage of the next second keeps the session
+  running, even offline. Any gap ends it. Silence alone changes nothing.
+  On return, apply the same boundary to queued detections using their
+  original timestamps. A late registry answer cannot restart a session.
+  After a successful save show “The event period has ended.” on Record
+  saved. With no detection show that message on Now and create no Record.
+  Preserve the existing error if saving fails.
+
+  Live ELAPSED still measures time since the first detection. Record saved
+  shows the range and elapsed time between the first and last detections,
+  including a zero duration for one detection. Show both local dates if
+  they differ. Use m:ss below one hour and h:mm:ss from 1:00:00 onward.
+  The right edge of the saved chart marks the last detection. Do not infer
+  precise times from historical window indices or signature timestamps.
+
   There is no threshold-based transition or
   countdown. While sensing, show devices heard and elapsed time without a
   mutual count or an achievement state. Once the session's Record is stored,
