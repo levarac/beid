@@ -1,6 +1,7 @@
 package org.levarac.beid.sensing
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -326,6 +327,45 @@ class EventJoinCoordinatorCheckpointSchedulingTest {
         assertEquals(4, SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(directory))
             .snapshot(record.proofId)?.observationCount)
         assertTrue(store.proofIds().isEmpty())
+    }
+
+    /** beid#1164. */
+    @Test
+    fun aFailedCheckpointIsSavedWithoutANewDetectionButNotAfterTheEventWasLeft() = runTest {
+        val directory = Files.createTempDirectory("checkpoint-retry").toFile()
+        val engine = FakeEventJoinEngine()
+        val store = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
+        val attempts = mutableListOf<Long>()
+        var fails = true
+        val coordinator = recording(directory, engine) {
+            attempts += testScheduler.currentTime
+            if (fails) throw IOException("no space left on device")
+            store.persist(it)
+        }
+        try {
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(listOf(1_000L), attempts)
+            fails = false
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(listOf(1_000L, 11_000L), attempts)
+            assertEquals(3, store.load(store.proofIds().single())?.aggregate?.observationCount)
+
+            fails = true
+            engine.emitDetection(enin = 8, rpid = "four", detectedDisplayId = "four")
+            advanceTimeBy(1_000)
+            runCurrent()
+            coordinator.leaveEvent()
+            fails = false
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf(1_000L, 11_000L, 12_000L, 12_000L), attempts, "the last one is the save at the end")
+            assertTrue(store.proofIds().isEmpty(), "a retry must not bring the checkpoint back")
+        } finally {
+            coordinator.dispose()
+        }
     }
 
     private fun TestScope.recording(

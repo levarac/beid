@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.util.Log
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -181,10 +182,14 @@ class EventJoinCoordinator internal constructor(
     private val selfProofRecordStore = checkpointRuntimeOwner.selfProofStore(selfProofRecordStore.file, selfProofRecordStore)
     private val bindingRecordStore = checkpointRuntimeOwner.bindingStore(bindingRecordStore.file, bindingRecordStore)
     private var proofRecordStore: ProofRecordStore? = null
+    private var proofRecordingBridge: ProofRecordingBridge? = null
     private val proofRecordsFile = ledgerFilesDir?.let(ProofRecordStore::defaultFile)
     internal val checkpointSerialization = checkpointRuntimeOwner.serializationForFile(this.selfProofRecordStore.file)
     internal fun sharedProofRecordingBridge(bridge: ProofRecordingBridge): ProofRecordingBridge =
-        bridge.shared(checkpointRuntimeOwner).also { proofRecordStore = it.proofRecordStore }
+        bridge.shared(checkpointRuntimeOwner).also {
+            proofRecordStore = it.proofRecordStore
+            proofRecordingBridge = it
+        }
     internal val sessionAggregateSnapshotStore = sessionAggregateSnapshotStore?.let {
         checkpointRuntimeOwner.aggregateStore(it.file, it)
     } ?: ledgerFilesDir?.let {
@@ -654,11 +659,17 @@ class EventJoinCoordinator internal constructor(
                 // registry read: discovery already performed that read to
                 // promote this candidate. The shared issuer re-checks now that
                 // the promotion still holds and that the definition's window
-                // contains this instant.
+                // contains this instant. The refresh comes first, as on iOS:
+                // the card's last signal can become too old while the
+                // permission dialog is open. One clock reading serves both, so
+                // a signal cannot expire between the refresh and the check.
+                val checkedAtEpochMillis = nowEpochMillis()
+                nearbyDiscovery.refresh(checkedAtEpochMillis)
+                val nowEpochSeconds = checkedAtEpochMillis / 1_000L
                 val context = RegistryVerifiedJoinContext.fromNearbyCandidate(
                     candidates = nearbyDiscovery.candidates.value,
                     eventCodeHashHex = eventCodeHashHex,
-                    nowEpochSeconds = nowEpochMillis() / 1_000L,
+                    nowEpochSeconds = nowEpochSeconds,
                 )
                 if (context == null) {
                     refuseJoinWithoutVerification(
@@ -666,7 +677,7 @@ class EventJoinCoordinator internal constructor(
                             nearbyCandidateJoinEligibility(
                                 candidates = nearbyDiscovery.candidates.value,
                                 eventCodeHashHex = eventCodeHashHex,
-                                nowEpochSeconds = nowEpochMillis() / 1_000L,
+                                nowEpochSeconds = nowEpochSeconds,
                             ),
                         ),
                     )
@@ -781,11 +792,13 @@ class EventJoinCoordinator internal constructor(
                 // open admission, validity at use time and — beid#463 — the
                 // resolved Event ID actually being the one the pasted code
                 // names are all decided in `shared/`, so both platforms answer
-                // identically.
+                // identically. The clock is read now, after the answer: the
+                // event's period can end while the request is open.
+                val answeredAtEpochSeconds = nowEpochMillis() / 1_000L
                 val context = RegistryVerifiedJoinContext.fromOperatorLookup(
                     joinCode = eventCode,
                     resolution = resolution,
-                    nowEpochSeconds = useTimeEpochSeconds,
+                    nowEpochSeconds = answeredAtEpochSeconds,
                 )
                 if (context == null) {
                     // Asked rather than assumed. The gate refuses a verified
@@ -800,7 +813,7 @@ class EventJoinCoordinator internal constructor(
                             operatorLookupJoinEligibility(
                                 joinCode = eventCode,
                                 resolution = resolution,
-                                nowEpochSeconds = useTimeEpochSeconds,
+                                nowEpochSeconds = answeredAtEpochSeconds,
                             ),
                         ),
                         eventIdHex = eventIdHex,
@@ -881,6 +894,7 @@ class EventJoinCoordinator internal constructor(
                 eventCode = context.joinCode,
                 eventIdHex = context.eventIdHex,
                 eventDefinitionDigestHex = context.definitionHashHex,
+                definitionPeriod = context.definitionValidFromEpochSeconds..context.definitionValidUntilEpochSeconds,
                 // Both join paths derive settings from the definition verified
                 // for this join. The writer persists them when the window opens.
                 submissionConfiguration = definition?.let {
@@ -1206,10 +1220,16 @@ class EventJoinCoordinator internal constructor(
      */
     private fun finalizeSelfProofIfNeeded(): SelfProofRecord? {
         val proofId = activeProofId ?: return null
+        // Before the self-proof: finalizing rebuilds a missing record and
+        // would date it with its first window instead of its collection.
+        proofRecordingBridge?.let { bridge ->
+            checkpointSerialization.serialized { bridge.onProofSessionEnding(proofId) }
+        }
         persistSigilPresenceIfNeeded(proofId)
         return try {
-            val snapshot = currentSessionCheckpoint() ?: return null
             val writer = sessionCheckpointWriter
+            writer?.recordingEnded()
+            val snapshot = currentSessionCheckpoint() ?: return null
             if (writer == null) {
                 finalizeSessionCheckpoint(snapshot())
             } else {
@@ -1300,17 +1320,28 @@ class EventJoinCoordinator internal constructor(
             val rows = proofRecordStore ?: proofRecordsFile?.let {
                 checkpointRuntimeOwner.proofRecordStore(it).also { shared -> proofRecordStore = shared }
             }
-            rows?.let {
-                if (it.recordForId(proofId) == null) {
-                    // Older checkpoints contain no collection timestamp. The signed
-                    // artifact supplies one only when reconstructing a missing row.
-                    it.add(ProofRecord(proofId, checkpoint.eventCode, record.signedAt, checkpoint.aggregate.deviceCount,
-                        hasSelfProof = true, hasBinding = binding != null,
-                        eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex))
-                } else {
-                    it.updateSignatureState(proofId, true, binding != null,
-                        eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex)
+            try {
+                rows?.let {
+                    if (it.recordForId(proofId) == null) {
+                        // A checkpoint contains no collection timestamp, but it always
+                        // names its first window. The start of that window dates the
+                        // rebuilt row; the signature can be made days later.
+                        val firstWindowStart = java.time.Instant.ofEpochSecond(
+                            checkpoint.eninStart * BARNARD_ENGINE_ENIN_SECONDS,
+                        )
+                        it.add(ProofRecord(proofId, checkpoint.eventCode, firstWindowStart, checkpoint.aggregate.deviceCount,
+                            hasSelfProof = true, hasBinding = binding != null,
+                            eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex))
+                    } else {
+                        it.updateSignatureState(proofId, true, binding != null,
+                            eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex)
+                    }
                 }
+            } catch (error: IOException) {
+                // Recovery of an older session must not use up this session's
+                // one warning. The failure goes on and keeps the checkpoint.
+                if (proofId == activeProofId) proofRecordingBridge?.onSignedRecordWriteFailed(error)
+                throw error
             }
             onProofSignatureStateChanged?.invoke(proofId, true, binding != null)
             // A failed aggregate write must retain the checkpoint, independently of signing.
@@ -1560,7 +1591,7 @@ class EventJoinCoordinator internal constructor(
         checkpointSerialization.serialized {
             bindingRecordStore.add(record)
             val hasSelfProof = selfProofRecordStore.recordForProofId(proofId) != null
-            proofRecordStore?.updateSignatureState(proofId, hasSelfProof, true)
+            proofRecordingBridge?.onProofSignatureStateChanged(proofId, hasSelfProof, true)
             onProofSignatureStateChanged?.invoke(proofId, hasSelfProof, true)
         }
         bindingState = EventBindingState.Bound(record)
@@ -1819,6 +1850,7 @@ class EventJoinCoordinator internal constructor(
 
 private val ProcessWindowObservationRuntimeOwner = WindowObservationRuntimeOwner(
     checkpointRuntimeOwner = ProcessSessionCheckpointRuntimeOwner,
+    windowCloseScheduler = MainThreadWindowCloseScheduler(),
 )
 
 /** Every live session in this process, across Activity instances. */

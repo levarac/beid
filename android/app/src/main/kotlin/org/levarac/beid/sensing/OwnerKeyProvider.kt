@@ -137,12 +137,15 @@ class OwnerKeyProvider(
     }
 }
 
+/** The backup rules exclude this file by name (`res/xml/`); a new name must be entered there too. */
+internal const val OWNER_KEY_PREFERENCES_NAME = "beid_owner_key"
+
 /** Production `SharedPreferences` file for [OwnerKeyProvider]'s seed — separate from Barnard's own `"barnard"` prefs file. */
 internal fun ownerKeyPreferences(context: Context): SharedPreferences =
-    context.getSharedPreferences("beid_owner_key", Context.MODE_PRIVATE)
+    context.getSharedPreferences(OWNER_KEY_PREFERENCES_NAME, Context.MODE_PRIVATE)
 
 internal fun ownerKeyPreferencesFile(context: Context): java.io.File =
-    java.io.File(context.applicationInfo.dataDir, "shared_prefs/beid_owner_key.xml")
+    java.io.File(context.applicationInfo.dataDir, "shared_prefs/$OWNER_KEY_PREFERENCES_NAME.xml")
 
 internal fun ByteArray.toLowercaseHex(): String = joinToString("") { "%02x".format(it) }
 

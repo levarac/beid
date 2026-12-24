@@ -2,11 +2,7 @@ package org.levarac.beid.persistence
 
 import android.content.Context
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -182,7 +178,7 @@ class SigilPresenceStore(val file: File) {
             return@synchronized existing
         }
         val updated = records + record
-        // Publish memory only after the atomic durable write succeeds.
+        // Memory follows the file. If only the folder could not be written, `save` sets it before it throws.
         if (!isPersistenceSuspended) save(updated)
         records = updated
         record
@@ -238,24 +234,12 @@ class SigilPresenceStore(val file: File) {
         if (!parent.exists() && !parent.mkdirs()) {
             throw IOException("Unable to create the Sigil presence directory")
         }
-        val temporary = File.createTempFile("${file.name}.", ".tmp", parent)
         try {
-            FileOutputStream(temporary).use { output ->
-                output.write(root.toString().toByteArray(Charsets.UTF_8))
-                output.fd.sync()
-            }
-            try {
-                Files.move(
-                    temporary.toPath(),
-                    file.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (error: AtomicMoveNotSupportedException) {
-                throw IOException("Sigil presence storage does not support atomic replacement", error)
-            }
-        } finally {
-            if (temporary.exists()) temporary.delete()
+            DurableFiles.replace(file, root.toString().toByteArray(Charsets.UTF_8))
+        } catch (error: FolderNotSyncedException) {
+            // The file has the new rows. The next change must not drop them.
+            records = updated
+            throw error
         }
     }
 

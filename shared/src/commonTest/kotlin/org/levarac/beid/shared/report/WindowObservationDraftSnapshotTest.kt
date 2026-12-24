@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 class WindowObservationDraftSnapshotTest {
     @Test
     fun canonicalTextIsTheDocumentedGoldenVector() {
-        val draft = draftWith(RPID_TWO, RPID_ONE)
+        val draft = draftWith(RPID_TWO, RPID_ONE, signingPublicKey = SIGNING_PUBLIC_KEY)
 
         assertEquals(
             "beid-window-observation-draft\t1\n" +
@@ -21,12 +21,51 @@ class WindowObservationDraftSnapshotTest {
                 "event-definition-digest\t${"22".repeat(32)}\n" +
                 "participant-commitment\t${"ab".repeat(32)}\n" +
                 "reporter-rpid\t$REPORTER_RPID\n" +
+                "event-signing-public-key\t$SIGNING_PUBLIC_KEY\n" +
                 "observed-rpids\t2\n" +
                 "rpid\t$RPID_TWO\n" +
                 "rpid\t$RPID_ONE\n" +
                 "end\n",
             encodeWindowObservationDraftSnapshot(draft),
         )
+    }
+
+    /**
+     * Text from before the key was recorded stays readable, and says that it
+     * has no key. A failure here would hide the missing key behind "corrupt".
+     */
+    @Test
+    fun textWithoutASigningKeyDecodesAsADraftWithoutOneAndKeepsEveryOtherField() {
+        val current = encodeWindowObservationDraftSnapshot(
+            draftWith(RPID_TWO, RPID_ONE, signingPublicKey = SIGNING_PUBLIC_KEY),
+        )
+        val older = current.replace("event-signing-public-key\t$SIGNING_PUBLIC_KEY\n", "")
+        assertTrue(older.length < current.length)
+
+        val decoded = decodeWindowObservationDraftSnapshot(older)
+
+        assertNull(decoded.errorCode)
+        val draft = assertNotNull(decoded.draft)
+        assertNull(draft.eventSigningPublicKeyHex)
+        assertEquals(older, encodeWindowObservationDraftSnapshot(draft))
+        assertEquals(older, encodeWindowObservationDraftSnapshot(draftWith(RPID_TWO, RPID_ONE)))
+    }
+
+    @Test
+    fun aMalformedMisplacedOrRepeatedSigningKeyLineIsRejected() {
+        val encoded = encodeWindowObservationDraftSnapshot(draftWith(RPID_ONE, signingPublicKey = SIGNING_PUBLIC_KEY))
+        val keyLine = "event-signing-public-key\t$SIGNING_PUBLIC_KEY\n"
+        val reporterLine = "reporter-rpid\t$REPORTER_RPID\n"
+
+        listOf(
+            encoded.replace(keyLine, "event-signing-public-key\t\n"),
+            encoded.replace(keyLine, "event-signing-public-key\t-\n"),
+            encoded.replace(keyLine, keyLine + keyLine),
+            encoded.replace(reporterLine + keyLine, keyLine + reporterLine),
+        ).forEach { text ->
+            assertTrue(text != encoded)
+            assertFalse(decodeWindowObservationDraftSnapshot(text).isSuccess, "must reject: $text")
+        }
     }
 
     /**
@@ -37,7 +76,9 @@ class WindowObservationDraftSnapshotTest {
      */
     @Test
     fun roundTripPreservesEveryFieldAndTheArrivalOrderOfTheSet() {
-        val encoded = encodeWindowObservationDraftSnapshot(draftWith(RPID_TWO, RPID_ONE))
+        val encoded = encodeWindowObservationDraftSnapshot(
+            draftWith(RPID_TWO, RPID_ONE, signingPublicKey = SIGNING_PUBLIC_KEY),
+        )
 
         val decoded = decodeWindowObservationDraftSnapshot(encoded)
 
@@ -50,6 +91,7 @@ class WindowObservationDraftSnapshotTest {
         assertEquals("22".repeat(32), draft.eventDefinitionDigestHex)
         assertEquals("ab".repeat(32), draft.participantCommitmentHex)
         assertEquals(REPORTER_RPID, draft.reporterRpidHex)
+        assertEquals(SIGNING_PUBLIC_KEY, draft.eventSigningPublicKeyHex)
         assertEquals(2, draft.observedRpidCount)
         assertEquals(RPID_TWO, draft.observedRpidAt(0))
         assertEquals(RPID_ONE, draft.observedRpidAt(1))
@@ -68,6 +110,7 @@ class WindowObservationDraftSnapshotTest {
                 eventDefinitionDigestHex = "22".repeat(32),
                 participantCommitmentHex = null,
                 reporterRpidHex = REPORTER_RPID,
+                eventSigningPublicKeyHex = null,
             ).draft,
         )
 
@@ -144,9 +187,10 @@ class WindowObservationDraftSnapshotTest {
             eventDefinitionDigestHex: String = "22".repeat(32),
             participantCommitmentHex: String? = null,
             reporterRpidHex: String = REPORTER_RPID,
+            eventSigningPublicKeyHex: String? = null,
         ) = createWindowObservationDraft(
             windowId, enin, eventCode, eventIdHex, eventDefinitionDigestHex,
-            participantCommitmentHex, reporterRpidHex,
+            participantCommitmentHex, reporterRpidHex, eventSigningPublicKeyHex,
         )
 
         assertEquals("invalid_window_id", create(windowId = "").errorCode)
@@ -164,6 +208,7 @@ class WindowObservationDraftSnapshotTest {
             create(participantCommitmentHex = "xyz").errorCode,
         )
         assertEquals("invalid_reporter_rpid", create(reporterRpidHex = "0").errorCode)
+        assertEquals("invalid_event_signing_public_key", create(eventSigningPublicKeyHex = "").errorCode)
         assertNull(create().errorCode)
     }
 
@@ -185,7 +230,7 @@ class WindowObservationDraftSnapshotTest {
         assertNull(malformed.draft)
     }
 
-    private fun draftWith(vararg observedRpids: String): WindowObservationDraft {
+    private fun draftWith(vararg observedRpids: String, signingPublicKey: String? = null): WindowObservationDraft {
         var draft = assertNotNull(
             createWindowObservationDraft(
                 windowId = WINDOW_ID,
@@ -195,6 +240,7 @@ class WindowObservationDraftSnapshotTest {
                 eventDefinitionDigestHex = "22".repeat(32),
                 participantCommitmentHex = "ab".repeat(32),
                 reporterRpidHex = REPORTER_RPID,
+                eventSigningPublicKeyHex = signingPublicKey,
             ).draft,
         )
         observedRpids.forEach { rpid ->
@@ -206,6 +252,7 @@ class WindowObservationDraftSnapshotTest {
     private companion object {
         const val WINDOW_ID = "00112233-4455-6677-8899-aabbccddeeff"
         const val EVENT_CODE = "event"
+        const val SIGNING_PUBLIC_KEY = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
         const val REPORTER_RPID = "0110101010101010101010101010101010"
         const val RPID_ONE = "0111111111111111111111111111111111"
         const val RPID_TWO = "0122222222222222222222222222222222"

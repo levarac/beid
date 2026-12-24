@@ -96,7 +96,11 @@ class Dispatch52PersistenceInstrumentationTest {
             eventDefinitionDigestHex = eventDigest,
             allowInsecureLoopbackForTests = true,
         ) ?: error("test operator configuration invalid")
-        runtime.updateContext(WindowObservationContext("dispatch52-event", eventId, eventDigest, "ab".repeat(32), configuration))
+        runtime.updateContext(
+            WindowObservationContext(
+                "dispatch52-event", eventId, eventDigest, 1_700_000_000L..1_900_000_000L, "ab".repeat(32), configuration,
+            ),
+        )
         assertTrue(runtime.beginEvent("dispatch52-event"))
         runtime.accumulator.observe(6_000_000, "0111111111111111111111111111111111", "0110101010101010101010101010101010", recording = true)
         runtime.accumulator.observe(6_000_000, "0111222222222222222222222222222222", "0110101010101010101010101010101010", recording = true)

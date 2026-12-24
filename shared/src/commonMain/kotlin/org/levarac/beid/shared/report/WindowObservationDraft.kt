@@ -46,6 +46,15 @@ public class WindowObservationDraft internal constructor(
     public val reporterRpidHex: String
         get() = state.reporterRpidHex
 
+    /**
+     * The event signing public key in use when the window was opened, or
+     * `null` in a draft written before the key was recorded. Whether the
+     * window may still be signed depends on it, so `null` means "cannot be
+     * checked", never "any key".
+     */
+    public val eventSigningPublicKeyHex: String?
+        get() = state.eventSigningPublicKeyHex
+
     public val observedRpidCount: Int
         get() = state.observedRpidHexes.size
 
@@ -68,6 +77,7 @@ internal data class DraftState(
     val eventDefinitionDigestHex: String,
     val participantCommitmentHex: String?,
     val reporterRpidHex: String,
+    val eventSigningPublicKeyHex: String?,
     val observedRpidHexes: List<String> = emptyList(),
 )
 
@@ -89,6 +99,7 @@ public fun createWindowObservationDraft(
     eventDefinitionDigestHex: String,
     participantCommitmentHex: String?,
     reporterRpidHex: String,
+    eventSigningPublicKeyHex: String?,
 ): WindowObservationDraftResult {
     if (!windowId.isValidDraftTextField()) {
         return draftFailure("invalid_window_id")
@@ -111,6 +122,9 @@ public fun createWindowObservationDraft(
     if (!reporterRpidHex.isValidDraftHexField()) {
         return draftFailure("invalid_reporter_rpid")
     }
+    if (eventSigningPublicKeyHex != null && !eventSigningPublicKeyHex.isValidDraftHexField()) {
+        return draftFailure("invalid_event_signing_public_key")
+    }
 
     return WindowObservationDraftResult(
         draft = WindowObservationDraft(
@@ -122,6 +136,7 @@ public fun createWindowObservationDraft(
                 eventDefinitionDigestHex = eventDefinitionDigestHex,
                 participantCommitmentHex = participantCommitmentHex,
                 reporterRpidHex = reporterRpidHex,
+                eventSigningPublicKeyHex = eventSigningPublicKeyHex,
             ),
         ),
         isSuccess = true,

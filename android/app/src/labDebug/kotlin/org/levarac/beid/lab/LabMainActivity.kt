@@ -10,9 +10,12 @@ import org.levarac.parallax.submission.SubmissionErrorCode
 class LabMainActivity : MainActivity() {
     private var labBootstrap: LabControlBootstrap? = null
 
-    /** Read-only, bounded projection of durable submission metadata for Lab snapshots. */
+    /**
+     * Read-only, bounded projection of durable submission metadata for Lab snapshots.
+     * The store is opened read-only so that observing never moves, prunes or writes a file.
+     */
     private fun labRecordMetadata(): List<LabRecordMetadata> =
-        SubmissionRecordStore(SubmissionRecordStore.defaultFile(filesDir)).records.map { record ->
+        SubmissionRecordStore(SubmissionRecordStore.defaultFile(filesDir), readOnly = true).records.map { record ->
             LabRecordMetadata(
                 windowId = record.windowId,
                 eventId = record.eventIdHex,

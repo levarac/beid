@@ -196,7 +196,7 @@ dependencies {
     implementation("io.metamask.androidsdk:metamask-android-sdk:0.6.6")
 
     // Native (Flutter-free) BLE mutual-observation SDK published to Maven Central.
-    implementation("org.levarac:barnard:0.9.2")
+    implementation("org.levarac:barnard:0.10.0")
     add("labDebugImplementation", "com.squareup.okhttp3:okhttp:4.12.0")
 
     implementation(platform("androidx.compose:compose-bom:2026.06.01"))

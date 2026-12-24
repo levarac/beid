@@ -2,8 +2,10 @@ package org.levarac.beid.sensing
 
 import java.io.File
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -15,7 +17,6 @@ import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
 import org.levarac.beid.shared.report.addWindowObservationDraftRpid
-import org.levarac.beid.shared.report.closeUnsentWindow
 import org.levarac.beid.shared.report.confirmUnsentWindowLedgerPersistence
 import org.levarac.beid.shared.report.createUnsentWindowLedger
 import org.levarac.beid.shared.report.createWindowObservationDraft
@@ -485,6 +486,7 @@ class WindowObservationSubmissionDrainTest {
                     eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
                     participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
                     reporterRpidHex = REPORTER_RPID,
+                    eventSigningPublicKeyHex = EVENT_SIGNING_PUBLIC_KEY_HEX,
                 ).draft,
             )
             listOf(RPID_ONE, RPID_TWO).forEach { rpid ->
@@ -493,16 +495,19 @@ class WindowObservationSubmissionDrainTest {
             draftStore.persist(draft)
             assertNull(submissionRecordStore(directory).recordFor(WINDOW_ID), "precondition: the crash left no record at all")
 
-            // "Restart": fresh accumulator + drain over the same files. The
-            // registry-lookup fallback (not the context's own
-            // submissionConfiguration, which recovery never consults) is
-            // what must resolve this window's configuration.
-            val resolver = FakeConfigurationResolver(resolvedConfiguration(endpoint))
+            // "Restart": fresh accumulator + drain over the same files.
+            // Nothing on the disk names the period of the draft's definition,
+            // so the window waits unsigned for an answer of the registry,
+            // which also gives it its configuration (beid#1150).
+            val askedTimes = mutableListOf<Long>()
             val (accumulator, drain) = buildSystem(
                 directory = directory,
                 cryptography = vectorCryptography(),
                 submissionConfiguration = null,
-                configurationResolver = resolver,
+                definitionSource = WindowDefinitionRequests.DefinitionSource { _, observedAt, completion ->
+                    askedTimes += observedAt
+                    completion(resolvedConfiguration(endpoint), null)
+                },
             )
             accumulator.recoverAfterRelaunch()
             drain.resumeAfterRestore()
@@ -512,7 +517,7 @@ class WindowObservationSubmissionDrainTest {
             Thread.sleep(150)
 
             assertEquals(1, server.postCount, "the recovered window must actually drain, not stall forever")
-            assertEquals(1, resolver.callCount)
+            assertEquals(listOf(FINALIZED_AT.toLong()), askedTimes, "one question, for the time of the recovery")
         } finally {
             server.stop()
         }
@@ -524,7 +529,7 @@ class WindowObservationSubmissionDrainTest {
      * `persistObservation(...)` made the artifact durable, but before it
      * could reach `submissionRecordStore` — so the artifact is durable, the
      * draft is still present (never cleared), and no `SubmissionRecord`
-     * exists. On the next relaunch, `hasDurableArtifactFor(...)` is true, so
+     * exists. On the next relaunch, the artifact is found, so
      * the pre-fix code took the early `draftStore.clear(); return` branch
      * without ever touching the record store — a second, narrower crash
      * window into the same permanent, device-wide, silent stall as
@@ -549,6 +554,7 @@ class WindowObservationSubmissionDrainTest {
                         eventCode = EVENT_CODE,
                         eventIdHex = EVENT_ID_HEX,
                         eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
+                        definitionPeriod = DEFINITION_PERIOD,
                         participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
                     )
                 },
@@ -587,6 +593,7 @@ class WindowObservationSubmissionDrainTest {
                     eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
                     participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
                     reporterRpidHex = REPORTER_RPID,
+                    eventSigningPublicKeyHex = EVENT_SIGNING_PUBLIC_KEY_HEX,
                 ).draft,
             )
             listOf(RPID_ONE, RPID_TWO).forEach { rpid ->
@@ -619,6 +626,7 @@ class WindowObservationSubmissionDrainTest {
 
             assertEquals(1, server.postCount, "the recovered window must actually drain, not stall forever")
             assertEquals(1, resolver.callCount)
+            assertEquals(listOf(FINALIZED_AT.toLong()), resolver.askedTimes, "the time of the signed observation")
             assertEquals(
                 0,
                 secondProcessCryptography.calls.count { it is FakeSensingCryptography.Call.SignWindowReport },
@@ -736,7 +744,7 @@ class WindowObservationSubmissionDrainTest {
         val endpoint = server.start()
         val recordFile = directory.resolve("submission-records.json")
         try {
-            val resolver = WindowObservationSubmissionDrain.SubmissionConfigurationResolver { _, completion ->
+            val resolver = WindowObservationSubmissionDrain.SubmissionConfigurationResolver { _, _, completion ->
                 check(recordFile.delete())
                 check(recordFile.mkdir())
                 recordFile.resolve("keep").writeText("block atomic replacement")
@@ -763,9 +771,10 @@ class WindowObservationSubmissionDrainTest {
     /**
      * beid#607, fresh-install shape: a window whose registry evidence is
      * permanently unusable is held, and a window closed after it must still
-     * reach the operator. The held window is built from ledger primitives
-     * (the conformance-vector signature is valid for exactly one window id,
-     * which the real window [WINDOW_ID] behind it needs).
+     * reach the operator. The held window has a real signature of its own,
+     * because the conformance-vector signature is valid for exactly one window
+     * id, which the real window [WINDOW_ID] behind it needs. It is closed in
+     * the same files before the drain exists.
      */
     @Test
     fun aHeldWindowDoesNotBlockTheWindowClosedAfterIt() {
@@ -773,14 +782,28 @@ class WindowObservationSubmissionDrainTest {
         val server = newStubOperatorServer()
         val endpoint = server.start()
         try {
-            val ledgerStore = UnsentWindowLedgerStore(ledgerFile(directory))
-            val created = requireNotNull(createUnsentWindowLedger(LEDGER_INSTANCE_ID).ledger)
-            val opened = openUnsentWindow(created, HELD_WINDOW_ID)
-            ledgerStore.persist(opened)
-            val openedLedger = confirmUnsentWindowLedgerPersistence(opened.ledger, opened.persistenceRevision).ledger
-            val closed = closeUnsentWindow(openedLedger, HELD_WINDOW_ID, HELD_OBSERVATION_DIGEST_HEX)
-            ledgerStore.persist(closed)
-            submissionRecordStore(directory).add(unresolvedRecord(HELD_WINDOW_ID))
+            closeOneWindow(
+                WindowObservationAccumulator(
+                    context = {
+                        WindowObservationContext("held", HELD_EVENT_ID_HEX, DEFINITION_DIGEST_HEX, DEFINITION_PERIOD)
+                    },
+                    cryptography = object : FakeSensingCryptography(
+                        eventSigningPublicKeyResult = EVENT_SIGNING_PUBLIC_KEY_HEX.hexToByteArray(),
+                    ) {
+                        override fun signWindowReport(eventCode: String, bytes: ByteArray): SensingRecoverableSignature {
+                            val (r, s) = TestSecp256k1.sign(MessageDigest.getInstance("SHA-256").digest(bytes), 1)
+                            return SensingRecoverableSignature(r, s, 0)
+                        }
+                    },
+                    ledgerStore = UnsentWindowLedgerStore(ledgerFile(directory)),
+                    draftStore = WindowObservationDraftStore(directory.resolve("draft.snapshot")),
+                    observationDirectory = directory.resolve("observations"),
+                    nowEpochSeconds = { FINALIZED_AT },
+                    submissionRecordStore = submissionRecordStore(directory),
+                    newWindowId = { UUID.fromString(HELD_WINDOW_ID) },
+                    ledgerInstanceId = { LEDGER_INSTANCE_ID },
+                ),
+            )
 
             val resolver = FakeConfigurationResolver(
                 resolutions = listOf(
@@ -900,8 +923,15 @@ class WindowObservationSubmissionDrainTest {
         var callCount = 0
             private set
 
-        override fun resolve(eventIdHex: String, completion: (SubmissionConfigurationResolution) -> Unit) {
+        val askedTimes = mutableListOf<Long>()
+
+        override fun resolve(
+            eventIdHex: String,
+            observedAtEpochSeconds: Long,
+            completion: (SubmissionConfigurationResolution) -> Unit,
+        ) {
             callCount++
+            askedTimes += observedAtEpochSeconds
             completion(resolutions.getOrElse(callCount - 1) { resolutions.last() })
         }
     }
@@ -929,11 +959,13 @@ class WindowObservationSubmissionDrainTest {
         configurationResolver: WindowObservationSubmissionDrain.SubmissionConfigurationResolver? = null,
         retryScheduler: WindowObservationSubmissionDrain.RetryScheduler? = null,
         nowEpochMilliseconds: () -> Long = { NOW_EPOCH_MILLIS },
+        definitionSource: WindowDefinitionRequests.DefinitionSource? = null,
     ): Pair<WindowObservationAccumulator, WindowObservationSubmissionDrain> {
         val context = WindowObservationContext(
             eventCode = EVENT_CODE,
             eventIdHex = EVENT_ID_HEX,
             eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
+            definitionPeriod = DEFINITION_PERIOD,
             participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
             submissionConfiguration = submissionConfiguration,
         )
@@ -951,11 +983,15 @@ class WindowObservationSubmissionDrainTest {
             ledgerInstanceId = { LEDGER_INSTANCE_ID },
             onSubmissionEmitted = { submission, origin -> drain.receiveEmittedSubmission(submission, origin) },
         )
+        val definitionRequests = definitionSource?.let {
+            WindowDefinitionRequests(accumulator, it, executor = Executor { task -> task.run() }, onSigned = { drain.drain() })
+        }
         drain = WindowObservationSubmissionDrain(
             accumulator = accumulator,
             submissionRecordStore = submissionRecordStore,
             client = createSubmissionClient(),
             nowEpochMilliseconds = nowEpochMilliseconds,
+            askForDefinitions = { definitionRequests?.ask() },
             allowInsecureLoopbackForTests = true,
             receiptPersistenceGate = receiptPersistenceGate,
             configurationResolver = configurationResolver,
@@ -976,6 +1012,8 @@ class WindowObservationSubmissionDrainTest {
             receiptPublicKeyHex = RECEIPT_PUBLIC_KEY_HEX,
             eventIdHex = EVENT_ID_HEX,
             eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
+            validFrom = DEFINITION_PERIOD.first,
+            validUntil = DEFINITION_PERIOD.last,
             allowInsecureLoopbackForTests = true,
         ),
     )
@@ -1027,6 +1065,7 @@ class WindowObservationSubmissionDrainTest {
         const val EVENT_CODE = "event"
         val EVENT_ID_HEX = "21".repeat(32)
         val DEFINITION_DIGEST_HEX = "22".repeat(32)
+        val DEFINITION_PERIOD = 1_700_000_000L..1_900_000_000L
         val PARTICIPANT_COMMITMENT_HEX = "ab".repeat(32)
         const val LEDGER_INSTANCE_ID = "000102030405060708090a0b0c0d0e0f"
         const val WINDOW_ID = "00112233-4455-6677-8899-aabbccddeeff"

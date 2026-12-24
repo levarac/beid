@@ -1337,7 +1337,8 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       eventIdHex: String(repeating: "ab", count: 32),
       eventDefinitionDigestHex: String(repeating: "cd", count: 32),
       participantCommitmentHex: String(repeating: "ef", count: 32),
-      reporterRpidHex: Self.reporterRpid
+      reporterRpidHex: Self.reporterRpid,
+      eventSigningPublicKeyHex: "02" + String(repeating: "33", count: 32)
     )
     XCTAssertTrue(
       created.isSuccess,
@@ -1372,6 +1373,7 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       "event-definition-digest",
       "participant-commitment",
       "reporter-rpid",
+      "event-signing-public-key",
       "observed-rpids",
       "rpid",
       "end"

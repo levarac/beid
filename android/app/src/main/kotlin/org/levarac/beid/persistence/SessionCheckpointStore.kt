@@ -2,8 +2,6 @@ package org.levarac.beid.persistence
 
 import java.io.File
 import java.io.IOException
-import java.io.FileOutputStream
-import java.nio.file.StandardCopyOption
 import java.nio.file.Files
 import java.util.UUID
 import kotlinx.serialization.json.JsonObject
@@ -61,17 +59,7 @@ internal class SessionCheckpointStore(private val directory: File) {
         val store = open(checkpoint.proofId)
         check(store.records.size <= 1 && store.records.all { it.proofId == checkpoint.proofId })
         if (!directory.exists()) check(directory.mkdirs())
-        val temporary = File.createTempFile("checkpoint-", ".tmp", directory)
-        try {
-            FileOutputStream(temporary).use { output ->
-                output.write(bytes)
-                output.fd.sync()
-            }
-            Files.move(temporary.toPath(), file(checkpoint.proofId).toPath(),
-                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            if (temporary.exists()) temporary.delete()
-        }
+        DurableFiles.replace(file(checkpoint.proofId), bytes, temporaryPrefix = "checkpoint-", temporaryDirectory = directory)
     }
 
     fun load(proofId: UUID): SessionCheckpoint? {
@@ -92,6 +80,7 @@ internal class SessionCheckpointStore(private val directory: File) {
         schemaVersion = 1,
         toJson = ::toJson,
         fromJson = ::fromJson,
+        logName = "session-checkpoint",
     ).also { check(!it.isPersistenceSuspended) { "session_checkpoint_persistence_suspended" } }
 
     companion object {

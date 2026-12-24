@@ -5,6 +5,9 @@ import java.util.UUID
 import org.levarac.beid.shared.aggregation.SessionAggregate
 import org.levarac.beid.shared.aggregation.decodeSessionAggregateSnapshot
 import org.levarac.beid.shared.aggregation.encodeSessionAggregateSnapshot
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -33,6 +36,11 @@ class SessionAggregateSnapshotStore(internal val file: File) {
     val records: List<SessionAggregateSnapshotRecord> get() = store.records
     val isPersistenceSuspended: Boolean get() = store.isPersistenceSuspended
 
+    /** Keeps the write and its publication together, as in [ProofRecordStore]. */
+    private val lock = Any()
+    private val _recordsFlow = MutableStateFlow(store.records)
+    internal val recordsFlow: StateFlow<List<SessionAggregateSnapshotRecord>> = _recordsFlow.asStateFlow()
+
     fun persist(proofId: UUID, aggregate: SessionAggregate) = persistPrepared(prepare(proofId, aggregate))
 
     internal fun prepare(proofId: UUID, aggregate: SessionAggregate): SessionAggregateSnapshotRecord {
@@ -41,14 +49,21 @@ class SessionAggregateSnapshotStore(internal val file: File) {
         return SessionAggregateSnapshotRecord(proofId, encoded.snapshotText!!)
     }
 
-    internal fun persistPrepared(record: SessionAggregateSnapshotRecord) {
-        check(!store.isPersistenceSuspended) { "persistence_suspended" }
-        val existing = store.recordMatching { it.proofId == record.proofId }
-        if (existing != null) {
-            if (existing.snapshotText != record.snapshotText) throw ConflictingSessionAggregateSnapshotException()
-            return
+    internal fun persistPrepared(record: SessionAggregateSnapshotRecord): Unit = serialization.serialized {
+        synchronized(lock) {
+            check(!store.isPersistenceSuspended) { "persistence_suspended" }
+            val existing = store.recordMatching { it.proofId == record.proofId }
+            if (existing != null) {
+                if (existing.snapshotText != record.snapshotText) throw ConflictingSessionAggregateSnapshotException()
+                return@synchronized
+            }
+            try {
+                store.addRecord(record)
+            } finally {
+                // Also when only the folder could not be written: the store then has the row.
+                _recordsFlow.value = store.records
+            }
         }
-        store.addRecord(record)
     }
 
     fun snapshot(proofId: UUID): SessionAggregate? {

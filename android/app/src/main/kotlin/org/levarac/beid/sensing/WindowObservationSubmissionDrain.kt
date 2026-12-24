@@ -9,11 +9,13 @@ import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.shared.report.UnsentWindowSubmission
 import org.levarac.parallax.submission.AcceptanceReceipt
+import org.levarac.parallax.submission.StoredObservationV1
 import org.levarac.parallax.submission.SubmissionClient
 import org.levarac.parallax.submission.SubmissionOperatorConfiguration
 import org.levarac.parallax.submission.SubmissionResult
 import org.levarac.parallax.submission.createSubmissionOperatorConfigurationWithOperatorId
 import org.levarac.parallax.submission.restoreStoredObservation
+import org.levarac.parallax.submission.storedObservationDefinition
 
 /** Preserves whether a registry lookup produced usable evidence, failed transiently, or failed closed. */
 internal sealed interface SubmissionConfigurationResolution {
@@ -64,7 +66,7 @@ internal class WindowObservationSubmissionDrain(
      * the window's own persisted record has none — beid#525's nearby-join
      * gap. A missing resolver means "no such capability". A present resolver
      * must keep a transient registry outage separate from permanently
-     * unusable evidence so the durable head report is not held forever.
+     * unusable evidence so the durable report is not held forever.
      *
      * Shaped around [SubmissionOperatorConfiguration] rather than the
      * shared module's `EventDefinitionContext`/`EventDefinitionResolution`
@@ -79,13 +81,22 @@ internal class WindowObservationSubmissionDrain(
      */
     private val configurationResolver: SubmissionConfigurationResolver? = null,
     private val retryScheduler: RetryScheduler? = null,
+    /** See [start]. Returns at once; the question runs on a thread of its own. */
+    private val askForDefinitions: () -> Unit = {},
 ) {
     @Volatile private var closed = false
+
+    /** The one timer, for the earliest retry of all operators. Guarded by [accumulator]'s monitor. */
     private var scheduledRetry: RetryHandle? = null
 
     /** See [WindowObservationSubmissionDrain]'s `configurationResolver` doc. */
     fun interface SubmissionConfigurationResolver {
-        fun resolve(eventIdHex: String, completion: (SubmissionConfigurationResolution) -> Unit)
+        /** Asks for the definition in force at [observedAtEpochSeconds], the time in the signed observation. */
+        fun resolve(
+            eventIdHex: String,
+            observedAtEpochSeconds: Long,
+            completion: (SubmissionConfigurationResolution) -> Unit,
+        )
     }
 
     fun interface RetryHandle { fun cancel() }
@@ -96,18 +107,49 @@ internal class WindowObservationSubmissionDrain(
         fun close() = Unit
     }
 
-    /** beid#525's "after a window's durable close" / "on foreground resume" / "when a retry time arrives" triggers. */
-    fun drain() {
+    /**
+     * The entry for everything outside this class: a window has closed, the
+     * app comes to the foreground or has started. On these occasions, and
+     * when [drain] sends a report again, closed windows without a signature
+     * ask for their definition (beid#1150). The question comes first here
+     * because it does not depend on a report that can be sent.
+     */
+    fun start() {
         if (closed) return
-        scheduledRetry = null
-        accumulator.beginNextSubmissionAttempt(nowEpochMilliseconds())
-            ?.let { handle(it, SubmissionEmissionOrigin.FRESH) }
+        askForDefinitions()
+        startNextReport(hasAsked = true)
+    }
+
+    /**
+     * Starts the next report that is due, or plans the timer.
+     *
+     * Every result of a report also ends here, whether it was accepted,
+     * stopped or has to wait, so a report that waits for one operator is not
+     * forgotten while others are sent (beid#1118). A result by itself is no
+     * occasion to ask the registry for definitions. A report that is sent
+     * again is one, whether the timer or a result started it.
+     */
+    fun drain() = startNextReport(hasAsked = false)
+
+    /** [hasAsked] keeps one occasion from asking twice. */
+    private fun startNextReport(hasAsked: Boolean) {
+        if (closed) return
+        val now = nowEpochMilliseconds()
+        val submission = accumulator.beginNextSubmissionAttempt(now)
+        if (submission != null) {
+            if (!hasAsked && submission.attempt > 1) askForDefinitions()
+            handle(submission, SubmissionEmissionOrigin.FRESH)
+        } else {
+            planRetry(now)
+        }
     }
 
     fun close() {
-        closed = true
-        scheduledRetry?.cancel()
-        scheduledRetry = null
+        synchronized(accumulator) {
+            closed = true
+            scheduledRetry?.cancel()
+            scheduledRetry = null
+        }
         retryScheduler?.close()
     }
 
@@ -118,20 +160,38 @@ internal class WindowObservationSubmissionDrain(
      */
     fun resumeAfterRestore() {
         accumulator.resumeSubmissionAfterRestore()?.let { handle(it, SubmissionEmissionOrigin.UNCONFIRMED) }
-        scheduleRestoredRetryIfNeeded()
         // Independent of whatever the line above found: relaunch
         // reconciliation may have made windows durable that were never
         // selected into a report at all before the crash, and those are
-        // ordinary fresh work, not a resume.
-        drain()
+        // ordinary fresh work, not a resume. This also restores the timer
+        // from the stored retry times.
+        start()
     }
 
-    private fun scheduleRestoredRetryIfNeeded() {
-        val deadline = accumulator.retryNotBeforeEpochMilliseconds() ?: return
-        if (closed) return
-        val delay = (deadline - nowEpochMilliseconds()).coerceAtLeast(0L)
-        scheduledRetry?.cancel()
-        scheduledRetry = retryScheduler?.schedule(delay) { drain() }
+    /**
+     * Replaces the timer with one for the earliest stored retry time, after
+     * [drain] found nothing to start at [now].
+     *
+     * While a report is in flight there is no time to wait for: its result
+     * calls [drain] again. The ledger is read and the timer replaced under
+     * one lock, so the last call always plans from the latest state.
+     */
+    private fun planRetry(now: Long) {
+        synchronized(accumulator) {
+            scheduledRetry?.cancel()
+            scheduledRetry = null
+            if (closed) return
+            val deadline = accumulator.retryNotBeforeEpochMilliseconds()
+            val delay = when {
+                // Also without a waiting report: nothing else may start the queue again.
+                accumulator.hasUnsavedSubmissionStep() -> RETRY_BACKOFF_MILLIS
+                deadline == null -> return
+                deadline > now -> deadline - now
+                // It became due after [now]. Do not try again at once.
+                else -> RETRY_BACKOFF_MILLIS
+            }
+            scheduledRetry = retryScheduler?.schedule(delay) { drain() }
+        }
     }
 
     /** [WindowObservationAccumulator]'s sink for a submission its own writer-side ledger writes coincidentally surfaced. */
@@ -154,7 +214,14 @@ internal class WindowObservationSubmissionDrain(
         val record = submissionRecordStore.recordFor(windowId)
         val configuration = record?.let(::restoreConfiguration)
         if (configuration != null) {
-            proceedWithConfiguration(submission, origin, windowId, digestHex, configuration)
+            // The last process may have ended after it stored a configuration
+            // from the registry and before it put the report back. The stored
+            // state does not show whether anything was sent.
+            if (origin == SubmissionEmissionOrigin.UNCONFIRMED &&
+                putBackBehindOlderReport(submission, mayHaveBeenSent = true)
+            ) return
+            val stored = storedObservationOrHold(submission, windowId, digestHex) ?: return
+            proceedWithConfiguration(submission, origin, windowId, stored, configuration)
             return
         }
 
@@ -164,22 +231,22 @@ internal class WindowObservationSubmissionDrain(
             hold(submission.submissionKey, windowId, record?.unresolvedReason ?: "no submission record for window $windowId")
             return
         }
-        // beid#525's nearby-join gap: this window's own join-time context
-        // carried no verified Event Definition. A fresh, independent
-        // registry lookup by event id — exactly the pattern iOS's
-        // `ReportSubmissionRuntime` always uses, regardless of how the event
-        // was joined — is the only other legitimate source of a
-        // configuration. Never fall back to any other event's configuration
-        // if this fails.
-        resolver.resolve(eventIdHex) { resolution ->
+        // The window was signed without knowing its operator, because the
+        // server could not be learned at the join. Only the definition that
+        // the signed observation names may tell where to send it (beid#525,
+        // beid#1150), so the question is for the time in those bytes and not
+        // for the current time.
+        val stored = storedObservationOrHold(submission, windowId, digestHex) ?: return
+        val signed = storedObservationDefinition(stored)
+        if (signed == null) {
+            hold(submission.submissionKey, windowId, "stored observation bytes for window $windowId name no Event Definition")
+            return
+        }
+        resolver.resolve(eventIdHex, signed.observedAtEpochSeconds) { resolution ->
             when (resolution) {
                 is SubmissionConfigurationResolution.RetryableFailure -> {
-                    accumulator.completeSubmissionRetryable(
-                        submission.submissionKey,
-                        retryNotBeforeEpochMilliseconds = nowEpochMilliseconds() + RETRY_BACKOFF_MILLIS,
-                    )
-                    logSubmissionOutcome("scheduled registry retry for window $windowId: ${resolution.errorCode}")
-                    scheduleRetry()
+                    logSubmissionOutcome("registry retry needed for window $windowId: ${resolution.errorCode}")
+                    waitAndContinue(submission.submissionKey)
                 }
 
                 is SubmissionConfigurationResolution.PermanentlyUnusable -> {
@@ -192,6 +259,21 @@ internal class WindowObservationSubmissionDrain(
 
                 is SubmissionConfigurationResolution.Resolved -> {
                     val resolved = resolution.configuration
+                    // A window is signed with the definition in force at its
+                    // own time, and an event has one definition for a time.
+                    // Another digest therefore means an observation of an app
+                    // version before beid#1150, which signed with the
+                    // definition of the join also after its period. It
+                    // must not go to the operator of another definition, and
+                    // it is never signed again.
+                    if (resolved.eventDefinitionDigest?.toByteArray()?.toLowercaseHex() != signed.eventDefinitionDigestHex) {
+                        hold(
+                            submission.submissionKey,
+                            windowId,
+                            "the definition in force at the time of window $windowId is not the one it was signed with",
+                        )
+                        return@resolve
+                    }
                     if (!persistSubmissionRecord(submission.submissionKey, windowId, "configuration") {
                         submissionRecordStore.recordResolvedConfiguration(
                             windowId = windowId,
@@ -203,23 +285,36 @@ internal class WindowObservationSubmissionDrain(
                             validUntil = resolved.validUntil,
                         )
                     }) return@resolve
-                    proceedWithConfiguration(submission, origin, windowId, digestHex, resolved)
+                    // Only now is the operator known. An older report may
+                    // already wait for it (beid#1118). Nothing was sent for
+                    // this one: a POST needs the configuration just stored.
+                    if (putBackBehindOlderReport(submission, mayHaveBeenSent = false)) return@resolve
+                    proceedWithConfiguration(submission, origin, windowId, stored, resolved)
                 }
             }
         }
     }
 
-    private fun proceedWithConfiguration(
+    /** `true` when an older report of the same operator waits. This one is then not sent, and the drain goes on. */
+    private fun putBackBehindOlderReport(submission: UnsentWindowSubmission, mayHaveBeenSent: Boolean): Boolean {
+        val isPutBack = accumulator.putBackBehindOlderReport(
+            submission.submissionKey,
+            mayHaveBeenSent,
+            nowEpochMilliseconds(),
+        )
+        if (isPutBack) drain()
+        return isPutBack
+    }
+
+    private fun storedObservationOrHold(
         submission: UnsentWindowSubmission,
-        origin: SubmissionEmissionOrigin,
         windowId: String,
         digestHex: String,
-        configuration: SubmissionOperatorConfiguration,
-    ) {
+    ): StoredObservationV1? {
         val storedBytes = accumulator.loadStoredObservationBytes(windowId, digestHex)
         if (storedBytes == null) {
             hold(submission.submissionKey, windowId, "missing durable observation bytes for window $windowId")
-            return
+            return null
         }
         // Never re-signed, never re-derived — beid#525 part 3. This is the
         // exact bytes `closeCurrentWindow` wrote, reloaded and re-verified
@@ -227,9 +322,18 @@ internal class WindowObservationSubmissionDrain(
         val restored = restoreStoredObservation(storedBytes.toLowercaseHex())
         if (restored == null || restored.observationDigest.toByteArray().toLowercaseHex() != digestHex) {
             hold(submission.submissionKey, windowId, "stored observation bytes for window $windowId failed digest verification")
-            return
+            return null
         }
+        return restored
+    }
 
+    private fun proceedWithConfiguration(
+        submission: UnsentWindowSubmission,
+        origin: SubmissionEmissionOrigin,
+        windowId: String,
+        stored: StoredObservationV1,
+        configuration: SubmissionOperatorConfiguration,
+    ) {
         // beid#525 part 4: attempt 1 fresh off `beginNextSubmissionAttempt`
         // has never had a chance to reach the operator in this or any other
         // process. Anything else — a resumed/coincidental emission, or a
@@ -237,11 +341,11 @@ internal class WindowObservationSubmissionDrain(
         // must look up before posting again.
         val lookupFirst = origin == SubmissionEmissionOrigin.UNCONFIRMED || submission.attempt > 1
         if (lookupFirst) {
-            client.lookupReceipt(restored, configuration) { result ->
-                onLookupResult(result, submission, windowId, restored, configuration)
+            client.lookupReceipt(stored, configuration) { result ->
+                onLookupResult(result, submission, windowId, stored, configuration)
             }
         } else {
-            client.submit(restored, configuration) { result -> onSubmitResult(result, submission, windowId) }
+            client.submit(stored, configuration) { result -> onSubmitResult(result, submission, windowId) }
         }
     }
 
@@ -249,7 +353,7 @@ internal class WindowObservationSubmissionDrain(
         result: SubmissionResult,
         submission: UnsentWindowSubmission,
         windowId: String,
-        restored: org.levarac.parallax.submission.StoredObservationV1,
+        stored: StoredObservationV1,
         configuration: SubmissionOperatorConfiguration,
     ) {
         val receipt = result.receipt
@@ -260,7 +364,7 @@ internal class WindowObservationSubmissionDrain(
         if (result.errorCode == "receipt_not_found") {
             // The only condition that permits sending the same bytes again —
             // beid#525's crash-safety requirement.
-            client.submit(restored, configuration) { submitResult -> onSubmitResult(submitResult, submission, windowId) }
+            client.submit(stored, configuration) { submitResult -> onSubmitResult(submitResult, submission, windowId) }
             return
         }
         dispatchFailure(result, submission, windowId)
@@ -287,29 +391,36 @@ internal class WindowObservationSubmissionDrain(
             submissionRecordStore.recordAcceptance(windowId, receipt.signedBytes.toByteArray().toLowercaseHex())
         }) return
         accumulator.completeSubmissionAcceptance(submission.submissionKey, acceptanceReceiptReference = windowId)
-        // Acceptance frees the head-of-line slot; check for the next durable window.
         drain()
     }
 
     private fun dispatchFailure(result: SubmissionResult, submission: UnsentWindowSubmission, windowId: String) {
         if (result.isRetryable) {
-            accumulator.completeSubmissionRetryable(
-                submission.submissionKey,
-                retryNotBeforeEpochMilliseconds = nowEpochMilliseconds() + RETRY_BACKOFF_MILLIS,
-            )
-            logSubmissionOutcome("scheduled retry for window $windowId: ${result.errorCode}")
-            scheduleRetry()
+            logSubmissionOutcome("retry needed for window $windowId: ${result.errorCode}")
+            waitAndContinue(submission.submissionKey)
         } else {
             if (!persistSubmissionRecord(submission.submissionKey, windowId, "terminal_failure") {
                 submissionRecordStore.recordTerminalFailure(windowId, result.errorCode ?: "submission_failed")
             }) return
             accumulator.completeSubmissionTerminal(submission.submissionKey)
             logSubmissionOutcome("stopped automatic submission for window $windowId: ${result.errorCode}")
-            // A stopped report releases the head; the next durable window is
+            // A stopped report holds nothing back; the next durable window is
             // ordinary fresh work (beid#607).
             drain()
         }
-        // A not-yet-due retry keeps the head-of-line slot until its timer fires.
+    }
+
+    /**
+     * Stores the time before which the report is not tried again, and goes
+     * on. The waiting report holds back only later reports of its own operator
+     * (beid#1118).
+     */
+    private fun waitAndContinue(submissionKey: String) {
+        accumulator.completeSubmissionRetryable(
+            submissionKey,
+            retryNotBeforeEpochMilliseconds = nowEpochMilliseconds() + RETRY_BACKOFF_MILLIS,
+        )
+        drain()
     }
 
     /** An artifact whose configuration or stored bytes cannot be trusted is held, never guessed at — beid#525 part 2. */
@@ -346,19 +457,8 @@ internal class WindowObservationSubmissionDrain(
         // Keep the report unacknowledged. A later attempt performs receipt
         // lookup before posting, including when the operator already accepted
         // the bytes whose receipt could not be saved locally.
-        accumulator.completeSubmissionRetryable(
-            submissionKey,
-            retryNotBeforeEpochMilliseconds = nowEpochMilliseconds() + RETRY_BACKOFF_MILLIS,
-        )
-        scheduleRetry()
+        waitAndContinue(submissionKey)
         return false
-    }
-
-    private fun scheduleRetry(delayMillis: Long = RETRY_BACKOFF_MILLIS) {
-        if (closed) return
-        val scheduler = retryScheduler ?: return
-        scheduledRetry?.cancel()
-        scheduledRetry = scheduler.schedule(delayMillis) { drain() }
     }
 
     private fun restoreConfiguration(record: SubmissionRecord): SubmissionOperatorConfiguration? {

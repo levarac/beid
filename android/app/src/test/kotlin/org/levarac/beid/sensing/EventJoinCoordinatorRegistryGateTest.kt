@@ -2,10 +2,12 @@ package org.levarac.beid.sensing
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
+import org.levarac.beid.shared.event.EventJoinFailureReason
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -468,6 +470,83 @@ class EventJoinCoordinatorRegistryGateTest {
         )
     }
 
+    /** beid#1115: a typed code is checked against the time after the registry's answer. */
+    @Test
+    fun aTypedCodeIsRefusedWhenTheEventEndsWhileTheRegistryRequestIsOpen() = runTest {
+        val engine = FakeEventJoinEngine()
+        val eventId = "ab".repeat(32)
+        val requestedAt = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS / 1_000L
+        var answer: ((org.levarac.parallax.registry.EventDefinitionResolution?, String?) -> Unit)? = null
+        val registry = object : EventJoinRegistry {
+            override fun resolveEventId(code: String, completion: (String?, String?) -> Unit) =
+                completion(eventId, null)
+
+            override fun resolveEventDefinition(
+                eventIdHex: String,
+                useTimeEpochSeconds: Long,
+                completion: (org.levarac.parallax.registry.EventDefinitionResolution?, String?) -> Unit,
+            ) {
+                answer = completion
+            }
+        }
+        val coordinator = coordinator(engine, registry)
+        coordinator.joinEvent("community-meetup")
+        runCurrent()
+
+        // The period includes its last second, so it is over 61 seconds later.
+        advanceTimeBy(61_000)
+        requireNotNull(answer) { "no definition read was started" }(
+            org.levarac.beid.shared.jointestsupport.createEventDefinitionResolutionForTesting(
+                eventIdHex = eventId,
+                definitionHashHex = "bb".repeat(32),
+                blockHashHex = "cc".repeat(32),
+                validFromEpochSeconds = requestedAt - 60,
+                validUntilEpochSeconds = requestedAt + 60,
+                joinMode = org.levarac.parallax.registry.EventJoinMode.OPEN,
+            ),
+            null,
+        )
+        runCurrent()
+
+        assertNoJoinAndNoSensing(engine, coordinator)
+        assertEquals(
+            EventJoinUiState.JoinFailed(EventJoinFailureReason.EVENT_NOT_ACTIVE),
+            coordinator.state.value,
+        )
+    }
+
+    /**
+     * beid#1115: signals past their lifetime are removed after the permission
+     * dialog has closed. Only the clock moves here. The wake-up timer does
+     * not run, as on a phone that sleeps while the dialog is open.
+     */
+    @Test
+    fun aNearbyCardIsRefusedWhenItsLastSignalBecomesTooOldWhileThePermissionDialogIsOpen() = runTest {
+        val engine = FakeEventJoinEngine(permissionResult = null)
+        val nearby = FakeNearbyEventRegistry()
+        var now = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS
+        val coordinator = coordinator(engine, FakeEventJoinRegistry(), nearby, nowEpochMillis = { now })
+        promoteVectorCandidate(engine, nearby)
+        assertEquals(
+            NearbyEventPromotionFixture.EVENT_ID_HEX,
+            coordinator.nearbyEventCards.value.single().eventIdHex,
+            "the card must be joinable before the dialog opens",
+        )
+        coordinator.joinNearbyEvent(NearbyEventPromotionFixture.EVENT_CODE_HASH)
+        assertEquals(EventJoinUiState.RequestingPermission, coordinator.state.value)
+
+        now += 300_000L
+        engine.completePermissionRequest(FakeEventJoinEngine.GRANTED)
+        runCurrent()
+
+        assertNoJoinAndNoSensing(engine, coordinator)
+        assertEquals(
+            EventJoinUiState.JoinFailed(EventJoinFailureReason.VERIFICATION_FAILED),
+            coordinator.state.value,
+        )
+        assertTrue(coordinator.nearbyEventCards.value.isEmpty())
+    }
+
     private fun assertNoJoinAndNoSensing(engine: FakeEventJoinEngine, coordinator: EventJoinCoordinator) {
         assertEquals(0, engine.joinEventCalls, "no join may be attempted before the registry verifies the event")
         assertNull(engine.getCurrentEventCode())
@@ -481,11 +560,14 @@ class EventJoinCoordinatorRegistryGateTest {
         joinRegistry: EventJoinRegistry?,
         nearbyRegistry: FakeNearbyEventRegistry = FakeNearbyEventRegistry(),
         diagnosticLog: (String) -> Unit = {},
+        nowEpochMillis: () -> Long = {
+            NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + testScheduler.currentTime
+        },
     ): EventJoinCoordinator = EventJoinCoordinator(
         engine = engine,
         joinRegistry = joinRegistry,
         nearbyRegistry = nearbyRegistry,
-        nowEpochMillis = { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + testScheduler.currentTime },
+        nowEpochMillis = nowEpochMillis,
         coroutineScope = backgroundScope,
         sensingCryptography = FakeSensingCryptography(),
         selfProofRecordStore = SelfProofRecordStore(newTempRecordFile("gate-self-proofs")),

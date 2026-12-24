@@ -1,12 +1,8 @@
 package org.levarac.beid.persistence
 
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import org.levarac.beid.shared.report.UnsentWindowLedgerLoadResult
 import org.levarac.beid.shared.report.UnsentWindowLedgerTransition
@@ -48,6 +44,13 @@ internal class UnsentWindowLedgerStore private constructor(
 
     private val persistenceLock = lockFor(canonicalPathKey(file))
 
+    /**
+     * What the last save left in the file when only writing the folder failed.
+     * The file then already has the new revision, but the caller goes on from
+     * the one before and gives the same number to its next change.
+     */
+    private var unsyncedSnapshot: String? = null
+
     init {
         if (validateOnConstruction) {
             synchronized(persistenceLock) {
@@ -85,37 +88,25 @@ internal class UnsentWindowLedgerStore private constructor(
                     } else {
                         null
                     }
-                    if (existing != snapshotText) {
-                        throw IOException("Conflicting snapshot for persisted revision $incomingRevision")
+                    if (existing == null || existing != unsyncedSnapshot) {
+                        if (existing != snapshotText) {
+                            throw IOException("Conflicting snapshot for persisted revision $incomingRevision")
+                        }
+                        return@synchronized durableRevision
                     }
-                    return@synchronized durableRevision
                 }
 
                 val parent = requireNotNull(file.absoluteFile.parentFile)
                 if (!parent.exists() && !parent.mkdirs()) {
                     throw IOException("Unable to create ledger snapshot directory")
                 }
-                val temporary = File.createTempFile("${file.name}.", ".tmp", parent)
                 try {
-                    FileOutputStream(temporary).use { output ->
-                        output.write(snapshotText.toByteArray(StandardCharsets.UTF_8))
-                        output.fd.sync()
-                    }
-                    try {
-                        Files.move(
-                            temporary.toPath(),
-                            file.toPath(),
-                            StandardCopyOption.ATOMIC_MOVE,
-                            StandardCopyOption.REPLACE_EXISTING,
-                        )
-                    } catch (error: AtomicMoveNotSupportedException) {
-                        throw IOException("Ledger storage does not support atomic replacement", error)
-                    }
-                } finally {
-                    if (temporary.exists()) {
-                        temporary.delete()
-                    }
+                    DurableFiles.replace(file, snapshotText.toByteArray(StandardCharsets.UTF_8))
+                } catch (error: FolderNotSyncedException) {
+                    unsyncedSnapshot = snapshotText
+                    throw error
                 }
+                unsyncedSnapshot = null
 
                 incomingRevision
             }

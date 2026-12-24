@@ -59,9 +59,9 @@ class SelfProofRecordStoreTest {
     }
 
     @Test
-    fun aCorruptFileIsNotOverwrittenBySubsequentSaves() {
+    fun aFileFromAnotherVersionIsNotOverwrittenBySubsequentSaves() {
         val file = File(tempFolder.root, "self-proofs.json")
-        file.writeText("not valid json{{{")
+        file.writeText("""{"schemaVersion":99,"records":[]}""")
 
         val store = SelfProofRecordStore(file)
         assertTrue(store.records.isEmpty())
@@ -69,6 +69,6 @@ class SelfProofRecordStoreTest {
 
         store.add(record())
 
-        assertEquals("not valid json{{{", file.readText())
+        assertEquals("""{"schemaVersion":99,"records":[]}""", file.readText())
     }
 }

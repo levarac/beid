@@ -19,10 +19,9 @@ import org.levarac.beid.shared.clock.ClockPreflightState
  * The `eninSeconds` beid's Barnard engine runs at (beid#464).
  *
  * beid never configures the engine's ENIN length, so the engine runs at the
- * SDK default, and Barnard 0.9.2 does not expose the value it holds. It is
- * named here once so the preflight is judged against the deployment value
- * rather than an unexplained literal; change it together with any Barnard
- * ENIN configuration.
+ * SDK default, which is 300 in Barnard 0.10.0. It is named here once so the
+ * preflight is judged against the deployment value rather than an unexplained
+ * literal; change it together with any Barnard ENIN configuration.
  */
 internal const val BARNARD_ENGINE_ENIN_SECONDS: Int = 300
 

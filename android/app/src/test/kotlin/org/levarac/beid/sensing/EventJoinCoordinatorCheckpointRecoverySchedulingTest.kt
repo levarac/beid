@@ -101,7 +101,7 @@ class EventJoinCoordinatorCheckpointRecoverySchedulingTest {
             watchdog.schedule({ release.countDown() }, 3, TimeUnit.SECONDS)
             draft.persist(org.levarac.beid.shared.report.createWindowObservationDraft(
                 "00112233-4455-6677-8899-aabbccddeeff", 7, "event", "21".repeat(32),
-                "22".repeat(32), "ab".repeat(32), "01" + "10".repeat(15)).draft!!)
+                "22".repeat(32), "ab".repeat(32), "01" + "10".repeat(15), "02" + "33".repeat(32)).draft!!)
             assertEquals(1L, release.count, "main-thread draft persistence must not wait for signing")
             release.countDown()
             recovery.get(30, TimeUnit.SECONDS)

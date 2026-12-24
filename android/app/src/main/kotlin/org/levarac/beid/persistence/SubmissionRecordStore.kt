@@ -19,7 +19,7 @@ import kotlinx.serialization.json.put
  * acknowledged lifecycle, stay in the shared ledger
  * (`UnsentWindowLedgerStore`) — this store never duplicates that state.
  */
-internal class SubmissionRecordStore(file: File) {
+internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
     internal var serialization: StoreWriteSerialization
         get() = store.serialization
         set(value) { store.serialization = value }
@@ -29,6 +29,7 @@ internal class SubmissionRecordStore(file: File) {
         schemaVersion = SCHEMA_VERSION,
         toJson = ::toJson,
         fromJson = ::fromJson,
+        readOnly = readOnly,
     )
 
     val records: List<SubmissionRecord> get() = store.records
@@ -43,6 +44,21 @@ internal class SubmissionRecordStore(file: File) {
      * recovered through the draft-promotion path.
      */
     fun add(record: SubmissionRecord) = store.addRecord(record)
+
+    /**
+     * Writes [record] in place of the one from the opening of its window, or
+     * adds it. Only for a window that is not signed yet, whose definition can
+     * turn out to be another one than at the opening (beid#1150). `false`
+     * when this file cannot be read and therefore nothing is written.
+     */
+    fun replaceBeforeSigning(record: SubmissionRecord): Boolean {
+        val replaced = store.updateRecord(
+            predicate = { it.windowId == record.windowId },
+            transform = { record },
+        )
+        if (!replaced) store.addRecord(record)
+        return recordFor(record.windowId) == record
+    }
 
     /** Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance. */
     fun recordAcceptance(windowId: String, acceptanceReceiptHex: String): Boolean =

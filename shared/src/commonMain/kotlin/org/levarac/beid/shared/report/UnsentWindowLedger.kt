@@ -68,6 +68,14 @@ public class UnsentWindowObservationRecoveryInput internal constructor(
         get() = observations.size
 }
 
+/**
+ * Names the operator of each window for one selection. The ledger does not
+ * store operators, so the caller builds this anew every time.
+ */
+public class UnsentWindowOperatorInput internal constructor(
+    internal val operatorKeys: MutableMap<String, String> = mutableMapOf(),
+)
+
 internal data class LedgerState(
     val ledgerInstanceIdHex: String,
     val revision: Long = 0L,
@@ -103,7 +111,7 @@ internal enum class LedgerReportStatus {
     RETRYABLE_FAILED,
     ACKNOWLEDGED,
 
-    /** Automatic submission stopped for good; the report no longer occupies the head (beid#607). */
+    /** Automatic submission stopped for good; the report holds nothing back (beid#607). */
     TERMINAL_FAILED,
 }
 
@@ -121,14 +129,12 @@ internal val LedgerReport.isStopped: Boolean
             retryNotBeforeEpochMilliseconds == LEGACY_STOPPED_RETRY_NOT_BEFORE)
 
 /**
- * The one report the ledger is still working on. Live work stays strictly
- * head-of-line (one submission in flight or waiting to retry at a time), but
- * acknowledged and stopped reports never hold the head: a report that will
- * never be attempted again must not keep every later window from being
- * selected (beid#607).
+ * A report that will be attempted again. Until it is accepted or stopped it
+ * holds back the later windows and reports of its operator, and only those
+ * (beid#1118).
  */
-internal val LedgerReport.occupiesHead: Boolean
-    get() = status != LedgerReportStatus.ACKNOWLEDGED && !isStopped
+internal val LedgerReport.isWaitingToRetry: Boolean
+    get() = status == LedgerReportStatus.RETRYABLE_FAILED && !isStopped
 
 private val LEDGER_INSTANCE_ID = Regex("[0-9a-f]{32}")
 
@@ -315,10 +321,63 @@ public fun reconcileUnsentWindowLedgerAfterRelaunch(
     )
 }
 
+public fun createUnsentWindowOperatorInput(): UnsentWindowOperatorInput = UnsentWindowOperatorInput()
+
+/**
+ * Names the operator of one window. [operatorKey] is only compared with the
+ * keys of other windows. `false` when a value is empty or too long, or when
+ * the window already has another key, which then stays.
+ */
+public fun addUnsentWindowOperator(
+    operatorInput: UnsentWindowOperatorInput,
+    windowId: String,
+    operatorKey: String,
+): Boolean {
+    if (!windowId.isValidLedgerTextField() || !operatorKey.isValidLedgerTextField()) {
+        return false
+    }
+    val existing = operatorInput.operatorKeys[windowId]
+    if (existing != null) {
+        return existing == operatorKey
+    }
+    operatorInput.operatorKeys[windowId] = operatorKey
+    return true
+}
+
+/** Selects as if all windows had the same operator. */
 public fun prepareNextUnsentWindowSubmission(
     ledger: UnsentWindowLedger,
     maximumWindowCount: Int,
     nowEpochMilliseconds: Long,
+): UnsentWindowLedgerTransition = prepareNextUnsentWindowSubmission(
+    ledger = ledger,
+    maximumWindowCount = maximumWindowCount,
+    nowEpochMilliseconds = nowEpochMilliseconds,
+    operatorInput = createUnsentWindowOperatorInput(),
+)
+
+/**
+ * Selects the next report to send, while none is in flight.
+ *
+ * For one operator the order is the closing order of the windows: nothing
+ * starts while an older report of the same operator waits. Windows that
+ * [operatorInput] does not name wait for each other, as if they had one
+ * operator of their own.
+ *
+ * A new report goes first: the oldest closed window that may start, with later
+ * windows of the same operator up to [maximumWindowCount]. A waiting report
+ * goes when there is no new one, the earliest time first. Its time is a
+ * "not before": it can start later, but the new windows are finite, so it does
+ * get its turn. The other order would let several unavailable operators keep a
+ * healthy one from ever being reached.
+ *
+ * When the ledger has no room for a new report, a due report still starts.
+ */
+public fun prepareNextUnsentWindowSubmission(
+    ledger: UnsentWindowLedger,
+    maximumWindowCount: Int,
+    nowEpochMilliseconds: Long,
+    operatorInput: UnsentWindowOperatorInput,
 ): UnsentWindowLedgerTransition {
     if (maximumWindowCount <= 0) {
         return ledger.failure("invalid_maximum_window_count")
@@ -327,87 +386,190 @@ public fun prepareNextUnsentWindowSubmission(
         return ledger.unchanged()
     }
 
-    val activeReport = ledger.state.reports.firstOrNull { it.occupiesHead }
-    if (activeReport != null) {
-        if (activeReport.updatedRevision > ledger.state.durableRevision) {
-            return ledger.unchanged()
-        }
-        if (activeReport.status == LedgerReportStatus.IN_FLIGHT) {
-            return ledger.unchanged()
-        }
-
-        val retryNotBefore = activeReport.retryNotBeforeEpochMilliseconds
-            ?: return ledger.failure("invalid_retry_state")
-        if (nowEpochMilliseconds < retryNotBefore) {
-            return ledger.unchanged()
-        }
-
-        val revision = ledger.state.revision.incrementRevisionOrNull()
-            ?: return ledger.failure("ledger_capacity_exceeded")
-        if (activeReport.attempt == Int.MAX_VALUE) {
-            return ledger.failure("ledger_capacity_exceeded")
-        }
-        val updated = ledger.state.copy(
-            revision = revision,
-            reports = ledger.state.reports.map { report ->
-                if (report.submissionKey == activeReport.submissionKey) {
-                    report.copy(
-                        updatedRevision = revision,
-                        attempt = report.attempt + 1,
-                        status = LedgerReportStatus.IN_FLIGHT,
-                        retryNotBeforeEpochMilliseconds = null,
-                    )
-                } else {
-                    report
-                }
-            },
-        )
-        return ledger.persistenceRequired(updated)
-    }
-
-    val selected = ledger.state.windows
-        .asSequence()
-        .filter { window ->
-            val closedRevision = window.closedRevision
-            closedRevision != null &&
-                closedRevision <= ledger.state.durableRevision &&
-                window.reportKey == null
-        }
-        .sortedWith(compareBy<LedgerWindow> { it.closedRevision }.thenBy { it.windowId })
-        .take(maximumWindowCount)
-        .toList()
-
-    if (selected.isEmpty()) {
+    if (ledger.state.reports.any { it.status == LedgerReportStatus.IN_FLIGHT }) {
         return ledger.unchanged()
     }
-    if (ledger.state.reports.size >= MAX_LEDGER_RECORD_COUNT) {
-        return ledger.failure("ledger_capacity_exceeded")
+
+    if (ledger.state.reports.any { it.isWaitingToRetry && it.retryNotBeforeEpochMilliseconds == null }) {
+        return ledger.failure("invalid_retry_state")
     }
 
-    val revision = ledger.state.revision.incrementRevisionOrNull()
-        ?: return ledger.failure("ledger_capacity_exceeded")
-    val nextReportSequence = ledger.state.nextReportSequence.incrementOrNull()
-        ?: return ledger.failure("ledger_capacity_exceeded")
-    val submissionKey = ledger.state.ledgerInstanceIdHex +
-        ledger.state.nextReportSequence.toString(16).padStart(16, '0')
+    val oldestWaiting = ledger.state.oldestWaitingReports(operatorInput)
+    val newReport = ledger.startNewReport(maximumWindowCount, operatorInput, oldestWaiting)
+    if (newReport != null && newReport.isSuccess) {
+        return newReport
+    }
+    val dueReport = oldestWaiting.values
+        .filter { nowEpochMilliseconds >= checkNotNull(it.report.retryNotBeforeEpochMilliseconds) }
+        .minWithOrNull(
+            compareBy<WaitingReport> { it.report.retryNotBeforeEpochMilliseconds }
+                .thenBy(CLOSING_ORDER) { it.firstWindow },
+        )
+    if (dueReport != null) {
+        return ledger.startRetry(dueReport.report)
+    }
+    return newReport ?: ledger.unchanged()
+}
+
+private val CLOSING_ORDER: Comparator<LedgerWindow> =
+    compareBy<LedgerWindow> { it.closedRevision }.thenBy { it.windowId }
+
+private class WaitingReport(val report: LedgerReport, val firstWindow: LedgerWindow)
+
+/** The oldest waiting report of each operator. Only this one can be the next retry of its operator. */
+private fun LedgerState.oldestWaitingReports(
+    operatorInput: UnsentWindowOperatorInput,
+): Map<String?, WaitingReport> {
+    val windowsById = windows.associateBy { it.windowId }
+    return reports
+        .filter { it.isWaitingToRetry }
+        .map { WaitingReport(it, windowsById.getValue(it.windowIds.first())) }
+        .groupBy { operatorInput.operatorKeys[it.firstWindow.windowId] }
+        .mapValues { (_, waiting) ->
+            waiting.minWith(compareBy<WaitingReport, LedgerWindow>(CLOSING_ORDER) { it.firstWindow })
+        }
+}
+
+private fun LedgerWindow.isBehind(waiting: WaitingReport?): Boolean =
+    waiting != null && CLOSING_ORDER.compare(waiting.firstWindow, this) < 0
+
+/** `null` when no closed window may start. */
+private fun UnsentWindowLedger.startNewReport(
+    maximumWindowCount: Int,
+    operatorInput: UnsentWindowOperatorInput,
+    oldestWaiting: Map<String?, WaitingReport>,
+): UnsentWindowLedgerTransition? {
+    val operatorKeys = operatorInput.operatorKeys
+    val candidates = state.windows.filter { window ->
+        val closedRevision = window.closedRevision
+        closedRevision != null &&
+            closedRevision <= state.durableRevision &&
+            window.reportKey == null &&
+            !window.isBehind(oldestWaiting[operatorKeys[window.windowId]])
+    }
+    val first = candidates.minWithOrNull(CLOSING_ORDER) ?: return null
+    // One report goes to one operator.
+    val selected = if (maximumWindowCount == 1) {
+        listOf(first)
+    } else {
+        candidates
+            .filter { operatorKeys[it.windowId] == operatorKeys[first.windowId] }
+            .sortedWith(CLOSING_ORDER)
+            .take(maximumWindowCount)
+    }
+
+    if (state.reports.size >= MAX_LEDGER_RECORD_COUNT) {
+        return failure("ledger_capacity_exceeded")
+    }
+    val revision = state.revision.incrementRevisionOrNull()
+        ?: return failure("ledger_capacity_exceeded")
+    val nextReportSequence = state.nextReportSequence.incrementOrNull()
+        ?: return failure("ledger_capacity_exceeded")
+    val submissionKey = state.ledgerInstanceIdHex +
+        state.nextReportSequence.toString(16).padStart(16, '0')
     val selectedIds = selected.map { it.windowId }
     val selectedIdSet = selectedIds.toHashSet()
-    val updated = ledger.state.copy(
+    val updated = state.copy(
         revision = revision,
         nextReportSequence = nextReportSequence,
-        windows = ledger.state.windows.map { window ->
+        windows = state.windows.map { window ->
             if (window.windowId in selectedIdSet) {
                 window.copy(reportKey = submissionKey)
             } else {
                 window
             }
         },
-        reports = ledger.state.reports + LedgerReport(
+        reports = state.reports + LedgerReport(
             submissionKey = submissionKey,
             updatedRevision = revision,
             attempt = 1,
             windowIds = selectedIds,
         ),
+    )
+    return persistenceRequired(updated)
+}
+
+private fun UnsentWindowLedger.startRetry(dueReport: LedgerReport): UnsentWindowLedgerTransition {
+    val revision = state.revision.incrementRevisionOrNull()
+        ?: return failure("ledger_capacity_exceeded")
+    if (dueReport.attempt == Int.MAX_VALUE) {
+        return failure("ledger_capacity_exceeded")
+    }
+    val updated = state.copy(
+        revision = revision,
+        reports = state.reports.map { report ->
+            if (report.submissionKey == dueReport.submissionKey) {
+                report.copy(
+                    updatedRevision = revision,
+                    attempt = report.attempt + 1,
+                    status = LedgerReportStatus.IN_FLIGHT,
+                    retryNotBeforeEpochMilliseconds = null,
+                )
+            } else {
+                report
+            }
+        },
+    )
+    return persistenceRequired(updated)
+}
+
+/** Whether an older report of the same operator waits for its retry, so that this one must not be sent now. */
+public fun hasOlderWaitingReport(
+    ledger: UnsentWindowLedger,
+    submissionKey: String,
+    operatorInput: UnsentWindowOperatorInput,
+): Boolean {
+    val report = ledger.state.reports.firstOrNull { it.submissionKey == submissionKey } ?: return false
+    val firstWindow = ledger.state.windows.first { it.windowId == report.windowIds.first() }
+    val oldestWaiting = ledger.state.oldestWaitingReports(operatorInput)
+    return firstWindow.isBehind(oldestWaiting[operatorInput.operatorKeys[firstWindow.windowId]])
+}
+
+/**
+ * Undoes the start of an in-flight report when an older report of its operator
+ * waits. This happens when the operator of a window becomes known only after
+ * the window was selected (beid#1118).
+ *
+ * The caller must not have sent anything for this report. For one that may
+ * have been sent, [markUnsentWindowSubmissionRetryable] keeps the attempts,
+ * which tell the caller to ask for a receipt first.
+ *
+ * The report is removed and its windows are closed windows without a report
+ * again, so no attempt is counted and they start in closing order once the
+ * older report is accepted or stopped. Without an older waiting report nothing
+ * changes, and the caller goes on and sends it.
+ */
+public fun putBackUnsentWindowSubmission(
+    ledger: UnsentWindowLedger,
+    submissionKey: String,
+    operatorInput: UnsentWindowOperatorInput,
+): UnsentWindowLedgerTransition {
+    val report = ledger.state.reports.firstOrNull {
+        it.submissionKey == submissionKey
+    } ?: return ledger.failure("unknown_submission_key")
+    if (report.status != LedgerReportStatus.IN_FLIGHT) {
+        return ledger.failure("submission_not_in_flight")
+    }
+    if (report.updatedRevision > ledger.state.durableRevision) {
+        return ledger.failure("submission_not_durable")
+    }
+
+    if (!hasOlderWaitingReport(ledger, submissionKey, operatorInput)) {
+        return ledger.unchanged()
+    }
+
+    val revision = ledger.state.revision.incrementRevisionOrNull()
+        ?: return ledger.failure("ledger_capacity_exceeded")
+    val updated = ledger.state.copy(
+        revision = revision,
+        windows = ledger.state.windows.map { window ->
+            if (window.reportKey == submissionKey) {
+                window.copy(reportKey = null)
+            } else {
+                window
+            }
+        },
+        reports = ledger.state.reports.filter { it.submissionKey != submissionKey },
     )
     return ledger.persistenceRequired(updated)
 }
@@ -418,7 +580,7 @@ public fun markUnsentWindowSubmissionRetryable(
     retryNotBeforeEpochMilliseconds: Long,
 ): UnsentWindowLedgerTransition {
     // A deadline that never arrives is not a retry. Stopping is stated with
-    // markUnsentWindowSubmissionTerminal, which releases the head (beid#607).
+    // markUnsentWindowSubmissionTerminal, which holds nothing back (beid#607).
     if (retryNotBeforeEpochMilliseconds < 0L ||
         retryNotBeforeEpochMilliseconds == LEGACY_STOPPED_RETRY_NOT_BEFORE
     ) {
@@ -456,8 +618,8 @@ public fun markUnsentWindowSubmissionRetryable(
 
 /**
  * Stops automatic submission of an in-flight report for good: its windows
- * are never selected or sent again, and the next closed window can become
- * the head. Native code records why, beside the ledger.
+ * are never selected or sent again, and the next closed window of its
+ * operator can be selected. Native code records why, beside the ledger.
  */
 public fun markUnsentWindowSubmissionTerminal(
     ledger: UnsentWindowLedger,
@@ -599,10 +761,25 @@ public fun resumeUnsentWindowSubmissionAfterRestore(
     ledger: UnsentWindowLedger,
 ): UnsentWindowLedgerTransition = ledger.state.emitDurableSubmissionIfNeeded()
 
-/** Returns the durable head retry deadline, if the head is waiting to retry. */
+/** Answers as if all windows had the same operator. */
 public fun retryNotBeforeEpochMilliseconds(ledger: UnsentWindowLedger): Long? =
-    ledger.state.reports.firstOrNull { it.occupiesHead }
-        ?.retryNotBeforeEpochMilliseconds
+    retryNotBeforeEpochMilliseconds(ledger, createUnsentWindowOperatorInput())
+
+/**
+ * Returns the earliest time at which a waiting report can start. A report
+ * behind an older one of its operator does not count, because its own time
+ * starts nothing. `null` when none waits, and also while a report is in
+ * flight: nothing can start before its result, and the caller asks again then.
+ */
+public fun retryNotBeforeEpochMilliseconds(
+    ledger: UnsentWindowLedger,
+    operatorInput: UnsentWindowOperatorInput,
+): Long? {
+    if (ledger.state.reports.any { it.status == LedgerReportStatus.IN_FLIGHT }) return null
+    return ledger.state.oldestWaitingReports(operatorInput).values
+        .mapNotNull { it.report.retryNotBeforeEpochMilliseconds }
+        .minOrNull()
+}
 
 private fun LedgerState.emitDurableSubmissionIfNeeded(): UnsentWindowLedgerTransition {
     val report = reports.firstOrNull {

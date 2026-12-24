@@ -368,7 +368,7 @@ private fun coseKeyId(publicKey: ByteArray): ByteArray =
     Sha256.digest("levarac:cose-kid:v1".encodeToByteArray() + byteArrayOf(0) + publicKey)
         .copyOfRange(0, 8)
 
-private fun SubmissionCborValue.asBytes(label: String): ByteArray = when (this) {
+internal fun SubmissionCborValue.asBytes(label: String): ByteArray = when (this) {
     is SubmissionCborValue.Bytes -> value.copyOf()
     else -> throw IllegalArgumentException("$label must be a byte string")
 }
@@ -378,7 +378,7 @@ private fun SubmissionCborValue.asText(label: String): String = when (this) {
     else -> throw IllegalArgumentException("$label must be text")
 }
 
-private fun SubmissionCborValue.asUnsigned(label: String): Long = when (this) {
+internal fun SubmissionCborValue.asUnsigned(label: String): Long = when (this) {
     is SubmissionCborValue.Unsigned -> value
     else -> throw IllegalArgumentException("$label must be an unsigned integer")
 }
@@ -388,7 +388,7 @@ private fun SubmissionCborValue.asNegative(label: String): Long = when (this) {
     else -> throw IllegalArgumentException("$label must be a negative integer")
 }
 
-private sealed interface SubmissionCborValue {
+internal sealed interface SubmissionCborValue {
     data class Unsigned(val value: Long) : SubmissionCborValue
     data class Negative(val value: Long) : SubmissionCborValue
     data class Bytes(val value: ByteArray) : SubmissionCborValue
@@ -398,7 +398,7 @@ private sealed interface SubmissionCborValue {
     data class Tag(val tag: Long, val value: SubmissionCborValue) : SubmissionCborValue
 }
 
-private class SubmissionCborReader(private val bytes: ByteArray) {
+internal class SubmissionCborReader(private val bytes: ByteArray) {
     private var offset: Int = 0
 
     fun readValue(): SubmissionCborValue {
