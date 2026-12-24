@@ -3094,7 +3094,7 @@
     "A random record ID": {},
     "A new random value for each record, so each record can be told apart.": {},
     "The time window": {},
-    "The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background.": {},
+    "The five-minute window this record covers, and the time this device closed that window. A window usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background.": {},
     "The rotating IDs of the devices near you": {},
     "Each device announces an ID that changes every five minutes. It is not a name, an account, or a device serial.": {},
     "Your own rotating ID for that window": {},

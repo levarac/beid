@@ -95,8 +95,12 @@ final class ReleaseStringCatalogTests: XCTestCase {
     XCTAssertNil(
       strings["Which five-minute stretch of the event this record covers, not the moment you arrived or left."]
     )
-    XCTAssertNotNil(
+    // The last window no longer waits for the end of the session (beid#1121).
+    XCTAssertNil(
       strings["The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background."]
+    )
+    XCTAssertNotNil(
+      strings["The five-minute window this record covers, and the time this device closed that window. A window usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background."]
     )
   }
 
