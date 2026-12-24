@@ -1415,6 +1415,10 @@ final class SensingCoordinator: ObservableObject {
   /// purely local state without re-deriving what `phase` was at the moment
   /// the now-closing window opened.
   private var currentWindowLedgerOpened = false
+  /// `true` after `closeWindow` captured the current window but could not sign
+  /// its legacy report. The window is kept so that a later close can sign it,
+  /// but it is over: its capture must not change any more.
+  private var currentWindowAwaitsSignature = false
   /// Runs the timer that closes a window whose five minutes are over
   /// (beid#1121).
   private let windowCloseScheduler: any ReportSubmissionRetryScheduler
@@ -5366,7 +5370,7 @@ final class SensingCoordinator: ObservableObject {
       return
     }
     guard
-      BeidSharedKit.sensing.coPresenceWindowBoundaryCrossed(
+      currentWindowAwaitsSignature || BeidSharedKit.sensing.coPresenceWindowBoundaryCrossed(
         lastEnin: Int64(openEnin), enin: Int64(enin)
       )
     else {
@@ -5394,6 +5398,7 @@ final class SensingCoordinator: ObservableObject {
     firstWindowEnin = min(firstWindowEnin ?? enin, enin)
     lastWindowEnin = max(lastWindowEnin ?? enin, enin)
     currentWindowLedgerOpened = false
+    currentWindowAwaitsSignature = false
     currentWindowReporterRpid = nil
     checkpointSelfProofStateIfNeeded()
   }
@@ -5621,6 +5626,7 @@ final class SensingCoordinator: ObservableObject {
       do {
         signature = try sensingCryptography.signWindowReport(eventCode: eventCode, bytes: payload)
       } catch {
+        currentWindowAwaitsSignature = true
         recordEventSigningKeyFailure(.unavailable)
         // This error signs the explicitly captured closing window; runtime
         // capture/submission notices above and below do not own this receipt.
