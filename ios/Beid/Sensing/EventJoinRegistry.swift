@@ -100,14 +100,14 @@ protocol EventJoinRegistry: AnyObject {
   /// must be safe on the registry callback thread.
   func readRecordingCoverage(
     eventIdHex: String, nowEpochSeconds: Int64,
-    completion: @escaping (ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution) -> Void
+    completion: @escaping @Sendable (ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution) -> Void
   ) -> any EventIdentityVerificationRequest
 }
 
 extension EventJoinRegistry {
   func readRecordingCoverage(
     eventIdHex: String, nowEpochSeconds: Int64,
-    completion: @escaping (ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution) -> Void
+    completion: @escaping @Sendable (ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution) -> Void
   ) -> any EventIdentityVerificationRequest {
     resolveEventDefinition(eventIdHex: eventIdHex, nowEpochSeconds: nowEpochSeconds) { answer, _ in
       if let answer { completion(answer) }
@@ -152,7 +152,7 @@ final class RegistryEventJoinRegistry: EventJoinRegistry {
 
   func readRecordingCoverage(
     eventIdHex: String, nowEpochSeconds: Int64,
-    completion: @escaping (ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution) -> Void
+    completion: @escaping @Sendable (ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution) -> Void
   ) -> any EventIdentityVerificationRequest {
     readDefinition(eventIdHex, nowEpochSeconds, completion)
   }

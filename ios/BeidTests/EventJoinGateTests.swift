@@ -270,6 +270,24 @@ final class EventJoinGateTests: XCTestCase {
     XCTAssertEqual(coordinator.phase, .idle, "a refusal must not leave the user on a sensing screen")
   }
 
+  func testRecordingCoverageIsReceivedOnTheRegistryCallbackThread() async {
+    let delivered = expectation(description: "coverage delivered before the main actor hop")
+    let answer = FakeEventJoinRegistry.admittingResolution(eventIdHex: canonicalEventIdHex)
+    let registry = RegistryEventJoinRegistry(testReader: { _, _, completion in
+      DispatchQueue.global().async { completion(answer) }
+      return NoopEventJoinRequest()
+    })
+    let request = registry.readRecordingCoverage(
+      eventIdHex: canonicalEventIdHex, nowEpochSeconds: Int64(Date().timeIntervalSince1970)
+    ) { response in
+      XCTAssertFalse(Thread.isMainThread)
+      XCTAssertTrue(response.isSuccess)
+      delivered.fulfill()
+    }
+    await fulfillment(of: [delivered], timeout: 3)
+    request.cancel()
+  }
+
   func testRegistryAdapterFiltersFailedNonNullResolutionToNil() async {
     let failedResolution = BeidSharedKit.jointestsupport
       .createFailedEventDefinitionResolutionForTesting(

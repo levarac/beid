@@ -418,9 +418,9 @@ final class SensingCoordinator: ObservableObject {
     let end: Int64
   }
 
-  /// Each read gets a distinct slot, so a cancelled response cannot reach
-  /// a new session, even on a rejoin of the same event.
-  private var pendingCoverage: OSAllocatedUnfairLock<CoverageReply?>?
+  /// One inbox per admission, including all refreshes of that admission.
+  /// A stop detaches it. Even a same-event rejoin gets a new inbox.
+  private var pendingCoverage = OSAllocatedUnfairLock(initialState: [CoverageReply]())
   private var replayingDetections = false
   private var stoppedAtExpiry = false
   // Keep the callbacks waiting for their MainActor hop available to a wake
@@ -1219,7 +1219,7 @@ final class SensingCoordinator: ObservableObject {
     ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventCandidates
 
   /// Epoch-milliseconds source, injected so tests drive expiry deterministically.
-  private let nearbyDiscoveryClock: () -> Int64
+  private let nearbyDiscoveryClock: @Sendable () -> Int64
 
   /// False while a join or event session is in progress. A joined code
   /// outlives STOP (`reset` and `stopSensing` do not clear it), so "something
@@ -1904,8 +1904,8 @@ final class SensingCoordinator: ObservableObject {
     eventJoinRegistry: (any EventJoinRegistry)? = nil,
     nearbyDiscoveryStore:
       ExportedKotlinPackages.org.levarac.parallax.discovery.NearbyEventDiscoveryStore? = nil,
-    nearbyDiscoveryClock: @escaping () -> Int64 = {
-      Int64((Date().timeIntervalSince1970 * 1_000).rounded())
+    nearbyDiscoveryClock: @escaping @Sendable () -> Int64 = {
+      Int64(Date().timeIntervalSince1970 * 1_000)
     },
     joinDiagnosticLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinDiagnosticLog,
     joinRefusalLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinRefusalLog,
@@ -1961,8 +1961,8 @@ final class SensingCoordinator: ObservableObject {
     eventIdentityVerificationSource: (any EventIdentityVerificationSource)? = nil,
     ownerKeyRestorationAcknowledgementDefaults: UserDefaults = .standard,
     initialLedgerFailure: Error? = nil,
-    nearbyDiscoveryClock: @escaping () -> Int64 = {
-      Int64((Date().timeIntervalSince1970 * 1000).rounded())
+    nearbyDiscoveryClock: @escaping @Sendable () -> Int64 = {
+      Int64(Date().timeIntervalSince1970 * 1000)
     },
     nearbyRegistryClient:
       ExportedKotlinPackages.org.levarac.parallax.registry.RegistryClient? = nil,
@@ -2140,14 +2140,13 @@ final class SensingCoordinator: ObservableObject {
   func prepareForManualStop() -> Bool {
     let hadPeriod = recordingPeriod != nil
     drainRadioDetections()
-    return !hadPeriod || recordingPeriod != nil && !recordingPeriodHasEnded
+    return !hadPeriod || (recordingPeriod != nil && !stoppedAtExpiry)
   }
 
   private func drainRadioDetections() {
     guard !replayingDetections else { return }
     replayingDetections = true
-    acceptPendingCoverage()
-    if recordingPeriodHasEnded { stopRadioAtExpiry() }
+    if settlePeriodAndCheckExpiry() { stopRadioAtExpiry() }
     let batch = pendingDetections.withLock { queue in
       let pending = queue
       queue.removeAll()
@@ -2365,8 +2364,7 @@ final class SensingCoordinator: ObservableObject {
   ) {
     // Admission uses the radio timestamp. A wake can deliver an in-period
     // sample after the deadline. Finish only after counting that sample.
-    acceptPendingCoverage()
-    let expired = recordingPeriodHasEnded
+    let expired = settlePeriodAndCheckExpiry()
     defer {
       if expired && !isLedgerLoading && !replayingDetections { finishExpiredRecording() }
     }
@@ -2922,7 +2920,7 @@ final class SensingCoordinator: ObservableObject {
   func handleSignalStrength(
     rssi: Int, detectedDisplayId: String?, at timestamp: Date, diagnosticRpid: String? = nil
   ) {
-    guard !recordingPeriodHasEnded else {
+    guard !settlePeriodAndCheckExpiry() else {
       if !replayingDetections && !isLedgerLoading { finishExpiredRecording() }
       return
     }
@@ -3458,7 +3456,7 @@ final class SensingCoordinator: ObservableObject {
         hash == Data(hexEncoded: context.definitionHashHex) {
         extendRecordingPeriod(with: resolution)
       }
-      guard !recordingPeriodHasEnded else { finishExpiredRecording(); return }
+      guard !settlePeriodAndCheckExpiry() else { finishExpiredRecording(); return }
       engine.joinAndStart(context)
       recordDiagnostic(.lifecycle(.joined))
       // The relay gate opens here, from the capability the gate just admitted,
@@ -3478,15 +3476,11 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  var recordingPeriodHasEnded: Bool {
-    recordingPeriod != nil && (stoppedAtExpiry || recordingPeriod?.hasEnded(now: nearbyDiscoveryNowEpochSeconds) == true)
-  }
-
   private func clearRecordingPeriod() {
     recordingPeriod = nil
     periodWake?.cancel()
     periodWake = nil
-    pendingCoverage = nil
+    pendingCoverage = OSAllocatedUnfairLock(initialState: [CoverageReply]())
     periodRead?.cancel()
     periodRead = nil
   }
@@ -3498,8 +3492,7 @@ final class SensingCoordinator: ObservableObject {
   }
 
   private func finishExpiredRecording() {
-    acceptPendingCoverage()
-    guard recordingPeriodHasEnded else { return }
+    guard settlePeriodAndCheckExpiry() else { return }
     stopRadioAtExpiry()
     guard !isLedgerLoading && !replayingDetections else { return }
     if pendingDetections.withLock({ !$0.isEmpty }) {
@@ -3523,38 +3516,47 @@ final class SensingCoordinator: ObservableObject {
     )
   }
 
-  private func acceptPendingCoverage() {
-    guard let period = recordingPeriod, !stoppedAtExpiry,
-      let answer = pendingCoverage?.withLock({ $0 }) else { return }
-    pendingCoverage = nil
-    periodRead = nil
-    guard !period.hasEnded(now: answer.received) else { return }
-    let updated = period.extending(id: answer.eventID, from: answer.start, until: answer.end)
-    guard updated.validUntil != period.validUntil else { return }
-    recordingPeriod = updated
-    schedulePeriodWake(updated, lookAhead: nearbyDiscoveryNowEpochSeconds >= updated.refreshAt)
+  /// Sample the clock and take every reply inside the very same critical
+  /// section used to timestamp arrival. A concurrent read either contributes
+  /// to this decision or arrives after it. Never wait for a network response.
+  private func settlePeriodAndCheckExpiry() -> Bool {
+    guard let period = recordingPeriod else { return false }
+    if stoppedAtExpiry { return true }
+    let clock = nearbyDiscoveryClock
+    let (now, replies) = pendingCoverage.withLock { replies in
+      let batch = replies
+      replies.removeAll()
+      return (clock() / 1_000, batch)
+    }
+    var updated = period
+    for answer in replies where !updated.hasEnded(now: answer.received) {
+      updated = updated.extending(id: answer.eventID, from: answer.start, until: answer.end)
+    }
+    if updated.validUntil != period.validUntil {
+      recordingPeriod = updated
+      schedulePeriodWake(updated, lookAhead: now >= updated.refreshAt)
+    }
+    return updated.hasEnded(now: now)
   }
 
   /// Called after admission and on wake. There is never a network wait at
   /// expiry. Even a read for the same event cannot outlive this admission.
   func reconcileRecordingPeriod(refreshAtJoin: Bool = false) {
-    acceptPendingCoverage()
+    guard !settlePeriodAndCheckExpiry() else { finishExpiredRecording(); return }
     guard let period = recordingPeriod else { return }
-    guard !recordingPeriodHasEnded else { finishExpiredRecording(); return }
     let lookAhead = nearbyDiscoveryNowEpochSeconds >= period.refreshAt
     if lookAhead || refreshAtJoin, let registry = eventJoinRegistry {
       periodRead?.cancel()
-      let pending = OSAllocatedUnfairLock<CoverageReply?>(initialState: nil)
-      pendingCoverage = pending
+      let pending = pendingCoverage
       let clock = nearbyDiscoveryClock
       periodRead = registry.readRecordingCoverage(
         eventIdHex: period.eventId, nowEpochSeconds: nearbyDiscoveryNowEpochSeconds
       ) { [weak self] answer in
         guard answer.isSuccess, let verified = answer.context, let end = answer.recordingValidUntil else { return }
         pending.withLock {
-          $0 = CoverageReply(
+          $0.append(CoverageReply(
             received: clock() / 1_000, eventID: verified.eventIdHex, start: verified.validFrom.value, end: end
-          )
+          ))
         }
         Task { @MainActor in self?.finishExpiredRecording() }
       }

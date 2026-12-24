@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import XCTest
+import os
 @testable import Beid
 
 @MainActor
@@ -306,6 +307,29 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(saved.firstSightingAt, Date(timeIntervalSince1970: Double(start)))
     XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(end)))
     XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testRefreshRetainsAnExtensionDeliveredWhileReplacingThePreviousRequest() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    let registry = fixture.registry
+    registry.answer = .holds
+    fixture.clock.millis = last * 1_000
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertTrue(registry.isHoldingRead)
+    registry.onCancel = { [weak registry] in
+      registry?.answerHeldRead(with: FakeEventJoinRegistry.admittingResolution(
+        eventIdHex: "0x" + String(repeating: "a", count: 64), nowEpochSeconds: last
+      ))
+    }
+    registry.answer = .readFails(errorCode: nil)
+    fixture.sensing.reconcileRecordingPeriod()
+    registry.onCancel = nil
+    XCTAssertFalse(registry.isHoldingRead)
+    fixture.clock.millis += 1_000
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertEqual(fixture.sensing.phase, .sensing)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 0)
   }
 
   func testExtensionReceivedInTimeSurvivesAMainActorDelayPastExpiry() async throws {
@@ -1450,9 +1474,13 @@ private final class StopNoticeBoundaryFixture {
   let app: AppCoordinator
   private let writes: WriteCounter
 
-  final class Clock {
+  final class Clock: Sendable {
     let last: Int64 = 1_800_086_400
-    var millis: Int64 = 1_800_000_000_000
+    private let value = OSAllocatedUnfairLock<Int64>(initialState: 1_800_000_000_000)
+    var millis: Int64 {
+      get { value.withLock { $0 } }
+      set { value.withLock { $0 = newValue } }
+    }
   }
   let clock = Clock()
   let registry = FakeEventJoinRegistry()
