@@ -48,7 +48,7 @@ class Rule(NamedTuple):
 
 COORDINATE = r"org\.levarac:barnard:[^\s\"'`)@]+"
 COORDINATE_VERSION = {"version": r"barnard:([^\s\"'`)@]+)"}
-SWIFTPM = r"\.package\([^)]*levarac/barnard[^)]*\)"
+SWIFTPM = r"\.package\([^)]*levarac/barnard(?:\.git)?\"[^)]*\)"
 SWIFTPM_VERSION = {"version": r"\bexact:\s*\"([^\"]+)\""}
 
 RULES = (
@@ -57,9 +57,9 @@ RULES = (
     Rule("XcodeGen package", r"project\.yml",
          # The key and every following line that is indented deeper.
          r"(?m)^( +)Barnard:[ \t]*(?:#.*)?\n(?:\1 .*\n|[ \t]*\n)*",
-         {"version": r"\bexactVersion:\s*[\"']?([^\s\"'#]+)"}),
+         {"version": r"(?m)^\s*exactVersion:\s*[\"']?([^\s\"'#]+)"}),
     Rule("Xcode project package", r"project\.pbxproj",
-         r"repositoryURL = \"[^\"]*levarac/barnard[^\"]*\";\s*requirement = \{[^}]*\}",
+         r"repositoryURL = \"[^\"]*levarac/barnard(?:\.git)?\";\s*requirement = \{[^}]*\}",
          {"version": r"kind = exactVersion;\s*version = \"?([^\s;\"]+)"}),
     Rule("Package.resolved pin", r"Package\.resolved",
          r"\"identity\"\s*:\s*\"barnard\"[^{}]*\"state\"\s*:\s*\{[^}]*\}",
@@ -67,8 +67,8 @@ RULES = (
           "revision": r"\"revision\"\s*:\s*\"([^\"]+)\""}),
     Rule(DOCUMENT, r"\.md", COORDINATE, COORDINATE_VERSION),
     Rule(DOCUMENT, r"\.md", SWIFTPM, SWIFTPM_VERSION),
-    Rule(REPORTED, r"\.(swift|kt)", r"\"barnard\"\s*(?::|to)\s*(?:\.string\()?\"\d[^\"]*\"",
-         {"version": r"\"(\d[^\"]*)\""}),
+    Rule(REPORTED, r"\.(swift|kt)", r"(?m)^(?![ \t]*//).*\"barnard\"\s*(?::|to)\s*(?:\.string\()?\"\d[^\"]*\"",
+         {"version": r"\"barnard\"[^\"]*\"(\d[^\"]*)\""}),
 )
 
 

@@ -91,6 +91,19 @@ class RepositoryTest(unittest.TestCase):
                 self.assertTrue(any(f.startswith(path) and "no exact version" in f
                                     for f in found), found)
 
+    def test_comments_and_other_packages_do_not_count(self):
+        for path, old, new in (
+            ("ios/project.yml", "    exactVersion: ", "    # exactVersion: 0.0.1\n    exactVersion: "),
+            ("tools/beid-lab-cli/Sources/beid-lab-cli/main.swift", "import Foundation\n",
+             'import Foundation\n// "barnard": .string("0.0.1")\n'),
+            (SWIFTPM, "  dependencies: [\n", '  dependencies: [\n    .package('
+             'url: "https://github.com/levarac/barnard-tools.git", exact: "0.0.1"),\n'),
+        ):
+            with self.subTest(path=path):
+                text = self.files[path].replace(old, new, 1)
+                self.assertNotEqual(self.files[path], text)
+                self.assertEqual([], self.failures_with(path, text))
+
     def test_a_comment_after_the_xcodegen_key_is_allowed(self):
         path = "ios/project.yml"
         text = self.files[path].replace("  Barnard:\n", "  Barnard: # SDK\n", 1)
