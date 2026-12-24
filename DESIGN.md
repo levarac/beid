@@ -3463,6 +3463,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-23 | **Records on iPad shows what is open** (beid#1153): the open row is marked in both groupings, an empty Records shows one message, and By event rows drop the record count, which is always 1 in 1.1, gain vertical space and choose their arrangement by width and text size (§11). No new color | Adopted |
 | 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
+| 2026-12-24 | **Android keeps the screen on during a session** (beid#975): from joining until Stop the screen does not turn off by itself, because Android may stop sensing without it. The venue device screen is an exception. iOS goes on sensing in the background and lets the screen turn off. This ends when Android has a foreground service | Adopted |
 
 ### D. Deprecated patterns
 
