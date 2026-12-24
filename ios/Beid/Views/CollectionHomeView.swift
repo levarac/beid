@@ -937,6 +937,9 @@ private struct NowContentGroup<Content: View>: View {
       ) {
         content
       }
+      // The content always gets its full height. With the height of the stack
+      // offered to it, a text without a fixed height could be cut off.
+      .fixedSize(horizontal: false, vertical: true)
     }
   }
 }
