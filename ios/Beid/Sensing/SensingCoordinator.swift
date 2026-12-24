@@ -1023,15 +1023,8 @@ final class SensingCoordinator: ObservableObject {
   private let selfProofStore: SelfProofStore
   private var selfProofCheckpointStore: SelfProofCheckpointStore
   private let proofStore: ProofStore?
-  /// beid#166 Phase 2: on-device display-convenience store for computed
-  /// session-aggregate snapshots. Loaded synchronously, like
-  /// `selfProofStore`/`bindingRecordStore` and unlike
-  /// `windowReportStore`/`unsentWindowLedgerRuntime`/
-  /// `selfProofCheckpointStore` — it is never consulted during detection
-  /// processing or crash-gap reconciliation at `init`, only written once at
-  /// session end (`persistSessionAggregateSnapshotIfNeeded()`), so it has no
-  /// stake in `docs/specs/ledger-async-io.md` §4's startup-latency problem
-  /// and needs no placeholder/background-load treatment.
+  /// Loaded synchronously before checkpoint reconciliation. Both a normal
+  /// Stop and recovery can publish the Record's immutable display summary.
   private let sessionAggregateSnapshotStore: SessionAggregateSnapshotStore
   /// beid#653: per-record Sigil presence, on this device only and excluded
   /// from backup. Written once at session end
@@ -2507,6 +2500,7 @@ final class SensingCoordinator: ObservableObject {
     observedAt: Date?,
     for session: EventSession
   ) {
+    let previousWindow = currentWindowId
     advanceWindowBookkeepingIfNeeded(enin: enin, eventCode: session.id)
     if currentWindowReporterRpid == nil {
       currentWindowReporterRpid = reporterRpid
@@ -2524,6 +2518,11 @@ final class SensingCoordinator: ObservableObject {
     )
 
     if result.resultingPhase == .RECORDING {
+      // Include the detection that opened the window. Confirmation may also
+      // occur later in the same window, after the parent Record is saved.
+      if result.confirmedEvent || previousWindow != currentWindowId {
+        checkpointSelfProofStateIfNeeded()
+      }
       ensureLedgerWindowOpen()
     }
   }
@@ -5370,7 +5369,6 @@ final class SensingCoordinator: ObservableObject {
     lastWindowEnin = max(lastWindowEnin ?? enin, enin)
     currentWindowLedgerOpened = false
     currentWindowReporterRpid = nil
-    checkpointSelfProofStateIfNeeded()
   }
 
   /// Concern 2 (see above): starts the ledger lifecycle for the currently
@@ -5917,18 +5915,8 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  /// Persists this session's current `eninStart`/`eninEnd` on every real
-  /// window rotation (`openNewWindowState`, called from
-  /// `advanceWindowBookkeepingIfNeeded`), so a device kill after binding
-  /// completes but before session end can still be reconciled into a real
-  /// `SelfProofRecord` on next launch (`reconcileSelfProofCheckpointIfNeeded()`,
-  /// §7.1 Option B, §8.3). Gated on `activeProofId`/`currentBindingEvent`
-  /// exactly like `finalizeSelfProofIfNeeded()` itself — there is nothing to
-  /// checkpoint before `.recording` begins.
-  ///
-  /// Demo window rotation does not call this because it produces no window
-  /// reports. Finalization checkpoints the final range for every session,
-  /// including demo sessions, before attempting the self-proof save.
+  /// Capture the range and summary after confirmation and each real window
+  /// change. Finalization also checkpoints the final state before signing.
   private func checkpointSelfProofStateIfNeeded(onExplainingAlert: () -> Void = {}) {
     guard
       let proofId = activeProofId,
@@ -5949,7 +5937,10 @@ final class SensingCoordinator: ObservableObject {
         eventCode: eventCode,
         eninStart: UInt64(start),
         eninEnd: UInt64(end),
-        eventSigningPublicKey: activeEventSigningPublicKey
+        eventSigningPublicKey: activeEventSigningPublicKey,
+        aggregateSnapshot: sessionAggregate.flatMap { aggregate in
+          BeidSharedKit.aggregation.encodeSessionAggregateSnapshot(aggregate: aggregate).snapshotText
+        }
       )
     )
   }
@@ -6014,19 +6005,10 @@ final class SensingCoordinator: ObservableObject {
   }
 
   /// Runs after store loading and before another session is admitted.
-  /// If a checkpoint survived from a session that
-  /// never reached a graceful end (§7.1 Option B: a device kill after
-  /// binding completed but before `stopSensing()`/`reset()` ran), signs and
-  /// persists the missing `SelfProofRecord` from the checkpoint's
-  /// last-known `eninStart`/`eninEnd`, then clears the checkpoint.
-  ///
-  /// No-op if no checkpoint exists. Also a no-op (but still clears the
-  /// checkpoint) if `selfProofStore` already holds a record for the
-  /// checkpoint's `proofId` — a graceful session end already produced the
-  /// real record before the checkpoint's own clear could complete, so this
-  /// checkpoint is stale and must not be reconciled into a duplicate.
+  /// Restore the summary even if a previous attempt already wrote the
+  /// signature. Never sign the same Record twice.
   private func reconcileSelfProofCheckpointIfNeeded() {
-    guard let checkpoint = selfProofCheckpointStore.checkpoint else { return }
+    guard let checkpoint = selfProofCheckpointStore.checkpoint, checkpoint.proofId != activeProofId else { return }
     if let proofStore {
       guard proofStore.hasReadableProofs else {
         recordEventSigningKeyFailure(.discardFailed)
@@ -6059,6 +6041,7 @@ final class SensingCoordinator: ObservableObject {
         return
       }
     }
+    restoreSessionSummary(from: checkpoint)
     guard selfProofStore.durableRecord(forProofId: checkpoint.proofId) == nil else {
       do {
         try selfProofCheckpointStore.clearDurably()
@@ -6085,6 +6068,20 @@ final class SensingCoordinator: ObservableObject {
       discardSelfProofCheckpoint(proofId: checkpoint.proofId, reason: error.discardReason)
     } catch {
       recordEventSigningKeyFailure(.unavailable)
+    }
+  }
+
+  /// An interrupted Stop may already have saved a newer, final summary.
+  /// A missing or unreadable display snapshot must not block signing.
+  private func restoreSessionSummary(from checkpoint: SelfProofCheckpoint) {
+    guard let text = checkpoint.aggregateSnapshot,
+          sessionAggregateSnapshotStore.snapshot(proofId: checkpoint.proofId) == nil else { return }
+    let decoded = BeidSharedKit.aggregation.decodeSessionAggregateSnapshot(encoded: text)
+    guard decoded.isSuccess, let aggregate = decoded.aggregate else { return }
+    do {
+      try sessionAggregateSnapshotStore.persist(aggregate: aggregate, proofId: checkpoint.proofId)
+    } catch {
+      Self.ledgerLog.error("Unable to restore the session aggregate snapshot")
     }
   }
 

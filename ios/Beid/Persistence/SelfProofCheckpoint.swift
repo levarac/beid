@@ -4,9 +4,8 @@
 import Foundation
 
 /// In-progress self-proof state (`docs/specs/session-end-finalization.md`
-/// §7.1 Option B, §8.3), durably checkpointed on every real window rotation
-/// so a device kill after binding completes but before session end still
-/// leaves enough to reconstruct the self-proof on next launch
+/// §7.1 Option B, §8.3), saved at recording start and on real window rotation
+/// so a relaunch before a normal Stop can recover the self-proof
 /// (`SensingCoordinator.reconcileSelfProofCheckpointIfNeeded()`).
 ///
 /// Deliberately not added as fields on `SelfProofRecord` (spec §5) — this is
@@ -19,12 +18,18 @@ struct SelfProofCheckpoint: Codable, Equatable {
   let eninStart: UInt64
   let eninEnd: UInt64
   let eventSigningPublicKey: Data?
+  /// The same portable aggregate used by the Record. Older checkpoints omit it.
+  let aggregateSnapshot: String?
 
-  init(proofId: UUID, eventCode: String, eninStart: UInt64, eninEnd: UInt64, eventSigningPublicKey: Data? = nil) {
+  init(
+    proofId: UUID, eventCode: String, eninStart: UInt64, eninEnd: UInt64,
+    eventSigningPublicKey: Data? = nil, aggregateSnapshot: String? = nil
+  ) {
     self.proofId = proofId
     self.eventCode = eventCode
     self.eninStart = eninStart
     self.eninEnd = eninEnd
     self.eventSigningPublicKey = eventSigningPublicKey
+    self.aggregateSnapshot = aggregateSnapshot
   }
 }
