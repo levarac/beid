@@ -44,6 +44,9 @@ class Event:
     dispatch: str = IOS
     ui_shards: str = ""
     image: str = "20261123.0387.2"
+    # Without a base in the payload, a pull request is planned as if no exception
+    # left its build to the merge queue. The other tests keep that normal routing.
+    base_in_payload: bool = False
 
     @property
     def ref(self):
@@ -54,6 +57,8 @@ class Event:
     def payload(self):
         if self.name == "pull_request":
             data = {"action": self.action, "pull_request": {"labels": [{"name": name} for name in self.labels]}}
+            if self.base_in_payload:
+                data["pull_request"]["base"] = {"ref": self.branch}
             if self.added_label:
                 data["label"] = {"name": self.added_label}
             return data
@@ -187,11 +192,11 @@ def sharded_plan(workflow, event, directory):
         if matrix["env"]["CHANGES_JSON"] != "${{ toJSON(needs.changes) }}":
             raise AssertionError("Matrix must receive the classifier result and outputs")
         planned = outputs(matrix, directory, TEST_MODE=ctx["steps.test-mode.outputs.mode"], FULL_UI_SET=ctx["env.FULL_UI_SET"], IOS_UI_SHARDS=str(value(workflow["env"]["IOS_UI_SHARDS"], event, ctx)),
-                         EVENT_NAME=value(matrix["env"]["EVENT_NAME"], event, ctx),
+                         EVENT_NAME=value(matrix["env"]["EVENT_NAME"], event, ctx), GITHUB_RUN_ATTEMPT=str(event.attempt),
                          PREVIOUS=value(matrix["env"]["PREVIOUS"], event, ctx),
                          CHANGES_JSON=json.dumps({"result": ctx["needs.changes.result"], "outputs": {key: ctx[f"needs.changes.outputs.{key}"] for key in ("error", "ios", "ios_full")}}))
         ctx.update({f"steps.plan.outputs.{key}": val for key, val in planned.items()})
-        for key in ("mode", "run", "matrix", "full_ui_set"):
+        for key in ("mode", "run", "queue_only", "matrix", "full_ui_set"):
             ctx[f"needs.plan.outputs.{key}"] = value(plan["outputs"][key], event, ctx)
         for step in plan["steps"][plan["steps"].index(matrix) + 1:]:
             if step.get("run") != "exit 1" or step.get("continue-on-error"):
@@ -350,6 +355,35 @@ class FullSuiteRoutingTests(unittest.TestCase):
                 ctx = sharded_plan(workflow, event, Path(folder))
                 self.assertEqual(ctx["needs.build.result"], "success")
                 self.assertEqual(value(workflow["jobs"]["selection-shadow"]["if"], event, ctx), bool(runs))
+
+    def test_pull_requests_into_main_build_only_in_the_queue(self):
+        workflow = self.workflows[IOS][0]
+
+        def pr(*paths, action="synchronize", **kwargs):
+            return Event("pull_request", paths, action=action, base_in_payload=True, **kwargs)
+
+        for event, queue_only, build in (
+            (pr(CORE), "true", "skipped"), (pr(VIEW), "true", "skipped"),
+            (pr(CORE, action="opened"), "true", "skipped"), (pr(CORE, labels=("triage",)), "true", "skipped"),
+            (pr(CORE, action="ready_for_review"), "true", "skipped"),
+            (pr(CORE, action="labeled", added_label="ci:full-ui", labels=("ci:full-ui",)), "false", "success"),
+            (pr(CORE, labels=("ci:full-ui",)), "false", "success"),
+            # An earlier attempt may have built and failed, so a re-run builds.
+            (pr(CORE, attempt=2), "false", "success"),
+            # A deletion or rename counts as an iOS change, and the queue builds it.
+            (pr(DOC, unsafe=True), "true", "skipped"),
+            # A classifier skip and a verified earlier run keep their own reason.
+            (pr(DOC), "false", "skipped"), (pr(CORE, receipt=True), "false", "skipped"),
+            (pr(), "false", "success"),  # An empty file list is a classifier error.
+            (pr(CORE, branch="feature/base"), "false", "success"),
+            (Event("pull_request", (CORE,), action="synchronize"), "false", "success"),
+            (Event("merge_group", (CORE,), action="checks_requested"), "false", "success"),
+            (Event("push", (CORE,)), "false", "success"), (Event("workflow_dispatch"), "false", "success"),
+        ):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as folder:
+                ctx = sharded_plan(workflow, event, Path(folder))
+                self.assertEqual((ctx["needs.plan.outputs.queue_only"], ctx["needs.build.result"]), (queue_only, build))
+                self.assertEqual(ctx["needs.plan.outputs.run"], str(build == "success").lower())
 
     def test_simulator_hold_skips_every_simulator_step_and_nothing_else(self):
         build = self.workflows[IOS][0]["jobs"]["build"]

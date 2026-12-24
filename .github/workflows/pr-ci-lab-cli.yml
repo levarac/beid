@@ -47,6 +47,7 @@ jobs:
       pull-requests: read
     outputs:
       labcli: ${{ steps.classify.outputs.labcli }}
+      queue_only: ${{ steps.queue.outputs.queue_only }}
       error: ${{ steps.classify.outputs.error }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -119,6 +120,14 @@ jobs:
         if: always()
         run: python3 scripts/ci_change_filter.py --input "$RUNNER_TEMP/beid-changed-files.json" >> "$GITHUB_OUTPUT"
 
+      # Temporary: see "Temporary simulator test hold on main" in docs/delivery-ci.md.
+      # An older head without this command leaves the output unset, and the lane runs.
+      - name: Check whether the merge queue builds this pull request
+        id: queue
+        if: ${{ steps.classify.outputs.labcli == 'true' }}
+        continue-on-error: true
+        run: python3 -m scripts.ios_simulator_hold queue-only >> "$GITHUB_OUTPUT"
+
   lab-cli:
     name: beid-lab-cli build and test
     needs: changes
@@ -130,7 +139,7 @@ jobs:
     # that failed, was skipped (main pushes, manual runs) or left an output
     # unset runs the lane. `!cancelled()` rather than `always()` so a superseded
     # run does not start a macOS job.
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.labcli != 'false' || needs.changes.outputs.error != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.labcli != 'false' && needs.changes.outputs.queue_only != 'true' || needs.changes.outputs.error != 'false') }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:

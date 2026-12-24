@@ -623,7 +623,8 @@ There are no version catalogs or additional Android modules today; future
 catalogs/modules run conservatively. Renames, deletions, malformed/missing API
 metadata, empty/truncated lists and API errors run iOS. A missing ios output
 also runs it. A failed classification runs both lanes. The lab CLI classifier
-runs on PRs and merge groups. There the Mac job is skipped only when
+runs on PRs and merge groups. Apart from the temporary exception below, the Mac
+job is skipped there only when
 classification succeeded with `labcli=false` and `error=false`, as for app and
 shared source code, because the package builds from its own files and Barnard.
 labcli is true for `tools/beid-lab-cli/**` except its `README.md`, for the
@@ -648,8 +649,12 @@ On hosted image `20261216.0451.1`, `iOS simulator` passes on the build alone for
 `main` pull requests, the `main` queue and `main` pushes. That green check is not
 a test result, also where this file calls a queue pass full-suite evidence. A
 local test record is then required on the PR. The nightly tests nothing on that
-image and ends green as HELD. See "Temporary simulator test hold
-on main" in `docs/delivery-ci.md`.
+image and ends green as HELD. Until that exception is removed, a PR into `main`
+does not build at all: `iOS simulator` passes without a Mac job and says so, the
+lab CLI job is skipped, and both builds run in the merge queue. The label
+`ci:full-ui` builds changed inputs on the PR, and so do a re-run and a failed
+classification. See "Temporary simulator test hold on main" in
+`docs/delivery-ci.md`.
 
 These three workflows remain the execution source of truth; the documentation
 drift check covers all three job lists and their distinguishing command tokens.

@@ -211,6 +211,19 @@ class NonDocumentationPullRequestTest(unittest.TestCase):
                 with self.subTest(event=event, files=files):
                     self.assertFalse(lane_runs("lab-cli", event=event, files=files))
 
+    def test_lab_cli_lane_leaves_a_pull_request_to_the_queue_only_when_told_so(self):
+        outputs = outputs_for(LAB_CLI_ONLY)
+        self.assertFalse(lane_runs("lab-cli", outputs={**outputs, "queue_only": "true"}))
+        for value in ("false", ""):
+            self.assertTrue(lane_runs("lab-cli", outputs={**outputs, "queue_only": value}))
+        self.assertTrue(lane_runs("lab-cli", outputs={**outputs, "queue_only": "true", "error": "true"}))
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertTrue(lane_runs("lab-cli", changes_result=result, outputs={**outputs, "queue_only": "true"}))
+        step = job_block(LAB_CLI, "changes").split("        id: queue\n", 1)[1]
+        # A missing classifier output or an older head without the command must build.
+        self.assertIn("if: ${{ steps.classify.outputs.labcli == 'true' }}\n        continue-on-error: true\n", step)
+        self.assertIn('python3 -m scripts.ios_simulator_hold queue-only >> "$GITHUB_OUTPUT"', step)
+
     def test_a_lane_whose_inputs_did_not_change_is_skipped(self):
         self.assertFalse(lane_runs("ios", files=LAB_CLI_ONLY))
 

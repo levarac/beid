@@ -23,6 +23,28 @@ tests").
 Where this file or `AGENTS.md` calls a queue pass full-suite evidence, a pass on
 that image is the exception.
 
+While the hold is in place, a pull request into `main` starts no Mac job of its
+own, because hosted Macs are scarce and its run would only repeat the build of
+the merge queue. The planner decides this with `queue_only` in the same script.
+`iOS simulator` then passes without a build, and its summary says so. The queue
+builds the merged result, and nothing enters `main` without that build. A
+deletion or rename counts as an iOS change and is left to the queue too. The pull
+request still builds when it changes iOS inputs and has the label `ci:full-ui`,
+when its base is another branch, when the run is a re-run, or when the
+classification failed or the event data cannot be read. A pull request without
+iOS changes, or with a verified earlier run, reports that reason as before. A
+pass without a build is never credited to another run.
+`beid-lab-cli build and test` follows the same rule: if its inputs changed, it is
+skipped on the pull request and runs in the queue. Its workflow does not start
+when a label is added, so for this job `ci:full-ui` counts from the next push,
+reopening or ready-for-review.
+
+The planner runs on Ubuntu and cannot read the Mac image. This part therefore
+does not end by itself with a newer image. Both parts end together: with the
+script and its uses, or with an empty `HELD_IMAGE` in it, and with their tests in
+the same change. An open pull request that still carries the old script follows
+after its next update from `main`.
+
 Before such a pull request enters the queue, record a local run on the PR: all
 unit tests, the 17 release UI tests and all changed test classes. The merge of
 1.1 into `main` needs the complete UI suite. Include base and head SHAs, Xcode
@@ -124,7 +146,9 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     `Determine changed paths`, and the lane has a job-level `if:` on its
     output. On pull requests and on `merge_group` it is skipped (reported as
     skipped) only when classification succeeded with `labcli=false` and
-    `error=false`. App and shared source code and documentation therefore ask
+    `error=false`, and temporarily on pull requests into `main` that leave the
+    build to the queue (see "Temporary simulator test hold on main").
+    App and shared source code and documentation therefore ask
     for no Mac, because the package builds only from its own files and Barnard.
     Build inputs such as `ios/project.yml`, `Package.resolved`, Gradle files,
     workflows and scripts, every file of the package except its `README.md`, and
