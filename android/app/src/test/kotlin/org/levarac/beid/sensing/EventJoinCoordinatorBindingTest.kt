@@ -329,6 +329,7 @@ class EventJoinCoordinatorBindingTest {
         assertIs<ScanPhase.Recording>(assertIs<EventJoinUiState.Sensing>(coordinator.state.value).phase)
         val previous = BindingRecordStore(file).records
         assertEquals(if (afterReplacement) 1 else 0, previous.size)
+        if (afterReplacement) assertNull(store.recordForProofId(previous.single().proofId))
 
         coordinator.declineBinding()
         flow.start { outcomes += it }
@@ -337,6 +338,7 @@ class EventJoinCoordinatorBindingTest {
         assertEquals(2, outcomes.size)
         assertEquals(WalletConnectOutcome.Signed(signature), outcomes.last())
         assertEquals(listOf(true), notifications)
+        assertEquals(bound, store.recordForProofId(bound.proofId))
         assertEquals(listOf(bound), BindingRecordStore(file).records)
         if (afterReplacement) {
             assertEquals(previous.single().proofId, bound.proofId)
@@ -375,7 +377,9 @@ class EventJoinCoordinatorBindingTest {
 
         assertEquals(1, wallet.signCalls)
         assertNull(coordinator.beginBinding(walletAddress, chainId = 1))
+        flow.cancel()
         assertEquals(confirmed, coordinator.bindingState)
+        assertTrue(!store.saveBinding(confirmed.record.copy(id = UUID.randomUUID())))
         assertEquals(confirmed.record, store.recordForProofId(confirmed.record.proofId))
         assertEquals(listOf(confirmed.record), BindingRecordStore(file).records)
     }

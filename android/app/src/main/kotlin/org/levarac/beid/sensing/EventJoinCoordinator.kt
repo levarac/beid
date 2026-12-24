@@ -1523,6 +1523,7 @@ class EventJoinCoordinator internal constructor(
      * `walletAddress` isn't valid hex.
      */
     fun beginBinding(walletAddress: String, chainId: Long): String? {
+        if (bindingState is EventBindingState.Bound) return null
         currentRecordingSession() ?: return null
 
         val message = pendingBindingMessage ?: run {
@@ -1597,12 +1598,14 @@ class EventJoinCoordinator internal constructor(
             walletSignatureHex = walletSignatureHex,
             deviceSignature = ackSignature,
         )
-        checkpointSerialization.serialized {
-            bindingRecordStore.add(record)
+        val saved = checkpointSerialization.serialized {
+            if (!bindingRecordStore.saveBinding(record)) return@serialized false
             val hasSelfProof = selfProofRecordStore.recordForProofId(proofId) != null
             proofRecordingBridge?.onProofSignatureStateChanged(proofId, hasSelfProof, true)
             onProofSignatureStateChanged?.invoke(proofId, hasSelfProof, true)
+            true
         }
+        if (!saved) return BindingCompletionResult.NotVerified
         bindingState = EventBindingState.Bound(record)
         pendingBindingMessage = null
         return BindingCompletionResult.Bound(record)
@@ -1631,6 +1634,7 @@ class EventJoinCoordinator internal constructor(
      * never [scanPhase]; recording keeps running untouched.
      */
     fun declineBinding() {
+        if (bindingState is EventBindingState.Bound) return
         pendingBindingMessage = null
         bindingState = currentRecordingSession()?.let { EventBindingState.PendingConnect(it) }
             ?: EventBindingState.None
