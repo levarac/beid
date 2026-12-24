@@ -606,6 +606,13 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       return
     }
 
+    // A closing is repeated when only its legacy signature was missing. The
+    // window keeps its first capture, with the time at which it closed.
+    guard !store.hasClosedWindow(id: id) else {
+      submitPendingOnNaturalTrigger()
+      return
+    }
+
     // Persist the close-window inputs before any registry lookup. A process
     // boundary or a failed definition fetch must not erase the only copy of
     // the RPID set and timing needed to reconstruct the Observation.
