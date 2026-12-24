@@ -9,11 +9,13 @@ import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.shared.report.UnsentWindowSubmission
 import org.levarac.parallax.submission.AcceptanceReceipt
+import org.levarac.parallax.submission.FailedSubmissionDisposition
 import org.levarac.parallax.submission.StoredObservationV1
 import org.levarac.parallax.submission.SubmissionClient
 import org.levarac.parallax.submission.SubmissionOperatorConfiguration
 import org.levarac.parallax.submission.SubmissionResult
 import org.levarac.parallax.submission.createSubmissionOperatorConfigurationWithOperatorId
+import org.levarac.parallax.submission.failedSubmissionDisposition
 import org.levarac.parallax.submission.restoreStoredObservation
 import org.levarac.parallax.submission.storedObservationDefinition
 
@@ -395,7 +397,10 @@ internal class WindowObservationSubmissionDrain(
     }
 
     private fun dispatchFailure(result: SubmissionResult, submission: UnsentWindowSubmission, windowId: String) {
-        if (result.isRetryable) {
+        // Without an answer the operator has refused nothing, so the report
+        // stays and waits (beid#783).
+        val disposition = failedSubmissionDisposition(result.isRetryable, result.statusCode, result.errorCode)
+        if (disposition == FailedSubmissionDisposition.RETRY) {
             logSubmissionOutcome("retry needed for window $windowId: ${result.errorCode}")
             waitAndContinue(submission.submissionKey)
         } else {

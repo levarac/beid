@@ -60,6 +60,12 @@ internal class StubOperatorServer(
     /** With [unavailable]: a POST is stored all the same, as when only its answer is lost. */
     @Volatile var storesWhileUnavailable = false
 
+    /** Closes every connection without an answer, as when the network is gone. Such requests are not counted. */
+    @Volatile var unreachable = false
+
+    /** Answers a POST with this status and stores nothing. */
+    @Volatile var refusesWithStatus: Int? = null
+
     val postCount: Int get() = synchronized(lock) { postCountValue }
     val getCount: Int get() = synchronized(lock) { getCountValue }
     val postBodies: List<ByteArray> get() = synchronized(lock) { postBodiesValue.toList() }
@@ -93,6 +99,7 @@ internal class StubOperatorServer(
 
     private fun handleConnection(socket: Socket) {
         socket.use {
+            if (unreachable) return
             val request = readRequest(it.getInputStream()) ?: return
             val output = it.getOutputStream()
             when {
@@ -112,6 +119,10 @@ internal class StubOperatorServer(
         }
         if (unavailable && !storesWhileUnavailable) {
             writeResponse(output, 503, ByteArray(0))
+            return
+        }
+        refusesWithStatus?.let {
+            writeResponse(output, it, ByteArray(0))
             return
         }
         val stored = restoreStoredObservation(request.body.toLowercaseHex())

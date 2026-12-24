@@ -22,7 +22,7 @@ import org.levarac.parallax.submission.createSubmissionOperatorConfiguration
 
 /**
  * beid#1118: while one operator is unavailable, reports for another one are
- * sent. The production accumulator and drain run against two local servers.
+ * sent. beid#783: a report that got no answer is sent again later. The production accumulator and drain run against two local servers.
  * Only the clock and the retry timer are fakes, so no test waits 30 seconds.
  */
 class SubmissionOperatorQueuesTest {
@@ -90,6 +90,49 @@ class SubmissionOperatorQueuesTest {
         waitUntil { accepted(FIRST) && accepted(SECOND) }
         assertEquals(listOf(observation(FIRST), observation(FIRST), observation(SECOND)), serverA.sent())
         assertEquals(1, serverA.getCount, "only the report that was posted before asks for a receipt")
+    }
+
+    /** Without network every report stays, and all of them are sent when the network is back. */
+    @Test
+    fun reportsWithoutAnAnswerAreSentOnceTheNetworkIsBack() {
+        serverA.unreachable = true
+        serverB.unreachable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + BACKOFF) }
+        phone.closeWindow(contextA)
+        phone.closeWindow(contextB)
+        waitUntil { waitingTimes() == listOf(START + BACKOFF, START + BACKOFF) && time.planned == 3 }
+
+        // The question for a receipt gets no answer either.
+        time.moveTo(START + BACKOFF)
+        waitUntil { waitingTimes() == listOf(START + 2 * BACKOFF, START + 2 * BACKOFF) && inFlightCount() == 0 }
+        waitUntil { time.pending == listOf(START + 2 * BACKOFF) }
+        assertEquals(listOf(null, null, null), listOf(FIRST, SECOND, THIRD).map(::stoppedBecause))
+
+        serverA.unreachable = false
+        serverB.unreachable = false
+        time.moveTo(START + 2 * BACKOFF)
+        waitUntil { accepted(FIRST) && accepted(SECOND) && accepted(THIRD) && inFlightCount() == 0 }
+        assertEquals(listOf(observation(FIRST), observation(SECOND)), serverA.sent())
+        assertEquals(listOf(observation(THIRD)), serverB.sent())
+        assertEquals(emptyList(), time.pending)
+    }
+
+    /** An answer that refuses the report is final, also one with the same error code as a missing answer. */
+    @Test
+    fun aRefusedReportIsNotSentAgain() {
+        serverA.refusesWithStatus = 400
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { stoppedBecause(FIRST) == "http_error" && inFlightCount() == 0 }
+
+        serverA.refusesWithStatus = null
+        phone.closeWindow(contextA)
+
+        waitUntil { accepted(SECOND) && inFlightCount() == 0 }
+        assertEquals(listOf(observation(FIRST), observation(SECOND)), serverA.sent())
+        assertEquals(0, time.planned, "nothing waits to be sent again")
     }
 
     @Test
@@ -482,6 +525,9 @@ class SubmissionOperatorQueuesTest {
 
     private fun accepted(windowId: String): Boolean =
         SubmissionRecordStore(submissionRecordFile).recordFor(windowId)?.acceptanceReceiptHex != null
+
+    private fun stoppedBecause(windowId: String): String? =
+        SubmissionRecordStore(submissionRecordFile).recordFor(windowId)?.terminalErrorCode
 
     private fun reportRows(): List<List<String>> =
         ledgerFile.readLines().map { it.split('\t') }.filter { it.first() == "report" }

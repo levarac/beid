@@ -5,10 +5,9 @@ import kotlin.math.pow
 
 /*
  * Resend rules for a stored Observation, moved from iOS
- * `ReportSubmissionRuntime.swift`. Only iOS calls them today. Android's
- * `WindowObservationSubmissionDrain` still applies its own fixed wait and
- * [SubmissionResult.isRetryable]; adopting these rules there changes Android
- * behavior and is left to a separate issue.
+ * `ReportSubmissionRuntime.swift`. Both apps call
+ * [failedSubmissionDisposition]. Only iOS uses the growing wait; Android's
+ * `WindowObservationSubmissionDrain` waits a fixed time.
  *
  * Scheduling, deadlines, per-operator state, random generation and persistence
  * stay native. The random factor is an input here.
