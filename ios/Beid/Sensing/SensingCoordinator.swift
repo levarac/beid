@@ -1418,15 +1418,6 @@ final class SensingCoordinator: ObservableObject {
   /// Runs the timer that closes a window whose five minutes are over
   /// (beid#1121).
   private let windowCloseScheduler: any ReportSubmissionRetryScheduler
-  /// How long after its five minutes a window closes by itself, the same as
-  /// on Android. Long enough for a detection that is still being delivered at
-  /// the boundary, and short against the 300 seconds before the end of the
-  /// event in which an operator no longer accepts an observation.
-  private static let windowCloseGraceMillis: Int64 = 30_000
-  /// The longest single wait before the clock is read again. A wait follows
-  /// neither a clock that is set forward nor the time the app is suspended,
-  /// so this is how late the closing can be after either.
-  private static let windowCloseLongestWaitMillis: Int64 = 30_000
   /// Policy-free, process-local redelivery of already-signed artifacts whose
   /// native durable write did not complete. Shared remains the sole owner of
   /// window/report status; this buffer stores no attempts, expiry, or backoff.
@@ -5439,34 +5430,38 @@ final class SensingCoordinator: ObservableObject {
     currentWindowLedgerOpened && currentWindowReporterRpid != nil
   }
 
-  /// Closes the current window `windowCloseGraceMillis` after its five
-  /// minutes, also when nothing more is sensed (beid#1121). The time comes
-  /// from the ENIN, so later detections do not move it. A window that a late
-  /// detection completes after that time closes the same time after that
-  /// detection.
+  /// Starts the timer that closes the current window, also when nothing more
+  /// is sensed (beid#1121). The shared `windowCloseWaitMillis` owns the closing
+  /// time and how long one wait is.
   private func startWindowCloseTimer(enin: Int) {
     guard let windowId = currentWindowId else { return }
     let windowEnd = (Int64(enin) + 1) * Int64(ClockPreflightController.barnardEngineEninSeconds) * 1_000
-    let closesAt = windowEnd + Self.windowCloseGraceMillis
-    let now = nearbyDiscoveryClock()
-    waitToCloseWindow(windowId, closesAt: now <= closesAt ? closesAt : now + Self.windowCloseGraceMillis)
+    waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: nearbyDiscoveryClock())
   }
 
   /// A timer is never cancelled. Every window has its own identifier, so one
   /// that finds another window, or none, ends without effect.
-  private func waitToCloseWindow(_ windowId: UUID, closesAt: Int64) {
-    let wait = min(closesAt - nearbyDiscoveryClock(), Self.windowCloseLongestWaitMillis)
-    _ = windowCloseScheduler.schedule(after: TimeInterval(max(0, wait)) / 1_000) { [weak self] in
+  private func waitToCloseWindow(_ windowId: UUID, windowEnd: Int64, completedAt: Int64) {
+    let wait = windowCloseWait(windowEnd: windowEnd, completedAt: completedAt)
+    _ = windowCloseScheduler.schedule(after: TimeInterval(wait) / 1_000) { [weak self] in
       guard let self, self.currentWindowId == windowId,
             let enin = self.currentWindowEnin, let eventCode = self.currentSessionEventCode
       else { return }
       // One wait can be shorter than the rest, and the clock can be set back.
-      guard self.nearbyDiscoveryClock() >= closesAt else {
-        self.waitToCloseWindow(windowId, closesAt: closesAt)
+      guard self.windowCloseWait(windowEnd: windowEnd, completedAt: completedAt) == 0 else {
+        self.waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: completedAt)
         return
       }
       self.closeWindow(enin: enin, eventCode: eventCode)
     }
+  }
+
+  private func windowCloseWait(windowEnd: Int64, completedAt: Int64) -> Int64 {
+    BeidSharedKit.report.windowCloseWaitMillis(
+      windowEndEpochMillis: windowEnd,
+      completedAtEpochMillis: completedAt,
+      nowEpochMillis: nearbyDiscoveryClock()
+    )
   }
 
   /// Closes whatever window is still open at explicit-stop time

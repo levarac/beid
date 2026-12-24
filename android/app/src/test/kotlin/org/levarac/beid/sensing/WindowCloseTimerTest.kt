@@ -128,6 +128,23 @@ class WindowCloseTimerTest {
         assertEquals(1, drainTriggers)
     }
 
+    /** The shared rule, as on iOS: exactly at the closing time is too late for it. */
+    @Test
+    fun anOwnIdThatArrivesExactlyAtTheClosingTimeMovesTheClosingByThirtySeconds() {
+        val accumulator = accumulator()
+        time.advance(60)
+        accumulator.observe(FIRST_ENIN, PEER_ONE, reporterRpid = null, recording = true)
+        time.advance(270)
+        accumulator.detect(FIRST_ENIN, PEER_TWO)
+
+        time.advance(29)
+        assertEquals(emptyList(), savedWindows())
+        time.advance(1)
+
+        assertEquals(listOf(FIRST_WINDOW), savedWindows())
+        assertTrue(closedAt(WINDOW_START + 360L) in signer.signed.single())
+    }
+
     @Test
     fun aWindowThatBecameReadyWithoutAnotherDetectionIsClosed() {
         joinContext = null
