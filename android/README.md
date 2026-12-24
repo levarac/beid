@@ -50,10 +50,10 @@ Gradle also needs to know where the Android SDK is. A fresh checkout has
 neither `ANDROID_HOME`/`ANDROID_SDK_ROOT` set nor an `android/local.properties`,
 so every task that touches the Android plugin — including
 `:app:testDebugUnitTest` and `:shared:testAndroidHostTest` — fails before
-running any test code with `SDK location not found`. Point it at a local SDK
-once, either by exporting `ANDROID_HOME` (a Homebrew
-`android-commandlinetools` install or Android Studio's bundled SDK both work)
-or by setting `sdk.dir` in `android/local.properties`, which is gitignored.
+running any test code with `SDK location not found`. Set `ANDROID_HOME` for
+each command (a Homebrew `android-commandlinetools` install or Android Studio's
+bundled SDK both work). `sdk.dir` in `android/local.properties` works too, but
+git ignores that file, so the next worktree fails in the same way.
 
 **This is a local-only step. CI never hits it** — GitHub-hosted
 `ubuntu-latest` runners ship a preinstalled Android SDK with `ANDROID_HOME`

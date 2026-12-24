@@ -6,9 +6,10 @@ from pathlib import Path
 AGENTS_MD = Path(__file__).resolve().parents[2] / "AGENTS.md"
 MAX_LINES = 120
 JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
-# A date, or the number of an issue or pull request. A color such as #000000
-# and a link to a heading such as guide.md#2 are neither.
-HISTORY = re.compile(r"\b20\d\d-\d\d-\d\d\b|(?<!\.md)#\d{1,5}\b")
+# A date, or the number of an issue or pull request. Links to a heading, such as
+# guide.md#2 or (#2), and six-digit colors are neither. A three-digit color looks
+# like an issue number, so write it with six digits.
+HISTORY = re.compile(r"\b20\d\d-\d\d-\d\d\b|(?<!\.md)(?<!\]\()#\d{1,5}\b")
 
 
 class AgentsMdTests(unittest.TestCase):
@@ -35,10 +36,11 @@ class AgentsMdTests(unittest.TestCase):
                              "rule into a check and delete the line.")
 
     def test_history_pattern(self):
-        for text in ("Since 2026-09-03 it holds.", "See #123.", "Fixed in beid#662."):
+        for text in ("Since 2026-09-03 it holds.", "See #123.", "Fixed in beid#662.", "A rule (#7)."):
             with self.subTest(text=text):
                 self.assertRegex(text, HISTORY)
-        for text in ("Use #000000.", "See [the step](guide.md#2).", "Write `Closes #N`."):
+        for text in ("Use #000000.", "See [the step](guide.md#2).", "See [below](#2).",
+                     "Write `Closes #N`."):
             with self.subTest(text=text):
                 self.assertNotRegex(text, HISTORY)
 

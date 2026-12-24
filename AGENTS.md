@@ -19,7 +19,7 @@ Before you move behavior into `shared/`, read [`docs/kmp-shared-foundation.md`](
 - Ask whether it would be a bug if iPhone and Android gave different answers. If so, the decision belongs in `shared/`, and both apps call it. If Swift and Kotlin still have a branch each for the same outcome, the decision has not moved.
 - The apps keep the effects: screens and wording, Bluetooth, permissions, keys and signing, file writes.
 - A decision gets the time and any random value as an input, so the same input gives the same answer on both.
-- Requests to the registry and to the operator are part of `shared/`. Only the HTTP client differs, in `iosMain` and `androidMain`.
+- Looking up an event in the registry and sending a report are part of `shared/`, including their requests. Only the HTTP client differs, in `iosMain` and `androidMain`.
 - KMP-001: both apps build `shared/` from the same checkout. It is never published, so there is no version to match.
 - KMP-002: Barnard stays native and owns the radio, its keys and its messages. `shared/` may check that a value is present and has the right length, but not repeat Barnard's own checks. That would be a second implementation of them.
 - KMP-003: how nearby events are ranked can be shared. Which one is chosen, and joining it, stays native.
@@ -40,7 +40,8 @@ A pull request that adds or moves a feature changes both apps, or its descriptio
 - Run every Gradle task from `android/`, including the tests of `shared/` for iOS targets.
 - Get the JDK, 17 or 21, from `scripts/resolve_kmp_java_home.sh`. Java 25 breaks the build, and the error differs from machine to machine.
 - After a change to `ios/project.yml`, run `scripts/xcodegen_generate_checked.sh`, not `xcodegen`. An XcodeGen that lacks its `SettingPresets` folder writes a broken project and still exits 0.
-- If `simctl` or `xcodebuild` is missing, set `DEVELOPER_DIR` for your command. `sudo xcode-select -s` changes every other checkout and session on the machine.
+- If `simctl` or `xcodebuild` is missing, set `DEVELOPER_DIR` for your command. Do not run `sudo xcode-select -s`: it changes every other checkout and session on the machine.
+- A new worktree has no `android/local.properties`. If Gradle stops with `SDK location not found`, set `ANDROID_HOME` for your command.
 - Name a simulator by its UDID; `scripts/run_local_tests.py` asks for one. Several can share a name, and a generic destination can also build for x86_64 and then fail at the link step.
 - Run every test class that covers a file you changed. Choose single tests only for code you did not touch.
 - `scripts/run_local_tests.py` runs the tests and shows only what matters. Exit 0 together with a warning, such as `NO-SOURCE` or no tests, is not a pass.
@@ -60,9 +61,9 @@ A pull request that adds or moves a feature changes both apps, or its descriptio
 ## Pull requests and CI
 
 - A green `iOS simulator` check can mean that the tests ran, that the app was only built, or that nothing ran. The summary of the run says which. Only the first one is a test result. [`docs/delivery-ci.md`](docs/delivery-ci.md) has the rules.
-- A green suite says that the tests that exist passed, not that the behavior is right. If you add a guard, also add a test that fails when the guard fires where it should not.
+- A green check says that the tests it selected passed, not that the behavior is right. If you add a guard, also add a test that fails when the guard fires where it should not.
 - Changes reach `main` through the merge queue, as merge commits. The label `ci:full-ui` requests the full iOS run before that.
-- `Closes #N` closes the issue only if it is in the description when the pull request merges into `main`. For any other base, link the issue in its Development sidebar, and close it by hand with the evidence after the merge. A mention is not a link: read `closingIssuesReferences` before the merge.
+- `Closes #N`, in the description or in a commit message, closes the issue when the change reaches `main`, and not when it reaches another branch. For another base, link the issue in its Development sidebar, and close it by hand with the evidence after the merge. Before a merge, read `closingIssuesReferences` and the commit messages: a mention is not a link, and a link added after the merge closes nothing.
 - Write issues, pull requests, commits and new docs in English.
 
 ## Where to read on

@@ -3198,7 +3198,7 @@ Enforcement layers:
    "lint-level + review-level" on either platform, and it must not be
    described that way: this repository's independent-review gate is
    currently **suspended repo-wide**
-   ([`docs/review-gate-suspended.md`](docs/review-gate-suspended.md)) — a PR enters the merge queue once its checks are green, with no
+   ([`docs/review-gate-suspended.md`](docs/review-gate-suspended.md)) — a PR can enter the merge queue once its required checks are green, with no
    independently dispatched reviewer required, on *either* platform.
    Stated plainly, per platform:
    - **iOS**: `scripts/lint.sh` (SwiftLint, items 1–4 and 8's cap) runs in
