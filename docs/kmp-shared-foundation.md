@@ -134,7 +134,7 @@ shared/
 - report envelope / bundle の canonical byte layout の決定（facilitator spec が唯一の正本）
 - SwiftUI / Compose の画面、navigation、platform 文言
 
-effect は native が実行します。たとえば reducer が `PersistWindow` や `SubmitReport` を返し、native adapter が保存・送信し、その結果を `PersistSucceeded` / `SubmitFailed` として reducer へ戻します。shared から OS API を直接呼びません。
+effect は native が実行します。たとえば reducer が `PersistWindow` を返し、native adapter が保存し、その結果を `PersistSucceeded` として reducer へ戻します。registry と operator への HTTP request は `shared/` が送り、HTTP client だけを `iosMain` / `androidMain` に置きます。`commonMain` から OS API を直接呼びません。
 
 署名も同じ分離です。shared が canonical to-be-signed payload と digest を作り、signer port へ digest だけを渡します。native は key を取得して署名を実行し、signature result を shared へ戻します。native が payload layout や digest preimage を手組みしません。beid#88 のように作成側と verifier の byte layout がずれる事故を、この境界で防ぎます。
 
@@ -348,7 +348,7 @@ source を先に開くと、reader は既に知った答えの確認資料とし
 
 ### path filter
 
-current PR CI の job set と lane 分担は [`docs/delivery-ci.md` の PR CI contract](delivery-ci.md#pr-ci) を正本とし、ここでは複製しません。path 上の要点は、`shared/**`、`android/settings.gradle.kts`、Gradle wrapper/plugin version、JDK selector の変更が module build の前提を変えることです。repository の GitHub Actions workflow は PR に path filter を設けていません。Xcode Cloud の自動 PR workflow でも `shared/**` は start condition の対象ですが、無言で欠落する既知事象があるため、実際に exact head に存在することまで確認します。
+current PR CI の job set と lane 分担は [`docs/delivery-ci.md` の PR CI contract](delivery-ci.md#pr-ci) を正本とし、ここでは複製しません。path 上の要点は、`shared/**`、`android/settings.gradle.kts`、Gradle wrapper/plugin version、JDK selector の変更が module build の前提を変えることです。repository の GitHub Actions workflow は PR に path filter を設けていません。
 
 ## 7. build 成功を報告する時の証拠
 
@@ -383,7 +383,7 @@ JAVA_HOME="$(../scripts/resolve_kmp_java_home.sh)" \
 cd ..
 ```
 
-最終的な merge gate は clean checkout の hosted-Ubuntu CI と Xcode Cloud に置きます。PR CI は `refs/pull/<N>/merge` の merge ref を build し、実際に着地する tree を検証します。報告は `CI green on <exact head SHA>, run <run id>` の形にし、PR checks の集約表示ではなく SHA で filter した run を確認します。集約表示は古い attempt を見せる場合があるためです。
+最終的な merge gate は GitHub Actions の PR CI と merge queue に置きます。PR CI は PR の head を、merge queue は実際に着地する tree を検証します。報告は `CI green on <exact head SHA>, run <run id>` の形にし、PR checks の集約表示ではなく SHA で filter した run を確認します。集約表示は古い attempt を見せる場合があるためです。
 
 Gradle cache があっても構いませんが、source checkout、dependency graph、local substitution が曖昧な build を証拠にしません。
 
@@ -478,16 +478,14 @@ source branch で通った結果を destination branch の証拠として使い�
 - [ ] native adapter に判断が残っていない
 - [ ] report の署名対象 payload と digest は shared が facilitator spec に従って作り、native signer は digest だけを受け取る
 - [ ] 相互確認数、window / time-band 集計、Contributor Proof 数値、anchor edge は shared output であり、native は表示だけを行う
-- [ ] HTTP transport は `iosMain` / `androidMain` に、返却 bytes の decode / validation は `commonMain` に分かれている
+- [ ] registry と operator への HTTP client は `iosMain` / `androidMain` に、返却 bytes の decode / validation は `commonMain` に分かれている
 - [ ] ledger snapshot codec は shared、保存場所と atomic write は native に分かれている
 - [ ] Barnard-shaped code を shared に置かず、境界確認を null / length / container shape に限定して semantic re-check を重複させていない
 - [ ] candidate scoring を含める場合、Issue #100 担当者の interface ACK が記録され、adoption / presentation を移していない
 - [ ] OS / wallet / storage engine の責務を shared に移していない
 - [ ] Android host test と app build が clean checkout で通り、期待した test task が `NO-SOURCE` でなく test 件数を記録した
 - [ ] 変更した各 file を覆う full covering suite を実行した。個別 test だけに絞った場合は、その下の code を変更していないことを確認した
-- [ ] Xcode Cloud が fresh Swift Export から app/test を build した
-- [ ] 自動 Xcode Cloud workflow では exact head SHA に iOS check が存在し、green であることを確認した。manual workflow なら exact head を対象に起動した run を記録した
-- [ ] PR を開いた後、repository maintainer が割り当てた独立 reviewer が gate を実施した。作者は reviewer を選定・手配せず、maker-arranged review は self-check として別に記録した
+- [ ] iOS の app と test を fresh Swift Export から build した。`iOS simulator` check で test が動いたか、build だけかは run の summary で確かめた
 - [ ] exact head SHA と SHA-filtered CI run ID を記録した
 - [ ] published dependency を変更した場合、resolved version と取得経路を記録した
 - [ ] squash merge 済みの commit を履歴に含む branch を rebase した場合、rebase 後の 4 点をすべて確認した

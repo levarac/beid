@@ -363,11 +363,8 @@ other build inputs can change the iOS/shared build graph. Shared and
 iOS/native Swift paths remain outside the configured set.
 
 **This section is the source of truth for what has actually been measured about
-`DO_NOT_START_IF_ALL_FILES_MATCH`.** The *rule* for citing that behaviour in a
-merge record lives in the [PR CI / review-gate carve-out](review-gate-suspended.md),
-which points here rather than restating the evidence. Rule and evidence are
-split because the rule is read on every merge and should stay short, while the
-evidence accretes an entry per observation.
+`DO_NOT_START_IF_ALL_FILES_MATCH`.** The PR workflow itself is paused. The
+rules in force for a merge are in the [PR CI contract](delivery-ci.md#pr-ci).
 
 The 2026-09-22 readback is configuration/predicate evidence only. No Xcode
 Cloud run was triggered, so it does not demonstrate runtime no-run behaviour
@@ -500,11 +497,10 @@ scheme:
 
 The other two workflows:
 
-- **PR Build & Test** (id `a465d6ac-e3b5-4fe0-b586-db7285435990`) — the PR
-  CI gate: build + test on pull requests targeting `main` (created
-  2026-07-27; CI required, GitHub branch protection does not require an
-  approving review). That repository setting does not waive the separate
-  independent KMP review gate documented in `AGENTS.md`. Its start condition
+- **PR Build & Test** (id `a465d6ac-e3b5-4fe0-b586-db7285435990`) — paused.
+  It was the PR CI gate: build + test on pull requests targeting `main`
+  (created 2026-07-27). GitHub Actions has taken over this gate; see the
+  [PR CI contract](delivery-ci.md#pr-ci). Its start condition
   carries a files-and-folders rule
   intended to read `DO_NOT_START_IF_ALL_FILES_MATCH` with matchers
   `docs/` (directory), `.github/` (directory), and `md` (file extension),
@@ -564,13 +560,8 @@ The other two workflows:
   make (that a misconfiguration "can waste compute but never silently skip
   CI for a code change"). That claim was an assumption about ASC's matcher
   semantics, never tested in the code-only direction. It has now been
-  tested and it is false. Per `AGENTS.md`, ASC is the source of truth over
-  this doc — the fix belongs in the ASC GUI, not here.
-
-  **Until it is fixed**, a code-only PR's green Ubuntu checks prove only the
-  hosted jobs named in the repository's authoritative
-  [PR CI contract](delivery-ci.md#pr-ci). They do not prove that anything was
-  built or tested on macOS. Tracked as gh#93.
+  tested and it is false. ASC is the source of truth over this doc — the fix
+  belongs in the ASC GUI, not here. Tracked as gh#93.
 - **Default** — the leftover initial-setup workflow. Disable-or-delete
   candidate; kept only until the maintainer rules on it.
 

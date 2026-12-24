@@ -570,10 +570,8 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   concurrent full macOS suites; it does not serialize jobs within a run. Pull
   requests enter the queue instead of being merged directly. See [GitHub's merge
   queue settings](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
-- GitHub branch protection は approving review を merge 条件にしない。
-  これは 2026-07-27 のオーナー判断による repository setting であり、
-  上の KMP review gate を免除しない。KMP の independent review は作業上の
-  gate、GitHub の approving review は merge button の設定で、別の条件である。
+- GitHub does not require an approving review, and the independent review of KMP
+  changes is [suspended](review-gate-suspended.md).
 
 ### Offline report for saved full UI shards
 
