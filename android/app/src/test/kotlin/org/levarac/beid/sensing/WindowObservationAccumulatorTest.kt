@@ -39,13 +39,16 @@ class WindowObservationAccumulatorTest {
             observationDirectory = observations, nowEpochSeconds = { 1_800_000_000.75 },
             newWindowId = sequenceIds(), onWindowClosed = { error("No durable ledger close") },
         )
+        val beforeOpen = ledgerFile.readBytes()
         val writer = launch()
         writer.observe(6_000_000, RPID_ONE, REPORTER_RPID, recording = true)
         writer.observe(6_000_000, RPID_TWO, REPORTER_RPID, recording = true)
         val beforeClose = ledgerFile.readBytes()
         // The open case must leave the revision alone. The close case must use the last one.
         assertEquals("revision\t${Long.MAX_VALUE - 1}", beforeClose.decodeToString().lineSequence().elementAt(1))
+        if (revision == Long.MAX_VALUE - 1) assertContentEquals(beforeOpen, beforeClose)
         writer.close()
+        assertContentEquals(beforeClose, ledgerFile.readBytes())
         val artifact = observations.listFiles().orEmpty().single()
         val bytes = artifact.readBytes()
         assertNotNull(restoreStoredObservation(bytes.toHex()))
