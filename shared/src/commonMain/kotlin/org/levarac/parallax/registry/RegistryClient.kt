@@ -29,6 +29,8 @@ public class EventDefinitionResolution internal constructor(
     public val definitionHashHex: String?,
     public val errorCode: String?,
     public val errorMessage: String?,
+    /** Coverage for recording only. Never substitutes for a signing or join definition. */
+    public val recordingValidUntil: Long? = context?.validUntil?.value,
 )
 
 /**
@@ -181,6 +183,7 @@ public class RegistryClient internal constructor(
                     // The cache key names the newest record, which is not the
                     // selected one once the next period is registered.
                     definitionHashHex = context.definitionHashHex,
+                    recordingValidUntil = recordingPeriodEnd(record.validUntil, result.context.definitions),
                     errorCode = null,
                     errorMessage = null,
                 )

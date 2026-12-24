@@ -60,6 +60,26 @@ class DefinitionSelectionTest {
         assertNull(DefinitionSelection.select(context, 105L))
     }
 
+    @Test
+    fun recordingFollowsOnlyPeriodsCoveringTheNextSecond() {
+        fun end(vararg periods: Pair<Long, Long>): Long {
+            val context = twoDefinitionContext()
+            val selected = assertNotNull(definitionForUseTime(context, 105L))
+            val records = periods.mapIndexed { index, (from, until) ->
+                RegistryDefinitionRecord(index + 2L, "", "", from, until, 90L)
+            }
+            return recordingPeriodEnd(selected.validUntil, records)
+        }
+
+        assertEquals(110L, end())
+        assertEquals(130L, end(111L to 130L))
+        assertEquals(130L, end(105L to 130L))
+        assertEquals(110L, end(112L to 130L))
+        assertEquals(150L, end(111L to 130L, 131L to 150L, 152L to 200L))
+        assertEquals(110L, end(111L to 108L))
+        assertEquals(Long.MAX_VALUE, end(111L to Long.MAX_VALUE, 0L to 112L))
+    }
+
     private fun deployedContext(): RegistryEventContext =
         RegistryCborCodec.decode(DEPLOYED_ANVIL_CODEC_CBOR_HEX.codecHexToByteArray())
 
