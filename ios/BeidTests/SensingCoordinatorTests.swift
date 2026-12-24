@@ -970,6 +970,38 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertTrue(presentation.cards.isEmpty)
   }
 
+  func testNearbyTapRefreshesCoverageSinceDiscoveryBeforeAnOfflineWake() async throws {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    let joined: Int64 = 1_800_000_000
+    var now = joined
+    let store = makeNearbyDiscoveryStore(
+      observedAtEpochMillis: joined * 1_000, validFromEpochSeconds: joined - 300,
+      validUntilEpochSeconds: joined + 600
+    )
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: "0x" + nearbyVectorEventIdHex, nowEpochSeconds: joined
+    ))
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine, eventJoinRegistry: registry,
+      nearbyDiscoveryStore: store, nearbyDiscoveryClock: { now * 1_000 }
+    )
+    coordinator.useDemoEventMode = false
+    coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+    XCTAssertEqual(registry.requestedEventIdHexes, [nearbyVectorEventIdHex])
+    await Task.yield()
+    registry.answer = .readFails(errorCode: nil)
+    now = joined + 601
+    coordinator.reconcileRecordingPeriod()
+    XCTAssertEqual(coordinator.phase, .sensing)
+    now = joined + 86_401
+    coordinator.reconcileRecordingPeriod()
+    XCTAssertEqual(coordinator.phase, .idle)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
+  }
+
   func testNearbyAdmissionEndsAfterTheLastRegisteredSecondEvenInSilence() async throws {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted

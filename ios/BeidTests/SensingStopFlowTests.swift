@@ -282,6 +282,32 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertFalse(fixture.app.periodEndedWithoutRecord)
   }
 
+  func testWakeBeforeRadioCallbacksDrainsAllInPeriodSamplesAndRejectsTheNextSecond() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    for (instant, device) in [(last - 90, 0), (last, 1), (last + 1, 2)] {
+      fixture.sensing.enqueueRadioDetection { sensing in
+        let enin = Int(instant / 300)
+        sensing.receiveRadioDetection(
+          enin: enin, rpid: DetectionFixture.rotatingRpid(device: device, enin: enin),
+          detectedDisplayId: DetectionFixture.displayId(device: device),
+          reporterRpid: nil, rssi: -60, observedAt: Date(timeIntervalSince1970: Double(instant))
+        )
+      }
+    }
+    // No suspension above: the foreground callback beats every queued hop.
+    fixture.clock.millis = (last + 60) * 1_000
+    fixture.sensing.reconcileRecordingPeriod()
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertTrue(saved.periodEnded)
+    XCTAssertEqual(saved.detectedDeviceCount, 2)
+    XCTAssertEqual(saved.firstSightingAt, Date(timeIntervalSince1970: Double(last - 90)))
+    XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(last)))
+    await Task.yield()
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+    XCTAssertEqual(fixture.engine.leaveJoinedEventCallCount, 1)
+  }
+
   func testDelayedInPeriodDetectionIsCountedBeforeClosingAndPendingStopCannotRepeatIt() async throws {
     let fixture = try await registeredFixture()
     let last = fixture.clock.last

@@ -413,6 +413,12 @@ final class SensingCoordinator: ObservableObject {
   private var periodRead: (any EventIdentityVerificationRequest)?
   private var periodReadID: UUID?
   private var replayingDetections = false
+  private var stoppedAtExpiry = false
+  // Keep the callbacks waiting for their MainActor hop available to a wake
+  // that runs first. Never call the engine or a callback under this lock.
+  private nonisolated let pendingDetections = OSAllocatedUnfairLock(
+    initialState: [@MainActor @Sendable (SensingCoordinator) -> Void]()
+  )
   /// Stable display IDs actually resolved during this live session. The radar
   /// needs the IDs even before a usable RSSI arrives; neither this set nor
   /// signal strength is persisted. All peers remain detected-only until a
@@ -2036,7 +2042,11 @@ final class SensingCoordinator: ObservableObject {
     }
     engine.onEvent = { [weak self] event in
       guard let self else { return }
-      Task { @MainActor in self.handle(event) }
+      if case .detection = event {
+        self.enqueueRadioDetection { $0.handle(event) }
+      } else {
+        Task { @MainActor in self.handle(event) }
+      }
     }
     reconcileSigningKeyChangeAcknowledgements()
     self.reportSubmissionRuntime?.onFirstUploadNoticeRequired = { [weak self] in
@@ -2104,6 +2114,30 @@ final class SensingCoordinator: ObservableObject {
       }
       relayControl.setParticipantRelayVerifier(nil)
     }
+  }
+
+  nonisolated func enqueueRadioDetection(_ receive: @escaping @MainActor @Sendable (SensingCoordinator) -> Void) {
+    let needsDrain = pendingDetections.withLock { queue in
+      queue.append(receive)
+      return queue.count == 1
+    }
+    if needsDrain {
+      Task { @MainActor [weak self] in self?.drainRadioDetections() }
+    }
+  }
+
+  private func drainRadioDetections() {
+    guard !replayingDetections else { return }
+    replayingDetections = true
+    if recordingPeriodHasEnded { stopRadioAtExpiry() }
+    let batch = pendingDetections.withLock { queue in
+      let pending = queue
+      queue.removeAll()
+      return pending
+    }
+    for receive in batch { receive(self) }
+    replayingDetections = false
+    finishExpiredRecording()
   }
 
   private func handle(_ event: BarnardEvent) {
@@ -3015,6 +3049,7 @@ final class SensingCoordinator: ObservableObject {
   /// whichever manual or nearby join code is current.
   func leaveEvent() {
     clearRecordingPeriod()
+    pendingDetections.withLock { $0.removeAll() }
     firstUploadNoticeDeferredForSession = false
     sensingNavigationRequestID = nil
     if joinedEventCode != nil { recordDiagnostic(.lifecycle(.left)) }
@@ -3414,14 +3449,16 @@ final class SensingCoordinator: ObservableObject {
       // would otherwise close the gate that was just opened.
       relayGateEventIdHex = context.eventIdHex
       startParticipantRelay()
-      reconcileRecordingPeriod()
+      // Nearby discovery can precede the tap by minutes. Keep its verified
+      // coverage while checking for any newly registered continuation.
+      reconcileRecordingPeriod(refreshAtJoin: context.definition == nil)
     case .refuse(let refusal, let message, let reasonKey):
       refuseJoin(refusal, message, reasonKey: reasonKey)
     }
   }
 
   var recordingPeriodHasEnded: Bool {
-    recordingPeriod?.hasEnded(now: nearbyDiscoveryNowEpochSeconds) == true
+    recordingPeriod != nil && (stoppedAtExpiry || recordingPeriod?.hasEnded(now: nearbyDiscoveryNowEpochSeconds) == true)
   }
 
   private func clearRecordingPeriod() {
@@ -3433,8 +3470,20 @@ final class SensingCoordinator: ObservableObject {
     periodRead = nil
   }
 
+  private func stopRadioAtExpiry() {
+    guard !stoppedAtExpiry else { return }
+    stoppedAtExpiry = true
+    engine.stopAutomaticOperation()
+  }
+
   private func finishExpiredRecording() {
     guard recordingPeriodHasEnded else { return }
+    stopRadioAtExpiry()
+    guard !isLedgerLoading && !replayingDetections else { return }
+    if pendingDetections.withLock({ !$0.isEmpty }) {
+      drainRadioDetections()
+      return
+    }
     // Consume before callbacks. A pending Stop and the timer share one
     // finalization, even when a store publishes a change synchronously.
     clearRecordingPeriod()
@@ -3454,11 +3503,11 @@ final class SensingCoordinator: ObservableObject {
 
   /// Called after admission and on wake. There is never a network wait at
   /// expiry. Even a read for the same event cannot outlive this admission.
-  func reconcileRecordingPeriod() {
+  func reconcileRecordingPeriod(refreshAtJoin: Bool = false) {
     guard let period = recordingPeriod else { return }
     guard !recordingPeriodHasEnded else { finishExpiredRecording(); return }
     let lookAhead = nearbyDiscoveryNowEpochSeconds >= period.refreshAt
-    if lookAhead, let registry = eventJoinRegistry {
+    if lookAhead || refreshAtJoin, let registry = eventJoinRegistry {
       periodRead?.cancel()
       let id = UUID()
       periodReadID = id
@@ -3483,9 +3532,9 @@ final class SensingCoordinator: ObservableObject {
   private func schedulePeriodWake(_ period: BeidSharedKit.sensing.RecordingPeriod, lookAhead: Bool) {
     periodWake?.cancel()
     let next = Self.firstEpochMillisAfter(lookAhead ? period.validUntil : period.refreshAt - 1)
-    let millis = max(0, next - nearbyDiscoveryClock())
     periodWake = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .milliseconds(millis))
+      guard !Task.isCancelled, let now = self?.nearbyDiscoveryClock() else { return }
+      if next > now { try? await Task.sleep(for: .milliseconds(next - now)) }
       guard !Task.isCancelled else { return }
       self?.reconcileRecordingPeriod()
     }
@@ -3672,7 +3721,7 @@ final class SensingCoordinator: ObservableObject {
     clearNearbyEventDiscovery()
     if stopEngine {
       discoveryOnlyScanOwned = false
-      engine.stopAutomaticOperation()
+      if !stoppedAtExpiry { engine.stopAutomaticOperation() }
       // An explicit Stop ends Barnard participation, not only scan/advertise.
       // Keep the selected code and canonical id locally so the user can rejoin
       // the same event without typing it again. Reset's `stopEngine: false`
@@ -3687,7 +3736,11 @@ final class SensingCoordinator: ObservableObject {
   }
 
   private func resetSessionState(keepingNavigationRequest: Bool = false, keepingPeriod: Bool = false) {
-    if !keepingPeriod { clearRecordingPeriod() }
+    if !keepingPeriod {
+      clearRecordingPeriod()
+      stoppedAtExpiry = false
+      pendingDetections.withLock { $0.removeAll() }
+    }
     detectionSpan = nil
     if !keepingNavigationRequest { sensingNavigationRequestID = nil }
     homeStandbyDiscoveryRequested = false
