@@ -11,6 +11,7 @@ struct EventDetailView: View {
   @StateObject private var sendingChoice = JoinObservationChoice()
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.onPersonUsesRecord) private var onPersonUsesRecord
   @ObservedObject private var sensing: SensingCoordinator
   @ObservedObject private var proofStore: ProofStore
   @ObservedObject private var submissionStore: ReportSubmissionStore
@@ -69,6 +70,8 @@ struct EventDetailView: View {
       if let eventCode {
         ToolbarItem(placement: .topBarTrailing) {
           Button("Rejoin", systemImage: "arrow.clockwise") {
+            // This page owns the sheet, so it must be the person's first.
+            onPersonUsesRecord()
             sendingChoice.ask(sensing) {
               Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: eventCode) }
             }
@@ -128,6 +131,7 @@ struct EventDetailView: View {
       : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
     return NavigationLink {
       ObservationDetailView(proof: proof, sessionNumber: index, aggregate: aggregate, showsSessionRecordLink: true)
+        .onAppear(perform: onPersonUsesRecord)
     } label: {
       HStack(spacing: DS.Space.m) {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -195,7 +199,7 @@ struct EventDetailView: View {
           .padding(.bottom, DS.Space.s)
         hairline
         NavigationLink {
-          ItemDetailView(proof: anchor)
+          ItemDetailView(proof: anchor).onAppear(perform: onPersonUsesRecord)
         } label: {
           HStack(spacing: DS.Space.m) {
             RecordSigilSlot(input: sensing.sigilInput(forProofId: anchor.id), placement: .eventDetailRow, isDeviceRecord: true)

@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import Combine
+#if DEBUG && targetEnvironment(simulator)
+import notify
+#endif
 import SwiftUI
 import UIKit
 
@@ -376,14 +379,45 @@ private final class SavedVenueFlowFixture: VenueBundleVerifying, VenueSignedCont
     bundleDigestHex: String(repeating: "b", count: 64)
   )
   var onState: ((VenueRadioUpdate) -> Void)?
+  private var registryIsReachable = true
+  /// The refresh that follows Start finds a pack that cannot be saved.
+  private let refreshIsNotSaved = ProcessInfo.processInfo.arguments.contains("-beid-venue-refresh-not-saved")
+
+  /// Problems that a UI test sends while the broadcast runs.
+  private func listenForProblems() {
+    for name in ["radio-off", "registry-off", "registry-on"] {
+      var token: Int32 = 0
+      _ = notify_register_dispatch("org.levarac.beid.ui-test.venue.\(name)", &token, .main) { [weak self] _ in
+        MainActor.assumeIsolated {
+          switch name {
+          case "radio-off": self?.onState?(VenueRadioUpdate(state: .failed, failure: .bluetoothUnavailable)!)
+          case "registry-off": self?.registryIsReachable = false
+          default: self?.registryIsReachable = true
+          }
+        }
+      }
+    }
+  }
 
   static func makeTools(store: VenuePublicArtifactStore) -> OrganizerToolsObjects {
     let fixture = SavedVenueFlowFixture()
+    fixture.listenForProblems()
     let now = Date()
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var refreshSource: VenueRefreshSource?
+    var store = store
+    if fixture.refreshIsNotSaved {
+      let source = URL(string: "https://venue.example/pack")!
+      refreshSource = .paired(bundle: source, handoff: source)
+      try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      store = VenuePublicArtifactStore(fileURL: folder.appendingPathComponent("artifact.json"))
+    }
     store.store(VenuePublicArtifactRecord(
       bundleBytes: fixture.artifact.bundleBytes, handoffBytes: fixture.artifact.handoffBytes,
-      sourceDescription: "Simulator fixture", storedAt: now
+      sourceDescription: "Simulator fixture", storedAt: now, refreshSource: refreshSource
     ))
+    // Every later save fails without its folder.
+    if fixture.refreshIsNotSaved { try? FileManager.default.removeItem(at: folder) }
     return OrganizerToolsObjects(store: store) { store in
       VenueSignedServingViewModel(
         verifier: fixture, broadcasting: fixture, acquisition: fixture, store: store,
@@ -396,15 +430,23 @@ private final class SavedVenueFlowFixture: VenueBundleVerifying, VenueSignedCont
     guard bundleBytes == artifact.bundleBytes, handoffBytes == artifact.handoffBytes else {
       return .rejected(.malformedOrOutOfBounds)
     }
-    return .imported(VenueServingContractTestFactory.imported(identity: identity, publicArtifact: artifact))
+    // A pack that ends within a minute is refreshed as soon as it is on the radio.
+    return .imported(VenueImportedBundle(
+      identity: identity, publicArtifact: artifact,
+      broadcastUntilUnixSeconds: refreshIsNotSaved ? Int64(Date().timeIntervalSince1970) + 60 : nil
+    ))
   }
 
   func evaluate(_ imported: VenueImportedBundle, clock: VenueClockReading) async -> VenueServingDecision {
     guard case .available(let now) = clock else {
       return .blocked(VenueServingRejection(reason: .clockUnavailable)!)
     }
+    guard registryIsReachable else { return .blocked(VenueServingRejection(reason: .registryUnavailable)!) }
+    let hasLongName = ProcessInfo.processInfo.arguments.contains("-beid-venue-long-name")
     return .permitted(VenueServingContractTestFactory.permit(
-      identity: imported.identity, container: Data([3]), displayName: "Simulator Venue Event",
+      identity: imported.identity, container: Data([3]),
+      displayName: hasLongName
+        ? "International Community Gathering and Open Technology Festival of Greater Tokyo 2026" : "Simulator Venue Event",
       payloadDigestHex: "fixture", currentEnin: 1, startAtUnixSeconds: now, stopAtUnixSeconds: now + 300
     ))
   }
@@ -427,6 +469,7 @@ private final class SavedVenueFlowFixture: VenueBundleVerifying, VenueSignedCont
   }
 
   func acquire(bundleSource: URL, handoffSource: URL) async throws -> VenuePublicArtifact {
+    if refreshIsNotSaved { return artifact }
     throw VenueAcquisitionFailure.transportFailure
   }
 

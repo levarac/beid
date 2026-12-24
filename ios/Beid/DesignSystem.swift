@@ -11,7 +11,194 @@ enum BeidDesign {
   }
 }
 
+/// The rule of `BeidFootedScroll`, free of any view so a test can pin it. All
+/// heights are in points and measured on the content and the footer
+/// themselves, never on the placement this rule returns, so the answer depends
+/// on one direction only: content and footer in, placement out.
+enum BeidFootedScrollRule {
+  /// Offsets from the top of the available area.
+  struct Placement: Equatable {
+    /// Top of the scrolling content, margin included; it may lie above the area
+    /// by no more than the margin it leaves out, never above the area itself.
+    let contentY: CGFloat
+    /// Top of the footer.
+    let footerY: CGFloat
+  }
+
+  /// The placement that stands the last text and the button `gap` apart as one
+  /// group centered in `availableHeight`, or nil when they do not fit. The
+  /// content's own bottom margin is replaced by `gap`; its top margin and the
+  /// footer's bottom margin stay as real space. The group needs
+  /// `contentHeight - contentBottomMargin + gap + footerHeight`. A group that
+  /// cannot be centered keeps both margins and sits as near the middle as that
+  /// allows.
+  static func groupPlacement(
+    contentHeight: CGFloat, footerHeight: CGFloat, availableHeight: CGFloat,
+    contentTopMargin: CGFloat, contentBottomMargin: CGFloat, footerBottomMargin: CGFloat, gap: CGFloat
+  ) -> Placement? {
+    let visibleContent = contentHeight - contentTopMargin - contentBottomMargin
+    let group = visibleContent + gap + footerHeight - footerBottomMargin
+    guard group + contentTopMargin + footerBottomMargin <= availableHeight else { return nil }
+    let free = availableHeight - group
+    let top = min(max(free / 2, contentTopMargin), free - footerBottomMargin)
+    return Placement(contentY: top - contentTopMargin, footerY: top + visibleContent + gap)
+  }
+}
+
+/// Scrolling content above one footer action, with one rule for where the
+/// footer stands (DESIGN.md §7, beid#1161). In a regular-width window, when the
+/// content and the footer fit without scrolling, they stand together as one
+/// group centered from top to bottom. Otherwise (compact width, large text or a
+/// short window) the footer is fixed at the bottom edge and the content scrolls
+/// above it exactly as before. Welcome (`FlatOnboardingPage`) and Bluetooth
+/// denied (`BeidScreen`) are the screens that use it.
+///
+/// The scroll view and the footer are the same two views in both states, so a
+/// resize across the threshold keeps the button's identity, focus and action,
+/// and the text stays before the button in the accessibility order. The
+/// content's height is measured on a hidden copy of the content, which depends
+/// on the width only, not on the scroll view or on where anything is placed:
+/// that is why the choice cannot flip back and forth. The content is therefore
+/// built twice and must not hold state or run effects.
+struct BeidFootedScroll<Content: View, Footer: View>: View {
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+  private let centersShortContent: Bool
+  private let hidesScrollIndicators: Bool
+  private let spacing: CGFloat
+  private let gap: CGFloat
+  private let contentTopMargin: CGFloat
+  private let contentBottomMargin: CGFloat
+  private let footerBottomMargin: CGFloat
+  private let content: Content
+  private let footer: Footer
+
+  /// The margins are blank space inside `content` and `footer` that the
+  /// pinned layout needs and a group leaves out or replaces.
+  /// - Parameters:
+  ///   - centersShortContent: Pinned content shorter than its area sits
+  ///     centered in it instead of at the top.
+  ///   - spacing: Pinned gap between the scrolling area and the footer.
+  ///   - gap: Gap between the last text and the button in a group.
+  ///   - contentTopMargin: Blank space at the top of `content`.
+  ///   - contentBottomMargin: Blank space at the bottom of `content`.
+  ///   - footerBottomMargin: Blank space below the button inside `footer`.
+  init(
+    centersShortContent: Bool = false,
+    hidesScrollIndicators: Bool = false,
+    spacing: CGFloat = 0,
+    gap: CGFloat,
+    contentTopMargin: CGFloat = 0,
+    contentBottomMargin: CGFloat = 0,
+    footerBottomMargin: CGFloat = 0,
+    @ViewBuilder content: () -> Content,
+    @ViewBuilder footer: () -> Footer
+  ) {
+    self.centersShortContent = centersShortContent
+    self.hidesScrollIndicators = hidesScrollIndicators
+    self.spacing = spacing
+    self.gap = gap
+    self.contentTopMargin = contentTopMargin
+    self.contentBottomMargin = contentBottomMargin
+    self.footerBottomMargin = footerBottomMargin
+    self.content = content()
+    self.footer = footer()
+  }
+
+  var body: some View {
+    BeidFootedScrollLayout(
+      groupsWhenFitting: horizontalSizeClass == .regular,
+      centersShortContent: centersShortContent,
+      spacing: spacing,
+      gap: gap,
+      contentTopMargin: contentTopMargin,
+      contentBottomMargin: contentBottomMargin,
+      footerBottomMargin: footerBottomMargin
+    ) {
+      ScrollView { content }
+        .scrollIndicators(hidesScrollIndicators ? .hidden : .automatic)
+      // One child even when the footer is empty, so the layout always holds
+      // exactly three views.
+      VStack(spacing: 0) { footer }
+      content
+        .hidden()
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+  }
+}
+
+private struct BeidFootedScrollLayout: Layout {
+  let groupsWhenFitting: Bool
+  let centersShortContent: Bool
+  let spacing: CGFloat
+  let gap: CGFloat
+  let contentTopMargin: CGFloat
+  let contentBottomMargin: CGFloat
+  let footerBottomMargin: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard subviews.count == 3 else { return proposal.replacingUnspecifiedDimensions() }
+    let natural = ProposedViewSize(width: proposal.width, height: nil)
+    let content = subviews[2].sizeThatFits(natural)
+    let footer = subviews[1].sizeThatFits(natural)
+    return CGSize(
+      width: proposal.width ?? max(content.width, footer.width),
+      height: proposal.height ?? content.height + spacing + footer.height
+    )
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    guard subviews.count == 3 else {
+      subviews.forEach { $0.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size)) }
+      return
+    }
+    let width = bounds.width
+    let natural = ProposedViewSize(width: width, height: nil)
+    let contentHeight = subviews[2].sizeThatFits(natural).height
+    let footerHeight = subviews[1].sizeThatFits(natural).height
+    // The copy used for measuring takes no part in the picture.
+    subviews[2].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: width, height: contentHeight))
+
+    if groupsWhenFitting, let group = BeidFootedScrollRule.groupPlacement(
+      contentHeight: contentHeight, footerHeight: footerHeight, availableHeight: bounds.height,
+      contentTopMargin: contentTopMargin, contentBottomMargin: contentBottomMargin,
+      footerBottomMargin: footerBottomMargin, gap: gap
+    ) {
+      // The scroll view is as tall as its content, so nothing scrolls. Its
+      // blank margins may reach past the group, and into the footer's place.
+      subviews[0].place(
+        at: CGPoint(x: bounds.minX, y: bounds.minY + group.contentY), anchor: .topLeading,
+        proposal: ProposedViewSize(width: width, height: contentHeight)
+      )
+      subviews[1].place(
+        at: CGPoint(x: bounds.minX, y: bounds.minY + group.footerY), anchor: .topLeading,
+        proposal: ProposedViewSize(width: width, height: footerHeight)
+      )
+      return
+    }
+
+    let footerTop = bounds.maxY - footerHeight
+    let areaHeight = max(0, footerTop - spacing - bounds.minY)
+    let centersContent = centersShortContent && contentHeight < areaHeight
+    subviews[0].place(
+      at: CGPoint(x: bounds.minX, y: centersContent ? bounds.minY + (areaHeight - contentHeight) / 2 : bounds.minY),
+      anchor: .topLeading,
+      proposal: ProposedViewSize(width: width, height: centersContent ? contentHeight : areaHeight)
+    )
+    subviews[1].place(
+      at: CGPoint(x: bounds.minX, y: footerTop), anchor: .topLeading,
+      proposal: ProposedViewSize(width: width, height: footerHeight)
+    )
+  }
+}
+
 struct BeidScreen<Content: View, Footer: View>: View {
+  /// Blank space above and below the content, where it scrolls to its ends.
+  private static var contentMargin: CGFloat { DS.Space.xxl }
+  /// Blank space below the footer.
+  private static var footerBottom: CGFloat { DS.Space.l + DS.Space.xs }
+
   let content: Content
   let footer: Footer
 
@@ -28,25 +215,24 @@ struct BeidScreen<Content: View, Footer: View>: View {
       DS.Color.surfaceCanvas
         .ignoresSafeArea()
 
-      // The content scrolls above the pinned footer, so large text or a
-      // short window never pushes the recovery action out of the window.
+      // The content scrolls above the footer, so large text or a short window
+      // never pushes the recovery action out of the window. In a regular-width
+      // window that has room for both, they stand together (BeidFootedScroll).
       BeidAdaptiveContent {
-        VStack(spacing: DS.Space.l) {
-          GeometryReader { geometry in
-            ScrollView {
-              VStack(spacing: DS.Space.l) {
-                Spacer(minLength: DS.Space.l)
-                content
-                Spacer(minLength: DS.Space.l)
-              }
-              .frame(maxWidth: .infinity, minHeight: geometry.size.height)
-              .padding(.horizontal, DS.Space.pageMargin)
-            }
-          }
+        BeidFootedScroll(
+          centersShortContent: true, spacing: DS.Space.l, gap: DS.Space.l,
+          contentTopMargin: Self.contentMargin, contentBottomMargin: Self.contentMargin,
+          footerBottomMargin: Self.footerBottom
+        ) {
+          content
+            .padding(.vertical, Self.contentMargin)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, DS.Space.pageMargin)
+        } footer: {
           footer
             .padding(.horizontal, DS.Space.pageMargin)
+            .padding(.bottom, Self.footerBottom)
         }
-        .padding(.bottom, 28)
       }
     }
   }

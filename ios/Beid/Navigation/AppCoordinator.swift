@@ -699,6 +699,23 @@ final class AppCoordinator: ObservableObject {
       assertionFailure("Unable to accept isolated pending record fixture: \(error)")
     }
   }
+
+  var isRecordSaveFixture: Bool {
+    let arguments = ProcessInfo.processInfo.arguments
+    return arguments.contains("-beid-ui-test") && arguments.contains("-beid-record-save-fixture")
+  }
+
+  /// Saves a record of another event, newer than every stored one, while
+  /// Records is on screen. No session runs and nothing is signed.
+  func saveRecordForUITesting() {
+    guard isRecordSaveFixture else { return }
+    let number = proofStore.proofs.filter { $0.eventCode?.hasPrefix("SAVED-") == true }.count + 1
+    let newest = proofStore.proofs.map(\.date).max() ?? Date(timeIntervalSince1970: 1_774_526_400)
+    proofStore.add(Proof(
+      eventName: "Saved event \(number)", date: newest.addingTimeInterval(86_400),
+      peersVerified: 1, eventCode: "SAVED-\(number)"
+    ))
+  }
   #endif
 
   private func seedPendingRecordForUITesting() {

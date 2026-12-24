@@ -122,8 +122,9 @@ struct SensingView: View {
 
   @ViewBuilder var body: some View {
     if isListeningAfterJoin {
-      SensingSessionSurface(sensing: sensing, event: nil, presentation: .waiting)
-        .accessibilityIdentifier("scan.sensing")
+      SensingSessionSurface(
+        sensing: sensing, event: nil, presentation: .waiting, scrollIdentifier: "scan.sensing"
+      )
     } else {
       prejoinContent
     }
@@ -574,6 +575,9 @@ struct SensingSessionSurface: View {
   @ObservedObject var sensing: SensingCoordinator
   let event: EventSession?
   let presentation: Presentation
+  /// Names the scroll view. Around the whole surface it would replace the
+  /// panel's own name when the panel does not scroll.
+  var scrollIdentifier: String = "scan.sensing-session"
   /// The session's Record is stored on this device (`currentRecordIsStored`).
   /// Only the steady presentation says so, once.
   var recordCreated: Bool = false
@@ -585,17 +589,19 @@ struct SensingSessionSurface: View {
     TimelineView(.periodic(from: .now, by: 1)) { timeline in
       let now = sensing.sensingPresentationNow(timeline.date)
       GeometryReader { geometry in
-        let layoutWidth = horizontalSizeClass == .regular
-          ? min(geometry.size.width, DS.Layout.stateContentMaxWidth) : geometry.size.width
+        let isRegularWidth = horizontalSizeClass == .regular
+        let panelSize = SensingPanelSize.resolve(isRegularWidth: isRegularWidth, available: geometry.size)
+        let layoutWidth = isRegularWidth
+          ? min(geometry.size.width, panelSize.columnWidth) : geometry.size.width
         let contentWidth = max(0, layoutWidth - 2 * (DS.Space.pageMargin + DS.Space.m))
         // The native split needs a bounded height to keep its horizontal axis.
         // Allow room for the radar and a caption wrapped to two lines.
-        let paneHeight = DS.Size.liveSessionRadarField + DS.Space.m + 2 * radarCaptionLineHeight
+        let paneHeight = panelSize.radarField + DS.Space.m + 2 * radarCaptionLineHeight
         let arrangement = SensingPaneArrangement.resolve(
-          isRegularWidth: horizontalSizeClass == .regular,
+          isRegularWidth: isRegularWidth,
           isAccessibilityTextSize: dynamicTypeSize.isAccessibilitySize,
           contentWidth: contentWidth,
-          columnMinimumWidth: max(DS.Size.liveSessionRadarField, factsMinimumWidth),
+          columnMinimumWidth: max(panelSize.radarField, factsMinimumWidth * panelSize.numberScale),
           supportsIndependentScroll: Self.supportsIndependentScroll,
           availableHeight: geometry.size.height,
           headerHeight: panelHeaderHeight,
@@ -605,39 +611,40 @@ struct SensingSessionSurface: View {
           )
         )
         if #available(iOS 27.1, *), arrangement == .independentScroll {
-          BeidAdaptiveContent {
+          BeidAdaptiveContent(regularMaxWidth: panelSize.columnWidth) {
             VStack(alignment: .leading, spacing: DS.Space.m) {
               livePanel {
-                arrangedPanes(at: now, columnWidth: contentWidth / 2)
+                arrangedPanes(at: now, columnWidth: contentWidth / 2, panelSize: panelSize)
                   .frame(height: paneHeight)
               }
               ScrollView {
-                VStack(alignment: .leading, spacing: DS.Space.m) {
-                  supportingContent(at: now)
-                }
+                supportingColumn(at: now)
               }
+              .accessibilityIdentifier(scrollIdentifier)
             }
             .padding(.horizontal, DS.Space.pageMargin)
             .padding(.vertical, DS.Space.m)
           }
         } else {
           ScrollView {
-            BeidAdaptiveContent {
+            BeidAdaptiveContent(regularMaxWidth: panelSize.columnWidth) {
               VStack(alignment: .leading, spacing: DS.Space.m) {
                 livePanel {
-                  laidOutPanes(at: now, contentWidth: contentWidth, sideBySide: arrangement != .stacked)
+                  laidOutPanes(
+                    at: now, contentWidth: contentWidth, sideBySide: arrangement != .stacked, panelSize: panelSize
+                  )
                 }
-                supportingContent(at: now)
+                supportingColumn(at: now)
               }
               .padding(.horizontal, DS.Space.pageMargin)
               .padding(.vertical, DS.Space.m)
             }
           }
+          .accessibilityIdentifier(scrollIdentifier)
         }
       }
     }
     .beidScreenBackground(DS.Color.surfaceCanvas)
-    .accessibilityIdentifier("scan.sensing-session")
   }
 
   private static var supportsIndependentScroll: Bool {
@@ -679,34 +686,38 @@ struct SensingSessionSurface: View {
     .accessibilityIdentifier("scan.live-panel")
   }
 
-  private func laidOutPanes(at now: Date, contentWidth: CGFloat, sideBySide: Bool) -> some View {
+  private func laidOutPanes(
+    at now: Date, contentWidth: CGFloat, sideBySide: Bool, panelSize: SensingPanelSize
+  ) -> some View {
     let layout = sideBySide
       ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
       : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.m))
     let paneWidth = sideBySide ? (contentWidth - DS.Space.l) / 2 : contentWidth
     return layout {
-      radarPane(at: now, width: paneWidth)
+      radarPane(at: now, width: paneWidth, field: panelSize.radarField)
         .frame(width: paneWidth)
-      factsPane(at: now)
+      factsPane(at: now, panelSize: panelSize)
         .frame(width: paneWidth, alignment: .leading)
     }
   }
 
   @available(iOS 27.1, *)
-  private func arrangedPanes(at now: Date, columnWidth: CGFloat) -> some View {
+  private func arrangedPanes(at now: Date, columnWidth: CGFloat, panelSize: SensingPanelSize) -> some View {
     // The outer Duo display is compact, so it uses the stack even when
     // closed landscape would hide the secondary pane of a native split.
     ArrangementView {
       GeometryReader { geometry in
         ScrollView {
-          radarPane(at: now, width: max(0, geometry.size.width - DS.Space.l / 2))
+          radarPane(
+            at: now, width: max(0, geometry.size.width - DS.Space.l / 2), field: panelSize.radarField
+          )
             .padding(.trailing, DS.Space.l / 2)
         }
       }
       .splitArrangementLayoutSize(idealWidth: columnWidth)
     } secondary: {
       ScrollView {
-        factsPane(at: now)
+        factsPane(at: now, panelSize: panelSize)
           .padding(.leading, DS.Space.l / 2)
       }
       .splitArrangementLayoutSize(idealWidth: columnWidth)
@@ -714,7 +725,7 @@ struct SensingSessionSurface: View {
     .arrangementViewStyle(.split.axes(.horizontal))
   }
 
-  private func radarPane(at now: Date, width: CGFloat) -> some View {
+  private func radarPane(at now: Date, width: CGFloat, field: CGFloat) -> some View {
     VStack(spacing: DS.Space.m) {
       let peers = radarPeers(at: now)
       let visible = Set(peers.map(\.id))
@@ -723,7 +734,7 @@ struct SensingSessionSurface: View {
         mutualDeviceCount: 0,
         observedWindowCount: observedWindowCount ?? 0,
         showsEdges: false,
-        size: min(DS.Size.liveSessionRadarField, width)
+        size: min(field, width)
       )
       .onAppear { sensing.diagnostics?.recordRadarProjection(visible) }
       .onDisappear { sensing.diagnostics?.recordRadarProjection([]) }
@@ -740,11 +751,12 @@ struct SensingSessionSurface: View {
     }
   }
 
-  private func factsPane(at now: Date) -> some View {
-    VStack(alignment: .leading, spacing: DS.Space.m) {
+  private func factsPane(at now: Date, panelSize: SensingPanelSize) -> some View {
+    let labels = SensingPanelLabels.resolve(isRegularWidth: horizontalSizeClass == .regular)
+    return VStack(alignment: .leading, spacing: DS.Space.m) {
       if presentation == .waiting {
         Text("LOOKING FOR PEERS · STAY NEARBY")
-          .beidTextStyle(DS.Font.Library.labelMono10)
+          .beidTextStyle(labels.caption)
           .foregroundStyle(DS.Color.textSecondaryOnInk)
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("scan.detecting.caption")
@@ -752,7 +764,7 @@ struct SensingSessionSurface: View {
       Group {
         if showsRecordCreated {
           Text("RECORD CREATED · ANYTHING MORE ADDS TO IT")
-            .beidTextStyle(DS.Font.Library.labelMono10)
+            .beidTextStyle(labels.caption)
             .foregroundStyle(DS.Color.textSecondaryOnInk)
             .fixedSize(horizontal: false, vertical: true)
             .transition(.opacity)
@@ -760,12 +772,23 @@ struct SensingSessionSurface: View {
         }
       }
       .animation(reduceMotion ? nil : DS.Motion.standard, value: showsRecordCreated)
-      metrics(at: now)
+      metrics(at: now, panelSize: panelSize, labels: labels)
       SensingWindowBars(
         aggregate: sensing.sessionAggregate, now: now,
-        demoCurrentWindowIndex: sensing.demoWindowBarsIndex, firstSightingAt: sensing.demoBarsFirstSightingAt
+        demoCurrentWindowIndex: sensing.demoWindowBarsIndex, firstSightingAt: sensing.demoBarsFirstSightingAt,
+        labelStyle: labels.time
       )
       .accessibilityHidden(true)
+    }
+  }
+
+  /// Guidance and controls below the panel. They keep the readable width of
+  /// the Stop footer when the panel above them grows.
+  private func supportingColumn(at now: Date) -> some View {
+    BeidAdaptiveContent(regularMaxWidth: DS.Layout.stateContentMaxWidth - 2 * DS.Space.pageMargin) {
+      VStack(alignment: .leading, spacing: DS.Space.m) {
+        supportingContent(at: now)
+      }
     }
   }
 
@@ -822,13 +845,16 @@ struct SensingSessionSurface: View {
     }
   }
 
-  private func metrics(at now: Date) -> some View {
+  private func metrics(at now: Date, panelSize: SensingPanelSize, labels: SensingPanelLabels) -> some View {
     let elapsed = sensing.firstSightingAt.map { now.timeIntervalSince($0) } ?? 0
     let items = [
       SensingMetric(value: String(sensing.devicesVerified), label: "DEVICES HEARD"),
       SensingMetric(value: ElapsedTimeFormat.minutesSeconds(elapsed), label: "ELAPSED")
     ]
-    return SensingMetricsView(items: items)
+    return SensingMetricsView(
+      items: items, numberStyle: panelSize.numberStyle, labelStyle: labels.caption,
+      keepsNumbersOnOneLine: panelSize == .large
+    )
   }
 
   private func footer(at _: Date) -> some View {
@@ -880,6 +906,55 @@ struct SensingSessionSurface: View {
     }
   }
 
+}
+
+/// How large the live Sensing panel, its radar and its two numbers are. They
+/// change together, in one step, so the panel keeps its proportions.
+enum SensingPanelSize: Equatable {
+  case standard
+  /// For reading from a distance, such as an iPad on a table (beid#1160).
+  case large
+
+  /// Chooses the size from the space above the Stop control. Both thresholds
+  /// are fixed, so the size cannot depend on content that the size changes.
+  /// At the default text size 700 points hold the large panel with a heading
+  /// on two lines, a venue, and guidance with one whole control below it.
+  static func resolve(isRegularWidth: Bool, available: CGSize) -> SensingPanelSize {
+    guard isRegularWidth, available.width >= DS.Layout.largeSensingColumnWidth,
+          available.height >= DS.Layout.largeSensingMinimumHeight else { return .standard }
+    return .large
+  }
+
+  /// Column around the panel in regular width, page margins included.
+  var columnWidth: CGFloat {
+    self == .large ? DS.Layout.largeSensingColumnWidth : DS.Layout.stateContentMaxWidth
+  }
+
+  var radarField: CGFloat {
+    self == .large ? DS.Size.liveSessionRadarFieldLarge : DS.Size.liveSessionRadarField
+  }
+
+  var numberStyle: DS.Font.Style {
+    self == .large ? DS.Font.largeSensingNumber : DS.Font.Library.displayNumber40
+  }
+
+  /// Growth of the numbers, and so of the narrowest facts column.
+  var numberScale: CGFloat {
+    numberStyle.size / DS.Font.Library.displayNumber40.size
+  }
+}
+
+/// Styles of the small text in the live Sensing panel. In regular width none
+/// is below 11 points, Apple's minimum for iPad, whatever the panel's size.
+struct SensingPanelLabels {
+  let caption: DS.Font.Style
+  let time: DS.Font.Style
+
+  static func resolve(isRegularWidth: Bool) -> SensingPanelLabels {
+    isRegularWidth
+      ? SensingPanelLabels(caption: DS.Font.Library.labelMono11, time: DS.Font.Library.labelMono11Time)
+      : SensingPanelLabels(caption: DS.Font.Library.labelMono10, time: DS.Font.Library.labelMono10Tight)
+  }
 }
 
 /// How the live Sensing panes use the available window.
@@ -936,6 +1011,12 @@ struct SensingMetric: Identifiable {
 struct SensingMetricsView: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let items: [SensingMetric]
+  var numberStyle = DS.Font.Library.displayNumber40
+  var labelStyle = DS.Font.Library.labelMono10
+  /// Keeps every number whole at its full size. Columns are equal while the
+  /// numbers fit; a wider one, such as an elapsed time of 100 minutes in the
+  /// large panel, takes the space it needs from the other.
+  var keepsNumbersOnOneLine = false
 
   var body: some View {
     let layout = dynamicTypeSize.isAccessibilitySize
@@ -945,10 +1026,11 @@ struct SensingMetricsView: View {
       ForEach(items) { item in
         VStack(alignment: .leading, spacing: DS.Space.xs) {
           Text(verbatim: item.value)
-            .beidTextStyle(DS.Font.Library.displayNumber40)
+            .beidTextStyle(numberStyle)
             .foregroundStyle(DS.Color.labelOnActionPrimary)
+            .fixedSize(horizontal: keepsNumbersOnOneLine, vertical: false)
           Text(verbatim: item.label)
-            .beidTextStyle(DS.Font.Library.labelMono10)
+            .beidTextStyle(labelStyle)
             .foregroundStyle(DS.Color.textSecondaryOnInk)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -973,6 +1055,7 @@ struct SensingWindowBars: View {
   var demoCurrentWindowIndex: Int64? = nil
   var firstSightingAt: Date? = nil
   var sealedDemo = false
+  var labelStyle = DS.Font.Library.labelMono10Tight
 
   /// ENIN window index of the rightmost slot, or nil when there is nothing
   /// to anchor on.
@@ -1065,7 +1148,7 @@ struct SensingWindowBars: View {
         Text(endsSession ? "END" : "NOW")
           .foregroundStyle(DS.Color.labelOnActionPrimary)
       }
-      .beidTextStyle(DS.Font.Library.labelMono10Tight)
+      .beidTextStyle(labelStyle)
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("window \(Int(aggregate?.windowCount ?? 0))")

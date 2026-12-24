@@ -38,6 +38,7 @@ private struct StoppedGroupAccessibilityLabel: ViewModifier {
 /// Now owns current participation; Records owns stored records and events.
 struct CollectionHomeView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
   var body: some View {
     homeContent
@@ -46,6 +47,7 @@ struct CollectionHomeView: View {
       }) {
         AccountSheetView()
           .environmentObject(coordinator)
+          .environment(\.windowHasRegularWidth, horizontalSizeClass == .regular)
           .presentationDragIndicator(.visible)
           .tint(DS.Color.actionPrimary)
           .presentationBackground(DS.Color.textPrimary)
@@ -135,6 +137,7 @@ private struct NowHomeView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ObservedObject var sensing: SensingCoordinator
   @ObservedObject var bluetooth: BluetoothMonitor
@@ -164,11 +167,17 @@ private struct NowHomeView: View {
   private let foreground = DS.Color.textPrimary
   private let secondary = DS.Color.textSecondary
 
+  /// In a wide window everything on Now is one group in the middle of the
+  /// screen. Compact width and accessibility text sizes keep the leading column.
+  private var centersContent: Bool {
+    horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+  }
+
   var body: some View {
     NavigationStack {
       TimelineView(.periodic(from: .now, by: 1)) { context in
         ScrollView {
-          BeidLargeTitleContent(regularMaxWidth: DS.Layout.collectionContentMaxWidth) {
+          NowContentGroup(isCentered: centersContent) {
             VStack(alignment: .leading, spacing: DS.Space.l) {
               HomeUnsentNotice(
                 store: coordinator.reportSubmissionStore,
@@ -213,7 +222,8 @@ private struct NowHomeView: View {
             .padding(.vertical, DS.Space.s)
             .frame(maxWidth: .infinity)
             // Measured on the content that is always here, not on the cards,
-            // so the count is known before the first card appears.
+            // so the count is known before the first card appears. This is the
+            // width inside the group, which is the width the cards get.
             .onGeometryChange(for: Int.self) { proxy in
               NearbyCardColumns.columnCount(
                 fitting: proxy.size.width, minimumWidth: DS.Layout.nearbyCardMinimumWidth, gutter: DS.Space.l
@@ -471,10 +481,15 @@ private struct NowHomeView: View {
   /// Every card shares one container, so a column change moves the cards
   /// without replacing them. ALSO NEARBY separates the first card from the
   /// others only in one column; side by side, all cards are equal choices.
+  /// In the centered group a single card spans the group, like the cards of
+  /// the other states, and a last row that is not full is centered.
   private var nearbyCards: some View {
     let cards = nearby.cards
-    let columnCount = dynamicTypeSize.isAccessibilitySize ? 1 : fittingNearbyColumns
-    return NearbyCardColumns(columnCount: columnCount, gutter: DS.Space.l, rowSpacing: DS.Space.m) {
+    let fitting = dynamicTypeSize.isAccessibilitySize ? 1 : fittingNearbyColumns
+    let columnCount = centersContent ? max(1, min(fitting, cards.count)) : fitting
+    return NearbyCardColumns(
+      columnCount: columnCount, gutter: DS.Space.l, rowSpacing: DS.Space.m, centersShortRows: centersContent
+    ) {
       if let first = cards.first { candidateCard(first) }
       if columnCount == 1 && cards.count > 1 {
         Text("ALSO NEARBY")
@@ -665,7 +680,7 @@ private struct NowHomeView: View {
     BeidAdaptiveContent(alignment: .leading) {
       VStack(alignment: .leading, spacing: DS.Space.l) {
         Text("home.stopped.title", comment: "Now after an explicit Stop: the session has ended and nothing is being recorded.")
-          .beidTextStyle(DS.Font.Library.display46)
+          .beidTextStyle(headingStyle)
           .accessibilityAddTraits(.isHeader)
           .accessibilityIdentifier("home.stopped.title")
         if let recordID = coordinator.stoppedSessionRecordID,
@@ -791,9 +806,15 @@ private struct NowHomeView: View {
     return "Sensing."
   }
 
+  /// Depends on the width alone. If accessibility text sizes went back to the
+  /// smaller style, the first of them would make the heading smaller.
+  private var headingStyle: DS.Font.Style {
+    horizontalSizeClass == .regular ? DS.Font.Library.display60 : DS.Font.Library.display46
+  }
+
   private func stateHeading(_ title: LocalizedStringKey) -> some View {
     Text(title)
-      .beidTextStyle(DS.Font.Library.display46)
+      .beidTextStyle(headingStyle)
       .fixedSize(horizontal: false, vertical: true)
       .accessibilityAddTraits(.isHeader)
   }
@@ -898,6 +919,33 @@ private struct NowHomeView: View {
   #endif
 }
 
+/// Places Now's content: one group in the middle of the visible area, or the
+/// leading column of a large-title screen. Both arrangements are values of the
+/// same views, so a resize moves the content without replacing it.
+private struct NowContentGroup<Content: View>: View {
+  let isCentered: Bool
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    ZStack(alignment: isCentered ? .center : .top) {
+      // As tall as the scroll view between its bars, so a shorter group sits
+      // in the middle. A taller group sets the height itself, starts at the
+      // top and scrolls.
+      Spacer(minLength: 0)
+        .containerRelativeFrame(.vertical) { length, _ in isCentered ? length : 0 }
+      BeidLargeTitleContent(
+        regularMaxWidth: isCentered ? DS.Layout.stateContentMaxWidth : DS.Layout.collectionContentMaxWidth,
+        alignment: isCentered ? .center : .leading
+      ) {
+        content
+      }
+      // The content always gets its full height. With the height of the stack
+      // offered to it, a text without a fixed height could be cut off.
+      .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+}
+
 /// Places nearby event cards row-major in equal columns. A few cards at most,
 /// so every card stays in the hierarchy, and the same container keeps each
 /// card's identity when the column count changes.
@@ -905,6 +953,8 @@ private struct NearbyCardColumns: Layout {
   let columnCount: Int
   let gutter: CGFloat
   let rowSpacing: CGFloat
+  /// Centers a row with fewer cards than columns instead of leading it.
+  let centersShortRows: Bool
 
   /// `max(1, floor((U + G) / (M + G)))` for usable width `U`, gutter `G` and
   /// minimum card width `M`.
@@ -922,9 +972,11 @@ private struct NearbyCardColumns: Layout {
     let cardWidth = columnWidth(bounds.width)
     var y = bounds.minY
     for (row, height) in rowHeights(subviews, width: bounds.width).enumerated() {
-      for column in 0..<columnCount where row * columnCount + column < subviews.count {
+      let emptyColumns = max(0, (row + 1) * columnCount - subviews.count)
+      let inset = centersShortRows ? CGFloat(emptyColumns) * (cardWidth + gutter) / 2 : 0
+      for column in 0..<(columnCount - emptyColumns) {
         subviews[row * columnCount + column].place(
-          at: CGPoint(x: bounds.minX + CGFloat(column) * (cardWidth + gutter), y: y),
+          at: CGPoint(x: bounds.minX + inset + CGFloat(column) * (cardWidth + gutter), y: y),
           anchor: .topLeading, proposal: ProposedViewSize(width: cardWidth, height: nil)
         )
       }
@@ -967,6 +1019,75 @@ private struct OpenRowMark: ViewModifier {
   }
 }
 
+/// Which record or event stands open in Records, and who opened it (beid#1158).
+/// The app's own choice is never stored: it follows the list, the grouping and
+/// the width, so it cannot outlive a change in any of them.
+struct RecordsOpening: Equatable {
+  enum Grouping: Hashable {
+    case allRecords, byEvent
+  }
+
+  enum Item: Hashable {
+    case record(UUID)
+    case event(UUID)
+
+    var proofID: UUID {
+      switch self {
+      case .record(let id), .event(let id): id
+      }
+    }
+  }
+
+  private enum Choice: Equatable {
+    case app
+    case person(Item)
+    case closedByPerson
+  }
+
+  private var choice = Choice.app
+
+  var isLeftToApp: Bool { choice == .app }
+
+  /// `records` are the stored records in the list's order, newest first.
+  func item(in records: [UUID], grouping: Grouping, showsDetailBesideList: Bool) -> Item? {
+    switch choice {
+    case .closedByPerson:
+      return nil
+    case .person(let item) where records.contains(item.proofID):
+      return item
+    case .app, .person:
+      guard showsDetailBesideList, let newest = records.first else { return nil }
+      return grouping == .byEvent ? .event(newest) : .record(newest)
+    }
+  }
+
+  mutating func open(_ item: Item) { choice = .person(item) }
+
+  mutating func close() { choice = .closedByPerson }
+
+  /// Leaving the tab ends a close. An opened record stays, unless the person
+  /// had already gone back from it to a list that fills the window. Decided
+  /// here because the window can have another width when they come back.
+  mutating func leaveTab(showsOnlyList: Bool) {
+    if choice == .closedByPerson || showsOnlyList { choice = .app }
+  }
+}
+
+private struct OnPersonUsesRecordKey: EnvironmentKey {
+  static let defaultValue: () -> Void = {}
+}
+
+extension EnvironmentValues {
+  /// Records sets this to learn that the person opens a page or a sheet from
+  /// the open record, which then belongs to them. The record or the event reads
+  /// it for every page it links to: a page that a stack has pushed gets only
+  /// the default value.
+  var onPersonUsesRecord: () -> Void {
+    get { self[OnPersonUsesRecordKey.self] }
+    set { self[OnPersonUsesRecordKey.self] = newValue }
+  }
+}
+
 private struct RecordsHomeView: View {
   private struct EventGroup: Identifiable {
     let representative: Proof
@@ -980,20 +1101,7 @@ private struct RecordsHomeView: View {
     }
   }
 
-  private enum Grouping: Hashable {
-    case allRecords, byEvent
-  }
-
-  private enum Selection: Hashable {
-    case record(UUID)
-    case event(UUID)
-
-    var proofID: UUID {
-      switch self {
-      case .record(let id), .event(let id): id
-      }
-    }
-  }
+  private typealias Grouping = RecordsOpening.Grouping
 
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1003,7 +1111,7 @@ private struct RecordsHomeView: View {
   @ObservedObject var submissionStore: ReportSubmissionStore
   @ObservedObject var linkStore: ReportProofLinkStore
   @State private var grouping: Grouping = .allRecords
-  @State private var selection: Selection?
+  @State private var opening = RecordsOpening()
   @State private var columnVisibility = NavigationSplitViewVisibility.all
   @State private var compactColumn = NavigationSplitViewColumn.sidebar
   @State private var gridWidth: CGFloat = 0
@@ -1019,6 +1127,11 @@ private struct RecordsHomeView: View {
     EventGrouping.homeGroups(from: proofStore.proofs, activeEventCode: nil)
       .compactMap(EventGroup.init(members:))
   }
+  private var openItem: RecordsOpening.Item? { itemShown(besideList: showsDetailBesideList) }
+  private func itemShown(besideList: Bool) -> RecordsOpening.Item? {
+    let stored = eventGroups.flatMap(\.members).map(\.id).filter { proofStore.hasPersistedProof(withId: $0) }
+    return opening.item(in: stored, grouping: grouping, showsDetailBesideList: besideList)
+  }
   private var columns: [GridItem] {
     let minimum = horizontalSizeClass == .regular
       ? DS.Layout.regularGridCardMinimumWidth : DS.Layout.compactGridCardMinimumWidth
@@ -1028,20 +1141,36 @@ private struct RecordsHomeView: View {
   }
 
   var body: some View {
+    let openItem = self.openItem
     NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
-      records
+      records(openItem)
     } detail: {
-      // The stack owns its inner links for this selection. Width and grouping
-      // changes keep its identity; choosing another root discards its history.
+      // The stack owns its inner links for this item. Width and grouping
+      // changes keep the identity of an item the person opened; another root
+      // discards the history.
       NavigationStack {
-        detail
+        detail(openItem)
       }
-      .id(selection)
+      .id(openItem)
+      // Going on from the record the app opened makes it the person's, so
+      // that no later change takes the page or the sheet away.
+      .environment(\.onPersonUsesRecord, {
+        if opening.isLeftToApp, let openItem { select(openItem) }
+      })
     }
     .navigationSplitViewStyle(.balanced)
+    .onChange(of: coordinator.selectedHomeTab) { left, _ in
+      guard left == .records else { return }
+      opening.leaveTab(showsOnlyList: !showsDetailBesideList && compactColumn == .sidebar)
+    }
+    // Widening shows the person's record again, so narrowing must keep it,
+    // also after they had gone back from it to the list.
+    .onChange(of: showsDetailBesideList) { _, isBesideList in
+      if isBesideList { compactColumn = itemShown(besideList: false) == nil ? .sidebar : .detail }
+    }
   }
 
-  private var records: some View {
+  private func records(_ openItem: RecordsOpening.Item?) -> some View {
     ScrollView {
       BeidLargeTitleContent(regularMaxWidth: DS.Layout.recordsContentMaxWidth) {
         VStack(alignment: .leading, spacing: DS.Space.l) {
@@ -1049,11 +1178,11 @@ private struct RecordsHomeView: View {
             // Beside the list, the detail pane carries the one message.
             if !showsDetailBesideList { emptyRecords }
           } else if grouping == .byEvent {
-            eventList
+            eventList(openItem)
           } else {
             LazyVGrid(columns: columns, alignment: .leading, spacing: DS.Space.l) {
               ForEach(eventGroups) { group in
-                recordTile(group.representative, group: group.members)
+                recordTile(group.representative, group: group.members, isOpen: isOpen(group.members, openItem))
               }
             }
             .scrollTargetLayout()
@@ -1102,6 +1231,14 @@ private struct RecordsHomeView: View {
         }
         .accessibilityIdentifier("records.grouping")
       }
+      #if DEBUG
+      if coordinator.isRecordSaveFixture {
+        ToolbarItem(placement: .topBarLeading) {
+          Button { coordinator.saveRecordForUITesting() } label: { Text(verbatim: "Save") }
+            .accessibilityIdentifier("records.fixture.save")
+        }
+      }
+      #endif
     }
     .toolbarBackground(.hidden, for: .navigationBar)
     .toolbarColorScheme(.light, for: .navigationBar)
@@ -1116,10 +1253,10 @@ private struct RecordsHomeView: View {
     }
   }
 
-  @ViewBuilder private var detail: some View {
-    if let selection, let proof = proofStore.proof(withId: selection.proofID) {
+  @ViewBuilder private func detail(_ openItem: RecordsOpening.Item?) -> some View {
+    if let openItem, let proof = proofStore.proof(withId: openItem.proofID) {
       Group {
-        switch selection {
+        switch openItem {
         case .record:
           HomeRecordDetail(proof: proof)
         case .event:
@@ -1131,7 +1268,7 @@ private struct RecordsHomeView: View {
         if horizontalSizeClass == .regular {
           ToolbarItem(placement: .topBarTrailing) {
             Button("Back to Records", systemImage: "xmark") {
-              self.selection = nil
+              opening.close()
               compactColumn = .sidebar
             }
             .labelStyle(.iconOnly)
@@ -1161,20 +1298,20 @@ private struct RecordsHomeView: View {
     }
   }
 
-  private func select(_ selection: Selection) {
-    self.selection = selection
+  private func select(_ item: RecordsOpening.Item) {
+    opening.open(item)
     compactColumn = .detail
   }
 
   /// True for the row whose record or event is open beside the list. Any of
   /// the event's sessions counts: the open one stays marked after a grouping
   /// change and after a newer session becomes the row's representative.
-  private func isOpen(_ group: [Proof]) -> Bool {
-    guard showsDetailBesideList, let selection else { return false }
-    return group.contains { $0.id == selection.proofID }
+  private func isOpen(_ group: [Proof], _ openItem: RecordsOpening.Item?) -> Bool {
+    guard showsDetailBesideList, let openItem else { return false }
+    return group.contains { $0.id == openItem.proofID }
   }
 
-  private func recordTile(_ proof: Proof, group: [Proof]) -> some View {
+  private func recordTile(_ proof: Proof, group: [Proof], isOpen: Bool) -> some View {
     let stoppedMarker = stoppedReportMarker(for: group)
     let sigilInput = sensing.sigilInput(forProofId: proof.id)
     let artworkSummary = RecordSigilSlot.accessibilitySummary(
@@ -1213,15 +1350,16 @@ private struct RecordsHomeView: View {
       comment: "Opens the saved participation record for the named event."
     ))
     .modifier(OptionalAccessibilityValue(value: accessibilityValue))
-    .accessibilityAddTraits(isOpen(group) ? .isSelected : [])
+    .accessibilityAddTraits(isOpen ? .isSelected : [])
     .accessibilityIdentifier("records.record.\(proof.id.uuidString)")
-    .modifier(OpenRowMark(isShown: isOpen(group), verticalOutset: DS.Space.s))
+    .modifier(OpenRowMark(isShown: isOpen, verticalOutset: DS.Space.s))
   }
 
-  private var eventList: some View {
+  private func eventList(_ openItem: RecordsOpening.Item?) -> some View {
     LazyVStack(alignment: .leading, spacing: 0) {
       ForEach(eventGroups) { group in
         let proof = group.representative
+        let isOpen = self.isOpen(group.members, openItem)
         let stoppedMarker = stoppedReportMarker(for: group.members)
         let sigilInput = sensing.sigilInput(forProofId: proof.id)
         let artworkSummary = RecordSigilSlot.accessibilitySummary(
@@ -1290,9 +1428,9 @@ private struct RecordsHomeView: View {
           sessionCaption: sessionCaptionValue,
           accessibilityIdentifier: "home.past-event.\(proof.eventCode ?? proof.id.uuidString)"
         ))
-        .accessibilityAddTraits(isOpen(group.members) ? .isSelected : [])
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
         .accessibilityIdentifier("home.past-event.\(proof.eventCode ?? proof.id.uuidString)")
-        .modifier(OpenRowMark(isShown: isOpen(group.members), verticalOutset: -DS.Space.xs))
+        .modifier(OpenRowMark(isShown: isOpen, verticalOutset: -DS.Space.xs))
         Divider()
       }
     }

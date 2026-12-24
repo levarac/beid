@@ -145,6 +145,7 @@ enum ReportProofLinkPresentation {
 /// The Event Detail report row. 09 and 11 reuse it unchanged (beid#701
 /// OD-8 (a)), so one report reads identically on all three screens.
 struct EventReportRow: View {
+  @Environment(\.onPersonUsesRecord) private var onPersonUsesRecord
   let ordinal: Int
   let record: ReportSubmissionRecord
   let identifier: String
@@ -166,12 +167,14 @@ struct EventReportRow: View {
           aggregate: aggregate,
           initialWindowIndex: window, initialReportID: record.id
         )
+        .onAppear(perform: onPersonUsesRecord)
       } else {
         ReportDetailView(
           recordID: record.id, reportIndex: ordinal, submissionStore: submissionStore,
           proofStore: proofStore, linkStore: linkStore, sensing: sensing
         )
         .toolbar(.visible, for: .navigationBar)
+        .onAppear(perform: onPersonUsesRecord)
       }
     } label: {
       VStack(alignment: .leading, spacing: DS.Space.xs) {

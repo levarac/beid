@@ -350,9 +350,9 @@ enum SensingVisualOracle {
     let image = screenshot ?? XCUIScreen.main.screenshot()
     attach(image, named: "\(name)-initial-viewport", to: test)
     let window = app.windows.firstMatch.frame
-    let scrolls = app.scrollViews.allElementsBoundByIndex.map(\.frame).filter { usable($0.intersection(window)) }
-    let viewport = unobscuredRect(in: app, scrolls: scrolls, window: window)
     let labels = ["DEVICES HEARD", "ELAPSED"]
+    let scrolls = scrollViews(in: app, holding: labels[0], window: window).map(\.frame)
+    let viewport = unobscuredRect(in: app, scrolls: scrolls, window: window)
     let texts = app.staticTexts.allElementsBoundByIndex
     var frames: [String: Any] = [:]
     var resolved: [CGRect] = []
@@ -398,7 +398,7 @@ enum SensingVisualOracle {
       return
     }
     for (index, frame) in resolved.enumerated() {
-      XCTAssertTrue(viewport.insetBy(dx: 1, dy: 1).contains(frame),
+      XCTAssertTrue(shows(frame, in: viewport, of: scrolls, margin: 1),
                     "VISUAL_LAYOUT: metric \(index) full frame \(frame) outside unobscured \(viewport)", file: file, line: line)
     }
   }
@@ -414,7 +414,7 @@ enum SensingVisualOracle {
       return
     }
     let caption = matches.element(boundBy: 0)
-    guard let viewport = scrollFullyIntoView(caption, in: app, test: test, name: name) else {
+    guard let (viewport, _) = scrollFullyIntoView(caption, in: app, test: test, name: name, flush: false) else {
       XCTFail("SETUP_FAILURE: complete saved-caption crop remains occluded after bounded scroll", file: file, line: line)
       return
     }
@@ -451,7 +451,7 @@ enum SensingVisualOracle {
     attach(XCUIScreen.main.screenshot(), named: "\(name)-guidance-initial-before-scroll", to: test)
     let matches = app.staticTexts.matching(NSPredicate(format: "label == %@", guidance))
     guard matches.count == 1,
-          let viewport = scrollFullyIntoView(matches.element(boundBy: 0), in: app, test: test, name: name) else {
+          let (viewport, scrolls) = scrollFullyIntoView(matches.element(boundBy: 0), in: app, test: test, name: name) else {
       XCTFail("POST_SCROLL_VISIBILITY: complete guidance not reachable with bounded scroll")
       return
     }
@@ -459,7 +459,7 @@ enum SensingVisualOracle {
     attach(XCUIScreen.main.screenshot(), named: "\(name)-post-scroll-guidance", to: test)
     attachJSON(["phase": "post-scroll-only", "guidance": rect(frame), "unobscured": rect(viewport)],
                named: "\(name)-post-scroll-guidance-frames", to: test)
-    XCTAssertTrue(viewport.insetBy(dx: 1, dy: 1).contains(frame), "POST_SCROLL_VISIBILITY: guidance clipped")
+    XCTAssertTrue(shows(frame, in: viewport, of: scrolls, margin: 1), "POST_SCROLL_VISIBILITY: guidance clipped")
     if let title {
       XCTAssertTrue(app.staticTexts[title].exists, "POST_SCROLL_VISIBILITY: guidance title missing")
     }
@@ -468,20 +468,44 @@ enum SensingVisualOracle {
   }
 
   private static func scrollFullyIntoView(
-    _ element: XCUIElement, in app: XCUIApplication, test: XCTestCase, name: String
-  ) -> CGRect? {
+    _ element: XCUIElement, in app: XCUIApplication, test: XCTestCase, name: String, flush: Bool = true
+  ) -> (viewport: CGRect, scrolls: [CGRect])? {
     for attempt in 0...5 {
       let window = app.windows.firstMatch.frame
-      let scrolls = app.scrollViews.allElementsBoundByIndex.map(\.frame).filter { usable($0.intersection(window)) }
+      let owners = scrollViews(in: app, holding: element.label, window: window)
+      let scrolls = owners.map(\.frame)
       let viewport = unobscuredRect(in: app, scrolls: scrolls, window: window)
       let frame = element.frame
       attachJSON(["attempt": attempt, "element": rect(frame), "unobscured": rect(viewport)],
                  named: "\(name)-explicit-scroll-\(attempt)", to: test)
       guard scrolls.count == 1, usable(viewport), usable(frame) else { return nil }
-      if viewport.insetBy(dx: 4, dy: 4).contains(frame) { return viewport }
-      if attempt < 5 { app.scrollViews.firstMatch.swipeUp() }
+      if shows(frame, in: viewport, of: scrolls, margin: 4, flush: flush) { return (viewport, scrolls) }
+      if attempt < 5 { owners[0].swipeUp() }
     }
     return nil
+  }
+
+  /// The visible scroll views, which must be exactly one on an iPhone. The wide Sensing card on an iPad has
+  /// two of its own, so with more than one there, only those that hold the checked text count.
+  private static func scrollViews(in app: XCUIApplication, holding label: String, window: CGRect) -> [XCUIElement] {
+    let all = app.scrollViews.allElementsBoundByIndex.filter { usable($0.frame.intersection(window)) }
+    guard UIDevice.current.userInterfaceIdiom == .pad, all.count > 1 else { return all }
+    return app.scrollViews.containing(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+      .filter { usable($0.frame.intersection(window)) }
+  }
+
+  /// Whether the full frame is in the viewport with a margin on every side. On an iPad the text of a pane
+  /// touches the edge of the pane's own scroll view, where nothing hides it. There the margin is asked for
+  /// only at the top and bottom, and only where a bar or a button covers the scroll view.
+  /// `flush: false` asks for the margin everywhere, for a caller that reads the pixels around the frame.
+  private static func shows(
+    _ frame: CGRect, in viewport: CGRect, of scrolls: [CGRect], margin: CGFloat, flush: Bool = true
+  ) -> Bool {
+    if viewport.insetBy(dx: margin, dy: margin).contains(frame) { return true }
+    guard flush, UIDevice.current.userInterfaceIdiom == .pad, let scroll = scrolls.first else { return false }
+    let top = viewport.minY > scroll.minY ? margin : 0
+    let bottom = viewport.maxY < scroll.maxY ? margin : 0
+    return viewport.contains(frame) && frame.minY >= viewport.minY + top && frame.maxY <= viewport.maxY - bottom
   }
 
   private static func unobscuredRect(in app: XCUIApplication, scrolls: [CGRect], window: CGRect) -> CGRect {

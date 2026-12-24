@@ -237,7 +237,7 @@ final class FlatScreenshotTourB: XCTestCase {
     XCTAssertTrue(app.buttons["home.account"].isHittable)
     let listening = app.staticTexts["Listening."]
     XCTAssertTrue(listening.waitForExistence(timeout: 5))
-    let listeningTop = listening.frame.minY
+    let listeningFrame = listening.frame
     capture("now-navigation")
     app.tabButton("Records").tap()
     assertNavigationForegroundDrawn(app.recordsTitle, name: "Records title")
@@ -248,7 +248,13 @@ final class FlatScreenshotTourB: XCTestCase {
     launchHome(arguments: ["-beid-home-frame-04"])
     let sensing = app.staticTexts["Sensing."]
     XCTAssertTrue(sensing.waitForExistence(timeout: 5))
-    XCTAssertEqual(sensing.frame.minY, listeningTop, accuracy: 1, "State headlines must keep the same top position")
+    if app.hasRegularWidthLayout {
+      // Each state's group is centered as a whole, so a taller one starts
+      // higher; the headlines share the group's leading edge (beid#1159).
+      XCTAssertEqual(sensing.frame.minX, listeningFrame.minX, accuracy: 1, "State headlines must keep the same leading edge")
+    } else {
+      XCTAssertEqual(sensing.frame.minY, listeningFrame.minY, accuracy: 1, "State headlines must keep the same top position")
+    }
   }
 
   func testShot_08_EventDetail() {

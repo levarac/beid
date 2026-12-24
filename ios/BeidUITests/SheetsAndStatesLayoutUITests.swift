@@ -211,8 +211,12 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
 
   // MARK: - System states
 
-  /// Welcome and Bluetooth denied pin their action below scrolling text at
-  /// every width. Bluetooth permission and off pin it in compact width and,
+  /// Welcome and Bluetooth denied keep their action outside the scrolling
+  /// text: pinned at the bottom edge in compact width and whenever the content
+  /// does not fit, and directly under the text as one centered group in a
+  /// regular-width window with room for both (DESIGN.md §7, #1161; the group
+  /// and the pinned button are measured in BeidIPadLayoutTests). Bluetooth
+  /// permission and off pin it in compact width and,
   /// in regular width, keep it with the instructions (DESIGN.md §10, #864),
   /// where it scrolls with them. Every action stays reachable inside the
   /// window in short windows and at the largest text size.

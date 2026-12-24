@@ -3786,6 +3786,247 @@ extension VenueSignedServingViewModelTests {
     XCTAssertEqual(VenuePublicArtifactStore(fileURL: first).record, savedPackRecord())
   }
 
+  /// A started broadcast whose sheet stands in a window that can change its width.
+  private func startBroadcastInSheet(isWide: Bool = true) async -> VenueSignedServingViewModel {
+    let model = makeViewModel(requiresStartConfirmation: true)
+    XCTAssertTrue(model.sheetDidAppear(isNew: true, isForeground: true))
+    model.windowFitsFullScreen = isWide
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(model)
+    XCTAssertFalse(model.showsFullScreen, "a checked pack stays in the sheet until Start")
+    await model.startBroadcasting()
+    XCTAssertEqual(installCalls.count, 1)
+    XCTAssertEqual(model.showsFullScreen, isWide)
+    return model
+  }
+
+  private var clearCount: Int { ports.calls.filter { $0 == .clearing }.count }
+
+  private enum ScreenEvent {
+    case resize(isWide: Bool), appears(VenueSignedServingViewModel.BroadcastScreen)
+    case leaves(VenueSignedServingViewModel.BroadcastScreen)
+  }
+
+  /// Plays the events. No screen that leaves may end the session, and a check
+  /// from a time without a screen may not end it once a screen is back.
+  private func play(_ events: [ScreenEvent], on model: VenueSignedServingViewModel, _ name: String) {
+    var checks: [Int] = []
+    for event in events {
+      switch event {
+      case .resize(let isWide): model.windowFitsFullScreen = isWide
+      case .appears(.sheet):
+        XCTAssertFalse(model.sheetDidAppear(isNew: false, isForeground: true), "\(name): it has begun already")
+      case .appears(.fullScreen): model.screenDidAppear(.fullScreen)
+      case .leaves(let screen): XCTAssertFalse(model.screenDidDisappear(screen), name)
+      }
+      if let period = model.hiddenSince {
+        checks.append(period)
+      } else {
+        for check in checks { XCTAssertFalse(model.endIfHidden(since: check), name) }
+      }
+    }
+  }
+
+  /// A window that becomes wide and narrow leaves the broadcast alone in
+  /// whichever order its two screens appear and leave.
+  func testResizingNeitherStartsNorEndsTheBroadcastInAnyOrder() async {
+    let orders: [(String, [ScreenEvent])] = [
+      ("the sheet stays below the full screen", [
+        .resize(isWide: true), .appears(.fullScreen), .resize(isWide: false), .leaves(.fullScreen),
+      ]),
+      ("each screen appears before the other leaves", [
+        .resize(isWide: true), .appears(.fullScreen), .leaves(.sheet),
+        .resize(isWide: false), .appears(.sheet), .leaves(.fullScreen),
+      ]),
+      ("each screen leaves before the other appears", [
+        .resize(isWide: true), .leaves(.sheet), .appears(.fullScreen),
+        .resize(isWide: false), .leaves(.fullScreen), .appears(.sheet),
+      ]),
+      ("the window is narrow again before the sheet has left", [
+        .resize(isWide: true), .appears(.fullScreen), .resize(isWide: false), .leaves(.sheet),
+        .leaves(.fullScreen), .appears(.sheet),
+      ]),
+      ("the window is wide again before the full screen has left", [
+        .resize(isWide: true), .appears(.fullScreen), .resize(isWide: false), .resize(isWide: true),
+        .leaves(.fullScreen), .appears(.fullScreen), .resize(isWide: false), .leaves(.fullScreen),
+      ]),
+    ]
+    for (name, events) in orders {
+      ports = ScriptedVenuePorts()
+      let model = await startBroadcastInSheet(isWide: false)
+      let clears = clearCount
+      let installed = ports.installedPermit
+      play(events + events, on: model, name)
+      XCTAssertNil(model.hiddenSince, name)
+      XCTAssertFalse(model.showsFullScreen, name)
+      XCTAssertEqual(installCalls.count, 1, name)
+      XCTAssertEqual(clearCount, clears, name)
+      XCTAssertNotNil(installed, name)
+      XCTAssertTrue(ports.installedPermit === installed, name)
+    }
+  }
+
+  /// A check that belongs to an earlier change of screens leaves the next one
+  /// its own time.
+  func testACheckFromAnEarlierChangeOfScreensEndsNothing() async throws {
+    let model = await startBroadcastInSheet()
+    let clears = clearCount
+    XCTAssertFalse(model.screenDidDisappear(.sheet))
+    let first = try XCTUnwrap(model.hiddenSince)
+    model.screenDidAppear(.fullScreen)
+    model.windowFitsFullScreen = false
+    XCTAssertFalse(model.screenDidDisappear(.fullScreen))
+    let second = try XCTUnwrap(model.hiddenSince)
+
+    XCTAssertFalse(model.endIfHidden(since: first))
+    XCTAssertEqual(clearCount, clears)
+    XCTAssertTrue(model.endIfHidden(since: second), "no screen followed")
+    XCTAssertEqual(clearCount, clears + 1)
+    XCTAssertFalse(model.endIfHidden(since: second), "one end")
+  }
+
+  /// The route is dismissed as a whole. In a window that never was wide the
+  /// sheet ends the session at once, as it did before.
+  func testLeavingTheRouteEndsTheBroadcastOnce() async throws {
+    let narrow = await startBroadcastInSheet(isWide: false)
+    let narrowClears = clearCount
+    XCTAssertTrue(narrow.screenDidDisappear(.sheet))
+    XCTAssertEqual(clearCount, narrowClears + 1)
+    XCTAssertNil(ports.installedPermit)
+
+    let routes: [(String, [ScreenEvent])] = [
+      ("the sheet, while the full screen opens", [.leaves(.sheet)]),
+      ("the sheet first", [.appears(.fullScreen), .leaves(.sheet), .leaves(.fullScreen)]),
+      ("the full screen first", [.appears(.fullScreen), .leaves(.fullScreen), .leaves(.sheet)]),
+      ("the sheet of a window that was wide", [
+        .appears(.fullScreen), .resize(isWide: false), .leaves(.fullScreen), .leaves(.sheet),
+      ]),
+    ]
+    for (name, events) in routes {
+      ports = ScriptedVenuePorts()
+      let model = await startBroadcastInSheet()
+      let clears = clearCount
+      play(events, on: model, name)
+      XCTAssertTrue(model.endIfHidden(since: try XCTUnwrap(model.hiddenSince, name)), name)
+      XCTAssertEqual(clearCount, clears + 1, name)
+      XCTAssertNil(ports.installedPermit, name)
+      XCTAssertEqual(model.status, .idle, name)
+      XCTAssertFalse(model.showsFullScreen, name)
+    }
+  }
+
+  /// A broadcast that never had the full screen ends at once with its sheet,
+  /// also when an earlier broadcast of the same session had it.
+  func testALaterBroadcastInANarrowWindowEndsAtOnceWithItsSheet() async {
+    let model = await startBroadcastInSheet()
+    play([.appears(.fullScreen)], on: model, "the first broadcast")
+    model.stop()
+    play([.leaves(.fullScreen), .resize(isWide: false)], on: model, "after Stop")
+
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(model)
+    await model.startBroadcasting()
+    XCTAssertEqual(installCalls.count, 2)
+    XCTAssertNotNil(ports.installedPermit)
+    XCTAssertFalse(model.showsFullScreen)
+
+    XCTAssertTrue(model.screenDidDisappear(.sheet), "no full screen in this broadcast, so it ends at once")
+    XCTAssertNil(ports.installedPermit)
+  }
+
+  /// The real wait: nothing ends before two seconds without a screen, and the
+  /// broadcast has ended after them. A screen that comes back keeps it.
+  func testTheBroadcastHasEndedAfterTwoSecondsWithoutAScreen() async throws {
+    XCTAssertEqual(VenueSignedServingViewModel.timeWithoutScreen, .seconds(2))
+    for comesBack in [false, true] {
+      ports = ScriptedVenuePorts()
+      let model = await startBroadcastInSheet()
+      let clears = clearCount
+      var ends = 0
+      model.screenDidAppear(.fullScreen)
+      XCTAssertNil(model.screenDidDisappear(.fullScreen) { ends += 1 }, "the sheet is still shown")
+      let start = ContinuousClock.now
+      let wait = try XCTUnwrap(model.screenDidDisappear(.sheet) { ends += 1 })
+      XCTAssertNotNil(ports.installedPermit, "the broadcast goes on while the screens change")
+      if comesBack { model.screenDidAppear(.fullScreen) }
+      await wait.value
+      XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .seconds(2))
+      XCTAssertEqual(ends, comesBack ? 0 : 1)
+      XCTAssertEqual(clearCount, clears + (comesBack ? 0 : 1))
+      XCTAssertEqual(ports.installedPermit == nil, !comesBack)
+    }
+  }
+
+  /// Stop ends the broadcast by itself. The screens that change after it add
+  /// no second end, with the sheet still below the full screen or gone.
+  func testStopEndsTheBroadcastOnceWithEitherScreenAlone() async {
+    let changes: [(String, before: [ScreenEvent], after: [ScreenEvent])] = [
+      ("the sheet stays", [.appears(.fullScreen)], [.leaves(.fullScreen)]),
+      ("the sheet comes back", [.appears(.fullScreen), .leaves(.sheet)], [.leaves(.fullScreen), .appears(.sheet)]),
+    ]
+    for (name, before, after) in changes {
+      ports = ScriptedVenuePorts()
+      let model = await startBroadcastInSheet()
+      let clears = clearCount
+      play(before, on: model, name)
+      model.stop()
+      XCTAssertFalse(model.showsFullScreen, "\(name): Stop returns to the sheet")
+      play(after, on: model, name)
+      XCTAssertEqual(installCalls.count, 1, name)
+      XCTAssertEqual(clearCount, clears + 1, "\(name): one end")
+      XCTAssertNil(ports.installedPermit, name)
+      XCTAssertTrue(model.savedPack.hasPack, "\(name): the sheet still has the event's pack")
+    }
+
+    ports = ScriptedVenuePorts()
+    let model = await startBroadcastInSheet(isWide: false)
+    let clears = clearCount
+    model.stop()
+    XCTAssertEqual(clearCount, clears + 1, "one end in a narrow window")
+  }
+
+  /// The route is opened again before the two seconds are over. That ends the
+  /// session that was left, and the new one owes it nothing.
+  func testOpeningTheRouteAgainAtOnceBeginsANewSession() async {
+    let model = await startBroadcastInSheet()
+    let clears = clearCount
+    play([.appears(.fullScreen), .leaves(.fullScreen), .leaves(.sheet)], on: model, "left")
+    model.requestSavedPackCheckOnOpen()
+    XCTAssertEqual(clearCount, clears + 1, "the session that was left has ended")
+    XCTAssertNil(ports.installedPermit)
+    model.windowFitsFullScreen = false
+    XCTAssertTrue(model.sheetDidAppear(isNew: true, isForeground: true))
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await model.checkSavedPackOnOpen()
+    await model.startBroadcasting()
+    XCTAssertNotNil(ports.installedPermit, "the requested check ran, so Start works")
+    XCTAssertTrue(model.screenDidDisappear(.sheet), "no full screen in this session, so it ends at once")
+    XCTAssertNil(ports.installedPermit)
+
+    ports = ScriptedVenuePorts()
+    let stopped = await startBroadcastInSheet()
+    play([.appears(.fullScreen), .leaves(.fullScreen), .leaves(.sheet)], on: stopped, "left without the shortcut")
+    XCTAssertTrue(stopped.sheetDidAppear(isNew: true, isForeground: true))
+    XCTAssertNil(ports.installedPermit)
+  }
+
+  func testAProblemKeepsTheFullScreenAndTheEventNameUntilStop() async throws {
+    let model = await startBroadcastInSheet()
+    ports.emit(try XCTUnwrap(VenueRadioUpdate(state: .failed, failure: .bluetoothUnavailable)))
+    XCTAssertEqual(model.status, .radioRefused(.bluetoothUnavailable))
+    XCTAssertTrue(model.showsFullScreen)
+    XCTAssertEqual(model.startedEventName, VenueServingContractFixture.displayName)
+
+    model.sceneDidEnterBackground()
+    XCTAssertTrue(model.showsFullScreen)
+    model.stop()
+    XCTAssertFalse(model.showsFullScreen)
+    XCTAssertNil(model.startedEventName)
+  }
+
   // T4 — 14b's departure ends serving, which is why 14 never shows it.
   func testEndSessionWhileServingStopsTheRadioAndForgetsTheServedEvent() async throws {
     let model = makeViewModel()

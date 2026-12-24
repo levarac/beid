@@ -60,6 +60,7 @@ enum NearbyJoinUITestFixture {
       (name: "Fourth sample event", hash: "ef10d747dfd582f6", id: String(repeating: "d1", count: 32))
     ]
     let additionalCount = arguments.contains("-beid-nearby-four-fixture") ? 3
+      : arguments.contains("-beid-nearby-three-fixture") ? 2
       : arguments.contains("-beid-nearby-multiple-fixture") ? 1 : 0
     for other in additionalEvents.prefix(additionalCount) {
       _ = ExportedKotlinPackages.org.levarac.parallax.discovery.recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
