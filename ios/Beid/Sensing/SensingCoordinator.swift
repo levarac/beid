@@ -6080,7 +6080,7 @@ final class SensingCoordinator: ObservableObject {
   /// Restore the summary even if a previous attempt already wrote the
   /// signature. Never sign the same Record twice.
   private func reconcileSelfProofCheckpointIfNeeded() {
-    guard let checkpoint = selfProofCheckpointStore.checkpoint, checkpoint.proofId != activeProofId else { return }
+    guard let checkpoint = selfProofCheckpointStore.checkpoint else { return }
     if let proofStore {
       guard proofStore.hasReadableProofs else {
         recordEventSigningKeyFailure(.discardFailed)

@@ -655,6 +655,38 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     }
   }
 
+  func testLeavingAndRejoiningTheSameEventRecoversThePreviousRecordBeforeStartingAnother() throws {
+    let directory = makeTemporaryDirectory()
+    let input = directory.appendingPathComponent("checkpoint.json")
+    let parents = ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
+    let signatures = directory.appendingPathComponent("signatures.json")
+    let live = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                                   checkpointURL: input, proofStore: parents)
+    live.onProofCollected = { proof in XCTAssertTrue(parents.add(proof)) }
+    live.useDemoEventMode = false
+    let code = "LEAVE-AND-REJOIN"
+    XCTAssertTrue(live.joinEvent(code))
+    live.startSensing(eventCode: code)
+    live.handleDetection(enin: 1, rpid: "first", detectedDisplayId: DetectionFixture.displayId(device: 0))
+    let first = try XCTUnwrap(live.currentProofID)
+    XCTAssertEqual(SelfProofCheckpointStore(fileURL: input).checkpoint?.proofId, first)
+
+    live.leaveEvent()
+    XCTAssertTrue(live.joinEvent(code))
+    live.startSensing(eventCode: code)
+    XCTAssertNil(live.joinRefusalReasonKey)
+    XCTAssertEqual(live.phase, .sensing)
+    XCTAssertEqual(SelfProofStore(fileURL: signatures).records.map(\.proofId), [first])
+    XCTAssertNil(SelfProofCheckpointStore(fileURL: input).checkpoint)
+    XCTAssertEqual(live.sessionAggregateSnapshot(forProofId: first)?.windowCount, 1)
+
+    live.handleDetection(enin: 2, rpid: "second", detectedDisplayId: DetectionFixture.displayId(device: 1))
+    let second = try XCTUnwrap(live.currentProofID)
+    XCTAssertNotEqual(second, first)
+    XCTAssertEqual(SelfProofCheckpointStore(fileURL: input).checkpoint?.proofId, second)
+    XCTAssertEqual(SelfProofStore(fileURL: signatures).records.map(\.proofId), [first])
+  }
+
   func testFailedRecordWriteLeavesNoRecoveryInput() throws {
     let directory = makeTemporaryDirectory()
     let input = directory.appendingPathComponent("checkpoint.json")
