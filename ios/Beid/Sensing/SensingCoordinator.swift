@@ -6127,6 +6127,8 @@ final class SensingCoordinator: ObservableObject {
         recordEventSigningKeyFailure(.discardFailed)
         return
       }
+      // Restoring a missing parent does not undo the decision saved for this ID.
+      if proofStore.hasOrphanDiscard(for: checkpoint.proofId) { return }
       guard let parent = proofStore.proof(withId: checkpoint.proofId) else {
         do {
           _ = try sensingCryptography.recoverySigningSnapshot()
