@@ -12,14 +12,13 @@ final class SensingGravityFieldModel {
 
   /// The picture at `now`. A new session starts an empty one.
   func field(
-    for arrival: SensingArrival, at now: Date, recordIsStored: Bool, isStill: Bool, closedRingSpeed: Double
+    for arrival: SensingArrival, at now: Date, recordIsStored: Bool, isStill: Bool
   ) -> SensingGravityField {
     guard let joinedAt = arrival.joinedAt else { return SensingGravityField() }
     if self.joinedAt != joinedAt {
       self.joinedAt = joinedAt
       field = SensingGravityField()
     }
-    field.closedRingSpeed = closedRingSpeed
     let finish = arrival.finishDate?.timeIntervalSince(joinedAt)
     field.advance(
       to: arrival.isFinished ? finish ?? field.time : now.timeIntervalSince(joinedAt), heard: arrival.devices,
@@ -45,20 +44,12 @@ struct SensingGravityView: View {
   let palette: SensingGravityPalette
   let isStill: Bool
 
-  private var closedRingSpeed: Double {
-    #if DEBUG && targetEnvironment(simulator)
-    return sensing.demoControlClosedRingSpeed
-    #else
-    return 0
-    #endif
-  }
-
   var body: some View {
     TimelineView(.animation(minimumInterval: isStill ? 1 : nil, paused: palette == .record)) { timeline in
       let recordIsStored = sensing.currentRecordIsStored
       let picture = field.field(
         for: sensing.arrival, at: sensing.sensingPresentationNow(timeline.date),
-        recordIsStored: recordIsStored, isStill: isStill, closedRingSpeed: closedRingSpeed
+        recordIsStored: recordIsStored, isStill: isStill
       )
       Canvas { context, size in
         Drawing(

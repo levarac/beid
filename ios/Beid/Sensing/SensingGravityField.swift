@@ -54,9 +54,6 @@ struct SensingGravityField {
   private static let rim = 0.96
   private static let step: TimeInterval = 1.0 / 60
 
-  /// How fast a closed ring turns, as a share of its speed while it was open.
-  var closedRingSpeed = 0.0
-
   private(set) var time: TimeInterval = 0
   private(set) var drifters: [Drifter] = []
   private(set) var dots: [Dot] = []
@@ -193,8 +190,7 @@ struct SensingGravityField {
     let turn = isStill ? 0 : calm * dt
     waveTime += turn
     for index in rings.indices {
-      let speed = closedRingSpeed + (1 - closedRingSpeed) * rings[index].openness
-      rings[index].phase += Self.angularVelocity(at: Self.radius(ofRing: index)) * speed * turn
+      rings[index].phase += Self.angularVelocity(at: Self.radius(ofRing: index)) * rings[index].openness * turn
     }
     for index in drifters.indices {
       drifters[index].radius = Self.approach(drifters[index].radius, Self.rest(drifters[index].id), dt)

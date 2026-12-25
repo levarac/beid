@@ -304,8 +304,7 @@ simulator. The app cannot tell whether a detection was mutual, so there is no
 tool for a one-sided one.
 
 A device that is detected and then leaves at once stays hollow in the opening:
-call `detect`, then `leave`. `closed_rings` compares how a ring moves once the
-next one is open.
+call `detect`, then `leave`.
 
 For Xcode preview selection, use `ScanFlowView`'s `Sensing` or `Signal Lost
 scenario` preview, and `RecordingView`'s `Ceremony does not replay across

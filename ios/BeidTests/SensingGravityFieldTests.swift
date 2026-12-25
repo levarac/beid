@@ -77,18 +77,13 @@ final class SensingGravityFieldTests: XCTestCase {
     XCTAssertEqual(field.dots.map(\.isHollow), [false, true])
   }
 
-  func testAClosedRingStopsAndCanBeKeptTurning() {
-    let heard = arrival(hearing: [:])
-    func turn(_ speed: Double) -> Double {
-      var field = SensingGravityField()
-      field.closedRingSpeed = speed
-      field.advance(to: 16, heard: heard.devices, settlesAt: nil, isStill: false)
-      let before = field.rings[0].phase
-      field.advance(to: 18, heard: heard.devices, settlesAt: nil, isStill: false)
-      return field.rings[0].phase - before
-    }
-    XCTAssertEqual(turn(0), 0, accuracy: 0.01)
-    XCTAssertEqual(turn(1), 2.4, accuracy: 0.05)
+  func testAClosedRingStopsWhileTheOpenOneTurns() {
+    var field = SensingGravityField()
+    field.advance(to: 16, heard: [], settlesAt: nil, isStill: false)
+    let before = field.rings.map(\.phase)
+    field.advance(to: 18, heard: [], settlesAt: nil, isStill: false)
+    XCTAssertEqual(field.rings[0].phase, before[0], accuracy: 0.01)
+    XCTAssertGreaterThan(field.rings[1].phase, before[1] + 0.5)
   }
 
   func testEveryDotIsOnItsRingAtTheEnd() {
