@@ -134,6 +134,41 @@ final class SensingGravityFieldTests: XCTestCase {
     XCTAssertEqual(later.dots[1].angle, later.dots[0].angle, accuracy: 0.001)
   }
 
+  func testUnderReduceMotionDotsStayWhereTheyWerePlacedAndKeepApart() {
+    for ids in [["a", "b", "c", "d"], (0..<24).map { "device-\($0)" }] {
+      let heard = arrival(hearing: Dictionary(uniqueKeysWithValues: ids.map { ($0, every(1...29)) }))
+      var field = SensingGravityField()
+      var placed: [Double] = []
+      for second in 1...30 {
+        field.advance(to: Double(second) + 0.1, heard: heard.devices, settlesAt: 30, isStill: true)
+        for (index, dot) in field.dots.enumerated() {
+          if index == placed.count { placed.append(dot.angle) }
+          XCTAssertEqual(dot.angle, placed[index], accuracy: 0.0001, "\(dot.id), second \(second)")
+        }
+      }
+      XCTAssertEqual(field.dots.count, 3 * ids.count)
+      for (index, one) in field.dots.enumerated() {
+        for other in field.dots[(index + 1)...] where other.ring == one.ring {
+          let gap = abs(atan2(sin(one.angle - other.angle), cos(one.angle - other.angle)))
+          XCTAssertGreaterThan(gap, 0.13, "\(one.id) and \(other.id)")
+        }
+      }
+    }
+  }
+
+  func testTurningReduceMotionOnStopsEverythingAtOnce() {
+    let heard = arrival(hearing: ["a": every(1...19), "b": [12]])
+    var field = SensingGravityField()
+    field.advance(to: 12.5, heard: heard.devices, settlesAt: nil, isStill: false)
+    XCTAssertFalse(field.dots.allSatisfy(\.trail.isEmpty))
+    field.advance(to: 12.6, heard: heard.devices, settlesAt: nil, isStill: true)
+    let stopped = field
+    field.advance(to: 13.6, heard: heard.devices, settlesAt: nil, isStill: true)
+    XCTAssertTrue(stopped.dots.allSatisfy(\.trail.isEmpty))
+    XCTAssertEqual(field.dots.map(\.position), stopped.dots.map(\.position))
+    XCTAssertEqual(field.drifters, stopped.drifters)
+  }
+
   func testTheOpeningKeepsAtMostTwentyFourDevicesAndStopsWhenFinished() {
     var arrival = arrival(hearing: Dictionary(uniqueKeysWithValues: (0..<40).map { ("device-\($0)", [1.0]) }))
     XCTAssertEqual(arrival.devices.count, 24)

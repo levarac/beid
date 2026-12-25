@@ -94,7 +94,11 @@ struct SensingGravityField {
       if !isSettling { welcome(heard, isStill: isStill) }
       pullIn(heard, cutoff: cutoff, isSettling: isSettling, isStill: isStill)
       releaseHollow(heard, cutoff: cutoff, isSettling: isSettling, isStill: isStill)
-      move(calm: calm, timeLeft: isSettling ? (settlesAt ?? time) - time : nil, isStill: isStill)
+      if isStill {
+        holdStill()
+      } else {
+        move(calm: calm, timeLeft: isSettling ? (settlesAt ?? time) - time : nil)
+      }
     }
     if let settlesAt, time + Self.step > settlesAt { drifters = [] }
   }
@@ -174,6 +178,7 @@ struct SensingGravityField {
   private mutating func send(_ id: String, to ring: Int, isHollow: Bool, isStill: Bool) {
     let last = dots.last { $0.id == id }
     let drifter = drifters.first { $0.id == id }
+    let start = last?.angle ?? drifter?.angle ?? Self.noise(id, 0) * 2 * .pi
     drifters.removeAll { $0.id == id }
     if !isHollow, rings[ring].filledAt == nil { rings[ring].filledAt = time }
     dots.append(
@@ -181,15 +186,39 @@ struct SensingGravityField {
         id: id, ring: ring, isHollow: isHollow,
         previous: isHollow ? nil : dots.lastIndex { $0.id == id && !$0.isHollow && $0.ring == ring - 1 },
         bornAt: time,
-        angle: last?.angle ?? drifter?.angle ?? Self.noise(id, 0) * 2 * .pi,
+        angle: isStill ? freeAngle(near: start, onRing: ring) : start,
         radius: isStill ? Self.radius(ofRing: ring) : last?.radius ?? drifter?.radius ?? Self.rim
       )
     )
   }
 
-  private mutating func move(calm: Double, timeLeft: TimeInterval?, isStill: Bool) {
+  /// Where a dot that cannot move afterwards has room: at `wanted`, or in the
+  /// middle of the widest gap when a neighbour is too close.
+  private func freeAngle(near wanted: Double, onRing ring: Int) -> Double {
+    let taken = dots.filter { $0.ring == ring }.map { Self.wrapped($0.angle) }.sorted()
+    let room = min(0.9, .pi / Double(taken.count + 1))
+    guard taken.contains(where: { abs(Self.wrapped($0 - wanted)) < room }) else { return wanted }
+    let gaps = taken.indices.map { index in
+      index + 1 < taken.count ? taken[index + 1] - taken[index] : taken[0] + 2 * .pi - taken[index]
+    }
+    let widest = gaps.indices.max { gaps[$0] < gaps[$1] } ?? 0
+    return taken[widest] + gaps[widest] / 2
+  }
+
+  /// Everything stays where it was placed. This also ends a movement that was
+  /// under way when Reduce Motion was turned on.
+  private mutating func holdStill() {
+    for index in drifters.indices { drifters[index].radius = Self.rest(drifters[index].id) }
+    for index in dots.indices {
+      dots[index].radius = Self.radius(ofRing: dots[index].ring)
+      dots[index].seat = Self.wrapped(dots[index].angle - rings[dots[index].ring].phase)
+      dots[index].trail = []
+    }
+  }
+
+  private mutating func move(calm: Double, timeLeft: TimeInterval?) {
     let dt = Self.step
-    let turn = isStill ? 0 : calm * dt
+    let turn = calm * dt
     waveTime += turn
     for index in rings.indices {
       rings[index].phase += Self.angularVelocity(at: Self.radius(ofRing: index)) * rings[index].openness * turn
@@ -198,7 +227,7 @@ struct SensingGravityField {
       drifters[index].radius = Self.approach(drifters[index].radius, Self.rest(drifters[index].id), dt)
       drifters[index].angle += Self.angularVelocity(at: drifters[index].radius) * turn
     }
-    let leavesTrailPoint = !isStill && time >= nextTrailPoint
+    let leavesTrailPoint = time >= nextTrailPoint
     if leavesTrailPoint { nextTrailPoint = time + 0.04 }
     for index in dots.indices {
       moveDot(index, turn: turn, timeLeft: timeLeft)
