@@ -153,7 +153,7 @@ fun AppNavHost(
         HomeBluetoothStatus(
             isRadioOff = bluetoothState.isRadioOff,
             // iOS sets `coordinator.screen = .bluetoothOff`, a root switch,
-            // so Home is not kept underneath; "I've turned it on" returns
+            // so Home is not kept underneath; "Check again" returns
             // to a fresh Home the same way onboarding reaches it.
             onFix = { navigateClearingOnboarding(navController, Screen.BluetoothOff.route) },
             onOpenSettings = openBluetoothSettings,

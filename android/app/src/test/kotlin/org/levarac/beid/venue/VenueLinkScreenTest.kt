@@ -48,7 +48,7 @@ class VenueLinkScreenTest {
     }
 
     /**
-     * TalkBack names the editable link field "Venue link" whether it is empty
+     * TalkBack names the editable link field "Link" whether it is empty
      * or holds a link, as release/1.1.0's Material `label` did. The visual
      * caption above the field is hidden from semantics so the name is read
      * once, on the field it labels.
@@ -95,7 +95,7 @@ class VenueLinkScreenTest {
         compose.onNodeWithTag("venue-start").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Asked to broadcast").assertIsDisplayed()
-        compose.onNodeWithText("The system has not confirmed it is on air.").assertIsDisplayed()
+        compose.onNodeWithText("Reception is unconfirmed.").assertIsDisplayed()
         compose.onNodeWithText("Refresh pack").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithTag("venue-stop").performClick()
         compose.onNodeWithText("Broadcast stopped.").assertIsDisplayed()
@@ -109,7 +109,7 @@ class VenueLinkScreenTest {
             .use { it.readBytes().decodeToString().trim().chunked(2).map { it.toInt(16).toByte() }.toByteArray() }
         paste("https://venue.example/#" + Base64.getUrlEncoder().withoutPadding().encodeToString(handoff))
         compose.onNodeWithText("Link event: 996ab4d7cd078519…").assertIsDisplayed()
-        compose.onNodeWithText("Getting the pack.").assertIsDisplayed()
+        compose.onNodeWithText("Getting pack").assertIsDisplayed()
         compose.onNodeWithText("Example Event").assertDoesNotExist()
         compose.onNodeWithTag("venue-start").assertIsNotEnabled()
         kotlin.test.assertEquals(0, radio.starts)
@@ -129,7 +129,7 @@ class VenueLinkScreenTest {
         compose.waitForIdle()
         result = VenueImportOutcome.LinkPackMismatch
         compose.runOnIdle { controller.useLink("https://venue.example/#changed") }
-        compose.onNodeWithText("The link and the pack do not agree. Ask the organiser for a current link.").assertIsDisplayed()
+        compose.onNodeWithText("The link and the pack do not agree. Ask the organizer for a current link.").assertIsDisplayed()
         compose.onNodeWithText("Asked to broadcast").assertIsDisplayed()
         kotlin.test.assertEquals(0, radio.stops)
     }
