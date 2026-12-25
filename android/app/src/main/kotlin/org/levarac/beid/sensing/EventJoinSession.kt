@@ -83,6 +83,40 @@ data class ScanSessionMetrics(
     val windowCount: Int = 0,
 )
 
+/**
+ * What the last explicit Stop left behind, for Now and the Sensing details page.
+ * In memory only. `shared/` decides which of the three it is (`stopOutcome`).
+ */
+sealed interface ScanStopResult {
+    /** The stored Record, or `null` when there is none to open. */
+    val recordId: UUID?
+
+    /** The name of the event that was left, when its verified definition had one. */
+    val eventName: String?
+
+    /** The Record is stored and signed. */
+    data class Sealed(override val recordId: UUID, override val eventName: String?) : ScanStopResult
+
+    /** An ordinary Stop. [recordId] is set only if a Record is stored. */
+    data class Stopped(override val recordId: UUID?, override val eventName: String?) : ScanStopResult
+
+    /** A Record was due but is not stored. */
+    data class NoRecordSaved(override val eventName: String?) : ScanStopResult {
+        override val recordId: UUID? get() = null
+    }
+}
+
+/** The live session's Record, cheap enough to publish on every detection. */
+data class LiveRecordStatus(
+    val firstSightingAt: Instant? = null,
+    /** Can turn `true` later than the first detection: a failed first save is tried again. */
+    val recordIsStored: Boolean = false,
+)
+
+private val noScanStopResult = MutableStateFlow<ScanStopResult?>(null).asStateFlow()
+
+private val emptyLiveRecordStatus = MutableStateFlow(LiveRecordStatus()).asStateFlow()
+
 private val emptyRadarPeers = MutableStateFlow<List<SensingRadarPeerSignal>>(emptyList()).asStateFlow()
 
 private val emptyScanSessionMetrics = MutableStateFlow<() -> ScanSessionMetrics>({ ScanSessionMetrics() }).asStateFlow()
@@ -108,6 +142,22 @@ interface EventJoinSession {
     fun hasStoredProof(proofId: UUID): Boolean = false
     /** O(1) snapshots; shared aggregation is evaluated only while 05e is visible. */
     val scanSessionMetrics: StateFlow<() -> ScanSessionMetrics> get() = emptyScanSessionMetrics
+
+    /** Updated on every detection without evaluating the aggregate; empty outside a session. */
+    val liveRecordStatus: StateFlow<LiveRecordStatus> get() = emptyLiveRecordStatus
+
+    /**
+     * What the last explicit Stop left behind. Published just before [state]
+     * returns to [EventJoinUiState.Idle], and cleared by the next join just after
+     * [state] leaves rest, so no reader sees "at rest" without the matching result.
+     */
+    val scanStopResult: StateFlow<ScanStopResult?> get() = noScanStopResult
+
+    /** Forgets [scanStopResult]. */
+    fun clearScanStopResult() = Unit
+
+    /** The stop screen is done. A sealed Record that is gone by now becomes an ordinary Stop. */
+    fun finishStopScreen() = Unit
 
     /**
      * beid#722: the stored Sigil input of record [proofId], decoded by shared

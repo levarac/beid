@@ -8,6 +8,7 @@ import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.BluetoothPermissionState
 import org.levarac.beid.sensing.NearbyEventCard
+import org.levarac.beid.sensing.ScanStopResult
 import org.levarac.beid.sensing.SensingRadarPeerSignal
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
 
@@ -18,6 +19,7 @@ internal class FakeEventJoinSession(
     nearbyEventsOmitted: Boolean = false,
     initialBluetoothPermissionState: BluetoothPermissionState = BluetoothPermissionState.Granted,
     override val currentProofId: UUID? = null,
+    initialScanStopResult: ScanStopResult? = null,
 ) : EventJoinSession {
     private val mutableState = MutableStateFlow(initial)
     override val state: StateFlow<EventJoinUiState> = mutableState.asStateFlow()
@@ -30,6 +32,24 @@ internal class FakeEventJoinSession(
     override val nearbyEventsOmitted: StateFlow<Boolean> = mutableNearbyEventsOmitted.asStateFlow()
     private val mutableRadarPeers = MutableStateFlow<List<SensingRadarPeerSignal>>(emptyList())
     override val radarPeers: StateFlow<List<SensingRadarPeerSignal>> = mutableRadarPeers.asStateFlow()
+
+    private val mutableScanStopResult = MutableStateFlow(initialScanStopResult)
+    override val scanStopResult: StateFlow<ScanStopResult?> = mutableScanStopResult.asStateFlow()
+
+    /** What [finishStopScreen] leaves; the current result unless a test says its Record is gone. */
+    var resultAfterFinishing: ScanStopResult? = null
+
+    override fun clearScanStopResult() {
+        mutableScanStopResult.value = null
+    }
+
+    override fun finishStopScreen() {
+        resultAfterFinishing?.let { mutableScanStopResult.value = it }
+    }
+
+    fun emitScanStopResult(result: ScanStopResult?) {
+        mutableScanStopResult.value = result
+    }
 
     /** Settable so a test can change the runtime answer the next refresh reads. */
     override var bluetoothPermissionState: BluetoothPermissionState = initialBluetoothPermissionState
