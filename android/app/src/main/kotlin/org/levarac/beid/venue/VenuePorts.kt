@@ -1,6 +1,11 @@
 package org.levarac.beid.venue
 
 import android.app.Activity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.levarac.barnard.BarnardEngine
 import org.levarac.barnard.BarnardPermissionResult
 
@@ -21,7 +26,8 @@ internal sealed interface VenueImportOutcome {
     data object FetchFailed : VenueImportOutcome
     data object LinkPackMismatch : VenueImportOutcome
     data object VerificationFailed : VenueImportOutcome
-    data class NotReady(val reason: String) : VenueImportOutcome
+    /** [recheckAtUnixSeconds] is the time from which `notStarted` no longer applies. */
+    data class NotReady(val reason: String, val recheckAtUnixSeconds: Long? = null) : VenueImportOutcome
 }
 
 internal enum class VenueImportStage { GETTING, CHECKING }
@@ -41,6 +47,44 @@ internal interface VenueRadio {
     fun stop()
     fun forwardPermissionResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray): Boolean
     fun dispose()
+}
+
+/** Runs a task once at an absolute time. Tests inject one to reach a pack's stop time without waiting. */
+internal interface VenueExpiryScheduler {
+    /** Replaces the waiting task. A [stopAtUnixSeconds] that has already come runs [task] at once. */
+    fun schedule(stopAtUnixSeconds: Long, task: () -> Unit)
+    fun cancel()
+}
+
+/**
+ * Reads the clock again every second instead of waiting once for the whole period: a delay
+ * does not count the time that the phone sleeps and does not notice a changed system clock.
+ */
+internal class VenueExpiryTimer(
+    private val scope: CoroutineScope,
+    private val nowSeconds: () -> Long,
+) : VenueExpiryScheduler {
+    private var job: Job? = null
+
+    override fun schedule(stopAtUnixSeconds: Long, task: () -> Unit) {
+        cancel()
+        // The task can run inside start() and schedule the next pack, so the job is stored first.
+        val waiting = scope.launch(start = CoroutineStart.LAZY) {
+            while (nowSeconds() < stopAtUnixSeconds) delay(CLOCK_CHECK_MILLIS)
+            task()
+        }
+        job = waiting
+        waiting.start()
+    }
+
+    override fun cancel() {
+        job?.cancel()
+        job = null
+    }
+
+    private companion object {
+        const val CLOCK_CHECK_MILLIS = 1_000L
+    }
 }
 
 /**

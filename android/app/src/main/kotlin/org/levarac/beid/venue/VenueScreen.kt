@@ -79,7 +79,7 @@ internal fun VenueScreen(
                     contentColor = BeidTheme.colors.textPrimary,
                     borderColor = BeidTheme.colors.strokeHairline,
                     onClick = controller::stop,
-                    enabled = state.isBroadcasting || state.isStarting,
+                    enabled = state.isBroadcasting || state.isStarting || state.isInterrupted,
                     modifier = Modifier.testTag("venue-stop"),
                 )
             }
