@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - "release/*"
     paths:
       - what_to_test.json
       - what_to_test.android.json
@@ -19,8 +20,8 @@ concurrency:
 jobs:
   deliver:
     name: Build and upload AAB to internal testing
-    # Environment approval and main-only policy must be configured before enabling.
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.GHA_ANDROID_DELIVERY == 'on' }}
+    # Environment approval and the main and release/* branch policies must be configured before enabling.
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.GHA_ANDROID_DELIVERY == 'on' }}
     environment: google-play-internal
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -50,6 +51,27 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Check Android release version
+        if: startsWith(github.ref, 'refs/heads/release/')
+        env:
+          RELEASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          ruby <<'RUBY'
+          branch = ENV.fetch("RELEASE_BRANCH")
+          match = branch.match(%r{\Arelease/(android-)?(\d+\.\d+\.\d+)\z})
+          abort "::error::Expected release/X.Y.Z or release/android-X.Y.Z, got #{branch.inspect}" unless match
+          expected = match[2]
+          file = "android/version.properties"
+          lines = File.file?(file) ? File.readlines(file, chomp: true).map(&:strip) : []
+          entries = lines.reject { |line| line.empty? || line.start_with?("#", "!") }
+          # Require the repository's plain key=value format. Do not overlook a second
+          # definition written with a different Java properties separator or escape.
+          valid = entries.all? { |line| line.match?(/\A[\w.-]+=[^\\]*\z/) }
+          matches = valid && entries.grep(/\AversionName=/) == ["versionName=#{expected}"]
+          abort "::error::Set versionName=#{expected} exactly once in #{file} before delivering Android from #{branch}" unless matches
+          puts "#{branch} matches Android versionName #{expected}"
+          RUBY
 
       - name: Calculate git height
         id: git-height

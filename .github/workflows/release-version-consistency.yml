@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify:
-    name: Match branch and marketing version
+    name: Match release branch and app versions
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -23,15 +23,29 @@ jobs:
         run: |
           ruby <<'RUBY'
           branch = ENV.fetch("RELEASE_BRANCH")
-          match = branch.match(%r{\Arelease/(\d+\.\d+\.\d+)\z})
-          abort "::error::Release branch must be named release/X.Y.Z; got #{branch.inspect}" unless match
+          match = branch.match(%r{\Arelease/(android-)?(\d+\.\d+\.\d+)\z})
+          abort "::error::Expected release/X.Y.Z or release/android-X.Y.Z, got #{branch.inspect}" unless match
+          expected = match[2]
 
-          versions = File.read("ios/Version.xcconfig").scan(/^\s*MARKETING_VERSION\s*=\s*(\S+)\s*$/).flatten
-          abort "::error::ios/Version.xcconfig must set MARKETING_VERSION exactly once; found #{versions.length}" unless versions.length == 1
-          version = versions.first
+          unless match[1]
+            abort "::error::Missing ios/Version.xcconfig" unless File.file?("ios/Version.xcconfig")
+            versions = File.read("ios/Version.xcconfig").scan(/^\s*MARKETING_VERSION\s*=\s*(\S+)\s*$/).flatten
+            abort "::error::ios/Version.xcconfig must set MARKETING_VERSION exactly once to #{expected}" unless versions == [expected]
+            puts "#{branch} matches iOS MARKETING_VERSION #{expected}"
+          end
 
-          expected = match[1]
-          abort "::error::Release branch version #{expected} does not match ios/Version.xcconfig MARKETING_VERSION #{version}" unless version == expected
-
-          puts "Release branch #{branch} matches MARKETING_VERSION #{version}"
+          file = "android/version.properties"
+          lines = File.file?(file) ? File.readlines(file, chomp: true).map(&:strip) : []
+          entries = lines.reject { |line| line.empty? || line.start_with?("#", "!") }
+          # Require the repository's plain key=value format. Do not overlook a second
+          # definition written with a different Java properties separator or escape.
+          valid = entries.all? { |line| line.match?(/\A[\w.-]+=[^\\]*\z/) }
+          matches = valid && entries.grep(/\AversionName=/) == ["versionName=#{expected}"]
+          if matches
+            puts "#{branch} matches Android versionName #{expected}"
+          elsif match[1]
+            abort "::error::Set versionName=#{expected} exactly once in #{file} for #{branch}"
+          else
+            puts "::notice::Android will not be delivered from #{branch}. #{file} must set versionName=#{expected} exactly once."
+          end
           RUBY

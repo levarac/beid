@@ -1,31 +1,25 @@
 # Android delivery: GitHub Actions and Google Play
 
-This document is the source of truth for beid's temporary Android delivery
-lane. It records repository behavior, runner-local prerequisites, and the
-manual activation steps that must be completed before API uploads can work.
+## When a build reaches internal testing
 
-## Delivery configuration — checked 2026-09-26
+`.github/workflows/internal-google-play.yml` accepts pushes to `main` or
+`release/*` that change `what_to_test.json` or `what_to_test.android.json`.
+A manual run on those branches needs no notes change. With
+`GHA_ANDROID_DELIVERY` off or unset, the delivery job is skipped. With it
+set to `on`, the job requires approval in the protected
+`google-play-internal` environment. Keep its branch policy limited to
+`main` and `release/*`. The workflow serializes deliveries across branches.
 
-`.github/workflows/internal-google-play.yml` builds a signed Android App
-Bundle and uploads it to Google Play internal testing. It runs on pushes to
-`main` that change `what_to_test.json` or `what_to_test.android.json`, and can
-also be started manually. The job runs only when the repository variable
-`GHA_ANDROID_DELIVERY` is exactly `on` and keeps Android deliveries serialized
-without cancelling an in-progress upload. The 2026-09-26 repository-variable
-readback was `GHA_ANDROID_DELIVERY=on` and `RUNS_ON_ANDROID=ubuntu-latest`: the
-configured route is GitHub-hosted. This readback does not initiate or verify
-a new upload.
+Changing `what_to_test.json` on an iPhone release branch also starts the
+Android workflow. With the switch on it waits for approval. Decline an
+unintended delivery. On release branches use `release_notes.json`
+for TestFlight notes.
 
-**This is an Android-only switch, and that is the point.** It used to be
-`GHA_DELIVERY`, which also gates the two temporary iOS lanes
-(`internal-testflight.yml`, `release-testflight.yml`). Since
-`internal-testflight.yml` triggers on a push to `main` that changes
-`what_to_test.json` — the very file that also triggers this workflow — a single
-shared variable made "turn on Android delivery" indistinguishable from "turn on
-an iOS upload to App Store Connect from the same commit". The gates were split
-in gh#401 so that arming Android arms Android only. Setting
-`GHA_ANDROID_DELIVERY` has no effect on the iOS lanes, and setting
-`GHA_DELIVERY` has no effect on this one.
+After checkout, before preparing credentials or signing, a release run
+requires `release/X.Y.Z` or `release/android-X.Y.Z` and exactly one matching
+`versionName=X.Y.Z` in `android/version.properties`. A mismatch stops the
+run even if the separate iPhone version check passed. There is no branch
+version check on `main`. See the [release branch rules](xcode-cloud.md#release-branches-and-store-submission-procedure).
 
 The historical store-side bootstrap is recorded below: the `org.levarac.beid` Play Console app
 exists (same Levarac developer account as meissa), an upload keystore was
@@ -63,10 +57,8 @@ that into a truncated note plus a log line naming both lengths. TestFlight's
 own notes are deliberately **not** clipped at Play's limit; see
 `docs/xcode-cloud.md`.
 
-⚠️ **Nobody has yet seen this text in the Play Console.** The lane is still
-inactive (`GHA_ANDROID_DELIVERY` unset/`off`), so what is verified today is the
-wiring, by contract tests that execute the workflow step's own shell. The
-tester-visible confirmation is dispatch#29's gate, not this document's claim.
+Confirm the tester-visible notes in Play Console after an approved upload.
+The local contract tests check the generated text, not its display in Play.
 
 ## Repository pipeline
 
@@ -84,12 +76,22 @@ The workflow performs these steps:
 
 The source `android/version.properties` remains unchanged. During the CI
 build, `scripts/gha/android-version-code.init.gradle` sets a temporary
-versionCode to `1,000,000,000 + workflow run number × 10 + run attempt`. This
-keeps manual bootstrap build `1` separate, gives reruns distinct codes, and
-stays below Google Play's `2,100,000,000` limit. The generated manifest is
-checked before signing so a failed injection cannot upload a duplicate code.
+versionCode to `1,000,000,000 + workflow run number × 10 + run attempt`. The
+[run number](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)
+advances for each new run of this workflow across all branches. The initial
+manual upload used code 1. The build checks the limit of 2,100,000,000 and
+compares the generated manifest with the calculated code before signing.
 
-## Runner-local configuration
+**Before approval, check the last version code in Play Console and any pending
+runs.** The candidate must exceed the highest code already used. Start a new
+run instead of re-running an old one. An older run keeps its old number and
+can produce a lower code. Run 10 attempt 11 and run 11 attempt 1 even produce
+the same code. The manifest check cannot detect reuse in Play.
+
+## Historical runner-local setup
+
+The current workflow runs only on disposable GitHub-hosted runners. The
+private-runner setup below does not control branch access or enable delivery.
 
 For the optional private runner, set these non-secret path variables in
 `~/actions-runner-beid/.env`:
@@ -168,7 +170,7 @@ appending `|| true` to the whole pipeline instead would also hide a genuine
 
 Verified 2026-09-10.
 
-The Android version row is `1.0.0 (1234+1000000091)`, which reads as
+An example Android version row is `1.0.0 (1234+1000000091)`, which reads as
 `{versionName} ({git height}+{versionCode})`. The two numbers have different
 owners.
 
@@ -179,10 +181,9 @@ owners.
   see, is set in the same file; a version bump edits that file only.
 - **git height — the build position.** `git rev-list --count HEAD`, computed by
   `internal-google-play.yml` and passed to Gradle as `-PgitHeight`, surfaced as
-  `BuildConfig.GIT_HEIGHT`. It is a function of the built commit's ancestry, so
-  **an Android build and an iOS build showing the same height were built from the
-  same commit** — that is the only thing it is for. It identifies a commit, not a
-  release.
+  `BuildConfig.GIT_HEIGHT`. Divergent branches
+  can have equal heights or a later build with a smaller height. Use the
+  commit SHA for identity. The height never sets the Play version code.
 
 **`fetch-depth: 0` on the checkout is load-bearing, not hygiene.** The default
 depth-1 checkout is shallow, and on a shallow clone `git rev-list --count HEAD`
@@ -243,12 +244,8 @@ keystore will be rejected on the next upload. Reuse the same keystore file
 account JSON are placed in the mode-600 `env` file on `emi`, this workflow
 should be expected to go green.
 
-## Disabling the temporary lane
+## Disabling Android delivery
 
-Set the repository variable `GHA_ANDROID_DELIVERY` to `off`. The job-level gate
-then skips this Android lane without deleting workflow files or runner
-credentials. **It does not touch the two temporary iOS lanes** — those are
-gated by `GHA_DELIVERY` and must be disabled separately. Before gh#401 one
-variable did both, which is also why turning one on could not be done without
-turning the other on. Credential removal and any permanent Android release
-process are separate owner decisions.
+Set the repository variable `GHA_ANDROID_DELIVERY` to `off`. The delivery
+job is skipped on both push and manual runs. This leaves the independent
+release version check and Xcode Cloud workflows unchanged.
