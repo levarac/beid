@@ -189,6 +189,7 @@ internal class WindowObservationRuntimeOwner(
     private val checkpointRuntimeOwner: SessionCheckpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
     /** The process-wide owner passes the main-thread one. JVM tests have no main thread and leave it out. */
     private val windowCloseScheduler: WindowCloseScheduler? = null,
+    private val sendingEnabled: Boolean = BeidConfig.observationSendingEnabled,
 ) {
     private var activeRuntime: WindowObservationRuntime? = null
     private var activeFilesPath: String? = null
@@ -219,7 +220,7 @@ internal class WindowObservationRuntimeOwner(
         val observationDirectory = File(filesDir, "canonical-observations-v1")
         val submissionRecordStore = checkpointRuntimeOwner.submissionStore(SubmissionRecordStore.defaultFile(filesDir))
         val definitionSource = eventJoinRegistry?.let(::registryDefinitionSource)
-        val reportSending = ReportSending(ReportSending.defaultFile(filesDir))
+        val reportSending = ReportSending(ReportSending.defaultFile(filesDir), enabled = sendingEnabled)
         lateinit var drain: WindowObservationSubmissionDrain
         val accumulator = WindowObservationAccumulator(
             context = { contextState.value },

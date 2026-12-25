@@ -275,7 +275,7 @@ class ReportProofLinkWiringTest {
                 completion(null, "timeout")
             }
         }
-        val runtime = WindowObservationRuntimeOwner(newWindowId = { WINDOW }).acquire(
+        val runtime = WindowObservationRuntimeOwner(newWindowId = { WINDOW }, sendingEnabled = true).acquire(
             filesDir = directory,
             cryptography = SigningCryptography(),
             nowEpochSeconds = { 1_800_000_000.75 },

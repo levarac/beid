@@ -151,20 +151,29 @@ not require both locales.
 
 ## Release branches and store-submission procedure
 
-The branch model is `main` as the development trunk and `release/X.Y.Z` as a
-stabilization branch for one store version. Fixes made on a release branch are
-integrated back into `main` regularly with a `--no-ff` merge of the release
-branch; do not cherry-pick them individually. GitHub does not close issues from
-a PR merged into a non-default branch, so manually close each issue named by a
-release PR after confirming the release-branch merge.
+Land the foundation on `main`, then stabilize both apps on one
+`release/X.Y.Z` branch with the same version number. Merge the release
+branch back into `main` regularly with a merge commit (`--no-ff`). Do not
+cherry-pick individual fixes. For this release only, use
+`release/android-1.0.0` for Android and `release/1.2.0` for iPhone.
+GitHub does not close issues when a PR merges into a non-default branch.
+Confirm the merge and close each linked issue manually with evidence.
 
-`MARKETING_VERSION` in `ios/Version.xcconfig` is the only repository source
-of truth for the store version; no target in `ios/project.yml` sets it. A push
-to `release/**` runs `.github/workflows/release-version-consistency.yml`,
-which compares an exact `release/X.Y.Z` branch name with that value and fails
-on a mismatch. The check is deliberately read-only: it never changes
-`Version.xcconfig` or any generated file. Xcode Cloud assigns build numbers. Do not change
-`CURRENT_PROJECT_VERSION` as part of a release.
+Every push to `release/**` runs `.github/workflows/release-version-consistency.yml`.
+The check is read-only and rejects other branch names.
+
+- `release/X.Y.Z` requires `MARKETING_VERSION` in `ios/Version.xcconfig`
+  to match. If `versionName` in `android/version.properties` also matches,
+  the check reports both. Otherwise it issues a notice that Android will
+  not be delivered from this branch and lets the iPhone release proceed.
+- `release/android-X.Y.Z` checks only Android's `versionName`. Set it in
+  the first change on the new branch. No iOS version change is needed.
+
+Xcode Cloud assigns build numbers. Leave `CURRENT_PROJECT_VERSION` unchanged.
+On either branch, a push changing `what_to_test.json` also triggers the
+[Android workflow](google-play.md#when-a-build-reaches-internal-testing).
+With delivery enabled, it waits for approval and checks the Android version
+independently before signing.
 
 The PR warning for `release_notes.json` describes store copy. The release
 branch hook still reads this file for TestFlight.

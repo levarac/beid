@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify:
-    name: Match branch and marketing version
+    name: Match release branch and app versions
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -23,15 +23,34 @@ jobs:
         run: |
           ruby <<'RUBY'
           branch = ENV.fetch("RELEASE_BRANCH")
-          match = branch.match(%r{\Arelease/(\d+\.\d+\.\d+)\z})
-          abort "::error::Release branch must be named release/X.Y.Z; got #{branch.inspect}" unless match
+          match = branch.match(%r{\Arelease/(android-)?(\d+\.\d+\.\d+)\z})
+          abort "::error::Expected release/X.Y.Z or release/android-X.Y.Z, got #{branch.inspect}" unless match
+          expected = match[2]
 
-          versions = File.read("ios/Version.xcconfig").scan(/^\s*MARKETING_VERSION\s*=\s*(\S+)\s*$/).flatten
-          abort "::error::ios/Version.xcconfig must set MARKETING_VERSION exactly once; found #{versions.length}" unless versions.length == 1
-          version = versions.first
+          unless match[1]
+            abort "::error::Missing ios/Version.xcconfig" unless File.file?("ios/Version.xcconfig")
+            versions = File.read("ios/Version.xcconfig").scan(/^\s*MARKETING_VERSION\s*=\s*(\S+)\s*$/).flatten
+            abort "::error::ios/Version.xcconfig must set MARKETING_VERSION exactly once to #{expected}" unless versions == [expected]
+            puts "#{branch} matches iOS MARKETING_VERSION #{expected}"
+          end
 
-          expected = match[1]
-          abort "::error::Release branch version #{expected} does not match ios/Version.xcconfig MARKETING_VERSION #{version}" unless version == expected
-
-          puts "Release branch #{branch} matches MARKETING_VERSION #{version}"
+          file = "android/version.properties"
+          # Properties.load accepts LF, CRLF and bare CR. Gradle trims the value.
+          raw = File.file?(file) ? File.binread(file) : ""
+          lines = raw.split(/\r\n?|\n/).map { |line| line.gsub(/\A[ \t\f]+|[ \t\f]+\z/, "") }
+          entries = lines.reject { |line| line.empty? || line.start_with?("#", "!") }
+          # Read only versionName. Escaped keys or continuations could hide a second definition.
+          pairs = entries.map { |line| line.split(/[ \t\f]*[=:][ \t\f]*|[ \t\f]+/, 2) }
+          plain = pairs.none? { |key, _| key.include?("\\") } && entries.none? { |line| line.end_with?("\\") }
+          versions = pairs.select { |key, _| key == "versionName" }.map(&:last)
+          matches = plain && versions == [expected]
+          fix = "Set versionName=#{expected} exactly once in #{file}."
+          fix += " Use unescaped keys and one line per property." unless plain
+          if matches
+            puts "#{branch} matches Android versionName #{expected}"
+          elsif match[1]
+            abort "::error::Invalid Android version for #{branch}. #{fix}"
+          else
+            puts "::notice::Android will not be delivered from #{branch}. #{fix}"
+          end
           RUBY
