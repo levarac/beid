@@ -47,7 +47,7 @@ class SubmissionOperatorQueuesTest {
     private val session = MutableStateFlow<EventJoinUiState>(EventJoinUiState.Idle)
 
     init {
-        ReportSending(permissionFile).answer(allows = true)
+        ReportSending(permissionFile, enabled = true).answer(allows = true)
     }
 
     @AfterTest
@@ -149,7 +149,7 @@ class SubmissionOperatorQueuesTest {
 
     @Test
     fun nothingIsSentBeforeTheYesAndEverythingAfterIt() {
-        ReportSending(permissionFile).withdraw()
+        ReportSending(permissionFile, enabled = true).withdraw()
         val phone = Phone()
         phone.closeWindow(contextA)
         phone.closeWindow(contextA)
@@ -182,7 +182,7 @@ class SubmissionOperatorQueuesTest {
 
     @Test
     fun aNoAtTheJoinIsAskedAgainOnlyAfterTheSession() {
-        ReportSending(permissionFile).withdraw()
+        ReportSending(permissionFile, enabled = true).withdraw()
         val phone = Phone()
         phone.sending.answerAtJoin(allows = false)
         // A report can become due before the join has begun.
@@ -287,18 +287,18 @@ class SubmissionOperatorQueuesTest {
     fun aWithdrawalThatCannotBeStoredIsReported() {
         permissionFile.delete()
         check(permissionFile.mkdir() && permissionFile.resolve("entry").createNewFile())
-        val sending = ReportSending(permissionFile)
+        val sending = ReportSending(permissionFile, enabled = true)
         assertTrue(sending.choice.value.isAllowed)
 
         assertFalse(sending.withdraw())
 
         assertFalse(sending.choice.value.isAllowed)
-        assertTrue(ReportSending(directory.resolve("other")).withdraw())
+        assertTrue(ReportSending(directory.resolve("other"), enabled = true).withdraw())
     }
 
     @Test
     fun noRequestBeginsAfterAWithdrawal() {
-        val sending = ReportSending(permissionFile)
+        val sending = ReportSending(permissionFile, enabled = true)
         val starting = CountDownLatch(1)
         val goOn = CountDownLatch(1)
         val request = thread { sending.whileAllowed { starting.countDown(); goOn.await() } }
@@ -317,7 +317,7 @@ class SubmissionOperatorQueuesTest {
     /** Otherwise data would be sent under a yes that the next start does not know. */
     @Test
     fun aYesThatCannotBeStoredSendsNothing() {
-        val sending = ReportSending(directory.resolve("missing/folder/allowed"))
+        val sending = ReportSending(directory.resolve("missing/folder/allowed"), enabled = true)
         sending.answerAtJoin(allows = true)
         assertFalse(sending.choice.value.isAllowed)
     }
@@ -656,7 +656,7 @@ class SubmissionOperatorQueuesTest {
             onWindowClosed = { startDrain() },
             reportProofLinkStore = null,
         )
-        val sending = ReportSending(permissionFile).also { it.follow(session) }
+        val sending = ReportSending(permissionFile, enabled = true).also { it.follow(session) }
         val drain: WindowObservationSubmissionDrain = WindowObservationSubmissionDrain(
             accumulator = accumulator,
             submissionRecordStore = submissionRecordStore,

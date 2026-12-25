@@ -95,12 +95,15 @@ class PublicPrWorkflowTests(unittest.TestCase):
             for runner in re.findall(r"(?m)^    runs-on: (.+)$", path.read_text()):
                 self.assertIn(runner, allowed_hosted_runners(path))
 
-    def test_secret_lanes_are_main_only_and_environment_protected(self):
+    def test_secret_lanes_are_branch_and_environment_protected(self):
         for name, environment in (("internal-google-play.yml", "google-play-internal"),
                                   ("trusted-parallax-comparison.yml", "parallax-comparison")):
             text = (WORKFLOWS / name).read_text()
             self.assertNotRegex(text, r"(?m)^  (pull_request|pull_request_target|workflow_run):")
             self.assertIn("github.ref == 'refs/heads/main'", text)
+            if name == "trusted-parallax-comparison.yml":
+                self.assertNotIn("refs/heads/release/", text)
+                self.assertEqual(workflow_data(text)["on"]["push"]["branches"], ["main"])
             self.assertIn("    environment: " + environment, text)
             self.assertIn("  workflow_dispatch:", text)
 
@@ -110,7 +113,7 @@ class PublicPrWorkflowTests(unittest.TestCase):
         self.assertRegex(concurrency, r"(?m)^  group: trusted-parallax-comparison-\$\{\{ github\.ref \}\}$")
         self.assertRegex(concurrency, r"(?m)^  cancel-in-progress: true$")
 
-    def test_every_secret_reference_belongs_to_an_approved_main_only_job(self):
+    def test_every_secret_reference_belongs_to_an_approved_protected_job(self):
         approved = {
             ("internal-google-play.yml", "deliver"): "google-play-internal",
             ("trusted-parallax-comparison.yml", "compare"): "parallax-comparison",
