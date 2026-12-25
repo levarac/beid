@@ -12,6 +12,7 @@ on any difference. Nothing in the tests restates an expected value.
 |---|---|---|
 | `venue-verification-verdicts-v1.json` | `ios/BeidTests/GoldenVenueVerificationVerdictsTests.swift` | Venue pack import and serving verdicts, and the pure mappings and schedule arithmetic behind them |
 | `signed-messages-v1.json` | `ios/BeidTests/GoldenSignedMessagesTests.swift` | The exact bytes the app signs, their digest, signer key and signature |
+| `event-join-outcomes-v1.json` | `ios/BeidTests/EventCodeLookupJoinIntegrationTests.swift` and `android/app/src/test/kotlin/org/levarac/beid/sensing/EventJoinOutcomesGoldenVectorTest.kt` | How a join from an entered event code ends in each app for recorded registry answers |
 
 ## venue-verification-verdicts-v1.json
 
