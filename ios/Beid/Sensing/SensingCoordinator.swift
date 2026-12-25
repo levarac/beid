@@ -308,7 +308,9 @@ final class SensingCoordinator: ObservableObject {
   }
   @Published private(set) var phase: ScanPhase = .idle {
     didSet {
+      if phase == .sensing { arrival.join(at: Date()) }
       guard phase == .idle else { return }
+      endArrival()
       firstUploadNoticeDeferredForSession = false
       let shouldStopHomeDiscovery = stopHomeStandbyDiscoveryOnIdle == true
       stopHomeStandbyDiscoveryOnIdle = nil
@@ -462,6 +464,51 @@ final class SensingCoordinator: ObservableObject {
   /// Read-only linkage to the Proof created at the recording threshold.
   /// A phase alone cannot establish that a durable Proof actually exists.
   var currentProofID: UUID? { activeProofId }
+
+  /// How the Sensing screen presents the first minute of this session.
+  @Published private(set) var arrival = SensingArrival()
+  private var arrivalFinish: Task<Void, Never>?
+
+  /// The opening replaces the live details until the person presses Done.
+  var showsArrival: Bool {
+    guard arrival.joinedAt != nil, !arrival.isAcknowledged, joinRefusalReasonKey == nil else { return false }
+    #if DEBUG
+    // Most UI tests are about the live details, which a person sees after Done.
+    let arguments = ProcessInfo.processInfo.arguments
+    if arguments.contains("-beid-ui-test"), !arguments.contains("-beid-sensing-arrival") { return false }
+    #endif
+    switch phase {
+    case .sensing, .eventFound, .recording: return true
+    case .idle, .signalLost: return false
+    }
+  }
+
+  func acknowledgeSensingFinish() { arrival.acknowledge() }
+
+  /// Also called when a later detection updates the Record, because a save
+  /// that failed at first may have succeeded since.
+  func finishArrivalIfDue(at now: Date = Date()) {
+    var updated = arrival
+    updated.finishIfDue(at: now, recordIsStored: currentRecordIsStored)
+    if updated != arrival { arrival = updated }
+  }
+
+  private func scheduleArrivalFinish() {
+    arrivalFinish?.cancel()
+    guard let finishDate = arrival.finishDate else { return }
+    arrivalFinish = Task { [weak self] in
+      // The continuous clock keeps counting while the app is suspended.
+      try? await Task.sleep(for: .seconds(max(0, finishDate.timeIntervalSinceNow)), clock: .continuous)
+      guard !Task.isCancelled else { return }
+      self?.finishArrivalIfDue(at: max(Date(), finishDate))
+    }
+  }
+
+  private func endArrival() {
+    arrivalFinish?.cancel()
+    arrivalFinish = nil
+    arrival = SensingArrival()
+  }
 
   /// The one gate for saying the session's Record exists: the current Record is
   /// stored on this device. A Record held only in memory (a failed save, or a
@@ -3830,6 +3877,7 @@ final class SensingCoordinator: ObservableObject {
 
   private func resetSessionState(keepingNavigationRequest: Bool = false, keepingPeriod: Bool = false) {
     if !keepingPeriod {
+      endArrival()
       clearRecordingPeriod()
       stoppedAtExpiry = false
       participantRadioStopped = false
@@ -5011,6 +5059,8 @@ final class SensingCoordinator: ObservableObject {
     activeProofId = proofId
     let proof = Proof(id: proofId, eventName: event.name, date: Date(), peersVerified: peersVerified, eventCode: event.id)
     onProofCollected?(proof)
+    arrival.createRecord(at: Date())
+    scheduleArrivalFinish()
     bindingState = .pendingConnect(event)
   }
 
@@ -5021,6 +5071,7 @@ final class SensingCoordinator: ObservableObject {
     if let activeProofId {
       onPeersVerifiedChanged?(activeProofId, peersVerified)
     }
+    finishArrivalIfDue()
   }
 
   // MARK: - Wallet connect+binding (beid#33, sub-slice 2b, §5.6; Barnard

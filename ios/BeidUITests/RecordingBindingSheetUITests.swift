@@ -346,6 +346,62 @@ final class RecordingBindingSheetUITests: XCTestCase {
     XCTAssertFalse(app.staticTexts["Stay nearby. Keep the app open."].exists)
   }
 
+  /// The opening ends on its own with the saved Record. Done returns to Now,
+  /// where the same session is still sensing and can be stopped.
+  func testOpeningEndsWithTheSavedRecordWhileSensingGoesOn() {
+    app.launchArguments = [
+      "-beid-ui-test", "-beid-threshold-override", "1",
+      "-beid-sensing-arrival", "-beid-sensing-finish-after", "20"
+    ]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.buttons["home.demo.join"].assertHittable()
+    app.buttons["home.demo.join"].tap()
+
+    arrivalTitle("Record created").assertExists()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    keepScreenshot("opening-record-created")
+    XCTAssertFalse(app.buttons["scan.arrival.done"].exists)
+    XCTAssertFalse(app.staticTexts["ELAPSED"].exists)
+
+    let done = app.buttons["scan.arrival.done"]
+    done.assertHittable()
+    arrivalTitle("Record saved").assertExists()
+    XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
+    keepScreenshot("opening-record-saved")
+    done.tap()
+
+    let mark = app.descendants(matching: .any)["home.record-created"]
+    mark.assertExists()
+    XCTAssertEqual(mark.label, "Record saved. Still sensing. Keep beid open to keep adding nearby devices.")
+    let stop = app.buttons["home.stop-sensing"]
+    stop.scrollToHittable(in: app)
+    keepScreenshot("now-record-saved")
+    stop.tap()
+    let alert = app.alerts["Stop sensing?"]
+    alert.assertExists()
+    alert.buttons["Cancel"].tap()
+    // After Done the same screen shows the live details.
+    app.staticTexts["ELAPSED"].assertExists()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    XCTAssertFalse(app.staticTexts["scan.arrival.title"].exists)
+  }
+
+  private func keepScreenshot(_ name: String) {
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = name
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
+  private func arrivalTitle(_ label: String) -> XCUIElement {
+    app.staticTexts.matching(NSPredicate(
+      format: "identifier == %@ AND label == %@", "scan.arrival.title", label)).firstMatch
+  }
+
   private func reachRecording(extraArguments: [String] = []) {
     app.launchArguments = ["-beid-ui-test", "-beid-threshold-override", "1"] + extraArguments
     app.launchBeid()

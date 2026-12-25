@@ -1,6 +1,150 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "sensing.arrival.looking.title": {
+      "comment": "Heading on the Sensing screen after joining an event, before any other device has been heard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking for nearby devices"
+          }
+        }
+      }
+    },
+    "sensing.arrival.looking.body": {
+      "comment": "Below 'Looking for nearby devices'. What the person should do meanwhile.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stay nearby. Keep the app open."
+          }
+        }
+      }
+    },
+    "sensing.arrival.nobody.title": {
+      "comment": "Heading on the Sensing screen when about a minute has passed after joining and no other device has been heard. Sensing goes on.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No devices nearby yet"
+          }
+        }
+      }
+    },
+    "sensing.arrival.nobody.body": {
+      "comment": "Below 'No devices nearby yet'. beid is the app's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move closer to others who have beid open. Sensing continues."
+          }
+        }
+      }
+    },
+    "sensing.arrival.created.title": {
+      "comment": "Heading on the Sensing screen once the first device was heard and this session's Record is stored on the device.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record created"
+          }
+        }
+      }
+    },
+    "sensing.arrival.created.body": {
+      "comment": "Below 'Record created'. Devices heard from now on are added to the Record.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adding devices nearby."
+          }
+        }
+      }
+    },
+    "sensing.arrival.finished.title": {
+      "comment": "Heading at the end of the opening of a session. The Record is stored on this device. It does not say that sensing ended or that anything was verified.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record saved"
+          }
+        }
+      }
+    },
+    "sensing.arrival.finished.body": {
+      "comment": "Below 'Record saved'. The person may look away, but the app should stay open. Never say that the app can be closed. beid is the app's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You don't need to watch the screen. Keep beid open to keep adding nearby devices."
+          }
+        }
+      }
+    },
+    "sensing.arrival.done": {
+      "comment": "Button below 'Record saved'. Returns to Now while sensing goes on.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "home.record-saved.title": {
+      "comment": "Now, in the live panel, after the opening of a session. The Record is stored and the session is still running.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RECORD SAVED"
+          }
+        }
+      }
+    },
+    "home.record-saved.body": {
+      "comment": "Now, under RECORD SAVED, while the session is still running. beid is the app's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Still sensing. Keep beid open to keep adding nearby devices."
+          }
+        }
+      }
+    },
+    "home.record-saved.accessibility": {
+      "comment": "VoiceOver label for the whole RECORD SAVED mark on Now while the session is still running.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record saved. Still sensing. Keep beid open to keep adding nearby devices."
+          }
+        }
+      }
+    },
     "Send observations": {
       "localizations": {
         "en": {

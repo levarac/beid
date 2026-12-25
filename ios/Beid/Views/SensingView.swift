@@ -727,7 +727,7 @@ struct SensingSessionSurface: View {
 
   private func radarPane(at now: Date, width: CGFloat, field: CGFloat) -> some View {
     VStack(spacing: DS.Space.m) {
-      let peers = radarPeers(at: now)
+      let peers = sensing.radarPeers(at: now)
       let visible = Set(peers.map(\.id))
       SensingRadarView(
         peers: peers,
@@ -833,15 +833,6 @@ struct SensingSessionSurface: View {
     case (let venue?, nil): return venue
     case (nil, let time?): return String(localized: "sensing.event.since", defaultValue: "Since \(time)")
     case (nil, nil): return nil
-    }
-  }
-
-  private func radarPeers(at now: Date) -> [SensingRadarPeer] {
-    sensing.currentlyDetectedDisplayIDs(at: now).sorted().map { id in
-      SensingRadarPeer(
-        id: id, signalStrength: sensing.signalStrength(forNodeId: id),
-        isDimmed: sensing.isDetectedDeviceDimmed(id, at: now)
-      )
     }
   }
 

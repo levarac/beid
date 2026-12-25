@@ -651,6 +651,10 @@ private struct NowHomeView: View {
           title: recordCreated ? "You can stop or keep sensing." : "Stay nearby. Keep the app open.",
           body: "Keeping beid open helps nearby devices observe each other and keep signed records."
         )
+        if recordFinished {
+          BeidTextControl("Stop sensing") { coordinator.requestHomeStopSensing() }
+            .accessibilityIdentifier("home.stop-sensing")
+        }
       }
     }
     .foregroundStyle(foreground)
@@ -662,16 +666,19 @@ private struct NowHomeView: View {
   /// much it holds, so it never changes with the device count.
   private var recordCreated: Bool { sensing.currentRecordIsStored }
 
+  /// The opening of this session is over. Sensing itself goes on.
+  private var recordFinished: Bool { recordCreated && sensing.arrival.isFinished }
+
   private func recordCreatedMark(panel: NowStateCardStyle) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.xs) {
       HStack {
         Image(systemName: "checkmark.circle.fill")
           .accessibilityHidden(true)
-        Text("RECORD CREATED").beidTextStyle(DS.Font.Library.labelMono11)
+        Text(recordFinished ? "home.record-saved.title" : "RECORD CREATED").beidTextStyle(DS.Font.Library.labelMono11)
           .fixedSize(horizontal: false, vertical: true)
       }
       .foregroundStyle(panel.foreground)
-      Text("Anything more adds to it.")
+      Text(recordFinished ? "home.record-saved.body" : "Anything more adds to it.")
         .beidTextStyle(DS.Font.Library.body13)
         .foregroundStyle(panel.secondary)
         .fixedSize(horizontal: false, vertical: true)
@@ -679,7 +686,8 @@ private struct NowHomeView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .transition(.opacity)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Record created. Devices heard from now on are added to it.")
+    .accessibilityLabel(recordFinished
+      ? "home.record-saved.accessibility" : "Record created. Devices heard from now on are added to it.")
     .accessibilityIdentifier("home.record-created")
   }
 
