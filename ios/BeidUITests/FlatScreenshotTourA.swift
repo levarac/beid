@@ -419,12 +419,17 @@ final class FlatScreenshotTourA: XCTestCase {
 
     let aboutSensing = app.buttons["account.aboutSensing"]
     let accountList = app.collectionViews.firstMatch
+    // The version stays at the bottom, above the list. With large text it can
+    // cover the middle of the row, where a tap lands.
+    let version = app.staticTexts["account.version.value"]
+    XCTAssertTrue(version.waitForExistence(timeout: 5))
     var attempts = 0
-    while !aboutSensing.isHittable, attempts < 6 {
+    while !aboutSensing.isHittable || aboutSensing.frame.maxY > version.frame.minY, attempts < 6 {
       accountList.swipeUp()
       attempts += 1
     }
     XCTAssertTrue(aboutSensing.isHittable)
+    XCTAssertLessThanOrEqual(aboutSensing.frame.maxY, version.frame.minY)
     assertMinimumHitTarget(aboutSensing)
     aboutSensing.tap()
     XCTAssertTrue(app.buttons["aboutSensing.whatWeSend"].waitForExistence(timeout: 5))
