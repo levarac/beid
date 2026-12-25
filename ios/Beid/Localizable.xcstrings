@@ -872,6 +872,52 @@
         }
       }
     },
+    "record.unsentWindows.detail": {
+      "comment": "Delivery message for saved observation windows that closed outside the event's time.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld window can't be sent, because it closed outside the event's time. It is kept on this device."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld windows can't be sent, because they closed outside the event's time. They are kept on this device."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "record.unsentWindows.marker": {
+      "comment": "Record list and receipt status for windows that closed outside the event's time.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld window not sent"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld windows not sent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "SESSIONS": {
       "localizations": {
         "en": {

@@ -358,7 +358,21 @@ struct RecordReports {
   }
 
   static func marker(for sessions: [Self]) -> String? {
-    RecordSendingLadderPresentation.stoppedReportMarker(records: sessions.flatMap(\.reports).map(\.record))
+    let stopped = RecordSendingLadderPresentation.stoppedReportMarker(
+      records: sessions.flatMap(\.reports).map(\.record)
+    )
+    let count = Set(sessions.flatMap(\.unsentWindowIds)).count
+    let markers = [stopped, unsentWindowMarker(count)].compactMap { $0 }
+    return markers.isEmpty ? nil : markers.joined(separator: "\n")
+  }
+
+  static func unsentWindowMarker(_ count: Int) -> String? {
+    guard count > 0 else { return nil }
+    return String(
+      localized: "record.unsentWindows.marker",
+      defaultValue: "\(count) windows not sent",
+      comment: "Record list and receipt status for windows that closed outside the event's time."
+    )
   }
 }
 
@@ -421,11 +435,11 @@ struct RecordSendingLadderPresentation {
     } else {
       localStatus = String(localized: "Kept on this device, not signed")
     }
-    showsDeliveryPlaceholder = records?.isEmpty == true
-    receiptPlaceholder = Self.noReceiptStatus
+    showsDeliveryPlaceholder = records?.isEmpty == true && unsentWindowCount == 0
+    receiptPlaceholder = RecordReports.unsentWindowMarker(unsentWindowCount) ?? Self.noReceiptStatus
     let records = records ?? []
     let received = records.filter { !$0.isTerminal && $0.submissionState == .accepted && $0.isReceiptStored }
-    let allReceived = !records.isEmpty && received.count == records.count
+    let allReceived = unsentWindowCount == 0 && !records.isEmpty && received.count == records.count
     let deliveryTitle: String
     if allReceived, let origin = received.first.flatMap({ submissionOperatorOrigin($0.endpoint) }),
        received.allSatisfy({ submissionOperatorOrigin($0.endpoint) == origin }) {
@@ -437,14 +451,22 @@ struct RecordSendingLadderPresentation {
     } else {
       deliveryTitle = String(localized: "DELIVERY TO EVENT OPERATOR")
     }
-    let waitingForPermission = !hasSendingPermission && records.contains(where: \.isPendingSubmission)
-      ? String(localized: "Waiting for permission to send") : nil
-    let stoppedCount = Self.stoppedReportCount(records: records) ?? 0
-    let reportCount = Set(records.map(\.id)).count
-    deliveryStatus = waitingForPermission ?? (stoppedCount > 0
-      ? Self.stoppedReportDetail(count: stoppedCount, total: reportCount) : nil)
-    additionalDeliveryStatuses = waitingForPermission != nil && stoppedCount > 0
-      ? [Self.stoppedReportDetail(count: stoppedCount, total: reportCount)] : []
+    var statuses: [String] = []
+    if !hasSendingPermission && records.contains(where: \.isPendingSubmission) {
+      statuses.append(String(localized: "Waiting for permission to send"))
+    }
+    if let stoppedCount = Self.stoppedReportCount(records: records), stoppedCount > 0 {
+      statuses.append(Self.stoppedReportDetail(count: stoppedCount, total: Set(records.map(\.id)).count))
+    }
+    if unsentWindowCount > 0 {
+      statuses.append(String(
+        localized: "record.unsentWindows.detail",
+        defaultValue: "\(unsentWindowCount) windows can't be sent, because they closed outside the event's time. They are kept on this device.",
+        comment: "Delivery message for saved observation windows that closed outside the event's time."
+      ))
+    }
+    deliveryStatus = statuses.first
+    additionalDeliveryStatuses = Array(statuses.dropFirst())
     rungs = [
       Rung(number: 1, title: String(localized: "ON THIS DEVICE"), reached: true),
       Rung(number: 2, title: deliveryTitle, reached: allReceived),
