@@ -39,29 +39,32 @@ final class SelfProofCheckpointStore: ObservableObject {
     load()
   }
 
-  private static func defaultFileURL() -> URL {
+  nonisolated private static func defaultFileURL() -> URL {
     let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     return dir.appendingPathComponent("self-proof-checkpoint.json")
   }
 
-  private var sessionDirectory: URL {
+  nonisolated private static func sessionDirectory(for fileURL: URL) -> URL {
     fileURL.deletingPathExtension().appendingPathExtension("sessions")
   }
 
-  private func sessionFiles() throws -> [URL] {
-    try FileManager.default.contentsOfDirectory(at: sessionDirectory, includingPropertiesForKeys: nil)
+  nonisolated private static func sessionFiles(for fileURL: URL) throws -> [URL] {
+    try FileManager.default.contentsOfDirectory(at: sessionDirectory(for: fileURL), includingPropertiesForKeys: nil)
       .filter { $0.pathExtension == "json" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
   }
 
   /// A checkpoint is evidence of an earlier recording even if its contents cannot be read.
-  var hasCheckpointFiles: Bool {
-    if FileManager.default.fileExists(atPath: fileURL.path) { return true }
+  nonisolated static func hasCheckpointFiles(at fileURL: URL?) -> Bool {
+    let legacy = fileURL ?? defaultFileURL()
+    if FileManager.default.fileExists(atPath: legacy.path) { return true }
     do {
-      return try !sessionFiles().isEmpty
+      return try !sessionFiles(for: legacy).isEmpty
     } catch {
-      return FileManager.default.fileExists(atPath: sessionDirectory.path)
+      return FileManager.default.fileExists(atPath: sessionDirectory(for: legacy).path)
     }
   }
+
+  var hasCheckpointFiles: Bool { Self.hasCheckpointFiles(at: fileURL) }
 
   /// Overwrites any prior in-progress checkpoint — each save
   /// holds the whole range observed so far, so this upserts rather than
