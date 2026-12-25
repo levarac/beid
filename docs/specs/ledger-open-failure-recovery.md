@@ -1,17 +1,20 @@
 # Spec — Ledger open-failure recovery (gh#132)
 
-Status: **DRAFT — open decision resolved by recommendation below; PM/user
-approval still required before implementation begins**, per this repo's
-standing "no code before spec approval" rule (`DECISIONS.md` 2026-08-03
-"コード先行禁止"). No product code was written or edited to produce this
-document.
+Status: **IMPLEMENTED** — Option B (§4, §5) was approved and merged in
+PR #177 on 2026-08-09, and gh#132 is closed.
+
+**How to read this document (2026-12-26)**: §2 is checked against today's
+code and says where it describes the code before the fix. §3 to §6 are the
+record of the decision as it was written before the fix: "today", "current",
+the proposed changes and the line numbers in them mean the code of that time.
+A line marked **Later correction** says what has changed since.
 
 Author: Worker `a-20260809-005`, for SubPM `a-20260809-001`.
 
-**Method note**: every factual claim about current code below is sourced
-from reading the actual file at the cited line numbers this session,
-against `origin/main` after `git fetch` (working tree was already up to
-date with `origin/main`). Where gh#132's own line-number citations
+**Method note** (for the original text): every factual claim about current
+code below is sourced from reading the actual file at the cited line numbers
+this session, against `origin/main` after `git fetch` (working tree was
+already up to date with `origin/main`). Where gh#132's own line-number citations
 (`SensingCoordinator.swift:591-599`/`:707-715`) no longer match the current
 file — the file has grown substantially since the issue was filed, adding
 `WindowReportRedeliveryBuffer`, `checkpointOpenWindowForBackgrounding`, and
@@ -57,9 +60,11 @@ both-OS note per `AGENTS.md`'s both-OS feature rule (§7).
 latent, becomes real damage the moment the send slice lands), i.e. no
 native caller of that function exists yet; this document only decides what
 happens to the report before that caller exists, not how or when the
-caller is built. Android production wiring for any part of this family —
-per `AGENTS.md`, deferred to Issue #121, discussed but not re-litigated in
-§7. Any change to `windowReportPayload`'s byte layout, `WindowReport`'s
+caller is built. (**Later correction**: Android now calls that function in
+production; the iOS app still does not and sends through
+`ReportSubmissionRuntime`.) Android production wiring for any part of this
+family — at the time deferred to Issue #121; it exists now, see §7. Any
+change to `windowReportPayload`'s byte layout, `WindowReport`'s
 `Codable` shape, or the report signer boundary (KMP-002/facilitator-spec
 territory) — none of the options below touch what gets signed, only ledger
 bookkeeping around an artifact that is already fully signed by the time
@@ -72,49 +77,74 @@ alongside gh#132 in `DECISIONS.md` 2026-08-09's critical-path list
 (gh#131/#133/#134/#136/#91-3/#155/#156) — each is a separate gap; nothing
 in this session's reading made any of them load-bearing for gh#132's fix.
 
-## 2. Root cause, restated precisely against the current code
+## 2. Root cause, checked against the current code
 
 ### 2.1 The current open call and why `currentWindowId` stays set
 
+Opening a window has two steps since gh#114. `openNewWindowState` runs for
+every new window, whatever the phase:
+
 ```swift
-private func openWindow(enin: Int) {
+private func openNewWindowState(enin: Int) {
+  recordDiagnostic(.windowOpened(enin))
   let windowId = UUID()
   currentWindowId = windowId
   currentWindowEnin = enin
-  lastWindowEnin = enin
-  if firstWindowEnin == nil {
-    firstWindowEnin = enin
-  }
+  // The clock can move back, so the newest window is not always the highest.
+  // Barnard refuses a self-proof whose start is above its end.
+  includeInObservedEninRange(enin)
+  currentWindowLedgerOpened = false
+  currentWindowAwaitsSignature = false
+  currentWindowReporterRpid = nil
+}
+```
 
+`ensureLedgerWindowOpen` registers that window in the shared ledger, once the
+session records:
+
+```swift
+private func ensureLedgerWindowOpen() {
+  guard !currentWindowLedgerOpened, let windowId = currentWindowId else { return }
   if let unsentWindowLedgerRuntime {
     do {
       try unsentWindowLedgerRuntime.openWindow(
         windowId: windowId.uuidString.lowercased()
       )
     } catch {
-      print("Unable to persist an open shared-ledger window: \(error)")
+      Self.ledgerLog.error("Unable to persist an open shared-ledger window: \(error, privacy: .public)")
+      recordLedgerDegradation(error)
     }
   }
+  currentWindowLedgerOpened = true
 }
 ```
 
-(`SensingCoordinator.swift:844-864`, called only from `advanceWindowIfNeeded`,
-`SensingCoordinator.swift:831-842`.) `currentWindowId`/`currentWindowEnin`
-are set **before** the ledger call, and the ledger call's failure path
-(`catch`) only prints — it never rolls either back. This confirms gh#132's
-claim #1 mechanically, against the current code rather than the issue's
-stale line numbers: a failed `openWindow` call leaves native believing a
-window is open when the shared ledger has no record of it.
+(Both in `SensingCoordinator.swift`. `advanceWindowBookkeepingIfNeeded` calls
+the first at an ENIN boundary, or when no window is open. `observe` calls the
+second on every detection while the phase is `.recording`.)
+`includeInObservedEninRange` keeps the lowest and the highest window observed,
+in shared's `ObservedEninRange`, for the self-proof only; the ledger does not
+use them.
+
+`currentWindowId`/`currentWindowEnin` are set **before** the ledger call, and
+the ledger call's failure path (`catch`) only logs the error and marks
+`ledgerHealth` as degraded. It rolls nothing back, and
+`currentWindowLedgerOpened` still becomes `true`, so the open is not tried
+again for this window. This confirms gh#132's claim #1: a failed `openWindow`
+call leaves native believing a window is open when the shared ledger has no
+record of it. The fix did not change this step.
 
 ### 2.2 The current close call and what actually happens to the report
 
 ```swift
-private func closeWindow(enin: Int, eventCode: String) {
+private func closeWindow(enin: Int, eventCode: String, onExplainingAlert: () -> Void = {}) {
   guard let commit = activeCommit, let currentWindowId else {
-    print("Unable to close a native window without its commitment and identifier")
+    ...
     clearCurrentWindowState()
     return
   }
+  // hands the window to reportSubmissionRuntime, which does not use the ledger
+  ...
 
   let observationReference: String
   if let currentWindowObservationReference {
@@ -123,14 +153,21 @@ private func closeWindow(enin: Int, eventCode: String) {
     observationReference = persisted.id.uuidString.lowercased()
     currentWindowObservationReference = observationReference
   } else {
-    let payload = windowReportPayload(...)
-    let signature = sensingCryptography.signWindowReport(eventCode: eventCode, bytes: payload)
+    let payload = Self.windowReportPayload(...)
+    let signature: SensingRecoverableSignature
+    do {
+      signature = try sensingCryptography.signWindowReport(eventCode: eventCode, bytes: payload)
+    } catch {
+      // signing failure: the window is kept, and a later close signs it
+      ...
+      return
+    }
     let report = WindowReport(id: currentWindowId, ...)
     do {
       observationReference = try windowReportStore.add(report)
       currentWindowObservationReference = observationReference
     } catch {
-      // report-write failure: queued for redelivery, a different failure mode (§2.4)
+      // report-write failure: queued for redelivery, a different failure mode
       ...
       return
     }
@@ -143,30 +180,33 @@ private func closeWindow(enin: Int, eventCode: String) {
         persistedObservationReference: observationReference
       )
     } catch {
-      print("Unable to persist a closed shared-ledger window: \(error)")
+      Self.ledgerLog.error("Unable to persist a closed shared-ledger window: \(error, privacy: .public)")
+      recordLedgerDegradation(error)
     }
   }
   clearCurrentWindowState()
 }
 ```
 
-(`SensingCoordinator.swift:927-988`, elided for space; full text read this
-session.) The critical fact: `windowReportStore.add(report)` — the durable,
-signed, on-disk write — does **not** depend on the ledger having
-successfully opened this window. It succeeds or fails purely on its own
-disk I/O. So when `openWindow` failed earlier (§2.1) but `closeWindow`'s
-own disk write succeeds, the sequence is: **a fully signed `WindowReport`
-becomes durable on disk, and only then does the ledger `closeWindow` call
-discover there is no matching open window** — `unsentWindowLedgerRuntime
-.closeWindow` throws `UnsentWindowLedgerRuntimeError.rejectedTransition
-("unknown_window_id")`, which this call site (unlike
-`redeliverPendingWindowReports`, `SensingCoordinator.swift:1001-1007`,
-which explicitly discards on this exact error code) just prints and
-discards via `clearCurrentWindowState()`. This confirms gh#132's claim #2
-against the current code: the report is durable, signed, and now
-permanently disconnected from the ledger.
+(`SensingCoordinator.swift`, shortened.) The critical fact:
+`windowReportStore.add(report)` — the durable, signed, on-disk write — does
+**not** depend on the ledger having successfully opened this window. It
+succeeds or fails purely on its own disk I/O. So when `openWindow` failed
+earlier (§2.1) but `closeWindow`'s own disk write succeeds, the sequence is:
+**a fully signed `WindowReport` becomes durable on disk, and only then does
+the ledger `closeWindow` call discover there is no matching open window** —
+`unsentWindowLedgerRuntime.closeWindow` throws
+`UnsentWindowLedgerRuntimeError.rejectedTransition("unknown_window_id")`.
+This call site logs the error, marks `ledgerHealth` as degraded and clears
+the window with `clearCurrentWindowState()`. (`redeliverPendingWindowReports`
+handles this exact error code on its own: it drops the report from its
+buffer.) This confirms gh#132's claim #2: the report is durable and signed,
+but the ledger does not know it. Before the fix that was permanent. Now it
+lasts until the next relaunch (§2.3).
 
-### 2.3 Why relaunch reconciliation does not rescue it
+### 2.3 Why relaunch reconciliation did not rescue it before the fix
+
+This was the function before the fix:
 
 ```kotlin
 /**
@@ -197,56 +237,65 @@ public fun reconcileUnsentWindowLedgerAfterRelaunch(
 }
 ```
 
-(`UnsentWindowLedger.kt:219-263`, doc comment included verbatim.) The
-traversal is over `ledger.state.windows` — it can only ever close or
-discard windows that **already have a `LedgerWindow` row**. A `windowId`
-present in `recoveryInput.observations` (i.e. a durable artifact exists)
-but absent from `ledger.state.windows` (because `openUnsentWindow` was
-never successfully called for it) is never visited by this `mapNotNull` at
-all. It is not "discarded" in the sense the doc comment means for
-genuinely-lost windows (§2.4 below) — it is simply invisible to the
-function, forever. This is the doc comment's own third clause, "unrelated
-old artifacts are ignored," applying — by construction, not by any
-special-case check — to an artifact this issue considers very much
-related. `prepareNextUnsentWindowSubmission`'s candidate filter (`UnsentWindowLedger.kt:317-327`)
-only ever selects from `ledger.state.windows`, so an artifact that never
-gets a `LedgerWindow` row can never be selected, at this relaunch or any
-future one. gh#132's claim #3 is confirmed exactly.
+(Doc comment included verbatim.) The traversal was over
+`ledger.state.windows` — it could only ever close or discard windows that
+**already had a `LedgerWindow` row**. A `windowId` present in
+`recoveryInput.observations` (i.e. a durable artifact exists) but absent from
+`ledger.state.windows` (because `openUnsentWindow` was never successfully
+called for it) was never visited by this `mapNotNull` at all. It was not
+"discarded" in the sense the doc comment means for genuinely-lost windows
+(§2.4 below) — it was simply invisible to the function, forever. This was the
+doc comment's own third clause, "unrelated old artifacts are ignored,"
+applying — by construction, not by any special-case check — to an artifact
+this issue considers very much related. `prepareNextUnsentWindowSubmission`'s
+candidate filter only ever selects from `ledger.state.windows`, so an
+artifact that never got a `LedgerWindow` row could never be selected, at that
+relaunch or any future one. That was gh#132's claim #3.
+
+**Since the fix**, `reconcileUnsentWindowLedgerAfterRelaunch` also adds one
+row, already closed, for every recovered artifact that has none, ordered by
+`windowId`. The third clause of its doc comment now reads: "artifacts with no
+matching `LedgerWindow` at all are adopted as already-closed windows instead
+of being ignored." The candidate selection still reads only
+`ledger.state.windows`, and it can select such a row. If the added rows do not
+fit into the ledger, the whole reconciliation fails with
+`ledger_capacity_exceeded`.
 
 ### 2.4 Distinguishing this from the sibling gap that is already handled
 
 A different failure — the ledger **open succeeds**, but the process dies
-before the corresponding **close** — is already correctly recovered by the
-same reconciliation function, and is *not* gh#132's gap. Proven by an
-existing, passing test:
+before the corresponding **close** — was already correctly recovered by the
+same reconciliation function, and is *not* gh#132's gap. An existing test
+covers it:
 `testRelaunchRecoversAReportWrittenBeforeLedgerCloseAndDiscardsAnEmptyOpenWindow`
-(`UnsentWindowLedgerRuntimeTests.swift:559-621`) opens two windows
+(`UnsentWindowLedgerRuntimeTests.swift`) opens two windows
 successfully, durably writes a report for only one of them (simulating a
 crash before either close call), relaunches a fresh
 `SensingCoordinator`/`UnsentWindowLedgerRuntime`, and asserts the window
 *with* a report closes via reconciliation while the window *without* one
 is correctly discarded (nothing was ever observable to recover — the
 in-memory `currentWindowRpids` for that window died with the process, per
-the doc comment's second clause). This is invariant-4-correct behavior
-today, and none of the options below change it.
+the doc comment's second clause). This is invariant-4-correct behavior, and
+the fix did not change it.
 
 gh#132's actual gap requires the **open** call itself to have failed — the
 window never gets a `LedgerWindow` row in the first place, so there is
-nothing for the doc comment's first or second clause to apply to; the
-third clause ("unrelated old artifacts are ignored") swallows it instead.
+nothing for the doc comment's first or second clause to apply to; before the
+fix, the third clause ("unrelated old artifacts are ignored") swallowed it
+instead.
 
-### 2.5 An existing test that currently pins the bug as expected behavior
+### 2.5 An existing test that pins the rejected close before a relaunch
 
 `testUnknownWindowAtRedeliveryHeadIsDiscardedBeforeLaterArtifact`
-(`UnsentWindowLedgerRuntimeTests.swift:375-434`) already reproduces gh#132's
+(`UnsentWindowLedgerRuntimeTests.swift`) reproduces gh#132's
 exact mechanism in-process: it calls `blockLedgerWrites()`
-(`UnsentWindowLedgerRuntimeTests.swift:804-806`, which makes the ledger's
-parent directory unwritable, causing any ledger persist — including the
-open call — to throw) *before* a detection, so the resulting window's
+(which writes a plain file where the ledger's parent directory belongs,
+causing any ledger persist — including the open call — to throw) *before*
+the detections that start the recording, so the resulting window's
 `openWindow` call fails exactly as in §2.1. The test then restores ledger
 writes, blocks *report* writes, drives more detections, restores report
-writes, and lets `redeliverPendingWindowReports` (`SensingCoordinator.swift
-:990-1013`) drain the buffer — which durably writes the orphaned window's
+writes, and lets `redeliverPendingWindowReports` drain the buffer — which
+durably writes the orphaned window's
 report (`windowReportStore.add` succeeds once report writes are restored)
 and then hits the exact `"unknown_window_id"` terminal rejection at close
 time, matching §2.2. The test's own assertions:
@@ -256,27 +305,27 @@ XCTAssertFalse(orphanedClose.isSuccess)
 XCTAssertEqual(orphanedClose.errorCode, "unknown_window_id")
 ```
 
-pin this as the currently-correct outcome — the test's purpose today is to
+pin this as the correct outcome before a relaunch — the test's purpose is to
 prove the redelivery buffer's *head* doesn't get stuck behind one
 unrecoverable artifact, not to prove the artifact itself eventually gets
-recovered. Whichever option is implemented from this spec, this specific
-test's assertions describe **in-process, pre-relaunch** behavior against a
-ledger that has never gone through `reconcileAfterRelaunch` — nothing in
-§4 changes what a live, still-running coordinator sees immediately after a
-rejected close. Only a **subsequent cold relaunch** is where any of the
-options below can act. This distinction matters enough to restate in §6.4
+recovered. This specific test's assertions describe **in-process,
+pre-relaunch** behavior against a
+ledger that has never gone through `reconcileAfterRelaunch` — the fix does
+not change what a live, still-running coordinator sees immediately after a
+rejected close. It acts only at a **subsequent cold relaunch**, and
+`testRelaunchAdoptsAnArtifactWhoseLedgerOpenHadFailed` in the same file covers
+that half. This distinction matters enough to restate in §6.4
 so an implementer does not mistake "fix gh#132" for "make `closeUnsentWindow`
 itself tolerate unknown windows," which is a different, larger change this
 document does not recommend.
 
-The shared-side reducer test suite already contains a related but
-unexercised vector: `relaunchRecoveryClosesDurableObservationsAndDiscardsOnlyUnrecoverableOpenWindows`
-(`UnsentWindowLedgerReducerTest.kt:485-578`) adds a recovery-input entry
-keyed `"not-in-this-ledger"` (line 507) — an artifact with no matching
-`LedgerWindow`, exactly gh#132's shape — but the test never asserts what
-happens to that key afterward; it exists only to prove reconciliation
-tolerates an extra, unrelated key without erroring. This is useful
-groundwork for whichever option is chosen (§5.2, §6.3).
+The shared-side reducer test suite covers the adoption as well:
+`relaunchRecoveryClosesDurableObservationsAndDiscardsOnlyUnrecoverableOpenWindows`
+(`UnsentWindowLedgerReducerTest.kt`) adds a recovery-input entry keyed
+`"not-in-this-ledger"` — an artifact with no matching `LedgerWindow`, exactly
+gh#132's shape. Before the fix it only proved that reconciliation tolerates
+an extra key. It now also asserts that the artifact is adopted as a closed
+window and selected for submission.
 
 ## 3. What must not change
 
@@ -611,6 +660,15 @@ Matching gh#132's own three criteria, plus this document's additions:
    existing golden-vector/payload tests continuing to pass unmodified.
 
 ## 7. Both-OS note
+
+**Later correction**: Android has production callers of this family now.
+`WindowObservationAccumulator` calls the same shared
+`reconcileUnsentWindowLedgerAfterRelaunch` after a relaunch, so Android
+inherited the fix as the last sentence of this section expected. On Android, a
+failed write of the open row gives the window up before anything is signed, so
+no report is left to adopt; a signed file has no row in other cases, such as a
+full ledger or one that was damaged and replaced. The rest is the original
+text.
 
 Per `AGENTS.md`'s both-OS feature rule and its own standing statement that
 "Android currently has only the Event Join screen, and
