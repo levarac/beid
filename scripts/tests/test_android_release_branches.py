@@ -97,6 +97,14 @@ class AndroidReleaseBranchesTest(unittest.TestCase):
         notice = self.run_check("release/1.2.0", b"# \xff\nversionName=0.1.0\n", "1.2.0")
         self.assertIn("::notice::", notice)
 
+    def test_version_name_is_independent_of_the_version_code_separator(self):
+        for delivery in (False, True):
+            with self.subTest(delivery=delivery):
+                data = b"versionName=1.0.0\nversionCode = 1\n"
+                self.run_check("release/android-1.0.0", data, None, delivery=delivery)
+                for duplicate in (b"versionName 2.0.0", b"version\\u004eame=2.0.0", b"version\\\nName=2.0.0"):
+                    self.run_check("release/android-1.0.0", data + duplicate, None, delivery=delivery, succeeds=False)
+
     def test_shared_branch_reports_android_eligibility_but_requires_ios(self):
         both = self.run_check("release/1.2.0", "1.2.0", "1.2.0")
         self.assertIn("versionName", both)

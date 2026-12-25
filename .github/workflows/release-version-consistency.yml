@@ -39,11 +39,11 @@ jobs:
           raw = File.file?(file) ? File.binread(file) : ""
           lines = raw.split(/\r\n?|\n/).map { |line| line.gsub(/\A[ \t\f]+|[ \t\f]+\z/, "") }
           entries = lines.reject { |line| line.empty? || line.start_with?("#", "!") }
-          # Require the repository's plain key=value format. Do not overlook a second
-          # definition written with a different Java properties separator or escape.
-          valid = entries.all? { |line| line.match?(/\A[\w.-]+=[^\\]*\z/) }
-          versions = entries.grep(/\AversionName=/).map { |line| line.sub(/\AversionName=[ \t\f]*/, "") }
-          matches = valid && versions == [expected]
+          # Read only versionName. Escaped keys or continuations could hide a second definition.
+          pairs = entries.map { |line| line.split(/[ \t\f]*[=:][ \t\f]*|[ \t\f]+/, 2) }
+          plain = pairs.none? { |key, _| key.include?("\\") } && entries.none? { |line| line.end_with?("\\") }
+          versions = pairs.select { |key, _| key == "versionName" }.map(&:last)
+          matches = plain && versions == [expected]
           if matches
             puts "#{branch} matches Android versionName #{expected}"
           elsif match[1]
