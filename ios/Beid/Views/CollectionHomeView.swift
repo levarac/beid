@@ -261,7 +261,7 @@ private struct NowHomeView: View {
       .observationChoice(sendingChoice, sensing: sensing)
       .task { await coordinator.checkClockOnHome() }
       .alert(clockInstructionsTitle, isPresented: $showsClockInstructions) {
-        Button("Check again") { Task { await coordinator.clockPreflight.check(force: true) } }
+        Button(.SharedTexts.clockPreflightRetry) { Task { await coordinator.clockPreflight.check(force: true) } }
         Button("Close", role: .cancel) {}
       } message: {
         if clockInstructionsForNetwork {

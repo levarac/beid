@@ -12,9 +12,11 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
@@ -29,6 +31,7 @@ import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.levarac.beid.R
 import org.levarac.beid.onboarding.OnboardingPreferences
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
@@ -163,7 +166,8 @@ class CollectionHomeScreenshotTest {
 
     private fun openAccount() {
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).performClick()
-        composeTestRule.onNodeWithTag(AccountScreenTestTags.RECORDS_BUTTON).assertIsDisplayed()
+        // The Bluetooth row leads the list, so it is on screen at any font scale.
+        composeTestRule.onNodeWithTag(AccountScreenTestTags.BLUETOOTH_ROW).assertIsDisplayed()
     }
 
     private fun capture(name: String) {
@@ -303,21 +307,28 @@ class CollectionHomeScreenshotTest {
         capture("account-large-font")
     }
 
-    // At 1x the whole Account column fits one frame; at 1.5x it scrolls.
+    // With Records, Enter event code and the wallet reference gone, the
+    // Account column fits one 411x891dp frame even at 1.5x, so this render
+    // matches account-large-font; it stays to catch a regrowth. The version
+    // footer is pinned below the list (iOS safeAreaInset), not its last row,
+    // so scroll the list to its end — Venue broadcast, alone and last since the owner decision of
+    // 2026-12-23 (iOS d1ef71a9) — and check the support row and its
+    // description sit above it and the footer is still on screen beneath it.
     @Test fun accountLargeFontScrolledToEnd() {
         seedCollection()
         launch(fontScale = 1.5f)
         openAccount()
-        composeTestRule.onNodeWithTag(AccountScreenTestTags.VERSION_TEXT).performScrollTo().assertIsDisplayed()
+        val venue = composeTestRule.onNodeWithTag(AccountScreenTestTags.VENUE_BROADCAST_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+        val description = composeTestRule.onNodeWithText(context.getString(R.string.account_support_description))
+        val footer = composeTestRule.onNodeWithTag(AccountScreenTestTags.VERSION_TEXT).assertIsDisplayed()
+        check(description.getUnclippedBoundsInRoot().bottom <= venue.getUnclippedBoundsInRoot().top) {
+            "the support description sits above Venue broadcast"
+        }
+        check(venue.getUnclippedBoundsInRoot().bottom <= footer.getUnclippedBoundsInRoot().top) {
+            "the footer sits below the list's last row"
+        }
         capture("account-large-font-scrolled-to-end")
-    }
-
-    @Test fun recordsFromAccount() {
-        val records = seedCollection()
-        launch()
-        openAccount()
-        composeTestRule.onNodeWithTag(AccountScreenTestTags.RECORDS_BUTTON).performClick()
-        composeTestRule.onNodeWithTag(RecordsScreenTestTags.recordRow(records[0].id)).assertIsDisplayed()
-        capture("records-from-account")
     }
 }
