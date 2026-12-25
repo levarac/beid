@@ -97,8 +97,16 @@ final class RecordSigilPresentationTests: XCTestCase {
     }
   }
 
+  func testSealedSessionAnnouncesMissingArtworkOnlyForASavedRecord() {
+    XCTAssertEqual(RecordSigilSlot.accessibilitySummary(
+      input: nil, placement: .sensingSealed, isDeviceRecord: true, hasSealedRecord: true
+    ), "No artwork for this record")
+    XCTAssertNil(RecordSigilSlot.accessibilitySummary(
+      input: nil, placement: .sensingSealed, isDeviceRecord: true, hasSealedRecord: false
+    ))
+  }
+
   func testLiveSessionWithoutDataKeepsTheRingSilent() {
-    // SensingArrivalView uses the sealed placement for the live drawing.
     for placement: RecordSigilPlacement in [.sensingSealed, .homeActiveCard] {
       XCTAssertNil(RecordSigilSlot.accessibilitySummary(
         input: nil, placement: placement, isDeviceRecord: true

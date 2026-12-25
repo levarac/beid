@@ -136,8 +136,11 @@ struct SensingSealedView: View {
                 ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
                 : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.l))
               layout {
-                RecordSigilSlot(input: sigilInput, placement: .sensingSealed, isDeviceRecord: true)
-                  .frame(maxWidth: sideBySide ? nil : .infinity)
+                RecordSigilSlot(
+                  input: sigilInput, placement: .sensingSealed, isDeviceRecord: true,
+                  hasSealedRecord: snapshot.recordID != nil
+                )
+                .frame(maxWidth: sideBySide ? nil : .infinity)
                 facts
                   .frame(maxWidth: .infinity, alignment: .leading)
               }

@@ -107,10 +107,11 @@ struct RecordSigilSlot: View {
   static func accessibilitySummary(
     input: BeidSharedKit.sigil.SigilInput?,
     placement: RecordSigilPlacement,
-    isDeviceRecord: Bool
+    isDeviceRecord: Bool,
+    hasSealedRecord: Bool = false
   ) -> String? {
     guard case let .sigil(input) = artwork(for: input) else {
-      return missingArtworkSummary(for: placement)
+      return missingArtworkSummary(for: placement, hasSealedRecord: hasSealedRecord)
     }
     let layout = BeidSharedKit.sigil.layoutSigil(
       input: input,
@@ -131,11 +132,14 @@ struct RecordSigilSlot: View {
     )
   }
 
-  private static func missingArtworkSummary(for placement: RecordSigilPlacement) -> String? {
+  private static func missingArtworkSummary(
+    for placement: RecordSigilPlacement, hasSealedRecord: Bool
+  ) -> String? {
     switch placement {
-    case .homeActiveCard, .sensingSealed:
-      // The live drawing in SensingArrivalView also uses the sealed placement.
+    case .homeActiveCard:
       nil
+    case .sensingSealed:
+      hasSealedRecord ? noArtwork : nil
     case .homePastRow, .recordsGrid, .eventDetailRow, .proofDetail, .reportDetailRow:
       noArtwork
     }
@@ -144,6 +148,8 @@ struct RecordSigilSlot: View {
   let input: BeidSharedKit.sigil.SigilInput?
   let placement: RecordSigilPlacement
   var isDeviceRecord = false
+  // The sealed placement can also render a live drawing.
+  var hasSealedRecord = false
 
   var body: some View {
     switch Self.artwork(for: input) {
@@ -151,7 +157,9 @@ struct RecordSigilSlot: View {
       let ring = Circle()
         .strokeBorder(placement.page.ringColor, lineWidth: DS.Size.hairline)
         .frame(width: placement.size, height: placement.size)
-      if let summary = Self.missingArtworkSummary(for: placement) {
+      // Tiles and detail links have explicit labels and carry their own value.
+      if let summary = Self.missingArtworkSummary(for: placement, hasSealedRecord: hasSealedRecord),
+         placement == .proofDetail || placement == .homePastRow || placement == .sensingSealed {
         ring.accessibilityElement(children: .ignore)
           .accessibilityLabel(Text(verbatim: summary))
       } else {
