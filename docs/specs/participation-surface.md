@@ -401,6 +401,10 @@ resolved here** — it belongs to whoever redesigns this screen as part of
 #141, since #114's phase-semantics ruling (below) and Figma sign-off both
 bear directly on that redesign.
 
+*Update 2026-12-25:* the text above describes the views of August 2026. Today `EventFoundView`,
+`RecordingView` and `SignalLostView` all use `SensingSessionSurface` in `SensingView.swift`, with
+`.detecting`, `.steady` and `.signalLost`. `ScanFlowView` still selects one of them for each phase.
+
 ### A.3 `docs/specs/event-discovery.md`'s design: approved, not yet implemented
 
 That spec's `.eventInfoHint` handling (§3.3), discovery-only scan (§3.1
