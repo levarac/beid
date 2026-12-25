@@ -365,9 +365,10 @@ document enforces nothing.
    configured by `BeidTypography` (`ui/theme/Type.kt`); FORBIDDEN would be
    a literal `fontSize = N.sp`/`TextStyle(...)` constructed inline outside
    `ui/theme/`.]**
-3. MUST: Spacing and padding use `DS.Space.*`. Numeric literals other than
-   `0` and `1` (hairlines) in spacing/padding are FORBIDDEN outside
-   `DesignSystem/`. **[Android counterpart: `BeidSpacing.*`
+3. MUST: Use `DS.Space.*` for spacing and padding, with the exceptions
+   in §7. Numeric literals other than `0` and `1` are FORBIDDEN outside
+   `DesignSystem/` and `EventCodeEntryView.Layout` for these values.
+   **[Android counterpart: `BeidSpacing.*`
    (`ui/theme/Spacing.kt`); same `0`/`1.dp` hairline exception.]**
 4. MUST: Corner radii use `DS.Radius.*`. **[Android counterpart:
    `BeidRadius.*` (`ui/theme/Spacing.kt`) — verified this file also carries
@@ -420,9 +421,8 @@ document enforces nothing.
    counterpart: `contentDescription` on the `Icon`/`IconButton`, e.g. the
    analogue of `CollectionHomeView`'s "person.crop.circle" account button
    needing "Account" as its accessibility label (§13).]**
-   *Flat 2b note (2026-09-22): under Flat 2b there are no icon-only
-   controls, so the labeling duty moves to text controls whose visible
-   text reads badly aloud (e.g. "←") — see §12 and §13.*
+   Text controls whose labels read badly aloud also MUST have accessible
+   labels (§12 and §13).
 9. MUST: State is never conveyed by color alone (verified/warning states pair
    color with a symbol and/or text). **[Platform-neutral principle;
    Android's `BeidStatusPill` already follows it — see §10.]**
@@ -485,8 +485,8 @@ as-is.
 | --- | --- | --- | --- |
 | **Encounter Field** | Nearby devices observed over time | `SensingView` pulse rings, proximity/sensing states, scan-flow backgrounds | Radar/sonar clichés, sci-fi neon, spinning sweeps |
 | **Record Seal** | An encounter became durable | `RecordingView` entrance ceremony, record card/detail artwork | Generic checkmark-only success, confetti |
-| **Ledger Trace** | A verifiable record exists behind this artifact | Metadata rows in `ItemDetailView`, address row in `AccountSheetView`, monospaced identifiers | Blockchain jargon, wallet chrome, explorer-link prominence |
-| **Event Artifact** | A record is a collectible memory of a real event | `ProofCardView` cards, `CollectionHomeView` grid, event recap | NFT-marketplace aesthetics, price/rarity framing |
+| **Ledger Trace** | A verifiable record exists behind this artifact | Metadata rows in `ItemDetailView`, monospaced Record ID | Blockchain jargon, wallet chrome, explorer-link prominence |
+| **Event Artifact** | A record is a collectible memory of a real event | `RecordsHomeView` tiles, event recap | NFT-marketplace aesthetics, price/rarity framing |
 
 Concrete do/don't pair (the Records empty state in `RecordsHomeView`):
 
@@ -535,8 +535,9 @@ Voice registers by moment:
 - **Sensing** (`SensingView`, `EventFoundView`): calm, factual, present tense.
   "Listening for nearby events." No exclamation marks.
 - **Recording and completion** (`RecordingView`, `SensingSealedView`):
-  calm, factual recording status, followed once by “Record saved” and the
-  on-device storage explanation after a successful stop.
+  calm, factual recording status. After a successful stop, “Record saved”
+  is the navigation title and starts the subtitle when a time range is
+  available. Explain that the Record stays on the device.
 - **Recovery** (`SignalLostView`, `BluetoothOffView`): plain instructions,
   no blame, always a way forward.
 
@@ -574,10 +575,10 @@ Three tiers:
    `BeidPalette.*`).]**
 2. **Semantic tokens** — the `DS.*` namespace (`DS.Color.statusOn`,
    `DS.Space.m`, `DS.Size.minHitTarget`, `DS.Font.sectionTitle`,
-   `DS.Motion.proofResolve`, `DS.Artwork.proofCardGradient(seed:)`). This
-   is the only tier Views may use. `DS.Color` names a role, and several
-   roles may point at one primitive (`textPrimary` and `actionPrimary` are
-   both `ink`; §5). **[Android counterpart:
+   `DS.Motion.proofResolve`, `DS.Onboarding.welcomeTitleGap`). This
+   is the only tier Views may use, with the spacing exceptions in §7.
+   `DS.Color` names a role. Several roles may point at one primitive
+   (`textPrimary` and `actionPrimary` are both `ink`, §5). **[Android counterpart:
    `BeidTheme.colors.statusOn`, `BeidSpacing.m`, `BeidTypography`'s
    roles via `MaterialTheme.typography.*`. Two gaps verified, not
    invented: Android has no named token equivalent to `DS.Size.minHitTarget`
@@ -645,9 +646,9 @@ Rules:
   status bar and tab bar remain light. Stop stays on the light page, outside
   scrolling content, using the normal primary button. The iOS Account sheet
   uses the system grouped background throughout (beid#1102).
-- **Black, white and grays only**, plus **three semantic colors, each with
-  one meaning**: red = destructive / off, amber = verifying / pending,
-  green = active / on.
+- **Black, white and grays only**, plus **three semantic colors**:
+  red = destructive / off, amber = verifying / pending, green = active / on.
+  The iOS dots below also mark errors and warnings.
 - **No per-event colors.** An event's identity is its Sigil's shape (§12,
   #633), never a hue.
 
@@ -661,15 +662,15 @@ are named by role (§4), so one variable may back several tokens (#628).
 | `ink` | `#0B0B0F` | Ink; the "now" ground | Text, primary button fill, live-session panel and sheet ground, Sigil | Decorative fills unrelated to "now" | `textPrimary` (text and marks on the page ground); `actionPrimary` (`Button/Primary` Tone=Primary fill, app-level tint); `labelOnActionInverse` (label on an `actionInverse` fill) |
 | `bg` | `#FFFFFF` | Page ground | Screen ground; text and Sigil on `ink` | — | `surfaceCanvas` (page ground); `labelOnActionPrimary` (label on an `actionPrimary` fill); `actionInverse` (`Button/Primary` Tone=Inverse fill, on ink panels and the ink sheet) |
 | `sub` | `#6E6E78` | Secondary text on `bg` | Secondary text, section labels | Primary CTAs | `textSecondary` |
-| `line` | `#ECECF1` | Hairline | 1px row and list dividers | Text | `strokeHairline` |
-| `line-dashed` | `#C9C9CF` | Empty-state frame | Dashed 1px empty-block frame | Text | `strokeEmptyState` |
+| `line` | `#ECECF1` | Hairline | 1 pt row and list dividers | Text | `strokeHairline` |
+| `line-dashed` | `#C9C9CF` | Empty-state frame | Dashed 1 pt empty-block frame | Text | `strokeEmptyState` |
 | `tile` | `#F2F2F4` | Gray tile | Timeline track, gray tiles, the open row in Records (§11) | Text | `surfaceTile` |
 | `chart-muted` | `#D9D9DE` | Chart "detected" | "Detected" bars in charts | Text | `chartDetected` |
 | `on-ink/sub` | `#8E8E96` | Secondary text on `ink` | Secondary text on black, past window bars with detections (iOS) | Text on `bg` | `textSecondaryOnInk` |
 | `on-ink/line` | `#2A2A31` | Hairline on `ink` | Dividers, graph rings, empty or future window bars on black | Text | `strokeHairlineOnInk` |
 | `on-ink/idle` | `#5C5C66` | Idle node on `ink` | Detected-only nodes on black | Text | `graphNodeIdle` |
-| `semantic/red` | `#FF453A` | Destructive / off | Disconnect wallet; Bluetooth OFF dot | Any other meaning; text on `bg` | `statusOff` |
-| `semantic/amber` | `#FF9F0A` | Verifying / pending | Report VERIFYING dot | Any other meaning; text on `bg` | `statusPending` |
+| `semantic/red` | `#FF453A` | Destructive / off | Disconnect wallet; Bluetooth OFF dot and symbol; iOS code-entry and Venue broadcast problems | Any other meaning; text on `bg` | `statusOff` |
+| `semantic/amber` | `#FF9F0A` | Verifying / pending | Report VERIFYING dot; iOS clock warnings, unsent records and unsaved pack | Any other meaning; text on `bg` | `statusPending` |
 | `semantic/green` | `#30D158` | Active / on | Bluetooth ACTIVE dot | Any other meaning; text on `bg` | `statusOn` |
 
 That is 17 `DS.Color` tokens over 13 primitives. `surfaceCanvas`,
@@ -681,8 +682,7 @@ green and red values; the other ten are new.
 and where their uses went:
 
 - `signalActive` — Flat 2b has one ink and no motif accents, so screen
-  tints use `actionPrimary`. Its one dot (`BeidStatusPill`
-  `.sensingAutomatically`) uses `statusOn`: sensing is "active".
+  tints use `actionPrimary`. The Sensing line uses a `statusOn` dot.
 - `signalWarning` — screen tints use `actionPrimary`. Its dots:
   `BeidStatusPill` `.sensingPaused` uses `statusPending` (waiting for the
   signal to return; nothing was turned off); the venue radio's `.failed`
@@ -692,8 +692,15 @@ and where their uses went:
   `textPrimary`. A sealed record is none of on / pending / off.
 - `statusCaution` — error text and warning icons use `textPrimary`: Flat
   2b has no "error" color, and red text on `bg` fails AA (3.41:1). The
-  radio's `.waitingForBluetooth` dot uses `statusPending`; refusal and
-  failure dots that are not an on / pending / off state use `textPrimary`.
+  radio's `.waitingForBluetooth` and `.advertisingRequested` dots use
+  `statusPending`, its `.stopped` dot `statusOff`. On iOS, a
+  refused event code and the problems that Venue broadcast reports (link,
+  camera, saved pack, refresh, Bluetooth) use `statusOff` dots, and the rule
+  below the refused code or link takes the same color, as does the small
+  cross on the Bluetooth off illustration. An unsaved pack and, on
+  Now, records waiting to be sent, a clock out of sync and an unavailable
+  clock check use `statusPending` dots, as does Signal lost on Sensing. Other refusals and failures outside the listed
+  states use `textPrimary`.
 - `labelOnWarning` — no warning fill remains; the CTA label is
   `labelOnActionPrimary`.
 - `labelOnSeal` — it already had no call sites.
@@ -723,11 +730,13 @@ Rules:
 
 - MUST: Only the Library colors above, through the `DS.Color.*` tokens
   named in the table. No per-event or per-proof hue.
-- MUST: A semantic color is used only for its one meaning.
+- MUST: Use each semantic color only for the states listed in this section
+  and in §17.
 - MUST (forced by §13's AA MUST, which is unchanged): semantic colors are
   **indicators**. A semantic color may be **text only on `ink`**, where it
   passes AA (e.g. "Disconnect wallet" in red on the black Account sheet).
-  On `bg` it is a non-text indicator — a dot — always paired with a text
+  On `bg` it is a non-text indicator (a dot, or the rule and the cross named
+  above), always paired with a text
   label (§2 rule 9). Amber and green dots on `bg` are also under 3:1, so
   the paired text carries the meaning.
 - Call sites follow this as **dots carry color, words carry meaning**:
@@ -799,7 +808,7 @@ Rules:
 >   fields to `BeidColorScheme` rather than a colorset.]**
 
 - Flat 2b has no motif accents: there is one ink, and the three semantic
-  colors each carry one meaning (above).
+  colors have the uses listed above.
 
 > **Superseded 2026-09-22 (owner decision, beid#627,
 > [D-627](docs/decisions/issue-627-flat-2b.md)).** Previously (revision
@@ -866,17 +875,15 @@ they cite are the current ones, since #628):
   > palette) MUST re-check ≥4.5:1 label-on-fill contrast in both modes.
   >
   > *Flat 2b note (2026-09-22): the principle (explicit label color, never
-  > the style default) stands. Under Flat 2b the only primary-CTA pairing is
+  > the style default) stands. Under Flat 2b the Tone=Primary pairing is
   > `ink` fill → `bg` label; the `proofSeal`/`signalWarning`/`signalActive`
   > pairings describe today's code and are migration debt until #628. "In
   > both modes" now means the single appearance (§14).*
 - MUST: A record's appearance is its **Sigil**, drawn deterministically
   from observation data, with no image assets (spec §5; #633). Same data,
   same Sigil.
-- Migration debt: until #633 lands the Sigil,
-  `DS.Artwork.proofCardGradient(seed:)` stays in `Tokens.swift` as the only
-  home of `Color(hue:)`. It MUST NOT be extended, copied, or given new call
-  sites; #633 removes it once the Sigil works.
+- `DS.Artwork.proofCardGradient(seed:)` in `Tokens.swift` MUST NOT be
+  extended, copied or given new call sites.
 
 > **Superseded 2026-09-22 (owner decision, beid#627,
 > [D-627](docs/decisions/issue-627-flat-2b.md)).** Previously (revision
@@ -914,8 +921,8 @@ they cite are the current ones, since #628):
 Google Fonts under the SIL Open Font License, bundled with the app
 (#629):
 
-- **Bricolage Grotesque ExtraBold** — display (titles, numbers, the
-  Account address). Each bundled static Display cut uses `opsz` equal to its
+- **Bricolage Grotesque ExtraBold** for titles and numbers.
+  Each bundled static Display cut uses `opsz` equal to its
   base size (60 / 52 / 46 / 40 / 34), matching the rendered Figma widths
   (#643, 2026-09-26). The earlier opsz-14 assumption for Display was wrong.
 - **DM Sans** Bold / Regular — titles and body.
@@ -927,16 +934,16 @@ spec §3.2; §0 records which styles were observed in Figma.
 
 | Library style | Family | Base size | Tracking | Line height | Role |
 | --- | --- | --- | --- | --- | --- |
-| Display/60 | Bricolage Grotesque ExtraBold | 60 | −2% | 100% | Home title "Events"; Now's state heading in a wide window (§11) |
-| Display/52 | 〃 | 52 | −2% | 100% | Onboarding titles (spec only; not observed in Figma, §0) |
+| Display/60 | Bricolage Grotesque ExtraBold | 60 | −2% | 100% | Now's state heading in a wide window (§11); event name in the full-screen venue broadcast |
+| Display/52 | 〃 | 52 | −2% | 100% | Welcome and Enter event code titles; remaining time or problem in the full-screen venue broadcast |
 | Display/46 | 〃 | 46 | −1.5% | 100% | Screen titles (event name, Session 1, Report #2) |
 | Display/Number 40 | 〃 | 40 | −1% | auto | Sensing figures |
-| Display/Address 34 | 〃 | 34 | −1% | auto | Account sheet address (typeface open: spec §10-5, #642) |
+| Display/Address 34 | 〃 | 34 | −1% | auto | Event code field; message lines in the full-screen venue broadcast |
 | Title/19 · 17 · 16 · 15 | DM Sans Bold | 19–15 | 0 | auto | Row titles, buttons, key-value values |
 | Body/15 · 13 | DM Sans Regular | 15 / 13 | 0 | 140% | Body copy |
 | Label/Mono 11 · 10 · 9 | DM Mono Medium | 11 / 10 / 9 | +8% (9: +6%) | auto | **Uppercase.** Section labels, nav, meta, status |
 | Label/Mono 10 tight | DM Mono Medium | 10 | +6% | auto | In-row meta (IDs, session numbers) |
-| Label/Mono 11 time · 13 value | DM Mono Medium | 11 / 13 | 0 | auto | Times, addresses, ID values (13 value: spec only, §0) |
+| Label/Mono 11 time · 13 value | DM Mono Medium | 11 / 13 | 0 | auto | Times, addresses, abbreviated Record ID |
 
 Flat 2b rules:
 
@@ -1053,9 +1060,9 @@ superseded SF Pro ramp; #629 re-pointed them, so no View changed:
 | `DS.Font.sectionTitle` | `title19` | State/section titles | |
 | `DS.Font.cardTitle` | `title17` (the Library's `Row/List` title) | Card and row titles | `lineLimit(1)` + truncation on cards |
 | `DS.Font.body` | `body15` | Body copy | |
-| `DS.Font.supporting` | `body13` | Supporting copy | Pair with `textSecondary` |
+| `DS.Font.supporting` | `body13` | Supporting copy, including the Bluetooth note or instruction | Pair with `textSecondary` |
 | `DS.Font.meta` | `body13` | Dates, counts, fine print | Deliberately not a mono label style — see below |
-| `DS.Font.ledgerMono` | `labelMono13Value` | Addresses, hashes, proof IDs | Ledger Trace motif only; never uppercased |
+| `DS.Font.ledgerMono` | `labelMono13Value` | Addresses, hashes and proof IDs, with these exceptions: full report IDs and observation digests use `body13`; shortened digests use `labelMono11Time` in Report detail and Venue broadcast and `labelMono10Tight` in report rows | Ledger Trace motif only; never uppercased |
 | `DS.Font.cta` | `title16` (the Library's `Button/Primary` label) | Primary CTA labels, with the native Bluetooth exception in §10 | Label color per §5's CTA-label rule (never the style default white) |
 
 `meta` is `Body/13`, not a mono label style, on purpose: the Library's mono
@@ -1191,7 +1198,9 @@ and `DS.Space.emptyBlockVertical` (40), the vertical padding of the
 > `BeidDesign` now holds only `haptic(_:)`, which is feedback behavior, not
 > a design value. Tokens live only in `DS`.
 
-- MUST: All padding/spacing values come from `DS.Space.*` (exceptions: `0`, `1`).
+- MUST: Use `DS.Space.*` for spacing and padding except for `0`, `1`,
+  Welcome's `DS.Onboarding` gaps and the measured distances in
+  `EventCodeEntryView.Layout`.
   **[Android counterpart: `BeidSpacing.*` — see §2 rule 3.]**
 - MUST: On state screens in compact width, full-width primary CTAs sit at
   the bottom with horizontal padding `DS.Space.pageMargin` (the pattern in
@@ -1274,9 +1283,8 @@ and [ArrangementView documentation](https://developer.apple.com/documentation/sw
   `max(1, floor((U + G) / (M + G)))`, with one column at accessibility text
   sizes. Two 150-point cards require at least 324 usable points at the current
   24-point gutter; a 320-point pane cannot fit them even before padding.
-  Permit one column or a readable list when tiles are cramped. The split-grid
-  slice must explicitly adopt or retire **both** existing minimum-width tokens;
-  merely using the compact token leaves the regular token unused.
+  Permit one column or a readable list when tiles are cramped. Use the
+  regular and compact minimum widths in §17 A for their respective widths.
 - MUST: Keep the two-tab bar and system placement; no `sidebarAdaptable`.
   `Tab` and `.tabBarOnly` need no availability branch now that the minimum is
   iOS 26. Toolbar actions use meaningful labels and symbols;
@@ -1284,7 +1292,7 @@ and [ArrangementView documentation](https://developer.apple.com/documentation/sw
 - MUST: Keep sheets as sheets and preserve their presentation owner and path
   while their size changes. One exception: a running venue broadcast covers a
   regular-width window (§11, beid#1162), and its sheet stays open underneath.
-  Account and event-code entry use form sizing
+  Account and the event-code sheet of Now use form sizing
   (`presentationSizing(.form)`) on every supported OS version. The scanner may
   use page sizing. Verify keyboard avoidance and accessibility text.
 - MUST: A resize must preserve the live session and Record identity, advancing
@@ -1333,11 +1341,11 @@ static Figma geometry when fitting the available space or preserving actions.
   permission dialogs) is outside this rule, as in §12, so §2 rule 10's
   standard containers stay usable. The iOS Account sheet extends its grouped
   list background behind the navigation bar and footer (beid#1102).
-- MUST: Separation comes from 1px `line` hairlines and whitespace. The
-  hairline sits on the **top** edge of each row; a list adds one extra
-  bottom hairline after its last row. On `ink`, hairlines use
-  `on-ink/line`.
-- MUST: The empty state is a dashed 1px `line-dashed` frame, radius 16,
+- MUST: Separate rows with whitespace and 1 pt `line` hairlines above
+  each row and below the last. On iOS, By event uses a system `Divider`
+  only after each row, and Record detail has no hairline below its last
+  row. On `ink`, hairlines use `on-ink/line`.
+- MUST: The empty state is a dashed 1 pt `line-dashed` frame, radius 16,
   with 40pt vertical padding (`Block/Empty`).
 - The live-session panel on Now and Sensing is an `ink` card, radius 20
   (#635, #883). Both panels use Title/19 for the event name. Sensing's
@@ -1353,31 +1361,18 @@ static Figma geometry when fitting the available space or preserving actions.
   belong to the OS.
 - Radius values (#628, 2026-09-23): the empty block is
   `DS.Radius.emptyBlock` (16), the now-sensing card `DS.Radius.nowCard`
-  (20), and the primary button `DS.Radius.pill` — a capsule, which is how
+  (20), and the primary button a `Capsule`, which is how
   `Button/Primary`'s 28 at 56pt and 26 at 52pt (half its height) are
   expressed, with no separate token. Rounded rectangles keep
   `style: .continuous`; Flat 2b does not contradict it.
 - Surfaces (#630, 2026-09-23): `View.beidSurface(cornerRadius:)`
   (`ios/Beid/DesignSystem.swift`) is a `DS.Color.surfaceCanvas` fill plus
-  a 1px `DS.Color.strokeHairline` border with continuous corners — no
-  glass, no `Material`, no OS-version branch; its `interactive:` and
-  `fallback:` parameters are gone. `BeidGlassGroup` was deleted.
-  `BeidPrimaryButton` is `.borderedProminent` at `.controlSize(.large)`
-  and `BeidSecondaryButton` `.bordered`, both a `DS.Radius.control`
-  rounded rectangle; Home's icon Scan button is a `.borderedProminent`
-  circle. The scan-flow cover's presentation background is `surfaceCanvas`
-  (was `.regularMaterial`). Account uses `DS.Color.accountBackground`.
-  Home's Scan-button inset and Sensing's
-  manual-entry inset are opaque `surfaceCanvas` with a 1px
-  `strokeHairline` rule on their top edge (were `.background(.bar)`). No
-  `#available(iOS 26, *)` branch remains (there were five); the
-  deployment target was still iOS 17. Two gaps are left open deliberately:
-  the primary button is not yet a pill (building `Button/Primary` is not
-  assigned, §0), and `.bordered` is a system tint fill, not `bg` +
-  `line`. Left as is: the toolbar and navigation-bar glass the OS draws
-  on the iOS 26 SDK (#631 owns the navigation bar; hiding it would need
-  an iOS 26-only API), `EventCardView`'s `.tint.opacity` badge, and
-  `DS.Artwork.proofCardGradient` (#633).
+  a 1 pt `DS.Color.strokeHairline` border with continuous corners. It uses
+  no glass, `Material` or OS-version branch.
+  `BeidPrimaryButton` uses a capsule (§10). `BeidSecondaryButton` uses
+  `.bordered` with `DS.Radius.control` rounded corners and a system tint
+  fill. Account uses `DS.Color.accountBackground`.
+  Now opens `ScanFlowView` in its navigation stack (§11).
 - Navigation and sheet glass (2026-10-15, beid#730 A2): the glass the OS
   draws for the navigation bar, toolbar items and sheets is the OS's and
   stays. The app does not suppress it — the 2026-09-25 decision that hid
@@ -1387,7 +1382,7 @@ static Figma geometry when fitting the available space or preserving actions.
   every rule above: no app-drawn glass, materials, blur, shadows or
   gradients (§12).
 - Empty block (#630, 2026-09-23): `BeidEmptyBlock`
-  (`ios/Beid/DesignSystem.swift`) is `Block/Empty` — a dashed 1px
+  (`ios/Beid/DesignSystem.swift`) is `Block/Empty` with a dashed 1 pt
   `DS.Color.strokeEmptyState` frame, radius `DS.Radius.emptyBlock` (16),
   dash `DS.Size.emptyBlockDash` (4, as [4, 4]; from the 2026-09-23 Figma
   read, §0), padding `DS.Space.l` horizontal and
@@ -1664,7 +1659,7 @@ Real components in this codebase. Each entry is the contract for reuse.
 > current tokens; Android notes still name Android's own.
 >
 > **Update (#630, 2026-09-23).** The glass part is done: `beidSurface` is
-> a `surfaceCanvas` fill plus a 1px `strokeHairline` border with no glass
+> a `surfaceCanvas` fill plus a 1 pt `strokeHairline` border with no glass
 > path, and `BeidGlassGroup` and the glass button styles are gone (§8
 > "Surfaces (#630)"). Where an entry below names `beidSurface`, it is that
 > flat surface, no longer migration debt.
@@ -1709,7 +1704,7 @@ the unsaved-record stop outcome. Preserve empty versus unreadable distinctions.
 Individual unavailable metadata values, zero counters, live status/guidance,
 and deliberately omitted empty sections are not empty-state layouts.
 
-### Component: ProofCardView
+### Component: RecordsHomeView.recordTile
 
 > **Platform scope:** iOS-only as written — no Android counterpart exists.
 > There is no Android `CollectionHomeView` (§11), so there is no Android
@@ -1717,16 +1712,13 @@ and deliberately omitted empty sections are not empty-state layouts.
 > also has no Android counterpart (§5). Not renamed, not deferred to
 > another component — absent.
 
-- Purpose: One collected record in the `CollectionHomeView` grid.
+- Purpose: One collected record in the `RecordsHomeView` grid.
 - Use when: Rendering a `Proof` in a collection context.
 - Don't use when: Event-level summaries, onboarding illustrations, detail
   hero (that is `ItemDetailView`'s header).
-- API: `ProofCardView(proof: Proof)`.
-- Required tokens: `DS.Radius.card`, `DS.Font.cardTitle`, `DS.Font.meta`,
-  `DS.Color.textSecondary`, `DS.Size.proofCardArtwork`. Artwork:
-  `DS.Artwork.proofCardGradient(seed:)` (§5), rendered as a centered
-  circular avatar — adopted as of the 04 Collection Home redesign
-  (`docs/specs/collection-redesign.md`); no longer scaffold debt.
+- API: `recordTile(_:group:isOpen:)`.
+- Artwork: `RecordSigilSlot` at `.recordsGrid` (104 pt), or a neutral
+  ring without data. The event name below uses `title17`.
 - States: default and terminally stopped submissions. No "collected"
   checkmark or peer-count row on the card face as of the 04 redesign —
   peers-verified stays visible on `ItemDetailView` only. When one or more
@@ -1739,26 +1731,18 @@ and deliberately omitted empty sections are not empty-state layouts.
   Record is kept on this device, and that this app can't resend stopped reports.
   It preserves a simultaneous permission message. Pending or accepted reports
   alone have no stopped marker, and Now
-  stays unchanged. Per-proof wallet-signature states
-  (`notRequested` / `connecting` / `awaitingApproval` / `signed` /
-  `deferred` / `rejected` / `failed`) exist as of 2026-07-12 but are
-  surfaced in `ItemDetailView`, not on the grid card itself — keeps the card
-  dense and avoids a second status affordance.
+  stays unchanged. Signature evidence belongs in `ItemDetailView`.
   Revisit if a future design pass wants a compact card-level signature
   badge; it MUST pair color with a symbol per §2.9.
-- Accessibility: entire card one element; label "Proof of {eventName},
-  {date}".
-- *Flat 2b (2026-09-22): the gradient avatar and `beidSurface` are
-  migration debt (#633, #630); the home becomes an event list (#635).*
-  The `beidSurface` part was done by #630 (2026-09-23; a flat
-  `surfaceCanvas` fill and hairline, §8).
+- Accessibility: one button labeled "Record for {eventName}". Its value
+  includes the stopped marker and artwork summary when available.
 
 ### Component: ScanFlowView (phase container)
 
 > **Platform scope:** iOS-only as written — no Android counterpart
 > container exists. Android's phase rendering (`EventJoinScreen`'s
-> `ScanPhaseDetail`, verified) is a `when` branch inside one screen, not a
-> full-screen-cover container switching between separate phase views —
+> `ScanPhaseDetail`, verified) is a `when` branch inside one screen.
+> iOS pushes a container that switches between phase views. For Android,
 > see §11's Android note on the scan flow for the verified current shape.
 > This is a structural difference, not a missing name.
 
@@ -1815,15 +1799,16 @@ and deliberately omitted empty sections are not empty-state layouts.
 > `BeidStatusPill` (`ui/designsystem/BeidStatusPill.kt`) is real and in
 > production use (`EventJoinScreen`, `RecordsScreen`).
 
-- Purpose: Dot + label status indicator, e.g. "Sensing automatically" atop
-  `SensingView`.
+- Purpose: A dot and label for a paused state. `SensingSessionSurface`
+  shows Sensing or Signal lost in a line with a green or amber dot,
+  `labelMono11` and `textSecondaryOnInk`. It uses no pill, so no iOS screen
+  shows this component today.
 - Use when: A screen needs a compact, glanceable state readout that is not
   a navigable control.
 - Don't use when: The status is interactive (use a button/toggle) or needs
-  more than a dot + one line of text (use `BeidBulletRow` or a bespoke row
-  instead).
+  more than a dot + one line of text (use a bespoke row instead).
 - API: `BeidStatusPill(state:)`, `state: BeidStatusPill.State` —
-  `.sensingAutomatically` / `.sensingPaused`. **[Android's actual API
+  `.sensingPaused`. **[Android's actual API
   diverges here on purpose, per its own kdoc: `BeidStatusPill(label:
   String, tone: Tone)` where `Tone` is `Active`/`Paused`/`Neutral`/`Sealed`
   and carries **no string** — the caller supplies `label` via
@@ -1835,19 +1820,17 @@ and deliberately omitted empty sections are not empty-state layouts.
 - Required tokens: `DS.Space.m` (horizontal padding), `DS.Space.s`
   (vertical padding and the dot-label gap), `DS.Size.statusDot`,
   `DS.Radius.pill` (via `beidSurface`), `DS.Font.supporting`,
-  `DS.Color.textSecondary` (label, both states), `DS.Color.statusOn` /
-  `DS.Color.statusPending` (dot). **[Android counterpart: the same roles
+  `DS.Color.textSecondary` (label), `DS.Color.statusPending` (dot).
+  **[Android counterpart: the same roles
   by Android name — `BeidSpacing.m`/`.s`, `BeidSize.statusDot`,
   `BeidRadius.pill` via `beidSurface`, `MaterialTheme.typography.bodyMedium`,
   `BeidTheme.colors.textSecondary`/`.statusOn`/`.statusPending` —
-  verified 1:1 in `BeidStatusPill.kt` (2026-11-18). The dots of Android's
+  verified in `BeidStatusPill.kt` (2026-11-18). The dots of Android's
   two extra tones are `textPrimary`: `Sealed` by #628's `proofSeal` rule,
   `Neutral` by the 2026-11-18 decision (§5).]**
-- States: `.sensingAutomatically` (active, `statusOn` dot) /
-  `.sensingPaused` (pending — waiting for the signal to return —
-  `statusPending` dot; rendered in `SignalLostView`). Label color never
-  changes with state — only the dot does, and the label text itself names
-  the state, so color is never the only signal (§2.9). **[Android: same "label color never
+- State: `.sensingPaused` ("Sensing paused", `statusPending` dot).
+  The label names the state, so color is never the only signal (§2.9).
+  **[Android: same "label color never
   changes, only the dot" rule — verified `BeidStatusPill.kt` always uses
   `textSecondary` for the label regardless of `tone`.]**
 - Accessibility: dot is `.accessibilityHidden(true)` (decorative — state is
@@ -1857,12 +1840,7 @@ and deliberately omitted empty sections are not empty-state layouts.
   node (the Compose equivalent of `.accessibilityHidden(true)` — verified
   no `.semantics {}` on the dot in `BeidStatusPill.kt`); the label is a
   plain, unmerged `Text`.]**
-- *Flat 2b (2026-09-22): the dot colors and `beidSurface` are migration
-  debt (#628, #630). Under Flat 2b a status dot uses a semantic color for
-  its one meaning, always beside its text label (§5).* The dot colors
-  were done by #628 (2026-09-23; `statusOn`/`statusPending` above), and
-  `beidSurface` by #630 (2026-09-23; a flat `surfaceCanvas` fill and
-  hairline, §8).
+- A status dot always sits beside its text label (§5).
 
 ### Component: BeidBulletRow
 
@@ -1872,10 +1850,12 @@ and deliberately omitted empty sections are not empty-state layouts.
 > *text* layout by hand instead of calling it (verified — see the
 > component's own note below).
 
+> iOS removed this component. The entry below describes the Android one and
+> keeps the former iOS names for comparison.
+
 - Purpose: One benefit/permission bullet — an icon roundel plus a title, and
   optionally a second, smaller supporting sentence.
-- Use when: A state screen needs a short list of benefit/permission bullets
-  (`BluetoothPermissionView`'s three Bluetooth benefits).
+- Use when: A state screen needs a short list of benefit/permission bullets.
 - Don't use when: The row needs numbering/sequence (use
   `BeidNumberedStepList` instead) or is itself a full panel/card.
 - API: `BeidBulletRow(systemImage: String, title: LocalizedStringKey, subtitle: LocalizedStringKey? = nil)`.
@@ -1902,8 +1882,8 @@ and deliberately omitted empty sections are not empty-state layouts.
   the title/subtitle text already carries the meaning). **[Android
   counterpart: the `Icon` carries no `contentDescription`
   (`contentDescription = null`) — verified.]**
-- *Flat 2b (2026-09-22): the icon roundel is superseded (§12, #631, #643);
-  02 Enable Bluetooth uses numbered text promises instead.*
+- The icon roundel is superseded (§12). `BluetoothPermissionView` uses
+  one paragraph and a note.
 
 ### Component: BeidNumberedStepList
 
@@ -1911,10 +1891,13 @@ and deliberately omitted empty sections are not empty-state layouts.
 > and, unlike `BeidBulletRow`, **actually called** in production
 > (`BluetoothOffScreen`, verified).
 
+> iOS removed this component. The entry below describes the Android one and
+> keeps the former iOS names for comparison.
+
 - Purpose: Sequential numbered instructions in a bordered card — one filled
   index badge + one line per step.
-- Use when: A recovery/setup screen needs an ordered short sequence
-  (`BluetoothOffView`'s "Open Settings / Tap Bluetooth / Switch it on").
+- Use when: A recovery/setup screen needs an ordered short sequence.
+  `BluetoothOffView` gives one sentence of instructions without steps.
 - Don't use when: The list isn't ordered (use `BeidBulletRow` instead) or
   has more than a handful of steps (this is not a scrolling list).
 - API: `BeidNumberedStepList(steps: [LocalizedStringKey], labelColor: Color = DS.Color.labelOnActionPrimary)`.
@@ -1944,8 +1927,7 @@ and deliberately omitted empty sections are not empty-state layouts.
   (2026-11-18, §5).]**
 
   > **Superseded by #628 (2026-09-23).** `signalWarning` and
-  > `labelOnWarning` were removed on iOS, and `BluetoothOffView` now uses
-  > the default pairing. Previously (verbatim):
+  > `labelOnWarning` were removed on iOS. Previously (verbatim):
   >
   > - Rules: the badge fill follows ambient `.tint()` so it always matches the
   >   hosting screen's single motif accent (§5) — `labelColor` MUST be that
@@ -1979,10 +1961,11 @@ and deliberately omitted empty sections are not empty-state layouts.
   Used by `WelcomeView`, `BluetoothPermissionView`, `BluetoothOffView`,
   and `SignalLostView`.
 - Required tokens: `DS.Space.l` stack spacing, `DS.Space.pageMargin`
-  margins, `DS.Font.sectionTitle` + `DS.Font.supporting`, bottom CTA with
-  `DS.Font.cta` or the native Bluetooth styling below. (#629 removed
-  `DS.Font.ceremonyTitle`, which this slot
-  also named; it had no call site — §6.) **[Android counterpart, verified in
+  margins, `DS.Font.sectionTitle` and `DS.Font.supporting`, bottom CTA with
+  `DS.Font.cta`. Welcome uses `DS.Onboarding` gaps,
+  `labelMono11` for the header, `display52` for the title and `body15` for text.
+  Bluetooth permission and off use `title19`, `body15` and `body13` with
+  the native action below. **[Android counterpart, verified in
   `BeidStateScreen.kt`/`BeidScreen.kt`: `BeidSpacing.l` stack spacing,
   `BeidSpacing.pageMargin` margins, `MaterialTheme.typography.titleLarge`/
   `headlineMedium` + `.bodyLarge`, footer CTA with `.labelLarge`.]**
@@ -1996,67 +1979,29 @@ and deliberately omitted empty sections are not empty-state layouts.
   and do not assume every future icon-bearing state screen should skip it
   the way today's three do.]**
 
-### Component: Detail meta row (detailRow in ItemDetailView)
+### Component: Detail meta row (keyValueRow in ItemDetailView)
 
 > **Platform scope:** iOS-only as written — and not merely absent. Where
 > Android *does* have a comparable surface (`RecordDetailScreen`, beid#122),
 > its current design **deliberately does not** show an unconditional
-> "Verified" status the way this component does: `RecordDetailScreen.kt`'s
+> "Verified" status. `RecordDetailScreen.kt`'s
 > own kdoc cites beid#222 rejecting "a measured-looking zero" and beid#240
 > having already forced the removal of an unbacked "Verified" claim twice,
 > and states its five rows use only "Recorded"/"Not yet available" instead.
-> Applying this component's fixed-"Verified" behavior to Android verbatim
-> would not just be untranslated — per Android's own current, deliberate
-> policy it would be wrong. `DS.Artwork.proofCardGradient`/
+> Do not add an unconditional status to Android. `DS.Artwork.proofCardGradient`/
 > `DS.Size.itemDetailArtwork` also have no Android counterpart (§5, §17).
 
-- Purpose: Ledger Trace metadata (`Method`, `Devices sensed`, `Status`), in
-  a `BeidPanel` with no section title — the panel goes straight into rows
-  (as of the 08 Item Detail redesign, `docs/specs/itemdetail-redesign.md`).
-- Required tokens: `DS.Font.supporting`, `DS.Color.textSecondary` label,
-  `DS.Font.ledgerMono` for identifiers/addresses when they appear.
-- Rules: status values pair text with color (`Verified` +
-  `DS.Color.proofSeal`, plus a `checkmark.circle.fill` glyph as of the 08
-  redesign), never color alone. `Status` is a fixed, unconditional
-  "Verified" — deliberately NOT derived from `Proof.signatureState`.
-  "On-chain"/protocol-verification language is FORBIDDEN on this row (§15)
-  — there is no such backing claim.
-
-  > **Annotation 2026-09-22 (beid#627).** The two sentences above about a
-  > fixed "Verified" are stale. Since PR #246 (merged 2026-08-20; #240,
-  > `DECISIONS.md` 2026-08-20) the Status row shows "Recorded on device"
-  > (the shared `status.recordedOnDevice` string also used by
-  > `TransparencyView`), still unconditional and still not derived from
-  > `Proof.signatureState` (`ItemDetailView.swift`, `statusRow`, verified
-  > 2026-09-22). The glyph and `proofSeal` color are unchanged in code
-  > until #631/#628. The owner decision of 2026-09-22 (settled item A in
-  > [D-627](docs/decisions/issue-627-flat-2b.md)) confirms the rule:
-  > "Verified" may be shown only after a third party has verified. The
-  > "on-chain" prohibition in the sentence above stands.
-
-  > **Annotation 2026-09-23 (beid#628).** `DS.Color.proofSeal` was
-  > removed. The Status row's text and glyph now use
-  > `DS.Color.textPrimary` (`ItemDetailView.swift`, `statusRow`); the
-  > `checkmark.circle.fill` glyph itself stays until #631.
-- Header: above this panel, a centered `DS.Artwork.proofCardGradient(seed:)`
-  avatar (`DS.Size.itemDetailArtwork`, in a non-interactive
-  `.beidSurface(cornerRadius: DS.Radius.seal)` container) replaces the
-  former seal-glyph + "Verified" label header; `proof.eventName`
-  (`DS.Font.sectionTitle`, centered) and a medium-style, date-only caption
-  (`DS.Color.textSecondary`, centered — no venue/time, matching
-  `ProofCardView`'s date formatting) follow.
-
-  > **Annotation 2026-09-22 (beid#627).** The gradient header, the
-  > `beidSurface` container, the `checkmark.circle.fill` glyph and
-  > `proofSeal` are migration debt (#633, #630, #631, #628). 09 Proof
-  > Detail is rebuilt in #638; its Figma STATUS value ("Verified on-chain")
-  > and "TOKEN ID" row are not authorized (§15).
-  >
-  > **Update (#628, 2026-09-23):** the `proofSeal` part is done
-  > (`textPrimary`, annotation above).
-  >
-  > **Update (#630, 2026-09-23):** the `beidSurface` part is done (a flat
-  > `surfaceCanvas` fill and hairline, §8).
+- Header: the event name is the navigation title. A centered
+  `RecordSigilSlot` at `.proofDetail` shows the Sigil or a neutral ring.
+  An incomplete recording shows its status and reason below the artwork.
+- The Event name disclosure precedes RECORD ID, DATE, METHOD, SIGNATURE
+  and WITH. Labels use `labelMono10`, values `title15`. The abbreviated
+  Record ID uses `labelMono13Value`. VoiceOver reads the full ID.
+- SIGNATURE shows "Self-signed on device" only with a matching local
+  self-signature. Otherwise it shows "NOT AVAILABLE". A legacy binding
+  alone does not count. There is no Status row. Never rely on color alone.
+  Only third-party verification permits "Verified". On-chain and protocol
+  verification claims and a TOKEN ID row are FORBIDDEN (§15).
 
 ### Pattern: Primary CTA button
 
@@ -2064,21 +2009,21 @@ and deliberately omitted empty sections are not empty-state layouts.
 > and in production use (`BeidPrimaryButton`, verified across
 > `WelcomeScreen`/`EventJoinScreen`/`ManualEventCodeScreen`).
 
-- Purpose: The one main action per screen ("Continue", "Enter event
-  code", "Try again", "Done"). A convention, not a reusable component
-  (yet). **[Android's actual CTA strings for this same role are "Get
+- Purpose: `BeidPrimaryButton` is the shared capsule for the main action.
+  Bluetooth permission and off use the native action below.
+  **[Android's actual CTA strings for this same role are "Get
   Started" (`welcome_get_started`) and "Join event"
   (`event_join_button`) — not "Sense Event", which iOS no longer has
   either (#635); see #24's discussion in
   `docs/decisions/issue-339-design-md-android-scope.md`.]**
-- Rules: `.borderedProminent`, label `DS.Font.cta`, full width inside
-  `DS.Space.pageMargin` (compact-width state screens, §7). Tint is
-  `DS.Color.actionPrimary` on every screen (§5 has no motif accents). There
-  is no "default" tint — an unspecified tint is a §5 violation, not a
-  fallback. Label color follows §5's CTA-label pairing rule (never the
-  style default white; `labelOnActionPrimary` on `actionPrimary`). Max one
-  per screen. **[Android
-  counterpart, verified `BeidButtons.kt`: `BeidPrimaryButton` is a
+- Rules: Use `DS.Font.cta` and the full width inside `DS.Space.pageMargin`
+  on compact state screens (§7). Use `actionPrimary` with
+  `labelOnActionPrimary`. The inverse tone pairs `actionInverse` with
+  `labelOnActionInverse` (§5). Never rely on the default tint or label
+  color. A state screen has one. On iOS, Now shows a Join button for each
+  event it lists, and after a saved Record it pairs View record with the
+  inverse Look for events. **[Android counterpart, verified
+  `BeidButtons.kt`: `BeidPrimaryButton` is a
   Material3 `Button` (the Compose equivalent of `.borderedProminent`),
   label `MaterialTheme.typography.labelLarge`, `fillMaxWidth()` inside
   `BeidSpacing.pageMargin`-padded content, min height 52dp. `containerColor`/
@@ -2087,10 +2032,10 @@ and deliberately omitted empty sections are not empty-state layouts.
   it (by requiring the caller to pass it, since Compose has no ambient
   tint to fall back to).]**
 - *Flat 2b (2026-09-22): the accent-map tint is superseded. The Flat 2b
-  primary button is `Button/Primary`: an `ink` pill with a `bg` label, one
-  per screen, 0.8 opacity when pressed (spec §7; §5, #628). Its English label
+  primary button is `Button/Primary`: an `ink` pill with a `bg` label,
+  0.8 opacity when pressed (spec §7; §5, #628). Its English label
   uses sentence case (§15).* Its tokens since #628 (2026-09-23):
-  `actionPrimary` / `labelOnActionPrimary`, `DS.Radius.pill`,
+  `actionPrimary` / `labelOnActionPrimary`,
   `DS.Size.primaryButtonMinHeight` (56) and, for Size=Small,
   `DS.Size.compactPrimaryButtonMinHeight` (52) /
   `DS.Size.compactPrimaryButtonWidth` (140). `BeidPrimaryButton` uses
@@ -2130,8 +2075,9 @@ and deliberately omitted empty sections are not empty-state layouts.
 The app's navigation shape (all real, from `ios/Beid/Navigation/`):
 
 - **Root switch**: `RootView` switches on `AppScreen`
-  (welcome / walletConnect / eventCodeEntry / bluetoothPermission /
-  bluetoothOff / home).
+  (welcome / eventCodeEntry / bluetoothPermission / bluetoothDenied /
+  bluetoothOff / home). No route sets eventCodeEntry today: Welcome
+  continues with Bluetooth permission.
   Both legacy `OnboardingMode` values enter Bluetooth permission directly;
   the compatibility flag does not introduce a wallet onboarding step.
   MUST: no screen may assume a wallet exists.
@@ -2145,9 +2091,9 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   Android `OnboardingMode` equivalent (guest-first is the only path;
   Android has no wallet-first onboarding order to keep coherent, since
   wallet-first has no Android entry point yet).]**
-- **Onboarding screens (01–03)**: state-screen pattern (§10), one CTA,
-  benefits as short icon bullets (`BluetoothPermissionView`). Permission
-  requests explain value *before* the system prompt. **[Android
+- **Onboarding screens (01–03)**: state-screen pattern (§10), one CTA.
+  `BluetoothPermissionView` explains the value in one paragraph and adds
+  a note *before* the system prompt. **[Android
   counterpart: `WelcomeScreen`/`BluetoothPermissionScreen`/
   `BluetoothOffScreen` match this role, but (§10) hand-roll the layout
   instead of calling `BeidStateScreen`/`BeidBulletRow` due to the
@@ -2270,14 +2216,14 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   "NOW" below it. Update Figma frame 05 to match these iOS heights and
   colors in the next design pass. When a seventh window begins, every slot shifts one
   place left and the oldest drops off. The left label is the start time of
-  the oldest visible window. The sealed Record view has no wall clock, so
-  its rightmost slot is the last observed window and the label reads "END".
+  the oldest visible window. The saved chart ends at the last observed
+  window. Its label shows the last detection time or "END" if unknown.
   Frame 06 is the only completion screen. Its Done button returns to Now.
   The 1.1 screen specification's frame 07, a sealed screen with WHAT WAS
   SENT and View collection, is not shipped: the sealed screen has neither
   control (`ios/Beid/Views/RecordingView.swift:158-193`) and Now carries
   `View record` and `WHAT WE SEND` instead (maintainer decision 2026-12-11,
-  §17 C). Record ID, sealing status, event, date, device summary and What
+  §17 C). Record ID, signature evidence, event, date, device summary and What
   we send are available in Record detail. After an explicit stop Now shows
   one of two completion states, chosen in
   `ios/Beid/Views/CollectionHomeView.swift:159-163`. When the stop saved
@@ -2298,7 +2244,8 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   **[Android retains its native event-join surface for this release; the
   corresponding navigation and stop-confirmation changes are deferred to
   its next application flow.]**
-- **Detail (08)**: push via `navigationDestination(item:)` from the grid.
+- **Detail (09)**: Records opens the selected record in the detail column
+  of `NavigationSplitView`. On iPhone this column replaces the list.
   **[Android counterpart: `Screen.RecordDetail` is a parameterized
   Compose-Navigation route (`"records/{recordId}"`), pushed from
   `RecordsScreen` row taps (verified `AppNavHost.kt`/`RecordsScreen.kt`) —
@@ -2355,8 +2302,9 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   Every screen under Account has exactly one title, drawn by the system
   navigation bar in the system font. Use inline titles by default and large
   titles for long-form reading pages such as **About sensing** and
-  **What we send**. The body never repeats the navigation title. Reserve
-  the display style for state headlines and full-page onboarding. Section
+  **What we send**. Do not repeat the title in the body except for the
+  paired section labels WHAT WE SEND and WHAT WE DON’T SEND. Reserve the
+  display style for state headlines and full-page onboarding. Section
   labels keep their usual styles.
   The root sheet uses the inline **Account** title and system Close. Pushed
   screens use a system title and native Back. Task sheets use a short inline
@@ -2377,9 +2325,9 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   directly with no confirmation dialog. That historical finding is not
   re-verified by this iOS presentation change; Android navigation and
   confirmation behavior are intentionally unchanged.]**
-- Loading: indeterminate work shows calm progress (`RecordingView`'s
-  activity indicator with cumulative peer count), never blocking spinners
-  without copy or an invented denominator. **[Android counterpart: no
+- Loading: indeterminate work shows calm progress. `RecordingView` shows
+  devices heard and elapsed time without a spinner. Never use a blocking
+  spinner without copy or invent a denominator. **[Android counterpart: no
   activity-indicator/spinner exists on Android today; the closest current
   analogue is `BeidMetricRow`'s cumulative peers-verified count in
   `ScanPhaseDetail` and `RecordsScreen`'s rows (verified) — a real count,
@@ -2397,11 +2345,12 @@ Organizer-side comments on the Minimal v4 board name surfaces that do not
 exist in this codebase yet: an organizer mode (主催者モード), organizer-set
 verification thresholds, a manual event-code check-in as a rescue path when
 sensing fails, and richer pre-check-in status transitions before the scan
-flow. The current `EventCodeEntryView` is a wallet-optional onboarding
-fallback, not that sensing-recovery surface. Agents MUST NOT improvise these;
-when they land, they are designed against this contract (the event-code
-rescue path, for example, is a Recovery-register screen per §3, not a new
-visual language).
+flow. `EventCodeEntryView` opens as a sheet from Now and is pushed from the
+Sensing screen before a join and from "Enter event code instead" after a
+refused join. It does not
+recover sensing that fails after the join. Agents MUST NOT
+improvise these surfaces. Design them against this contract. The event-code
+rescue path uses the Recovery register in §3.
 
 > **Platform scope — #23, verified facts only (see the decision doc for
 > the full treatment):** Android already has its own manual event-code
@@ -2487,22 +2436,21 @@ owners. Caps bound readable content; they do not force a pane count.
 | Records, nothing opened by the person | The newest Record, or its event in By event, is open in detail and marked in the list. After the person closes it, the shared selection prompt until they come back to the tab | The list; widening opens the newest Record unless the person opened or closed one on this visit. A Record the person opened is preserved |
 | Record / Event detail | Selected detail in a detail-owned `NavigationStack`, leading-aligned within 600 pt | Preserve Record/Event identity; clear nested path only when selection changes |
 | Session / observation / report detail | Push within the selected detail's stack, readable 600-point content | Preserve nested path across collapse and expansion |
-| Welcome, Bluetooth permission/off/denied | Centered 600-point state column. Permission and off keep the CTA inside the column. Welcome and denied stand text and CTA together as one centered group when both fit without scrolling, and otherwise pin the CTA at the bottom edge with the text scrolling above it (#1161) | Compact body scrolls above pinned CTA; verify short windows and AX text |
+| Welcome, Bluetooth permission/off/denied | Permission and off center content and CTA in a 440-point column. Welcome and denied use a 600-point column. Welcome and denied stand text and CTA together as one centered group when both fit without scrolling, and otherwise pin the CTA at the bottom edge with the text scrolling above it (#1161) | Compact body scrolls above pinned CTA; verify short windows and AX text |
 | Signal lost, Can't join | Readable state content with accessible recovery action | Keep recovery semantics; the existing 220-point heading cap belongs to **Can't join**, not live Sensing; changing it is a separate visible-layout slice |
 | Clock notice | Keep the system alert and its pending-join owner | Preserve the alert and recovery action across resizing |
 | Account, Organizer tools, About sensing, Share diagnostics | Form-sized sheet, same navigation stack, readable rows within 600 pt | Keep modal and nested route; preserve ink treatment and standard dismissal |
 | Privacy policy | Keep the existing external link and system browser presentation | The link is not a native sheet destination; retain the return path to Account |
-| Event-code entry | Form-sized sheet with field and CTA in one keyboard-safe column | Keep entry and validation state; standard cancel action |
+| Event-code entry | From Now, a form-sized sheet; from Sensing, a pushed page; both with field and CTA in one keyboard-safe column | Keep entry and validation state; standard cancel action |
 | Venue broadcast, setting up (#1043) | One readable column inside the form sheet, including on iPad. Keep the verified event, current broadcast permit end, remaining time and reported Bluetooth state before Scan/Paste and technical details. | Keep the same order on iPhone and after rotation or text resizing. The primary action stays outside the scroll view when a pack is checked or a broadcast is requested. |
 | Venue broadcast, started (#1162) | The whole screen shows the event name, the remaining time or the problem, the reported Bluetooth state and Stop broadcasting; see below | The sheet of the row above. Resizing changes between the two and neither starts nor ends the broadcast |
 | Venue link scanner | Page-sized sheet where supported (not when stacked on the Account form; see below); aspect-fit preview with reserved-region-aware reticle where supported | Keep scanner lifecycle and dismissal across resize; hardware camera checks remain separate |
 
-**Current implementation corrections (baseline `691c9501`).** Records uses
-two flexible columns, or **one at accessibility sizes**, and 24-point
-`DS.Space.l` gutters. Neither grid-minimum token is currently consumed.
-Records uses the 680-point cap listed in §17 A; state content uses 600, and so
-does Now's centered group, while Now at accessibility sizes keeps 960. The
-permission screen's 440-point literal and Can't join's 220-point heading cap remain unchanged by the continuity-only slice.
+Records computes columns from the grid width and the minimum widths in
+§17 A, with 24-point `DS.Space.l` gutters and one column at accessibility
+sizes (§7). Records caps content at 680 points. The usual state column and
+Now's centered group cap content at 600 points; the next paragraph has the
+other widths of Now. Can't join keeps its 220-point heading cap.
 
 **Now in a wide window (#1159).** In the regular horizontal size class, except
 at accessibility text sizes, everything on Now is one group in all of its
@@ -2560,8 +2508,9 @@ radar drawing scales with its field and keeps its meaning. A full-screen
 portrait; in landscape iPad mini has too little height. In every regular-width
 window all text in the panel is at least 11 points at the default text size:
 captions and metric labels use Label/Mono 11, the times below the window bars
-Label/Mono 11 time. Compact width keeps Label/Mono 10 and 10 tight. Text keeps
-scaling with Dynamic Type in both sizes; at accessibility sizes the panes stack
+Label/Mono 11 time. In compact width the state and radar caption use
+Label/Mono 11, metric labels use 10 and times use 10 tight. Text scales
+with Dynamic Type in both sizes. At accessibility sizes the panes stack
 and scroll above Stop. A number wider than half of the large facts pane, such as
 an elapsed time of 100 minutes, keeps its size and takes the space from the
 other number. The guidance and
@@ -2598,14 +2547,14 @@ iPhone, is unchanged, and so is Android, whose Records have no side-by-side
 layout.
 
 **Venue broadcast on the whole screen (#1162).** Staff read an unattended iPad
-from a few meters away. From Start until Stop, also while a problem interrupts
-the broadcast, a window of regular width shows a `fullScreenCover` over the
-Account sheet. The sheet and its view model stay below it. The session lasts as
-long as one of the two is shown. Their change may happen in any order, so once
-the session has asked for the full screen it ends when neither has been shown
-for two seconds, or when the route is opened again; before that, leaving the
-sheet ends it at once. The width
-is the window's, passed on by the view that presents Account, because a form
+from a few meters away. A failed start stays in the sheet. Once a broadcast
+starts, a regular-width window shows a `fullScreenCover` until Stop, even
+during interruptions. The Account sheet and its view model stay below it.
+The session lasts as long as one of the two is shown. The views may change
+in any order. Once the session requests the full screen, it ends when
+both views have been absent for two seconds or the route opens again.
+Before that, leaving the sheet ends it at once. The view that presents
+Account passes on the window width because a form
 sheet reports a compact width to its content. The event name uses `Display/60`,
 the remaining time `Display/52`, and the Bluetooth state `Display/Address 34`,
 all at least twice their size in the sheet and leading-aligned within 960
@@ -2673,11 +2622,17 @@ scrolls it with them.
 **Flat 2b: text controls in content and OS-standard navigation bars,
 toolbars and Now / Records tabs (the 1.1 screen specification).**
 
-- MUST: App-drawn content uses text and the existing Sigil artwork, with
-  the Bluetooth illustration exception below and `BeidEmptyState`'s optional
-  decorative symbol (§10). Controls inside a screen are
-  monospaced uppercase text in DM Mono (§6): `COPY`, `PASTE`, `OPEN →`,
-  `ENTER EVENT CODE →`. Native Bluetooth primary actions follow §10.
+- MUST: Use text and existing Sigil artwork for app content. Exceptions
+  include the Bluetooth illustrations below, the optional decorative symbol
+  in `BeidEmptyState` (§10) and the Now symbols (§17).
+  In-content text controls use uppercase DM Mono (§6): `COPY`, `PASTE`,
+  `OPEN →`, `ENTER EVENT CODE`. Native Bluetooth actions follow §10.
+- On iOS, the following rows use sentence case. What we send in About
+  sensing and Venue broadcast use `title17`. Scan QR code is
+  the primary button when it is the next step, and otherwise a `title15` row,
+  like Use this link and Check for pack update.
+  Each row has a separate arrow. Sensing details uses `title16` with a
+  decorative `chevron.forward`.
 - **Record event-name disclosure.** The native SwiftUI `DisclosureGroup`
   keeps its system chevron and sentence-case `Event name` title as an
   exception to the uppercase DM Mono control rule.
@@ -2860,21 +2815,17 @@ Acceptance criteria for every component and screen, not post-hoc QA:
 > - "In both appearances" and "verify against `surfaceCanvas` *and*
 >   `surfaceRaised`" now mean the single appearance (§14) and the Flat 2b
 >   backgrounds: `bg`, `tile` and `ink`. Measured ratios are in §5.
-> - The icon-only account-button example ("`CollectionHomeView`'s
->   "person.crop.circle" account button MUST carry "Account"") is
->   superseded: the account entry becomes the address text (#631, #642).
->   The labeling MUST itself stands and now covers text controls that read
->   badly aloud (§12). Since Flat 2b v2 (2026-10-15, beid#730) the account
->   entry is the `person.crop.circle` toolbar item again, with the title
->   "Account" (§12), so the original example applies once more.
+> - The `person.crop.circle` toolbar item MUST have the title "Account".
+>   Text controls that read badly aloud MUST have accessible labels (§12).
 > - Reduce Transparency has no app-drawn materials left to degrade since
 >   #630 (2026-09-23, §8); the toolbar and navigation-bar glass the OS
 >   draws on the iOS 26 SDK is left as is (#631), and since 2026-10-15
 >   (beid#730) it is deliberately the OS's — Reduce Transparency is the
 >   OS's to apply to it.
 > - Flat 2b's own accessibility ask is adopted as part of the contract
->   (spec §9): graphs and Sigils carry information, not decoration, so
->   each carries a VoiceOver summary (for example, "7 mutual, 13 detected,
+>   (spec §9): graphs and informative Sigils each carry a VoiceOver summary.
+>   Welcome hides its decorative sample Sigil from VoiceOver.
+>   A graph summary can include counts (for example, "7 mutual, 13 detected,
 >   window 6"; #633, #634, #640). Device records cannot establish
 >   mutuality, so their summary says "Devices heard: 13. Window 6. Mutual
 >   check not available yet." instead (#837).
@@ -2899,8 +2850,10 @@ Acceptance criteria for every component and screen, not post-hoc QA:
 - MUST: Dynamic Type through AX sizes without clipped text (§6). **[Android
   counterpart: Android's largest font-scale setting through Material3 text
   styles without clipped text — see §6's Android note.]**
-- MUST: VoiceOver — every screen readable in a sensible order; cards are
-  single elements with composed labels (§10); icon-only buttons labeled
+- MUST: VoiceOver reads every screen in a sensible order. Cards that are
+  one button are single elements with composed labels (§10). Live cards, and
+  the event cards of Now with their own Join button, keep their parts
+  separate. Label icon-only buttons
   (`CollectionHomeView`'s "person.crop.circle" account button MUST carry
   "Account"). **[Android counterpart: TalkBack — every screen readable in
   a sensible order; cards merge to one semantics node with a composed
@@ -3197,12 +3150,13 @@ lives in `docs/localization-process.md`.
 - Grammar: Use sentence case throughout the English UI, including button
   labels such as "Join event" and "Enter event code". Keep proper names
   and acronyms in their usual case. Navigation titles follow §12.
-- In-content text controls still use the uppercase DM Mono style (§6,
-  §12). For example, "Copy" and "Open" appear as `COPY` and `OPEN →`.
-  The uppercase style applies to the displayed label.
-- No exclamation marks. Use present tense. Use second person only when
-  instructing.
-- Error formula: what happened + why + one action. Model:
+- In-content text controls display uppercase DM Mono (§6). The iOS rows
+  named as exceptions in §12 use sentence case.
+- No exclamation marks. Use present tense. Use second person for instructions
+  and, on iOS, to explain the person's device, choices and record.
+- Error formula: what happened + why + one action. The iOS code-entry
+  message "beid couldn't join that event" gives no reason. Normal builds never
+  show it. They accept nonempty codes here. Refusals appear later. Model:
   "beid lost the connection to {event}. Move closer and try again." +
   "Try again". **[Platform-neutral principle; Android
   has no screen dedicated to this exact formula yet — see §11's note on
@@ -3252,16 +3206,16 @@ Copy-paste this into every UI PR description and check each item:
 ```md
 ## Design Compliance Checklist (DESIGN.md §16)
 
-- [ ] No hardcoded colors, fonts, spacing, radii, or durations in Views (DS.* only).
+- [ ] No hardcoded colors, fonts, spacing, radii, or durations in Views (DS.* only, with the spacing exceptions in §7).
 - [ ] `scripts/lint.sh` passes. ("Passes" = zero violations beyond the checked-in baseline template `lint/baseline.template.json`. I did NOT regenerate the template to absorb new violations; if I migrated a scaffold file I regenerated it to shrink and said so in the PR.)
-- [ ] No icons: controls are monospaced text; the OS status bar is the only exception (§12).
+- [ ] No icons outside the exceptions in §§12 and 17. Compact text controls use uppercase DM Mono. Full-width rows follow §12.
 - [ ] Text controls whose visible text reads badly aloud (e.g. "←") have accessibility labels.
 - [ ] All interactive targets, including text controls, are ≥ 44×44 pt.
 - [ ] No glass, material, blur, shadow, or gradient (§8).
-- [ ] Semantic colors (red/amber/green) only for their one meaning, and as text only where AA passes (on ink) (§5).
+- [ ] Semantic colors (red/amber/green) only for their listed uses, and as text only where AA passes (on ink) (§5).
 - [ ] Single-appearance previews attached (screenshots or #Preview); the app does not follow OS dark mode (§14).
 - [ ] Dynamic Type checked at AX3 or larger with the bundled fonts — no clipped text; row/button heights are minimums.
-- [ ] Graphs and Sigils carry a VoiceOver summary (§13).
+- [ ] Graphs and informative Sigils carry a VoiceOver summary. Welcome's decorative sample is hidden (§13).
 - [ ] Empty/error/loading states implemented for new surfaces (empty = dashed block, §8).
 - [ ] State is never conveyed by color alone.
 - [ ] No new field reaching persistence, signature input, or the submission payload carries signal strength, or anything derived from it (§2.13). ("No" = I read the diff for it; a green `SignalStrengthNeverRecordedTests` is necessary, not sufficient.)
@@ -3359,9 +3313,10 @@ Enforcement layers:
    above asks for. iOS only — Android is out of scope for beid#652, so
    nothing of this kind exists there.
 
-Known pre-existing lint debt is the exact four-entry set recorded in
-`lint/baseline.template.json`, all in `ios/Beid/DesignSystem.swift` at the
-last verification point. #628 shrank it from eight: it removed
+Known pre-existing lint debt is the one entry recorded in
+`lint/baseline.template.json`: the 18-point padding of `BeidPanel` in
+`ios/Beid/DesignSystem.swift`. Three entries whose code was gone were
+dropped on 2026-12-25. #628 shrank it from eight: it removed
 `BeidDesign`'s `soft` animation by moving its value into
 `DS.Motion.screenTransition`, and dropped two entries
 (`HStack(spacing: 12) {` and `.font(.body.weight(.semibold))`) that were
@@ -3411,21 +3366,21 @@ to.]**
 | `color.action.inverse` | `DS.Color.actionInverse` | `bg` `#FFFFFF` | `Button/Primary` Tone=Inverse fill (black screens, black sheet) |
 | `color.label.onActionInverse` | `DS.Color.labelOnActionInverse` | `ink` `#0B0B0F` | Label on an `actionInverse` fill |
 | `color.status.on` | `DS.Color.statusOn` | `semantic/green` `#30D158` | Active / on — dot on `bg`; text only on `ink` |
-| `color.status.pending` | `DS.Color.statusPending` | `semantic/amber` `#FF9F0A` | Verifying / pending — dot on `bg`; text only on `ink` |
-| `color.status.off` | `DS.Color.statusOff` | `semantic/red` `#FF453A` | Destructive / off — dot on `bg`; text only on `ink` |
+| `color.status.pending` | `DS.Color.statusPending` | `semantic/amber` `#FF9F0A` | Verifying / pending; iOS clock warnings, unsent records and unsaved pack; dot on `bg`; text only on `ink` |
+| `color.status.off` | `DS.Color.statusOff` | `semantic/red` `#FF453A` | Destructive / off; iOS code-entry and Venue broadcast problems; dot on `bg`; text only on `ink` |
 | `space.m` | `DS.Space.m` | 16 pt | Default gap |
 | `space.page.margin` | `DS.Space.pageMargin` | 24 pt | Full-width content and bottom CTAs (was 32) |
 | `space.emptyBlock.vertical` | `DS.Space.emptyBlockVertical` | 40 pt | `Block/Empty` vertical padding |
 | `radius.card` | `DS.Radius.card` | 16 pt | Cards |
 | `radius.emptyBlock` | `DS.Radius.emptyBlock` | 16 pt | `Block/Empty` frame |
 | `radius.nowCard` | `DS.Radius.nowCard` | 20 pt | The now-sensing `ink` card on Home (#635) |
-| `layout.state.content.maxWidth` | `DS.Layout.stateContentMaxWidth` | 600 pt | Readable state-screen and CTA width in regular size classes; Now's centered group |
+| `layout.state.content.maxWidth` | `DS.Layout.stateContentMaxWidth` | 600 pt | Default state-screen and CTA width in regular size classes; Now's centered group |
 | `layout.sensing.large.width` | `DS.Layout.largeSensingColumnWidth` | 744 pt | Column of the large Sensing panel (696 plus page margins) and the least window width at which the panel grows (#1160) |
 | `layout.sensing.large.minHeight` | `DS.Layout.largeSensingMinimumHeight` | 700 pt | Least height above Stop at which the Sensing panel grows (#1160) |
 | `layout.collection.content.maxWidth` | `DS.Layout.collectionContentMaxWidth` | 960 pt | Maximum collection width in regular size classes |
 | `layout.records.content.maxWidth` | `DS.Layout.recordsContentMaxWidth` | 680 pt | Current Records content cap in regular size classes |
-| `layout.grid.card.minimum.regular` | `DS.Layout.regularGridCardMinimumWidth` | 260 pt | Defined but unused; adaptive Records slice must adopt or retire explicitly |
-| `layout.grid.card.minimum.compact` | `DS.Layout.compactGridCardMinimumWidth` | 150 pt | Defined but unused; current Records has two columns, one at AX sizes |
+| `layout.grid.card.minimum.regular` | `DS.Layout.regularGridCardMinimumWidth` | 260 pt | Minimum Records tile width in regular width |
+| `layout.grid.card.minimum.compact` | `DS.Layout.compactGridCardMinimumWidth` | 150 pt | Minimum Records tile width in compact width |
 | `layout.nearbyCard.minimum` | `DS.Layout.nearbyCardMinimumWidth` | 260 pt | Minimum nearby event card width; Now computes card columns from it, one at AX sizes |
 | `layout.eventRow.text.minimum` | `DS.Layout.eventRowTextMinimumWidth` | 96 pt | Least text width beside the Sigil in a By event row, scaled with Dynamic Type; a narrower row stacks |
 | `size.status.dot` | `DS.Size.statusDot` | 8 pt | `BeidStatusPill` dot diameter |
@@ -3452,11 +3407,11 @@ to.]**
 | `size.radar.detectedNode` | `DS.Size.radarDetectedNode` / `radarDetectedNodeStroke` | 8 / 1.5 pt | Detected-only node diameter and idle outline width |
 | `size.sensing.sealedSigil` | `DS.Size.sensingSealedSigil` | 300 pt | Frame 06 Sensing — Sealed artwork slot (Figma node `184:65`); shows the record's own Sigil from on-device presence (beid#653), and the neutral ring for a record without data |
 | `size.proofDetail.sigil` | `DS.Size.proofDetailSigil` | 200 pt | Frame 09 Record Detail artwork slot (Figma node `204:36`); shows the record's own Sigil from on-device presence (beid#653), and the neutral `RecordSigilSlot` ring for a record without data |
-| `size.proofCard.artwork` | `DS.Size.proofCardArtwork` | 76 pt | `ProofCardView` circular gradient-avatar diameter |
+| `size.records.grid.sigil` | `DS.Size.recordsGridSigil` | 104 pt | Records tile Sigil or neutral ring |
 | `size.itemDetail.artwork` | `DS.Size.itemDetailArtwork` | 190 pt | Legacy gradient-avatar diameter; no longer used by `ItemDetailView` after frame 09 |
 | `type.screen.title` | `DS.Font.screenTitle` | `Library.display46` — Bricolage Grotesque ExtraBold 46 / `.largeTitle` | Screen titles |
 | `type.section.title` | `DS.Font.sectionTitle` | `Library.title19` — DM Sans Bold 19 / `.title3` | State and section titles |
-| `type.ledger.mono` | `DS.Font.ledgerMono` | `Library.labelMono13Value` — DM Mono Medium 13 / `.footnote` | Addresses, hashes, proof IDs |
+| `type.ledger.mono` | `DS.Font.ledgerMono` | `Library.labelMono13Value`, DM Mono Medium 13 / `.footnote` | Addresses, hashes and proof IDs, with the exceptions in §6 |
 | `type.bluetooth.endpoint` | `DS.Font.bluetoothEndpointSymbol` | System symbol, 32 pt | The paired devices in Bluetooth state illustrations |
 | `type.bluetooth.state` | `DS.Font.bluetoothStateSymbol` | System symbol, 28 pt medium | The signal or blocked-state symbol between the devices |
 | `motion.proof.resolve` | `DS.Motion.proofResolve` | spring 0.6/0.8 | Seal ceremony |
@@ -3513,7 +3468,7 @@ Spacing.kt,Type.kt}` (2026-11-18; earlier passes 2026-09-07 and
   `size.row.*`/`size.button.primary.*` minimums, `size.observation.chart*`,
   the `size.radar.*` rows (no `SensingView` equivalent),
   `size.sensing.sealedSigil`/`size.proofDetail.sigil` (no Sigil), and
-  `size.proofCard.artwork`/`size.itemDetail.artwork` (no
+  `size.records.grid.sigil`/`size.itemDetail.artwork` (no
   proof-card/item-detail artwork — §5, §10); `motion.proof.resolve` and
   `motion.screen.transition` (no `DS.Motion`-equivalent namespace exists —
   §9).
@@ -3619,10 +3574,9 @@ generator.
 
 *Flat 2b annotation (2026-09-22,
 [D-627](docs/decisions/issue-627-flat-2b.md)): under Flat 2b new code also
-must not introduce any SF Symbol or icon (§12), glass/material/blur/shadow/
-gradient (§8), per-event hues (§5), or a forced dark variant (§14). The
-"designated artwork generator" is migration debt until #633, and may not be
-extended.* *Flat 2b v2 (2026-10-15, beid#730): the SF Symbol prohibition
+must not introduce SF Symbols or icons outside the exceptions in §§12 and
+17, glass/material/blur/shadow/gradient (§8), per-event hues (§5), or a
+forced dark variant (§14). Do not extend the artwork generator.* *Flat 2b v2 (2026-10-15, beid#730): the SF Symbol prohibition
 excludes navigation-bar and toolbar items, which use the OS-standard items
 and the symbols §12 names; new code must not suppress the OS's bar glass.*
 
@@ -3646,9 +3600,10 @@ fills. The state headline, the status label and the status symbol name the
 state in every case, so the fill is never the only signal. This exception
 applies to the Now state card only; §5's indicator-only rule binds every
 other screen. Contrast is WCAG relative luminance; ink on white and white on
-ink exceed AA. Status symbols and words accompany color; these small SF
-Symbols are a narrow Now exception to §12's no-icons rule, and are hidden
-from accessibility in favor of the adjacent text.
+ink exceed AA. Status symbols and words accompany color. These small SF
+Symbols and the Sensing details chevron (§12) are narrow Now exceptions
+to the no-icons rule. They are hidden from accessibility in favor of the
+adjacent text.
 
 Per state: listening has a dashed gray outline and no fill; a verified
 candidate and joining have a solid ink outline and no fill; sensing has an
@@ -3664,19 +3619,22 @@ Record held only in memory after a failed save does not qualify), the live
 panel on Now shows one row between the event name and the metrics: a
 `checkmark.circle.fill` symbol (hidden from accessibility), "RECORD CREATED"
 in `labelMono11`, then "Anything more adds to it." in `body13`. This is a
-second narrow Now exception to §12's no-icons rule, for this one symbol. The
+narrow Now exception to §12's no-icons rule, for this one symbol. The
 row states that the Record exists and never changes with the device count; it
 has no goal, threshold or progress. VoiceOver reads it as one element:
 "Record created. Devices heard from now on are added to it." Its entrance is
 one opacity fade (`DS.Motion.standard`), and there is no animation under
 Reduce Motion; there is no scale, repeat, haptic or sound. Sensing details
 show the same fact as text only, "RECORD CREATED · ANYTHING MORE ADDS TO IT"
-(`labelMono10`), in the facts pane where the waiting caption sits, with no
-icon, because Now's state card is the only place §12 allows a content icon.
-With the Record stored, the instruction "Stay nearby. Keep the app open."
-becomes "You can stop or keep sensing." on Now and above the footer reason on
-Sensing details; the reason sentence stays as it was. Before the Record is
-stored, both surfaces keep the original instruction. Both new texts wrap
+(`labelMono10`, or `labelMono11` in a regular-width window), in the facts
+pane where the waiting caption sits, with no icon.
+
+While sensing runs, Now says "Stay nearby. Keep the app open." before the
+Record is stored and "You can stop or keep sensing." once it is, and Sensing
+details adds the second line above its guidance to keep the app open nearby.
+Before the first device is heard, that guidance says that sensing starts when
+beid hears one. A lost signal, an event just found and a pause have their own
+text or none on Now. The texts wrap
 (`fixedSize` vertically), and the Now card and Sensing details stay
 reachable by scrolling at the largest Dynamic Type sizes.
 

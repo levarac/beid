@@ -1,56 +1,11 @@
 [
   {
-    "text": "          Spacer(minLength: 20)",
-    "violation": {
-      "ruleIdentifier": "no_hardcoded_spacing",
-      "location": {
-        "file": "file://__REPO_ROOT__/ios/Beid/DesignSystem.swift",
-        "line": 33,
-        "character": 11
-      },
-      "reason": "Use DS.Space.* for padding/spacing (0 and 1 are allowed literals).",
-      "ruleDescription": "",
-      "ruleName": "No hardcoded spacing",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "          Spacer(minLength: 20)",
-    "violation": {
-      "ruleIdentifier": "no_hardcoded_spacing",
-      "location": {
-        "file": "file://__REPO_ROOT__/ios/Beid/DesignSystem.swift",
-        "line": 35,
-        "character": 11
-      },
-      "reason": "Use DS.Space.* for padding/spacing (0 and 1 are allowed literals).",
-      "ruleDescription": "",
-      "ruleName": "No hardcoded spacing",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "          .font(.system(size: size * 0.38, weight: .semibold))",
-    "violation": {
-      "ruleIdentifier": "no_hardcoded_swiftui_font",
-      "location": {
-        "file": "file://__REPO_ROOT__/ios/Beid/DesignSystem.swift",
-        "line": 112,
-        "character": 11
-      },
-      "reason": "Use DS.Font.* (or add a role in DesignSystem/Tokens.swift).",
-      "ruleDescription": "",
-      "ruleName": "No hardcoded SwiftUI fonts",
-      "severity": "error"
-    }
-  },
-  {
     "text": "      .padding(18)",
     "violation": {
       "ruleIdentifier": "no_hardcoded_spacing",
       "location": {
         "file": "file://__REPO_ROOT__/ios/Beid/DesignSystem.swift",
-        "line": 331,
+        "line": 398,
         "character": 7
       },
       "reason": "Use DS.Space.* for padding/spacing (0 and 1 are allowed literals).",
