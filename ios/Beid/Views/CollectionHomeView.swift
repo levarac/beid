@@ -1229,6 +1229,9 @@ private struct RecordsHomeView: View {
           Text(.SharedTexts.recordsTitle)
             .beidTextStyle(DS.Font.Library.display46)
             .foregroundStyle(DS.Color.textPrimary)
+            // One word: in a narrow pane it shrinks instead of breaking.
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("records.primary.title")
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1535,54 +1538,75 @@ private struct HomeClockWarning: View {
   @ViewBuilder
   var body: some View {
     if let stateKey = preflight.stateKey, stateKey != "withinTolerance" {
-      VStack(alignment: .leading, spacing: 0) {
-        hairline
-        HStack(spacing: DS.Space.s) {
-          Circle()
-            .fill(DS.Color.statusPending)
-            .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
-            .accessibilityHidden(true)
-          if stateKey == "overTolerance" {
-            Text("CLOCK OUT OF SYNC")
-              .beidTextStyle(DS.Font.Library.labelMono11)
-              .foregroundStyle(DS.Color.textPrimary)
-              .accessibilityAddTraits(.isHeader)
-          } else {
-            Text("CLOCK CHECK UNAVAILABLE")
-              .beidTextStyle(DS.Font.Library.labelMono11)
-              .foregroundStyle(DS.Color.textPrimary)
-              .accessibilityAddTraits(.isHeader)
+      // The heading and the control share a line only where both fit in full.
+      ViewThatFits(in: .horizontal) {
+        notice(stateKey)
+          .overlay(alignment: .topTrailing) {
+            fixControl(stateKey).padding(.top, DS.Space.m)
           }
-        }
-        .padding(.top, DS.Space.m)
-        if stateKey == "overTolerance" {
-          Text("Records need an accurate clock. Check Date & Time in Settings.")
-            .beidTextStyle(DS.Font.Library.body13)
-            .foregroundStyle(DS.Color.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.leading, DS.Space.m)
-            .padding(.top, DS.Space.s)
-            .padding(.bottom, DS.Space.s)
-        } else {
-          Text("beid couldn't compare the clock with the network. Check your connection, then try again.")
-            .beidTextStyle(DS.Font.Library.body13)
-            .foregroundStyle(DS.Color.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.leading, DS.Space.m)
-            .padding(.top, DS.Space.s)
-            .padding(.bottom, DS.Space.s)
-        }
-        hairline
-      }
-      .padding(.top, DS.Space.m)
-      .overlay(alignment: .topTrailing) {
-        BeidTextControl("FIX", glyph: .trailing("→", announcing: "Clock help")) {
-          onFix(stateKey)
-        }
-        .padding(.top, DS.Space.m)
+        notice(stateKey, controlBelow: true)
       }
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("home.clock-warning")
+    }
+  }
+
+  private func notice(_ stateKey: String, controlBelow: Bool = false) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      hairline
+      HStack(spacing: DS.Space.s) {
+        Circle()
+          .fill(DS.Color.statusPending)
+          .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
+          .accessibilityHidden(true)
+        // On two lines at most, a long word shrinks instead of breaking.
+        heading(stateKey)
+          .beidTextStyle(DS.Font.Library.labelMono11)
+          .foregroundStyle(DS.Color.textPrimary)
+          .lineLimit(2)
+          .minimumScaleFactor(0.5)
+          .accessibilityAddTraits(.isHeader)
+        if !controlBelow {
+          // Keeps the width of the control, which lies on top and is taller
+          // than this line.
+          Spacer(minLength: DS.Space.s)
+          fixControl(stateKey)
+            .hidden()
+            .accessibilityHidden(true)
+            .frame(height: 0)
+        }
+      }
+      .padding(.top, DS.Space.m)
+      message(stateKey)
+        .beidTextStyle(DS.Font.Library.body13)
+        .foregroundStyle(DS.Color.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+        // The message wraps, so its length must not decide which layout fits.
+        .frame(idealWidth: 0, alignment: .leading)
+        .padding(.leading, DS.Space.m)
+        .padding(.top, DS.Space.s)
+        .padding(.bottom, DS.Space.s)
+      if controlBelow {
+        fixControl(stateKey).padding(.leading, DS.Space.m)
+      }
+      hairline
+    }
+    .padding(.top, DS.Space.m)
+  }
+
+  private func heading(_ stateKey: String) -> Text {
+    stateKey == "overTolerance" ? Text("CLOCK OUT OF SYNC") : Text("CLOCK CHECK UNAVAILABLE")
+  }
+
+  private func message(_ stateKey: String) -> Text {
+    stateKey == "overTolerance"
+      ? Text("Records need an accurate clock. Check Date & Time in Settings.")
+      : Text("beid couldn't compare the clock with the network. Check your connection, then try again.")
+  }
+
+  private func fixControl(_ stateKey: String) -> some View {
+    BeidTextControl("FIX", glyph: .trailing("→", announcing: "Clock help")) {
+      onFix(stateKey)
     }
   }
 

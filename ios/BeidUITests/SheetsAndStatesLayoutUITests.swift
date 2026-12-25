@@ -315,6 +315,84 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
   }
 
   /// The denied hero heading shrinks instead of breaking inside a word.
+  // MARK: - Labels beside a control or in a narrow pane (beid#1280)
+
+  private let largeTextSizes = [
+    UIContentSizeCategory.extraExtraExtraLarge.rawValue, UIContentSizeCategory.accessibilityMedium.rawValue,
+    UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+  ]
+
+  func testClockNoticeAndItsControlStayApartAtEveryTextSize() throws {
+    for (arguments, title) in [
+      (["-beid-clock-preflight-fixture"], "CLOCK CHECK UNAVAILABLE"),
+      (["-beid-home-frame-04c"], "CLOCK OUT OF SYNC"),
+    ] {
+      for textSize in [nil] + largeTextSizes {
+        let step = "\(title) \(textSize ?? "default")"
+        launchToNow(arguments, textSize: textSize)
+        let heading = app.staticTexts[title]
+        let fix = app.buttons["Clock help"]
+        heading.assertExists()
+        capture("clock-notice-\(step)")
+        let lines = try recognizedLines(in: heading.screenshot().image)
+        for word in title.components(separatedBy: " ") {
+          XCTAssertTrue(lines.contains { $0.contains(word) }, "\"\(word)\" stays whole at \(step); recognized \(lines)")
+        }
+        fix.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+        XCTAssertFalse(heading.frame.intersects(fix.frame), "\(step): \(heading.frame) and \(fix.frame)")
+        XCTAssertGreaterThanOrEqual(fix.frame.width, 44, step)
+        XCTAssertGreaterThanOrEqual(fix.frame.height, 44, step)
+        if textSize == nil {
+          XCTAssertEqual(fix.frame.midY, heading.frame.midY, accuracy: 12, "Both share the first line at the standard size")
+        }
+      }
+    }
+  }
+
+  func testRecordsTitleStaysOneWordAtEveryTextSize() throws {
+    for textSize in [nil] + largeTextSizes {
+      launchToNow(["-beid-adaptive-continuity"], textSize: textSize)
+      app.tabButton("Records").tap()
+      // A regular width shows the title above the list, where the column is narrow.
+      let title = isRegularWidth
+        ? app.staticTexts["records.primary.title"] : app.navigationBars.staticTexts["Records"]
+      title.assertExists()
+      capture("records-title-\(textSize ?? "default")")
+      // Recognition can misread a letter of the display face, so this checks
+      // one line from the first letter to the last.
+      let lines = try recognizedLines(in: title.screenshot().image)
+      XCTAssertTrue(lines.count == 1 && lines[0].hasPrefix("R") && lines[0].hasSuffix("s"),
+                    "The title stays whole at \(textSize ?? "default"); recognized \(lines)")
+    }
+  }
+
+  func testOrganizerStatusKeepsWholeWordsAtEveryTextSize() throws {
+    for textSize in [nil] + largeTextSizes {
+      launchToNow([], textSize: textSize)
+      openAccount()
+      scrollToOrganizerTools().tap()
+      let venue = app.buttons["organizer.venueBroadcast"]
+      venue.scrollToHittable(in: app)
+      capture("organizer-status-\(textSize ?? "default")")
+      let step = textSize ?? "default"
+      var lines = try recognizedLines(in: venue.screenshot().image)
+      let page = app.scrollViews.containing(.button, identifier: "organizer.venueBroadcast").firstMatch
+      if venue.frame.maxY > page.frame.maxY {
+        // Large text can push the status below the visible part of the page.
+        app.swipeUp(velocity: .slow)
+        capture("organizer-status-\(step)-end")
+        lines += try recognizedLines(in: venue.screenshot().image)
+      }
+      XCTAssertTrue(lines.contains("Venue broadcast") || lines.contains("Venue") && lines.contains("broadcast"),
+                    "The title keeps whole words at \(step); recognized \(lines)")
+      XCTAssertTrue(lines.contains { $0.hasSuffix("broadcast.") },
+                    "The detail keeps whole words at \(step); recognized \(lines)")
+      for word in ["NOT", "BROADCASTING"] {
+        XCTAssertTrue(lines.contains { $0.contains(word) }, "\"\(word)\" stays whole at \(step); recognized \(lines)")
+      }
+    }
+  }
+
   /// At the largest text size a mid-word break ("Bluetoot" over "h") is
   /// invisible to the accessibility label and to the frame (the line limit
   /// caps the height either way), so the check reads the rendered pixels: text
