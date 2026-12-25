@@ -102,6 +102,7 @@ class EventJoinCoordinatorRegistryGateTest {
     private class PeriodRegistry(val last: Long, val extensionStart: Long? = null) : EventJoinRegistry {
         private val id = "ab".repeat(32)
         var reads = 0
+        var extensionEnd = last + 10
 
         override fun resolveEventId(code: String, completion: (String?, String?) -> Unit) = completion(id, null)
 
@@ -118,7 +119,7 @@ class EventJoinCoordinatorRegistryGateTest {
                     definitionHashHex = "bb".repeat(32),
                     blockHashHex = "cc".repeat(32),
                     validFromEpochSeconds = if (reads == 1) last - 600 else requireNotNull(extensionStart),
-                    validUntilEpochSeconds = if (reads == 1) last else last + 10,
+                    validUntilEpochSeconds = if (reads == 1) last else extensionEnd,
                     joinMode = org.levarac.parallax.registry.EventJoinMode.OPEN,
                 ),
                 null,
@@ -159,6 +160,30 @@ class EventJoinCoordinatorRegistryGateTest {
             runCurrent()
             assertEquals(EventJoinUiState.Idle, coordinator.state.value)
         }
+    }
+
+    @Test
+    fun twoShortExtensionsKeepRecordingUntilTheSecondExtensionEnds() = runTest {
+        val engine = FakeEventJoinEngine()
+        val registry = PeriodRegistry(64_800L, extensionStart = 64_799L)
+        val coordinator = coordinator(engine, registry, nowEpochMillis = { 64_798_000L + testScheduler.currentTime })
+        coordinator.joinEvent("community-meetup")
+        runCurrent()
+
+        // At 18:00:01 the first read has extended coverage through 18:00:10.
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertIs<EventJoinUiState.Sensing>(coordinator.state.value)
+        registry.extensionEnd = 64_820L
+
+        // No resume or detection triggers another read while the app stays open.
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertIs<EventJoinUiState.Sensing>(coordinator.state.value)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        assertEquals(EventJoinEngineState(false, false), engine.engineState)
     }
 
     @Test
