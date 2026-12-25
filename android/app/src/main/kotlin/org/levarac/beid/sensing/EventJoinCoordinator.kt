@@ -200,7 +200,6 @@ class EventJoinCoordinator internal constructor(
     }
 
     private val accounting = ScanDeviceAccounting()
-    private var checkpointEninEnd: Long? = null
     private var aggregationRuntime = AggregationRuntime()
 
     /**
@@ -1159,9 +1158,8 @@ class EventJoinCoordinator internal constructor(
 
         val previousProofId = activeProofId
         val previousEninStart = accounting.firstWindowEnin
-        val previousEninEnd = checkpointEninEnd
+        val previousEninEnd = accounting.lastWindowEnin
         val distinctDeviceCountChanged = accounting.record(enin = enin, rpid = rpid, detectedDisplayId = detectedDisplayId)
-        checkpointEninEnd = maxOf(checkpointEninEnd ?: enin, enin)
         if (BuildConfig.DEBUG) {
             logRuntimeDiagnostic("peer_detection co_present=${accounting.coPresentDeviceCount} distinct=${accounting.distinctDeviceCount}")
         }
@@ -1201,7 +1199,7 @@ class EventJoinCoordinator internal constructor(
         // The proof identity and range can change even when the aggregate is full.
         val checkpointChanged = observationAccepted || previousProofId != activeProofId ||
             previousSpan == null || previousSpan.first != span.first || previousSpan.last != span.last ||
-            previousEninStart != accounting.firstWindowEnin || previousEninEnd != checkpointEninEnd
+            previousEninStart != accounting.firstWindowEnin || previousEninEnd != accounting.lastWindowEnin
         if (checkpointChanged) {
             sessionCheckpointWriter?.let { writer -> currentSessionCheckpoint()?.let(writer::schedule) }
         }
@@ -1396,7 +1394,7 @@ class EventJoinCoordinator internal constructor(
         val proofId = activeProofId ?: return null
         val session = currentRecordingSession() ?: return null
         val eninStart = accounting.firstWindowEnin ?: return null
-        val eninEnd = checkpointEninEnd ?: return null
+        val eninEnd = accounting.lastWindowEnin ?: return null
         val aggregate = aggregationRuntime.snapshotAggregate()
         val span = detectionSpan
         return {
@@ -1408,7 +1406,9 @@ class EventJoinCoordinator internal constructor(
     }
 
     // The signed range may under-claim back to the last durable checkpoint; it is
-    // never inverted, never over-claimed, and never cuts short a live session.
+    // never inverted, never cuts short a live session, and neither end goes beyond
+    // a window that was observed. Windows between the ends count as part of the
+    // range even if nothing was observed in them.
     private fun finalizeSessionCheckpoint(
         checkpoint: SessionCheckpoint,
         clearCheckpoint: Boolean = true,
@@ -1451,7 +1451,8 @@ class EventJoinCoordinator internal constructor(
                 rows?.let {
                     if (it.recordForId(proofId) == null) {
                         // A checkpoint contains no collection timestamp, but it always
-                        // names its first window. The start of that window dates the
+                        // names its lowest window, which is not the first one seen if
+                        // the clock moved back. The start of that window dates the
                         // rebuilt row; the signature can be made days later.
                         val firstWindowStart = java.time.Instant.ofEpochSecond(
                             checkpoint.eninStart * BARNARD_ENGINE_ENIN_SECONDS,
@@ -1615,7 +1616,6 @@ class EventJoinCoordinator internal constructor(
         detectionSpan = null
         _scanSessionMetrics.value = { ScanSessionMetrics() }
         accounting.reset()
-        checkpointEninEnd = null
         aggregationRuntime = AggregationRuntime()
         sigilPresence = SigilPresenceRuntime(aggregationRuntime, sigilPresenceTokenSource)
         // Display-only but per-session: a radius from the last event must not

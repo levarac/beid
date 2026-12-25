@@ -153,6 +153,76 @@ class VenueScheduleImportTest {
         }
     }
 
+    @Test fun lastCompleteEninHasNoCurrentEnvelopeUntilTheEventEnds() = runTest {
+        withImporter(full = true, now = 1_790_466_899) { importer, link ->
+            assertEquals(1_790_466_900L, assertIs<VenueImportOutcome.Ready>(importer.import(link)).pack.stopAtUnixSeconds)
+            for (time in listOf(1_790_466_900L, 1_790_467_199L, 1_790_467_200L)) {
+                nowSeconds = { time }
+                assertEquals(VenueImportOutcome.NotReady("noCurrentEnvelope"), importer.import(link), "at $time")
+            }
+            nowSeconds = { 1_790_467_201 }
+            assertEquals(VenueImportOutcome.NotReady("expired"), importer.import(link))
+        }
+    }
+
+    @Test fun refreshAfterTheLastStopTimeSaysThatNoPartOfThePackIsCurrent() = runTest {
+        whileBroadcasting { controller, radio, expiry ->
+            expiry.advanceTo(1_790_466_900)
+            settle(controller)
+            assertEquals(VenueNotice.EXPIRED, controller.state.value.message)
+
+            // The button that starts the broadcast again.
+            controller.start()
+            settle(controller)
+            assertNoCurrentPeriod(controller, expiry)
+            assertEquals(1, radio.starts)
+        }
+    }
+
+    @Test fun startAfterTheLastCompleteEninBeganSaysThatNoPartOfThePackIsCurrent() = runTest {
+        withController(now = 1_790_466_899) { controller, radio, expiry, link ->
+            controller.useLink(link)
+            settle(controller)
+            assertEquals(VenueNotice.CHECKED, controller.state.value.message)
+
+            expiry.advanceTo(1_790_466_900)
+            controller.start()
+            settle(controller)
+            assertNoCurrentPeriod(controller, expiry)
+            assertEquals(0, radio.starts)
+        }
+    }
+
+    @Test fun linkLoadedInTheLastCompleteEninSaysThatNoPartOfThePackIsCurrent() = runTest {
+        withController(now = 1_790_466_900) { controller, radio, expiry, link ->
+            controller.useLink(link)
+            settle(controller)
+            assertNoCurrentPeriod(controller, expiry)
+            assertEquals(0, radio.starts)
+        }
+    }
+
+    /** The reason that a pack is refused at import comes before the question whether its time is over. */
+    @Test fun packWithABadSignatureKeepsItsReasonInTheLastCompleteEnin() = runTest {
+        val good = fixture("full-schedule.venue-bundle.hex")
+        val envelope = requireNotNull(requireNotNull(decodeVenueBundle(good)).envelopeAt(0))
+        val altered = envelope.copyOf().also { it[it.size - 5] = (it[it.size - 5].toInt() xor 1).toByte() }
+        val bundle = good.replacingFirst(envelope, altered)
+        val digest = requireNotNull(decodeVenueBundle(bundle)).bundleDigest.toByteArray()
+        withImporter(full = true, now = 1_790_466_900, bundle = bundle) { importer, link ->
+            val handoff = requireNotNull(decodeVenueHandoffLinkBytes(link))
+            val original = requireNotNull(decodeVenueHandoff(handoff)).bundleDigest.toByteArray()
+            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(linkFor(handoff.replacingFirst(original, digest))))
+        }
+    }
+
+    private fun assertNoCurrentPeriod(controller: VenueController, expiry: VenueTestExpiry) {
+        assertEquals(VenueNotice.NO_CURRENT_PERIOD, controller.state.value.message)
+        assertFalse(controller.state.value.isBroadcasting)
+        assertFalse(controller.state.value.isInterrupted)
+        assertNull(expiry.armedFor, "no further check")
+    }
+
     @Test fun clockSetBackBeforeTheEventStopsTheBroadcastUntilTheEventStarts() = runTest {
         whileBroadcasting { controller, radio, expiry ->
             expiry.setClock(1_790_294_000)
@@ -171,18 +241,26 @@ class VenueScheduleImportTest {
     /** Runs [check] while the controller broadcasts the full schedule, one second after its start. */
     private suspend fun TestScope.whileBroadcasting(
         check: suspend (VenueController, VenueTestRadio, VenueTestExpiry) -> Unit,
+    ) = withController(now = 1_790_294_401) { controller, radio, expiry, link ->
+        controller.useLink(link)
+        settle(controller)
+        controller.start()
+        settle(controller)
+        assertTrue(controller.state.value.isBroadcasting)
+        check(controller, radio, expiry)
+    }
+
+    /** Runs [check] with a controller for the link of the full schedule. Its clock and the importer's are one. */
+    private suspend fun TestScope.withController(
+        now: Long,
+        check: suspend (VenueController, VenueTestRadio, VenueTestExpiry, String) -> Unit,
     ) {
-        val expiry = VenueTestExpiry(now = 1_790_294_401)
-        withImporter(full = true, now = expiry.now) { importer, link ->
+        val expiry = VenueTestExpiry(now)
+        withImporter(full = true, now = now) { importer, link ->
             nowSeconds = { expiry.now }
             val radio = VenueTestRadio()
             val controller = VenueController(importer, radio, this, expiry.clock, expiry)
-            controller.useLink(link)
-            settle(controller)
-            controller.start()
-            settle(controller)
-            assertTrue(controller.state.value.isBroadcasting)
-            check(controller, radio, expiry)
+            check(controller, radio, expiry, link)
             controller.dispose()
         }
     }

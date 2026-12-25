@@ -48,7 +48,6 @@ internal class VenueActivity : ComponentActivity() {
     }
 
     companion object {
-        /** Tested launcher contract; navigation integration intentionally remains a later PR. */
         fun createIntent(context: Context): Intent = Intent(context, VenueActivity::class.java)
     }
 }

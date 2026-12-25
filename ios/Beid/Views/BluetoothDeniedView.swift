@@ -14,7 +14,7 @@ struct BluetoothDeniedView: View {
       title: "beid needs Bluetooth",
       message: "beid uses Bluetooth to find nearby events and hear nearby devices. Turn it on for beid in Settings.",
       footer: {
-        BeidPrimaryButton("Open Settings") {
+        BeidPrimaryButton(.SharedTexts.bluetoothDeniedOpenSettingsButton) {
           UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
         }
       }

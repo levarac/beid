@@ -91,7 +91,7 @@ struct CollectionHomeView: View {
         proofStore: coordinator.proofStore, sensing: coordinator.sensingCoordinator,
         submissionStore: coordinator.reportSubmissionStore, linkStore: coordinator.reportProofLinkStore
       )
-        .tabItem { Label("records.title", systemImage: "square.grid.2x2") }
+        .tabItem { Label(.SharedTexts.recordsTitle, systemImage: "square.grid.2x2") }
         .tag(HomeTab.records)
     }
   }
@@ -99,7 +99,7 @@ struct CollectionHomeView: View {
 
 private struct HomeAccountToolbar: ViewModifier {
   @EnvironmentObject private var coordinator: AppCoordinator
-  let title: LocalizedStringKey
+  let title: LocalizedStringResource
   let iconColor: Color
   var hidesTitle = false
 
@@ -438,7 +438,7 @@ private struct NowHomeView: View {
       Image(systemName: "exclamationmark.triangle.fill")
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: DS.Space.xs) {
-        Text("Bluetooth is off").beidTextStyle(DS.Font.Library.title16)
+        Text(.SharedTexts.bluetoothOffTitle).beidTextStyle(DS.Font.Library.title16)
         Text("Turn it on in Settings > Bluetooth.")
           .beidTextStyle(DS.Font.Library.body13)
           .fixedSize(horizontal: false, vertical: true)
@@ -1226,7 +1226,7 @@ private struct RecordsHomeView: View {
     .safeAreaInset(edge: .top, spacing: 0) {
       if showsPaneTitle {
         BeidLargeTitleContent(regularMaxWidth: DS.Layout.recordsContentMaxWidth) {
-          Text("records.title")
+          Text(.SharedTexts.recordsTitle)
             .beidTextStyle(DS.Font.Library.display46)
             .foregroundStyle(DS.Color.textPrimary)
             .accessibilityAddTraits(.isHeader)
@@ -1238,7 +1238,7 @@ private struct RecordsHomeView: View {
       }
     }
     .beidScreenBackground(DS.Color.surfaceCanvas)
-    .modifier(HomeAccountToolbar(title: "records.title", iconColor: DS.Color.textPrimary, hidesTitle: showsPaneTitle))
+    .modifier(HomeAccountToolbar(title: .SharedTexts.recordsTitle, iconColor: DS.Color.textPrimary, hidesTitle: showsPaneTitle))
     .toolbar {
       ToolbarItem(placement: .topBarLeading) {
         Menu {
@@ -1272,7 +1272,7 @@ private struct RecordsHomeView: View {
   }
 
   private var emptyRecords: some View {
-    BeidEmptyState("No records yet", description: "Saved records appear here after sensing.") {
+    BeidEmptyState(text: Text("No records yet"), description: Text(.SharedTexts.recordsHomeEmpty)) {
       Text("record.explainer", comment: "One-line explanation of what a Record is, shown where people first meet one.")
         .beidTextStyle(DS.Font.Library.body13)
         .foregroundStyle(DS.Color.textSecondary)
@@ -1371,11 +1371,7 @@ private struct RecordsHomeView: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(String(
-      localized: "records.record.accessibilityLabel",
-      defaultValue: "Record for \(proof.eventName)",
-      comment: "Opens the saved participation record for the named event."
-    ))
+    .accessibilityLabel(String(localized: .SharedTexts.recordsHomeRecordAccessibility(proof.eventName)))
     .modifier(OptionalAccessibilityValue(value: accessibilityValue))
     .accessibilityAddTraits(isOpen ? .isSelected : [])
     .accessibilityIdentifier("records.record.\(proof.id.uuidString)")

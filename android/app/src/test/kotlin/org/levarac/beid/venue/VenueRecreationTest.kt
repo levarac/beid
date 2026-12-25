@@ -61,7 +61,6 @@ class VenueRecreationTest {
 
     @BeforeTest
     fun setUp() {
-        shadowOf(application.packageManager).setSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE, true)
         shadowOf(application).grantPermissions(*BLUETOOTH_PERMISSIONS)
         shadowOf(BluetoothAdapter.getDefaultAdapter()).apply {
             setEnabled(true)
@@ -106,6 +105,23 @@ class VenueRecreationTest {
         host.start().resume()
         idle()
         assertOnAir(stopAt = 1_790_294_700)
+    }
+
+    /** The content is not drawn yet, so only the activity can say that the screen was hidden. */
+    @Test
+    fun broadcastStopsWhenTheNewScreenIsHiddenBeforeItIsDrawn() {
+        broadcast()
+        val first = host.get()
+        RuntimeEnvironment.setQualifiers("+land")
+        host.configurationChange(application.resources.configuration)
+        assertNotSame(first, host.get(), "precondition: Android creates the activity again")
+        assertTrue(engine().getState().isAdvertising, "precondition: still on the air")
+        assertFalse(host.get().keepsScreenOn(), "precondition: the content is not drawn")
+
+        host.pause().stop()
+
+        assertFalse(state.isBroadcasting)
+        assertFalse(engine().getState().isAdvertising)
     }
 
     @Test

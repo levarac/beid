@@ -78,7 +78,7 @@ fun WelcomeScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = mono.cased(stringResource(R.string.welcome_brand)),
+                text = mono.cased(stringResource(R.string.welcome_title)),
                 style = mono.textStyle,
                 color = BeidTheme.colors.textPrimary,
             )

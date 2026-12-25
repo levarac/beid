@@ -1,8 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Generated from texts/SharedTexts.xcstrings by scripts/generate_android_texts.py. Do not edit. -->
 <resources>
+    <string name="account_bluetooth_label">Bluetooth</string>
+    <string name="account_privacy_policy_button">Privacy Policy</string>
+    <string name="account_support_description">Includes app version, recent states and failure reasons from this app session. Choose who to share it with.</string>
+    <string name="account_support_share">Share support information</string>
+    <string name="account_title">Account</string>
+    <string name="bluetooth_denied_open_settings_button">Open Settings</string>
+    <string name="bluetooth_off_title">Bluetooth is off</string>
     <string name="clock_preflight_over_title">This device\'s clock is off</string>
     <string name="clock_preflight_retry">Check again</string>
     <string name="clock_preflight_undeterminable_body">beid couldn\'t compare the clock with the network, so event times can\'t be trusted yet. Check your connection, then try again.</string>
     <string name="clock_preflight_undeterminable_title">Couldn\'t check this device\'s clock</string>
+    <string name="records_home_empty">Saved records appear here after sensing.</string>
+    <string name="records_home_record_accessibility">Record for %1$s</string>
+    <string name="records_title">Records</string>
+    <string name="sigil_record_accessibility_summary">Devices heard: %1$d. Window %2$d. Mutual check not available yet.</string>
+    <string name="venue_address_missing">This link names an event but does not say where to get its pack.</string>
+    <string name="venue_link_unreadable">That is not a venue link. Paste the whole link, including everything after the #.</string>
+    <string name="venue_requested">Asked to broadcast</string>
+    <string name="venue_scan">Scan QR code</string>
+    <string name="venue_title">Venue broadcast</string>
+    <string name="venue_use_link">Use this link</string>
+    <string name="welcome_subtitle">Record you were there.</string>
+    <string name="welcome_title">beid</string>
 </resources>

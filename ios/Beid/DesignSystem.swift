@@ -282,7 +282,7 @@ struct BeidPrimaryButton: View {
     case inverse
   }
 
-  let title: LocalizedStringKey
+  let title: LocalizedStringResource
   let labelColor: Color
   let tone: Tone
   let hapticStyle: UIImpactFeedbackGenerator.FeedbackStyle
@@ -290,7 +290,7 @@ struct BeidPrimaryButton: View {
   let action: () -> Void
 
   init(
-    _ title: LocalizedStringKey,
+    _ title: LocalizedStringResource,
     tone: Tone = .primary,
     labelColor: Color? = nil,
     haptic: UIImpactFeedbackGenerator.FeedbackStyle = .light,

@@ -3,11 +3,8 @@
     <string name="text_language">en</string>
     <string name="app_name">beid</string>
     <!-- Screen 01: Welcome (mirrors iOS's WelcomeView; copy from the #835 draft). -->
-    <string name="welcome_brand" translatable="false">beid</string>
     <!-- The app's short version (versionName) in the Welcome header, without a build number. -->
     <string name="welcome_version">V %1$s</string>
-    <!-- DESIGN.md §15: Android uses the exact line "Record you were there." (welcome_subtitle) beneath the app name. -->
-    <string name="welcome_subtitle">Record you were there.</string>
     <!-- iOS WelcomeView "How it works" text control; rendered uppercase by Label/Mono 11. Opens About sensing. -->
     <string name="welcome_how_it_works">How it works</string>
     <string name="welcome_continue">Continue</string>
@@ -43,7 +40,6 @@
     <!-- Screen 03: Bluetooth off (mirrors iOS BluetoothOffView, #864). The note and
          Open Settings are Android's (DESIGN.md): Android can open Bluetooth settings,
          and the settings path varies by vendor. -->
-    <string name="bluetooth_off_title">Bluetooth is off</string>
     <string name="bluetooth_off_message">beid can’t find nearby events or record observations while Bluetooth is off.</string>
     <string name="bluetooth_off_note">Turn on Bluetooth, then return to beid.</string>
     <string name="bluetooth_off_check_again_button">Check again</string>
@@ -52,11 +48,9 @@
     <!-- Screen 04: Bluetooth permission denied (mirrors iOS BluetoothDeniedView). -->
     <string name="bluetooth_denied_title">beid needs Bluetooth</string>
     <string name="bluetooth_denied_message">beid uses Bluetooth to find nearby events and hear nearby devices. Turn it on for beid in Settings.</string>
-    <string name="bluetooth_denied_open_settings_button">Open Settings</string>
 
     <!-- Home tabs (iOS #795 CollectionHomeView): Now / Records, Account in the top bar.
-         English copy matches ios/Beid/Localizable.xcstrings exactly. The Records tab
-         label reuses records_title ("Records", iOS records.title). -->
+         The Records tab label reuses records_title from shared_texts.xml. -->
     <string name="home_now_title">Now</string>
     <string name="home_account_title">Account</string>
     <string name="now_listening">LISTENING FOR EVENTS NEARBY</string>
@@ -157,10 +151,7 @@
     <string name="scan_signal_lost_message">beid lost the signal for %1$s. Move closer, then tap Resume.</string>
     <string name="scan_signal_lost_supporting">Resume continues this session.</string>
 
-    <!-- Reused for both the nav entry-point label on EventJoinScreen (tap target that opens the Account screen) and the Account screen's own title, so both say the same word. -->
-    <string name="account_title">Account</string>
 
-    <string name="account_bluetooth_label">Bluetooth</string>
     <!-- Bluetooth status badge text: the phone's Bluetooth radio is powered on. Not "in use" or "connected to a device" — just radio power state. -->
     <string name="account_bluetooth_status_on">Active</string>
     <!-- Bluetooth status badge text: the phone's Bluetooth radio is powered off. -->
@@ -173,15 +164,12 @@
     <string name="account_relay_note">While this device is at an event, beid can pass the event\'s details on to devices nearby, so people across the venue can still find it.</string>
     <!-- Destructive-named (not destructive-colored) action: leaves the currently joined event. -->
     <string name="account_leave_event_button">Leave Event</string>
-    <string name="account_venue_broadcast_button">Venue broadcast</string>
     <!-- Opens screen 15 About sensing; directly above Privacy Policy, as in iOS AccountSheetView d1ef71a9 (owner decision 2026-12-23). -->
     <string name="account_about_sensing">About sensing</string>
-    <string name="account_privacy_policy_button">Privacy Policy</string>
     <!-- Account footer pinned below the list: product name, then %1$s, the build version, e.g. "1.0.0 (1234+1000000091)". Same wording as iOS's AccountSheetView footer ("beid <displayString>"); rendered uppercase by Library/Mono 9. "beid" is the product name and the value is not copy: do not translate either. -->
     <string name="account_version_footer">beid %1$s</string>
 
     <!-- Records screen (beid#121): flat, reverse-chronological list of collected proofs, reached from Account. Reduced scope — no event grouping, no tap-to-detail; see RecordsScreen.kt's kdoc. -->
-    <string name="records_title">Records</string>
     <!-- Empty state, shown when this device has never recorded a proof. -->
     <string name="records_empty_title">No records yet</string>
     <string name="records_empty_message">Your records will appear here.</string>
@@ -234,24 +222,18 @@
     <!-- Trailing value for an independent row above with nothing to show yet — either the capability doesn\'t exist in the product yet, or it exists but hasn\'t happened for this proof yet. Means there is nothing to report, not that an attempt was made and failed; never an error/warning/declined state. -->
     <string name="record_detail_not_yet_available">Not yet available</string>
     <string name="event_join_owner_key_unavailable">Your identity key could not be opened. Your existing identity has been preserved. Try joining again after unlocking this device. If this continues, keep the app and its data and contact support.</string>
-    <string name="account_support_share">Share support information</string>
-    <string name="account_support_description">Includes app version, recent states and failure reasons from this app session. Choose who to share it with.</string>
     <string name="account_support_unavailable">Sharing is unavailable. Try again later.</string>
 
     <!-- Venue pack and link input (Android side of beid#597). -->
-    <string name="venue_title">Venue broadcast</string>
     <string name="venue_current_pack">Current pack</string>
     <string name="venue_no_pack">No pack yet. Paste the link the organiser gave you, or scan its QR code.</string>
     <string name="venue_link_label">Link</string>
-    <string name="venue_use_link">Use this link</string>
-    <string name="venue_scan">Scan QR code</string>
     <string name="venue_scanning">Reading QR code…</string>
     <string name="venue_scan_unavailable">QR scanning is not available in this build. Paste the link instead.</string>
     <string name="venue_start">Start broadcasting</string>
     <string name="venue_refresh">Refresh pack</string>
     <string name="venue_stop">Stop broadcasting</string>
     <string name="venue_ready">Ready to broadcast</string>
-    <string name="venue_requested">Asked to broadcast</string>
     <string name="venue_requested_until">Requested until %1$s</string>
     <string name="venue_radio_unconfirmed">Reception is unconfirmed.</string>
     <string name="venue_valid">Valid %1$s – %2$s</string>
@@ -261,8 +243,6 @@
     <string name="venue_checking">Checking pack</string>
     <string name="venue_waiting_bluetooth">Waiting for Bluetooth permission.</string>
     <string name="venue_checked">Pack checked. Start broadcasting when ready.</string>
-    <string name="venue_link_unreadable">That is not a venue link. Paste the whole link, including everything after the #.</string>
-    <string name="venue_address_missing">This link names an event but does not say where to get its pack.</string>
     <string name="venue_address_unsupported">The pack must use a secure HTTPS address.</string>
     <string name="venue_fetch_failed">The pack could not be downloaded. Try again.</string>
     <string name="venue_link_pack_mismatch">The link and the pack do not agree. Ask the organizer for a current link.</string>
