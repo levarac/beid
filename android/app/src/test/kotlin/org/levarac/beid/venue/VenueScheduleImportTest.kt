@@ -202,6 +202,20 @@ class VenueScheduleImportTest {
         }
     }
 
+    /** The reason that a pack is refused at import comes before the question whether its time is over. */
+    @Test fun packWithABadSignatureKeepsItsReasonInTheLastCompleteEnin() = runTest {
+        val good = fixture("full-schedule.venue-bundle.hex")
+        val envelope = requireNotNull(requireNotNull(decodeVenueBundle(good)).envelopeAt(0))
+        val altered = envelope.copyOf().also { it[it.size - 5] = (it[it.size - 5].toInt() xor 1).toByte() }
+        val bundle = good.replacingFirst(envelope, altered)
+        val digest = requireNotNull(decodeVenueBundle(bundle)).bundleDigest.toByteArray()
+        withImporter(full = true, now = 1_790_466_900, bundle = bundle) { importer, link ->
+            val handoff = requireNotNull(decodeVenueHandoffLinkBytes(link))
+            val original = requireNotNull(decodeVenueHandoff(handoff)).bundleDigest.toByteArray()
+            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(linkFor(handoff.replacingFirst(original, digest))))
+        }
+    }
+
     private fun assertNoCurrentPeriod(controller: VenueController, expiry: VenueTestExpiry) {
         assertEquals(VenueNotice.NO_CURRENT_PERIOD, controller.state.value.message)
         assertFalse(controller.state.value.isBroadcasting)
