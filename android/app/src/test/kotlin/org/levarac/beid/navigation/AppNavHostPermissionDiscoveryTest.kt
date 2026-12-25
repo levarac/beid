@@ -90,7 +90,9 @@ class AppNavHostPermissionDiscoveryTest {
             readBluetoothPermissionState = reader,
         )
         val store = ProofRecordStore(File(folder.root, "records.json"))
-        compose.setContent { BeidAppTheme { AppNavHost(coordinator, store) } }
+        compose.setContent {
+            BeidAppTheme { AppNavHost(coordinator, store, clockPreflight = { rememberUnansweredClockPreflight() }) }
+        }
     }
 
     private fun radio(on: Boolean) {
