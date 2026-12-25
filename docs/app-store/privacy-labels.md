@@ -86,7 +86,7 @@ B は beid、O は operator、W はウォレット。Play の回答案（Android
 ### B1
 
 **iOS の本番ターゲットは送信 ON。** `ios/project.yml:204` が `BEID_REPORT_SUBMISSION_ENABLED: "YES"`、`:112` が Info.plist のキー。Lab は `NO`（`:311`）。
-`ios/Beid/Sensing/ReportSubmissionRuntime.swift:1100-1107` が Info.plist の値を読み、`:543` の `makeIfEnabled` が `SensingCoordinator.swift:1562` から呼ばれる。窓が閉じる時の呼び出しは `SensingCoordinator.swift:5057`（時間窓の境界）、`:5138`（セッション終了）、`:5180`（バックグラウンド移行）で、どれも `closeWindow`（`:5208`）に入り、`captureAndQueueWindow`（`ReportSubmissionRuntime.swift:578`）へ渡す。
+`ios/Beid/Sensing/ReportSubmissionRuntime.swift:1100-1107` が Info.plist の値を読み、`:543` の `makeIfEnabled` が `SensingCoordinator.swift:1562` から呼ばれる。窓が閉じる時の呼び出しは `SensingCoordinator.swift:5057`（時間窓の境界）、`:5138`（セッション終了）、`:5180`（バックグラウンド移行）で、[#1206](https://github.com/levarac/beid/pull/1206) を含む build では、5 分が終わって 30 秒後のタイマー（`startWindowCloseTimer`）が加わる。どれも `closeWindow`（`:5208`）に入り、`captureAndQueueWindow`（`ReportSubmissionRuntime.swift:578`）へ渡す。
 参加時に送信を許可すると、取り消すまで、この端末の全イベントで保存済みの観測と今後の観測を送信できる。「Not now」を選ぶと、観測は端末に残り、その場では送信しない（`RootView.swift:144-159,220`、`ReportSubmissionRuntime.swift:419-428,567-573,895-900`）。
 Account で「Send observations」をオフにすると、新たな送信は止まる。送信中の観測は相手に届くことがある（`AccountSheetView.swift:139-145`、`RootView.swift:220`、`ReportSubmissionRuntime.swift:967-975`）。
 
@@ -122,7 +122,7 @@ iOS は rpidClaimHex を nil、Android は factory の null default
 | COSE ヘッダと署名 | アルゴリズム、content type、公開鍵由来の kid、署名 | 検証とイベント内の結びつけ |
 
 入力は `ReportSubmissionRuntime.swift:759-778`。rpidClaim は常に nil（`:775`）。参加コミットメントは `SHA-256(イベント署名鍵 ‖ owner 鍵 ‖ 乱数 16 バイト)`（`ios/Beid/Sensing/EventCommitment.swift:19-21`、乱数は `SensingCoordinator.swift:4677`）で、セッションごとに作り直す。
-observedAt は窓を閉じた瞬間の端末時計の秒（`ReportSubmissionRuntime.swift:628`）で、最後の窓ではセッションを終えた時刻に近い。
+observedAt は窓を閉じた瞬間の端末時計の秒（`ReportSubmissionRuntime.swift:628`）で、最後の窓では、#1206 より前の build ではセッションを終えた時刻か、アプリが背面へ移った時刻に近い。#1206 を含む build ではふつう、5 分が終わって約 30 秒後か、それより前にセッションを終えた時刻、またはアプリが背面へ移った時刻になる。
 観測本文に、名前・メール・電話・GPS 座標・広告 ID・ウォレットアドレス・owner 公開鍵の欄は無い。ただしこれは**本文だけ**の否定で、IP（O3）の否定ではない。
 RPID は端末同士が交換する仮名で、アドレス帳を読むものではない。署名は暗号化ではなく、operator も公開の読み取り（O2）も本文を読める。
 

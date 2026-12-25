@@ -300,7 +300,7 @@ final class FlatScreenshotTourA: XCTestCase {
     assertContainsText("IDs made for each event")
     assertContainsText("Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event.")
     assertContainsText("Keep beid open")
-    assertContainsText("Keep the app open while sensing. Tap STOP SENSING when you want to finish.")
+    assertContainsText("Keep the app open while sensing. Tap Stop sensing when you want to finish.")
   }
 
   private func assertExactText(_ text: String, message: String = "Expected complete screen copy") {
@@ -345,6 +345,9 @@ final class FlatScreenshotTourA: XCTestCase {
     let aboutSection = app.staticTexts["HOW IT WORKS"]
     XCTAssertEqual(aboutSection.frame.minX, aboutTitle.frame.minX, accuracy: 1.0,
                    "The first section should align with the navigation title")
+    let trust = app.staticTexts[Self.trustSentence]
+    XCTAssertTrue(trust.isHittable)
+    XCTAssertLessThan(trust.frame.maxY, aboutSection.frame.minY, "The sentence stands above the first section")
     keepScreenshot(named: "15")
     assertMinimumHitTarget(app.buttons["aboutSensing.whatWeSend"])
     assertMinimumHitTarget(app.navigationBars.buttons.firstMatch)
@@ -379,8 +382,29 @@ final class FlatScreenshotTourA: XCTestCase {
     assertMinimumHitTarget(app.navigationBars.buttons.firstMatch)
   }
 
-  private func openAboutSensing() {
-    app.launchArguments = ["-beid-ui-test"]
+  func testAboutSensingShowsWhatASignatureProvesAtTheLargestTextSize() {
+    openAboutSensing(arguments: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+    ])
+    let trust = app.staticTexts[Self.trustSentence]
+    XCTAssertTrue(trust.waitForExistence(timeout: 5))
+    let window = app.windows.firstMatch.frame
+    XCTAssertGreaterThanOrEqual(trust.frame.minX, window.minX)
+    XCTAssertLessThanOrEqual(trust.frame.maxX, window.maxX)
+    keepScreenshot(named: "15-largest-text")
+    let section = app.staticTexts["HOW IT WORKS"]
+    let scroll = app.scrollViews["aboutSensing.scroll"]
+    for _ in 0..<6 where !section.isHittable { scroll.swipeUp() }
+    XCTAssertTrue(section.isHittable, "The page scrolls past the whole sentence")
+    XCTAssertLessThan(trust.frame.maxY, section.frame.minY)
+    keepScreenshot(named: "15-largest-text-scrolled")
+  }
+
+  private static let trustSentence =
+    "A signature lets a reader check whether a record was changed, but it doesn't prove who was there."
+
+  private func openAboutSensing(arguments: [String] = []) {
+    app.launchArguments = ["-beid-ui-test"] + arguments
     app.launchBeid()
 
     let getStarted = app.buttons["Continue"]
@@ -395,12 +419,23 @@ final class FlatScreenshotTourA: XCTestCase {
 
     let aboutSensing = app.buttons["account.aboutSensing"]
     let accountList = app.collectionViews.firstMatch
+    // The version stays at the bottom, above the list. With large text it can
+    // cover the middle of the row, where a tap lands. Its background reaches
+    // 8 points above the text.
+    let versionPadding: CGFloat = 8
+    let version = app.staticTexts["account.version.value"]
+    XCTAssertTrue(version.waitForExistence(timeout: 5))
     var attempts = 0
-    while !aboutSensing.isHittable, attempts < 6 {
-      accountList.swipeUp()
+    while !aboutSensing.isHittable || aboutSensing.frame.maxY > version.frame.minY - versionPadding,
+      attempts < 12 {
+      // A swipe passes the row in the short sheet on iPad, so move a quarter of the list at a time.
+      let start = accountList.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+      let end = accountList.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+      start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
       attempts += 1
     }
     XCTAssertTrue(aboutSensing.isHittable)
+    XCTAssertLessThanOrEqual(aboutSensing.frame.maxY, version.frame.minY - versionPadding)
     assertMinimumHitTarget(aboutSensing)
     aboutSensing.tap()
     XCTAssertTrue(app.buttons["aboutSensing.whatWeSend"].waitForExistence(timeout: 5))
