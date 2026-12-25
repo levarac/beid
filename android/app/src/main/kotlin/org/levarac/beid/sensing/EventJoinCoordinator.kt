@@ -965,10 +965,8 @@ class EventJoinCoordinator internal constructor(
             }
             coroutineScope.launch {
                 if (admission !== owner) return@launch
-                val next = synchronized(owner) { owner.period.refreshAt }
-                if (nowEpochMillis() / 1000L < next && next < Long.MAX_VALUE / 1000L) {
-                    owner.nextRead = next * 1000L
-                }
+                val updated = synchronized(owner) { owner.period }
+                owner.nextRead = updated.nextReadAfterJoin(nowEpochMillis())
                 reconcileRecordingPeriod(onResume = false)
             }
         }
