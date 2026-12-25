@@ -390,6 +390,37 @@ final class RecordingBindingSheetUITests: XCTestCase {
     XCTAssertFalse(app.staticTexts["scan.arrival.title"].exists)
   }
 
+  func testOpeningCanBeReadInFullAtTheLargestTextSize() {
+    app.launchArguments = [
+      "-beid-ui-test", "-beid-threshold-override", "1",
+      "-beid-sensing-arrival", "-beid-sensing-finish-after", "40",
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].scrollToHittable(in: app)
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.buttons["home.demo.join"].scrollToHittable(in: app)
+    app.buttons["home.demo.join"].tap()
+
+    let body = app.staticTexts["scan.arrival.body"]
+    arrivalTitle("Record created").assertExists()
+    keepScreenshot("opening-record-created-largest-text")
+    body.scrollToHittable(in: app)
+    app.buttons["scan.stop-sensing"].assertHittable()
+
+    let done = app.buttons["scan.arrival.done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 60))
+    arrivalTitle("Record saved").assertExists()
+    keepScreenshot("opening-record-saved-largest-text")
+    body.scrollToHittable(in: app)
+    keepScreenshot("opening-record-saved-largest-text-end")
+    done.assertHittable()
+    done.tap()
+    app.descendants(matching: .any)["home.record-created"].assertExists()
+  }
+
   private func keepScreenshot(_ name: String) {
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = name

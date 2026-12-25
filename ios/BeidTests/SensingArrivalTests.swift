@@ -89,6 +89,8 @@ final class SensingArrivalTests: XCTestCase {
 
 @MainActor
 final class SensingArrivalSessionTests: XCTestCase {
+  private var store: ProofStore!
+
   func testTheOpeningFinishesWhileSensingGoesOn() throws {
     let sensing = makeSensing()
     sensing.startSensing(eventCode: "ARRIVAL")
@@ -110,6 +112,22 @@ final class SensingArrivalSessionTests: XCTestCase {
 
     _ = sensing.stopSensing()
     XCTAssertEqual(sensing.arrival, SensingArrival())
+  }
+
+  func testADeviceHeardAfterDoneIsAddedToTheSameRecord() throws {
+    let sensing = makeSensing()
+    sensing.startSensing(eventCode: "ARRIVAL")
+    hearDevice(sensing)
+    sensing.finishArrivalIfDue(at: .distantFuture)
+    sensing.acknowledgeSensingFinish()
+    let recordID = try XCTUnwrap(store.proofs.first?.id)
+
+    hearDevice(sensing, device: 1)
+    XCTAssertEqual(sensing.devicesVerified, 2)
+    assertRecording(sensing)
+    _ = sensing.stopSensing()
+    XCTAssertEqual(store.proofs.map(\.id), [recordID])
+    XCTAssertEqual(store.proofs.first?.peersVerified, 2)
   }
 
   func testARecordThatCouldNotBeSavedNeverFinishes() {
@@ -135,8 +153,9 @@ final class SensingArrivalSessionTests: XCTestCase {
     XCTAssertNil(sensing.arrival.recordCreatedAt)
   }
 
-  private func hearDevice(_ sensing: SensingCoordinator) {
-    sensing.handleDetection(enin: 1, rpid: "peer", detectedDisplayId: DetectionFixture.displayId(device: 0))
+  private func hearDevice(_ sensing: SensingCoordinator, device: Int = 0) {
+    sensing.handleDetection(
+      enin: 1, rpid: "peer-\(device)", detectedDisplayId: DetectionFixture.displayId(device: device))
   }
 
   private func assertRecording(_ sensing: SensingCoordinator, line: UInt = #line) {
@@ -154,6 +173,7 @@ final class SensingArrivalSessionTests: XCTestCase {
     addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
     func file(_ name: String) -> URL { directory.appendingPathComponent(name) }
     let store = ProofStore(fileURL: file("proofs.json"), writeData: writeData)
+    self.store = store
     let sensing = SensingCoordinator(
       windowReportStore: WindowReportStore(fileURL: file("windows.json")),
       selfProofStore: SelfProofStore(fileURL: file("signatures.json")),
