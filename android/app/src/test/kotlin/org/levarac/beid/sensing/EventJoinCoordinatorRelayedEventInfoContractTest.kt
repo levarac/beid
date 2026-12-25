@@ -2,6 +2,8 @@ package org.levarac.beid.sensing
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.levarac.barnard.BarnardB005EnvelopeV2
 import org.levarac.beid.persistence.BindingRecordStore
@@ -105,6 +107,91 @@ class EventJoinCoordinatorRelayedEventInfoContractTest {
         val selfProof = assertNotNull(selfProofRecordStore.records.singleOrNull(), "one self-proof")
         assertEquals(NearbyEventPromotionFixture.EVENT_ID_HEX, selfProof.eventCode)
         assertTrue(assertNotNull(proofRecordStore.recordForId(listed.id)).hasSelfProof)
+    }
+
+    /**
+     * The fixture envelope expires at ENIN 6,000,002, which starts 600,000 ms
+     * after the test clock's first instant.
+     */
+    @Test
+    fun aRelayedEventCardLeavesTheListWhenItsRelayPeriodEnds() = runTest {
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val coordinator =
+            coordinator(engine, registry, SelfProofRecordStore(newTempRecordFile("self-proofs")))
+        promoteVectorCandidate(engine, registry, container = relayedCopy(), peripheralId = RELAYER_PERIPHERAL_ID)
+        assertNotNull(coordinator.nearbyEventCards.value.single().eventIdHex, "the card can be joined")
+
+        hearAgainUntilJustBeforeTheRelayPeriodEnds(engine, relayedCopy(), RELAYER_PERIPHERAL_ID)
+        assertEquals(1, coordinator.nearbyEventCards.value.size)
+
+        advanceTimeBy(1L)
+        runCurrent()
+        assertTrue(coordinator.nearbyEventCards.value.isEmpty())
+    }
+
+    @Test
+    fun anEventHeardFromTheOrganizerStaysAfterTheRelayPeriodEnds() = runTest {
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val coordinator =
+            coordinator(engine, registry, SelfProofRecordStore(newTempRecordFile("self-proofs")))
+        promoteVectorCandidate(engine, registry, peripheralId = "peripheral-organizer")
+
+        hearAgainUntilJustBeforeTheRelayPeriodEnds(
+            engine, NearbyEventPromotionFixture.CONTAINER, "peripheral-organizer",
+        )
+        advanceTimeBy(1L)
+        runCurrent()
+
+        assertNotNull(coordinator.nearbyEventCards.value.single().eventIdHex, "the card can still be joined")
+    }
+
+    @Test
+    fun aJoinedSessionAndItsRecordAreUnchangedWhenTheRelayPeriodEnds() = runTest {
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val proofRecordStore = ProofRecordStore(newTempRecordFile("proof-records"))
+        val coordinator =
+            coordinator(engine, registry, SelfProofRecordStore(newTempRecordFile("self-proofs")))
+        wireProofRecording(coordinator, ProofRecordingBridge(proofRecordStore))
+        joinPromotedVectorEvent(
+            coordinator, engine, registry, container = relayedCopy(), peripheralId = RELAYER_PERIPHERAL_ID,
+        )
+        engine.emitDetection(enin = 1, rpid = "aa", detectedDisplayId = "device-1")
+        engine.emitDetection(enin = 2, rpid = "bb", detectedDisplayId = "device-2")
+        engine.emitDetection(enin = 3, rpid = "cc", detectedDisplayId = "device-3")
+
+        hearAgainUntilJustBeforeTheRelayPeriodEnds(engine, relayedCopy(), RELAYER_PERIPHERAL_ID)
+        val stateBefore = coordinator.state.value
+        val recordsBefore = proofRecordStore.records.toList()
+        assertTrue(stateBefore is EventJoinUiState.Sensing)
+        assertEquals(1, recordsBefore.size)
+
+        advanceTimeBy(1L)
+        runCurrent()
+
+        assertEquals(0, coordinator.nearbyEventCandidates.value.candidateCount)
+        assertEquals(stateBefore, coordinator.state.value)
+        assertEquals(recordsBefore, proofRecordStore.records)
+        assertEquals(NearbyEventPromotionFixture.EVENT_ID_HEX, coordinator.relayGateJoinedEventIdHexForTesting)
+    }
+
+    private fun relayedCopy(): ByteArray =
+        requireNotNull(BarnardB005EnvelopeV2.encodeContainer(1, NearbyEventPromotionFixture.ENVELOPE))
+
+    /** Repeats the envelope so that its age, limited to 300 seconds, does not remove the card first. */
+    private fun TestScope.hearAgainUntilJustBeforeTheRelayPeriodEnds(
+        engine: FakeEventJoinEngine,
+        container: ByteArray,
+        peripheralId: String,
+    ) {
+        advanceTimeBy(290_000L)
+        engine.emitVerifiedEnvelopeV2(peripheralId, container, currentEnin = 6_000_000L)
+        advanceTimeBy(290_000L)
+        engine.emitVerifiedEnvelopeV2(peripheralId, container, currentEnin = 6_000_001L)
+        advanceTimeBy(19_999L)
+        runCurrent()
     }
 
     private fun TestScope.coordinator(
