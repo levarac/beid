@@ -139,7 +139,7 @@ struct OrganizerToolsView: View {
         } label: {
           HStack(alignment: .center, spacing: DS.Space.s) {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-              Text("Venue broadcast")
+              Text(.SharedTexts.venueTitle)
                 .beidTextStyle(DS.Font.Library.title17)
               Text("Check a saved pack or add a new one to broadcast.")
                 .beidTextStyle(DS.Font.Library.body13)
@@ -158,7 +158,7 @@ struct OrganizerToolsView: View {
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Venue broadcast")
+        .accessibilityLabel(.SharedTexts.venueTitle)
         .accessibilityValue(Text(statusLabel))
         .accessibilityIdentifier("organizer.venueBroadcast")
         Rectangle()
@@ -187,8 +187,8 @@ struct OrganizerToolsView: View {
     .toolbarColorScheme(.light, for: .navigationBar)
   }
 
-  private var statusLabel: LocalizedStringKey {
-    if case .serving = serving.status { return "Asked to broadcast" }
+  private var statusLabel: LocalizedStringResource {
+    if case .serving = serving.status { return .SharedTexts.venueRequested }
     return "Not broadcasting"
   }
 

@@ -53,7 +53,7 @@ struct VenueSignedServingView: View {
     }
     .accessibilityIdentifier("venue.content")
     .background(DS.Color.surfaceCanvas)
-    .navigationTitle("Venue broadcast")
+    .navigationTitle(.SharedTexts.venueTitle)
     .navigationBarTitleDisplayMode(.inline)
     .toolbarBackground(DS.Color.surfaceCanvas, for: .navigationBar)
     .toolbarColorScheme(.light, for: .navigationBar)
@@ -235,7 +235,7 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func fullScreenMessage(_ message: LocalizedStringKey) -> some View {
+  private func fullScreenMessage(_ message: LocalizedStringResource) -> some View {
     Text(message).beidTextStyle(DS.Font.Library.displayAddress34)
   }
 
@@ -324,10 +324,10 @@ struct VenueSignedServingView: View {
   private var linkSection: some View {
     VStack(alignment: .leading, spacing: DS.Space.s) {
       if primaryAction == .scan {
-        BeidPrimaryButton("Scan QR code") { scan() }
+        BeidPrimaryButton(.SharedTexts.venueScan) { scan() }
           .accessibilityIdentifier("Scan QR code")
       } else {
-        textAction("Scan QR code", identifier: "Scan QR code") { scan() }
+        textAction(.SharedTexts.venueScan, identifier: "Scan QR code") { scan() }
       }
       Button {
         showsLinkInput.toggle()
@@ -376,7 +376,7 @@ struct VenueSignedServingView: View {
         outcome(title: linkFailureTitle(failure), message: message(for: failure))
           .padding(.top, DS.Space.s)
       }
-      textAction("Use this link", identifier: "Use this link") {
+      textAction(.SharedTexts.venueUseLink, identifier: "Use this link") {
         guard fixtureCode == nil else { return }
         supply(venueLinkText)
       }
@@ -505,7 +505,7 @@ struct VenueSignedServingView: View {
   }
 
   /// The broadcast goes on, so this stands beside its state and replaces nothing.
-  private var unsavedWarning: (title: LocalizedStringKey, message: LocalizedStringKey)? {
+  private var unsavedWarning: (title: LocalizedStringResource, message: LocalizedStringResource)? {
     guard (isReady || isBroadcasting) && effectiveUnsavedArtifact else { return nil }
     return (
       title: "Not saved",
@@ -561,7 +561,7 @@ struct VenueSignedServingView: View {
   }
 
   /// The sheet and the full screen say the same about a problem.
-  private var statusProblem: (title: LocalizedStringKey, message: LocalizedStringKey)? {
+  private var statusProblem: (title: LocalizedStringResource, message: LocalizedStringResource)? {
     switch effectiveStatus {
     case .ready, .serving, .acquiring, .importing, .imported, .evaluating:
       return nil
@@ -744,7 +744,7 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func textAction(_ title: LocalizedStringKey, identifier: String, action: @escaping () -> Void) -> some View {
+  private func textAction(_ title: LocalizedStringResource, identifier: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       HStack {
         Text(title)
@@ -765,7 +765,7 @@ struct VenueSignedServingView: View {
     .overlay(alignment: .bottom) { hairline }
   }
 
-  private func statusMessage(_ message: LocalizedStringKey) -> some View {
+  private func statusMessage(_ message: LocalizedStringResource) -> some View {
     Text(message)
       .beidTextStyle(DS.Font.Library.body13)
       .foregroundStyle(DS.Color.textPrimary)
@@ -773,8 +773,8 @@ struct VenueSignedServingView: View {
   }
 
   private func outcome(
-    title: LocalizedStringKey,
-    message: LocalizedStringKey,
+    title: LocalizedStringResource,
+    message: LocalizedStringResource,
     dotColor: Color = DS.Color.statusOff
   ) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -838,7 +838,7 @@ struct VenueSignedServingView: View {
     value.count > 12 ? "\(value.prefix(4))…\(value.suffix(4))" : value
   }
 
-  private var statusLabel: LocalizedStringKey {
+  private var statusLabel: LocalizedStringResource {
     if isFetchingForRecheck { return "Getting pack" }
     switch effectiveStatus {
     case .idle: return viewModel.savedPack.hasPack ? "Unchecked pack" : "Not broadcasting"
@@ -846,7 +846,7 @@ struct VenueSignedServingView: View {
     case .importing: return "Checking pack"
     case .imported, .evaluating: return "Checking permission"
     case .ready: return "Ready to broadcast"
-    case .serving: return "Asked to broadcast"
+    case .serving: return .SharedTexts.venueRequested
     case .blocked(let rejection): return blockedTitle(rejection.reason)
     case .importRejected(.registryUnavailable): return "Could not check pack"
     case .importRejected: return "Pack rejected"
@@ -855,7 +855,7 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func linkFailureTitle(_ failure: VenueLinkFailure) -> LocalizedStringKey {
+  private func linkFailureTitle(_ failure: VenueLinkFailure) -> LocalizedStringResource {
     switch failure {
     case .malformedLink: return "Not a venue link"
     case .missingBundleUrl: return "Link names no source"
@@ -863,7 +863,7 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func scannerRefusalTitle(_ refusal: VenueLinkScanner.Authorization) -> LocalizedStringKey {
+  private func scannerRefusalTitle(_ refusal: VenueLinkScanner.Authorization) -> LocalizedStringResource {
     switch refusal {
     case .granted: return "Camera ready"
     case .denied: return "No camera access"
@@ -938,7 +938,7 @@ struct VenueSignedServingView: View {
     return viewModel.refreshFailure
   }
 
-  private var refreshFailureSummary: LocalizedStringKey {
+  private var refreshFailureSummary: LocalizedStringResource {
     if isBroadcasting {
       return "The pack could not be refreshed. Broadcasting can continue only until the time shown."
     }
@@ -949,7 +949,7 @@ struct VenueSignedServingView: View {
     return "The pack could not be refreshed. Load a current pack before restarting."
   }
 
-  private func refreshFailureMessage(_ failure: VenueRefreshFailure) -> LocalizedStringKey {
+  private func refreshFailureMessage(_ failure: VenueRefreshFailure) -> LocalizedStringResource {
     switch failure {
     case .noUpdateSource: return "This saved pack has no source for checking updates."
     case .acquisition(let reason): return message(for: reason)
@@ -959,7 +959,7 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func blockedTitle(_ reason: VenueServingBlock) -> LocalizedStringKey {
+  private func blockedTitle(_ reason: VenueServingBlock) -> LocalizedStringResource {
     if isInterrupted { return "Broadcast interrupted" }
     switch reason {
     case .expired: return "Lease ended"
@@ -1014,7 +1014,7 @@ struct VenueSignedServingView: View {
 
   // MARK: - Exhaustive outcome copy. No `default` in any of the seven.
 
-  private func message(for authorization: VenueLinkScanner.Authorization) -> LocalizedStringKey {
+  private func message(for authorization: VenueLinkScanner.Authorization) -> LocalizedStringResource {
     switch authorization {
     case .granted:
       // Not shown; the camera opens instead. Present so that adding an
@@ -1027,18 +1027,18 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func message(for failure: VenueLinkFailure) -> LocalizedStringKey {
+  private func message(for failure: VenueLinkFailure) -> LocalizedStringResource {
     switch failure {
     case .malformedLink:
-      return "That is not a venue link. Paste the whole link, including everything after the #."
+      return .SharedTexts.venueLinkUnreadable
     case .missingBundleUrl:
-      return "This link names an event but does not say where to get its pack."
+      return .SharedTexts.venueAddressMissing
     case .unsupportedBundleUrl:
       return "This link points somewhere this app cannot fetch from."
     }
   }
 
-  private func message(for failure: VenueImportFailure) -> LocalizedStringKey {
+  private func message(for failure: VenueImportFailure) -> LocalizedStringResource {
     switch failure {
     case .malformedOrOutOfBounds:
       return "This pack could not be read."
@@ -1059,24 +1059,24 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func message(for rejection: VenueServingRejection) -> LocalizedStringKey {
+  private func message(for rejection: VenueServingRejection) -> LocalizedStringResource {
     switch rejection.reason {
     case .clockUnavailable:
       return "This device needs a working clock to check when it can broadcast."
     case .notStarted:
       guard let start = rejection.recheckAtUnixSeconds else { return "This event has not started yet." }
       if isInterrupted {
-        return LocalizedStringKey(String(
-          localized: "venue.broadcast.continues-at",
+        return LocalizedStringResource(
+          "venue.broadcast.continues-at",
           defaultValue: "Broadcasting stopped. It continues by itself at \(Self.instantText(start)). Keep this screen open.",
           comment: "A started broadcast waits for the time from which its pack is valid again."
-        ))
+        )
       }
-      return LocalizedStringKey(String(
-        localized: "venue.broadcast.starts-at",
+      return LocalizedStringResource(
+        "venue.broadcast.starts-at",
         defaultValue: "Broadcasting can start at \(Self.instantText(start)).",
         comment: "When a checked venue pack first becomes valid to broadcast."
-      ))
+      )
     case .expired:
       return viewModel.didRequestBroadcast
         ? "The lease ended. Broadcasting stopped. Load a current pack."
@@ -1098,7 +1098,7 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func message(for failure: VenueAcquisitionFailure) -> LocalizedStringKey {
+  private func message(for failure: VenueAcquisitionFailure) -> LocalizedStringResource {
     switch failure {
     case .unsupportedScheme:
       return "This link points somewhere this app cannot fetch from."
@@ -1117,7 +1117,7 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func message(for state: VenueRadioState) -> LocalizedStringKey {
+  private func message(for state: VenueRadioState) -> LocalizedStringResource {
     switch state {
     case .stopped:
       return "Bluetooth stopped."
@@ -1133,19 +1133,19 @@ struct VenueSignedServingView: View {
     }
   }
 
-  private func radioRowLabel(for state: VenueRadioState) -> LocalizedStringKey {
+  private func radioRowLabel(for state: VenueRadioState) -> LocalizedStringResource {
     switch state {
     case .stopped: return "Stopped"
     case .waitingForBluetooth: return "Waiting for Bluetooth"
-    case .advertisingRequested: return "Asked to broadcast"
+    case .advertisingRequested: return .SharedTexts.venueRequested
     case .failed: return "Bluetooth failed"
     }
   }
 
-  private func message(for failure: VenueRadioFailure) -> LocalizedStringKey {
+  private func message(for failure: VenueRadioFailure) -> LocalizedStringResource {
     switch failure {
     case .deviceKeyUnavailable:
-      return LocalizedStringKey(EventSigningKeyFailure.unavailable.message)
+      return "\(EventSigningKeyFailure.unavailable.message)"
     case .containerInstallRejected:
       return "The radio refused this pack and nothing is going out."
     case .bluetoothUnavailable:

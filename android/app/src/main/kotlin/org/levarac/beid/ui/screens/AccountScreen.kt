@@ -154,7 +154,7 @@ fun AccountScreen(
             )
 
             BeidSecondaryButton(
-                text = stringResource(R.string.account_venue_broadcast_button),
+                text = stringResource(R.string.venue_title),
                 contentColor = BeidTheme.colors.textPrimary,
                 borderColor = BeidTheme.colors.strokeHairline,
                 onClick = onOpenVenue,

@@ -131,7 +131,7 @@ fun RecordsHomeScreen(
             color = BeidTheme.colors.textSecondary,
         )
         StyledText(
-            text = stringResource(R.string.records_home_title),
+            text = stringResource(R.string.records_title),
             style = BeidFont.Library.display60,
             modifier = Modifier.semantics { heading() },
         )

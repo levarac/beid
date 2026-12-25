@@ -39,7 +39,7 @@ struct AccountSheetView: View {
             .accessibilityIdentifier("account.aboutSensing")
             .accessibilityLabel("About sensing")
 
-          Link("Privacy Policy", destination: URL(string: "https://levarac.org/privacy")!)
+          Link(.SharedTexts.accountPrivacyPolicyButton, destination: URL(string: "https://levarac.org/privacy")!)
             .accessibilityIdentifier("account.privacy-policy")
         }
         Section {
@@ -50,12 +50,12 @@ struct AccountSheetView: View {
         }
         // beid#466: export a frozen snapshot only after the user's action.
         Section {
-          Button("Share support information") {
+          Button(.SharedTexts.accountSupportShare) {
             supportShareItem = SupportShareItem(text: coordinator.supportDiagnostics.exportJson())
           }
           .accessibilityIdentifier("account.support.share")
         } footer: {
-          Text("Includes app version, recent states and failure reasons from this app session. Choose who to share it with.")
+          Text(.SharedTexts.accountSupportDescription)
             .foregroundStyle(DS.Color.textSecondary)
         }
         Section {
@@ -66,7 +66,7 @@ struct AccountSheetView: View {
       .listStyle(.insetGrouped)
       .toolbarBackground(.hidden, for: .navigationBar)
       .environment(\.defaultMinListRowHeight, AccountSheetHitTarget.minimum)
-      .navigationTitle("Account")
+      .navigationTitle(.SharedTexts.accountTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar(.visible, for: .navigationBar)
       .toolbar {
@@ -347,7 +347,7 @@ private struct AccountBluetoothRow: View {
 
   private var statusRow: some View {
     HStack(spacing: DS.Space.s) {
-      Text("Bluetooth")
+      Text(.SharedTexts.accountBluetoothLabel)
       Spacer()
       Circle()
         .fill(isOff ? DS.Color.statusOff : DS.Color.statusOn)
