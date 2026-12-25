@@ -1661,6 +1661,7 @@ final class AppCoordinator: ObservableObject {
     case .eventFound(let currentEvent), .recording(let currentEvent, _), .signalLost(let currentEvent, _):
       event = currentEvent
     case .idle, .sensing:
+      // With no detection at the tap, Stop is final. Radio shutdown must not create an unseen Record.
       resetAndDismissScan()
       return
     }

@@ -159,6 +159,10 @@ final class SingleAppearanceUITests: XCTestCase {
     let originalStop = stop.frame
     let guidance = app.buttons["scan.first-time.about"]
     guidance.scrollToHittable(in: app)
+    // The helper is done once the link can be tapped. On a large iPad its lower
+    // edge can still be under Stop then.
+    if guidance.frame.maxY > stop.frame.minY { app.scrollViews.firstMatch.swipeUp() }
+    guidance.assertHittable()
     let scroll = app.scrollViews.firstMatch.frame.intersection(app.windows.firstMatch.frame)
     XCTAssertGreaterThanOrEqual(guidance.frame.minY, scroll.minY)
     XCTAssertLessThanOrEqual(guidance.frame.maxY, min(scroll.maxY, stop.frame.minY))
