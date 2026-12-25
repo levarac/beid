@@ -123,6 +123,10 @@ public class VenueCurrentLeaseDecision internal constructor(
  * reports `expired`, because the nearer and more actionable fact is that
  * something was serving and stopped.
  *
+ * With the verified schedule, `noCurrentEnvelope` outranks both from the last
+ * complete ENIN on. No signed envelope covers that time, so neither a refusal nor
+ * an expired sibling says anything about the pack.
+ *
  * **Three inputs, not two**, which the precedence above cannot settle because
  * they are different inputs rather than competing outcomes:
  *
@@ -160,9 +164,14 @@ public fun evaluateVenueCurrentLease(
  * instant is its first second. The function without a schedule names `validFrom`.
  * A check at that time answers `envelopeRejected`, which plans no further check.
  *
+ * The last complete ENIN has no envelope either, because the signed relay time
+ * cannot reach into it. From its first second through `validUntil` this function
+ * answers `noCurrentEnvelope`. The function without a schedule cannot tell this
+ * time from a pack that Barnard refused, and answers `envelopeRejected`.
+ *
  * The ENIN length comes from [schedule], so from envelopes that Barnard verified.
- * [candidates] cannot supply it: before the start, Barnard refuses every envelope
- * and each entry is null.
+ * [candidates] cannot supply it: before the start and in the last complete ENIN,
+ * Barnard refuses every envelope and each entry is null.
  *
  * Android calls this function. iOS still calls the one without a schedule.
  *
@@ -262,7 +271,11 @@ private fun decideCurrentLease(
         )
     }
 
-    // 5. Precedence, so a mixed set is not decided by list order.
+    // 5. Precedence, so a mixed set is not decided by list order. requiredEndEnin
+    //    is the last complete ENIN, which no signed envelope covers.
+    if (schedule != null && clock >= schedule.requiredEndEnin * schedule.eninSeconds) {
+        return blockedBy("noCurrentEnvelope")
+    }
     if (sawExpired) return blockedBy("expired")
     if (sawVerifiedCandidate) return blockedBy("noCurrentEnvelope")
     if (candidates.isNotEmpty()) return blockedBy("envelopeRejected")

@@ -1,7 +1,5 @@
 package org.levarac.parallax.venue
 
-import org.levarac.parallax.registry.RegistryDefinitionRecord
-import org.levarac.parallax.registry.RegistryEventContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -116,23 +114,7 @@ class VenueFirstEninTest {
 
     private fun envelope(from: Long, to: Long) = VenueVerifiedScheduling(from, 6_000_010, to, 300, from)
 
-    /** The fixture's identity with a record of another window. The window is all that the decision reads from it. */
-    private fun identity(validFrom: Long, validUntil: Long): VenueBundleIdentity {
-        val signed = venueLeaseIdentity()
-        val record = venueLeaseVector().venueDefinitionRecord()
-        val context = RegistryEventContext(
-            schemaVersion = 1, registration = venueLeaseVector().venueRegistration(), definitionState = 1,
-            latestSequence = 1,
-            definitions = listOf(
-                RegistryDefinitionRecord(
-                    sequence = record.sequence, previousDefinitionDigestHex = record.previousDefinitionDigestHex,
-                    definitionDigestHex = record.definitionDigestHex, validFrom = validFrom, validUntil = validUntil,
-                    anchoredAt = record.anchoredAt,
-                ),
-            ),
-        )
-        return VenueBundleIdentity(signed.bundle, signed.definition, signed.readKey, context)
-    }
+    private fun identity(validFrom: Long, validUntil: Long) = venueLeaseIdentityForWindow(validFrom, validUntil)
 
     private companion object {
         const val FIXTURE_START = 1_799_997_000L

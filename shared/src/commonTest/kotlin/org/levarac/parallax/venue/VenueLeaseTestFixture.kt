@@ -88,6 +88,24 @@ internal fun venueLeaseIdentity(
     return requireNotNull(check.identity) { "fixture identity must verify, got ${check.failureCode}" }
 }
 
+/** The fixture's identity with a record of another window. The window is all that the lease decision reads from it. */
+internal fun venueLeaseIdentityForWindow(validFrom: Long, validUntil: Long): VenueBundleIdentity {
+    val signed = venueLeaseIdentity()
+    val record = venueLeaseVector().venueDefinitionRecord()
+    val context = RegistryEventContext(
+        schemaVersion = 1, registration = venueLeaseVector().venueRegistration(), definitionState = 1,
+        latestSequence = 1,
+        definitions = listOf(
+            RegistryDefinitionRecord(
+                sequence = record.sequence, previousDefinitionDigestHex = record.previousDefinitionDigestHex,
+                definitionDigestHex = record.definitionDigestHex, validFrom = validFrom, validUntil = validUntil,
+                anchoredAt = record.anchoredAt,
+            ),
+        ),
+    )
+    return VenueBundleIdentity(signed.bundle, signed.definition, signed.readKey, context)
+}
+
 /** Scheduling exactly as the fixture's signed envelope declares it. */
 internal fun venueLeaseScheduling(
     validFromEnin: Long = venueLeaseVector().requiredLong("signedValidFromEnin"),
