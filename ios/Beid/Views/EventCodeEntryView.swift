@@ -212,8 +212,11 @@ struct EventCodeEntryView: View {
       }
     }
     .onAppear {
-      codeFieldFocused = !isScreenshotFixture
-      if offersSuggestion { suggestion.load() }
+      if offersSuggestion {
+        suggestion.load { codeFieldFocused = !isScreenshotFixture }
+      } else {
+        codeFieldFocused = !isScreenshotFixture
+      }
       #if DEBUG
       if EventCodeEntryProgressFixture.isEnabled {
         EventCodeEntryProgressFixture.shared.installLayoutTestControl()
@@ -392,6 +395,7 @@ struct EventCodeEntryView: View {
       errorMessage = message(for: .emptyCode)
       return
     }
+    suggestion.leaveKeyboardClosed()
     codeFieldFocused = false
     sendingChoice.ask(coordinator.sensingCoordinator) { submitValidated(submittedCode) }
   }
@@ -536,23 +540,39 @@ private struct EventCodeEntryProgressFixtureControls: View {
 /// `SuggestedEvents` in `shared/` decides which event, and whether one is
 /// running. This class owns one read for each time the screen opens and keeps
 /// nothing after it closes.
+///
+/// It also decides whether the keyboard opens by itself, because the keyboard
+/// covers the button on a small iPhone. The answer always comes after the
+/// screen opens, so the keyboard waits for it, but not longer than
+/// `keyboardWait`. A keyboard that is already open stays open.
 @MainActor
 final class EventCodeSuggestion: ObservableObject {
   /// Starts one read and returns the action that cancels it. The answer comes
   /// on a background thread.
   typealias Fetch = (@escaping @Sendable (BeidSharedKit.event.SuggestedEvents) -> Void) -> () -> Void
+  /// Starts the wait for the answer, calls back when it is over, and returns
+  /// the action that cancels it.
+  typealias Wait = (@escaping @Sendable () -> Void) -> () -> Void
+
+  /// The longest time that the keyboard waits for the answer.
+  private static let keyboardWait: Duration = .seconds(1)
 
   @Published private(set) var isOffered = false
   private let fetch: Fetch
+  private let wait: Wait
   private let now: () -> Date
   private var events: BeidSharedKit.event.SuggestedEvents?
   private var cancelFetch: (() -> Void)?
+  private var cancelWait: (() -> Void)?
+  /// Present until it is decided whether the keyboard opens by itself.
+  private var showKeyboard: (() -> Void)?
   /// An answer can already be on its way to the main actor when the screen
   /// closes. It must not reach the next opening.
   private var opening = 0
 
-  init(fetch: @escaping Fetch, now: @escaping () -> Date) {
+  init(fetch: @escaping Fetch, wait: @escaping Wait, now: @escaping () -> Date) {
     self.fetch = fetch
+    self.wait = wait
     self.now = now
   }
 
@@ -568,22 +588,43 @@ final class EventCodeSuggestion: ObservableObject {
         let request = BeidSharedKit.event.fetchSuggestedEvents { completion($0) }
         return { request.cancel() }
       },
+      wait: { ended in
+        let task = Task {
+          try await Task.sleep(for: keyboardWait)
+          ended()
+        }
+        return { task.cancel() }
+      },
       now: { Date() }
     )
   }
 
-  func load() {
+  /// Calls `showKeyboard` once if no event is running or if the answer takes
+  /// too long, and never if a running event arrives in time.
+  func load(showKeyboard: @escaping () -> Void) {
     guard cancelFetch == nil else { return }
     opening += 1
     let current = opening
+    self.showKeyboard = showKeyboard
     cancelFetch = fetch { [weak self] events in
       Task { @MainActor in self?.receive(events, opening: current) }
     }
+    cancelWait = wait { [weak self] in
+      Task { @MainActor in self?.endWait(opening: current) }
+    }
+  }
+
+  /// For a join that starts before the answer.
+  func leaveKeyboardClosed() {
+    showKeyboard = nil
+    cancelWait?()
+    cancelWait = nil
   }
 
   func cancel() {
     cancelFetch?()
     cancelFetch = nil
+    leaveKeyboardClosed()
     opening += 1
     events = nil
     isOffered = false
@@ -601,6 +642,18 @@ final class EventCodeSuggestion: ObservableObject {
     guard opening == self.opening else { return }
     self.events = events
     isOffered = runningEventCode() != nil
+    decideKeyboard(show: !isOffered)
+  }
+
+  private func endWait(opening: Int) {
+    guard opening == self.opening else { return }
+    decideKeyboard(show: true)
+  }
+
+  private func decideKeyboard(show: Bool) {
+    let showKeyboard = showKeyboard
+    leaveKeyboardClosed()
+    if show { showKeyboard?() }
   }
 
   private func runningEventCode() -> String? {
@@ -610,36 +663,42 @@ final class EventCodeSuggestion: ObservableObject {
 
 #if DEBUG
 /// The list and the clock come from the launch environment, and the list goes
-/// through the same shared rules as the published file.
+/// through the same shared rules as the published file. No real time passes:
+/// the list arrives at once, or the test ends the wait and delivers the list.
 @MainActor
 private enum SuggestedEventsUITestFixture {
   static func suggestion(environment: [String: String]) -> EventCodeSuggestion {
-    guard let json = environment["BEID_SUGGESTED_EVENTS_JSON"] else {
-      return EventCodeSuggestion(fetch: { _ in {} }, now: { Date() })
-    }
+    // Without a list in the environment, no event is running.
+    let json = environment["BEID_SUGGESTED_EVENTS_JSON"] ?? ""
+    let holds = environment["BEID_SUGGESTED_EVENTS_HOLD"] == "1"
     // Each reading of the clock takes the next value, and the last one stays.
     var times = (environment["BEID_SUGGESTED_EVENTS_CLOCK"] ?? "")
       .split(separator: ",").compactMap { TimeInterval($0) }
     return EventCodeSuggestion(
       fetch: { completion in
         let deliver = { completion(BeidSharedKit.event.suggestedEventsFromJson(json: json)) }
-        guard environment["BEID_SUGGESTED_EVENTS_HOLD"] == "1" else {
+        guard holds else {
           deliver()
           return {}
         }
-        var registration: Int32 = 0
-        let status = notify_register_dispatch(
-          "org.levarac.beid.ui-test.suggested-events.deliver", &registration, .main
-        ) { _ in deliver() }
-        let token = registration
-        return { if status == 0 { notify_cancel(token) } }
+        return onNotification("deliver", perform: deliver)
       },
+      wait: { ended in holds ? onNotification("end-wait", perform: ended) : {} },
       now: {
         guard let time = times.first else { return Date() }
         if times.count > 1 { times.removeFirst() }
         return Date(timeIntervalSince1970: time)
       }
     )
+  }
+
+  private static func onNotification(_ name: String, perform action: @escaping () -> Void) -> () -> Void {
+    var registration: Int32 = 0
+    let status = notify_register_dispatch(
+      "org.levarac.beid.ui-test.suggested-events.\(name)", &registration, .main
+    ) { _ in action() }
+    let token = registration
+    return { if status == 0 { notify_cancel(token) } }
   }
 }
 #endif

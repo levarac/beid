@@ -2365,6 +2365,11 @@ Without a running event, a network or a readable list, the screen shows
 nothing: no placeholder, progress or error. The screen reads the list once
 each time it opens from Now or from the Sensing screen, and never during
 onboarding. `SuggestedEvents` in `shared/` decides which event is suggested.
+On these two routes the keyboard waits up to one second for the list. It
+opens by itself if no event is running or if the wait ends first, and stays
+closed if a running event arrives in time, because it would cover the button
+on a small iPhone. A tap on the field opens it at once. An event that
+arrives later does not close it.
 Android does not show this yet.
 
 > **Platform scope — #23, verified facts only (see the decision doc for
@@ -2403,7 +2408,7 @@ decision. Each line names its tracking issue, or says none.
   branch (`ios/Beid/Views/EventDetailView.swift:201-202`). Tracking issue:
   none.
 - Participant entry by QR, link or paste (13): the code sheet takes typed
-  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:284`, `:262`);
+  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:287`, `:265`);
   QR scanning exists only under Organizer tools. Tracking issue:
   dispatch#42 (milestone v2.0).
 - Venue key screen (14c): the venue device holds a signed pack and no key

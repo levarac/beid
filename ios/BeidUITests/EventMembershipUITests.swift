@@ -387,9 +387,9 @@ final class EventMembershipUITests: XCTestCase {
     assertCodeReceipt("submissions=1 resumed=0")
   }
 
-  /// The other tests scroll to the button first, so they pass even if the
-  /// keyboard covers it. Run this one on the smallest supported iPhone, with
-  /// the software keyboard on.
+  /// The other tests scroll to the button first, so they pass even if
+  /// something covers it. Run this one on the smallest supported iPhone, with
+  /// the software keyboard on, or a keyboard that opens stays unnoticed.
   func testSuggestedEventIsVisibleWithoutScrollingWhenTheScreenOpens() {
     // The layout fixture leaves out the test buttons, which take up space.
     launchHomeCodeProgressFixture(suggestedEvents: runningEvent, clock: "1500", extraArguments: [
@@ -399,12 +399,9 @@ final class EventMembershipUITests: XCTestCase {
     let suggested = app.buttons["eventCode.suggestion.join"]
     let explanation = app.staticTexts["eventCode.suggestion.explanation"]
     let join = app.buttons["eventCode.join"]
-    let keyboard = app.keyboards.firstMatch
     suggested.assertExists()
     explanation.assertExists()
-    let keyboardCoach = app.buttons["Continue"]
-    if keyboardCoach.isHittable { keyboardCoach.tap() }
-    keyboard.keys.firstMatch.assertExists()
+    XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "the keyboard must not open by itself")
     join.assertHittable()
 
     let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -412,13 +409,57 @@ final class EventMembershipUITests: XCTestCase {
     screenshot.lifetime = .keepAlways
     add(screenshot)
 
-    XCTAssertLessThanOrEqual(join.frame.maxY, keyboard.frame.minY + 1)
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
     XCTAssertGreaterThanOrEqual(explanation.frame.minY, app.navigationBars["Enter event code"].frame.maxY - 1)
     XCTAssertLessThanOrEqual(
       suggested.frame.maxY, join.frame.minY + 1,
       "the whole suggested-event button must be above Join event without scrolling"
     )
     suggested.assertHittable()
+  }
+
+  func testKeyboardOpensByItselfWithoutARunningEvent() {
+    launchHomeCodeProgressFixture(suggestedEvents: runningEvent, clock: "2000")
+    openHomeCodeEntry(focusField: false)
+    app.keyboards.firstMatch.assertExists()
+    // Typing without a tap needs the focus.
+    app.textFields["Event code"].typeText("TYPED-CODE\n")
+    assertCodeLookupPending()
+    XCTAssertEqual(app.textFields["Event code"].value as? String, "TYPED-CODE")
+  }
+
+  func testSuggestedEventThatArrivesAfterTheWaitKeepsTheKeyboardOpen() {
+    launchHomeCodeProgressFixture(suggestedEvents: runningEvent, clock: "1500", holdsList: true)
+    openHomeCodeEntry(focusField: false)
+    let field = app.textFields["Event code"]
+    field.assertHittable()
+    XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "the keyboard must wait for the list")
+
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.suggested-events.end-wait"), 0)
+    app.keyboards.firstMatch.assertExists()
+    XCTAssertFalse(app.buttons["eventCode.suggestion.join"].exists)
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.suggested-events.deliver"), 0)
+    app.buttons["eventCode.suggestion.join"].assertExists()
+    field.typeText("TYPED-")
+    XCTAssertEqual(field.value as? String, "TYPED-")
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
+  }
+
+  func testTapOnTheFieldOpensTheKeyboardBeforeTheListArrives() {
+    launchHomeCodeProgressFixture(suggestedEvents: runningEvent, clock: "1500", holdsList: true)
+    openHomeCodeEntry(focusField: false)
+    let field = app.textFields["Event code"]
+    field.assertHittable()
+    XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "the keyboard must wait for the list")
+
+    // Neither the list nor the end of the wait has come, so only the tap opens it.
+    field.tap()
+    app.keyboards.firstMatch.assertExists()
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.suggested-events.deliver"), 0)
+    app.buttons["eventCode.suggestion.join"].assertExists()
+    field.typeText("TYPED-")
+    XCTAssertEqual(field.value as? String, "TYPED-")
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
   }
 
   func testSuggestedEventAndJoinCanBeReachedAtLargestTextSize() {
