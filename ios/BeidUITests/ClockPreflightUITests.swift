@@ -33,7 +33,9 @@ final class ClockPreflightUITests: XCTestCase {
     XCTAssertTrue(title.waitForExistence(timeout: 10))
     // The clock explanation is checked in ClockPreflightTests. The retry action
     // can be below the visible area of the pre-join screen.
-    app.buttons["scan.clock-preflight.retry"].scrollToHittable(in: app)
+    let retry = app.buttons["scan.clock-preflight.retry"]
+    retry.scrollToHittable(in: app)
+    XCTAssertEqual(retry.label, "Check again")
     XCTAssertFalse(app.staticTexts["This device's clock is off"].exists)
     // An unchecked clock must not replace the scan screen with a join refusal.
     XCTAssertFalse(app.descendants(matching: .any)["scan.cant-join"].exists)

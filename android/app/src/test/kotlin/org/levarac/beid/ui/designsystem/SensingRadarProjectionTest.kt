@@ -1,6 +1,6 @@
 package org.levarac.beid.ui.designsystem
 
-import android.content.res.Resources
+import android.content.Context
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import kotlin.math.cos
@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SensingRadarProjectionTest {
-    private val resources: Resources get() = ApplicationProvider.getApplicationContext<android.content.Context>().resources
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val size = 362.0
 
     @Test
@@ -218,7 +218,7 @@ class SensingRadarProjectionTest {
         val empty = SensingRadarProjection.project(emptyList(), size)
         assertTrue(empty.nodes.isEmpty())
         assertTrue(empty.edges.isEmpty())
-        assertEquals("0 devices heard in the last 5 minutes", SensingRadarProjection.accessibilitySummary(emptyList(), 0, 0, resources))
+        assertEquals("0 devices heard in the last 5 minutes", SensingRadarProjection.accessibilitySummary(emptyList(), 0, 0, context))
     }
 
     /** iOS release/1.1.0: mutuality and windows are not spoken. */
@@ -226,11 +226,11 @@ class SensingRadarProjectionTest {
     fun accessibilitySummaryOmitsMutualCountsAndPrivateIdentifiers() {
         val privateId = "private-peer-identifier"
         val peers = listOf(SensingRadarPeer(privateId, null), SensingRadarPeer("other", -60.0))
-        val zero = SensingRadarProjection.accessibilitySummary(peers, mutualDeviceCount = 0, observedWindowCount = 6, resources)
-        val mutual = SensingRadarProjection.accessibilitySummary(peers, mutualDeviceCount = 1, observedWindowCount = 6, resources)
+        val zero = SensingRadarProjection.accessibilitySummary(peers, mutualDeviceCount = 0, observedWindowCount = 6, context)
+        val mutual = SensingRadarProjection.accessibilitySummary(peers, mutualDeviceCount = 1, observedWindowCount = 6, context)
         assertEquals("2 devices heard in the last 5 minutes", zero)
         assertEquals("2 devices heard in the last 5 minutes", mutual)
-        val one = SensingRadarProjection.accessibilitySummary(peers.take(1), mutualDeviceCount = 0, observedWindowCount = 6, resources)
+        val one = SensingRadarProjection.accessibilitySummary(peers.take(1), mutualDeviceCount = 0, observedWindowCount = 6, context)
         assertEquals("1 device heard in the last 5 minutes", one)
         assertFalse(one.contains(privateId))
         assertFalse(zero.contains(privateId))

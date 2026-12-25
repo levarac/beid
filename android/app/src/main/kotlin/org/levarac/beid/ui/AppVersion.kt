@@ -22,6 +22,18 @@ import org.levarac.beid.BuildConfig
 object AppVersion {
     const val LOCAL_HEIGHT_PLACEHOLDER = "local"
 
+    /**
+     * The short version (`versionName`) alone, for the Welcome header — iOS's
+     * `AppVersion.shortVersion()`. Null when the build carries none, so the
+     * caller hides the label instead of showing a placeholder.
+     *
+     * As on iOS (`AppVersion.string(_:_:)` rejects only a missing or empty
+     * value), the value is used as given: it is not trimmed, and a blank one
+     * is shown rather than hidden.
+     */
+    fun shortVersion(marketing: String? = BuildConfig.VERSION_NAME): String? =
+        marketing?.takeIf { it.isNotEmpty() }
+
     fun displayString(
         marketing: String = BuildConfig.VERSION_NAME,
         store: Int = BuildConfig.VERSION_CODE,

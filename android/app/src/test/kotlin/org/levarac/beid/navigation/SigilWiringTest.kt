@@ -39,13 +39,12 @@ import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.sensing.SensingRadarPeerSignal
 import org.levarac.beid.ui.designsystem.SensingRadar
-import org.levarac.beid.ui.screens.AccountScreenTestTags
-import org.levarac.beid.ui.screens.EventJoinScreenTestTags
 import org.levarac.beid.ui.screens.FakeEventJoinSession
 import org.levarac.beid.ui.screens.HomeScreenTestTags
 import org.levarac.beid.ui.screens.LocalSessionRadarClock
 import org.levarac.beid.ui.screens.RecordDetailScreenTestTags
 import org.levarac.beid.ui.screens.RecordsHomeScreenTestTags
+import org.levarac.beid.ui.screens.RecordsRoute
 import org.levarac.beid.ui.screens.RecordsScreenTestTags
 import org.levarac.beid.ui.screens.SessionRadarDimmedPeers
 import org.levarac.beid.ui.theme.BeidAppTheme
@@ -189,12 +188,18 @@ class SigilWiringTest {
         assertRing(RecordsScreenTestTags.recordSigil(sameEventWithout.id))
     }
 
-    /** The Account list is iOS PastEventsView, which draws no Sigil. */
+    /**
+     * The full Records list is iOS PastEventsView, which draws no Sigil.
+     * Account no longer opens it (owner decision 2026-12-23, iOS d1ef71a9) and
+     * no other route does, so its destination is rendered as `AppNavHost`'s
+     * `Screen.Records` composable renders it: no event anchor and no
+     * [SigilPresenceStore], with stored Sigil rows present to be ignored.
+     */
     @Test
-    fun theFullRecordsListFromAccountDrawsNoSigil() {
-        launch()
-        compose.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).performClick()
-        compose.onNodeWithTag(AccountScreenTestTags.RECORDS_BUTTON).performClick()
+    fun theFullRecordsListDrawsNoSigil() {
+        compose.setContent {
+            BeidAppTheme { RecordsRoute(proofRecordStore = store, onOpenToday = {}, onOpenDetail = {}) }
+        }
         compose.onNodeWithTag(RecordsScreenTestTags.recordRow(withSigil.id)).assertIsDisplayed()
         node(RecordsScreenTestTags.recordSigil(withSigil.id)).assertDoesNotExist()
     }

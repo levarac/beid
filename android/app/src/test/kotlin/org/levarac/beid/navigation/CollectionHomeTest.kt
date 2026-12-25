@@ -159,20 +159,17 @@ class CollectionHomeTest {
         assertEquals(2, session.nearbyEventDiscoveryStartCalls)
     }
 
-    @Test fun accountFromTheTopBarPausesDiscoveryAndStillReachesRecordsAndCodeEntry() {
-        val first = ProofRecord(UUID.randomUUID(), "first", Instant.ofEpochSecond(10), 3).also(store::add)
+    // Account no longer leads to Records or code entry (owner decision
+    // 2026-12-23, iOS d1ef71a9): Records are reached from the Records tab
+    // (recordsByEventRow... below) and code entry from Now
+    // (nowCodeEntrySubmits... above).
+    @Test fun accountFromTheTopBarPausesDiscoveryAndBackRestartsIt() {
         val session = FakeEventJoinSession()
         launch(session)
         compose.onNodeWithContentDescription(context.getString(R.string.home_account_title))
             .assertIsDisplayed().performClick()
-        compose.onNodeWithTag(AccountScreenTestTags.RECORDS_BUTTON).assertIsDisplayed()
+        compose.onNodeWithTag(AccountScreenTestTags.BLUETOOTH_ROW).assertIsDisplayed()
         assertEquals(1, session.nearbyEventDiscoveryStopCalls)
-        compose.onNodeWithTag(AccountScreenTestTags.RECORDS_BUTTON).performScrollTo().performClick()
-        compose.onNodeWithTag(RecordsScreenTestTags.recordRow(first.id)).assertIsDisplayed()
-        back()
-        compose.onNodeWithTag(AccountScreenTestTags.MANUAL_EVENT_CODE_BUTTON).performScrollTo().performClick()
-        compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertIsDisplayed()
-        back()
         back()
         home()
         assertEquals(2, session.nearbyEventDiscoveryStartCalls)
@@ -272,7 +269,7 @@ class CollectionHomeTest {
         val session = FakeEventJoinSession()
         launch(session)
         compose.onNodeWithContentDescription(context.getString(R.string.home_account_title)).performClick()
-        compose.onNodeWithTag(AccountScreenTestTags.RECORDS_BUTTON).assertIsDisplayed()
+        compose.onNodeWithTag(AccountScreenTestTags.BLUETOOTH_ROW).assertIsDisplayed()
         assertEquals(1, session.nearbyEventDiscoveryStopCalls)
 
         radioOff()

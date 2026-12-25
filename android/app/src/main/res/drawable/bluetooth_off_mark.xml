@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A circle with a cross: the broken link between the two devices on the
+     Bluetooth off screen, tinted statusOff by the caller. Shape follows iOS's
+     SF Symbol "xmark.circle"; the geometry is drawn for Android, not copied
+     from Apple's symbol artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <path
+        android:pathData="M2,14 A12,12 0 1,1 26,14 A12,12 0 1,1 2,14 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#FF000000"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M9.5,9.5 L18.5,18.5 M18.5,9.5 L9.5,18.5"
+        android:strokeWidth="2"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round" />
+</vector>
