@@ -902,6 +902,92 @@ final class ProductionVenueBundleVerifierTests: XCTestCase {
     XCTAssertEqual(failure, .definitionRejected)
   }
 
+  /// Two artifacts that disagree are a fact about their bytes. Reporting it as an
+  /// unavailable registry would send the operator to retry a pack that can never load.
+  func testHandoffMismatchIsReportedWithoutARegistryClient() async throws {
+    let pack = try VenueBundleConformanceFixture.loadFullSchedule()
+    let handoffBytes = try Self.handoffWithAlteredDigest(pack.handoff)
+    let result = await ProductionVenueBundleVerifier(registryClient: nil).importBundle(
+      bundleBytes: pack.bundle, handoffBytes: handoffBytes)
+    guard case .rejected(let failure) = result else { return XCTFail("a mismatch must reject: \(result)") }
+    XCTAssertEqual(failure, .handoffMismatch)
+  }
+
+  func testHandoffMismatchDuringARegistryOutageSendsNoRequest() async throws {
+    let pack = try VenueBundleConformanceFixture.loadFullSchedule()
+    let mismatchedHandoff = try Self.handoffWithAlteredDigest(pack.handoff)
+    let outage = LockedVenueTestFlag()
+    outage.set(true)
+    let registry = try await makeFullScheduleRegistry(outage: outage)
+    defer { registry.server.stop(); registry.client.close() }
+    let verifier = ProductionVenueBundleVerifier(registryClient: registry.client)
+
+    let mismatched = await verifier.importBundle(bundleBytes: pack.bundle, handoffBytes: mismatchedHandoff)
+    guard case .rejected(let mismatch) = mismatched else {
+      return XCTFail("a mismatch must reject: \(mismatched); \(registry.server.summary)")
+    }
+    XCTAssertEqual(mismatch, .handoffMismatch)
+    XCTAssertTrue(registry.server.summary.hasPrefix("requests=0,"), registry.server.summary)
+
+    // The agreeing pair does ask the registry, so the zero above is not a dead counter.
+    let agreeing = await verifier.importBundle(bundleBytes: pack.bundle, handoffBytes: pack.handoff)
+    guard case .rejected(let unavailable) = agreeing else {
+      return XCTFail("an outage must reject: \(agreeing); \(registry.server.summary)")
+    }
+    XCTAssertEqual(unavailable, .registryUnavailable)
+    XCTAssertFalse(registry.server.summary.hasPrefix("requests=0,"), registry.server.summary)
+  }
+
+  func testUnsupportedDeploymentDuringARegistryOutageSendsNoRequest() async throws {
+    let pack = try VenueBundleConformanceFixture.loadFullSchedule()
+    let bundleBytes = try Self.onAnotherChain(pack.bundle)
+    let bundle = try XCTUnwrap(ExportedKotlinPackages.org.levarac.parallax.venue.decodeVenueBundleHex(
+      hex: VenueKotlinBytes.hexString([UInt8](bundleBytes))))
+    // The pair still agrees with itself: only the deployment it names is foreign.
+    let handoffBytes = try Self.replacingFirst(
+      Self.digest(ofHandoff: pack.handoff),
+      with: Data(VenueKotlinBytes.swiftBytes(bundle.bundleDigest.toByteArray())),
+      in: Self.onAnotherChain(pack.handoff))
+    let outage = LockedVenueTestFlag()
+    outage.set(true)
+    let registry = try await makeFullScheduleRegistry(outage: outage)
+    defer { registry.server.stop(); registry.client.close() }
+
+    let result = await ProductionVenueBundleVerifier(registryClient: registry.client).importBundle(
+      bundleBytes: bundleBytes, handoffBytes: handoffBytes)
+    guard case .rejected(let failure) = result else {
+      return XCTFail("a foreign deployment must reject: \(result); \(registry.server.summary)")
+    }
+    XCTAssertEqual(failure, .unsupportedDeployment)
+    XCTAssertTrue(registry.server.summary.hasPrefix("requests=0,"), registry.server.summary)
+  }
+
+  private static func digest(ofHandoff handoff: Data) throws -> Data {
+    let decoded = try XCTUnwrap(ExportedKotlinPackages.org.levarac.parallax.venue.decodeVenueHandoffHex(
+      hex: VenueKotlinBytes.hexString([UInt8](handoff))))
+    return Data(VenueKotlinBytes.swiftBytes(decoded.bundleDigest.toByteArray()))
+  }
+
+  private static func handoffWithAlteredDigest(_ handoff: Data) throws -> Data {
+    let digest = try Self.digest(ofHandoff: handoff)
+    var altered = digest
+    altered[altered.startIndex] ^= 0x01
+    return try replacingFirst(digest, with: altered, in: handoff)
+  }
+
+  /// Sepolia's chain id 11155111 as CBOR, replaced with the next number.
+  private static func onAnotherChain(_ artifact: Data) throws -> Data {
+    try replacingFirst(
+      Data([0x1a, 0x00, 0xaa, 0x36, 0xa7]), with: Data([0x1a, 0x00, 0xaa, 0x36, 0xa8]), in: artifact)
+  }
+
+  private static func replacingFirst(_ old: Data, with new: Data, in artifact: Data) throws -> Data {
+    let range = try XCTUnwrap(artifact.range(of: old))
+    var result = artifact
+    result.replaceSubrange(range, with: new)
+    return result
+  }
+
   func testNativeVerifierRejectsMixedValidAndTamperedBundleAtImport() async throws {
     let bundle = Bundle(for: Self.self)
     let bundleURL = try XCTUnwrap(bundle.url(
