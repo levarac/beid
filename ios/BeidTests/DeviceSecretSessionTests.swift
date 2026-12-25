@@ -97,6 +97,28 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
   }
 
+  func testRestoringTheParentOfAnOrphanDoesNotAuthorizeSigningItsRetainedCheckpoint() throws {
+    let directory = try makeDirectory()
+    let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
+    let publicKey = try makeCryptography(keychain).eventSigningPublicKey(eventCode: "PREVIOUS")
+    let proofId = try seedCheckpoint(in: directory, publicKey: publicKey)
+    let parentURL = directory.appendingPathComponent("proofs.json")
+    let parent = try XCTUnwrap(ProofStore(fileURL: parentURL).proof(withId: proofId))
+    let input = directory.appendingPathComponent("checkpoint.json")
+    let original = try Data(contentsOf: input)
+    try FileManager.default.removeItem(at: parentURL)
+
+    let first = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
+    XCTAssertEqual(first.eventSigningKeyFailure, .unverifiable)
+    first.dismissEventSigningKeyFailure()
+    XCTAssertTrue(ProofStore(fileURL: parentURL).add(parent))
+    let relaunched = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
+
+    XCTAssertNil(relaunched.eventSigningKeyFailure)
+    XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
+    XCTAssertEqual(try Data(contentsOf: input), original)
+  }
+
   func testOrphanCheckpointRemainsWhenDiscardDecisionCannotBeSaved() throws {
     let directory = try makeDirectory()
     _ = try seedCheckpoint(in: directory, publicKey: nil)
