@@ -61,6 +61,7 @@
 		250E00E36D5B7130E5D6B996 /* AggregationRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A840B8C3BCA7C4DA428288E4 /* AggregationRuntime.swift */; };
 		255D085BC2EA4B205233623C /* ClockPreflightController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62A19D8CAE2EEEEB0EDA6472 /* ClockPreflightController.swift */; };
 		2580B10743E5EA1072F1C8C3 /* EventReportRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FE0C168E5F83607B27A60C2 /* EventReportRow.swift */; };
+		25AD808FEAA316A1A12D4DDD /* SensingArrivalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9468CA343F9C29D47A5B0A5E /* SensingArrivalView.swift */; };
 		263C863A858418EFF3DBD26D /* AggregationRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A840B8C3BCA7C4DA428288E4 /* AggregationRuntime.swift */; };
 		27F23FCF992343950D9A04FA /* ScriptedVenuePorts.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD430BD5099C75924A32EB13 /* ScriptedVenuePorts.swift */; };
 		28E75B406BEB88F153F41935 /* VenueDeviceBroadcastingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4B72321D5649C6DAE0C3B30 /* VenueDeviceBroadcastingTests.swift */; };
@@ -133,6 +134,7 @@
 		4ABEFE99210A14014E0C6AF1 /* GoldenVenueVerificationVerdictsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1893295A6A5B0FCF91814D /* GoldenVenueVerificationVerdictsTests.swift */; };
 		4B29642D9BB54C16D9D60A85 /* SheetsAndStatesLayoutUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 758D13AA41520BF5759BED96 /* SheetsAndStatesLayoutUITests.swift */; };
 		4BA0F813E24189EB57139B67 /* DMMono-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9C0FD08F4D9A91A2BE29EE64 /* DMMono-Medium.ttf */; };
+		4CED0E7314D02ACEF867AFF8 /* SensingArrival.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01569E2432E8A4CB45A2982 /* SensingArrival.swift */; };
 		4E6E29C5306F587703AD9FE4 /* SessionAggregateSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 709FBACC800E9850372F64D7 /* SessionAggregateSnapshotStore.swift */; };
 		4ED315B65A3F1A27F4AA4E71 /* SensingWindowTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2EFC5498EDCE27EFC65DE27 /* SensingWindowTimeline.swift */; };
 		4F62239BDDCCB72322D98DA6 /* foreign-event-id.venue-handoff.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 2D82C1F37781FF549DBD5F0F /* foreign-event-id.venue-handoff.cbor */; };
@@ -273,6 +275,7 @@
 		A66271E15694B6D548929589 /* EventGroupingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25C51A1484068D01C6D1A967 /* EventGroupingTests.swift */; };
 		A68ED9DD2536275E4950F602 /* BeidTextControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70170F20E279A0D986C582E0 /* BeidTextControl.swift */; };
 		A80515ECEF55B20697AC3DF4 /* VenueDeviceOrganizerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B5D084B36D8B81C91BD987 /* VenueDeviceOrganizerViewModel.swift */; };
+		A8093E78F89F05FDBCFBC949 /* SensingArrival.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01569E2432E8A4CB45A2982 /* SensingArrival.swift */; };
 		A83073FA595B09EB126E1947 /* BluetoothMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD2B0B39DC4167EB52865BF7 /* BluetoothMonitor.swift */; };
 		A8644A908229C0EAE3496C3E /* SensingStopConfirmView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F376084B4B89D65F5E75C95 /* SensingStopConfirmView.swift */; };
 		A9423F2E5FAB5C4AE6B9205F /* DailyRollupRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85156AD558E5D8E621CA49B2 /* DailyRollupRuntime.swift */; };
@@ -338,6 +341,7 @@
 		C681656D4F0FBFB5973E28A4 /* ProofTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C78211E54CB26A88AE8857 /* ProofTests.swift */; };
 		C6CF442B8E67EC00687BAA50 /* DeviceSecretSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47C16A64D975D69D6941ED20 /* DeviceSecretSessionTests.swift */; };
 		C79B3DE80CD3087ECBA576B1 /* VenueSignedServingTestDoubles.swift in Sources */ = {isa = PBXBuildFile; fileRef = B963FB802DF55AE1EDCC715A /* VenueSignedServingTestDoubles.swift */; };
+		C85126208A767A59ECD2E2FA /* SensingArrivalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B429A9E9ADD8D7351592A4F3 /* SensingArrivalTests.swift */; };
 		C86AA10FC82C08626C015197 /* OrganizerToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C36142DE0D664DC8FE35FFE1 /* OrganizerToolsView.swift */; };
 		C98C4FDCB8E011576DBB07AD /* NearbyJoinUITestFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A6A7E89629098751BA84B9B /* NearbyJoinUITestFixture.swift */; };
 		C9D57E857A49E7EE593B6365 /* EventIdentityVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36546FA758ACEADAB6A72464 /* EventIdentityVerification.swift */; };
@@ -377,6 +381,7 @@
 		E315875FE3F04E987DE7C630 /* FlatScreenshotTourC.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBEAA9937CF848E00B20667D /* FlatScreenshotTourC.swift */; };
 		E374652864E3C6B1275E5DE6 /* SessionAggregateSnapshotPersistHookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B8D5C627A0DB76BAA9A54B /* SessionAggregateSnapshotPersistHookTests.swift */; };
 		E4641F0F35BA3470CBB853D5 /* SupportShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0A049DC2ECDD96A495BAB4 /* SupportShareSheet.swift */; };
+		E56D57E56739E80FB72ECE59 /* SensingArrivalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9468CA343F9C29D47A5B0A5E /* SensingArrivalView.swift */; };
 		E5A3475A34874C8AB11DFA37 /* KeychainSensingEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45E7255BF15FE817DA76D023 /* KeychainSensingEngine.swift */; };
 		E5A517F638D8CCCDD0646D48 /* CachedWalletHint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EEF1F2BB12006126E6A11FF /* CachedWalletHint.swift */; };
 		E7137A3684D5288199EAE586 /* mixed-valid-tampered.venue-bundle.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 71FF5942D5AF87CE40E9C652 /* mixed-valid-tampered.venue-bundle.cbor */; };
@@ -652,6 +657,7 @@
 		919973A9C0109AE49487AC11 /* SelfProofCheckpointRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfProofCheckpointRecoveryTests.swift; sourceTree = "<group>"; };
 		91A0AA995A6582F00DAC75EB /* SingleAppearanceDeclarationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleAppearanceDeclarationTests.swift; sourceTree = "<group>"; };
 		91CED3EB33E0D12093B49881 /* GoldenSignedMessagesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoldenSignedMessagesTests.swift; sourceTree = "<group>"; };
+		9468CA343F9C29D47A5B0A5E /* SensingArrivalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensingArrivalView.swift; sourceTree = "<group>"; };
 		947190410BDDDD3DB0C6F24D /* DemoScenarioInvariantTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoScenarioInvariantTests.swift; sourceTree = "<group>"; };
 		957B35015FE66EA57458D691 /* WalletConnector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletConnector.swift; sourceTree = "<group>"; };
 		9677040DE83B91AEB1601F3F /* DeviceSecretKeychainStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSecretKeychainStoreTests.swift; sourceTree = "<group>"; };
@@ -690,6 +696,7 @@
 		B2A0822EAE8F243702AA4F1C /* Tokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tokens.swift; sourceTree = "<group>"; };
 		B2EFC5498EDCE27EFC65DE27 /* SensingWindowTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensingWindowTimeline.swift; sourceTree = "<group>"; };
 		B3796B12138757334C876E30 /* DMSans-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DMSans-Regular.ttf"; sourceTree = "<group>"; };
+		B429A9E9ADD8D7351592A4F3 /* SensingArrivalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensingArrivalTests.swift; sourceTree = "<group>"; };
 		B4E27B79DCA1AD7EA94292B1 /* OnboardingMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingMode.swift; sourceTree = "<group>"; };
 		B4FE5A931CEAE1C522175B35 /* AppVersion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppVersion.swift; sourceTree = "<group>"; };
 		B50BC0CE9B75E7A5677B7E11 /* NearbyJoinUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyJoinUITests.swift; sourceTree = "<group>"; };
@@ -767,6 +774,7 @@
 		EA3CE2FB164C46CBBFC4478E /* SensingCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensingCoordinatorTests.swift; sourceTree = "<group>"; };
 		EC6F46089424F52C99F708B5 /* SensingRadarViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensingRadarViewTests.swift; sourceTree = "<group>"; };
 		EF092C4EC3B92B36F61E972D /* DiagnosticsTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsTransportTests.swift; sourceTree = "<group>"; };
+		F01569E2432E8A4CB45A2982 /* SensingArrival.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensingArrival.swift; sourceTree = "<group>"; };
 		F079463118A0C298F6C6BCEA /* Colors.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Colors.xcassets; sourceTree = "<group>"; };
 		F14C437EB4C56B4323A2A5BB /* HomeStandbyStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeStandbyStateTests.swift; sourceTree = "<group>"; };
 		F2C36A01B04BAF65B7C4D00A /* LoopbackJSONRPCServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackJSONRPCServer.swift; sourceTree = "<group>"; };
@@ -847,6 +855,7 @@
 				2216225A599F7A2681ED2BC7 /* ParticipantRelayVerifier.swift */,
 				A081D0042D973884E68126CE /* ReportSubmissionRuntime.swift */,
 				4CEA15C98B3D313F27CFFFF0 /* ScanPhase.swift */,
+				F01569E2432E8A4CB45A2982 /* SensingArrival.swift */,
 				7FAD458D67D1864749F00726 /* SensingCoordinator.swift */,
 				CDBD7729D4F63584EA8130EB /* SensingCryptography.swift */,
 				DC1E051AF68E14DB29BBD324 /* SigilPresenceTokenSource.swift */,
@@ -1054,6 +1063,7 @@
 				DBBF900C092346BBFDF6BA96 /* RecordingView.swift */,
 				43AD3DA84214F49B601AC776 /* ReportDetailView.swift */,
 				03ED09B8873C1E4E83EF0F85 /* ScanFlowView.swift */,
+				9468CA343F9C29D47A5B0A5E /* SensingArrivalView.swift */,
 				8D10C774A75E6C5C0BC285B0 /* SensingRadarView.swift */,
 				6F376084B4B89D65F5E75C95 /* SensingStopConfirmView.swift */,
 				29CBF12A379E8AA8E65BDEC5 /* SensingView.swift */,
@@ -1237,6 +1247,7 @@
 				779C1DBA70189E14E9D1D5AE /* ReportSubmissionWiringTests.swift */,
 				919973A9C0109AE49487AC11 /* SelfProofCheckpointRecoveryTests.swift */,
 				BF9EA5AA27FCF0266F33DA32 /* SelfProofTests.swift */,
+				B429A9E9ADD8D7351592A4F3 /* SensingArrivalTests.swift */,
 				EA3CE2FB164C46CBBFC4478E /* SensingCoordinatorTests.swift */,
 				E0A3B3879ACAFE05FB7C4A7A /* SensingCryptographyTests.swift */,
 				7E5425B29BD642C7C4BB74E7 /* SensingPaneArrangementTests.swift */,
@@ -1723,6 +1734,8 @@
 				87CBB2296FB8143B55C41EF6 /* SelfProofCheckpointStore.swift in Sources */,
 				EAD1F9480777FF5C04D6F410 /* SelfProofRecord.swift in Sources */,
 				45DB2C8AAC2D70D97C8D4B53 /* SelfProofStore.swift in Sources */,
+				4CED0E7314D02ACEF867AFF8 /* SensingArrival.swift in Sources */,
+				E56D57E56739E80FB72ECE59 /* SensingArrivalView.swift in Sources */,
 				064174C3328B39801BB488FE /* SensingCoordinator.swift in Sources */,
 				9AF57AA98679B17508065714 /* SensingCryptography.swift in Sources */,
 				420674A3A3869E1A26F9819E /* SensingRadarView.swift in Sources */,
@@ -1845,6 +1858,7 @@
 				27F23FCF992343950D9A04FA /* ScriptedVenuePorts.swift in Sources */,
 				C1CFD69AC0A6474FD6149026 /* SelfProofCheckpointRecoveryTests.swift in Sources */,
 				ACCA8EA1D39994F420C779BA /* SelfProofTests.swift in Sources */,
+				C85126208A767A59ECD2E2FA /* SensingArrivalTests.swift in Sources */,
 				4AB017A303671343C07ED507 /* SensingCoordinatorTests.swift in Sources */,
 				F1D63DC71DAF25FD71813162 /* SensingCryptographyTests.swift in Sources */,
 				2C806C48CBE136BA08999D26 /* SensingPaneArrangementTests.swift in Sources */,
@@ -1976,6 +1990,8 @@
 				2DD5AFE11D99953040076E2C /* SelfProofCheckpointStore.swift in Sources */,
 				E88E62E712E6F7D8C7F74411 /* SelfProofRecord.swift in Sources */,
 				C0BF0634A8A33ACB3474837F /* SelfProofStore.swift in Sources */,
+				A8093E78F89F05FDBCFBC949 /* SensingArrival.swift in Sources */,
+				25AD808FEAA316A1A12D4DDD /* SensingArrivalView.swift in Sources */,
 				D94D3E9CB438EDA6F4FF5C8A /* SensingCoordinator.swift in Sources */,
 				7E449A108D71424A32E0D7DD /* SensingCryptography.swift in Sources */,
 				8ADEC24FDCE5F5EABB9DAE3E /* SensingRadarView.swift in Sources */,
