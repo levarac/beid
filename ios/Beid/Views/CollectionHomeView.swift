@@ -678,17 +678,23 @@ private struct NowHomeView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       .foregroundStyle(panel.foreground)
-      Text(recordFinished ? "home.record-saved.body" : "Anything more adds to it.")
-        .beidTextStyle(DS.Font.Library.body13)
-        .foregroundStyle(panel.secondary)
-        .fixedSize(horizontal: false, vertical: true)
+      if !(recordFinished && isRecordingPaused) {
+        Text(recordFinished ? "home.record-saved.body" : "Anything more adds to it.")
+          .beidTextStyle(DS.Font.Library.body13)
+          .foregroundStyle(panel.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .transition(.opacity)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(recordFinished
-      ? "home.record-saved.accessibility" : "Record created. Devices heard from now on are added to it.")
+    .accessibilityLabel(recordMarkAccessibilityLabel)
     .accessibilityIdentifier("home.record-created")
+  }
+
+  private var recordMarkAccessibilityLabel: LocalizedStringKey {
+    guard recordFinished else { return "Record created. Devices heard from now on are added to it." }
+    return isRecordingPaused ? "Record saved" : "home.record-saved.accessibility"
   }
 
   private var stoppedWithoutRecordSummary: some View {

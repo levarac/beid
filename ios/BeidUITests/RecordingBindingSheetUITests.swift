@@ -390,6 +390,20 @@ final class RecordingBindingSheetUITests: XCTestCase {
     XCTAssertFalse(app.staticTexts["scan.arrival.title"].exists)
   }
 
+  /// The Record stays saved while Bluetooth is off, but nothing is sensed.
+  func testNowDoesNotSayStillSensingWhileBluetoothIsOff() {
+    reachRecording(extraArguments: [
+      "-beid-bluetooth-off-while-recording", "-beid-sensing-finish-after", "1"
+    ])
+    app.navigationBars.buttons.firstMatch.tap()
+    app.staticTexts["SENSING PAUSED"].assertExists()
+    let saved = app.descendants(matching: .any).matching(NSPredicate(
+      format: "identifier == %@ AND label BEGINSWITH[c] %@", "home.record-created", "Record saved")).firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 30))
+    XCTAssertEqual(saved.label, "Record saved")
+    keepScreenshot("now-record-saved-bluetooth-off")
+  }
+
   func testOpeningCanBeReadInFullAtTheLargestTextSize() {
     app.launchArguments = [
       "-beid-ui-test", "-beid-threshold-override", "1",

@@ -3665,7 +3665,8 @@ show the same fact as text only, "RECORD CREATED · ANYTHING MORE ADDS TO IT"
 pane where the waiting caption sits, with no icon. Once the opening has ended
 (§11, Sensing detail), the same row on Now reads "RECORD SAVED" and "Still
 sensing. Keep beid open to keep adding nearby devices.", and `Stop sensing`
-stands below the instruction.
+stands below the instruction. While Bluetooth is off, the row reads "RECORD
+SAVED" alone, because nothing is being sensed.
 
 While sensing runs, Now says "Stay nearby. Keep the app open." before the
 Record is stored and "You can stop or keep sensing." once it is, and Sensing
