@@ -1462,19 +1462,15 @@ private struct RecordsHomeView: View {
   /// Reads only reports explicitly linked to these Proof IDs. Unreadable
   /// link or submission state omits the marker instead of inferring a zero.
   private func stoppedReportMarker(for proofs: [Proof]) -> String? {
-    var linkedRecords: [UUID: ReportSubmissionRecord] = [:]
+    var sessions: [RecordReports] = []
     for proof in proofs {
-      guard case .success(let reports) = ReportProofLinkPresentation.readReports(
+      guard let session = RecordReports(
         for: proof, submissionStore: submissionStore,
         linkStore: linkStore, proofStore: proofStore
       ) else { return nil }
-      for report in reports {
-        if report.record.isTerminal || linkedRecords[report.record.id] == nil {
-          linkedRecords[report.record.id] = report.record
-        }
-      }
+      sessions.append(session)
     }
-    return RecordSendingLadderPresentation.stoppedReportMarker(records: Array(linkedRecords.values))
+    return RecordReports.marker(for: sessions)
   }
 }
 

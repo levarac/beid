@@ -326,10 +326,39 @@ private struct RecordSessionRoutes: View {
   }
 
   private func stoppedReportMarker(for session: Proof) -> String? {
-    guard case .success(let reports) = ReportProofLinkPresentation.readReports(
+    guard let reports = RecordReports(
       for: session, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
     ) else { return nil }
-    return RecordSendingLadderPresentation.stoppedReportMarker(records: reports.map(\.record))
+    return RecordReports.marker(for: [reports])
+  }
+}
+
+/// A window can have a session link before it has a signed report. Keep
+/// these windows separate so they never change report ordinals or totals.
+struct RecordReports {
+  let reports: [LinkedReport]
+  private let unsentWindowIds: Set<UUID>
+  var unsentWindowCount: Int { unsentWindowIds.count }
+
+  @MainActor
+  init?(
+    for proof: Proof, submissionStore: ReportSubmissionStore,
+    linkStore: ReportProofLinkStore, proofStore: ProofStore
+  ) {
+    guard case .success(let linked) = ReportProofLinkPresentation.readReports(
+      for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
+    ), case .success(let windowIds) = linkStore.windowIds(forProofId: proof.id) else { return nil }
+    reports = linked
+    unsentWindowIds = Set(submissionStore.pendingCaptures.compactMap { capture in
+      guard capture.definitionUnavailableCode != nil, windowIds.contains(capture.id),
+            EventGrouping.sameEvent(proof.eventCode, capture.eventCode),
+            submissionStore.record(id: capture.id) == nil else { return nil }
+      return capture.id
+    })
+  }
+
+  static func marker(for sessions: [Self]) -> String? {
+    RecordSendingLadderPresentation.stoppedReportMarker(records: sessions.flatMap(\.reports).map(\.record))
   }
 }
 
@@ -348,6 +377,8 @@ struct RecordSendingLadderPresentation {
   let localStatus: String
   let deliveryStatus: String?
   let additionalDeliveryStatuses: [String]
+  let showsDeliveryPlaceholder: Bool
+  let receiptPlaceholder: String
 
   static var noReceiptStatus: String { String(localized: "No receipt yet") }
 
@@ -381,7 +412,7 @@ struct RecordSendingLadderPresentation {
 
   init(
     hasSelfProof: Bool, records: [ReportSubmissionRecord]?,
-    signingDidNotComplete: Bool = false, hasSendingPermission: Bool = true
+    unsentWindowCount: Int = 0, signingDidNotComplete: Bool = false, hasSendingPermission: Bool = true
   ) {
     if signingDidNotComplete {
       localStatus = String(localized: "Kept on this device. Signing didn't complete.")
@@ -390,6 +421,8 @@ struct RecordSendingLadderPresentation {
     } else {
       localStatus = String(localized: "Kept on this device, not signed")
     }
+    showsDeliveryPlaceholder = records?.isEmpty == true
+    receiptPlaceholder = Self.noReceiptStatus
     let records = records ?? []
     let received = records.filter { !$0.isTerminal && $0.submissionState == .accepted && $0.isReceiptStored }
     let allReceived = !records.isEmpty && received.count == records.count
@@ -429,17 +462,15 @@ private struct RecordEvidenceLadder: View {
   @ObservedObject var proofStore: ProofStore
   @ObservedObject var linkStore: ReportProofLinkStore
 
-  private var reports: [LinkedReport]? {
-    try? ReportProofLinkPresentation.readReports(
-      for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
-    ).get()
-  }
-
   var body: some View {
-    let reports = reports
+    let session = RecordReports(
+      for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
+    )
+    let reports = session?.reports
     let presentation = RecordSendingLadderPresentation(
       hasSelfProof: hasSelfProof,
       records: reports?.map(\.record),
+      unsentWindowCount: session?.unsentWindowCount ?? 0,
       signingDidNotComplete: proofStore.proof(withId: proof.id)?.selfProofDiscardedForKeyChange
         ?? proof.selfProofDiscardedForKeyChange,
       hasSendingPermission: sensing.hasReportSendingPermission
@@ -466,7 +497,7 @@ private struct RecordEvidenceLadder: View {
                 Text(verbatim: status).beidTextStyle(DS.Font.Library.body13)
               }
             }
-            rungDetails(rung.number, localStatus: presentation.localStatus, reports: reports)
+            rungDetails(rung.number, presentation: presentation, reports: reports)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -492,9 +523,9 @@ private struct RecordEvidenceLadder: View {
     .foregroundStyle(DS.Color.textPrimary)
   }
 
-  @ViewBuilder private func rungDetails(_ number: Int, localStatus: String, reports: [LinkedReport]?) -> some View {
+  @ViewBuilder private func rungDetails(_ number: Int, presentation: RecordSendingLadderPresentation, reports: [LinkedReport]?) -> some View {
     if number == 1 {
-      Text(verbatim: localStatus).beidTextStyle(DS.Font.Library.body13)
+      Text(verbatim: presentation.localStatus).beidTextStyle(DS.Font.Library.body13)
     } else if number == 4 {
       BeidEmptyState("NOT YET AVAILABLE")
     } else if let reports, !reports.isEmpty {
@@ -526,8 +557,8 @@ private struct RecordEvidenceLadder: View {
         .accessibilityIdentifier("record.ladder.\(number).report.\(record.id.uuidString)")
       }
     } else if number == 3, reports != nil {
-      BeidEmptyState(text: Text(verbatim: RecordSendingLadderPresentation.noReceiptStatus))
-    } else {
+      BeidEmptyState(text: Text(verbatim: presentation.receiptPlaceholder))
+    } else if reports == nil || presentation.showsDeliveryPlaceholder {
       BeidEmptyState(
         "NOT YET AVAILABLE",
         description: reports == nil ? "REPORT STATUS UNAVAILABLE" : nil
