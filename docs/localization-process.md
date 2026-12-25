@@ -12,14 +12,58 @@
     licence to hardcode copy: user-facing text still goes through the String
     Catalog (iOS) / string resources (Android), never inline in a view, so
     adding a locale later is configuration rather than a rewrite. The
-    design-system rule that components take `LocalizedStringKey` (never
-    `String`) is unchanged and is what makes that true.
+    design-system rule that components take `LocalizedStringResource` or
+    `LocalizedStringKey` (never `String`) is what makes that true.
   - The `ja` entries removed on 2026-08-21, and the `zh-Hans`/`es`/`fr`
     entries removed on 2026-08-19, are recoverable from git history if the
     target set ever widens again. Nothing human-reviewed was lost — every
     removed translation was a machine draft left at `needs_review`.
 
-### Mechanism
+### Texts that both apps show
+
+A text that the iOS app and the Android app show for the same purpose is
+written once, in `texts/SharedTexts.xcstrings`. This also holds for new texts:
+when both apps get one, it goes there and not into the two native files. A
+check cannot find two new texts that say the same in different words.
+
+To add or change a shared text:
+
+1. Edit the catalog. The key is the Android resource name, such as
+   `clock_preflight_retry`. Keep `"extractionState": "manual"`, or Xcode may
+   remove the key. Write a comment for translators.
+2. Run `python3 scripts/generate_android_texts.py` and commit the XML files
+   that it writes (`values/shared_texts.xml`, and `values-<language>/` once
+   there is a second language). Do not edit those files by hand.
+3. Use the text. iOS: `Text(.SharedTexts.clockPreflightRetry)` or
+   `String(localized: .SharedTexts.clockPreflightRetry)`. Xcode makes these
+   names from the catalog, so a wrong name or argument type fails the build.
+   Android: `stringResource(R.string.clock_preflight_retry)`.
+
+- One count in a text is a plural variation in the catalog and `<plurals>` on
+  Android. A sentence with two counts uses the substitutions of the catalog.
+  Android then has the sentence as `<string name="key">` and one
+  `<plurals name="key_<count>">` for each count, and the caller puts them
+  together.
+- The script stops on what it cannot convert, such as a missing plural form, a
+  placeholder that differs from the English text, Markdown, or a name that a
+  hand-written XML file already has. Without a translation both apps show
+  English, and the script prints a note. A text with a count must be
+  translated in every language that the catalog has, because Android chooses
+  the plural form by the language of the device.
+- Placeholders are `%@`, `%lld` for whole numbers, and `%f` or `%.1f`.
+- For a new language, add its plural forms to `PLURAL_FORMS` in the script.
+- Repository sanity fails when the committed XML files are out of date
+  (`scripts/tests/test_generate_android_texts.py`).
+
+Texts of one app stay in its own files: steps in the system settings,
+permissions, and screens that the other app does not have. The same English
+words with another purpose are not a shared text.
+
+### Texts of the iOS app only
+
+This section and "Agent workflow" are for `Localizable.xcstrings`. The advice
+on comments, plural forms, joined fragments and the order of arguments holds
+for shared texts too.
 
 - **SwiftUI String Catalogs** (`Localizable.xcstrings`), one per target,
   living next to the target's sources (e.g.
@@ -27,8 +71,12 @@
   auto-extracts strings from `Text("...")` and `String(localized:)` call
   sites into the catalog on build — you do not hand-maintain key lists.
 - **MUST:** Design-system components that display localizable text take
-  `LocalizedStringKey`, never `String`. Genuinely dynamic runtime data must
-  use an explicitly named verbatim API so it cannot be mistaken for copy.
+  `LocalizedStringResource` or `LocalizedStringKey`, never `String`. A shared
+  text needs `LocalizedStringResource`, because only that type knows which
+  catalog it comes from; a component changes to it with its first shared text,
+  and calls with a literal text stay as they are. Genuinely dynamic runtime
+  data must use an explicitly named verbatim API so it cannot be mistaken for
+  copy.
 - **Key conventions** — two allowed forms, chosen by reuse:
   - **Literal English sentence as key** (the default, e.g.
     `Text("Get Started")`) for one-off view copy that appears in exactly one
@@ -71,7 +119,8 @@
 
 ### Agent workflow
 
-When an agent adds or changes user-facing copy:
+When an agent adds or changes user-facing copy that only the iOS app shows
+(for shared texts, see above):
 
 1. Write the English string in code (literal or explicit key, per the rule
    above), with a translator `comment:` if the meaning isn't self-evident.

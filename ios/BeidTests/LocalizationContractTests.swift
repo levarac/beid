@@ -7,7 +7,7 @@ import XCTest
 
 @MainActor
 final class LocalizationContractTests: XCTestCase {
-  func testDesignSystemCopyUsesLocalizedStringKeys() {
+  func testDesignSystemCopyUsesLocalizedTypes() {
     let hero = BeidHeroHeader(title: "Title", subtitle: "Subtitle")
     let primaryButton = BeidPrimaryButton("Primary") {}
     let secondaryButton = BeidSecondaryButton(title: "Secondary") {}
@@ -20,7 +20,7 @@ final class LocalizationContractTests: XCTestCase {
     XCTAssertEqual(typeName(of: hero.subtitle), "Swift.Optional<SwiftUI.LocalizedStringKey>")
     XCTAssertEqual(typeName(of: primaryButton.title), "SwiftUI.LocalizedStringKey")
     XCTAssertEqual(typeName(of: secondaryButton.title), "SwiftUI.LocalizedStringKey")
-    XCTAssertEqual(typeName(of: textControl.title), "SwiftUI.LocalizedStringKey")
+    XCTAssertEqual(typeName(of: textControl.title), "Foundation.LocalizedStringResource")
     XCTAssertEqual(typeName(of: status.title), "SwiftUI.LocalizedStringKey")
     XCTAssertEqual(typeName(of: status.message), "SwiftUI.LocalizedStringKey")
     XCTAssertEqual(typeName(of: metric.label), "SwiftUI.LocalizedStringKey")

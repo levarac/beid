@@ -1,0 +1,54 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "clock_preflight_over_title" : {
+      "comment" : "Title of the notice above the nearby events when the clock of the device differs too much from the time on the network.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device's clock is off"
+          }
+        }
+      }
+    },
+    "clock_preflight_retry" : {
+      "comment" : "Button: compares the clock of the device with the time on the network once more.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check again"
+          }
+        }
+      }
+    },
+    "clock_preflight_undeterminable_body" : {
+      "comment" : "Text under clock_preflight_undeterminable_title. beid is the name of the app and starts with a small letter.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "beid couldn't compare the clock with the network, so event times can't be trusted yet. Check your connection, then try again."
+          }
+        }
+      }
+    },
+    "clock_preflight_undeterminable_title" : {
+      "comment" : "Title of the notice above the nearby events when beid could not reach the network to compare the clock.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't check this device's clock"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
