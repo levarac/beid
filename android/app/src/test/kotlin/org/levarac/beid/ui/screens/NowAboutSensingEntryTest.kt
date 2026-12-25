@@ -24,14 +24,15 @@ import org.levarac.beid.R
 import org.levarac.beid.navigation.LocalOpenAboutSensing
 import org.levarac.beid.navigation.NowStandbyPresentation
 import org.levarac.beid.sensing.NearbyEventCard
+import org.levarac.beid.shared.event.HomeStandbyCodeEntryStyle
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Now's "HOW SENSING WORKS →" (iOS `CollectionHomeView.swift:361-365`):
+ * Now's "HOW SENSING WORKS →":
  * drawn uppercase from the sentence-case "How sensing works", which is also
- * its spoken label. It is shown unless code entry is offered or a nearby
+ * its spoken label. It is shown unless code entry is primary or a nearby
  * card can be joined, and it opens About sensing through
  * [LocalOpenAboutSensing].
  */
@@ -103,11 +104,13 @@ class NowAboutSensingEntryTest {
     }
 
     @Test
-    fun hiddenOnceCodeEntryIsOffered() {
+    fun visibleAlongsideCompactCodeEntryAndHiddenWhenCodeEntryBecomesPrimary() {
+        standby = NowStandbyPresentation(listening = true, codeEntryStyle = HomeStandbyCodeEntryStyle.COMPACT)
         show()
         control().assertExists()
+        composeTestRule.onNodeWithTag(NowScreenTestTags.ENTER_CODE).assertExists()
 
-        standby = NowStandbyPresentation(listening = true, offersCodeEntry = true)
+        standby = standby.copy(codeEntryStyle = HomeStandbyCodeEntryStyle.PRIMARY)
         composeTestRule.waitForIdle()
 
         control().assertDoesNotExist()
