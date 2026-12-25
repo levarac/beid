@@ -37,6 +37,144 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorRegistryGateTest {
+    @Test
+    fun expiredDetectionStopsTheRadioBeforeTheDelayedTimerAndDisposeConsumesThePendingClose() = runTest {
+        val engine = FakeEventJoinEngine()
+        var now = 64_798_000L
+        val coordinator = coordinator(engine, PeriodRegistry(64_800L), nowEpochMillis = { now })
+        var closed = 0
+        coordinator.onBindingAttemptInvalidated = { closed++ }
+        coordinator.joinEvent("community-meetup")
+        runCurrent()
+        now = 64_801_000L
+        engine.emitDetection(1, "aa", "device-1", timestampMs = now)
+        assertEquals(EventJoinEngineState(false, false), engine.engineState)
+        assertNull(engine.configuredRelayVerifier)
+        assertNull(coordinator.currentProofId)
+        coordinator.dispose()
+        assertNull(engine.getCurrentEventCode())
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        runCurrent()
+        assertEquals(1, closed)
+        assertEquals(1, engine.disposeCalls)
+    }
+
+    @Test
+    fun relayCadenceChecksTheWallClockBeforeAdvancingAfterSleep() = runTest {
+        val engine = FakeEventJoinEngine()
+        var now = 64_300_000L
+        val coordinator = coordinator(engine, PeriodRegistry(64_800L), nowEpochMillis = { now })
+        coordinator.joinEvent("community-meetup")
+        runCurrent()
+        now = 64_801_000L
+        advanceTimeBy(EventJoinCoordinator.RELAY_DECISION_BOUNDARY_MILLIS)
+        runCurrent()
+        assertEquals(0, engine.advanceRelayCalls)
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        assertEquals(EventJoinEngineState(false, false), engine.engineState)
+    }
+
+    @Test
+    fun expiryAndStopShareOneRecordIncludingAnAlreadyQueuedDetection() = runTest {
+        val engine = FakeEventJoinEngine()
+        var now = 64_798_000L
+        val coordinator = coordinator(engine, PeriodRegistry(64_800L), nowEpochMillis = { now })
+        val file = newTempRecordFile("period-records")
+        val rows = org.levarac.beid.persistence.ProofRecordStore(file)
+        org.levarac.beid.wireProofRecording(coordinator, ProofRecordingBridge(rows))
+        coordinator.joinEvent("community-meetup")
+        runCurrent()
+        engine.emitDetection(1, "aa", "device-1", timestampMs = now)
+        now = 64_802_000L
+        engine.emitDetection(1, "bb", "device-2", timestampMs = 64_800_999L)
+        assertEquals(EventJoinEngineState(false, false), engine.engineState)
+        coordinator.leaveEvent()
+        engine.emitDetection(1, "aa", "device-1", timestampMs = 64_797_999L)
+        engine.emitDetection(1, "cc", "device-3", timestampMs = 64_801_000L)
+        runCurrent()
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        val record = org.levarac.beid.persistence.ProofRecordStore(file).records.single()
+        assertEquals(64_797_999L, record.firstDetectionMillis)
+        assertEquals(64_800_999L, record.lastDetectionMillis)
+        assertEquals(2, record.peersVerified)
+    }
+
+    private class PeriodRegistry(val last: Long, val extensionStart: Long? = null) : EventJoinRegistry {
+        private val id = "ab".repeat(32)
+        var reads = 0
+
+        override fun resolveEventId(code: String, completion: (String?, String?) -> Unit) = completion(id, null)
+
+        override fun resolveEventDefinition(
+            eventIdHex: String,
+            useTimeEpochSeconds: Long,
+            completion: (org.levarac.parallax.registry.EventDefinitionResolution?, String?) -> Unit,
+        ) {
+            reads++
+            if (reads > 1 && extensionStart == null) return // Offline after admission.
+            completion(
+                org.levarac.beid.shared.jointestsupport.createEventDefinitionResolutionForTesting(
+                    eventIdHex = id,
+                    definitionHashHex = "bb".repeat(32),
+                    blockHashHex = "cc".repeat(32),
+                    validFromEpochSeconds = if (reads == 1) last - 600 else requireNotNull(extensionStart),
+                    validUntilEpochSeconds = if (reads == 1) last else last + 10,
+                    joinMode = org.levarac.parallax.registry.EventJoinMode.OPEN,
+                ),
+                null,
+            )
+        }
+    }
+
+    @Test
+    fun silentSessionStopsBothRadiosAfterTheLastInclusiveSecondEvenWhenOffline() = runTest {
+        val engine = FakeEventJoinEngine()
+        val registry = PeriodRegistry(64_800L)
+        val coordinator = coordinator(engine, registry, nowEpochMillis = { 64_798_000L + testScheduler.currentTime })
+        coordinator.joinEvent("community-meetup")
+        runCurrent()
+        advanceTimeBy(2_999)
+        assertIs<EventJoinUiState.Sensing>(coordinator.state.value)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        assertEquals(EventJoinEngineState(false, false), engine.engineState)
+        assertNull(engine.getCurrentEventCode())
+        assertEquals(2, registry.reads)
+    }
+
+    @Test
+    fun extensionMustCoverTheFirstSecondAfterTheOriginalEnd() = runTest {
+        for (gap in listOf(false, true)) {
+            val engine = FakeEventJoinEngine()
+            val start = testScheduler.currentTime
+            val registry = PeriodRegistry(64_800L, if (gap) 64_802L else 64_801L)
+            val coordinator = coordinator(engine, registry, nowEpochMillis = { 64_798_000L + testScheduler.currentTime - start })
+            coordinator.joinEvent("community-meetup")
+            runCurrent()
+            advanceTimeBy(3_000)
+            runCurrent()
+            assertEquals(!gap, coordinator.state.value is EventJoinUiState.Sensing)
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        }
+    }
+
+    @Test
+    fun detectionTimeFiltersTheRecordWithoutMovingTheLiveClockBackwards() = runTest {
+        val engine = FakeEventJoinEngine()
+        val coordinator = coordinator(engine, PeriodRegistry(64_800L), nowEpochMillis = { 64_800_999L })
+        coordinator.joinEvent("community-meetup")
+        runCurrent()
+        engine.emitDetection(1, "aa", "device-1", timestampMs = 64_800_999L)
+        engine.emitDetection(1, "bb", "device-2", timestampMs = 64_801_000L)
+        engine.emitDetection(1, "cc", "device-3", timestampMs = 64_800_001L)
+        val metrics = coordinator.scanSessionMetrics.value()
+        assertEquals(2, metrics.detectedDeviceCount)
+        assertEquals(java.time.Instant.ofEpochMilli(64_800_999L), metrics.firstSightingAt)
+    }
+
     /** The typed code routes the lookup; only the verified canonical ID reaches Barnard. */
     @Test
     fun aHumanCodeJoinsTheVerifiedCanonicalEventAndStartsSensing() = runTest {
@@ -412,11 +550,8 @@ class EventJoinCoordinatorRegistryGateTest {
         assertEquals(1, engine.joinEventCalls)
         assertEquals(NearbyEventPromotionFixture.EVENT_ID_HEX, engine.getCurrentEventCode())
         assertIs<EventJoinUiState.Sensing>(coordinator.state.value)
-        assertEquals(
-            0,
-            joinRegistry.lookupRequests + joinRegistry.definitionRequests,
-            "shape (a) issues from retained promotion evidence and reads the registry again for nothing",
-        )
+        assertEquals(0, joinRegistry.lookupRequests, "retained promotion evidence admits the join")
+        assertEquals(1, joinRegistry.definitionRequests, "refresh coverage without blocking the join")
         assertTrue(
             lines.contains(
                 "join_stage event_id=5d5891b9 stage=admission outcome=admitted " +

@@ -37,6 +37,8 @@ import org.levarac.parallax.discovery.nearbyCandidateJoinEligibility
 import org.levarac.parallax.discovery.operatorLookupJoinEligibility
 import org.levarac.parallax.registry.EventDefinitionContext
 import org.levarac.parallax.registry.RegistryClient
+import org.levarac.beid.shared.sensing.RecordingPeriod
+import org.levarac.beid.shared.sensing.DetectionSpan
 import org.levarac.beid.persistence.BindingRecord
 import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.ProofRecord
@@ -586,6 +588,7 @@ class EventJoinCoordinator internal constructor(
         relayCadenceJob = coroutineScope.launch {
             while (true) {
                 delay(RELAY_DECISION_BOUNDARY_MILLIS)
+                if (stopIfExpired()) return@launch
                 engine.advanceParticipantRelay()
             }
         }
@@ -693,7 +696,10 @@ class EventJoinCoordinator internal constructor(
                     return@requestPermissions
                 }
                 joinVerificationOwner = null
-                beginVerifiedJoin(context, nearbyDiscovery.definitionForJoin(eventCodeHashHex, context))
+                val evidence = nearbyDiscovery.evidenceForJoin(eventCodeHashHex, context)
+                beginVerifiedJoin(context, evidence?.definitionContext, evidence?.recordingValidUntil)
+                // The promotion can be minutes old. Admission needs no network wait.
+                admission?.takeUnless { it.stopped }?.let { readCoverage(it, nowEpochMillis()) }
             } else {
                 stopParticipantRelay()
                 endSession(mapPermissionResultToState(result))
@@ -830,7 +836,7 @@ class EventJoinCoordinator internal constructor(
                     return@launch
                 }
                 joinVerificationOwner = null
-                beginVerifiedJoin(context)
+                beginVerifiedJoin(context, recordingUntil = resolution.recordingValidUntil)
             }
         }
     }
@@ -873,6 +879,7 @@ class EventJoinCoordinator internal constructor(
     private fun beginVerifiedJoin(
         context: RegistryVerifiedJoinContext,
         definition: EventDefinitionContext? = context.definition,
+        recordingUntil: Long? = null,
     ) {
         // Verify and cache the owner key before collecting anything that needs
         // a self-proof. The production provider uses this verified keypair for
@@ -896,6 +903,11 @@ class EventJoinCoordinator internal constructor(
             stage = "admission",
             outcome = "admitted",
         )
+        val period = RecordingPeriod(
+            context.eventIdHex, context.definitionValidFromEpochSeconds, context.definitionValidUntilEpochSeconds,
+        ).extending(context.eventIdHex, context.definitionValidFromEpochSeconds,
+            recordingUntil ?: context.definitionValidUntilEpochSeconds)
+        admission = Admission(period, nowEpochMillis())
         windowObservationRuntime?.beginEvent(context.joinCode)
         engine.joinAndStart(context)
         windowObservationRuntime?.updateContext(
@@ -921,6 +933,94 @@ class EventJoinCoordinator internal constructor(
                 eventIdHex = context.eventIdHex,
             ),
         )
+        reconcileRecordingPeriod(onResume = false)
+    }
+
+    private class Admission(var period: RecordingPeriod, joinedAt: Long) {
+        var nextRead = period.nextReadAfterJoin(joinedAt)
+        var stopped = false
+        var wake: Job? = null
+    }
+
+    private var admission: Admission? = null
+    private var detectionSpan: DetectionSpan? = null
+
+    // Registry callbacks can arrive off the main thread. Apply verified coverage
+    // under the same lock as the expiry decision, even if the UI thread is asleep.
+    private fun readCoverage(owner: Admission, now: Long) {
+        val registry = eventJoinRegistry ?: return
+        val period = synchronized(owner) { owner.period }
+        if (period.hasEnded(now / 1000L)) return
+        registry.resolveEventDefinition(period.eventId, now / 1000L) { answer, _ ->
+            if (answer == null || !answer.isSuccess) return@resolveEventDefinition
+            val context = answer.context ?: return@resolveEventDefinition
+            val until = answer.recordingValidUntil ?: return@resolveEventDefinition
+            synchronized(owner) {
+                val old = owner.period
+                if (owner.stopped) return@resolveEventDefinition
+                owner.period = old.applyingReply(
+                    context.eventIdHex, context.validFrom.value, until, nowEpochMillis() / 1000L
+                )
+                if (owner.period === old) return@resolveEventDefinition
+            }
+            coroutineScope.launch {
+                if (admission !== owner) return@launch
+                val next = synchronized(owner) { owner.period.refreshAt }
+                if (nowEpochMillis() / 1000L < next && next < Long.MAX_VALUE / 1000L) {
+                    owner.nextRead = next * 1000L
+                }
+                reconcileRecordingPeriod(onResume = false)
+            }
+        }
+    }
+
+    internal fun reconcileRecordingPeriod(onResume: Boolean = true) {
+        val owner = admission ?: return
+        owner.wake?.cancel()
+        val now = nowEpochMillis()
+        val period = synchronized(owner) {
+            if (owner.stopped) return
+            if (owner.period.hasEnded(now / 1000L)) owner.stopped = true
+            owner.period
+        }
+        if (owner.stopped) {
+            engine.stopAutomaticOperation()
+            stopParticipantRelay()
+            // Barnard posts detections to the main queue. Let callbacks already
+            // posted before the radio stopped enter the record before sealing it.
+            coroutineScope.launch {
+                kotlinx.coroutines.yield()
+                if (admission === owner) finishLeaving()
+            }
+            return
+        }
+        val due = owner.nextRead?.let { now >= it } == true
+        if (due) owner.nextRead = null
+        val next = owner.nextRead ?: if (period.validUntil < Long.MAX_VALUE / 1000L) {
+            (period.validUntil + 1) * 1000L
+        } else Long.MAX_VALUE
+        owner.wake = coroutineScope.launch {
+            delay(next - now)
+            if (admission === owner) reconcileRecordingPeriod(onResume = false)
+        }
+        if (due || (onResume && now / 1000L >= period.refreshAt)) readCoverage(owner, now)
+    }
+
+    // A main-queue callback can beat the delayed timer after sleep or a clock jump.
+    private fun stopIfExpired(): Boolean {
+        val owner = admission ?: return false
+        if (owner.stopped) return true
+        val expired = synchronized(owner) { owner.period.hasEnded(nowEpochMillis() / 1000L) }
+        if (!expired) return false
+        reconcileRecordingPeriod(onResume = false)
+        return owner.stopped
+    }
+
+    private fun clearAdmission() {
+        val owner = admission ?: return
+        admission = null
+        owner.wake?.cancel()
+        synchronized(owner) { owner.stopped = true }
     }
 
     private fun startSensing(session: ScanEventSession) {
@@ -932,6 +1032,7 @@ class EventJoinCoordinator internal constructor(
 
     private fun handleBarnardEvent(event: BarnardEvent) {
         if (disposed) return
+        if (stopIfExpired() && event !is BarnardEvent.Detection) return
         when (event) {
             is BarnardEvent.EventInfoHint -> {
                 val hint = event.hint
@@ -952,6 +1053,10 @@ class EventJoinCoordinator internal constructor(
             }
             is BarnardEvent.Detection -> {
                 val detection = event.detection
+                admission?.let { owner ->
+                    val period = synchronized(owner) { owner.period }
+                    if (!period.contains(Math.floorDiv(detection.timestampMs, 1000L))) return
+                }
                 handleDetection(
                     enin = detection.enin,
                     rpid = detection.rpid,
@@ -1047,7 +1152,12 @@ class EventJoinCoordinator internal constructor(
         // already does.
         if (_state.value !is EventJoinUiState.Sensing) return
 
-        if (firstSightingAt == null) firstSightingAt = java.time.Instant.ofEpochMilli(nowEpochMillis())
+        val second = observedAtMillis / 1000.0
+        val previousSpan = detectionSpan
+        val span = previousSpan?.including(second) ?: DetectionSpan(second, second)
+        detectionSpan = span
+        // Live session timing starts on delivery. The saved span uses radio timestamps.
+        if (firstSightingAt == null) firstSightingAt = Instant.ofEpochMilli(nowEpochMillis())
 
         val previousProofId = activeProofId
         val previousEninStart = accounting.firstWindowEnin
@@ -1092,6 +1202,7 @@ class EventJoinCoordinator internal constructor(
         onPhaseDecided(previousPhase)
         // The proof identity and range can change even when the aggregate is full.
         val checkpointChanged = observationAccepted || previousProofId != activeProofId ||
+            previousSpan == null || previousSpan.first != span.first || previousSpan.last != span.last ||
             previousEninStart != accounting.firstWindowEnin || previousEninEnd != checkpointEninEnd
         if (checkpointChanged) {
             sessionCheckpointWriter?.let { writer -> currentSessionCheckpoint()?.let(writer::schedule) }
@@ -1191,6 +1302,12 @@ class EventJoinCoordinator internal constructor(
      */
     override fun leaveEvent() {
         if (disposed) return
+        if (stopIfExpired()) return
+        finishLeaving()
+    }
+
+    private fun finishLeaving() {
+        clearAdmission()
         onBindingAttemptInvalidated?.invoke()
         // A verification still in flight belongs to the session being left.
         // Dropping its owner is what stops its answer from joining an event
@@ -1283,9 +1400,12 @@ class EventJoinCoordinator internal constructor(
         val eninStart = accounting.firstWindowEnin ?: return null
         val eninEnd = checkpointEninEnd ?: return null
         val aggregate = aggregationRuntime.snapshotAggregate()
+        val span = detectionSpan
         return {
             SessionCheckpoint(proofId, session.eventCode, eninStart, eninEnd, aggregate(),
-                eventName = session.eventName, eventIdHex = session.eventIdHex)
+                eventName = session.eventName, eventIdHex = session.eventIdHex,
+                firstDetectionMillis = span?.let { Math.round(it.first * 1000) },
+                lastDetectionMillis = span?.let { Math.round(it.last * 1000) })
         }
     }
 
@@ -1340,10 +1460,14 @@ class EventJoinCoordinator internal constructor(
                         )
                         it.add(ProofRecord(proofId, checkpoint.eventCode, firstWindowStart, checkpoint.aggregate.deviceCount,
                             hasSelfProof = true, hasBinding = binding != null,
-                            eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex))
+                            eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex,
+                            firstDetectionMillis = checkpoint.firstDetectionMillis,
+                            lastDetectionMillis = checkpoint.lastDetectionMillis))
                     } else {
                         it.updateSignatureState(proofId, true, binding != null,
-                            eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex)
+                            eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex,
+                            firstDetectionMillis = checkpoint.firstDetectionMillis,
+                            lastDetectionMillis = checkpoint.lastDetectionMillis)
                     }
                 }
             } catch (error: IOException) {
@@ -1490,6 +1614,7 @@ class EventJoinCoordinator internal constructor(
 
     private fun resetSessionState() {
         firstSightingAt = null
+        detectionSpan = null
         _scanSessionMetrics.value = { ScanSessionMetrics() }
         accounting.reset()
         checkpointEninEnd = null
@@ -1833,10 +1958,14 @@ class EventJoinCoordinator internal constructor(
     fun dispose() {
         if (disposed) return
         disposed = true
+        // The ViewModel can be cleared while the expiry job yields to queued
+        // detections. Consume only that pending close before releasing its stores.
+        val pendingExpiry = admission?.stopped == true
+        if (pendingExpiry) finishLeaving() else clearAdmission()
         bluetoothPermissionResultHandler = null
         undeliveredBluetoothPermissionResult = null
         joinVerificationOwner = null
-        finalizeSelfProofIfNeeded()
+        if (!pendingExpiry) finalizeSelfProofIfNeeded()
         sessionCheckpointWriter?.close()
         stopParticipantRelay()
         discoveryOnlyScanOwned = false

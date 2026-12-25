@@ -25,6 +25,8 @@ internal data class SessionCheckpoint(
     /** Verified join metadata; checkpoints written before this addition omit it. */
     val eventName: String? = null,
     val eventIdHex: String? = null,
+    val firstDetectionMillis: Long? = null,
+    val lastDetectionMillis: Long? = null,
 )
 
 /**
@@ -98,6 +100,8 @@ internal class SessionCheckpointStore(private val directory: File) {
                 put("aggregateSnapshot", requireNotNull(encoded.snapshotText))
                 checkpoint.eventName?.let { put("eventName", it) }
                 checkpoint.eventIdHex?.let { put("eventIdHex", it) }
+                checkpoint.lastDetectionMillis?.let { put("lastDetectionMillis", it) }
+                checkpoint.firstDetectionMillis?.let { put("firstDetectionMillis", it) }
             }
         }
 
@@ -117,6 +121,8 @@ internal class SessionCheckpointStore(private val directory: File) {
                 aggregate = requireNotNull(aggregate.aggregate),
                 eventName = json["eventName"]?.jsonPrimitive?.contentOrNull,
                 eventIdHex = json["eventIdHex"]?.jsonPrimitive?.contentOrNull,
+                lastDetectionMillis = json["lastDetectionMillis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
+                firstDetectionMillis = json["firstDetectionMillis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
             )
         }
     }

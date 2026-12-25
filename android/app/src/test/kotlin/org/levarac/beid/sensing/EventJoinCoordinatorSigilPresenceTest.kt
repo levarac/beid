@@ -313,13 +313,13 @@ class EventJoinCoordinatorSigilPresenceTest {
         val coordinator = coordinator(engine, registry)
 
         assertEquals(emptyList(), coordinator.radarPeers.value)
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000002", rssi = -60, timestampMs = 1_000)
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000002", rssi = -60, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 1_000)
         assertEquals(emptyList(), coordinator.radarPeers.value, "no joined session, nothing on the radar")
 
         joinPromotedVectorEvent(coordinator, engine, registry)
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "D0000002", rssi = -60, timestampMs = 1_000)
-        engine.emitDetection(enin = 1, rpid = "r2", detectedDisplayId = "d0000001", rssi = 0, timestampMs = 1_010)
-        engine.emitDetection(enin = 1, rpid = "r3", detectedDisplayId = null, rssi = -40, timestampMs = 1_020)
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "D0000002", rssi = -60, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 1_000)
+        engine.emitDetection(enin = 1, rpid = "r2", detectedDisplayId = "d0000001", rssi = 0, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 1_010)
+        engine.emitDetection(enin = 1, rpid = "r3", detectedDisplayId = null, rssi = -40, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 1_020)
 
         assertEquals(
             listOf(SensingRadarPeerSignal("d0000001", null), SensingRadarPeerSignal("d0000002", -60.0)),
@@ -334,17 +334,17 @@ class EventJoinCoordinatorSigilPresenceTest {
         val registry = FakeNearbyEventRegistry()
         val coordinator = coordinator(engine, registry)
         joinPromotedVectorEvent(coordinator, engine, registry)
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", rssi = -60, timestampMs = 10_000)
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", rssi = -60, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 10_000)
         assertEquals(listOf(SensingRadarPeerSignal("d0000001", -60.0)), coordinator.radarPeers.value)
 
-        engine.emitRssiUpdate(rssi = -40, detectedDisplayId = "d0000001", timestampMs = 10_499)
+        engine.emitRssiUpdate(rssi = -40, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 10_499)
         assertEquals(-60.0, coordinator.radarPeers.value.single().dbm, "inside the 0.5 s interval: folded, not republished")
 
-        engine.emitRssiUpdate(rssi = -40, detectedDisplayId = "d0000001", timestampMs = 10_500)
+        engine.emitRssiUpdate(rssi = -40, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 10_500)
         // EMA alpha 0.25: -60 -> -55 -> -51.25.
         assertEquals(-51.25, coordinator.radarPeers.value.single().dbm)
 
-        engine.emitRssiUpdate(rssi = 127, detectedDisplayId = "d0000001", timestampMs = 20_000)
+        engine.emitRssiUpdate(rssi = 127, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 20_000)
         assertEquals(-51.25, coordinator.radarPeers.value.single().dbm, "127 is not a measurement")
     }
 
@@ -354,9 +354,9 @@ class EventJoinCoordinatorSigilPresenceTest {
         val registry = FakeNearbyEventRegistry()
         val coordinator = coordinator(engine, registry)
         joinPromotedVectorEvent(coordinator, engine, registry)
-        engine.emitRssiUpdate(rssi = -50, detectedDisplayId = "d0000009", timestampMs = 1_000)
+        engine.emitRssiUpdate(rssi = -50, detectedDisplayId = "d0000009", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 1_000)
         assertEquals(emptyList(), coordinator.radarPeers.value, "the radar draws detected peers only")
-        engine.emitDetection(enin = 1, rpid = "r9", detectedDisplayId = "d0000009", rssi = 0, timestampMs = 1_100)
+        engine.emitDetection(enin = 1, rpid = "r9", detectedDisplayId = "d0000009", rssi = 0, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 1_100)
         assertEquals(listOf(SensingRadarPeerSignal("d0000009", -50.0)), coordinator.radarPeers.value)
     }
 
@@ -367,19 +367,19 @@ class EventJoinCoordinatorSigilPresenceTest {
         val coordinator = coordinator(engine, registry)
         joinPromotedVectorEvent(coordinator, engine, registry)
         recordSession(engine)
-        engine.emitRssiUpdate(rssi = -70, detectedDisplayId = "d0000001", timestampMs = 5_000)
+        engine.emitRssiUpdate(rssi = -70, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 5_000)
         val beforeLoss = coordinator.radarPeers.value
         // The detections measured -50 at t=0; EMA alpha 0.25 toward -70.
         assertEquals(-55.0, beforeLoss.first().dbm)
 
         coordinator.simulateSignalLost()
-        engine.emitRssiUpdate(rssi = -30, detectedDisplayId = "d0000001", timestampMs = 9_000)
+        engine.emitRssiUpdate(rssi = -30, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 9_000)
         assertEquals(beforeLoss, coordinator.radarPeers.value, "a frozen count gets a frozen radar")
 
         coordinator.leaveEvent()
         assertEquals(emptyList(), coordinator.radarPeers.value)
         joinPromotedVectorEvent(coordinator, engine, registry)
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", rssi = 0, timestampMs = 9_100)
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", rssi = 0, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 9_100)
         assertEquals(listOf(SensingRadarPeerSignal("d0000001", null)), coordinator.radarPeers.value, "no radius survives into the next session")
     }
 
@@ -390,16 +390,16 @@ class EventJoinCoordinatorSigilPresenceTest {
         val engine = FakeEventJoinEngine()
         val registry = FakeNearbyEventRegistry()
         val coordinator = coordinator(engine, registry)
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", timestampMs = 1_000)
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 1_000)
         assertNull(coordinator.radarPeerLastHeardAtMillis("d0000001"), "no joined session, nothing heard")
 
         joinPromotedVectorEvent(coordinator, engine, registry)
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "D0000001", rssi = 0, timestampMs = 10_000)
-        engine.emitDetection(enin = 1, rpid = "r2", detectedDisplayId = "d0000002", timestampMs = 10_500)
-        engine.emitDetection(enin = 1, rpid = "r3", detectedDisplayId = null, timestampMs = 11_000)
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "D0000001", rssi = 0, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 10_000)
+        engine.emitDetection(enin = 1, rpid = "r2", detectedDisplayId = "d0000002", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 10_500)
+        engine.emitDetection(enin = 1, rpid = "r3", detectedDisplayId = null, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 11_000)
 
-        assertEquals(10_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"), "keyed by the normalized id")
-        assertEquals(10_500L, coordinator.radarPeerLastHeardAtMillis("d0000002"))
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 10_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"), "keyed by the normalized id")
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 10_500L, coordinator.radarPeerLastHeardAtMillis("d0000002"))
         assertNull(coordinator.radarPeerLastHeardAtMillis("D0000001"))
     }
 
@@ -409,11 +409,11 @@ class EventJoinCoordinatorSigilPresenceTest {
         val registry = FakeNearbyEventRegistry()
         val coordinator = coordinator(engine, registry)
         joinPromotedVectorEvent(coordinator, engine, registry)
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", timestampMs = 20_000)
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", timestampMs = 15_000)
-        assertEquals(20_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
-        engine.emitRssiUpdate(rssi = -40, detectedDisplayId = "d0000001", timestampMs = 18_000)
-        assertEquals(20_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 20_000)
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 15_000)
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 20_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
+        engine.emitRssiUpdate(rssi = -40, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 18_000)
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 20_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
     }
 
     @Test
@@ -422,18 +422,18 @@ class EventJoinCoordinatorSigilPresenceTest {
         val registry = FakeNearbyEventRegistry()
         val coordinator = coordinator(engine, registry)
         joinPromotedVectorEvent(coordinator, engine, registry)
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", rssi = -60, timestampMs = 10_000)
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", rssi = -60, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 10_000)
         val published = coordinator.radarPeers.value
 
-        engine.emitRssiUpdate(rssi = -40, detectedDisplayId = "D0000001", timestampMs = 10_400)
-        assertEquals(10_400L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
+        engine.emitRssiUpdate(rssi = -40, detectedDisplayId = "D0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 10_400)
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 10_400L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
         assertSame(published, coordinator.radarPeers.value, "a folded sample moves lastHeard but publishes nothing")
 
         // As iOS: refreshed before the usability check, so an unusable sample still counts as heard.
-        engine.emitRssiUpdate(rssi = 0, detectedDisplayId = "d0000001", timestampMs = 40_000)
-        assertEquals(40_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
-        engine.emitRssiUpdate(rssi = 127, detectedDisplayId = "d0000001", timestampMs = 41_000)
-        assertEquals(41_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
+        engine.emitRssiUpdate(rssi = 0, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 40_000)
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 40_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
+        engine.emitRssiUpdate(rssi = 127, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 41_000)
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 41_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
     }
 
     @Test
@@ -442,8 +442,8 @@ class EventJoinCoordinatorSigilPresenceTest {
         val registry = FakeNearbyEventRegistry()
         val coordinator = coordinator(engine, registry)
         joinPromotedVectorEvent(coordinator, engine, registry)
-        engine.emitRssiUpdate(rssi = -50, detectedDisplayId = "d0000009", timestampMs = 1_000)
-        engine.emitRssiUpdate(rssi = -50, detectedDisplayId = null, timestampMs = 1_000)
+        engine.emitRssiUpdate(rssi = -50, detectedDisplayId = "d0000009", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 1_000)
+        engine.emitRssiUpdate(rssi = -50, detectedDisplayId = null, timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 1_000)
         assertNull(coordinator.radarPeerLastHeardAtMillis("d0000009"))
         assertEquals(emptyList(), coordinator.radarPeers.value)
     }
@@ -455,15 +455,15 @@ class EventJoinCoordinatorSigilPresenceTest {
         val coordinator = coordinator(engine, registry)
         joinPromotedVectorEvent(coordinator, engine, registry)
         recordSession(engine)
-        engine.emitRssiUpdate(rssi = -70, detectedDisplayId = "d0000001", timestampMs = 5_000)
-        assertEquals(5_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
+        engine.emitRssiUpdate(rssi = -70, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 5_000)
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 5_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
 
         coordinator.simulateSignalLost()
-        engine.emitRssiUpdate(rssi = -30, detectedDisplayId = "d0000001", timestampMs = 9_000)
-        assertEquals(5_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"), "SignalLost is frozen")
+        engine.emitRssiUpdate(rssi = -30, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 9_000)
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 5_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"), "SignalLost is frozen")
 
         coordinator.leaveEvent()
-        engine.emitRssiUpdate(rssi = -30, detectedDisplayId = "d0000001", timestampMs = 9_500)
+        engine.emitRssiUpdate(rssi = -30, detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 9_500)
         assertNull(coordinator.radarPeerLastHeardAtMillis("d0000001"), "Idle: no session, nothing heard")
     }
 
@@ -473,15 +473,15 @@ class EventJoinCoordinatorSigilPresenceTest {
         val registry = FakeNearbyEventRegistry()
         val coordinator = coordinator(engine, registry)
         joinPromotedVectorEvent(coordinator, engine, registry)
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", timestampMs = 9_000)
-        assertEquals(9_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 9_000)
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 9_000L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
 
         coordinator.leaveEvent()
         assertNull(coordinator.radarPeerLastHeardAtMillis("d0000001"))
         joinPromotedVectorEvent(coordinator, engine, registry)
         assertNull(coordinator.radarPeerLastHeardAtMillis("d0000001"), "nothing survives into the next session")
-        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", timestampMs = 9_100)
-        assertEquals(9_100L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
+        engine.emitDetection(enin = 1, rpid = "r1", detectedDisplayId = "d0000001", timestampMs = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 9_100)
+        assertEquals(NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + 9_100L, coordinator.radarPeerLastHeardAtMillis("d0000001"))
     }
 
     private fun TestScope.coordinator(
