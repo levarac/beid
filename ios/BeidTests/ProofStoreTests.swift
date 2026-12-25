@@ -1,7 +1,10 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BarnardCore
 import Combine
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Beid
 
@@ -73,6 +76,85 @@ final class ProofStoreTests: XCTestCase {
         XCTAssertNil(store.lastPersistenceError)
         XCTAssertEqual(ProofStore(fileURL: fileURL).proofs, [added] + expected)
       }
+    }
+  }
+
+  func testOpeningLeavingAndReopeningIncompleteDetailPreservesRecordAndBothArtifacts() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = "ProofStoreTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let proofURL = directory.appendingPathComponent("proofs.json")
+    let signatureURL = directory.appendingPathComponent("self-proofs.json")
+    let bindingURL = directory.appendingPathComponent("binding-records.json")
+    let code = "SAVED"
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
+    let proof = Proof(
+      eventName: "Saved session", date: date, peersVerified: 2, eventCode: code,
+      selfProofDiscardedForKeyChange: true, signingKeyChangeNoticeAcknowledged: true
+    )
+    // A discarded checkpoint must not erase an already saved signature for this record.
+    let signature = BarnardCoreRecoverableSignature(
+      r: [UInt8](repeating: 1, count: 32), s: [UInt8](repeating: 2, count: 32), v: 0
+    )
+    let eventKey = Data(repeating: 2, count: 33)
+    let ownerKey = Data(repeating: 3, count: 33)
+    let saved = SelfProofRecord(
+      proofId: proof.id, eventCode: code, eventIdHash: Data(repeating: 4, count: 32),
+      eventSigningPublicKey: eventKey, eninStart: 300, eninEnd: 400,
+      ownerPublicKey: ownerKey, signature: signature, signedAt: date
+    )
+    let binding = BindingRecord(
+      proofId: proof.id, eventCode: code, walletAddress: "0x" + String(repeating: "01", count: 20),
+      eventSigningPublicKey: eventKey, ownerPublicKey: ownerKey, chainId: 1,
+      nonce: Data(repeating: 5, count: 16), issuedAt: "2023-11-14T22:13:20Z",
+      walletSignatureHex: String(repeating: "06", count: 65), deviceSignature: signature
+    )
+    XCTAssertTrue(ProofStore(fileURL: proofURL).add(proof))
+    XCTAssertTrue(SelfProofStore(fileURL: signatureURL).add(saved))
+    XCTAssertTrue(BindingRecordStore(fileURL: bindingURL).add(binding))
+    let files = [proofURL, signatureURL, bindingURL]
+    let originalBytes = try files.map { try Data(contentsOf: $0) }
+
+    let proofs = ProofStore(fileURL: proofURL)
+    let sensing = SensingCoordinator(
+      loadingFromDirectory: directory, sensingCryptography: DeterministicSensingCryptography(),
+      ownerKeyRestorationAcknowledgementDefaults: defaults, proofStore: proofs
+    )
+    await sensing.waitForLedgerLoadToFinish()
+    let app = AppCoordinator(
+      proofStore: proofs, sensingCoordinator: sensing,
+      reportSubmissionStore: ReportSubmissionStore(fileURL: directory.appendingPathComponent("reports.json")),
+      reportProofLinkStore: ReportProofLinkStore(fileURL: directory.appendingPathComponent("links.json")),
+      registryClient: nil, userDefaults: defaults
+    )
+    let original = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .flatMap(\.windows).first { $0.isKeyWindow })
+    let window = UIWindow(windowScene: try XCTUnwrap(original.windowScene))
+    let navigation = UINavigationController(rootViewController: UIViewController())
+    window.rootViewController = navigation
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true; original.makeKeyAndVisible() }
+
+    for _ in 0..<2 {
+      let record = try XCTUnwrap(app.proofStore.proof(withId: proof.id))
+      XCTAssertEqual(record, proof)
+      XCTAssertEqual(sensing.selfProofRecord(forProofId: proof.id), saved)
+      XCTAssertEqual(sensing.bindingRecord(forProofId: proof.id), binding)
+      let opened = expectation(description: "Record detail appeared")
+      let closed = expectation(description: "Record detail disappeared")
+      let detail = UIHostingController(rootView: ItemDetailView(proof: record)
+        .environmentObject(app).onAppear { opened.fulfill() }.onDisappear { closed.fulfill() })
+      navigation.pushViewController(detail, animated: false)
+      await fulfillment(of: [opened], timeout: 5)
+      XCTAssertTrue(navigation.popViewController(animated: false) === detail)
+      await fulfillment(of: [closed], timeout: 5)
+      XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, originalBytes)
+      XCTAssertEqual(ProofStore(fileURL: proofURL).proof(withId: proof.id), proof)
+      XCTAssertEqual(SelfProofStore(fileURL: signatureURL).record(forProofId: proof.id), saved)
+      XCTAssertEqual(BindingRecordStore(fileURL: bindingURL).record(forProofId: proof.id), binding)
     }
   }
 
