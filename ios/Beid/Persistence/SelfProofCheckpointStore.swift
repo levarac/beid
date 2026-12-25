@@ -44,6 +44,25 @@ final class SelfProofCheckpointStore: ObservableObject {
     return dir.appendingPathComponent("self-proof-checkpoint.json")
   }
 
+  private var sessionDirectory: URL {
+    fileURL.deletingPathExtension().appendingPathExtension("sessions")
+  }
+
+  private func sessionFiles() throws -> [URL] {
+    try FileManager.default.contentsOfDirectory(at: sessionDirectory, includingPropertiesForKeys: nil)
+      .filter { $0.pathExtension == "json" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
+  }
+
+  /// A checkpoint is evidence of an earlier recording even if its contents cannot be read.
+  var hasCheckpointFiles: Bool {
+    if FileManager.default.fileExists(atPath: fileURL.path) { return true }
+    do {
+      return try !sessionFiles().isEmpty
+    } catch {
+      return FileManager.default.fileExists(atPath: sessionDirectory.path)
+    }
+  }
+
   /// Overwrites any prior in-progress checkpoint — each save
   /// holds the whole range observed so far, so this upserts rather than
   /// accumulates.
