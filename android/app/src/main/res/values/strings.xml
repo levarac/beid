@@ -112,7 +112,7 @@
     <!-- Card body line: the lookup succeeded and answered that this event is unknown to the registry. The app keeps checking in case it is registered while the beacon is still nearby. -->
     <string name="event_join_verification_not_registered">This event is not registered. Still checking.</string>
 
-    <!-- Peer first detected but not yet confirmed as a real event (below the confirm threshold). -->
+    <!-- State that the screen reader announces while a recording runs. -->
     <string name="event_join_status_recording">Sensing</string>
     <!-- "Signal lost" here is our own manual/simulated trigger, not a real Bluetooth radio outage. -->
     <string name="event_join_status_signal_lost">Signal lost — recording paused</string>
