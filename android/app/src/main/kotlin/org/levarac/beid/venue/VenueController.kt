@@ -41,8 +41,9 @@ internal data class VenueUiState(
     val isStarting: Boolean = false,
     // Means Barnard accepted a request, not confirmation that it is on air.
     val isBroadcasting: Boolean = false,
-    // The broadcast stopped at its pack's stop time and the controller resumes it by itself:
-    // a check runs, or the next one is planned.
+    // The broadcast stopped at its pack's stop time, or because the system clock was changed or the
+    // screen was hidden, and the controller resumes it by itself: a check runs, the next one is
+    // planned, or the screen's return starts one.
     val isInterrupted: Boolean = false,
     val message: VenueNotice? = null,
 )
@@ -52,19 +53,27 @@ internal class VenueController(
     private val importer: VenuePackImporter,
     private val radio: VenueRadio,
     private val scope: CoroutineScope,
-    private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-    private val expiry: VenueExpiryScheduler = VenueExpiryTimer(scope, nowSeconds),
+    private val clock: VenueClock = VenueClock(),
+    private val expiry: VenueExpiryScheduler = VenueExpiryTimer(scope, clock),
 ) {
     private val mutableState = MutableStateFlow(VenueUiState())
     val state: StateFlow<VenueUiState> = mutableState.asStateFlow()
     private var importJob: Job? = null
     // The link the operator entered while its pack is fetched and checked.
     private var importingLink: String? = null
+    // The link whose import a check cut off. It is imported again after the check.
+    private var interruptedImport: String? = null
     private var selectedLink: String? = null
     // The link whose pack the active radio request carries.
     private var broadcastLink: String? = null
     // What the last check of broadcastLink answered. It decides when the next one is.
     private var lastCheck: VenueImportOutcome = VenueImportOutcome.FetchFailed
+    // Nothing may start the radio or plan a check while this is true.
+    private var isHidden = false
+    // Hiding the screen cut off the first Start. Its return does that Start again.
+    private var startIsHeld = false
+    // Who gets the operator's answer to the permission request. Null while none is open.
+    private var permissionAnswer: ((Boolean) -> Unit)? = null
     private var operation = 0L
     private var disposed = false
 
@@ -127,12 +136,18 @@ internal class VenueController(
                 if (current.isInterrupted) planNextCheck()
                 return@launch
             }
-            radio.requestPermission { granted ->
+            requestPermission { granted ->
                 if (!isCurrent(request) || !mutableState.value.isStarting) return@requestPermission
                 when {
                     !granted -> mutableState.value = mutableState.value.copy(
                         isStarting = false, isInterrupted = false, message = VenueNotice.BLUETOOTH_PERMISSION,
                     )
+                    // The clock was changed, or the time passed, since the check.
+                    !result.pack.coversSecond(clock.nowSeconds()) -> {
+                        broadcastLink = link
+                        mutableState.value = mutableState.value.copy(pack = result.pack, pendingPack = null)
+                        interruptAndCheck()
+                    }
                     radio.start(result.pack.container) -> {
                         broadcastLink = link
                         broadcasting(result.pack, pendingPack = null)
@@ -154,48 +169,55 @@ internal class VenueController(
             pack = pack, pendingPack = pendingPack, isStarting = false,
             isBroadcasting = true, isInterrupted = false, message = null,
         )
-        // Last, because a stop time that has already come runs handleExpiry inside this call.
-        expiry.schedule(pack.stopAtUnixSeconds, ::handleExpiry)
+        // Last, because a stop time that has already come runs the task inside this call.
+        expiry.schedule(pack.stopAtUnixSeconds, ::interruptAndCheck)
     }
 
     /** Stops first, whatever else is under way, and only then asks for a pack that is valid now. */
-    private fun handleExpiry() {
+    private fun interruptAndCheck() {
         radio.stop()
         mutableState.value = mutableState.value.copy(isBroadcasting = false, isInterrupted = true)
         checkAgain()
     }
 
     /**
-     * Fetches the pack again from the link that was broadcasting and resumes only if it is valid now.
-     * A pending pack stays pending: only the operator's Start puts it on the radio.
+     * Decides from the pack that was broadcasting, without downloading it, and resumes only if it is
+     * valid now. A pending pack stays pending: only the operator's Start puts it on the radio.
+     *
+     * An answer for another time than now is not used. The check is then repeated once at once, and
+     * after that it counts as one that got no answer.
      */
-    private fun checkAgain() {
+    private fun checkAgain(isRepeated: Boolean = false) {
         val link = broadcastLink ?: return
-        val interruptedImport = importingLink
-        val request = nextOperation()
+        val pack = mutableState.value.pack ?: return
+        val request = cutOffForACheck()
         expiry.cancel()
+        val offset = clock.offsetMillis()
         // Another link can cut this check off. It then got no answer, like a fetch that failed.
         lastCheck = VenueImportOutcome.FetchFailed
-        mutableState.value = mutableState.value.copy(isImporting = true, isStarting = true, message = VenueNotice.EXPIRED)
+        // The screen's link event belongs to the link the operator chose last, so it stays.
+        mutableState.value = mutableState.value.copy(
+            isImporting = true, isStarting = true, message = periodNotice(),
+            importStage = VenueImportStage.CHECKING,
+        )
         importJob = scope.launch {
-            val result = importer.import(link) { progress ->
-                // The screen's link event belongs to the link the operator chose last, so it stays.
-                if (isCurrent(request)) mutableState.value = mutableState.value.copy(importStage = progress.stage)
-            }
+            val result = importer.recheck(link, pack)
             if (!isCurrent(request)) return@launch
+            if (clock.changedSince(offset)) return@launch dropAnswer(isRepeated)
             mutableState.value = mutableState.value.copy(isImporting = false)
             if (result !is VenueImportOutcome.Ready) {
                 lastCheck = result
+                mutableState.value = mutableState.value.copy(message = periodNotice() ?: result.notice())
                 planNextCheck()
                 interruptedImport?.let(::useLink)
                 return@launch
             }
-            radio.requestPermission { granted ->
+            requestPermission { granted ->
                 if (!isCurrent(request) || !mutableState.value.isStarting) return@requestPermission
                 when {
                     !granted -> endChecks(VenueNotice.BLUETOOTH_PERMISSION)
-                    // Also ends the cycle when the link still serves the pack that is over.
-                    nowSeconds() >= result.pack.stopAtUnixSeconds -> endChecks(VenueNotice.EXPIRED)
+                    clock.changedSince(offset) || !result.pack.coversSecond(clock.nowSeconds()) ->
+                        return@requestPermission dropAnswer(isRepeated)
                     radio.start(result.pack.container) ->
                         broadcasting(result.pack, pendingPack = mutableState.value.pendingPack)
                     else -> {
@@ -210,9 +232,24 @@ internal class VenueController(
         }
     }
 
+    private fun dropAnswer(isRepeated: Boolean) {
+        if (!isRepeated) return checkAgain(isRepeated = true)
+        mutableState.value = mutableState.value.copy(
+            isImporting = false, message = periodNotice() ?: VenueNotice.RECORD_UNAVAILABLE,
+        )
+        planNextCheck()
+        interruptedImport?.let(::useLink)
+    }
+
+    /** A broadcast can also stop inside its pack's period, and then this has nothing to say. */
+    private fun periodNotice(): VenueNotice? =
+        VenueNotice.EXPIRED.takeUnless { mutableState.value.pack?.coversSecond(clock.nowSeconds()) == true }
+
     /** Plans one check, or ends the checks. [venueRecheckWaitSeconds] decides which, and when it is. */
     private fun planNextCheck() {
-        val now = nowSeconds()
+        // shown() starts one at once.
+        if (isHidden) return
+        val now = clock.nowSeconds()
         val wait = venueRecheckWaitSeconds(
             blockCode = lastCheck.blockCode(),
             recheckAtUnixSeconds = (lastCheck as? VenueImportOutcome.NotReady)?.recheckAtUnixSeconds,
@@ -224,12 +261,40 @@ internal class VenueController(
             nowUnixSeconds = now,
         ) ?: return endChecks(mutableState.value.message)
         mutableState.value = mutableState.value.copy(isStarting = false)
-        expiry.schedule(now + wait, ::checkAgain)
+        expiry.schedule(now + wait) { checkAgain() }
     }
 
     private fun endChecks(message: VenueNotice?) {
         expiry.cancel()
         mutableState.value = mutableState.value.copy(isStarting = false, isInterrupted = false, message = message)
+    }
+
+    /**
+     * Stops the radio, because Android can hold the app back while its screen is hidden, and with it
+     * the timer that ends the broadcast. Loading a link goes on: it never starts the radio.
+     */
+    fun hidden() {
+        if (disposed || isHidden) return
+        isHidden = true
+        val current = mutableState.value
+        val wasOnAir = current.isBroadcasting || current.isInterrupted
+        if (!wasOnAir && !current.isStarting) return
+        radio.stop()
+        expiry.cancel()
+        // A Start or a check under way could still start the radio.
+        if (current.isStarting) cutOffForACheck()
+        startIsHeld = !wasOnAir
+        mutableState.value = current.copy(
+            isImporting = current.isImporting && !current.isStarting, isStarting = false,
+            isBroadcasting = false, isInterrupted = wasOnAir,
+        )
+    }
+
+    /** Checks at once what [hidden] stopped. After Stop, or before any Start, there is nothing to check. */
+    fun shown() {
+        if (disposed || !isHidden) return
+        isHidden = false
+        if (mutableState.value.isInterrupted) checkAgain() else if (startIsHeld) start()
     }
 
     fun stop() {
@@ -266,7 +331,30 @@ internal class VenueController(
         operation++
         importJob?.cancel()
         importingLink = null
+        interruptedImport = null
+        startIsHeld = false
         return operation
+    }
+
+    /** Like [nextOperation], but remembers the link whose import this cuts off. */
+    private fun cutOffForACheck(): Long {
+        val link = importingLink ?: interruptedImport
+        return nextOperation().also { interruptedImport = link }
+    }
+
+    /**
+     * Barnard refuses a second request while the operator has not answered the first, so a later
+     * Start or check only takes over the answer.
+     */
+    private fun requestPermission(completion: (Boolean) -> Unit) {
+        val isAsked = permissionAnswer != null
+        permissionAnswer = completion
+        if (isAsked) return
+        radio.requestPermission { granted ->
+            val answer = permissionAnswer
+            permissionAnswer = null
+            answer?.invoke(granted)
+        }
     }
 
     private fun isCurrent(request: Long): Boolean = !disposed && operation == request

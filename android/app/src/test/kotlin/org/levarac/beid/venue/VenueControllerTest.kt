@@ -21,7 +21,7 @@ class VenueControllerTest {
         val scope = TestScope(dispatcher)
         val radio = FakeRadio()
         var outcome: VenueImportOutcome = VenueImportOutcome.Ready(pack())
-        val controller = VenueController(VenuePackImporter { outcome }, radio, scope, expiry = VenueTestExpiry())
+        val controller = VenueController(VenuePackImporter { outcome }, radio, scope, clock = venueTestClock(), expiry = VenueTestExpiry())
 
         controller.useLink("https://example.test/#valid")
         scope.advanceUntilIdle()
@@ -43,7 +43,7 @@ class VenueControllerTest {
         val dispatcher = StandardTestDispatcher()
         val scope = TestScope(dispatcher)
         val radio = FakeRadio()
-        val controller = VenueController(VenuePackImporter { VenueImportOutcome.Ready(pack()) }, radio, scope, expiry = VenueTestExpiry())
+        val controller = VenueController(VenuePackImporter { VenueImportOutcome.Ready(pack()) }, radio, scope, clock = venueTestClock(), expiry = VenueTestExpiry())
 
         controller.useLink("https://example.test/#valid")
         scope.advanceUntilIdle()
@@ -63,7 +63,7 @@ class VenueControllerTest {
         val scope = TestScope(dispatcher)
         val radio = FakeRadio()
         val packs = mapOf(LINK_A to pack("0a"), LINK_B to pack("0b"))
-        val controller = VenueController(VenuePackImporter { VenueImportOutcome.Ready(packs.getValue(it)) }, radio, scope, expiry = VenueTestExpiry())
+        val controller = VenueController(VenuePackImporter { VenueImportOutcome.Ready(packs.getValue(it)) }, radio, scope, clock = venueTestClock(), expiry = VenueTestExpiry())
 
         controller.useLink(LINK_A)
         scope.advanceUntilIdle()
@@ -99,6 +99,7 @@ class VenueControllerTest {
             },
             radio,
             scope,
+            clock = venueTestClock(),
             expiry = VenueTestExpiry(),
         )
 
@@ -167,19 +168,29 @@ class VenueControllerTest {
     }
 
     @Test
-    fun startWithAStopTimeThatHasComeStopsAtOnce() {
-        for (stopAt in listOf(1_000L, 999L)) {
+    fun startWithAPackThatDoesNotCoverNowStaysOffTheRadioAndChecksAgain() {
+        val packs = listOf(
+            pack("0a", stopAt = 1_000),
+            pack("0a", stopAt = 999),
+            pack("0a", startAt = 1_001, stopAt = 1_301),
+        )
+        for (notNow in packs) {
             val setup = ExpirySetup()
-            setup.broadcast(LINK_A, pack("0a", stopAt = stopAt))
+            setup.broadcast(LINK_A, notNow)
 
-            assertEquals(1, setup.radio.startCalls)
+            assertEquals(0, setup.radio.startCalls)
             assertEquals(1, setup.radio.stopCalls)
             assertFalse(setup.state.isBroadcasting)
             assertFalse(setup.state.isStarting)
             assertEquals(VenueNotice.EXPIRED, setup.state.message)
-            // Checked link, start, and one new fetch: a pack that is over is not tried in a loop.
-            assertEquals(listOf(LINK_A, LINK_A, LINK_A), setup.imported)
-            assertNull(setup.expiry.armedFor)
+            // Checked link, start, one check and its one repetition: such a pack is not tried in a loop.
+            assertEquals(List(4) { LINK_A }, setup.imported)
+            assertEquals(1_030L, setup.expiry.armedFor)
+
+            setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0a", stopAt = 1_300))
+            setup.expiry.advanceTo(1_030)
+            setup.scope.advanceUntilIdle()
+            assertTrue(setup.state.isBroadcasting)
         }
     }
 
@@ -211,7 +222,7 @@ class VenueControllerTest {
     }
 
     @Test
-    fun packThatEndsBeforePermissionIsGrantedIsNotResumed() {
+    fun packThatEndsBeforePermissionIsGrantedIsCheckedAgainInsteadOfResumed() {
         val setup = ExpirySetup()
         setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
         setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0c", stopAt = 1_600))
@@ -220,12 +231,16 @@ class VenueControllerTest {
         setup.scope.advanceUntilIdle()
 
         setup.expiry.advanceTo(1_600)
+        setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0d", stopAt = 1_900))
         setup.radio.permission!!(true)
-
         assertEquals(1, setup.radio.startCalls)
         assertFalse(setup.state.isBroadcasting)
-        assertFalse(setup.state.isStarting)
         assertEquals(VenueNotice.EXPIRED, setup.state.message)
+
+        setup.radio.deferPermission = false
+        setup.scope.advanceUntilIdle()
+        assertEquals(listOf<Byte>(0x0a, 0x0d), setup.radio.containers.map { it.single() })
+        assertEquals(1_900L, setup.expiry.armedFor)
     }
 
     @Test
@@ -349,7 +364,7 @@ class VenueControllerTest {
         setup.outcomes[LINK_B] = VenueImportOutcome.Ready(pack("0b", stopAt = 9_000))
         setup.controller.useLink(LINK_B)
 
-        // LINK_A still serves the pack that has just ended.
+        setup.outcomes[LINK_A] = VenueImportOutcome.NotReady("expired")
         setup.expiry.advanceTo(1_300)
         setup.scope.advanceUntilIdle()
 
@@ -364,6 +379,7 @@ class VenueControllerTest {
         setup.outcomes[LINK_B] = VenueImportOutcome.LinkUnreadable
         setup.controller.useLink(LINK_B)
         setup.scope.advanceUntilIdle()
+        setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0c", stopAt = 1_600))
 
         setup.expiry.advanceTo(1_300)
         setup.scope.advanceUntilIdle()
@@ -860,7 +876,8 @@ class VenueControllerTest {
         val radio = FakeRadio()
         var outcome: VenueImportOutcome = VenueImportOutcome.Ready(pack("0a", stopAt = 60))
         val controller = VenueController(
-            VenuePackImporter { outcome }, radio, scope, nowSeconds = { scope.testScheduler.currentTime / 1_000 },
+            VenuePackImporter { outcome }, radio, scope,
+            VenueClock({ scope.testScheduler.currentTime }, { scope.testScheduler.currentTime }),
         )
         controller.useLink(LINK_A)
         scope.runCurrent()
@@ -879,6 +896,499 @@ class VenueControllerTest {
         assertEquals(VenueNotice.EXPIRED, controller.state.value.message)
     }
 
+    /** The production timer runs here. Ten minutes are what the clock goes back in both tests. */
+    @Test
+    fun clockSetBackDuringABroadcastStopsTheRadioAndChecksThePackWithinASecond() {
+        val setup = RealTimerSetup()
+        setup.pass(100)
+        setup.clockSetBy = -600
+
+        setup.outcome = VenueImportOutcome.Ready(pack("0b", startAt = 300, stopAt = 600))
+        setup.pass(1)
+
+        assertEquals(1, setup.radio.stopCalls)
+        assertEquals(listOf<Byte>(0x0a, 0x0b), setup.radio.containers.map { it.single() })
+        assertTrue(setup.state.isBroadcasting)
+        assertEquals("0b".repeat(32), setup.state.pack?.eventIdHex)
+
+        // The new stop time counts from the new clock, which shows 401 seconds here.
+        setup.outcome = VenueImportOutcome.NotReady("noCurrentEnvelope")
+        setup.pass(198)
+        assertEquals(1, setup.radio.stopCalls)
+        setup.pass(1)
+        assertEquals(2, setup.radio.stopCalls)
+        assertFalse(setup.state.isBroadcasting)
+    }
+
+    @Test
+    fun clockSetBackWhileACheckIsPlannedRunsTheCheckWithinASecond() {
+        for (answer in listOf(VenueImportOutcome.FetchFailed, VenueImportOutcome.NotReady("notStarted", 1_500))) {
+            val setup = RealTimerSetup()
+            setup.outcome = answer
+            setup.pass(300)
+            assertTrue(setup.state.isInterrupted, "$answer")
+            setup.pass(10)
+            val checks = setup.checks
+
+            setup.clockSetBy = -600
+            setup.outcome = VenueImportOutcome.Ready(pack("0b", startAt = 600, stopAt = 900))
+            setup.pass(1)
+
+            assertEquals(checks + 1, setup.checks, "$answer")
+            assertTrue(setup.state.isBroadcasting, "$answer")
+        }
+    }
+
+    @Test
+    fun clockSetBackDuringACheckDropsItsAnswerAndChecksOnceMore() {
+        for (waitsForPermission in listOf(false, true)) {
+            val setup = ExpirySetup()
+            setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+            setup.checkAnswers += {
+                if (!waitsForPermission) setup.expiry.setClock(700)
+                VenueImportOutcome.Ready(pack("0c", startAt = 1_300, stopAt = 1_600))
+            }
+            setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0d", startAt = 600, stopAt = 900))
+            setup.radio.deferPermission = waitsForPermission
+            setup.imported.clear()
+            setup.expiry.advanceTo(1_300)
+            setup.scope.advanceUntilIdle()
+            if (waitsForPermission) {
+                setup.expiry.setClock(700)
+                setup.radio.deferPermission = false
+                setup.radio.permission!!(true)
+                setup.scope.advanceUntilIdle()
+            }
+
+            assertEquals(listOf(LINK_A, LINK_A), setup.imported)
+            assertEquals(listOf<Byte>(0x0a, 0x0d), setup.radio.containers.map { it.single() })
+            assertEquals(900L, setup.expiry.armedFor)
+        }
+    }
+
+    /** With the wrong clock the event looked over, which would have ended the checks. */
+    @Test
+    fun refusalForAClockThatIsPutRightDuringTheCheckDoesNotEndTheBroadcast() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.checkAnswers += { setup.expiry.setClock(1_010); VenueImportOutcome.NotReady("expired") }
+
+        setup.expiry.setClock(200_000)
+        setup.scope.advanceUntilIdle()
+
+        assertTrue(setup.state.isBroadcasting)
+        assertEquals(1_300L, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun clockThatChangesDuringBothAnswersLeavesOneCheckPlannedAndTheOtherLinkImported() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.outcomes[LINK_B] = VenueImportOutcome.Ready(pack("0b", stopAt = 9_000))
+        setup.controller.useLink(LINK_B)
+        setup.checkAnswers += { setup.expiry.setClock(700); setup.outcomes.getValue(LINK_A) }
+        setup.checkAnswers += { setup.expiry.setClock(500); setup.outcomes.getValue(LINK_A) }
+        setup.imported.clear()
+
+        setup.expiry.advanceTo(1_300)
+        setup.scope.advanceUntilIdle()
+
+        assertEquals(listOf(LINK_A, LINK_A, LINK_B), setup.imported)
+        assertEquals(1, setup.radio.startCalls)
+        assertFalse(setup.state.isBroadcasting)
+        assertFalse(setup.state.isStarting)
+        assertFalse(setup.state.isImporting)
+        assertTrue(setup.state.isInterrupted)
+        assertEquals("0b".repeat(32), setup.state.pendingPack?.eventIdHex)
+        assertEquals(530L, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun clockSetBackWhileTheStartWaitsForPermissionKeepsAPackOfALaterPeriodOffTheRadio() {
+        val setup = ExpirySetup()
+        setup.radio.deferPermission = true
+        setup.broadcast(LINK_A, pack("0a", startAt = 900, stopAt = 1_200))
+
+        setup.expiry.setClock(400)
+        setup.radio.deferPermission = false
+        setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0c", startAt = 300, stopAt = 600))
+        setup.radio.permission!!(true)
+        setup.scope.advanceUntilIdle()
+
+        assertEquals(listOf<Byte>(0x0c), setup.radio.containers.map { it.single() })
+        assertTrue(setup.state.isBroadcasting)
+        assertEquals(600L, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun clockChangedAfterStopOrDisposeDoesNothing() {
+        for (end in listOf(VenueController::stop, VenueController::dispose)) {
+            for (interrupted in listOf(false, true)) {
+                val setup = RealTimerSetup()
+                if (interrupted) {
+                    setup.outcome = VenueImportOutcome.FetchFailed
+                    setup.pass(300)
+                }
+                end(setup.controller)
+                val (checks, stops) = setup.checks to setup.radio.stopCalls
+
+                setup.clockSetBy = -600
+                setup.pass(3_600)
+
+                assertEquals(checks, setup.checks)
+                assertEquals(1, setup.radio.startCalls)
+                assertEquals(stops, setup.radio.stopCalls)
+                assertEquals(VenueNotice.STOPPED, setup.state.message)
+            }
+        }
+    }
+
+    @Test
+    fun clockChangedWhileACheckWaitsForPermissionRepeatsTheCheckAlsoWithinThePeriod() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.radio.deferPermission = true
+        setup.failAtTheStopTime(VenueImportOutcome.Ready(pack("0a", startAt = 1_300, stopAt = 1_600)))
+        setup.imported.clear()
+
+        setup.expiry.setClock(1_400)
+        setup.radio.permission!!(true)
+        assertEquals(1, setup.radio.startCalls)
+        setup.scope.advanceUntilIdle()
+        assertEquals(listOf(LINK_A), setup.imported)
+
+        setup.radio.permission!!(true)
+        assertEquals(2, setup.radio.startCalls)
+        assertTrue(setup.state.isBroadcasting)
+    }
+
+    @Test
+    fun stopTimeThatPassesWhileTheScreenIsHiddenStartsNothingUntilTheReturn() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.imported.clear()
+
+        setup.controller.hidden()
+        assertEquals(1, setup.radio.stopCalls)
+        assertFalse(setup.state.isBroadcasting)
+        setup.expiry.advanceTo(1_400)
+        setup.scope.advanceUntilIdle()
+        assertEquals(emptyList(), setup.imported)
+        assertEquals(1, setup.radio.startCalls)
+
+        setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0c", startAt = 1_300, stopAt = 1_600))
+        setup.controller.shown()
+        setup.scope.advanceUntilIdle()
+        assertEquals(listOf(LINK_A), setup.imported)
+        assertTrue(setup.state.isBroadcasting)
+        assertEquals(12, setup.radio.containers.last().single())
+        assertEquals(1_600, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun returnWithinThePeriodResumesWithoutSayingThatThePeriodEnded() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.controller.hidden()
+        setup.expiry.advanceTo(1_100)
+
+        setup.controller.shown()
+        assertNull(setup.state.message)
+        assertTrue(setup.state.isImporting)
+        setup.scope.advanceUntilIdle()
+
+        assertTrue(setup.state.isBroadcasting)
+        assertEquals(1_300, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun failedCheckWithinThePeriodSaysWhyInsteadOfThatThePeriodEnded() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.controller.hidden()
+        setup.outcomes[LINK_A] = VenueImportOutcome.VerificationFailed
+
+        setup.controller.shown()
+        setup.scope.advanceUntilIdle()
+
+        assertFalse(setup.state.isBroadcasting)
+        assertTrue(setup.state.isInterrupted)
+        assertEquals(VenueNotice.VERIFICATION_FAILED, setup.state.message)
+        assertEquals(1_030, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun plannedCheckWaitsForTheReturnToTheScreen() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.failAtTheStopTime(VenueImportOutcome.VerificationFailed)
+        assertEquals(1_330, setup.expiry.armedFor)
+        setup.imported.clear()
+
+        setup.controller.hidden()
+        setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0a", startAt = 1_300, stopAt = 1_600))
+        setup.expiry.advanceTo(1_350)
+        setup.scope.advanceUntilIdle()
+        assertEquals(emptyList(), setup.imported)
+        assertEquals(1, setup.radio.startCalls)
+
+        setup.controller.shown()
+        setup.scope.advanceUntilIdle()
+        assertEquals(listOf(LINK_A), setup.imported)
+        assertTrue(setup.state.isBroadcasting)
+        assertEquals(1_600, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun answerThatComesWhileTheScreenIsHiddenDoesNotStartTheRadio() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0a", startAt = 1_300, stopAt = 1_600))
+        val check = CompletableDeferred<Unit>().also { setup.waits[LINK_A] = it }
+        setup.expiry.advanceTo(1_300)
+        setup.scope.advanceUntilIdle()
+        setup.imported.clear()
+
+        setup.controller.hidden()
+        check.complete(Unit)
+        setup.scope.advanceUntilIdle()
+        assertEquals(1, setup.radio.startCalls)
+        assertNull(setup.expiry.armedFor)
+
+        setup.controller.shown()
+        setup.scope.advanceUntilIdle()
+        assertEquals(listOf(LINK_A), setup.imported)
+        assertTrue(setup.state.isBroadcasting)
+        assertEquals(1_600, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun checkCutOffByTheHiddenScreenIsNotRepeatedWhenTheClockChanges() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        val check = CompletableDeferred<Unit>().also { setup.waits[LINK_A] = it }
+        setup.expiry.advanceTo(1_300)
+        setup.scope.advanceUntilIdle()
+        setup.imported.clear()
+
+        setup.controller.hidden()
+        setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0c", startAt = 600, stopAt = 900))
+        setup.expiry.setClock(700)
+        check.complete(Unit)
+        setup.scope.advanceUntilIdle()
+
+        assertEquals(emptyList(), setup.imported)
+        assertEquals(1, setup.radio.startCalls)
+        assertFalse(setup.state.isBroadcasting)
+    }
+
+    @Test
+    fun returnWithAPackThatIsNotValidLeavesTheRadioStopped() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300, validUntil = 2_000))
+        setup.controller.hidden()
+        setup.expiry.advanceTo(2_100)
+        setup.outcomes[LINK_A] = VenueImportOutcome.NotReady("expired")
+
+        setup.controller.shown()
+        setup.scope.advanceUntilIdle()
+
+        assertEquals(1, setup.radio.startCalls)
+        assertFalse(setup.state.isBroadcasting)
+        assertFalse(setup.state.isInterrupted)
+        assertEquals(VenueNotice.EXPIRED, setup.state.message)
+        assertNull(setup.expiry.armedFor)
+    }
+
+    @Test
+    fun returnToTheScreenAfterStopOrBeforeStartDoesNothing() {
+        val setup = ExpirySetup()
+        setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0a", stopAt = 1_300))
+        setup.controller.useLink(LINK_A)
+        setup.scope.advanceUntilIdle()
+        setup.imported.clear()
+        fun hideAndReturn() {
+            setup.controller.hidden()
+            setup.controller.shown()
+            setup.scope.advanceUntilIdle()
+        }
+
+        hideAndReturn()
+        assertEquals(0, setup.radio.startCalls)
+        assertEquals(VenueNotice.CHECKED, setup.state.message)
+        assertEquals(emptyList(), setup.imported)
+
+        setup.controller.start()
+        setup.scope.advanceUntilIdle()
+        setup.controller.stop()
+        setup.imported.clear()
+        hideAndReturn()
+        assertEquals(1, setup.radio.startCalls)
+        assertEquals(VenueNotice.STOPPED, setup.state.message)
+        assertEquals(emptyList(), setup.imported)
+    }
+
+    @Test
+    fun checksThatHaveEndedDoNotBeginAgainOnTheReturn() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.radio.startResult = false
+        setup.failAtTheStopTime(VenueImportOutcome.Ready(pack("0a", startAt = 1_300, stopAt = 1_600)))
+        assertEquals(VenueNotice.RADIO_FAILED, setup.state.message)
+        setup.imported.clear()
+
+        setup.controller.hidden()
+        setup.controller.shown()
+        setup.scope.advanceUntilIdle()
+
+        assertEquals(emptyList(), setup.imported)
+        assertEquals(VenueNotice.RADIO_FAILED, setup.state.message)
+    }
+
+    @Test
+    fun startThatTheHiddenScreenCutsOffGoesOnAtTheReturn() {
+        val setup = ExpirySetup()
+        setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0a", stopAt = 1_300))
+        setup.controller.useLink(LINK_A)
+        setup.scope.advanceUntilIdle()
+        val check = CompletableDeferred<Unit>().also { setup.waits[LINK_A] = it }
+        setup.controller.start()
+        setup.scope.advanceUntilIdle()
+
+        setup.controller.hidden()
+        check.complete(Unit)
+        setup.scope.advanceUntilIdle()
+        assertEquals(0, setup.radio.startCalls)
+        assertFalse(setup.state.isInterrupted)
+
+        setup.controller.shown()
+        setup.scope.advanceUntilIdle()
+        assertEquals(1, setup.radio.startCalls)
+        assertTrue(setup.state.isBroadcasting)
+    }
+
+    @Test
+    fun permissionAnswerThatComesWhileTheScreenIsHiddenDoesNotStartTheRadio() {
+        val setup = ExpirySetup()
+        setup.radio.deferPermission = true
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+
+        setup.controller.hidden()
+        setup.radio.permission!!(true)
+        setup.scope.advanceUntilIdle()
+
+        assertEquals(0, setup.radio.startCalls)
+        assertFalse(setup.state.isBroadcasting)
+    }
+
+    @Test
+    fun screenHiddenDuringThePermissionDialogAsksOnlyOnceAndStartsAfterTheAnswer() {
+        val setup = ExpirySetup()
+        setup.radio.deferPermission = true
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        assertEquals(1, setup.radio.permissionRequests)
+
+        setup.controller.hidden()
+        setup.controller.shown()
+        setup.scope.advanceUntilIdle()
+        assertEquals(1, setup.radio.permissionRequests)
+        assertEquals(0, setup.radio.startCalls)
+
+        setup.radio.permission!!(true)
+        assertEquals(1, setup.radio.startCalls)
+        assertTrue(setup.state.isBroadcasting)
+    }
+
+    @Test
+    fun linkBeingImportedWhenTheScreenIsHiddenIsNotLost() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.outcomes[LINK_B] = VenueImportOutcome.Ready(pack("0b", stopAt = 1_300))
+        setup.waits[LINK_B] = CompletableDeferred()
+        setup.controller.useLink(LINK_B)
+        setup.scope.advanceUntilIdle()
+
+        setup.controller.hidden()
+        setup.controller.shown()
+        // The check cuts the import off, and hiding the screen again cuts off the check.
+        setup.controller.hidden()
+        setup.waits.getValue(LINK_B).complete(Unit)
+        setup.controller.shown()
+        setup.scope.advanceUntilIdle()
+
+        assertTrue(setup.state.isBroadcasting)
+        assertEquals("0a".repeat(32), setup.state.pack?.eventIdHex)
+        assertEquals("0b".repeat(32), setup.state.pendingPack?.eventIdHex)
+    }
+
+    @Test
+    fun importThatEndsWhileTheScreenIsHiddenPlansNoCheck() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
+        setup.outcomes[LINK_B] = VenueImportOutcome.Ready(pack("0b", stopAt = 1_300))
+        setup.waits[LINK_B] = CompletableDeferred()
+        setup.controller.useLink(LINK_B)
+        setup.scope.advanceUntilIdle()
+
+        setup.controller.hidden()
+        setup.waits.getValue(LINK_B).complete(Unit)
+        setup.scope.advanceUntilIdle()
+
+        assertEquals("0b".repeat(32), setup.state.pendingPack?.eventIdHex)
+        assertNull(setup.expiry.armedFor)
+        assertEquals(1, setup.radio.startCalls)
+        assertTrue(setup.state.isInterrupted)
+    }
+
+    @Test
+    fun clockChangedWhileTheScreenIsHiddenCountsAtTheReturn() {
+        val setup = ExpirySetup()
+        setup.broadcast(LINK_A, pack("0a", startAt = 900, stopAt = 1_300))
+        setup.controller.hidden()
+        setup.imported.clear()
+        setup.outcomes[LINK_A] = VenueImportOutcome.NotReady("notStarted", recheckAtUnixSeconds = 900)
+
+        setup.expiry.setClock(500)
+        setup.scope.advanceUntilIdle()
+        assertEquals(emptyList(), setup.imported)
+        assertEquals(1, setup.radio.stopCalls)
+
+        setup.controller.shown()
+        setup.scope.advanceUntilIdle()
+        assertEquals(listOf(LINK_A), setup.imported)
+        assertFalse(setup.state.isBroadcasting)
+        assertEquals(900, setup.expiry.armedFor)
+    }
+
+    /** Broadcasts a pack for the seconds from 900 to 1,200, starting at 900, with the timer of the app. */
+    private inner class RealTimerSetup {
+        private val scope = TestScope(StandardTestDispatcher())
+        val radio = FakeRadio()
+        var outcome: VenueImportOutcome = VenueImportOutcome.Ready(pack("0a", startAt = 900, stopAt = 1_200))
+        var checks = 0
+        var clockSetBy = 0L
+        val controller = VenueController(
+            VenuePackImporter { checks++; outcome }, radio, scope,
+            VenueClock(
+                wallMillis = { (900 + clockSetBy) * 1_000 + scope.testScheduler.currentTime },
+                sinceBootMillis = { scope.testScheduler.currentTime },
+            ),
+        )
+        val state get() = controller.state.value
+
+        init {
+            controller.useLink(LINK_A)
+            scope.runCurrent()
+            controller.start()
+            scope.runCurrent()
+        }
+
+        fun pass(seconds: Long) {
+            scope.advanceTimeBy(seconds * 1_000)
+            scope.runCurrent()
+        }
+    }
+
     /** Starts at 1,000 seconds and answers each link with its entry in [outcomes]. */
     private inner class ExpirySetup {
         val scope = TestScope(StandardTestDispatcher())
@@ -888,6 +1398,8 @@ class VenueControllerTest {
         val imported = mutableListOf<String>()
         /** An import of a link in this map ends when the test completes its entry. */
         val waits = mutableMapOf<String, CompletableDeferred<Unit>>()
+        /** Answers for the next checks after the start. Without one a check gets the entry in [outcomes]. */
+        val checkAnswers = ArrayDeque<() -> VenueImportOutcome>()
         private val importer = object : VenuePackImporter {
             override suspend fun import(link: String) = import(link) {}
             override suspend fun import(link: String, onProgress: (VenueImportProgress) -> Unit): VenueImportOutcome {
@@ -897,12 +1409,17 @@ class VenueControllerTest {
                 waits[link]?.await()
                 return outcomes.getValue(link)
             }
+            override suspend fun recheck(link: String, pack: VenuePack): VenueImportOutcome {
+                val answer = checkAnswers.removeFirstOrNull() ?: return import(link)
+                imported += link
+                return answer()
+            }
         }
         val controller = VenueController(
             importer,
             radio,
             scope,
-            nowSeconds = { expiry.now },
+            clock = expiry.clock,
             expiry = expiry,
         )
         val state get() = controller.state.value
@@ -924,7 +1441,7 @@ class VenueControllerTest {
             val check = CompletableDeferred<Unit>().also { waits[LINK_A] = it }
             expiry.advanceTo(1_300)
             scope.advanceUntilIdle()
-            expiry.now = to
+            expiry.setClock(to)
             check.complete(Unit)
             scope.advanceUntilIdle()
         }
@@ -938,8 +1455,11 @@ class VenueControllerTest {
         }
     }
 
-    private fun pack(id: String = "03", stopAt: Long = 2, validUntil: Long = 100_000) =
-        VenuePack(id.repeat(32), "Example Event", 1, validUntil, byteArrayOf(id.toInt(16).toByte()), stopAt)
+    private fun pack(id: String = "03", stopAt: Long = 1_790_294_700, validUntil: Long = 100_000, startAt: Long = 0) =
+        VenuePack(
+            id.repeat(32), "Example Event", 1, validUntil, byteArrayOf(id.toInt(16).toByte()),
+            startAtUnixSeconds = startAt, stopAtUnixSeconds = stopAt, bundle = byteArrayOf(),
+        )
 
     private companion object {
         const val LINK_A = "https://example.test/#a"
@@ -952,8 +1472,10 @@ class VenueControllerTest {
         var startResult = true
         var deferPermission = false
         var permission: ((Boolean) -> Unit)? = null
+        var permissionRequests = 0
         val containers = mutableListOf<ByteArray>()
         override fun requestPermission(completion: (Boolean) -> Unit) {
+            permissionRequests++
             if (deferPermission) permission = completion else completion(true)
         }
         override fun start(container: ByteArray): Boolean { startCalls++; containers += container; return startResult }

@@ -346,6 +346,113 @@ final class RecordingBindingSheetUITests: XCTestCase {
     XCTAssertFalse(app.staticTexts["Stay nearby. Keep the app open."].exists)
   }
 
+  /// The opening ends on its own with the saved Record. Done returns to Now,
+  /// where the same session is still sensing and can be stopped.
+  func testOpeningEndsWithTheSavedRecordWhileSensingGoesOn() {
+    app.launchArguments = [
+      "-beid-ui-test", "-beid-threshold-override", "1",
+      "-beid-sensing-arrival", "-beid-sensing-finish-after", "20"
+    ]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.buttons["home.demo.join"].assertHittable()
+    app.buttons["home.demo.join"].tap()
+
+    arrivalTitle("Record created").assertExists()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    keepScreenshot("opening-record-created")
+    XCTAssertFalse(app.buttons["scan.arrival.done"].exists)
+    XCTAssertFalse(app.staticTexts["ELAPSED"].exists)
+
+    let done = app.buttons["scan.arrival.done"]
+    done.assertHittable()
+    arrivalTitle("Record saved").assertExists()
+    XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
+    keepScreenshot("opening-record-saved")
+    done.tap()
+
+    let mark = app.descendants(matching: .any)["home.record-created"]
+    mark.assertExists()
+    XCTAssertEqual(mark.label, "Record saved. Still sensing. Keep beid open to keep adding nearby devices.")
+    let stop = app.buttons["home.stop-sensing"]
+    stop.scrollToHittable(in: app)
+    keepScreenshot("now-record-saved")
+    stop.tap()
+    let alert = app.alerts["Stop sensing?"]
+    alert.assertExists()
+    alert.buttons["Cancel"].tap()
+    // After Done the same screen shows the live details.
+    app.staticTexts["ELAPSED"].assertExists()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    XCTAssertFalse(app.staticTexts["scan.arrival.title"].exists)
+  }
+
+  /// The Record stays saved while Bluetooth is off, but nothing is sensed.
+  func testNowDoesNotSayStillSensingWhileBluetoothIsOff() {
+    reachRecording(extraArguments: [
+      "-beid-bluetooth-off-while-recording", "-beid-sensing-finish-after", "1"
+    ])
+    app.navigationBars.buttons.firstMatch.tap()
+    app.staticTexts["SENSING PAUSED"].assertExists()
+    let saved = app.descendants(matching: .any).matching(NSPredicate(
+      format: "identifier == %@ AND label BEGINSWITH[c] %@", "home.record-created", "Record saved")).firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 30))
+    XCTAssertEqual(saved.label, "Record saved")
+    keepScreenshot("now-record-saved-bluetooth-off")
+  }
+
+  func testOpeningCanBeReadInFullAtTheLargestTextSize() {
+    app.launchArguments = [
+      "-beid-ui-test", "-beid-threshold-override", "1",
+      "-beid-sensing-arrival", "-beid-sensing-finish-after", "40",
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].scrollToHittable(in: app)
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.buttons["home.demo.join"].scrollToHittable(in: app)
+    app.buttons["home.demo.join"].tap()
+
+    let body = app.staticTexts["scan.arrival.body"]
+    arrivalTitle("Record created").assertExists()
+    keepScreenshot("opening-record-created-largest-text")
+    assertEnds(body, above: app.buttons["scan.stop-sensing"])
+
+    let done = app.buttons["scan.arrival.done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 60))
+    arrivalTitle("Record saved").assertExists()
+    keepScreenshot("opening-record-saved-largest-text")
+    assertEnds(body, above: done)
+    keepScreenshot("opening-record-saved-largest-text-end")
+    done.tap()
+    app.descendants(matching: .any)["home.record-created"].assertExists()
+  }
+
+  /// Scrolls to the last line of a text and checks that the button below the
+  /// scroll view does not cover it.
+  private func assertEnds(_ text: XCUIElement, above button: XCUIElement) {
+    for _ in 0..<5 where text.frame.maxY > button.frame.minY { app.swipeUp() }
+    XCTAssertLessThanOrEqual(text.frame.maxY, button.frame.minY)
+    button.assertHittable()
+  }
+
+  private func keepScreenshot(_ name: String) {
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = name
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
+  private func arrivalTitle(_ label: String) -> XCUIElement {
+    app.staticTexts.matching(NSPredicate(
+      format: "identifier == %@ AND label == %@", "scan.arrival.title", label)).firstMatch
+  }
+
   private func reachRecording(extraArguments: [String] = []) {
     app.launchArguments = ["-beid-ui-test", "-beid-threshold-override", "1"] + extraArguments
     app.launchBeid()

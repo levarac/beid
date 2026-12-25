@@ -784,3 +784,141 @@ final class JoinGateRefusalReasonTests: XCTestCase {
     )
   }
 }
+
+/// The iOS half of `golden/event-join-outcomes-v1.json` (beid#517). Android runs
+/// the same cases in `EventJoinOutcomesGoldenVectorTest`.
+///
+/// Each case holds an entered event code and the registry's answers. The test
+/// enters the code through the method that the scan flow's code entry calls,
+/// and lets the real `AppCoordinator` and `SensingCoordinator` decide. It then
+/// compares what this app ends up with: the event the radio is told to join, or
+/// the reason the sensing screen shows, and whether the first detected device
+/// starts a recording. A test that called `shared/` directly would pass even if
+/// this app did not use it.
+///
+/// Not compared: the name each app signs a session under. After a readable code
+/// iOS uses the code and Android the Event ID, which beid#1126 tracks.
+@MainActor
+final class EventJoinOutcomesGoldenVectorTests: XCTestCase {
+  private static let fixtureName = "event-join-outcomes-v1.json"
+
+  func testEveryCaseEndsAsRecorded() async throws {
+    var document = try GoldenFixture.load(Self.fixtureName)
+    XCTAssertEqual(document["schema"] as? String, "beid-golden/event-join-outcomes/v1")
+    let now = try XCTUnwrap(GoldenFixture.int64(document["nowEpochSeconds"]))
+    let recorded = try XCTUnwrap(document["cases"] as? [[String: Any]])
+    XCTAssertFalse(recorded.isEmpty)
+
+    var actual: [[String: Any]] = []
+    for var testCase in recorded {
+      testCase["expected"] = try await outcome(of: testCase, now: now)
+      actual.append(testCase)
+    }
+    document["cases"] = actual
+    let path = try GoldenFixture.writeActual(document, name: Self.fixtureName, testCase: self)
+
+    GoldenFixture.assertCasesEqual(recorded: recorded, actual: actual, section: "cases", actualPath: path)
+  }
+
+  private func outcome(of testCase: [String: Any], now: Int64) async throws -> [String: Any] {
+    let name = try XCTUnwrap(testCase["name"] as? String)
+    let code = try XCTUnwrap(testCase["code"] as? String)
+    let answers = testCase["registry"] as? [String: Any]
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    var registry: FakeEventJoinRegistry?
+    if let answers { registry = try makeRegistry(answers: answers) }
+    let sensing = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine, eventJoinRegistry: registry, nearbyDiscoveryClock: { now * 1_000 }
+    )
+    sensing.useDemoEventMode = false
+    let coordinator = try makeCoordinator(sensing: sensing)
+    if let lookup = answers?["lookup"] as? [String: Any] {
+      let answer = AppCoordinator.CanonicalEventIdLookup(
+        eventIdHex: lookup["eventIdHex"] as? String, errorCode: lookup["errorCode"] as? String
+      )
+      coordinator.resolveCanonicalEventIdHexOverride = { _ in answer }
+    }
+
+    let entry = await coordinator.joinEventFromScanFlowResolvingCanonicalId(code: code)
+    let outcome: String
+    if entry == .completed(.emptyCode) {
+      outcome = "code_required"
+    } else {
+      let settled = try await SubmissionTestWait.until {
+        engine.didJoin || sensing.joinRefusalReasonKey != nil
+      }
+      XCTAssertTrue(settled, "\(name): the join neither started nor was refused")
+      outcome = sensing.joinRefusalReasonKey != nil ? "refused" : engine.didJoin ? "joined" : "unsettled"
+    }
+
+    // The radio reports devices whether or not this phone joined.
+    let enin = Int(now / 300)
+    sensing.receiveRadioDetection(
+      enin: enin,
+      rpid: DetectionFixture.rotatingRpid(device: 0, enin: enin),
+      detectedDisplayId: DetectionFixture.displayId(device: 0),
+      reporterRpid: nil,
+      rssi: -60,
+      observedAt: Date(timeIntervalSince1970: TimeInterval(now))
+    )
+    var recordsFirstDevice = false
+    if case .recording = sensing.phase { recordsFirstDevice = true }
+    let result: [String: Any] = [
+      "outcome": outcome,
+      "reason": GoldenFixture.value(sensing.joinRefusalReasonKey),
+      "joinedEventIdHex": GoldenFixture.value(engine.joinedCodes.first),
+      "definitionReadFor": GoldenFixture.value(registry?.requestedEventIdHexes.first),
+      "recordsFirstDevice": recordsFirstDevice
+    ]
+    _ = sensing.stopSensing()
+    return result
+  }
+
+  /// What a case records goes to stores of its own. The report store and the
+  /// report link store are the app's: `AppCoordinator` opens them, but nothing
+  /// here adds a row, because the injected `sensing` has neither a report
+  /// runtime nor a link store.
+  private func makeCoordinator(sensing: SensingCoordinator) throws -> AppCoordinator {
+    let suiteName = "EventJoinOutcomesGoldenVectorTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    let proofsURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(suiteName).json")
+    addTeardownBlock {
+      UserDefaults().removePersistentDomain(forName: suiteName)
+      try? FileManager.default.removeItem(at: proofsURL)
+    }
+    return AppCoordinator(
+      proofStore: ProofStore(fileURL: proofsURL),
+      sensingCoordinator: sensing,
+      registryClient: nil,
+      userDefaults: defaults
+    )
+  }
+
+  private func makeRegistry(answers: [String: Any]) throws -> FakeEventJoinRegistry {
+    let registry = FakeEventJoinRegistry()
+    // Without a definition the lookup fails, and no definition may be read.
+    guard let definition = answers["definition"] as? [String: Any] else { return registry }
+    if let errorCode = definition["errorCode"] as? String {
+      registry.answer = .readFails(errorCode: errorCode)
+      return registry
+    }
+    let joinMode = try XCTUnwrap(definition["joinMode"] as? String)
+    XCTAssertTrue(["OPEN", "GATED"].contains(joinMode), "unknown join mode \(joinMode)")
+    registry.answer = .resolves(
+      BeidSharedKit.jointestsupport.createEventDefinitionResolutionForTesting(
+        eventIdHex: try XCTUnwrap(definition["eventIdHex"] as? String),
+        definitionHashHex: "0x" + String(repeating: "b", count: 64),
+        blockHashHex: "0x" + String(repeating: "c", count: 64),
+        eventCodeHashHex: nil,
+        validFromEpochSeconds: try XCTUnwrap(GoldenFixture.int64(definition["validFromEpochSeconds"])),
+        validUntilEpochSeconds: try XCTUnwrap(GoldenFixture.int64(definition["validUntilEpochSeconds"])),
+        joinMode: joinMode == "GATED"
+          ? ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode.GATED
+          : ExportedKotlinPackages.org.levarac.parallax.registry.EventJoinMode.OPEN,
+        keySetDigestHex: nil
+      )
+    )
+    return registry
+  }
+}
