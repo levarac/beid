@@ -2,7 +2,7 @@ package org.levarac.beid.navigation
 
 import org.levarac.beid.shared.event.HomeStandbyIntervalAction
 import org.levarac.beid.shared.event.homeStandbyIntervalAction
-import org.levarac.beid.shared.event.homeStandbyOffersCodeEntry
+import org.levarac.beid.shared.event.homeStandbyCodeEntryStyle
 import org.levarac.beid.methodReferences
 import java.io.File
 import kotlin.test.Test
@@ -33,8 +33,8 @@ class HomeStandbyOwnershipTest {
                         return maxOf(0L, atMillis - startedAt)
                     }
 
-                    fun offersCodeEntry(atMillis: Long): Boolean =
-                        homeStandbyOffersCodeEntry(
+                    fun codeEntryStyle(atMillis: Long): HomeStandbyCodeEntryStyle =
+                        homeStandbyCodeEntryStyle(
                             isListening = listeningStartedAtMillis != null,
                             elapsedSeconds = elapsedMillis(atMillis) / 1_000.0,
                         )
@@ -53,7 +53,7 @@ class HomeStandbyOwnershipTest {
     fun compiledAdapterCallsTheSharedModule() {
         val shared = "org/levarac/beid/shared/event/HomeStandbyCodeEntryKt"
         assertEquals(
-            setOf(shared to "homeStandbyIntervalAction", shared to "homeStandbyOffersCodeEntry"),
+            setOf(shared to "homeStandbyIntervalAction", shared to "homeStandbyCodeEntryStyle"),
             methodReferences(checkNotNull(HomeStandbyState::class.java.getResourceAsStream("HomeStandbyState.class")))
                 .filter { it.second.startsWith("homeStandby") }.toSet(),
         )
@@ -76,8 +76,8 @@ class HomeStandbyOwnershipTest {
                     val startedAt = after.listeningStartedAtMillis
                     for (elapsed in listOf(0L, 19_999L, 20_000L, 29_999L, 30_000L, 30_001L, 300_000L)) {
                         assertEquals(
-                            homeStandbyOffersCodeEntry(startedAt != null, elapsed / 1_000.0),
-                            after.offersCodeEntry((startedAt ?: 0L) + elapsed),
+                            homeStandbyCodeEntryStyle(startedAt != null, elapsed / 1_000.0),
+                            after.codeEntryStyle((startedAt ?: 0L) + elapsed),
                             "listening=${startedAt != null} after $elapsed ms",
                         )
                     }

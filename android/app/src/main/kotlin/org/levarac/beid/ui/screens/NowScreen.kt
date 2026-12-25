@@ -38,6 +38,7 @@ import org.levarac.beid.navigation.LocalOpenAboutSensing
 import org.levarac.beid.navigation.NowStandbyPresentation
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.SensingRadarPeerSignal
+import org.levarac.beid.shared.event.HomeStandbyCodeEntryStyle
 import org.levarac.beid.ui.designsystem.BeidPrimaryButton
 import org.levarac.beid.ui.theme.BeidFont
 import org.levarac.beid.ui.theme.BeidRadius
@@ -71,8 +72,8 @@ object NowScreenTestTags {
  * At rest (no session) it shows the large "Now" title, the clock notice, and
  * either the inline Bluetooth-off block or the listening strip, the DO THIS
  * NOW tile, the FOUND NEARBY / ALSO NEARBY candidates (each joined only by an
- * explicit JOIN tap) and, after the standby gate's 30-second wait, ENTER
- * EVENT CODE. Once a session is sensing, the existing in-session screens
+ * explicit JOIN tap) and ENTER EVENT CODE when there is nothing to join.
+ * Once a session is sensing, the existing in-session screens
  * ([ScanFlowScreen], [SensingStopConfirmScreen]) take over unchanged, with the
  * Bluetooth-off block above them when the radio is off (iOS: the block above
  * the session summary).
@@ -176,20 +177,19 @@ fun NowContent(
                         sessionState is EventJoinUiState.JoinFailed,
                     onJoin = onJoinNearbyEvent,
                 )
-                if (standby.offersCodeEntry) {
+                if (standby.codeEntryStyle != HomeStandbyCodeEntryStyle.HIDDEN) {
                     NowTextControl(
                         label = stringResource(R.string.now_enter_event_code),
                         accessibilityLabel = stringResource(R.string.now_enter_event_code_accessibility),
-                        trailingArrow = true,
+                        trailingArrow = standby.codeEntryStyle == HomeStandbyCodeEntryStyle.PRIMARY,
                         onClick = onOpenCodeEntry,
                         modifier = Modifier.testTag(NowScreenTestTags.ENTER_CODE),
                     )
                 }
-                // iOS CollectionHomeView.swift:361-365: shown unless code entry is
-                // offered or a card can be joined (its `joinActionEventCodeHashHex`
-                // is non-nil exactly when `eventIdHex` is).
+                // Keep About sensing alongside the compact code action, as on iOS.
                 val openAboutSensing = LocalOpenAboutSensing.current
-                if (openAboutSensing != null && !standby.offersCodeEntry &&
+                if (openAboutSensing != null &&
+                    standby.codeEntryStyle != HomeStandbyCodeEntryStyle.PRIMARY &&
                     state.nearbyEventCards.none { it.eventIdHex != null }
                 ) {
                     // Sentence-case source: labelMono11 (NowStyledText) uppercases what is

@@ -84,6 +84,10 @@ internal class FakeEventJoinEngine(
         advanceRelayCalls += 1
     }
 
+    override fun stopAutomaticOperation() {
+        engineState = EventJoinEngineState(false, false)
+    }
+
     override fun leaveEvent() {
         eventCode = null
         // Deliberately mirrors Barnard 0.4: leaveEvent stops neither transport.
@@ -202,7 +206,7 @@ internal class FakeEventJoinEngine(
         rpid: String,
         detectedDisplayId: String?,
         reporterRpid: String = "00",
-        timestampMs: Long = 0,
+        timestampMs: Long = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS,
         rssi: Int = -50,
         formatVersion: Int = 1,
         debugLocalName: String? = null,

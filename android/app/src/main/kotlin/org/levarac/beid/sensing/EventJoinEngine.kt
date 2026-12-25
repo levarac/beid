@@ -48,6 +48,7 @@ internal interface EventJoinEngine {
      */
     fun joinAndStart(context: RegistryVerifiedJoinContext)
 
+    fun stopAutomaticOperation()
     fun leaveEvent()
 
     /**
@@ -133,6 +134,10 @@ internal class BarnardEventJoinEngine(context: Context) : EventJoinEngine {
     override fun joinAndStart(context: RegistryVerifiedJoinContext) {
         engine.joinEvent(context.joinCode)
         engine.startAuto()
+    }
+
+    override fun stopAutomaticOperation() {
+        engine.stopAuto()
     }
 
     override fun leaveEvent() {

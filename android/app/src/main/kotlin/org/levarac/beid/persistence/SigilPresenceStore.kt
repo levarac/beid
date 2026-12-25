@@ -4,7 +4,6 @@ import android.content.Context
 import java.io.File
 import java.io.IOException
 import java.util.UUID
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
@@ -69,12 +68,13 @@ class SigilPresenceStoreException(val reason: Reason) : IllegalStateException(re
  * Shape. Mechanical persistence only: `shared` owns the format, this store owns
  * the location and the atomic write. One immutable row per `proofId`; a
  * byte-identical re-submission is a no-op and a differing one throws
- * [SigilPresenceStoreException.Reason.CONFLICTING_PRESENCE]. A file that does
- * not parse is moved aside by [CorruptSnapshotQuarantine] and the store starts
- * empty, because this is display data and must never wedge a session. Only a
- * read failure that is not corruption (an I/O error), or a quarantine that
- * could not move the file, suspends writes ([isPersistenceSuspended]); rows
- * are then kept in memory only, as on iOS.
+ * [SigilPresenceStoreException.Reason.CONFLICTING_PRESENCE]. A file that
+ * [parseStrictJson] or the row format rejects is moved aside by
+ * [CorruptSnapshotQuarantine] and the store starts empty, because this is
+ * display data and must never wedge a session. Only a read failure that is not
+ * corruption (an I/O error), or a quarantine that could not move the file,
+ * suspends writes ([isPersistenceSuspended]); rows are then kept in memory
+ * only, as on iOS.
  *
  * Absence is the only "no data" signal: no row, a row shared refuses to
  * decode, or a session that could not be encoded all make [sigilInput] return
@@ -186,15 +186,15 @@ class SigilPresenceStore(val file: File) {
 
     private fun load() {
         if (!file.exists()) return
-        val text = try {
-            file.readText(Charsets.UTF_8)
+        val bytes = try {
+            file.readBytes()
         } catch (_: IOException) {
             // Not corruption: never quarantine a file that could not be read.
             isPersistenceSuspended = true
             return
         }
         val decoded = try {
-            decodeRecords(text)
+            decodeRecords(bytes)
         } catch (_: Exception) {
             null
         }
@@ -210,8 +210,8 @@ class SigilPresenceStore(val file: File) {
         }
     }
 
-    private fun decodeRecords(text: String): List<SigilPresenceRecord>? {
-        val root = Json.parseToJsonElement(text).jsonObject
+    private fun decodeRecords(bytes: ByteArray): List<SigilPresenceRecord>? {
+        val root = parseStrictJson(bytes).jsonObject
         if (root["schemaVersion"]?.jsonPrimitive?.int != SCHEMA_VERSION) return null
         val rows = root.getValue("records").jsonArray.map { element ->
             val row = element.jsonObject

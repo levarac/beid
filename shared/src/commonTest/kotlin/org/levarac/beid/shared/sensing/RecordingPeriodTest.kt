@@ -44,6 +44,22 @@ class RecordingPeriodTest {
     }
 
     @Test
+    fun replyInTheFinalCoveredSecondCanExtendTheSession() {
+        val period = RecordingPeriod("aa", 100, 600)
+        assertEquals(700L, period.applyingReply("0xAA", 601, 700, receivedAt = 600).validUntil)
+        assertEquals(600L, period.applyingReply("aa", 602, 700, receivedAt = 600).validUntil)
+        assertEquals(600L, period.applyingReply("bb", 601, 700, receivedAt = 600).validUntil)
+    }
+
+    @Test
+    fun replyInTheNextSecondCannotReviveTheSession() {
+        val period = RecordingPeriod("aa", 100, 600)
+        val late = period.applyingReply("aa", 601, 700, receivedAt = 601)
+        assertTrue(late === period)
+        assertTrue(late.hasEnded(601))
+    }
+
+    @Test
     fun detectionExtremesAndDisplayPrecision() {
         val one = DetectionSpan(50.25, 50.25)
         assertEquals(0.0, one.last - one.first)

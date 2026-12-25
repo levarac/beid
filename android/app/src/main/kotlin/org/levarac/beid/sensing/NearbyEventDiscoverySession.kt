@@ -58,6 +58,7 @@ internal data class NearbyEventDefinitionVerification(
     val blockHashHex: String? = null,
     /** The same read's full definition, retained for window submission settings. */
     val definitionContext: EventDefinitionContext? = null,
+    val recordingValidUntil: Long? = null,
 ) {
     companion object {
         fun fromResolution(resolution: EventDefinitionResolution) = NearbyEventDefinitionVerification(
@@ -71,6 +72,7 @@ internal data class NearbyEventDefinitionVerification(
             definitionHashHex = resolution.definitionHashHex,
             blockHashHex = resolution.blockHashHex,
             definitionContext = resolution.context,
+            recordingValidUntil = resolution.recordingValidUntil,
         )
     }
 }
@@ -182,7 +184,7 @@ internal class NearbyEventDiscoverySession(
         verifiedDefinitionByHash.toMap()
 
     /** Associates settings only with the exact definition and block that issued this join. */
-    fun definitionForJoin(eventCodeHashHex: String, context: RegistryVerifiedJoinContext): EventDefinitionContext? {
+    fun evidenceForJoin(eventCodeHashHex: String, context: RegistryVerifiedJoinContext): NearbyEventDefinitionVerification? {
         val hash = eventCodeHashHex.hexBytesOrNull(8)
             ?.joinToString("") { "%02x".format(it.toInt() and 0xff) } ?: return null
         val evidence = verifiedJoinEvidenceByHash[hash] ?: return null
@@ -191,7 +193,7 @@ internal class NearbyEventDiscoverySession(
             definition.definitionHashHex.hexBytesOrNull(32)?.contentEquals(context.definitionHashHex.hexBytesOrNull(32)) != true ||
             evidence.blockHashHex.hexBytesOrNull(32)?.contentEquals(context.registryBlockHashHex.hexBytesOrNull(32)) != true
         ) return null
-        return definition
+        return evidence
     }
 
     fun recordHint(
