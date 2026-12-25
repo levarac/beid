@@ -410,6 +410,54 @@
         }
       }
     },
+    "sensing.windowBars.accessibility.live": {
+      "comment": "VoiceOver summary of the bars for the last five-minute windows, while sensing. The placeholder is a list of numbers, one per window, oldest first.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devices heard in each five-minute window, oldest first: %@. The last number is the current window."
+          }
+        }
+      }
+    },
+    "sensing.windowBars.accessibility.saved": {
+      "comment": "VoiceOver summary of the bars for the last five-minute windows, after the record is saved. The placeholder is a list of numbers, one per window, oldest first.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devices heard in each five-minute window, oldest first: %@. The last number is the last window of the session."
+          }
+        }
+      }
+    },
+    "sensing.windowBars.accessibility.start": {
+      "comment": "VoiceOver summary of the bars for the last five-minute windows: the clock time shown below the oldest bar.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The chart starts at %@."
+          }
+        }
+      }
+    },
+    "sensing.windowBars.accessibility.end": {
+      "comment": "VoiceOver summary of the bars for the last five-minute windows: the clock time shown below the newest bar of a saved record.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The chart ends at %@."
+          }
+        }
+      }
+    },
     "home.unsent.title": {
       "comment": "Now notice heading outside an active session, after a failed send attempt or more than 60 seconds waiting. Describes data saved locally and not sent yet, not lost data or a verification result.",
       "extractionState": "manual",
@@ -4281,6 +4329,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "DEVICES HEARD"
+          }
+        }
+      }
+    },
+    "ELAPSED": {
+      "comment": "Label below the time since the first device was heard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ELAPSED"
+          }
+        }
+      }
+    },
+    "sensing.event.venueSince": {
+      "comment": "Line under the event name while sensing: the venue, then the time of the first device heard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · since %2$@"
+          }
+        }
+      }
+    },
+    "sensing.event.since": {
+      "comment": "Line under the event name while sensing, for an event without a venue: the time of the first device heard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Since %@"
+          }
+        }
+      }
+    },
+    "sensing.sealed.savedRange": {
+      "comment": "Line under the event name after the record is saved: the times of the first and last device heard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record saved · %@"
+          }
+        }
+      }
+    },
+    "NOW": {
+      "comment": "Below the newest bar while sensing: this bar is the current five-minute window.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NOW"
+          }
+        }
+      }
+    },
+    "END": {
+      "comment": "Below the newest bar of a saved record when the time of the last device heard is not known.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "END"
           }
         }
       }

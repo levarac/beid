@@ -778,7 +778,6 @@ struct SensingSessionSurface: View {
         demoCurrentWindowIndex: sensing.demoWindowBarsIndex, firstSightingAt: sensing.demoBarsFirstSightingAt,
         labelStyle: labels.time
       )
-      .accessibilityHidden(true)
     }
   }
 
@@ -829,9 +828,10 @@ struct SensingSessionSurface: View {
   private var eventSubtitle: String? {
     let since = sensing.firstSightingAt?.formatted(date: .omitted, time: .shortened)
     switch (event?.venue, since) {
-    case (let venue?, let time?): return "\(venue) · since \(time)"
+    case (let venue?, let time?):
+      return String(localized: "sensing.event.venueSince", defaultValue: "\(venue) · since \(time)")
     case (let venue?, nil): return venue
-    case (nil, let time?): return "Since \(time)"
+    case (nil, let time?): return String(localized: "sensing.event.since", defaultValue: "Since \(time)")
     case (nil, nil): return nil
     }
   }
@@ -1004,8 +1004,8 @@ enum SensingPaneArrangement: Equatable {
 
 struct SensingMetric: Identifiable {
   let value: String
-  let label: String
-  var id: String { label }
+  let label: LocalizedStringResource
+  var id: String { label.key }
 }
 
 struct SensingMetricsView: View {
@@ -1029,7 +1029,7 @@ struct SensingMetricsView: View {
             .beidTextStyle(numberStyle)
             .foregroundStyle(DS.Color.labelOnActionPrimary)
             .fixedSize(horizontal: keepsNumbersOnOneLine, vertical: false)
-          Text(verbatim: item.label)
+          Text(item.label)
             .beidTextStyle(labelStyle)
             .foregroundStyle(DS.Color.textSecondaryOnInk)
             .fixedSize(horizontal: false, vertical: true)
@@ -1096,6 +1096,10 @@ struct SensingWindowBars: View {
     return counts
   }
 
+  private var firstWindowIndex: Int64? {
+    aggregate?.windowAt(index: 0).map { Int64($0.windowIndex) }
+  }
+
   private var endWindowIndex: Int64? {
     var last: Int64?
     if let aggregate, aggregate.windowCount > 0 {
@@ -1112,9 +1116,67 @@ struct SensingWindowBars: View {
       ?? Array(repeating: nil, count: Self.slotCount)
   }
 
+  /// VoiceOver summary of the row, oldest window first. A window of the
+  /// session without a detection is read as zero, a slot from before the
+  /// session is left out. Nil while the session has no window.
+  static func accessibilitySummary(
+    slots: [Int?], firstWindowIndex: Int64?, endWindowIndex: Int64?, endsSession: Bool,
+    startTime: String?, endTime: String?
+  ) -> String? {
+    guard let firstWindowIndex, let endWindowIndex, firstWindowIndex <= endWindowIndex else { return nil }
+    let sessionSlots = Int(min(Int64(slots.count), endWindowIndex - firstWindowIndex + 1))
+    let counts = slots.suffix(sessionSlots).map { ($0 ?? 0).formatted() }.joined(separator: ", ")
+    var sentences = [
+      endsSession
+        ? String(
+          localized: "sensing.windowBars.accessibility.saved",
+          defaultValue:
+            "Devices heard in each five-minute window, oldest first: \(counts). The last number is the last window of the session."
+        )
+        : String(
+          localized: "sensing.windowBars.accessibility.live",
+          defaultValue:
+            "Devices heard in each five-minute window, oldest first: \(counts). The last number is the current window."
+        )
+    ]
+    if let startTime {
+      sentences.append(
+        String(localized: "sensing.windowBars.accessibility.start", defaultValue: "The chart starts at \(startTime).")
+      )
+    }
+    if let endTime {
+      sentences.append(
+        String(localized: "sensing.windowBars.accessibility.end", defaultValue: "The chart ends at \(endTime).")
+      )
+    }
+    return sentences.joined(separator: " ")
+  }
+
+  /// Clock time under the oldest slot, when it is known.
+  private var startTime: String? {
+    guard let end = endWindowIndex else { return nil }
+    return SensingWindowTimeline.oldestStart(
+      end: end,
+      firstObserved: firstWindowIndex,
+      firstSighting: firstSightingAt,
+      isDemo: demoCurrentWindowIndex != nil || sealedDemo,
+      windowSeconds: TimeInterval(ClockPreflightController.barnardEngineEninSeconds),
+      slotCount: Self.slotCount
+    )?.formatted(date: .omitted, time: .shortened)
+  }
+
+  /// Clock time under the newest slot. The live row says NOW instead.
+  private var endTime: String? {
+    endsSession ? lastDetection?.formatted(date: .omitted, time: .shortened) : nil
+  }
+
   var body: some View {
     let end = endWindowIndex
     let slots = slotPeerCounts
+    let summary = Self.accessibilitySummary(
+      slots: slots, firstWindowIndex: firstWindowIndex, endWindowIndex: end, endsSession: endsSession,
+      startTime: startTime, endTime: endTime
+    )
     VStack(spacing: DS.Space.s) {
       GeometryReader { geometry in
         let barGap = DS.Size.observationChartBarGap
@@ -1134,23 +1196,16 @@ struct SensingWindowBars: View {
       .frame(height: 40)
 
       HStack {
-        if let end, let oldestStart = SensingWindowTimeline.oldestStart(
-          end: end,
-          firstObserved: aggregate?.windowAt(index: 0).map { Int64($0.windowIndex) },
-          firstSighting: firstSightingAt,
-          isDemo: demoCurrentWindowIndex != nil || sealedDemo,
-          windowSeconds: TimeInterval(ClockPreflightController.barnardEngineEninSeconds),
-          slotCount: Self.slotCount
-        ) {
-          Text(oldestStart.formatted(date: .omitted, time: .shortened))
+        if let startTime {
+          Text(startTime)
             .foregroundStyle(DS.Color.textSecondaryOnInk)
         }
         Spacer()
         Group {
-          if endsSession, let lastDetection {
-            Text(lastDetection.formatted(date: .omitted, time: .shortened))
+          if let endTime {
+            Text(endTime)
           } else {
-            Text(endsSession ? "END" : "NOW")
+            Text(endsSession ? LocalizedStringKey("END") : LocalizedStringKey("NOW"))
           }
         }
         .foregroundStyle(DS.Color.labelOnActionPrimary)
@@ -1158,7 +1213,9 @@ struct SensingWindowBars: View {
       .beidTextStyle(labelStyle)
     }
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("window \(Int(aggregate?.windowCount ?? 0))")
+    .accessibilityLabel(Text(verbatim: summary ?? ""))
+    .accessibilityIdentifier("sensing.window-bars")
+    .accessibilityHidden(summary == nil)
   }
 
   static func oldestWindowStart(endWindowIndex: Int64) -> Date {
