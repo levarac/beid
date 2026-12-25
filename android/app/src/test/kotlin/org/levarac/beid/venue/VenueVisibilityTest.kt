@@ -1,10 +1,17 @@
 package org.levarac.beid.venue
 
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
 import android.view.ViewGroup
-import androidx.activity.ComponentActivity
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.core.view.descendants
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -12,20 +19,18 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Moves a real activity through its lifecycle, as the power button and a permission dialog do. */
+/** Moves the real [VenueActivity] through its lifecycle, as the power button and a permission dialog do. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h1000dp-mdpi")
 class VenueVisibilityTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val compose = createEmptyComposeRule()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val radio = VenueTestRadio()
     private val expiry = VenueTestExpiry(now = 1_790_294_400)
@@ -36,7 +41,9 @@ class VenueVisibilityTest {
         VenuePackImporter { checks++; wait?.await(); outcome }, radio, scope, clock = expiry.clock, expiry = expiry,
     )
 
-    @After fun close() { scope.cancel() }
+    private lateinit var scenario: ActivityScenario<VenueActivity>
+
+    @After fun close() { scenario.close() }
 
     @Test fun screenStaysOnOnlyDuringABroadcastAndItsInterruption() {
         show()
@@ -104,7 +111,10 @@ class VenueVisibilityTest {
         assertTrue(controller.state.value.isBroadcasting)
     }
 
-    private fun show() = compose.setContent { BeidAppTheme { VenueScreen(controller) } }
+    private fun show() {
+        useVenueSession { VenueSession(scope, radio, controller, registryClient = null) }
+        scenario = ActivityScenario.launch(VenueActivity::class.java)
+    }
 
     private fun broadcast() {
         show()
@@ -114,14 +124,39 @@ class VenueVisibilityTest {
     }
 
     private fun moveTo(state: Lifecycle.State) {
-        compose.activityRule.scenario.moveToState(state)
+        scenario.moveToState(state)
     }
 
-    private fun keepsScreenOn(): Boolean = compose.runOnIdle {
-        compose.activity.findViewById<ViewGroup>(android.R.id.content).descendants.any { it.keepScreenOn }
+    private fun keepsScreenOn(): Boolean {
+        compose.waitForIdle()
+        var isKept = false
+        scenario.onActivity { isKept = it.keepsScreenOn() }
+        return isKept
     }
 
     private companion object {
         const val LINK = "https://venue.example/#test"
     }
+}
+
+internal fun Activity.keepsScreenOn(): Boolean =
+    findViewById<ViewGroup>(android.R.id.content).descendants.any { it.keepScreenOn }
+
+/** Every [VenueActivity] that starts from now on gets this session in place of its own. */
+internal fun useVenueSession(create: () -> VenueSession) {
+    val factory = viewModelFactory { initializer { create() } }
+    ApplicationProvider.getApplicationContext<Application>()
+        .registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            // The activity asks for its session in onCreate and then finds this one.
+            override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
+                if (activity is VenueActivity) ViewModelProvider(activity, factory)[VenueSession::class.java]
+            }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
 }

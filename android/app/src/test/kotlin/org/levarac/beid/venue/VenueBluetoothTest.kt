@@ -43,7 +43,7 @@ class VenueBluetoothTest {
     private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val expiry = VenueTestExpiry(now = 1_790_294_400)
-    private val radio = BarnardVenueRadio(activity)
+    private val radio = BarnardVenueRadio(application).apply { setActivity(activity) }
     private var outcome = VenueImportOutcome.Ready(venueTestPack().copy(container = signedContainer()))
     private val controller = VenueController({ outcome }, radio, scope, clock = expiry.clock, expiry = expiry)
 

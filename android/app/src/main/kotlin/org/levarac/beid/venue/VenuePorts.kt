@@ -2,6 +2,7 @@ package org.levarac.beid.venue
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -84,6 +85,8 @@ internal class VenueClock(
 }
 
 internal interface VenueRadio {
+    /** The activity that shows the permission dialog. Null while there is none. */
+    fun setActivity(activity: Activity?)
     fun requestPermission(completion: (Boolean) -> Unit)
     fun start(container: ByteArray): Boolean
     fun stop()
@@ -138,8 +141,10 @@ internal class VenueExpiryTimer(
  * A venue-only engine. It is a separate instance from the participant engine, but
  * Barnard's preferences, including the last joined event code, are shared by both.
  */
-internal class BarnardVenueRadio(activity: Activity) : VenueRadio {
-    private val engine = BarnardEngine(activity.applicationContext).apply { setActivity(activity) }
+internal class BarnardVenueRadio(context: Context) : VenueRadio {
+    private val engine = BarnardEngine(context.applicationContext)
+
+    override fun setActivity(activity: Activity?) = engine.setActivity(activity)
 
     override fun requestPermission(completion: (Boolean) -> Unit) {
         // Granted only means that the dialog was answered. Its status has the answer. Up to Android 11 it

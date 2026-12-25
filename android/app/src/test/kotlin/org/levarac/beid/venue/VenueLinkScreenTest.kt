@@ -1,5 +1,6 @@
 package org.levarac.beid.venue
 
+import android.app.Activity
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -202,6 +203,7 @@ internal class VenueTestRadio : VenueRadio {
     var deferPermission = false
     var startResult = true
     val containers = mutableListOf<ByteArray>()
+    override fun setActivity(activity: Activity?) = Unit
     override fun requestPermission(completion: (Boolean) -> Unit) {
         if (deferPermission) permission = completion else completion(true)
     }
