@@ -58,14 +58,6 @@
 > and advertising IDs, wallet addresses and coordinates, and are not used for tracking or
 > advertising.
 >
-> Share diagnostics is optional and off by default. When available, the join prompt and Account
-> offer it. When on, beid requests an hourly key from Levarac and uploads a random diagnostic ID,
-> temporary names for its own Bluetooth IDs with validity periods and for nearby IDs (including
-> those of devices with sharing off), event and Bluetooth activity, timing, signal strength,
-> device model, OS version and app build. Levarac can match names to IDs it receives. Turning it
-> off clears pending reports on this device. Levarac schedules report deletion 90 days after
-> receipt.
->
 > The Levarac operator looks up event codes or hashes, returns public event definitions and
 > answers HEAD requests for clock checks. PublicNode and 1RPC receive the event ID and IP address
 > for Sepolia registration lookups. Opening "Enter event code" reads a public event list from our
