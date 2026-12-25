@@ -40,6 +40,9 @@ internal data class VenueUiState(
     val isStarting: Boolean = false,
     // Means Barnard accepted a request, not confirmation that it is on air.
     val isBroadcasting: Boolean = false,
+    // The broadcast stopped at its pack's stop time and the controller resumes it by itself:
+    // a check runs, or the next one is planned.
+    val isInterrupted: Boolean = false,
     val message: VenueNotice? = null,
 )
 
@@ -48,45 +51,63 @@ internal class VenueController(
     private val importer: VenuePackImporter,
     private val radio: VenueRadio,
     private val scope: CoroutineScope,
+    private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+    private val expiry: VenueExpiryScheduler = VenueExpiryTimer(scope, nowSeconds),
 ) {
     private val mutableState = MutableStateFlow(VenueUiState())
     val state: StateFlow<VenueUiState> = mutableState.asStateFlow()
     private var importJob: Job? = null
+    // The link the operator entered while its pack is fetched and checked.
+    private var importingLink: String? = null
     private var selectedLink: String? = null
     // The link whose pack the active radio request carries.
     private var broadcastLink: String? = null
     private var operation = 0L
     private var disposed = false
 
-    fun useLink(link: String) {
+    fun useLink(link: String) = importLink(link, keptNotice = null)
+
+    /** Shows [keptNotice], when there is one, during the import and in place of its outcome. */
+    private fun importLink(link: String, keptNotice: VenueNotice?) {
         if (disposed) return
         val request = nextOperation()
         val input = link.trim()
         mutableState.value = mutableState.value.copy(
-            isImporting = true, isStarting = false, linkEventIdHex = null, message = null,
+            isImporting = true, isStarting = false, linkEventIdHex = null, message = keptNotice,
             importStage = VenueImportStage.CHECKING,
         )
+        // A check would cut this import off. The next one is planned when the import has ended.
+        if (mutableState.value.isInterrupted) expiry.cancel()
+        importingLink = input
         importJob = scope.launch {
             val result = import(input, request)
             if (!isCurrent(request)) return@launch
+            importingLink = null
             mutableState.value = when (result) {
                 is VenueImportOutcome.Ready -> {
                     selectedLink = input
                     val current = mutableState.value
+                    val keepsPack = current.isBroadcasting || current.isInterrupted
                     current.copy(
-                        pack = if (current.isBroadcasting) current.pack else result.pack,
-                        pendingPack = if (current.isBroadcasting) result.pack else null,
-                        isImporting = false, message = VenueNotice.CHECKED,
+                        pack = if (keepsPack) current.pack else result.pack,
+                        pendingPack = if (keepsPack) result.pack else null,
+                        isImporting = false, message = keptNotice ?: VenueNotice.CHECKED,
                     )
                 }
-                else -> mutableState.value.copy(isImporting = false, message = result.notice())
+                else -> mutableState.value.copy(isImporting = false, message = keptNotice ?: result.notice())
             }
+            if (mutableState.value.isInterrupted) planNextCheck()
         }
     }
 
     fun start() {
         if (disposed || mutableState.value.isImporting || mutableState.value.isStarting) return
         val link = selectedLink ?: return
+        if (mutableState.value.isInterrupted) {
+            // Without a pending pack this asks for what the next check would do, so it is that check.
+            if (mutableState.value.pendingPack == null) return checkAgain()
+            expiry.cancel()
+        }
         val request = nextOperation()
         mutableState.value = mutableState.value.copy(isImporting = true, isStarting = true, message = null)
         importJob = scope.launch {
@@ -97,36 +118,110 @@ internal class VenueController(
             if (result !is VenueImportOutcome.Ready) {
                 val current = mutableState.value
                 // A rejected re-import is never promoted: drop the pending pack and
-                // select the link of the pack that is still on the radio again.
-                if (current.isBroadcasting) selectedLink = broadcastLink
+                // select the link of the pack that is on the radio, or was until its stop time, again.
+                if (current.pendingPack != null) selectedLink = broadcastLink
                 mutableState.value = current.copy(pendingPack = null, isStarting = false, message = result.notice())
+                if (current.isInterrupted) planNextCheck()
                 return@launch
             }
             radio.requestPermission { granted ->
                 if (!isCurrent(request) || !mutableState.value.isStarting) return@requestPermission
-                mutableState.value = when {
-                    !granted -> mutableState.value.copy(isStarting = false, message = VenueNotice.BLUETOOTH_PERMISSION)
+                when {
+                    !granted -> mutableState.value = mutableState.value.copy(
+                        isStarting = false, isInterrupted = false, message = VenueNotice.BLUETOOTH_PERMISSION,
+                    )
                     radio.start(result.pack.container) -> {
                         broadcastLink = link
-                        mutableState.value.copy(
-                            pack = result.pack, pendingPack = null, isStarting = false,
-                            isBroadcasting = true, message = null,
-                        )
+                        broadcasting(result.pack, pendingPack = null)
                     }
                     else -> {
                         // A failed Refresh can leave the earlier request advertising
                         // with its container cleared; stop it so the radio matches the screen.
+                        expiry.cancel()
                         radio.stop()
-                        stoppedState(VenueNotice.RADIO_FAILED)
+                        mutableState.value = stoppedState(VenueNotice.RADIO_FAILED)
                     }
                 }
             }
         }
     }
 
+    private fun broadcasting(pack: VenuePack, pendingPack: VenuePack?) {
+        mutableState.value = mutableState.value.copy(
+            pack = pack, pendingPack = pendingPack, isStarting = false,
+            isBroadcasting = true, isInterrupted = false, message = null,
+        )
+        // Last, because a stop time that has already come runs handleExpiry inside this call.
+        expiry.schedule(pack.stopAtUnixSeconds, ::handleExpiry)
+    }
+
+    /** Stops first, whatever else is under way, and only then asks for a pack that is valid now. */
+    private fun handleExpiry() {
+        radio.stop()
+        mutableState.value = mutableState.value.copy(isBroadcasting = false, isInterrupted = true)
+        checkAgain()
+    }
+
+    /**
+     * Fetches the pack again from the link that was broadcasting and resumes only if it is valid now.
+     * A pending pack stays pending: only the operator's Start puts it on the radio.
+     */
+    private fun checkAgain() {
+        val link = broadcastLink ?: return
+        val interruptedImport = importingLink
+        val request = nextOperation()
+        expiry.cancel()
+        mutableState.value = mutableState.value.copy(isImporting = true, isStarting = true, message = VenueNotice.EXPIRED)
+        importJob = scope.launch {
+            val result = importer.import(link) { progress ->
+                // The screen's link event belongs to the link the operator chose last, so it stays.
+                if (isCurrent(request)) mutableState.value = mutableState.value.copy(importStage = progress.stage)
+            }
+            if (!isCurrent(request)) return@launch
+            mutableState.value = mutableState.value.copy(isImporting = false)
+            if (result !is VenueImportOutcome.Ready) {
+                if (result.mayPassLater()) planNextCheck() else endChecks(VenueNotice.EXPIRED)
+                interruptedImport?.let(::useLink)
+                return@launch
+            }
+            radio.requestPermission { granted ->
+                if (!isCurrent(request) || !mutableState.value.isStarting) return@requestPermission
+                when {
+                    !granted -> endChecks(VenueNotice.BLUETOOTH_PERMISSION)
+                    // Also ends the cycle when the link still serves the pack that is over.
+                    nowSeconds() >= result.pack.stopAtUnixSeconds -> endChecks(VenueNotice.EXPIRED)
+                    radio.start(result.pack.container) ->
+                        broadcasting(result.pack, pendingPack = mutableState.value.pendingPack)
+                    else -> {
+                        radio.stop()
+                        endChecks(VenueNotice.RADIO_FAILED)
+                    }
+                }
+                // A missing permission or a failed radio would stop the other link's pack too.
+                val deviceNotice = mutableState.value.message.takeIf { it != VenueNotice.EXPIRED }
+                interruptedImport?.let { importLink(it, keptNotice = deviceNotice) }
+            }
+        }
+    }
+
+    /** Plans one check, unless the event of the interrupted pack is over by then. */
+    private fun planNextCheck() {
+        val checkAt = nowSeconds() + RECHECK_SECONDS
+        val lastSecond = mutableState.value.pack?.validUntilUnixSeconds
+        if (lastSecond == null || checkAt > lastSecond) return endChecks(mutableState.value.message)
+        mutableState.value = mutableState.value.copy(isStarting = false)
+        expiry.schedule(checkAt, ::checkAgain)
+    }
+
+    private fun endChecks(message: VenueNotice?) {
+        expiry.cancel()
+        mutableState.value = mutableState.value.copy(isStarting = false, isInterrupted = false, message = message)
+    }
+
     fun stop() {
         if (disposed) return
         nextOperation()
+        expiry.cancel()
         radio.stop()
         mutableState.value = stoppedState(VenueNotice.STOPPED)
     }
@@ -135,6 +230,7 @@ internal class VenueController(
         if (disposed) return
         disposed = true
         nextOperation()
+        expiry.cancel()
         radio.stop()
         radio.dispose()
         mutableState.value = stoppedState(VenueNotice.STOPPED)
@@ -147,13 +243,15 @@ internal class VenueController(
         val readyPack = current.pendingPack ?: current.pack
         return current.copy(
             pack = readyPack, pendingPack = null, linkEventIdHex = readyPack?.eventIdHex,
-            isImporting = false, isStarting = false, isBroadcasting = false, message = message,
+            isImporting = false, isStarting = false, isBroadcasting = false, isInterrupted = false,
+            message = message,
         )
     }
 
     private fun nextOperation(): Long {
         operation++
         importJob?.cancel()
+        importingLink = null
         return operation
     }
 
@@ -164,6 +262,21 @@ internal class VenueController(
             linkEventIdHex = progress.eventIdHex, importStage = progress.stage,
         )
     }
+
+    private companion object {
+        /** The same wait as iOS: `VenueSignedServingViewModel.registryRecheckSeconds`. */
+        const val RECHECK_SECONDS = 30L
+    }
+}
+
+/**
+ * True when the same link can give another answer a little later: the pack could not be fetched, or
+ * the registry not be read. The importer reports a registry failure as VerificationFailed too.
+ */
+private fun VenueImportOutcome.mayPassLater(): Boolean = when (this) {
+    VenueImportOutcome.FetchFailed, VenueImportOutcome.VerificationFailed -> true
+    is VenueImportOutcome.NotReady -> reason == "registryUnavailable"
+    else -> false
 }
 
 private fun VenueImportOutcome.notice(): VenueNotice = when (this) {
