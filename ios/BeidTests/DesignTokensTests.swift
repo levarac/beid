@@ -84,6 +84,17 @@ final class DesignTokensTests: XCTestCase {
     XCTAssertLessThan(WCAGContrast.ratio(DS.Color.textSecondary, DS.Color.statusOff), 4.5)
   }
 
+  /// Text that stands on another ground than the page (beid#1219): Account
+  /// notes on the grouped background, and the sentences in the saved box.
+  func testTextOnGroupedAndSavedBoxGroundsClearsAA() {
+    XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(DS.Color.textSecondary, DS.Color.accountBackground), 4.5)
+    XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(DS.Color.textSecondary, DS.Color.surfaceCanvas), 4.5)
+    XCTAssertGreaterThanOrEqual(
+      WCAGContrast.ratio(DS.Color.labelOnActionPrimary, DS.Color.strokeHairlineOnInk), 4.5
+    )
+    XCTAssertLessThan(WCAGContrast.ratio(DS.Color.textSecondaryOnInk, DS.Color.strokeHairlineOnInk), 4.5)
+  }
+
   func testPageMarginAndEmptyBlockSpacingMatchFlat2b() {
     XCTAssertEqual(DS.Space.pageMargin, 24)
     XCTAssertEqual(DS.Space.emptyBlockVertical, 40)
