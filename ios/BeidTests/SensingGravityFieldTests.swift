@@ -46,6 +46,13 @@ final class SensingGravityFieldTests: XCTestCase {
     }
   }
 
+  func testNoLineCrossesARingOnWhichTheDeviceDidNotStay() {
+    let field = picture(of: arrival(hearing: ["a": [5, 8, 21, 23]]), at: 30, settlesAt: 30)
+    XCTAssertEqual(field.dots.map(\.ring), [0, 2])
+    XCTAssertEqual(field.dots.map(\.isHollow), [false, false])
+    XCTAssertEqual(field.dots.map(\.previous), [nil, nil])
+  }
+
   func testARingIsFilledOnlyByADeviceThatStayed() {
     let empty = picture(of: arrival(hearing: [:]), at: 60)
     XCTAssertEqual(empty.rings.count, 5)

@@ -19,7 +19,8 @@ struct SensingGravityField {
   }
 
   /// One device on one ring. A device that stayed has one dot on every ring
-  /// during which it was heard, and `previous` is its dot one ring further in.
+  /// during which it was heard. `previous` is its filled dot one ring further
+  /// in, and is nil when it did not stay there.
   struct Dot: Equatable {
     let id: String
     let ring: Int
@@ -178,7 +179,8 @@ struct SensingGravityField {
     dots.append(
       Dot(
         id: id, ring: ring, isHollow: isHollow,
-        previous: isHollow ? nil : dots.lastIndex { $0.id == id && !$0.isHollow }, bornAt: time,
+        previous: isHollow ? nil : dots.lastIndex { $0.id == id && !$0.isHollow && $0.ring == ring - 1 },
+        bornAt: time,
         angle: last?.angle ?? drifter?.angle ?? Self.noise(id, 0) * 2 * .pi,
         radius: isStill ? Self.radius(ofRing: ring) : last?.radius ?? drifter?.radius ?? Self.rim
       )

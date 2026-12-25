@@ -2227,7 +2227,7 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
     is faint until a device is pulled onto it. The open ring is the strongest
     line. When the next one opens, it becomes thinner and stops turning. A
     device that is still heard gets a dot on the new ring and a line to its
-    dot before.
+    dot on the ring before. No line crosses a ring on which it did not stay.
   - A device that was not heard for two seconds stays at the rim until its
     ring has closed. Then it follows along the same spiral, one device after
     another, and remains a hollow dot on that ring, without a line.
