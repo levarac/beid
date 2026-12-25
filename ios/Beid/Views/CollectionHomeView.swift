@@ -4,7 +4,7 @@
 import SwiftUI
 import UIKit
 
-private struct OptionalAccessibilityValue: ViewModifier {
+struct OptionalAccessibilityValue: ViewModifier {
   let value: Text?
 
   @ViewBuilder func body(content: Content) -> some View {

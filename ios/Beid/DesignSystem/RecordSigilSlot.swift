@@ -63,8 +63,8 @@ enum RecordSigilPlacement: CaseIterable {
 /// `input` comes from `SensingCoordinator.sigilInput(forProofId:)` (stored)
 /// or `liveSigilInput` (frame 04's in-progress card). `nil` is the only "no
 /// data" signal: records from before #653, killed sessions, sessions over
-/// 1,024 peers and restored records all have no row. They keep the ring,
-/// hidden from VoiceOver, exactly as before. Nothing is inferred from counts.
+/// 1,024 peers and restored records all have no row. They keep the ring.
+/// Nothing is inferred from counts.
 ///
 /// With data, the real Sigil is drawn by `BeidSigilView` and carries its
 /// VoiceOver summary (DESIGN.md §13). Presence 2 (mutual) never exists on the
@@ -104,13 +104,14 @@ struct RecordSigilSlot: View {
   }
 
   /// Accessibility text for the exact Sigil layout drawn by a placement.
-  /// A neutral ring and an unsuccessful layout have no artwork to describe.
   static func accessibilitySummary(
     input: BeidSharedKit.sigil.SigilInput?,
     placement: RecordSigilPlacement,
     isDeviceRecord: Bool
   ) -> String? {
-    guard case let .sigil(input) = artwork(for: input) else { return nil }
+    guard case let .sigil(input) = artwork(for: input) else {
+      return missingArtworkSummary(for: placement)
+    }
     let layout = BeidSharedKit.sigil.layoutSigil(
       input: input,
       size: Double(placement.size),
@@ -122,6 +123,24 @@ struct RecordSigilSlot: View {
       : SigilDrawing.accessibilitySummary(for: layout)
   }
 
+  static var noArtwork: String {
+    String(
+      localized: "record.sigil.noArtwork",
+      defaultValue: "No artwork for this record",
+      comment: "VoiceOver description of a saved record without a device pattern."
+    )
+  }
+
+  private static func missingArtworkSummary(for placement: RecordSigilPlacement) -> String? {
+    switch placement {
+    case .homeActiveCard, .sensingSealed:
+      // The live drawing in SensingArrivalView also uses the sealed placement.
+      nil
+    case .homePastRow, .recordsGrid, .eventDetailRow, .proofDetail, .reportDetailRow:
+      noArtwork
+    }
+  }
+
   let input: BeidSharedKit.sigil.SigilInput?
   let placement: RecordSigilPlacement
   var isDeviceRecord = false
@@ -129,10 +148,15 @@ struct RecordSigilSlot: View {
   var body: some View {
     switch Self.artwork(for: input) {
     case .neutralRing:
-      Circle()
+      let ring = Circle()
         .strokeBorder(placement.page.ringColor, lineWidth: DS.Size.hairline)
         .frame(width: placement.size, height: placement.size)
-        .accessibilityHidden(true)
+      if let summary = Self.missingArtworkSummary(for: placement) {
+        ring.accessibilityElement(children: .ignore)
+          .accessibilityLabel(Text(verbatim: summary))
+      } else {
+        ring.accessibilityHidden(true)
+      }
     case let .sigil(input):
       BeidSigilView(
         input: input,
