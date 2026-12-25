@@ -2881,7 +2881,7 @@ Acceptance criteria for every component and screen, not post-hoc QA:
 - MUST: State never by color alone. **[Platform-neutral principle,
   already followed on Android: `BeidStatusPill`'s label text names the
   state independent of the dot color (§10), and `ScanPhaseDetail`'s
-  `BeidMetricRow` "Devices sensed" figure is a real `peersVerified` count,
+  `BeidMetricRow` "Devices heard" figure is a real `peersVerified` count,
   never an invented denominator (verified `EventJoinScreen.kt`,
   `RecordDetailScreen.kt`).]**
 - SHOULD: The sensing session posts meaningful VoiceOver announcements on

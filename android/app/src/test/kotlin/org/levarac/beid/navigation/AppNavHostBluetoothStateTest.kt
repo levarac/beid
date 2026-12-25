@@ -117,7 +117,7 @@ class AppNavHostBluetoothStateTest {
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertDoesNotExist()
     }
 
-    /** iOS's Bluetooth-off screen recovers only through "I've turned it on" (#832 ignores it). */
+    /** iOS's Bluetooth-off screen recovers only through "Check again" (#832 ignores it). */
     @Test
     fun bluetoothOffScreenStaysWhenTheRadioComesBack() {
         OnboardingPreferences(context).hasCompletedOnboarding = true

@@ -188,7 +188,7 @@ class EventJoinCoordinatorRadioPauseTest {
      * A permission grant routes the user and starts nothing (iOS release/1.1.0
      * `AppCoordinator.requestBluetoothPermission` → `applyBluetoothState`).
      * Granted with the radio off, the user is on the Bluetooth-off guidance
-     * waiting for "I've turned it on"; the radio returning there must not
+     * waiting for "Check again"; the radio returning there must not
      * start a scan the Now gate never asked for.
      */
     @Test
