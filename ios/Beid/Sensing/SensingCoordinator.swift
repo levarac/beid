@@ -4441,6 +4441,9 @@ final class SensingCoordinator: ObservableObject {
       eventDisplayName: envelope.eventDisplayName,
       eventCodeHash: Data(envelope.eventCodeHash),
       rawContainer: event.rawContainer,
+      relayHopCount: Int32(envelope.relayHopCount),
+      relayExpiresAtEnin: envelope.relayExpiresAtEnin,
+      eninSeconds: Int32(envelope.eninSeconds),
       verifiedEventIdHex: "0x" + Data(envelope.eventId).lowercaseHexString,
       registryAgreement: { definition in
         BarnardB005EnvelopeV2.registryAgreement(envelope, definition: definition) == .agrees
@@ -4459,7 +4462,7 @@ final class SensingCoordinator: ObservableObject {
   /// directly. Both entries are MainActor-isolated by `engine.onEvent`'s
   /// `Task { @MainActor in }`.
   ///
-  /// This records an observation and raises the hash's receiver tier. It never
+  /// This records an observation and updates the hash's receiver tier. It never
   /// joins, never touches session state, and never assigns REGISTRY_VERIFIED
   /// itself -- the shared reducer owns that, and only once this host's own
   /// registry read agrees.
@@ -4468,6 +4471,9 @@ final class SensingCoordinator: ObservableObject {
     eventDisplayName: String,
     eventCodeHash: Data,
     rawContainer: Data,
+    relayHopCount: Int32,
+    relayExpiresAtEnin: Int64,
+    eninSeconds: Int32,
     verifiedEventIdHex: String? = nil,
     registryAgreement: @escaping (BarnardEventDefinitionV1) -> Bool,
     observedAtEpochMillis: Int64? = nil
@@ -4488,12 +4494,19 @@ final class SensingCoordinator: ObservableObject {
         eventDisplayName: eventDisplayName,
         eventCodeHashHex: hash,
         rawContainerHex: rawContainer.lowercaseHexString,
+        relayHopCount: relayHopCount,
+        relayExpiresAtEnin: relayExpiresAtEnin,
+        eninSeconds: eninSeconds,
         agreesWithRegistry: agrees,
         additionalNamesOmitted: false,
         additionalEventsOmitted: false,
         observedAtEpochMillis: observedAt
       )
-    guard update.acceptedHint else { return }
+    guard update.acceptedHint else {
+      // A relay can expire between verification and this callback.
+      if update.changed { publishNearbyEventDiscovery(update.snapshot, asOf: observedAt) }
+      return
+    }
     emitJoinStageDiagnostic(
       joinDiagnosticLog,
       eventIdHex: verifiedEventIdHex,

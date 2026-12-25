@@ -658,6 +658,7 @@ final class ParticipantRelayTests: XCTestCase {
         eventDisplayName: "Community night",
         eventCodeHashHex: hashHex,
         rawContainerHex: "03000004" + envelopeHex,
+        relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
         agreesWithRegistry: false,
         additionalNamesOmitted: false,
         additionalEventsOmitted: false,

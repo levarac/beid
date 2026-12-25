@@ -19,8 +19,8 @@ import XCTest
 /// `encodeContainer(relayHopCount: 1, …)` around barnard's B005 v2
 /// conformance-vector envelope (`test-vectors/b005-envelope-v2.txt`, `v1_*`):
 /// genuinely signed, genuinely hop 1, and arriving from a relayer peripheral.
-/// No hop-zero container is ever handed to the coordinator, which is what
-/// "never saw the source" means at this seam.
+/// The join-and-record test never supplies a hop-zero container. A separate
+/// expiry test supplies both copies to check the organizer's continued support.
 ///
 /// ## What it drives, and what it does not
 ///
@@ -211,6 +211,56 @@ final class RelayedEventInfoContractTests: XCTestCase {
     XCTAssertTrue(engine.joinAndStartContexts.isEmpty)
     XCTAssertTrue(reportStore.reports.isEmpty)
     XCTAssertTrue(submission.queuedWindows.isEmpty)
+  }
+
+  func testPreviouslyAcceptedRelayCardLeavesAtTheSignedDeadline() throws {
+    var now: Int64 = 1_800_000_599_000
+    let (coordinator, _) = makeCoordinator(
+      engine: RecordingEventJoinControl(), registry: makeRegistry(),
+      submission: RelayedWindowSubmissionSpy(), clock: { now }
+    )
+    defer { coordinator.reset() }
+    coordinator.handleObservedEventInfoEnvelopeV2(try observedRelay(currentEnin: 6_000_001))
+    XCTAssertEqual(coordinator.nearbyEventCandidates.nextExpiryAtEpochMillis, 1_800_000_600_000)
+
+    now = 1_800_000_599_999
+    coordinator.refreshNearbyEventDiscovery()
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 1)
+
+    now = 1_800_000_600_000
+    coordinator.refreshNearbyEventDiscovery()
+    let presentation = NearbyEventCardListPresentation(
+      candidates: coordinator.nearbyEventCandidates, nowEpochSeconds: now / 1_000
+    )
+    XCTAssertTrue(presentation.cards.isEmpty)
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 0)
+  }
+
+  func testDirectCopyStillSupportsJoinWhenTheRelayedCopyExpires() async throws {
+    var now: Int64 = 1_800_000_580_000
+    let (coordinator, _) = makeCoordinator(
+      engine: RecordingEventJoinControl(), registry: makeRegistry(),
+      submission: RelayedWindowSubmissionSpy(), clock: { now }
+    )
+    defer { coordinator.reset() }
+    let organizer = UUID()
+    coordinator.handleObservedEventInfoEnvelopeV2(try observedRelay(currentEnin: 6_000_001))
+    coordinator.handleObservedEventInfoEnvelopeV2(
+      try observedRelay(hop: 0, currentEnin: 6_000_001, peripheralId: organizer)
+    )
+    try await waitUntil("the nearby event is registry-verified") {
+      coordinator.nearbyEventCandidates.candidateAt(index: 0)?.receiverState == .REGISTRY_VERIFIED
+    }
+
+    now = 1_800_000_600_000
+    coordinator.refreshNearbyEventDiscovery()
+    let candidate = try XCTUnwrap(coordinator.nearbyEventCandidates.candidateAt(index: 0))
+    XCTAssertEqual(candidate.sourceAt(index: 0)?.peripheralId, organizer.uuidString)
+    XCTAssertNil(candidate.sourceAt(index: 1))
+    let presentation = NearbyEventCardListPresentation(
+      candidates: coordinator.nearbyEventCandidates, nowEpochSeconds: now / 1_000
+    )
+    XCTAssertEqual(presentation.cards.first?.joinActionEventCodeHashHex, Self.eventCodeHashHex)
   }
 
   func testRelayedAuthorityThatDisagreesWithRegisteredKeysCannotJoin() async throws {
