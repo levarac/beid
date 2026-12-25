@@ -21,6 +21,7 @@ import org.levarac.parallax.venue.decodeVenueBundle
 import org.levarac.parallax.venue.decodeVenueHandoffLink
 import org.levarac.parallax.venue.decodeVenueHandoffLinkBytes
 import org.levarac.parallax.venue.evaluateVenueCurrentLease
+import org.levarac.parallax.venue.venueBundlePreflightFailureCode
 import org.levarac.parallax.venue.venueFloorDiv
 import org.levarac.parallax.venue.verifyVenueBundleSchedule
 import org.levarac.parallax.venue.verifyVenueBundleIdentity
@@ -87,14 +88,11 @@ internal class SharedVenuePackImporter(
         val bundleBytes = acquirer.acquire(bundleUrl) ?: return VenueImportOutcome.FetchFailed
         onProgress(VenueImportProgress(eventIdHex, VenueImportStage.CHECKING))
         val bundle = decodeVenueBundle(bundleBytes) ?: return VenueImportOutcome.VerificationFailed
+        venueBundlePreflightFailureCode(bundle, handoff)?.let { return identityFailure(it) }
         val registry = resolve(bundle.eventId.toByteArray().toHex())
             ?: return VenueImportOutcome.VerificationFailed
         val identityCheck = verifyVenueBundleIdentity(bundle, handoff, registry)
-        val identity = identityCheck.identity ?: return if (identityCheck.failureCode == "handoff_mismatch") {
-            VenueImportOutcome.LinkPackMismatch
-        } else {
-            VenueImportOutcome.VerificationFailed
-        }
+        val identity = identityCheck.identity ?: return identityFailure(identityCheck.failureCode)
 
         // Gated/no-declaration packs cannot be projected into Barnard's B005 agreement input.
         if (classifyVenueDefinition(identity.definition).name != "OPEN_WITH_EVENT_CODE_HASH") {
@@ -170,6 +168,9 @@ internal class SharedVenuePackImporter(
             ),
         )
     }
+
+    private fun identityFailure(code: String?): VenueImportOutcome =
+        if (code == "handoff_mismatch") VenueImportOutcome.LinkPackMismatch else VenueImportOutcome.VerificationFailed
 
     private suspend fun resolve(eventIdHex: String): RegistryResolution? {
         val client = registryClient ?: return null

@@ -4,11 +4,14 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runCurrent
+import org.levarac.parallax.venue.decodeVenueBundle
 import org.levarac.parallax.venue.decodeVenueHandoffLinkBytes
 import org.levarac.parallax.registry.createSepoliaRegistryClientWithRpcEndpoints
 import org.levarac.parallax.venue.decodeVenueHandoff
@@ -37,15 +40,40 @@ class VenueScheduleImportTest {
 
     @Test fun modifiedDigestRemainsReadableButIsRejectedAsLinkPackMismatch() = runTest {
         withImporter(full = true, now = 1_790_294_401) { importer, link ->
-            val bytes = requireNotNull(decodeVenueHandoffLinkBytes(link))
-            val digest = requireNotNull(decodeVenueHandoff(bytes)).bundleDigest.toByteArray()
-            val index = bytes.indices.first { start ->
-                start + digest.size <= bytes.size && bytes.copyOfRange(start, start + digest.size).contentEquals(digest)
-            }
-            bytes[index] = (bytes[index].toInt() xor 1).toByte()
-            val changed = "https://venue.example/#" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+            val changed = linkWithAlteredDigest(link)
             kotlin.test.assertNotNull(decodeVenueHandoffLinkBytes(changed))
             assertEquals(VenueImportOutcome.LinkPackMismatch, importer.import(changed))
+        }
+    }
+
+    @Test fun linkPackMismatchIsReportedWithoutARegistryClient() = runTest {
+        withImporter(full = true, now = 1_790_294_401) { _, link ->
+            val importer = SharedVenuePackImporter(null, VenueBundleAcquirer { fixture("full-schedule.venue-bundle.hex") })
+            assertEquals(VenueImportOutcome.LinkPackMismatch, importer.import(linkWithAlteredDigest(link)))
+            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(link))
+        }
+    }
+
+    @Test fun linkPackMismatchDuringARegistryOutageSendsNoRequest() = runTest {
+        withImporter(full = true, now = 1_790_294_401, outage = true) { importer, link ->
+            assertEquals(VenueImportOutcome.LinkPackMismatch, importer.import(linkWithAlteredDigest(link)))
+            assertEquals(0, registryRequests.get())
+
+            // The agreeing pair does ask the registry, so the zero above is not a dead counter.
+            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(link))
+            assertTrue(registryRequests.get() > 0)
+        }
+    }
+
+    @Test fun packForAnotherDeploymentIsRejectedWithoutARegistryRequest() = runTest {
+        val bundle = onAnotherChain(fixture("full-schedule.venue-bundle.hex"))
+        val digest = requireNotNull(decodeVenueBundle(bundle)).bundleDigest.toByteArray()
+        withImporter(full = true, now = 1_790_294_401, bundle = bundle) { importer, link ->
+            val handoff = onAnotherChain(requireNotNull(decodeVenueHandoffLinkBytes(link)))
+            val original = requireNotNull(decodeVenueHandoff(handoff)).bundleDigest.toByteArray()
+            val agreeing = linkFor(handoff.replacingFirst(original, digest))
+            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(agreeing))
+            assertEquals(0, registryRequests.get())
         }
     }
 
@@ -67,11 +95,41 @@ class VenueScheduleImportTest {
         }
     }
 
-    private suspend fun withImporter(full: Boolean, now: Long, check: suspend (SharedVenuePackImporter, String) -> Unit) {
+    private val registryRequests = AtomicInteger()
+
+    private fun linkFor(handoff: ByteArray): String =
+        "https://venue.example/#" + Base64.getUrlEncoder().withoutPadding().encodeToString(handoff)
+
+    private fun linkWithAlteredDigest(link: String): String {
+        val bytes = requireNotNull(decodeVenueHandoffLinkBytes(link))
+        val digest = requireNotNull(decodeVenueHandoff(bytes)).bundleDigest.toByteArray()
+        val altered = digest.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
+        return linkFor(bytes.replacingFirst(digest, altered))
+    }
+
+    /** Sepolia's chain id 11155111 as CBOR, replaced with the next number. */
+    private fun onAnotherChain(artifact: ByteArray): ByteArray = artifact.replacingFirst(
+        byteArrayOf(0x1a, 0x00, 0xaa.toByte(), 0x36, 0xa7.toByte()),
+        byteArrayOf(0x1a, 0x00, 0xaa.toByte(), 0x36, 0xa8.toByte()),
+    )
+
+    private fun ByteArray.replacingFirst(old: ByteArray, new: ByteArray): ByteArray {
+        val start = (0..size - old.size).first { copyOfRange(it, it + old.size).contentEquals(old) }
+        return copyOf().also { new.copyInto(it, start) }
+    }
+
+    private suspend fun withImporter(
+        full: Boolean,
+        now: Long,
+        outage: Boolean = false,
+        bundle: ByteArray = fixture(if (full) "full-schedule.venue-bundle.hex" else "valid.venue-bundle.cbor"),
+        check: suspend (SharedVenuePackImporter, String) -> Unit,
+    ) {
         val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         val worker = Thread {
             while (!server.isClosed) {
                 val socket = try { server.accept() } catch (_: SocketException) { break }
+                registryRequests.incrementAndGet()
                 socket.use {
                     it.soTimeout = 5_000
                     val input = it.getInputStream().bufferedReader(Charsets.UTF_8)
@@ -93,7 +151,8 @@ class VenueScheduleImportTest {
                     val result = if (blockRead) {
                         "{\"number\":\"0x2a\",\"hash\":\"0x${"22".repeat(32)}\"}"
                     } else "\"0x${if (full) FULL_CONTEXT else GAP_CONTEXT}\""
-                    val bytes = "{\"jsonrpc\":\"2.0\",\"id\":${if (blockRead) 1 else 2},\"result\":$result}".encodeToByteArray()
+                    val answer = if (outage) "\"error\":{\"code\":-32000,\"message\":\"unavailable\"}" else "\"result\":$result"
+                    val bytes = "{\"jsonrpc\":\"2.0\",\"id\":${if (blockRead) 1 else 2},$answer}".encodeToByteArray()
                     val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
                     it.getOutputStream().apply { write(headers.encodeToByteArray()); write(bytes); flush() }
                 }
@@ -104,15 +163,13 @@ class VenueScheduleImportTest {
             "0xd4852f8526a1555a1b2c34145f0ecda412a53c51", endpoint, endpoint,
         ))
         try {
-            val bundle = fixture(if (full) "full-schedule.venue-bundle.hex" else "valid.venue-bundle.cbor")
             val handoff = fixture(if (full) "full-schedule.venue-handoff.hex" else "valid.venue-handoff.cbor")
             val url = "https://venue.example/pack.cbor".encodeToByteArray()
             // Add the acquisition address to the existing canonical handoff, without changing its expected digest.
             val linked = if (requireNotNull(decodeVenueHandoff(handoff)).bundleUrl == null) {
                 byteArrayOf(0xa7.toByte()) + handoff.drop(1) + byteArrayOf(7, 0x78, url.size.toByte()) + url
             } else handoff
-            val link = "https://venue.example/#" + Base64.getUrlEncoder().withoutPadding().encodeToString(linked)
-            check(SharedVenuePackImporter(client, VenueBundleAcquirer { bundle }, { now }), link)
+            check(SharedVenuePackImporter(client, VenueBundleAcquirer { bundle }, { now }), linkFor(linked))
         } finally {
             client.close()
             server.close()
