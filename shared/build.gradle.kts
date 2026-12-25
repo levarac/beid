@@ -7,6 +7,8 @@ plugins {
     id("com.android.kotlin.multiplatform.library")
 }
 
+apply(from = rootProject.file("unit-test-network.gradle.kts"))
+
 kotlin {
     androidLibrary {
         namespace = "org.levarac.beid.shared"

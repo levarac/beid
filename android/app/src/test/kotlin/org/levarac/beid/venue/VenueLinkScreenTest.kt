@@ -1,5 +1,6 @@
 package org.levarac.beid.venue
 
+import android.app.Activity
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -33,10 +34,11 @@ class VenueLinkScreenTest {
     @get:Rule val compose = createComposeRule()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val radio = VenueTestRadio()
+    private val expiry = VenueTestExpiry(now = 1_790_294_400)
     @After fun close() { scope.cancel() }
 
     private fun show(importer: VenuePackImporter = VenuePackImporter { VenueImportOutcome.Ready(venueTestPack()) }): VenueController {
-        val controller = VenueController(importer, radio, scope)
+        val controller = VenueController(importer, radio, scope, clock = expiry.clock, expiry = expiry)
         compose.setContent { BeidAppTheme { VenueScreen(controller) } }
         return controller
     }
@@ -102,6 +104,32 @@ class VenueLinkScreenTest {
         compose.onNodeWithText("Example Event").assertIsDisplayed()
     }
 
+    @Test fun packThatReachedItsStopTimeIsNoLongerShownAsRequested() {
+        var result: VenueImportOutcome = VenueImportOutcome.Ready(venueTestPack())
+        show(VenuePackImporter { result })
+        paste()
+        compose.onNodeWithTag("venue-start").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Asked to broadcast").assertIsDisplayed()
+
+        result = VenueImportOutcome.FetchFailed
+        compose.runOnIdle { expiry.advanceTo(1_790_294_700) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Asked to broadcast").assertDoesNotExist()
+        compose.onNodeWithText("Requested until", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("This pack’s current period has ended. Refresh it.").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for Bluetooth permission.").assertDoesNotExist()
+        compose.onNodeWithText("Start broadcasting").assertIsDisplayed().assertIsEnabled()
+        kotlin.test.assertEquals(1, radio.stops)
+
+        // The next check is planned, so Stop has something to end.
+        compose.onNodeWithTag("venue-stop").assertIsEnabled().performClick()
+        compose.onNodeWithText("Broadcast stopped.").assertIsDisplayed()
+        compose.onNodeWithTag("venue-stop").assertIsNotEnabled()
+        kotlin.test.assertNull(expiry.armedFor)
+    }
+
     @Test fun decodedEventIsVisibleBeforeFetchingWithoutInventingAName() {
         val fetch = CompletableDeferred<ByteArray?>()
         show(SharedVenuePackImporter(null, VenueBundleAcquirer { fetch.await() }))
@@ -160,7 +188,13 @@ class VenueLinkScreenTest {
     }
 }
 
-internal fun venueTestPack() = VenuePack("03".repeat(32), "Example Event", 1_790_294_400, 1_790_467_200, byteArrayOf(3), 1_790_294_700)
+internal fun venueTestPack() = VenuePack(
+    "03".repeat(32), "Example Event", 1_790_294_400, 1_790_467_200, byteArrayOf(3),
+    startAtUnixSeconds = 1_790_294_400, stopAtUnixSeconds = 1_790_294_700, bundle = byteArrayOf(),
+)
+
+/** Stands still at the start of [venueTestPack]. */
+internal fun venueTestClock() = VenueClock(wallMillis = { 1_790_294_400_000 }, sinceBootMillis = { 0 })
 
 internal class VenueTestRadio : VenueRadio {
     var starts = 0
@@ -169,6 +203,7 @@ internal class VenueTestRadio : VenueRadio {
     var deferPermission = false
     var startResult = true
     val containers = mutableListOf<ByteArray>()
+    override fun setActivity(activity: Activity?) = Unit
     override fun requestPermission(completion: (Boolean) -> Unit) {
         if (deferPermission) permission = completion else completion(true)
     }
@@ -176,4 +211,41 @@ internal class VenueTestRadio : VenueRadio {
     override fun stop() { stops++ }
     override fun forwardPermissionResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) = false
     override fun dispose() = Unit
+}
+
+/**
+ * Runs the task when time passes up to its stop time, when a test changes the clock, and at once when
+ * the stop time has come already.
+ */
+internal class VenueTestExpiry(now: Long = 0) : VenueExpiryScheduler {
+    var now = now
+        private set
+    private var sinceBoot = 0L
+    private var waiting: Pair<Long, () -> Unit>? = null
+    val clock = VenueClock(wallMillis = { this.now * 1_000 }, sinceBootMillis = { sinceBoot * 1_000 })
+    val armedFor: Long? get() = waiting?.first
+    override fun schedule(stopAtUnixSeconds: Long, task: () -> Unit) {
+        waiting = stopAtUnixSeconds to task
+        advanceTo(now)
+    }
+    override fun cancel() { waiting = null }
+
+    /** Time passes. */
+    fun advanceTo(time: Long) {
+        sinceBoot += time - now
+        now = time
+        if (now >= (armedFor ?: return)) run()
+    }
+
+    /** Someone sets the clock, and no time passes. */
+    fun setClock(time: Long) {
+        now = time
+        run()
+    }
+
+    private fun run() {
+        val task = waiting?.second ?: return
+        waiting = null
+        task()
+    }
 }

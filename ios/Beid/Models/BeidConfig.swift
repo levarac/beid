@@ -29,6 +29,29 @@ enum BeidConfig {
     return Int(BeidSharedKit.sensing.defaultEventConfirmThreshold)
   }
 
+  // MARK: - The first minute of a session
+  //
+  // Display only: `SensingArrival` reads these and nothing that records, signs
+  // or sends does. All three are provisional until the time from joining to
+  // the first detection has been measured on devices.
+
+  /// The opening ends this long after joining, if the Record is stored.
+  static var sensingFinishAfterJoin: TimeInterval {
+    #if DEBUG
+    let args = ProcessInfo.processInfo.arguments
+    if let index = args.firstIndex(of: "-beid-sensing-finish-after"),
+       args.indices.contains(index + 1), let seconds = TimeInterval(args[index + 1]) {
+      return seconds
+    }
+    #endif
+    return 30
+  }
+  /// A Record that came late is on screen at least this long before the
+  /// opening ends, so the two moments do not run into each other.
+  static let sensingFinishAfterRecord: TimeInterval = 8
+  /// Without a Record the screen says so after this long. It never finishes.
+  static let sensingNobodyYetAfterJoin: TimeInterval = 60
+
   // MARK: - Radar node signal strength (beid#652)
   //
   // Display-only tuning for the sensing radar's per-node signal strength.

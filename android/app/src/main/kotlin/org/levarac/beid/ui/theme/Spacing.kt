@@ -39,7 +39,7 @@ object BeidRadius {
     /** Frame of the empty block (`Block/Empty`). */
     val emptyBlock: Dp = 16.dp
 
-    /** The now-sensing ink card (DESIGN.md §8). */
+    /** Now's state cards and the live-session panel (DESIGN.md §8 and "Now guidance exception"). */
     val nowCard: Dp = 20.dp
 
     /**
@@ -50,9 +50,10 @@ object BeidRadius {
 }
 
 /**
- * Fixed component sizes. Every entry except [glyph] and [bulletIcon]
- * (Android-only) and [minHitTarget] (Android's 48dp minimum; iOS uses 44pt)
- * equals the iOS `DS.Size` token of the same name.
+ * Fixed component sizes. Every entry equals the iOS `DS.Size` token of the
+ * same name, except [glyph] and [bulletIcon] (Android-only), [minHitTarget]
+ * (Android's 48dp minimum; iOS uses 44pt) and the `nowCard*` entries, whose
+ * iOS values are literals in `NowStateCardStyle.swift`.
  */
 object BeidSize {
     /** `BeidGlyph`'s default icon-roundel diameter. Android-only. */
@@ -113,6 +114,13 @@ object BeidSize {
     /** Detected-only peer node diameter and its outline width (iOS `DS.Size.radarDetectedNode*`). */
     val radarDetectedNode: Dp = 8.dp
     val radarDetectedNodeStroke: Dp = 1.5.dp
+
+    /** Outline width of an unfilled Now state card (iOS `nowStateCard`, `lineWidth: 2`). */
+    val nowCardStroke: Dp = 2.dp
+
+    /** Dash and gap lengths of the listening card's outline (iOS `nowStateCard`, `dash: [5, 4]`). */
+    val nowCardDash: Dp = 5.dp
+    val nowCardDashGap: Dp = 4.dp
 }
 
 /**

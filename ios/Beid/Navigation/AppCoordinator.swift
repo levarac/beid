@@ -1392,6 +1392,10 @@ final class AppCoordinator: ObservableObject {
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("-beid-ui-test"),
       ProcessInfo.processInfo.arguments.contains("-beid-now-bluetooth-off-fixture") { return true }
+    // The demo cannot be joined with Bluetooth off, so this one waits for the Record.
+    if ProcessInfo.processInfo.arguments.contains("-beid-ui-test"),
+      ProcessInfo.processInfo.arguments.contains("-beid-bluetooth-off-while-recording"),
+      case .recording = sensingCoordinator.phase { return true }
     #endif
     return bluetoothMonitor.isPoweredOff
   }

@@ -76,7 +76,7 @@ class VenueScreenScreenshotTest {
             }
         }
         val radio = VenueTestRadio().apply { deferPermission = waitPermission }
-        val controller = VenueController(importer, radio, scope)
+        val controller = VenueController(importer, radio, scope, clock = venueTestClock(), expiry = VenueTestExpiry())
         compose.setContent { BeidAppTheme { VenueScreen(controller) } }
         compose.runOnIdle { if (outcome != null || waitStage != null) controller.useLink("https://venue.example/#test") }
         compose.waitForIdle()

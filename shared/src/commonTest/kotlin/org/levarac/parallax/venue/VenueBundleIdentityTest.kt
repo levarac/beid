@@ -68,6 +68,46 @@ class VenueBundleIdentityTest {
     }
 
     @Test
+    fun preflightPassesAnAgreeingPairOnTheConfiguredDeployment() {
+        for (mode in listOf("authorityDirect", "delegate")) {
+            val (bundle, handoff) = fixturePair(mode)
+            assertNull(venueBundlePreflightFailureCode(bundle, handoff))
+        }
+    }
+
+    @Test
+    fun preflightReportsEveryHandoffMismatchFromTheBytesAlone() {
+        val (bundle, handoff) = fixturePair()
+        val wrong = listOf(
+            handoffCopy(handoff, eventId = ByteString32(ByteArray(32))),
+            handoffCopy(handoff, chainId = 1),
+            handoffCopy(handoff, eventRegistry = Address20(ByteArray(20))),
+            handoffCopy(handoff, definitionRegistry = Address20(ByteArray(20))),
+            handoffCopy(handoff, digest = ByteString32(ByteArray(32))),
+        )
+        for (candidate in wrong) {
+            assertEquals("handoff_mismatch", venueBundlePreflightFailureCode(bundle, candidate))
+        }
+    }
+
+    @Test
+    fun preflightReportsAnotherDeploymentFromTheBytesAlone() {
+        val (original, handoff) = fixturePair()
+        val wrong = listOf(
+            reencode(original, chainId = 1),
+            reencode(original, eventRegistry = Address20(ByteArray(20))),
+            reencode(original, definitionRegistry = Address20(ByteArray(20))),
+        )
+        for (bundle in wrong) {
+            val agreeingHandoff = handoffCopy(
+                handoff, chainId = bundle.chainId, eventRegistry = bundle.eventRegistry,
+                definitionRegistry = bundle.eventDefinitionRegistry, digest = bundle.bundleDigest,
+            )
+            assertEquals("deployment_mismatch", venueBundlePreflightFailureCode(bundle, agreeingHandoff))
+        }
+    }
+
+    @Test
     fun sourceChainReaderAndRequestedEventAreChecked() {
         val (bundle, handoff) = fixturePair()
         val wrong = listOf(
