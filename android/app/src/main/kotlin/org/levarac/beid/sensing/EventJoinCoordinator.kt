@@ -1408,7 +1408,9 @@ class EventJoinCoordinator internal constructor(
     }
 
     // The signed range may under-claim back to the last durable checkpoint; it is
-    // never inverted, never over-claimed, and never cuts short a live session.
+    // never inverted, never cuts short a live session, and neither end goes beyond
+    // a window that was observed. Windows between the ends count as part of the
+    // range even if nothing was observed in them.
     private fun finalizeSessionCheckpoint(
         checkpoint: SessionCheckpoint,
         clearCheckpoint: Boolean = true,
@@ -1451,7 +1453,8 @@ class EventJoinCoordinator internal constructor(
                 rows?.let {
                     if (it.recordForId(proofId) == null) {
                         // A checkpoint contains no collection timestamp, but it always
-                        // names its first window. The start of that window dates the
+                        // names its lowest window, which is not the first one seen if
+                        // the clock moved back. The start of that window dates the
                         // rebuilt row; the signature can be made days later.
                         val firstWindowStart = java.time.Instant.ofEpochSecond(
                             checkpoint.eninStart * BARNARD_ENGINE_ENIN_SECONDS,
