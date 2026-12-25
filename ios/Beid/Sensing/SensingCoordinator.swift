@@ -3065,6 +3065,9 @@ final class SensingCoordinator: ObservableObject {
     // Reordered callbacks must not make a recently heard device expire early.
     if let previous = detectedLastHeardAt[id], previous >= timestamp { return }
     detectedLastHeardAt[id] = timestamp
+    var updated = arrival
+    updated.hear(id, at: timestamp)
+    if updated != arrival { arrival = updated }
     if let diagnosticRpid, !useDemoEventMode {
       diagnostics?.recordLastDetection(displayID: id, rpid: diagnosticRpid, timestamp: timestamp, reason: reason)
     }
