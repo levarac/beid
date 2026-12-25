@@ -43,7 +43,8 @@ class ScanFlowScreensTest {
         }
 
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_sensing_message)).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sensing nearby devices").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Keep beid open while it listens for the event signal.").assertIsDisplayed()
     }
 
     @Test
@@ -53,7 +54,7 @@ class ScanFlowScreensTest {
         }
 
         composeTestRule.onNodeWithText(context.getString(R.string.scan_event_found_title)).assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_event_found_message)).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Keep beid open and stay nearby.").assertIsDisplayed()
     }
 
     /**
@@ -111,6 +112,9 @@ class ScanFlowScreensTest {
         }
 
         composeTestRule.onNodeWithText(context.getString(R.string.scan_signal_lost_title)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(
+            "beid lost the signal for ABC123. Move closer, then tap Resume.",
+        ).assertIsDisplayed()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertIsDisplayed()
         composeTestRule.onNodeWithText("5").assertIsDisplayed()
 
@@ -140,7 +144,8 @@ class ScanFlowScreensTest {
         // The ceremony must be marked shown immediately, not only after the dwell —
         // otherwise a session ending mid-ceremony would replay it next time.
         assertTrue(finished, "onCeremonyFinished must fire immediately, before the dwell elapses")
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_recording_ceremony_title)).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Recording started").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Stop sensing when you are done.").assertIsDisplayed()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertDoesNotExist()
 
         composeTestRule.mainClock.advanceTimeBy(1500)
@@ -171,6 +176,10 @@ class ScanFlowScreensTest {
         composeTestRule.onNodeWithText(context.getString(R.string.scan_recording_ceremony_title)).assertDoesNotExist()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertIsDisplayed()
         composeTestRule.onNodeWithText("9").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Recording observations").assertIsDisplayed()
+        composeTestRule.onNodeWithText(
+            "Keep beid open so nearby devices running beid can observe each other.",
+        ).assertIsDisplayed()
     }
 
     @Test

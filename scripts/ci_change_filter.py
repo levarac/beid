@@ -131,7 +131,7 @@ def _classify_product_lanes(files: Iterable[str]) -> dict[str, bool]:
             lint = True
             if path.startswith(ANDROID_VENUE_FIXTURE_PREFIX):
                 android = True
-        elif path.startswith("shared/"):
+        elif path.startswith(("shared/", "texts/")):
             android = True
             lint = True
         else:

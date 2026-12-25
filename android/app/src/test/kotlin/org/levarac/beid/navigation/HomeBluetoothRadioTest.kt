@@ -38,6 +38,7 @@ import org.levarac.beid.sensing.EventJoinCoordinator
 import org.levarac.beid.sensing.FakeEventJoinEngine
 import org.levarac.beid.sensing.FakeSensingCryptography
 import org.levarac.beid.ui.screens.AccountScreenTestTags
+import org.levarac.beid.ui.screens.BluetoothOffScreenTestTags
 import org.levarac.beid.ui.screens.HomeScreenTestTags
 import org.levarac.beid.ui.screens.NowScreenTestTags
 import org.levarac.beid.ui.screens.RecordsHomeScreenTestTags
@@ -143,7 +144,8 @@ class HomeBluetoothRadioTest {
     @Test fun radioBackWhileOnAccountStartsNothingAndNowStartsItOnce() {
         radio(on = false)
         compose.onNodeWithContentDescription(context.getString(R.string.home_account_title)).performClick()
-        compose.onNodeWithTag(AccountScreenTestTags.RECORDS_BUTTON).assertIsDisplayed()
+        // Account is open: its first row, the Bluetooth row, is on screen.
+        compose.onNodeWithTag(AccountScreenTestTags.BLUETOOTH_ROW).assertIsDisplayed()
 
         radio(on = true)
 
@@ -161,7 +163,7 @@ class HomeBluetoothRadioTest {
             .assertContentDescriptionEquals(context.getString(R.string.now_bluetooth_fix_accessibility))
             .performClick()
 
-        compose.onNodeWithTag("bluetooth_off_turned_on_button").assertIsDisplayed()
+        compose.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
         compose.onNodeWithTag(HomeScreenTestTags.ROOT).assertDoesNotExist()
     }
 

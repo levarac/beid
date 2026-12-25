@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Records tab (port of iOS #795 RecordsHomeView and its "By event" list).
-  English copy matches ios/Beid/Localizable.xcstrings on
-  feat/ios-v2-now-records exactly; the iOS key is noted on each entry.
+  Comments identify the corresponding iOS strings.
   Mono label styles uppercase at render time, so copy keeps the iOS case.
 -->
 <resources>
@@ -23,8 +22,8 @@
     <string name="records_home_by_event_accessibility">Records by event</string>
     <!-- "Saved records appear here after sensing." -->
     <string name="records_home_empty">Saved records appear here after sensing.</string>
-    <!-- "Attendance": the tile title, one per event. -->
-    <string name="records_home_attendance">Attendance</string>
+    <!-- Title of a saved record tile, one per event. -->
+    <string name="records_home_attendance">Record</string>
     <!-- records.record.accessibilityLabel -->
     <string name="records_home_record_accessibility">Record for %1$s</string>
     <!--

@@ -40,6 +40,7 @@ import org.levarac.beid.sensing.LocalHomeBluetoothStatus
 import org.levarac.beid.sensing.bluetoothRouteFor
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.WalletConnectorState
+import org.levarac.beid.ui.screens.AboutSensingRoute
 import org.levarac.beid.ui.screens.AccountRoute
 import org.levarac.beid.ui.screens.BluetoothDeniedScreen
 import org.levarac.beid.ui.screens.BluetoothOffScreen
@@ -76,6 +77,8 @@ fun AppNavHost(
     proofRecordStore: ProofRecordStore,
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore? = null,
     sigilPresenceStore: SigilPresenceStore? = null,
+    // Unread since Account dropped its wallet reference (owner decision
+    // 2026-12-23, iOS d1ef71a9); kept because MainActivity passes it.
     walletState: WalletConnectorState = WalletConnectorState.Idle,
     onStartWalletBinding: () -> Unit = {},
     /** Home's clock check, created when Home is shown. Tests pass one that needs no network. */
@@ -139,6 +142,8 @@ fun AppNavHost(
         navigateClearingOnboarding(navController, target.route)
     }
     val radioOn = bluetoothState.state.collectAsState().value.radioOn
+    // Account's Bluetooth row follows the radio while shown (iOS AccountBluetoothRow).
+    val radioOff by bluetoothState.isRadioOff.collectAsState()
     LaunchedEffect(session, radioOn) { session.onBluetoothRadioChanged(radioOn) }
 
     val openBluetoothSettings: () -> Unit = {
@@ -155,35 +160,38 @@ fun AppNavHost(
         )
     }
 
-    CompositionLocalProvider(LocalHomeBluetoothStatus provides homeBluetoothStatus) {
+    val openAboutSensing: () -> Unit = { navController.navigate(Screen.AboutSensing.route) }
+
+    CompositionLocalProvider(
+        LocalHomeBluetoothStatus provides homeBluetoothStatus,
+        LocalOpenAboutSensing provides openAboutSensing,
+    ) {
         NavHost(navController = navController, startDestination = startDestination) {
             composable(Screen.Welcome.route) {
                 WelcomeScreen(
                     onGetStarted = { navController.navigate(Screen.BluetoothPermission.route) },
+                    onHowItWorks = openAboutSensing,
                 )
             }
 
             composable(Screen.BluetoothPermission.route) {
                 BluetoothPermissionScreen(
-                    onAllowBluetooth = {
+                    onContinue = {
                         session.requestBluetoothPermission(handleBluetoothPermissionResult)
                     },
                 )
             }
 
             composable(Screen.BluetoothDenied.route) {
-                BluetoothDeniedScreen(
-                    onOpenSettings = { session.openAppSettings() },
-                    onCheckAgain = {
-                        session.requestBluetoothPermission(handleBluetoothPermissionResult)
-                    },
-                )
+                // Granting in Settings returns on the next resume through the
+                // route check above (DECISIONS 2026-11-19); there is no re-check button.
+                BluetoothDeniedScreen(onOpenSettings = { session.openAppSettings() })
             }
 
             composable(Screen.BluetoothOff.route) {
                 BluetoothOffScreen(
                     onOpenSettings = openBluetoothSettings,
-                    onTurnedOn = {
+                    onCheckAgain = {
                         if (radioMonitor.isOn) {
                             navigateClearingOnboarding(navController, Screen.Home.route)
                         }
@@ -220,9 +228,9 @@ fun AppNavHost(
             composable(Screen.Account.route) {
                 val supportShareTitle = stringResource(R.string.account_support_share)
                 AccountRoute(
-                    onOpenRecords = { navController.navigate(Screen.Records.route) },
-                    onOpenManualEventCode = { navController.navigate(Screen.ManualEventCode.route) },
-                    walletState = walletState,
+                    onOpenAboutSensing = openAboutSensing,
+                    isBluetoothOn = !radioOff,
+                    onOpenBluetoothSettings = openBluetoothSettings,
                     onOpenVenue = { context.startActivity(VenueActivity.createIntent(context)) },
                     onShareSupport = {
                         try {
@@ -235,6 +243,11 @@ fun AppNavHost(
                         }
                     },
                 )
+            }
+
+            // Content only, like the other pushed screens: no top bar, system Back.
+            composable(Screen.AboutSensing.route) {
+                AboutSensingRoute(session.reportSending)
             }
 
             composable(Screen.ManualEventCode.route) {
@@ -304,7 +317,10 @@ fun AppNavHost(
 }
 
 private fun bluetoothRouteScreenOf(route: String?): BluetoothRouteScreen? = when (route) {
-    null -> null
+    // About sensing is an explainer reachable before onboarding ends (from
+    // Welcome) as well as after it; it is never redirected, and Back returns
+    // to the caller, which applies its own check.
+    null, Screen.AboutSensing.route -> null
     Screen.Welcome.route, Screen.BluetoothPermission.route -> BluetoothRouteScreen.Onboarding
     Screen.BluetoothDenied.route -> BluetoothRouteScreen.BluetoothDenied
     Screen.BluetoothOff.route -> BluetoothRouteScreen.BluetoothOff

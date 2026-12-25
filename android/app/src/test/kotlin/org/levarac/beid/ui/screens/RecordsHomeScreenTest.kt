@@ -116,13 +116,13 @@ class RecordsHomeScreenTest {
     }
 
     @Test
-    fun attendanceTileCarriesTheIosCopyAndAccessibilityLabel() {
+    fun recordTileShowsRecordAndNamesTheEventForAccessibility() {
         seed()
         setHome()
 
         composeTestRule.onNodeWithTag(RecordsHomeScreenTestTags.attendanceTile(id(2)))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Record for Design review")))
-        composeTestRule.onAllNodesWithText("Attendance", useUnmergedTree = true).assertCountEquals(3)
+        composeTestRule.onAllNodesWithText("Record", useUnmergedTree = true).assertCountEquals(3)
         composeTestRule.onNodeWithText("DESIGN REVIEW", useUnmergedTree = true).assertExists()
     }
 

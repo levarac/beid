@@ -247,8 +247,19 @@ internal object BeidFont {
  * | bodyLarge      | body          | body15             |
  * | bodyMedium     | supporting    | body13             |
  * | labelSmall     | meta          | body13             |
- * | bodySmall      | ledgerMono    | labelMono13Value   |
+ * | bodySmall      | meta          | body13             |
  * | labelLarge     | cta           | title16            |
+ *
+ * bodySmall once carried ledgerMono (labelMono13Value), which put every
+ * caller's prose in DM Mono. Its callers are supporting lines whose iOS
+ * counterparts are body13 (Account's relay note, support description and
+ * wallet note, Sensing's omitted-events row, Venue's radio-unconfirmed
+ * line, the record's per-window lines). No Material component in use reads
+ * it implicitly: BeidTextField sets neither `label` nor `supportingText`.
+ * Identifiers name their mono style at the call site — RecordDetailScreen's
+ * event ID uses [BeidFont.ledgerMono], as iOS sets record IDs in
+ * `Library.labelMono13Value` — and Account's version footer uses
+ * `Library.labelMono9`, as iOS's does. No slot carries a mono style.
  *
  * The other seven slots have no DS.Font role (iOS removed `ceremonyTitle`,
  * once headlineMedium's, in #629). Each is mapped from its Android call
@@ -284,6 +295,6 @@ internal val BeidTypography = Typography(
     bodyLarge = BeidFont.body.textStyle,
     bodyMedium = BeidFont.supporting.textStyle,
     labelSmall = BeidFont.meta.textStyle,
-    bodySmall = BeidFont.ledgerMono.textStyle,
+    bodySmall = BeidFont.meta.textStyle,
     labelLarge = BeidFont.cta.textStyle,
 )

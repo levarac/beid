@@ -130,6 +130,12 @@ class CIChangeFilterTests(unittest.TestCase):
                     {"android": True, "lint": True, "labcli": False, "sanity": True, "error": False, "ios": True},
                 )
 
+    def test_the_shared_texts_run_android_and_ios(self):
+        self.assertEqual(
+            classify(["texts/SharedTexts.xcstrings"]),
+            {"android": True, "lint": True, "labcli": False, "sanity": True, "error": False, "ios": True},
+        )
+
     def test_venue_full_schedule_fixtures_run_android_and_ios(self):
         for name in ("full-schedule.venue-bundle.hex", "full-schedule.venue-handoff.hex"):
             with self.subTest(name=name):

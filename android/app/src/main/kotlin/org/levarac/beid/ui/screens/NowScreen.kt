@@ -34,9 +34,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import org.levarac.beid.R
+import org.levarac.beid.navigation.LocalOpenAboutSensing
 import org.levarac.beid.navigation.NowStandbyPresentation
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.SensingRadarPeerSignal
+import org.levarac.beid.shared.event.HomeStandbyCodeEntryStyle
 import org.levarac.beid.ui.designsystem.BeidPrimaryButton
 import org.levarac.beid.ui.theme.BeidFont
 import org.levarac.beid.ui.theme.BeidRadius
@@ -52,6 +54,7 @@ object NowScreenTestTags {
     const val LISTENING = "home_listening"
     const val LISTENING_ELAPSED = "home_listening_elapsed"
     const val ENTER_CODE = "home_enter_code"
+    const val HOW_SENSING_WORKS = "home_how_sensing_works"
     const val ALSO_NEARBY = "home_also_nearby"
     const val BLUETOOTH_OFF = "home_bluetooth_off"
     const val BLUETOOTH_OFF_DOT = "home_bluetooth_off_dot"
@@ -69,8 +72,8 @@ object NowScreenTestTags {
  * At rest (no session) it shows the large "Now" title, the clock notice, and
  * either the inline Bluetooth-off block or the listening strip, the DO THIS
  * NOW tile, the FOUND NEARBY / ALSO NEARBY candidates (each joined only by an
- * explicit JOIN tap) and, after the standby gate's 30-second wait, ENTER
- * EVENT CODE. Once a session is sensing, the existing in-session screens
+ * explicit JOIN tap) and ENTER EVENT CODE when there is nothing to join.
+ * Once a session is sensing, the existing in-session screens
  * ([ScanFlowScreen], [SensingStopConfirmScreen]) take over unchanged, with the
  * Bluetooth-off block above them when the radio is off (iOS: the block above
  * the session summary).
@@ -174,13 +177,31 @@ fun NowContent(
                         sessionState is EventJoinUiState.JoinFailed,
                     onJoin = onJoinNearbyEvent,
                 )
-                if (standby.offersCodeEntry) {
+                if (standby.codeEntryStyle != HomeStandbyCodeEntryStyle.HIDDEN) {
                     NowTextControl(
                         label = stringResource(R.string.now_enter_event_code),
                         accessibilityLabel = stringResource(R.string.now_enter_event_code_accessibility),
-                        trailingArrow = true,
+                        trailingArrow = standby.codeEntryStyle == HomeStandbyCodeEntryStyle.PRIMARY,
                         onClick = onOpenCodeEntry,
                         modifier = Modifier.testTag(NowScreenTestTags.ENTER_CODE),
+                    )
+                }
+                // Keep About sensing alongside the compact code action, as on iOS.
+                val openAboutSensing = LocalOpenAboutSensing.current
+                if (openAboutSensing != null &&
+                    standby.codeEntryStyle != HomeStandbyCodeEntryStyle.PRIMARY &&
+                    state.nearbyEventCards.none { it.eventIdHex != null }
+                ) {
+                    // Sentence-case source: labelMono11 (NowStyledText) uppercases what is
+                    // drawn, and the same string is the spoken label, so TalkBack reads
+                    // words rather than capitals (DESIGN.md §15).
+                    val howSensingWorks = stringResource(R.string.now_how_sensing_works)
+                    NowTextControl(
+                        label = howSensingWorks,
+                        accessibilityLabel = howSensingWorks,
+                        trailingArrow = true,
+                        onClick = openAboutSensing,
+                        modifier = Modifier.testTag(NowScreenTestTags.HOW_SENSING_WORKS),
                     )
                 }
             }
