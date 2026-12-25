@@ -1,6 +1,7 @@
 package org.levarac.beid.venue
 
 import android.app.Activity
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -8,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.levarac.barnard.BarnardEngine
 import org.levarac.barnard.BarnardPermissionResult
+import kotlin.math.abs
 
 internal data class VenuePack(
     val eventIdHex: String,
@@ -15,8 +17,14 @@ internal data class VenuePack(
     val validFromUnixSeconds: Long,
     val validUntilUnixSeconds: Long,
     val container: ByteArray,
+    /** The first second in which [container] may be broadcast. [stopAtUnixSeconds] is the first after it. */
+    val startAtUnixSeconds: Long,
     val stopAtUnixSeconds: Long,
-)
+    /** What the link's server sent. A later check decides from it instead of downloading it again. */
+    val bundle: ByteArray,
+) {
+    fun coversSecond(unixSeconds: Long): Boolean = unixSeconds in startAtUnixSeconds until stopAtUnixSeconds
+}
 
 internal sealed interface VenueImportOutcome {
     data class Ready(val pack: VenuePack) : VenueImportOutcome
@@ -39,6 +47,39 @@ internal fun interface VenuePackImporter {
     suspend fun import(link: String): VenueImportOutcome
 
     suspend fun import(link: String, onProgress: (VenueImportProgress) -> Unit): VenueImportOutcome = import(link)
+
+    /**
+     * Whether [pack], which came from [link], may be broadcast now, and with which envelope.
+     *
+     * The production importer decides from [VenuePack.bundle] and asks only the registry. The link names
+     * the digest of its pack, so a new download could not bring a better one.
+     */
+    suspend fun recheck(link: String, pack: VenuePack): VenueImportOutcome = import(link)
+}
+
+/**
+ * The system clock, and whether someone changed it. Compared with the time since boot, which nobody can
+ * set and which goes on while the phone sleeps, the system clock moves only when it is changed.
+ *
+ * `ACTION_TIME_CHANGED` is not used: Android also sends it when the user switches between the 12-hour
+ * and the 24-hour format, and it can hold it back while the app is in the background.
+ */
+internal class VenueClock(
+    private val wallMillis: () -> Long = System::currentTimeMillis,
+    // Not System.nanoTime(), which stands still while the phone sleeps.
+    private val sinceBootMillis: () -> Long = SystemClock::elapsedRealtime,
+) {
+    fun nowSeconds(): Long = wallMillis() / 1_000L
+
+    /** Keep this and pass it to [changedSince] later. */
+    fun offsetMillis(): Long = wallMillis() - sinceBootMillis()
+
+    fun changedSince(offsetMillis: Long): Boolean = abs(offsetMillis() - offsetMillis) >= CHANGE_MILLIS
+
+    private companion object {
+        // Android ignores smaller corrections too before it reports a changed clock.
+        const val CHANGE_MILLIS = 1_000L
+    }
 }
 
 internal interface VenueRadio {
@@ -49,7 +90,10 @@ internal interface VenueRadio {
     fun dispose()
 }
 
-/** Runs a task once at an absolute time. Tests inject one to reach a pack's stop time without waiting. */
+/**
+ * Runs a task once at an absolute time, or as soon as the system clock is changed before that: the
+ * time was chosen with the old clock. Tests inject one to reach a pack's stop time without waiting.
+ */
 internal interface VenueExpiryScheduler {
     /** Replaces the waiting task. A [stopAtUnixSeconds] that has already come runs [task] at once. */
     fun schedule(stopAtUnixSeconds: Long, task: () -> Unit)
@@ -59,18 +103,20 @@ internal interface VenueExpiryScheduler {
 /**
  * Reads the clock again every second instead of waiting once for the whole period: a delay
  * does not count the time that the phone sleeps and does not notice a changed system clock.
+ * A change is therefore noticed within about a second while the phone is awake.
  */
 internal class VenueExpiryTimer(
     private val scope: CoroutineScope,
-    private val nowSeconds: () -> Long,
+    private val clock: VenueClock,
 ) : VenueExpiryScheduler {
     private var job: Job? = null
 
     override fun schedule(stopAtUnixSeconds: Long, task: () -> Unit) {
         cancel()
+        val offset = clock.offsetMillis()
         // The task can run inside start() and schedule the next pack, so the job is stored first.
         val waiting = scope.launch(start = CoroutineStart.LAZY) {
-            while (nowSeconds() < stopAtUnixSeconds) delay(CLOCK_CHECK_MILLIS)
+            while (clock.nowSeconds() < stopAtUnixSeconds && !clock.changedSince(offset)) delay(CLOCK_CHECK_MILLIS)
             task()
         }
         job = waiting

@@ -15,6 +15,7 @@ import org.levarac.parallax.registry.RegistryClient
 import org.levarac.parallax.registry.RegistryResolution
 import org.levarac.parallax.registry.safeRegistryReadPin
 import org.levarac.parallax.venue.MAX_VENUE_BUNDLE_BYTES
+import org.levarac.parallax.venue.VenueHandoff
 import org.levarac.parallax.venue.VenueVerifiedScheduling
 import org.levarac.parallax.venue.classifyVenueDefinition
 import org.levarac.parallax.venue.decodeVenueBundle
@@ -87,6 +88,16 @@ internal class SharedVenuePackImporter(
         }
         val bundleBytes = acquirer.acquire(bundleUrl) ?: return VenueImportOutcome.FetchFailed
         onProgress(VenueImportProgress(eventIdHex, VenueImportStage.CHECKING))
+        return check(bundleBytes, handoff)
+    }
+
+    override suspend fun recheck(link: String, pack: VenuePack): VenueImportOutcome {
+        val handoff = decodeVenueHandoffLink(link) ?: return VenueImportOutcome.LinkUnreadable
+        return check(pack.bundle, handoff)
+    }
+
+    /** Asks the registry each time, because an event can be replaced after its pack was downloaded. */
+    private suspend fun check(bundleBytes: ByteArray, handoff: VenueHandoff): VenueImportOutcome {
         val bundle = decodeVenueBundle(bundleBytes) ?: return VenueImportOutcome.VerificationFailed
         venueBundlePreflightFailureCode(bundle, handoff)?.let { return identityFailure(it) }
         val registry = resolve(bundle.eventId.toByteArray().toHex())
@@ -133,7 +144,7 @@ internal class SharedVenuePackImporter(
         // Separate serve-time gate: a valid import alone neither permits nor starts radio.
         val now = nowSeconds()
         val candidates = ArrayList<VenueVerifiedScheduling?>(bundle.envelopeCount)
-        val containers = HashMap<Int, Pair<ByteArray, String>>()
+        val servable = HashMap<Int, Servable>()
         repeat(bundle.envelopeCount) { index ->
             val signed = bundle.envelopeAt(index)
             val container = signed?.let { BarnardB005EnvelopeV2.encodeContainer(0, it) }
@@ -150,24 +161,28 @@ internal class SharedVenuePackImporter(
                     verified.eninSeconds,
                     currentEnin!!,
                 )
-                containers[index] = container to verified.eventDisplayName
+                servable[index] = Servable(container, verified.eventDisplayName, verified.eninSeconds)
             }
         }
         val decision = evaluateVenueCurrentLease(identity, candidates, now)
         val lease = decision.lease ?: return VenueImportOutcome.NotReady(decision.blockCode ?: "unknown", decision.recheckAtUnixSeconds)
-        val selected = containers[lease.selectedEnvelopeIndex]
+        val selected = servable[lease.selectedEnvelopeIndex]
             ?: return VenueImportOutcome.VerificationFailed
         return VenueImportOutcome.Ready(
             VenuePack(
                 eventIdHex = bundle.eventId.toByteArray().toHex(),
-                displayName = selected.second,
+                displayName = selected.displayName,
                 validFromUnixSeconds = definition.validFrom.value,
                 validUntilUnixSeconds = definition.validUntil.value,
-                container = selected.first,
+                container = selected.container,
+                startAtUnixSeconds = lease.currentEnin * selected.eninSeconds,
                 stopAtUnixSeconds = lease.stopAtUnixSeconds,
+                bundle = bundleBytes,
             ),
         )
     }
+
+    private class Servable(val container: ByteArray, val displayName: String, val eninSeconds: Int)
 
     private fun identityFailure(code: String?): VenueImportOutcome =
         if (code == "handoff_mismatch") VenueImportOutcome.LinkPackMismatch else VenueImportOutcome.VerificationFailed
