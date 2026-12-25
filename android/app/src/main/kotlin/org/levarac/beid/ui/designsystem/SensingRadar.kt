@@ -1,6 +1,6 @@
 package org.levarac.beid.ui.designsystem
 
-import android.content.res.Resources
+import android.content.Context
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -26,6 +26,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 import org.levarac.beid.R
+import org.levarac.beid.ui.pluralText
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.levarac.beid.ui.theme.BeidOpacity
 import org.levarac.beid.ui.theme.BeidSize
@@ -187,8 +188,8 @@ object SensingRadarProjection {
         peers: List<SensingRadarPeer>,
         mutualDeviceCount: Int,
         observedWindowCount: Int,
-        resources: Resources,
-    ): String = resources.getQuantityString(R.plurals.radar_accessibility_devices_heard, peers.size, peers.size)
+        context: Context,
+    ): String = context.pluralText(R.plurals.radar_accessibility_devices_heard, peers.size, peers.size)
 }
 
 /**
@@ -239,7 +240,7 @@ object SensingRadar {
             peers,
             mutualDeviceCount,
             observedWindowCount,
-            LocalContext.current.resources,
+            LocalContext.current,
         )
         val colors = BeidTheme.colors
         val hairline = BeidSize.hairline.value

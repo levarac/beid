@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -48,6 +47,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.UUID
 import org.levarac.beid.R
+import org.levarac.beid.ui.pluralText
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SigilPresenceStore
@@ -124,8 +124,8 @@ fun RecordsHomeScreen(
         StyledText(
             text = stringResource(
                 R.string.records_home_counts,
-                pluralStringResource(R.plurals.records_home_counts_records, count, count),
-                pluralStringResource(R.plurals.records_home_counts_events, count, count),
+                pluralText(R.plurals.records_home_counts_records, count, count),
+                pluralText(R.plurals.records_home_counts_events, count, count),
             ),
             style = BeidFont.Library.labelMono10,
             color = BeidTheme.colors.textSecondary,
@@ -310,7 +310,7 @@ private fun ByEventRow(
             )
         }
         StyledText(
-            text = pluralStringResource(R.plurals.records_by_event_sessions, group.size, group.size),
+            text = pluralText(R.plurals.records_by_event_sessions, group.size, group.size),
             style = BeidFont.Library.labelMono10,
         )
     }
