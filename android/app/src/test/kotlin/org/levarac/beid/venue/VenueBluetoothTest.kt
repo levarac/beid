@@ -49,7 +49,6 @@ class VenueBluetoothTest {
 
     @BeforeTest
     fun turnBluetoothOn() {
-        shadowOf(application.packageManager).setSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE, true)
         setBluetooth(on = true)
         shadowOf(application).denyPermissions(*BLUETOOTH_PERMISSIONS)
     }

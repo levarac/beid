@@ -137,9 +137,9 @@ internal class SharedVenuePackImporter(
                 )
             }
         }
-        if (verifyVenueBundleSchedule(importScheduling, definition.validFrom.value, definition.validUntil.value).schedule == null) {
-            return VenueImportOutcome.VerificationFailed
-        }
+        val schedule = verifyVenueBundleSchedule(
+            importScheduling, definition.validFrom.value, definition.validUntil.value,
+        ).schedule ?: return VenueImportOutcome.VerificationFailed
 
         // Separate serve-time gate: a valid import alone neither permits nor starts radio.
         val now = nowSeconds()
@@ -164,7 +164,7 @@ internal class SharedVenuePackImporter(
                 servable[index] = Servable(container, verified.eventDisplayName, verified.eninSeconds)
             }
         }
-        val decision = evaluateVenueCurrentLease(identity, candidates, now)
+        val decision = evaluateVenueCurrentLease(identity, candidates, now, schedule)
         val lease = decision.lease ?: return VenueImportOutcome.NotReady(decision.blockCode ?: "unknown", decision.recheckAtUnixSeconds)
         val selected = servable[lease.selectedEnvelopeIndex]
             ?: return VenueImportOutcome.VerificationFailed

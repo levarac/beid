@@ -66,9 +66,9 @@ class ScanDeviceAccountingTest {
     }
 
     /**
-     * `firstWindowEnin`/`lastWindowEnin` feed the self-proof ENIN range
-     * (beid#125) — mirrors iOS's `SensingCoordinator.firstWindowEnin`/
-     * `lastWindowEnin`, set at the same co-presence window boundary this
+     * `firstWindowEnin`/`lastWindowEnin`, the lowest and the highest window
+     * observed, feed the self-proof ENIN range (beid#125) — mirrors iOS's
+     * `SensingCoordinator.firstWindowEnin`/`lastWindowEnin`, updated at the same co-presence window boundary this
      * class already detects for [ScanDeviceAccounting.record]'s own
      * bookkeeping (not a second, independent shared-decision call site).
      */
@@ -81,20 +81,43 @@ class ScanDeviceAccountingTest {
     }
 
     @Test
-    fun firstWindowEninIsFixedAtTheFirstBoundaryAndLastWindowEninTracksEachNewOne() {
+    fun windowEninRangeFollowsAClockThatMovesForward() =
+        assertRangeAfterEach(10L to (10L to 10L), 10L to (10L to 10L), 12L to (10L to 12L))
+
+    @Test
+    fun windowEninRangeStartsAtAWindowOneBelowTheFirst() =
+        assertRangeAfterEach(7L to (7L to 7L), 6L to (6L to 7L))
+
+    @Test
+    fun windowEninRangeStartsAtAWindowFarBelowTheFirst() =
+        assertRangeAfterEach(6_000_000L to (6_000_000L to 6_000_000L), 0L to (0L to 6_000_000L))
+
+    @Test
+    fun windowEninRangeKeepsBothEndsWhenTheClockMovesForwardAgain() =
+        assertRangeAfterEach(
+            7L to (7L to 7L), 9L to (7L to 9L), 6L to (6L to 9L), 8L to (6L to 9L), 10L to (6L to 10L),
+        )
+
+    /** Each step is a detected ENIN and the range expected after it. */
+    private fun assertRangeAfterEach(vararg steps: Pair<Long, Pair<Long, Long>>) {
         val accounting = ScanDeviceAccounting()
+        for ((enin, range) in steps) {
+            accounting.record(enin = enin, rpid = "rpid", detectedDisplayId = null)
+            assertEquals<Pair<Long?, Long?>>(
+                range, accounting.firstWindowEnin to accounting.lastWindowEnin, "after ENIN $enin",
+            )
+        }
+    }
 
-        accounting.record(enin = 10, rpid = "rpid-a", detectedDisplayId = null)
-        assertEquals(10L, accounting.firstWindowEnin)
-        assertEquals(10L, accounting.lastWindowEnin)
-
-        accounting.record(enin = 10, rpid = "rpid-b", detectedDisplayId = null)
-        assertEquals(10L, accounting.firstWindowEnin, "no boundary crossed — must not move")
-        assertEquals(10L, accounting.lastWindowEnin)
-
-        accounting.record(enin = 12, rpid = "rpid-c", detectedDisplayId = null)
-        assertEquals(10L, accounting.firstWindowEnin, "first-set-wins")
-        assertEquals(12L, accounting.lastWindowEnin)
+    @Test
+    fun aWindowSeenAgainAfterTheClockMovedBackCountsItsPeersFresh() {
+        val accounting = ScanDeviceAccounting()
+        accounting.record(enin = 7, rpid = "rpid-a", detectedDisplayId = null)
+        accounting.record(enin = 7, rpid = "rpid-b", detectedDisplayId = null)
+        accounting.record(enin = 6, rpid = "rpid-c", detectedDisplayId = null)
+        assertEquals(1, accounting.coPresentDeviceCount)
+        accounting.record(enin = 7, rpid = "rpid-a", detectedDisplayId = null)
+        assertEquals(1, accounting.coPresentDeviceCount, "the boundary is the last window seen, not an end of the range")
     }
 
     @Test

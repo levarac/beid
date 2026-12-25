@@ -52,6 +52,33 @@ class DeviceAccountingTest {
         assertTrue(coPresenceWindowBoundaryCrossed(lastEnin = null, enin = 0))
     }
 
+    // MARK: - ObservedEninRange
+
+    @Test
+    fun aLaterWindowMovesOnlyTheHighestEnd() = assertRangeAfterEach(10L to (10L to 10L), 12L to (10L to 12L))
+
+    @Test
+    fun aWindowOneBelowTheFirstMovesTheLowestEnd() = assertRangeAfterEach(7L to (7L to 7L), 6L to (6L to 7L))
+
+    @Test
+    fun aWindowFarBelowTheFirstMovesTheLowestEnd() =
+        assertRangeAfterEach(6_000_000L to (6_000_000L to 6_000_000L), 0L to (0L to 6_000_000L))
+
+    @Test
+    fun bothEndsStayWhenTheClockMovesForwardAgain() = assertRangeAfterEach(
+        7L to (7L to 7L), 9L to (7L to 9L), 6L to (6L to 9L), 8L to (6L to 9L), 10L to (6L to 10L),
+    )
+
+    /** Each step is an observed ENIN and the range expected after it. */
+    private fun assertRangeAfterEach(vararg steps: Pair<Long, Pair<Long, Long>>) {
+        var range: ObservedEninRange? = null
+        for ((enin, expected) in steps) {
+            val next = range?.including(enin) ?: ObservedEninRange(enin, enin)
+            assertEquals(expected, next.lowest to next.highest, "after ENIN $enin")
+            range = next
+        }
+    }
+
     // MARK: - normalizedDisplayIdOrNull
 
     @Test

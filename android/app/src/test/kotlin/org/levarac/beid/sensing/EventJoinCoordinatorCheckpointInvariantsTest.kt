@@ -342,33 +342,109 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
     }
 
     @Test
-    fun checkpointAndSignatureEndRemainAtTheMaximumObservedEnin() = runTest {
-        val directory = Files.createTempDirectory("checkpoint-monotonic-range").toFile()
+    fun clockMovingBackOneWindowExtendsTheSavedAndSignedRangeToIt() =
+        savedAndSignedRange(windows = listOf(7, 6), expected = listOf(7L to 7L, 6L to 7L))
+
+    @Test
+    fun clockMovingFarBackExtendsTheSavedAndSignedRangeToIt() =
+        savedAndSignedRange(
+            windows = listOf(6_000_000, 5_000_000),
+            expected = listOf(6_000_000L to 6_000_000L, 5_000_000L to 6_000_000L),
+        )
+
+    @Test
+    fun clockMovingForwardAgainKeepsTheLowestAndTheHighestWindow() =
+        savedAndSignedRange(
+            windows = listOf(7, 9, 6, 8, 10),
+            expected = listOf(7L to 7L, 7L to 9L, 6L to 9L, 6L to 9L, 6L to 10L),
+        )
+
+    /** [expected] is the range of the stored checkpoint after each of [windows]; the last one is signed. */
+    private fun savedAndSignedRange(windows: List<Long>, expected: List<Pair<Long, Long>>) = runTest {
+        val directory = Files.createTempDirectory("checkpoint-clock-back").toFile()
         val engine = FakeEventJoinEngine()
         val registry = FakeNearbyEventRegistry()
-        val live = coordinator(directory, engine, registry)
+        val cryptography = FakeSensingCryptography()
+        val live = coordinator(directory, engine, registry, cryptography)
         try {
             joinPromotedVectorEvent(live, engine, registry)
-            repeat(3) { engine.emitDetection(enin = 7, rpid = "peer-$it", detectedDisplayId = "peer-$it") }
-            live.checkpointSession()
             val checkpoints = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
-            val proofId = checkpoints.proofIds().single()
-            for (enin in listOf(9L, 6L, 8L)) {
-                engine.emitDetection(enin = enin, rpid = "peer-$enin", detectedDisplayId = "peer-$enin")
+            val stored = windows.mapIndexed { index, enin ->
+                repeat(3) { engine.emitDetection(enin = enin, rpid = "peer-$index-$it", detectedDisplayId = "peer-$it") }
                 live.checkpointSession()
-                val checkpoint = assertNotNull(runCatching { checkpoints.load(proofId) }.getOrNull(),
-                    "every encoded checkpoint must remain loadable after backward observations")
-                assertEquals(7L, checkpoint.eninStart)
-                assertEquals(9L, checkpoint.eninEnd, "checkpoint range must not move backward")
+                val checkpoint = assertNotNull(checkpoints.load(checkpoints.proofIds().single()))
+                checkpoint.eninStart to checkpoint.eninEnd
             }
+            assertEquals(expected, stored)
+
             live.leaveEvent()
-            val record = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).records.single()
-            assertEquals(7L, record.eninStart)
-            assertEquals(9L, record.eninEnd)
+            assertSignedOnce(directory, cryptography, expected.last())
             assertTrue(checkpoints.proofIds().isEmpty())
         } finally {
             live.dispose()
         }
+    }
+
+    @Test
+    fun relaunchSignsTheWholeRangeOfACheckpointSavedAfterTheClockMovedBack() = runTest {
+        val directory = Files.createTempDirectory("checkpoint-clock-back-relaunch").toFile()
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val live = coordinator(directory, engine, registry)
+        joinPromotedVectorEvent(live, engine, registry)
+        for (enin in listOf(7L, 9L, 6L)) {
+            repeat(3) { engine.emitDetection(enin = enin, rpid = "peer-$enin-$it", detectedDisplayId = "peer-$it") }
+        }
+        live.checkpointSession()
+
+        // No leave or dispose: the process ended with only the checkpoint stored.
+        engine.onEvent = null
+        simulateCheckpointProcessDeath(directory)
+        val cryptography = FakeSensingCryptography()
+        val relaunched = coordinator(directory, cryptography = cryptography)
+        try {
+            relaunched.drainPendingSubmissionsOnForeground()
+            runCurrent()
+            assertSignedOnce(directory, cryptography, 6L to 9L)
+            assertTrue(SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory)).proofIds().isEmpty())
+        } finally {
+            relaunched.dispose()
+        }
+    }
+
+    /** Earlier builds stored the first window as the start. Such a file is read and signed as it is. */
+    @Test
+    fun checkpointOfAnEarlierBuildIsSignedWithItsStoredRange() = runTest {
+        val directory = Files.createTempDirectory("checkpoint-earlier-build").toFile()
+        val proofId = java.util.UUID(0, 1)
+        val aggregate = "beid-session-aggregate-snapshot\\t1\\n" +
+            "device-count\\t1\\nobservation-count\\t2\\nobservations-without-display-id-count\\t0\\n" +
+            "mutual-device-count\\t0\\nmutual-observation-count\\t0\\n" +
+            "mutual-observations-without-display-id-count\\t0\\n" +
+            "windows\\t2\\nwindow\\t6\\t1\\t1\\t0\\t0\\nwindow\\t7\\t1\\t1\\t0\\t0\\n" +
+            "bands\\t0\\nend\\n"
+        File(SessionCheckpointStore.defaultDirectory(directory).apply { mkdirs() }, "$proofId.json").writeText(
+            """{"schemaVersion":1,"records":[{"proofId":"$proofId","eventCode":"event",""" +
+                """"eninStart":7,"eninEnd":7,"aggregateSnapshot":"$aggregate"}]}""",
+        )
+        val cryptography = FakeSensingCryptography()
+        val relaunched = coordinator(directory, cryptography = cryptography)
+        try {
+            relaunched.drainPendingSubmissionsOnForeground()
+            runCurrent()
+            assertSignedOnce(directory, cryptography, 7L to 7L)
+            assertTrue(SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory)).proofIds().isEmpty())
+        } finally {
+            relaunched.dispose()
+        }
+    }
+
+    /** The range handed to the signer and the range stored beside the signature are both [range]. */
+    private fun assertSignedOnce(directory: File, cryptography: FakeSensingCryptography, range: Pair<Long, Long>) {
+        val signed = cryptography.calls.filterIsInstance<FakeSensingCryptography.Call.SignSelfProof>().single()
+        assertEquals(range, signed.eninStart to signed.eninEnd)
+        val record = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).records.single()
+        assertEquals(range, record.eninStart to record.eninEnd)
     }
 
     private fun TestScope.coordinator(

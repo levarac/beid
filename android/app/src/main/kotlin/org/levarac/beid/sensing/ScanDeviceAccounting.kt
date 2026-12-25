@@ -1,5 +1,6 @@
 package org.levarac.beid.sensing
 
+import org.levarac.beid.shared.sensing.ObservedEninRange
 import org.levarac.beid.shared.sensing.coPresenceWindowBoundaryCrossed
 import org.levarac.beid.shared.sensing.normalizedDisplayIdOrNull
 
@@ -25,25 +26,24 @@ class ScanDeviceAccounting {
     /** The normalized display ids behind [distinctDeviceCount], for the radar only (beid#722). In memory only. */
     val detectedDisplayIds: Set<String> get() = distinctDeviceIds
 
-    /**
-     * First ENIN this session crossed a co-presence window boundary at —
-     * `null` until the first [record] call. First-set-wins: never moves
-     * once set. Feeds the self-proof ENIN range (beid#125) — mirrors iOS's
-     * `SensingCoordinator.firstWindowEnin`.
-     */
-    var firstWindowEnin: Long? = null
-        private set
+    private var windowEninRange: ObservedEninRange? = null
 
-    /** Most recent ENIN this session crossed a co-presence window boundary at. Mirrors iOS's `SensingCoordinator.lastWindowEnin`. */
-    var lastWindowEnin: Long? = null
-        private set
+    /**
+     * Lowest ENIN this session observed — `null` until the first [record]
+     * call. This is the first window seen unless the phone's clock moves
+     * back during the session. Feeds the self-proof ENIN range (beid#125)
+     * — mirrors iOS's `SensingCoordinator.firstWindowEnin`.
+     */
+    val firstWindowEnin: Long? get() = windowEninRange?.lowest
+
+    /** Highest ENIN this session observed. Mirrors iOS's `SensingCoordinator.lastWindowEnin`. */
+    val lastWindowEnin: Long? get() = windowEninRange?.highest
 
     fun reset() {
         lastEnin = null
         coPresentRpids.clear()
         distinctDeviceIds.clear()
-        firstWindowEnin = null
-        lastWindowEnin = null
+        windowEninRange = null
     }
 
     /**
@@ -66,10 +66,7 @@ class ScanDeviceAccounting {
         if (coPresenceWindowBoundaryCrossed(lastEnin, enin)) {
             coPresentRpids.clear()
             lastEnin = enin
-            lastWindowEnin = enin
-            if (firstWindowEnin == null) {
-                firstWindowEnin = enin
-            }
+            windowEninRange = windowEninRange?.including(enin) ?: ObservedEninRange(enin, enin)
         }
         coPresentRpids.add(rpid)
 

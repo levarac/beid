@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorCheckpointSchedulingTest {
     @Test
-    fun saturatedOutOfOrderEninsDoNotRewriteAnUnchangedCheckpoint() = runTest {
+    fun saturatedOutOfOrderEninsRewriteTheCheckpointOnlyWhenTheRangeGrows() = runTest {
         val directory = Files.createTempDirectory("checkpoint-saturated-out-of-order").toFile()
         val engine = FakeEventJoinEngine()
         val writes = mutableListOf<SessionCheckpoint>()
@@ -49,12 +49,18 @@ class EventJoinCoordinatorCheckpointSchedulingTest {
                 advanceTimeBy(2_000)
                 runCurrent()
             }
-            assertEquals(listOf(9L), writes.map { it.eninEnd }, "older accounting cursors cannot change the saved range")
+            assertEquals(
+                listOf(7L to 9L, 6L to 9L), writes.map { it.eninStart to it.eninEnd },
+                "only the first detection in ENIN 6 extends the saved range",
+            )
             engine.emitDetection(enin = 10, rpid = "peer-0", detectedDisplayId = "device-0")
             runCurrent()
             advanceTimeBy(2_000)
             runCurrent()
-            assertEquals(listOf(9L, 10L), writes.map { it.eninEnd }, "a larger range must still schedule a checkpoint")
+            assertEquals(
+                listOf(7L to 9L, 6L to 9L, 6L to 10L), writes.map { it.eninStart to it.eninEnd },
+                "a larger range must still schedule a checkpoint",
+            )
         } finally {
             coordinator.dispose()
         }
