@@ -2353,6 +2353,20 @@ recover sensing that fails after the join. Agents MUST NOT
 improvise these surfaces. Design them against this contract. The event-code
 rescue path uses the Recovery register in §3.
 
+**Suggested event on the code entry screen (iOS, beid#1258).** While a
+published public event is running, `EventCodeEntryView` shows one short
+explanation and one secondary button below the field and its note or error.
+The explanation says that a second device is needed. They stand below the
+field so that the field does not move when they appear while someone types,
+and `Join event` stays the only primary button. The button enters the code
+and takes the same steps as `Join event`. Nothing joins before the tap. If
+the event has ended at the tap, the explanation and the button go away.
+Without a running event, a network or a readable list, the screen shows
+nothing: no placeholder, progress or error. The screen reads the list once
+each time it opens from Now or from the Sensing screen, and never during
+onboarding. `SuggestedEvents` in `shared/` decides which event is suggested.
+Android does not show this yet.
+
 > **Platform scope — #23, verified facts only (see the decision doc for
 > the full treatment):** Android already has its own manual event-code
 > screen, `ManualEventCodeScreen`/`ManualEventCodeRoute`
@@ -2389,7 +2403,7 @@ decision. Each line names its tracking issue, or says none.
   branch (`ios/Beid/Views/EventDetailView.swift:201-202`). Tracking issue:
   none.
 - Participant entry by QR, link or paste (13): the code sheet takes typed
-  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:160`, `:253`);
+  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:284`, `:262`);
   QR scanning exists only under Organizer tools. Tracking issue:
   dispatch#42 (milestone v2.0).
 - Venue key screen (14c): the venue device holds a signed pack and no key

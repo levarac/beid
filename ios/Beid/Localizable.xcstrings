@@ -4862,6 +4862,28 @@
         }
       }
     },
+    "eventCode.suggestion.explanation": {
+      "comment": "Shown below the event code field, only while a published public event is running, for someone who has no code. Joining alone records nothing, so it says that a second device is needed.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don't have a code? Join a practice event to try beid. You need another device nearby that has joined it too."
+          }
+        }
+      }
+    },
+    "eventCode.suggestion.join": {
+      "comment": "Button below eventCode.suggestion.explanation. It enters the code of the published event and joins it, like Join event with a typed code.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Join a practice event"
+          }
+        }
+      }
+    },
     "ownerKeyFailure.title": {
       "comment": "Alert title shown when the device cannot access its signing key.",
       "localizations": {

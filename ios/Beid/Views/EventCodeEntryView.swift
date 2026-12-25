@@ -98,15 +98,17 @@ struct EventCodeEntryView: View {
   @State private var errorMessage: LocalizedStringKey?
   @State private var errorKind: EventCodeJoinError?
   @StateObject private var submission: EventCodeEntrySubmission
+  @StateObject private var suggestion: EventCodeSuggestion
   @FocusState private var codeFieldFocused: Bool
   @ScaledMetric(relativeTo: .largeTitle) private var fieldMinHeight: CGFloat = 52
   private let mode: Mode
 
   init(
     code: String = "", errorMessage: LocalizedStringKey? = nil, mode: Mode = .onboarding,
-    submission: EventCodeEntrySubmission? = nil
+    submission: EventCodeEntrySubmission? = nil, suggestion: EventCodeSuggestion? = nil
   ) {
     _submission = StateObject(wrappedValue: submission ?? EventCodeEntrySubmission())
+    _suggestion = StateObject(wrappedValue: suggestion ?? EventCodeSuggestion.forScreen())
     #if DEBUG
     // Both launch arguments are required; normal launches never see samples.
     let fixture = AppCoordinator.eventCodeScreenshotFixture
@@ -133,6 +135,11 @@ struct EventCodeEntryView: View {
   }
 
   private var isSubmitting: Bool { submission.isSubmitting }
+
+  /// Onboarding must not make this request, so only the routes after it do.
+  private var offersSuggestion: Bool {
+    mode == .home || mode == .scanFlow
+  }
 
   private var usesSheetTitle: Bool {
     mode == .accountSheet || mode == .home
@@ -206,6 +213,7 @@ struct EventCodeEntryView: View {
     }
     .onAppear {
       codeFieldFocused = !isScreenshotFixture
+      if offersSuggestion { suggestion.load() }
       #if DEBUG
       if EventCodeEntryProgressFixture.isEnabled {
         EventCodeEntryProgressFixture.shared.installLayoutTestControl()
@@ -230,6 +238,7 @@ struct EventCodeEntryView: View {
       // lookup already owned by its generation. The scan-flow binding has
       // already consumed pop cancellation; this remains fallback cleanup.
       submission.cancel(coordinator: coordinator)
+      suggestion.cancel()
     }
   }
 
@@ -339,14 +348,43 @@ struct EventCodeEntryView: View {
           .foregroundStyle(DS.Color.textSecondary)
           .padding(.top, Layout.noteTop)
       }
+
+      // Below the field, so that the field stays in place when this appears
+      // while someone is typing.
+      if suggestion.isOffered { suggestedEvent }
     }
   }
 
+  private var suggestedEvent: some View {
+    VStack(alignment: .leading, spacing: DS.Space.m) {
+      Text("eventCode.suggestion.explanation")
+        .beidTextStyle(DS.Font.Library.body15)
+        .foregroundStyle(DS.Color.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("eventCode.suggestion.explanation")
+
+      BeidSecondaryButton(title: "eventCode.suggestion.join", action: joinSuggestedEvent)
+        .tint(DS.Color.actionPrimary)
+        .disabled(isSubmitting)
+        .accessibilityIdentifier("eventCode.suggestion.join")
+    }
+    .padding(.top, DS.Space.l)
+    .padding(.bottom, DS.Space.m)
+  }
+
+  /// A suggested code takes the same steps as a typed one.
+  private func joinSuggestedEvent() {
+    guard !isSubmitting, let suggestedCode = suggestion.codeForTap() else { return }
+    code = suggestedCode
+    submit(suggestedCode)
+  }
+
+  private func submit() { submit(code) }
+
   /// Capture the typed code before awaiting lookup. Superseded attempts must
   /// never overwrite a newer attempt's error or navigation state.
-  private func submit() {
+  private func submit(_ submittedCode: String) {
     guard !isSubmitting else { return }
-    let submittedCode = code
     // Use the same validation as the coordinator, before creating a task or
     // pending UI. Empty input is an immediate field error, never a lookup.
     guard BeidSharedKit.event.normalizedEventCodeOrNull(rawEventCode: submittedCode) != nil else {
@@ -490,6 +528,118 @@ private struct EventCodeEntryProgressFixtureControls: View {
         .accessibilityIdentifier("fixture.code.resubmit")
     }
     .beidTextStyle(DS.Font.Library.body13)
+  }
+}
+#endif
+
+/// Offers a published event to someone who has no code (beid#1258).
+/// `SuggestedEvents` in `shared/` decides which event, and whether one is
+/// running. This class owns one read for each time the screen opens and keeps
+/// nothing after it closes.
+@MainActor
+final class EventCodeSuggestion: ObservableObject {
+  /// Starts one read and returns the action that cancels it. The answer comes
+  /// on a background thread.
+  typealias Fetch = (@escaping @Sendable (BeidSharedKit.event.SuggestedEvents) -> Void) -> () -> Void
+
+  @Published private(set) var isOffered = false
+  private let fetch: Fetch
+  private let now: () -> Date
+  private var events: BeidSharedKit.event.SuggestedEvents?
+  private var cancelFetch: (() -> Void)?
+  /// An answer can already be on its way to the main actor when the screen
+  /// closes. It must not reach the next opening.
+  private var opening = 0
+
+  init(fetch: @escaping Fetch, now: @escaping () -> Date) {
+    self.fetch = fetch
+    self.now = now
+  }
+
+  static func forScreen() -> EventCodeSuggestion {
+    #if DEBUG
+    // A UI test never reaches the site. It gets the list it launched with.
+    if ProcessInfo.processInfo.arguments.contains("-beid-ui-test") {
+      return SuggestedEventsUITestFixture.suggestion(environment: ProcessInfo.processInfo.environment)
+    }
+    #endif
+    return EventCodeSuggestion(
+      fetch: { completion in
+        let request = BeidSharedKit.event.fetchSuggestedEvents { completion($0) }
+        return { request.cancel() }
+      },
+      now: { Date() }
+    )
+  }
+
+  func load() {
+    guard cancelFetch == nil else { return }
+    opening += 1
+    let current = opening
+    cancelFetch = fetch { [weak self] events in
+      Task { @MainActor in self?.receive(events, opening: current) }
+    }
+  }
+
+  func cancel() {
+    cancelFetch?()
+    cancelFetch = nil
+    opening += 1
+    events = nil
+    isOffered = false
+  }
+
+  /// The event may have ended while the button was on screen. In that case the
+  /// button goes away and there is no code.
+  func codeForTap() -> String? {
+    let code = runningEventCode()
+    isOffered = code != nil
+    return code
+  }
+
+  private func receive(_ events: BeidSharedKit.event.SuggestedEvents, opening: Int) {
+    guard opening == self.opening else { return }
+    self.events = events
+    isOffered = runningEventCode() != nil
+  }
+
+  private func runningEventCode() -> String? {
+    events?.eventCodeAt(epochSeconds: Int64(now().timeIntervalSince1970))
+  }
+}
+
+#if DEBUG
+/// The list and the clock come from the launch environment, and the list goes
+/// through the same shared rules as the published file.
+@MainActor
+private enum SuggestedEventsUITestFixture {
+  static func suggestion(environment: [String: String]) -> EventCodeSuggestion {
+    guard let json = environment["BEID_SUGGESTED_EVENTS_JSON"] else {
+      return EventCodeSuggestion(fetch: { _ in {} }, now: { Date() })
+    }
+    // Each reading of the clock takes the next value, and the last one stays.
+    var times = (environment["BEID_SUGGESTED_EVENTS_CLOCK"] ?? "")
+      .split(separator: ",").compactMap { TimeInterval($0) }
+    return EventCodeSuggestion(
+      fetch: { completion in
+        let deliver = { completion(BeidSharedKit.event.suggestedEventsFromJson(json: json)) }
+        guard environment["BEID_SUGGESTED_EVENTS_HOLD"] == "1" else {
+          deliver()
+          return {}
+        }
+        var registration: Int32 = 0
+        let status = notify_register_dispatch(
+          "org.levarac.beid.ui-test.suggested-events.deliver", &registration, .main
+        ) { _ in deliver() }
+        let token = registration
+        return { if status == 0 { notify_cancel(token) } }
+      },
+      now: {
+        guard let time = times.first else { return Date() }
+        if times.count > 1 { times.removeFirst() }
+        return Date(timeIntervalSince1970: time)
+      }
+    )
   }
 }
 #endif

@@ -55,6 +55,7 @@ Google Play は Android（v1.2）の範囲で、[Data safety 回答案](../googl
 - **D4 Contacts は申告しない（決定済み）。** 連絡先を読まず、観測の関係は端末間の関係で、利用者の連絡先ではない。
 - **D5 Search History は申告しない（決定済み）。** アプリは入力されたイベントコードと、近くのイベントのコードのハッシュを operator へ送る（B5）が、照会に答えるだけで、operator の照会処理は問い合わせを書き込まない（`operator/src/event-code-lookup.ts` に書き込みもログ出力も無い）。
 - **D6 IP の項目は申告しない（決定済み）。** operator のログが無効なので、IP の項目は作らない。アプリは IP を取らず、operator は IP をメモリ上の rate limit の鍵にだけ使う（O3）。配備先の Cloudflare Worker のログ設定は 2026-12-10 に読み取り専用の Cloudflare API で読み、observability・logs・traces・logpush が無効で tail consumer も無かった（O3。後から有効にできるので、現在の事実であり約束ではない）。確認が 1 つ残る: 公開のブロックチェーン RPC 2 社（B5）が自社のログに残す IP は未確認で、Maintainer が確かめる。結果が申告を変える場合だけ、この項を直す。
+- **D8 お試し用の公開イベントの一覧を読む通信（B5、iOS 1.2 から）は申告しない。** Cloudflare の文書を読んだうえでの判断（2026-12-25）で、「記録しない」と明記した文は見つかっていない。この GET はコード、観測、識別子を載せないので、相手に届く利用者の情報は IP アドレスだけになる。levarac.org のドメイン単位の分析では訪問者の IP アドレスが見えるが、`levarac.pages.dev` はその分析に入らない。Cloudflare Pages の文書にも、静的なファイルへのアクセスの記録を持ち主に見せる機能の記載がない。そのため、応答に使った後の IP アドレスを Levarac が集めて持つことはない、と判断した。取得先を levarac.org に変える時、Pages Functions やアクセスの記録を足す時、Cloudflare の文書が変わった時は、判断し直す。
 - **D7 主催者が運用する operator への送信を第三者の受信として扱うか。決定済み（2026-12-10、下に記録したコードと配備の事実から）: 1.1 では扱わない。** 1.1 のアプリが観測を送る先は、Levarac が運用する operator だけ。根拠: イベント定義と鍵セットの取得先は Levarac の Worker だけで（`ios/project.yml:196,210`。イベントコードの照会も同じ host、`:214-215`）、その Worker は、受領の鍵が自分のものである定義だけを返す（parallax の `operator/src/d1-event-config.ts:114-116`、`operator/src/workers-entry.ts:527-556`）。送信先はイベント定義の `submissionEndpoint` から決まり（`shared/src/commonMain/kotlin/org/levarac/parallax/registry/EventDefinitionModels.kt:81,141-142`、`ios/Beid/Sensing/ReportSubmissionRuntime.swift:813`）、アプリに operator の許可リストは無い。つまりこの限定は Levarac の Worker の運用で成り立っていて、アプリのコードが保証するものではない。公開ポリシーは、1.1 の送信先が Levarac の運用する operator だけであることと、他者が運用する operator が後で加わりうることを書いている（levarac.org の `privacy.html:60` の最後の文、2026-12-11 公開の `1fb68f884a6275e2d6427d2258a85086c82d4272`）。Tracking は No のまま。
 
 ### 診断の扱い
@@ -132,13 +133,14 @@ RPID は端末同士が交換する仮名で、アドレス帳を読むもので
 
 ### B5
 
-**観測以外の通信が 5 つある。**
+**観測以外の通信が 6 つある。** 最後の 1 つは iOS 1.2 から。
 
 - イベントコードの入力: コードそのものを operator へ GET する（`ios/Beid/Navigation/AppCoordinator.swift:1045`、URL は `ios/project.yml:214`）。
 - 近くのイベントの検出: コードのハッシュを GET する（`ios/Beid/Sensing/SensingCoordinator.swift:4432`、`ios/project.yml:215`）。
 - イベント定義と鍵集合の取得: operator の公開 artifact（`ios/project.yml:196,210`）。
 - イベントの照合: ブロックチェーンの読み取り RPC を、第三者の公開 RPC 2 社（`ethereum-sepolia-rpc.publicnode.com`、`public.1rpc.io`）へ送る。呼び出しは `getEventForClient(eventId)`（`shared/src/commonMain/kotlin/org/levarac/parallax/registry/RegistryClient.kt:393-398`、`.../registry/JsonRpcEthCallAdapter.kt:63-65`）。Etherscan（`api.etherscan.io`）は API キーが空（`ios/project.yml:183`）で、このリポジトリに注入する処理も無いため、出荷ビルドでは使わない。
 - 時計の確認: operator の origin へ HEAD を送り、`Date` ヘッダだけを読む（`ios/Beid/Sensing/ClockPreflightController.swift:38-46`、origin は `AppCoordinator.swift:488-493`）。
+- お試し用の公開イベントの一覧（iOS 1.2 から）: コード入力の画面を Now か Sensing の画面から開いた時に、`https://levarac.pages.dev/beid-test-events.json` を 1 回 GET する（`shared/src/commonMain/kotlin/org/levarac/beid/shared/event/SuggestedEventsFetcher.kt`、呼び出しは `ios/Beid/Views/EventCodeEntryView.swift` の `EventCodeSuggestion`）。起動した時と最初の案内の間は送らない。イベントコード、観測、識別子は載せず、`User-Agent` は `beid`、`Accept-Language` は `*` に固定する。申告しない理由は D8。
 
 受信側には IP アドレスなどが見える。保持・二次利用は D5・D6。
 

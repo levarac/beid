@@ -275,6 +275,176 @@ final class EventMembershipUITests: XCTestCase {
     assertCodeReceipt("submissions=0 resumed=0")
   }
 
+  func testSuggestedEventJoinsOnlyAfterItsTapAndOnlyOnce() {
+    launchHomeCodeProgressFixture(suggestedEvents: runningEvent, clock: "1500")
+    openHomeCodeEntry()
+    app.buttons["eventCode.suggestion.join"].assertExists()
+    app.staticTexts["eventCode.suggestion.explanation"].assertExists()
+    assertFreshCodeEntry()
+    assertCodeReceipt("submissions=0 resumed=0")
+
+    let suggested = scrollToSuggestedEvent()
+    suggested.doubleTap()
+    assertCodeLookupPending()
+    XCTAssertEqual(app.textFields["Event code"].value as? String, "sample-one")
+    XCTAssertFalse(suggested.isEnabled)
+    app.buttons["fixture.code.resubmit"].tap()
+    assertCodeReceipt("submissions=1 resumed=0")
+    app.buttons["fixture.code.succeed"].tap()
+    app.textFields["Event code"].assertDisappears()
+    app.buttons["scan.stop-sensing"].assertHittable()
+  }
+
+  func testSuggestedEventAsksTheSendingQuestionBeforeItJoins() {
+    setSuggestedEvents(runningEvent, clock: "1500")
+    // The progress fixture answers the lookup, so no request leaves the app.
+    launchManualCodeHome(with: [
+      "-beid-code-entry-progress-fixture", "-beid-now-standby-fixture",
+      "-firstUploadNotice.continued.v1_1", "NO",
+    ])
+    openHomeCodeEntry()
+    scrollToSuggestedEvent().tap()
+
+    app.buttons["firstUpload.close"].assertHittable()
+    XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
+    app.buttons["firstUpload.close"].tap()
+    assertCodeLookupPending()
+    // One lookup in total: none was made while the question was open.
+    assertCodeReceipt("submissions=1 resumed=0")
+    app.buttons["fixture.code.succeed"].tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+  }
+
+  func testScanCodeEntryJoinsASuggestedEvent() {
+    setSuggestedEvents(runningEvent, clock: "1500")
+    launchCodeProgressFixture(extraArguments: ["-beid-clock-preflight-fixture"])
+    openScanCodeEntry()
+    scrollToSuggestedEvent().tap()
+    assertCodeLookupPending()
+    assertCodeReceipt("submissions=1 resumed=0")
+    app.buttons["fixture.code.succeed"].tap()
+    app.textFields["Event code"].assertDisappears()
+    app.buttons["scan.stop-sensing"].assertHittable()
+  }
+
+  func testNothingIsSuggestedWithoutARunningEvent() {
+    let lists = [
+      ("expired", runningEvent, "2000"),
+      ("empty", #"{"version": 1, "events": []}"#, "1500"),
+      ("HTML page", "<!DOCTYPE html><html><body></body></html>", "1500"),
+    ]
+    for (name, json, clock) in lists {
+      launchHomeCodeProgressFixture(suggestedEvents: json, clock: clock)
+      openHomeCodeEntry()
+      assertFreshCodeEntry()
+      XCTAssertFalse(app.buttons["eventCode.suggestion.join"].exists, name)
+      XCTAssertFalse(app.staticTexts["eventCode.suggestion.explanation"].exists, name)
+      app.textFields["Event code"].typeText("TYPED-CODE\n")
+      assertCodeLookupPending()
+      app.terminate()
+    }
+  }
+
+  func testSuggestedEventThatEndedOnScreenDoesNotJoinAndKeepsTheTypedText() {
+    // The event runs when the list arrives and has ended at the tap.
+    launchHomeCodeProgressFixture(suggestedEvents: runningEvent, clock: "1999,2000")
+    openHomeCodeEntry()
+    let field = app.textFields["Event code"]
+    field.typeText("TYPED-")
+    let suggested = scrollToSuggestedEvent()
+    suggested.tap()
+
+    suggested.assertDisappears()
+    XCTAssertFalse(app.staticTexts["eventCode.suggestion.explanation"].exists)
+    XCTAssertFalse(app.staticTexts["eventCode.pending"].exists)
+    XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
+    assertCodeReceipt("submissions=0 resumed=0")
+    XCTAssertTrue(field.isEnabled)
+    XCTAssertEqual(field.value as? String, "TYPED-")
+    field.assertHittable()
+    field.tap()
+    field.typeText("CODE\n")
+    assertCodeLookupPending()
+    XCTAssertEqual(field.value as? String, "TYPED-CODE")
+    assertCodeReceipt("submissions=1 resumed=0")
+  }
+
+  func testSuggestedEventThatAppearsWhileTypingKeepsTheTextAndTheField() {
+    launchHomeCodeProgressFixture(suggestedEvents: runningEvent, clock: "1500", holdsList: true)
+    openHomeCodeEntry()
+    let field = app.textFields["Event code"]
+    field.typeText("TYPED-")
+    XCTAssertFalse(app.buttons["eventCode.suggestion.join"].exists)
+    let fieldTop = field.frame.minY
+
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.suggested-events.deliver"), 0)
+    app.buttons["eventCode.suggestion.join"].assertExists()
+    XCTAssertEqual(field.value as? String, "TYPED-")
+    XCTAssertEqual(field.frame.minY, fieldTop, accuracy: 1)
+    field.typeText("CODE\n")
+    assertCodeLookupPending()
+    XCTAssertEqual(field.value as? String, "TYPED-CODE")
+    assertCodeReceipt("submissions=1 resumed=0")
+  }
+
+  /// The other tests scroll to the button first, so they pass even if the
+  /// keyboard covers it. Run this one on the smallest supported iPhone, with
+  /// the software keyboard on.
+  func testSuggestedEventIsVisibleWithoutScrollingWhenTheScreenOpens() {
+    // The layout fixture leaves out the test buttons, which take up space.
+    launchHomeCodeProgressFixture(suggestedEvents: runningEvent, clock: "1500", extraArguments: [
+      "-beid-code-entry-layout-fixture", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+    ])
+    openHomeCodeEntry(focusField: false)
+    let suggested = app.buttons["eventCode.suggestion.join"]
+    let explanation = app.staticTexts["eventCode.suggestion.explanation"]
+    let join = app.buttons["eventCode.join"]
+    let keyboard = app.keyboards.firstMatch
+    suggested.assertExists()
+    explanation.assertExists()
+    let keyboardCoach = app.buttons["Continue"]
+    if keyboardCoach.isHittable { keyboardCoach.tap() }
+    keyboard.keys.firstMatch.assertExists()
+    join.assertHittable()
+
+    let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    screenshot.name = "event-code-suggested-event-as-opened"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+
+    XCTAssertLessThanOrEqual(join.frame.maxY, keyboard.frame.minY + 1)
+    XCTAssertGreaterThanOrEqual(explanation.frame.minY, app.navigationBars["Enter event code"].frame.maxY - 1)
+    XCTAssertLessThanOrEqual(
+      suggested.frame.maxY, join.frame.minY + 1,
+      "the whole suggested-event button must be above Join event without scrolling"
+    )
+    suggested.assertHittable()
+  }
+
+  func testSuggestedEventAndJoinCanBeReachedAtLargestTextSize() {
+    launchHomeCodeProgressFixture(suggestedEvents: runningEvent, clock: "1500", extraArguments: [
+      "-beid-code-entry-layout-fixture",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ])
+    openHomeCodeEntry(focusField: false)
+    let suggested = scrollToSuggestedEvent()
+    let explanation = app.staticTexts["eventCode.suggestion.explanation"]
+    let join = app.buttons["eventCode.join"]
+    join.assertHittable()
+    XCTAssertTrue(explanation.label.hasSuffix("has joined it too."))
+    XCTAssertLessThanOrEqual(explanation.frame.maxY, suggested.frame.minY)
+    XCTAssertGreaterThanOrEqual(explanation.frame.minX, app.frame.minX)
+    XCTAssertLessThanOrEqual(explanation.frame.maxX, app.frame.maxX)
+
+    let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    screenshot.name = "event-code-ax5-suggested-event"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+
+    suggested.tap()
+    assertCodeLookupPending()
+  }
+
   // Removed testNativeBackDuringPendingCodeEntryIgnoresLateCompletion (beid#993).
   // testNativeBackLeavesBothScanCodeEntryRoutesUsable below delivers a late
   // success after native Back on the discovery route and a late failure on
@@ -370,6 +540,35 @@ final class EventMembershipUITests: XCTestCase {
     entry.tap()
     app.textFields["Event code"].assertHittable()
     app.textFields["Event code"].tap()
+  }
+
+  /// An event that runs from second 1000 to second 2000.
+  private let runningEvent =
+    #"{"version": 1, "events": [{"code": "SAMPLE-ONE", "startsAt": 1000, "endsAt": 2000}]}"#
+
+  /// Without this the app has no list, and it never reads the published one.
+  private func setSuggestedEvents(_ json: String, clock: String, holdsList: Bool = false) {
+    app.launchEnvironment["BEID_SUGGESTED_EVENTS_JSON"] = json
+    app.launchEnvironment["BEID_SUGGESTED_EVENTS_CLOCK"] = clock
+    app.launchEnvironment["BEID_SUGGESTED_EVENTS_HOLD"] = holdsList ? "1" : "0"
+  }
+
+  private func launchHomeCodeProgressFixture(
+    suggestedEvents json: String, clock: String, holdsList: Bool = false, extraArguments: [String] = []
+  ) {
+    setSuggestedEvents(json, clock: clock, holdsList: holdsList)
+    launchHomeCodeProgressFixture(extraArguments: extraArguments)
+  }
+
+  /// The keyboard can cover the button when the screen opens.
+  private func scrollToSuggestedEvent() -> XCUIElement {
+    let suggested = app.buttons["eventCode.suggestion.join"]
+    suggested.assertExists()
+    let form = app.scrollViews.containing(.textField, identifier: "Event code").firstMatch
+    form.assertExists()
+    for _ in 0..<6 where !suggested.isHittableOnceSettled { form.swipeUp(velocity: .slow) }
+    suggested.assertHittable()
+    return suggested
   }
 
   private func launchHomeCodeProgressFixture(extraArguments: [String] = []) {

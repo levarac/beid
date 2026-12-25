@@ -81,6 +81,7 @@ References:
 | S8 | Opening Now or joining can send a time request to the operator | `CollectionHomeView.swift:243–245`, `AC:488–493,1338–1349,1527,1553–1563`, `SC:3908–3916`, `ClockPreflightController.swift:38–46,91–109` | `P:69` identifies the operator and IP disclosure | Separate from the sending choice | `RN:72–74`, `privacy-labels.md:141` | HTTPS HEAD to the operator origin | MATCH | Home and join can initiate a clock check without observation permission. A cached measurement or an existing request can avoid a new HEAD. The join does not wait for the answer. |
 | S9 | Late submissions can be rejected. A receipt confirms acceptance only. | `SubmissionClient.kt:64–97`, `RSR:957–975,995–1018`, `ItemDetailView.swift:391–416` | `P:40,70,77` | `RV:159,215` | `RN:55–58` | `WE:263–277`, `operator/src/d1-event-config.ts:159–163`, `HH:796–810,868–877` | MATCH | The operator checks event validity. Acceptance returns a receipt. Publication and verified totals have separate conditions. |
 | S10 | Declining Bluetooth prevents participant sensing | `SC:3042–3066,3936–3951`, `YML:119–120` | `P:59,78` | `BluetoothPermissionView.swift:15–24`, `BluetoothDeniedView.swift:13–19` | `LIST:2`, `RN:33` | — | MATCH | Both entry routes require scan and advertise permission. This choice is separate from upload permission. |
+| S11 | Opening Enter event code reads a public list of events for trying the app. This starts with iOS 1.2 and is not in build 344 | `SuggestedEventsFetcher.kt` and `SuggestedEvents.kt` under `shared/src/commonMain/kotlin/org/levarac/beid/shared/event`, `EventCodeSuggestion` in `EventCodeEntryView.swift`, on main and not at the revisions above. One GET to `https://levarac.pages.dev/beid-test-events.json` each time the screen opens from Now or from the Sensing screen, never at launch or during onboarding. It has no code, observation or identifier, and fixed User-Agent and Accept-Language values. A tap on the offered event then makes the requests of a typed code (S4) | Not described yet | Separate from the sending choice | `RN` under Data, `privacy-labels.md` B5 and D8. No App Privacy answer changes | Static file on the website’s host, which receives the IP address | OPEN for 1.2 | The policy has to describe this request before 1.2 is released. |
 | K7 | About sensing displays the current sending choice | `ABS:16–18,90–101,123–127,196–199` reads the build flag (`RSR:1100–1117`, `YML:204`). Account reads permission (`ASV:138–145`, `SC:274`). | `P:49–51` | `RV:152,159,220` permits refusal and withdrawal. `Localizable.xcstrings:3103–3110` says “Sending is on.” | `LIST:2,5`, `privacy-labels.md:90–91` | — | OPEN in build 344, MATCH on main | In build 344 the display can report sending on while permission is off. Since [beid#1148](https://github.com/levarac/beid/pull/1148) both screens read the same permission as the switch in Account (`reportSendingState`). |
 | A10 | Bluetooth display IDs and device identifiers in App Privacy | `MSO:52–101`, `BAE:2253–2279`, `PI:9–47` | `P:58,71` | `ABS:60–61,163–169` | `privacy-labels.md:45,53–55` | `HH:499–505` | MATCH | Observations contain rotating pseudonyms and the public signing key. They omit the four-byte display ID and hardware identifiers. See P9 for the event hash. |
 | A11 | Required-reason APIs | `RSR:551,554,567–573`, `AC:316,1355`, `ClockPreflightController.swift:82`, `DiagnosticsQueue.swift:204–214` | — | — | `PI:48–73`, `privacy-labels.md:69` | — | MATCH | UserDefaults, system boot time and file timestamps are declared. A legacy diagnostic reservation reads creationDateKey. The declaration’s supporting note needs correction. |
@@ -88,14 +89,15 @@ References:
 
 ## Counts
 
-49 rows: 38 MATCH, 2 OPEN, 5 KNOWN EXCEPTION, 3 ACCEPTED EXCEPTION and 1 UNVERIFIED.
+50 rows: 38 MATCH, 3 OPEN, 5 KNOWN EXCEPTION, 3 ACCEPTED EXCEPTION and 1 UNVERIFIED.
 
 ## Open
 
-Both are open in build 344 only. [beid#1148](https://github.com/levarac/beid/pull/1148) corrects what the app shows on main (`ca243bd6`). Build 344 does not contain it.
+K7 and D2 are open in build 344 only. [beid#1148](https://github.com/levarac/beid/pull/1148) corrects what the app shows on main (`ca243bd6`). Build 344 does not contain it.
 
 - K7: About sensing and What we send do not follow the choice in Account.
 - D2: the text about diagnostics is wrong when an earlier opt-in remains. The App Review notes also describe a feature that the release does not offer. That text is unchanged on main and has to change before the next submission.
+- S11: the policy does not describe the request for the list of public events, which starts with iOS 1.2.
 
 ## Known exceptions
 
