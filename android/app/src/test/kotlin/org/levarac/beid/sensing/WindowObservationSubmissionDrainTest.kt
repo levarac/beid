@@ -161,6 +161,23 @@ class WindowObservationSubmissionDrainTest {
         }
     }
 
+    @Test
+    fun alreadyAcceptedPostStoresReceiptWithoutSendTime() {
+        val directory = Files.createTempDirectory("drain-already-accepted").toFile()
+        val server = newStubOperatorServer()
+        server.postReceiptStatus = 200
+        val endpoint = server.start()
+        try {
+            val (accumulator, drain) = buildSystem(directory, vectorCryptography(), resolvedConfiguration(endpoint))
+            closeOneWindow(accumulator)
+            drain.drain()
+            waitUntil { submissionRecordStore(directory).recordFor(WINDOW_ID)?.acceptanceReceiptHex != null }
+            assertNull(savedSendTime(directory))
+        } finally {
+            server.stop()
+        }
+    }
+
     /** #525 acceptance criterion 2, "if lookup succeeds" branch. */
     @Test
     fun crashBetweenPostAndReceiptPersistenceLookupSucceedsCausesNoSecondPost() {
