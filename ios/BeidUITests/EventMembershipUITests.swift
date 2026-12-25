@@ -499,7 +499,7 @@ final class EventMembershipUITests: XCTestCase {
     let explanation = app.staticTexts["eventCode.suggestion.explanation"]
     let join = app.buttons["eventCode.join"]
     join.assertHittable()
-    XCTAssertTrue(explanation.label.hasSuffix("has joined it too."))
+    XCTAssertTrue(explanation.label.hasSuffix("Tap this button on each one."))
     XCTAssertLessThanOrEqual(explanation.frame.maxY, suggested.frame.minY)
     XCTAssertGreaterThanOrEqual(explanation.frame.minX, app.frame.minX)
     XCTAssertLessThanOrEqual(explanation.frame.maxX, app.frame.maxX)

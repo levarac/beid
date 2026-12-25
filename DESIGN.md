@@ -2195,7 +2195,8 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   **Opening (iOS).** From the admitted join until Done, this screen shows the opening
   (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It
   has four stages in one view: "Looking for nearby devices"; "No devices
-  nearby yet" after 60 seconds without a Record; "Record created" once the
+  nearby yet" after 60 seconds without a Record, with the text that another
+  device nearby must have joined this event; "Record created" once the
   session's Record is stored; and "Record saved", which replaces the Stop
   button with Done. The last stage begins 30 seconds after joining and at
   least 8 seconds after the Record was created, whichever is later. Both times
@@ -2389,10 +2390,11 @@ rescue path uses the Recovery register in §3.
 **Suggested event on the code entry screen (iOS, beid#1258).** While a
 published public event is running, `EventCodeEntryView` shows one short
 explanation and one secondary button below the field and its note or error.
-The explanation says that a second device is needed. They stand below the
-field so that the field does not move when they appear while someone types,
-and `Join event` stays the only primary button. The button enters the code
-and takes the same steps as `Join event`. Nothing joins before the tap. If
+The explanation says that two or more devices are needed and that the button
+is tapped on each one. The explanation and the button stand below the field
+so that the field does not move when they appear while someone types, and
+`Join event` stays the only primary button. The button enters the code and
+takes the same steps as `Join event`. Nothing joins before the tap. If
 the event has ended at the tap, the explanation and the button go away.
 Without a running event, a network or a readable list, the screen shows
 nothing: no placeholder, progress or error. The screen reads the list once

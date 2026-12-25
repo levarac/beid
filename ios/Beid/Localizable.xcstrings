@@ -38,13 +38,13 @@
       }
     },
     "sensing.arrival.nobody.body": {
-      "comment": "Below 'No devices nearby yet'. beid is the app's name.",
+      "comment": "Below 'No devices nearby yet'. It is shown at every event, not only the practice event. The other device must have joined the same event.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Move closer to others who have beid open. Sensing continues."
+            "value": "You need another device nearby that has joined this event. Sensing continues."
           }
         }
       }
@@ -5007,12 +5007,12 @@
       }
     },
     "eventCode.suggestion.explanation": {
-      "comment": "Shown below the event code field, only while a published public event is running, for someone who has no code. Joining alone records nothing, so it says that a second device is needed.",
+      "comment": "Shown below the event code field, only while a published public event is running, for someone who has no code. One device alone records nothing, so it says that two or more are needed. 'This button' is eventCode.suggestion.join, right below.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Don't have a code? Join a practice event to try beid. You need another device nearby that has joined it too."
+            "value": "Don't have a code? Try beid with two or more devices nearby. Tap this button on each one."
           }
         }
       }

@@ -34,11 +34,11 @@
 > 4. Tap "Enter event code", enter the code below and tap "Join event". If asked about sending
 >    observations, choose "Not now" to join without uploading. The app checks the event against a public
 >    registry before joining, so this also demonstrates the network and verification path. It then
->    shows the "Sensing" screen ("Listening for nearby devices…") and, with no other beid device
->    nearby, stays there, the expected result described above. It will still not produce a record
->    without a nearby peer.
+>    shows the "Sensing" screen ("Looking for nearby devices", after 60 seconds "No devices nearby
+>    yet") and, with no other beid device nearby, stays there, the expected result described above.
+>    It will still not produce a record without a nearby peer.
 >
-> While a public trial event is running, that screen also has a button that joins it like step 4.
+> While a public practice event is running, that screen also has a button that joins it like step 4.
 >
 > Event code: **<CODE>** (valid through <DATE>; contact us if it has lapsed)
 >
