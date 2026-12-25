@@ -83,7 +83,6 @@ fun ScanFlowScreen(
     showSimulateSignalLost: Boolean = false,
     onSimulateSignalLost: () -> Unit,
     onResumeSensing: () -> Unit,
-    onStartWalletBinding: () -> Unit = {},
     radarPeers: List<SensingRadarPeerSignal> = emptyList(),
     radarPeerLastHeardAtMillis: (String) -> Long? = { null },
 ) {
@@ -97,7 +96,6 @@ fun ScanFlowScreen(
             onCeremonyFinished = onCeremonyFinished,
             showSimulateSignalLost = showSimulateSignalLost,
             onSimulateSignalLost = onSimulateSignalLost,
-            onStartWalletBinding = onStartWalletBinding,
             radarPeers = radarPeers,
             radarPeerLastHeardAtMillis = radarPeerLastHeardAtMillis,
         )
@@ -225,7 +223,6 @@ fun RecordingScreen(
     onCeremonyFinished: () -> Unit,
     showSimulateSignalLost: Boolean = false,
     onSimulateSignalLost: () -> Unit,
-    onStartWalletBinding: () -> Unit = {},
     ceremonyDwellMillis: Long = 2000,
     radarPeers: List<SensingRadarPeerSignal> = emptyList(),
     radarPeerLastHeardAtMillis: (String) -> Long? = { null },
@@ -300,13 +297,6 @@ fun RecordingScreen(
                     modifier = Modifier.testTag(EventJoinScreenTestTags.SIMULATE_SIGNAL_LOST_BUTTON),
                 )
             }
-            BeidSecondaryButton(
-                text = stringResource(R.string.event_join_bind_wallet),
-                contentColor = BeidTheme.colors.actionPrimary,
-                borderColor = BeidTheme.colors.actionPrimary,
-                onClick = onStartWalletBinding,
-                modifier = Modifier.testTag(EventJoinScreenTestTags.BIND_WALLET_BUTTON),
-            )
         }
     }
 }

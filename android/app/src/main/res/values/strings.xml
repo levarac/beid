@@ -87,7 +87,6 @@
     <string name="event_join_code_helper">Paste the code from the organizer if discovery is unavailable.</string>
     <string name="event_join_back_action">Back</string>
     <string name="event_join_button">Join event</string>
-    <string name="event_join_bind_wallet">Bind MetaMask wallet</string>
     <string name="event_join_status_idle">Enter the event code shared by the organizer.</string>
     <string name="event_join_status_requesting_permission">Requesting Bluetooth permission…</string>
     <string name="event_join_status_verifying_registry">Checking the event registration…</string>

@@ -81,7 +81,6 @@ object EventJoinScreenTestTags {
 
     /** beid#463: fills the code field from the clipboard, so no one hand-types 64 hex characters. */
     const val PASTE_BUTTON = "event_join_paste_button"
-    const val BIND_WALLET_BUTTON = "event_join_bind_wallet_button"
 
     /** beid#464: the device-clock notice and its "Check again" action. */
     const val CLOCK_PREFLIGHT_NOTICE = "event_join_clock_preflight_notice"
@@ -134,7 +133,6 @@ fun EventJoinScreen(
     viewModel: EventJoinViewModel,
     onOpenAccount: () -> Unit,
     onOpenManualEventCode: () -> Unit,
-    onStartWalletBinding: () -> Unit = {},
     showSimulateSignalLost: Boolean = BuildConfig.DEBUG,
     modifier: Modifier = Modifier,
     title: String = stringResource(R.string.event_join_title),
@@ -152,7 +150,6 @@ fun EventJoinScreen(
         onCloseScan = viewModel::requestScanClose,
         onKeepSensing = viewModel::keepSensing,
         onConfirmStopSensing = viewModel::confirmStopSensing,
-        onStartWalletBinding = onStartWalletBinding,
         onRetryClockPreflight = viewModel::retryClockPreflight,
         showEntranceCeremony = !uiState.recordingCeremonyShown,
         onCeremonyFinished = viewModel::markRecordingCeremonyShown,
@@ -204,7 +201,6 @@ fun EventJoinContent(
     onOpenSettings: () -> Unit,
     onSimulateSignalLost: () -> Unit,
     onResumeSensing: () -> Unit,
-    onStartWalletBinding: () -> Unit = {},
     /** beid#464. A no-op on the read-only scenario/preview path, which has no preflight. */
     onRetryClockPreflight: () -> Unit = {},
     showEntranceCeremony: Boolean = false,
@@ -259,7 +255,6 @@ fun EventJoinContent(
             onOpenSettings = onOpenSettings,
             onSimulateSignalLost = onSimulateSignalLost,
             onResumeSensing = onResumeSensing,
-            onStartWalletBinding = onStartWalletBinding,
             onRetryClockPreflight = onRetryClockPreflight,
             showEntranceCeremony = showEntranceCeremony,
             onCeremonyFinished = onCeremonyFinished,

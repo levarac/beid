@@ -92,7 +92,6 @@ fun NowContent(
     onSimulateSignalLost: () -> Unit,
     onResumeSensing: () -> Unit,
     modifier: Modifier = Modifier,
-    onStartWalletBinding: () -> Unit = {},
     onRetryClockPreflight: () -> Unit = {},
     showEntranceCeremony: Boolean = false,
     onCeremonyFinished: () -> Unit = {},
@@ -139,7 +138,6 @@ fun NowContent(
                 showSimulateSignalLost = showSimulateSignalLost,
                 onSimulateSignalLost = onSimulateSignalLost,
                 onResumeSensing = onResumeSensing,
-                onStartWalletBinding = onStartWalletBinding,
                 radarPeers = radarPeers,
                 radarPeerLastHeardAtMillis = radarPeerLastHeardAtMillis,
             )

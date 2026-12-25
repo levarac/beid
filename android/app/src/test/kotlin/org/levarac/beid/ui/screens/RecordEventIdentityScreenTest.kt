@@ -85,7 +85,6 @@ class RecordEventIdentityScreenTest {
                             showEntranceCeremony = true,
                             onCeremonyFinished = {},
                             onSimulateSignalLost = {},
-                            onStartWalletBinding = {},
                             ceremonyDwellMillis = 100,
                         )
                     }
