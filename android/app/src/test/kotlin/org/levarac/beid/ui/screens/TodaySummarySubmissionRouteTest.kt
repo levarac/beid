@@ -25,7 +25,7 @@ class TodaySummarySubmissionRouteTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val file get() = UnsentWindowLedgerStore.defaultFile(context.filesDir)
 
-    private val sending get() = ReportSending(context.filesDir.resolve("route-test-sending"))
+    private val sending get() = ReportSending(context.filesDir.resolve("route-test-sending"), enabled = true)
 
     @Before fun resetLedger() {
         file.delete()

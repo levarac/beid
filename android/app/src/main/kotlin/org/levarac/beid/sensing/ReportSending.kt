@@ -20,15 +20,12 @@ import org.levarac.beid.shared.report.sendingChoiceWhenReportWaits
  * The permission to send stored observations to the operators of events, for
  * this installation and all events (beid#951).
  *
- * Until the person allows it, [WindowObservationSubmissionDrain] sends nothing
- * and looks up no receipt. A screen shows [choice] and passes on the answers.
- * It asks before a join while [SendingChoice.isAllowed] is `false`, and at any
- * time while [SendingChoice.isAsking] is `true`.
- *
- * [file] exists while sending is allowed.
+ * [WindowObservationSubmissionDrain] needs both an enabled build and permission
+ * to submit or look up a receipt. A local-only build ignores the grant in [file]
+ * and neither requests nor accepts a new one.
  */
-class ReportSending internal constructor(private val file: File) {
-    private val _choice = MutableStateFlow(sendingChoiceAtStart(isAllowed = file.exists()))
+class ReportSending internal constructor(private val file: File, private val enabled: Boolean) {
+    private val _choice = MutableStateFlow(sendingChoiceAtStart(isAllowed = enabled && file.exists()))
     val choice: StateFlow<SendingChoice> = _choice.asStateFlow()
 
     /** The state of the session in this process. Without one, no session is open. */
@@ -39,7 +36,7 @@ class ReportSending internal constructor(private val file: File) {
     @Volatile
     internal var onAllowed: () -> Unit = {}
 
-    internal val isAllowed: Boolean get() = _choice.value.isAllowed
+    internal val isAllowed: Boolean get() = enabled && _choice.value.isAllowed
 
     /** The answer given before a join. The join goes on with either answer. */
     fun answerAtJoin(allows: Boolean) = answer(allows) { sendingChoiceAfterJoinAnswer(it, allows) }
@@ -83,6 +80,7 @@ class ReportSending internal constructor(private val file: File) {
     /** A stored report is due, and the permission is missing. */
     @Synchronized
     internal fun reportWaits() {
+        if (!enabled) return
         _choice.value = sendingChoiceWhenReportWaits(_choice.value)
     }
 
@@ -102,6 +100,7 @@ class ReportSending internal constructor(private val file: File) {
     }
 
     private fun answer(allows: Boolean, next: (SendingChoice) -> SendingChoice) {
+        if (!enabled) return
         synchronized(this) {
             // A yes counts only once it is stored. Otherwise the app asks again.
             if (allows && !isAllowed && !store()) return

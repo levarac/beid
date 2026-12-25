@@ -79,6 +79,12 @@ class EventJoinSubmissionConfigurationTest {
             runtime.drainPendingSubmissions()
             runCurrent()
             assertEquals(emptyList<String>(), transport.requests.map { it.method }, "no POST or receipt GET")
+            // Even a future caller of either consent entry point cannot enable this build.
+            assertFalse(runtime.reportSending.choice.value.isAsking)
+            runtime.reportSending.answerAtJoin(allows = true)
+            runtime.reportSending.answer(allows = true)
+            runCurrent()
+            assertTrue(transport.requests.isEmpty())
             assertContentEquals(signedBytes, artifact.readBytes())
             assertEquals(savedPermission, permission.exists())
             assertFalse(runtime.reportSending.choice.value.isAllowed)
@@ -107,7 +113,7 @@ class EventJoinSubmissionConfigurationTest {
         val registry = OneReadRegistry()
         val firstTransport = JoinSubmissionFixture()
         val firstClient = firstTransport.client(backgroundScope)
-        val firstOwner = WindowObservationRuntimeOwner()
+        val firstOwner = WindowObservationRuntimeOwner(sendingEnabled = true)
         val cryptography = signingCryptography()
         val firstRuntime = firstOwner.acquire(directory, cryptography, { now / 1_000.0 }, firstClient, registry)
         val engine = FakeEventJoinEngine()
@@ -156,7 +162,7 @@ class EventJoinSubmissionConfigurationTest {
             now = if (expired) (VALID_UNTIL + 1) * 1_000 else now + 60_000
             // New owners, stores, coordinator and drain: nothing in the first
             // process's context or caches may supply the submission settings.
-            val secondOwner = WindowObservationRuntimeOwner()
+            val secondOwner = WindowObservationRuntimeOwner(sendingEnabled = true)
             val restoredRuntime = secondOwner.acquire(directory, signingCryptography(), { now / 1_000.0 }, secondClient, registry)
             secondRuntime = restoredRuntime
             // Complete startup recovery before the replacement coordinator
