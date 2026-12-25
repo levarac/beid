@@ -46,8 +46,8 @@ private data class Segment(val x1: Float, val y1: Float, val x2: Float, val y2: 
  * Ports iOS's `welcome-mark` illustration
  * (`ios/Beid/DesignSystem/Illustrations.xcassets/welcome-mark.imageset/welcome-mark.svg`
  * — a compass/dial mark. Color: [BeidTheme.colors.actionPrimary] (Library
- * `ink`, `#0B0B0F`; the iOS SVG still uses the pre-Flat 2b `#2A2E33`). Wired into `WelcomeScreen` via
- * `BeidStateScreen`'s `contentSlot`.
+ * `ink`, `#0B0B0F`; the iOS SVG still uses the pre-Flat 2b `#2A2E33`). Formerly WelcomeScreen's mark; Flat 2b replaced it with the
+ * `welcome_figma_sample_sigil` drawable, so it has no production caller now.
  */
 private object WelcomeMarkGeometry {
     const val Center = 100f

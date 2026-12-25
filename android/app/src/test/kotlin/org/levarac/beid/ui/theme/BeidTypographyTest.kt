@@ -153,7 +153,9 @@ class BeidTypographyTest {
         assertSame(library.body15.textStyle, t.bodyLarge)
         assertSame(library.body13.textStyle, t.bodyMedium)
         assertSame(library.body13.textStyle, t.labelSmall)
-        assertSame(library.labelMono13Value.textStyle, t.bodySmall)
+        // Prose callers whose iOS counterparts are body13; identifiers
+        // set ledgerMono at the call site instead (SupportingTextFaceTest).
+        assertSame(library.body13.textStyle, t.bodySmall)
         assertSame(library.title16.textStyle, t.labelLarge)
         // Slots without a role, decided in DECISIONS.md 2026-11-18.
         assertSame(library.display52.textStyle, t.headlineMedium)

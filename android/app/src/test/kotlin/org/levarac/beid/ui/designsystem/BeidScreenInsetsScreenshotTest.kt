@@ -75,7 +75,7 @@ class BeidScreenInsetsScreenshotTest {
     }
 
     @Test fun bluetoothOff() {
-        render { BluetoothOffScreen(onOpenSettings = {}, onTurnedOn = {}) }
+        render { BluetoothOffScreen(onCheckAgain = {}, onOpenSettings = {}) }
         capture("bluetooth-off")
     }
 

@@ -17,6 +17,13 @@ sealed class Screen(val route: String) {
     /** Compatibility route for restored navigation state targeting the former home. */
     data object EventJoin : Screen("event_join")
     data object Account : Screen("account")
+
+    /**
+     * Screen 15 About sensing, pushed from Welcome, Account and Now. iOS
+     * presents it as a sheet from Welcome; this graph has no sheets, so it is
+     * a route from every entry point and system Back returns to the caller.
+     */
+    data object AboutSensing : Screen("about_sensing")
     /** Account's event-code entry. */
     data object ManualEventCode : Screen("manual_event_code")
 

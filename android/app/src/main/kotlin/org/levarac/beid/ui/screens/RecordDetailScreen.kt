@@ -36,6 +36,7 @@ import org.levarac.beid.ui.designsystem.BeidPanel
 import org.levarac.beid.ui.designsystem.BeidScreen
 import org.levarac.beid.ui.designsystem.RecordSigilPlacement
 import org.levarac.beid.ui.designsystem.RecordSigilSlot
+import org.levarac.beid.ui.theme.BeidFont
 import org.levarac.beid.ui.theme.BeidSize
 import org.levarac.beid.ui.theme.BeidSpacing
 import org.levarac.beid.ui.theme.BeidTheme
@@ -112,9 +113,11 @@ fun RecordDetailScreen(
             )
             if (record.eventName != null) {
                 record.eventIdHex?.let { eventId ->
+                    // An identifier, so DM Mono (ledgerMono), as iOS sets
+                    // record IDs in Library.labelMono13Value.
                     Text(
                         text = eventId,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = BeidFont.ledgerMono.textStyle,
                         color = BeidTheme.colors.textSecondary,
                     )
                 }
