@@ -14,13 +14,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import java.time.ZoneId
@@ -57,16 +57,11 @@ internal fun VenueScreen(
     scanner: VenueQrLinkScanner = UnavailableVenueQrLinkScanner,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
-    var link by remember { mutableStateOf("") }
+    var link by rememberSaveable { mutableStateOf("") }
     var isScanning by remember { mutableStateOf(false) }
     var scanUnavailable by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val canUseInput = !state.isImporting && !state.isStarting && !isScanning
-    // A permission dialog in front only pauses the activity, so it does not count as hiding the screen.
-    LifecycleStartEffect(controller) {
-        controller.shown()
-        onStopOrDispose { controller.hidden() }
-    }
     BeidScreen(
         // With the screen off the broadcast stops, and nothing brings it back until the operator returns.
         modifier = if (state.isBroadcasting || state.isInterrupted) Modifier.keepScreenOn() else Modifier,

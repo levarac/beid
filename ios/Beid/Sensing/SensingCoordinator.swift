@@ -1429,11 +1429,14 @@ final class SensingCoordinator: ObservableObject {
     redeliverPendingWindowReports()
   }
   #endif
+  /// The windows this session observed. The rule for its two ends is in
+  /// `shared/` (`ObservedEninRange`), and Android uses the same one.
+  private var observedEninRange: BeidSharedKit.sensing.ObservedEninRange?
   /// The session's lowest observed ENIN window — `eninStart` for the
   /// self-proof layer (§2.2). This is the first window seen unless the phone's
   /// clock moves back during the session: ENIN counts windows from the clock,
   /// and the self-proof has to cover every window this session signed.
-  private var firstWindowEnin: Int?
+  private var firstWindowEnin: Int? { observedEninRange.map { Int($0.lowest) } }
   /// The session's highest observed ENIN window — `eninEnd` for the
   /// self-proof layer (§2.2). Unlike `currentWindowEnin`, this is never
   /// nil'd by `checkpointOpenWindowForBackgrounding()`
@@ -1448,7 +1451,7 @@ final class SensingCoordinator: ObservableObject {
   /// complete, valid session. Mirrors `firstWindowEnin`'s own "must survive
   /// a mid-session currentWindowEnin nil" fix (§3.5) at the opposite end of
   /// the range.
-  private var lastWindowEnin: Int?
+  private var lastWindowEnin: Int? { observedEninRange.map { Int($0.highest) } }
   private var currentWindowRpids: Set<String> = []
   private var currentWindowReporterRpid: String?
   /// beid#114: whether the currently tracked window (`currentWindowId`) has
@@ -3953,8 +3956,7 @@ final class SensingCoordinator: ObservableObject {
     currentWindowEnin = nil
     currentWindowId = nil
     currentWindowObservationReference = nil
-    firstWindowEnin = nil
-    lastWindowEnin = nil
+    observedEninRange = nil
     demoWindowEnin = 0
     demoBarsFirstSightingAt = nil
     demoWindowRpids = []
@@ -5479,11 +5481,17 @@ final class SensingCoordinator: ObservableObject {
     currentWindowEnin = enin
     // The clock can move back, so the newest window is not always the highest.
     // Barnard refuses a self-proof whose start is above its end.
-    firstWindowEnin = min(firstWindowEnin ?? enin, enin)
-    lastWindowEnin = max(lastWindowEnin ?? enin, enin)
+    includeInObservedEninRange(enin)
     currentWindowLedgerOpened = false
     currentWindowAwaitsSignature = false
     currentWindowReporterRpid = nil
+  }
+
+  private func includeInObservedEninRange(_ enin: Int) {
+    let window = Int64(enin)
+    observedEninRange =
+      observedEninRange?.including(enin: window)
+      ?? BeidSharedKit.sensing.ObservedEninRange(lowest: window, highest: window)
   }
 
   /// Concern 2 (see above): starts the ledger lifecycle for the currently
@@ -6594,11 +6602,8 @@ final class SensingCoordinator: ObservableObject {
   /// change that.
   private func advanceDemoWindow() {
     demoWindowEnin += 1
-    if firstWindowEnin == nil {
-      firstWindowEnin = demoWindowEnin
-    }
     currentWindowEnin = demoWindowEnin
-    lastWindowEnin = demoWindowEnin
+    includeInObservedEninRange(demoWindowEnin)
     demoWindowRpids = []
   }
 

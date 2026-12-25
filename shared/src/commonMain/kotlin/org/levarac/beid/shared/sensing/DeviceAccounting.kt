@@ -15,6 +15,18 @@ public fun coPresenceWindowBoundaryCrossed(lastEnin: Long?, enin: Long): Boolean
     lastEnin != enin
 
 /**
+ * The lowest and the highest ENIN one session observed, both inclusive: the
+ * range its self-proof states. ENIN counts windows from the phone's clock,
+ * which can move back, so the first and the newest window seen are not always
+ * the two ends.
+ */
+public class ObservedEninRange(public val lowest: Long, public val highest: Long) {
+    /** Never narrows: a window once observed stays in the range. */
+    public fun including(enin: Long): ObservedEninRange =
+        ObservedEninRange(minOf(lowest, enin), maxOf(highest, enin))
+}
+
+/**
  * Canonical form of a detected display id for device-identity comparison.
  * Barnard emits lowercase hex today; this normalizes defensively so a
  * future upstream case change cannot split one device into two. `null`

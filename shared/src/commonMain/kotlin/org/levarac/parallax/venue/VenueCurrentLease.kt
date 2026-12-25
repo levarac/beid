@@ -101,8 +101,9 @@ public class VenueCurrentLeaseDecision internal constructor(
  *
  * 1. clock unavailable -> `clockUnavailable`
  * 2. the imported definition record is superseded -> `staleDefinition`
- * 3. the current instant is before that record's `validFrom` -> `notStarted`,
- *    with the recheck instant at `validFrom`
+ * 3. the current instant is before the start -> `notStarted`, with the recheck
+ *    instant at the start. The start is that record's `validFrom`, or the first
+ *    complete ENIN when the caller passes the verified schedule
  * 4. per candidate, in bundle order: rejected by the SDK, expired, or covering
  *    now with a coherent verification -> the first coherent candidate wins
  * 5. otherwise the precedence below
@@ -113,12 +114,18 @@ public class VenueCurrentLeaseDecision internal constructor(
  * `validFromEnin`" and would need contradictory codes for the same input class.
  * The event has not begun -> `notStarted`; the event is live but nothing signed
  * covers this moment -> `noCurrentEnvelope`.
+ * With the verified schedule, `notStarted` also covers the time from `validFrom`
+ * until the first complete ENIN begins, which no envelope can cover.
  *
  * **Precedence when no candidate is servable**, so a mixed set is not decided
  * by list order: `expired` outranks `noCurrentEnvelope`, which outranks
  * `envelopeRejected`. A set holding an expired envelope and a rejected sibling
  * reports `expired`, because the nearer and more actionable fact is that
  * something was serving and stopped.
+ *
+ * With the verified schedule, `noCurrentEnvelope` outranks both from the last
+ * complete ENIN on. No signed envelope covers that time, so neither a refusal nor
+ * an expired sibling says anything about the pack.
  *
  * **Three inputs, not two**, which the precedence above cannot settle because
  * they are different inputs rather than competing outcomes:
@@ -146,6 +153,42 @@ public fun evaluateVenueCurrentLease(
     identity: VenueBundleIdentity,
     candidates: List<VenueVerifiedScheduling?>,
     clockUnixSeconds: Long?,
+): VenueCurrentLeaseDecision = decideCurrentLease(identity, candidates, clockUnixSeconds, schedule = null)
+
+/**
+ * The same decision for a caller that has the verified [schedule] of the pack.
+ *
+ * Envelopes cover complete ENINs only. When the definition's `validFrom` lies
+ * inside an ENIN, nothing can be served for the rest of that ENIN. This function
+ * answers `notStarted` until the first complete ENIN begins, and the recheck
+ * instant is its first second. The function without a schedule names `validFrom`.
+ * A check at that time answers `envelopeRejected`, which plans no further check.
+ *
+ * The last complete ENIN has no envelope either, because the signed relay time
+ * cannot reach into it. From its first second through `validUntil` this function
+ * answers `noCurrentEnvelope`. The function without a schedule cannot tell this
+ * time from a pack that Barnard refused, and answers `envelopeRejected`.
+ *
+ * The ENIN length comes from [schedule], so from envelopes that Barnard verified.
+ * [candidates] cannot supply it: before the start and in the last complete ENIN,
+ * Barnard refuses every envelope and each entry is null.
+ *
+ * Android calls this function. iOS still calls the one without a schedule.
+ *
+ * @param schedule [VenueScheduleCheck.schedule] for the same bundle and definition as [identity].
+ */
+public fun evaluateVenueCurrentLease(
+    identity: VenueBundleIdentity,
+    candidates: List<VenueVerifiedScheduling?>,
+    clockUnixSeconds: Long?,
+    schedule: VenueVerifiedSchedule,
+): VenueCurrentLeaseDecision = decideCurrentLease(identity, candidates, clockUnixSeconds, schedule)
+
+private fun decideCurrentLease(
+    identity: VenueBundleIdentity,
+    candidates: List<VenueVerifiedScheduling?>,
+    clockUnixSeconds: Long?,
+    schedule: VenueVerifiedSchedule?,
 ): VenueCurrentLeaseDecision {
     // 1. No clock reading is a block, never a reason to invent an ENIN.
     val clock = clockUnixSeconds ?: return blockedBy("clockUnavailable")
@@ -165,13 +208,13 @@ public fun evaluateVenueCurrentLease(
     }
     val record = importedRecord
 
-    // 3. Decided from the RECORD, not from any envelope. Before the event
-    //    begins the caller has nothing to verify, so this is reached with an
-    //    empty candidate list and must not depend on one being present.
-    if (clock < record.validFrom) {
-        return VenueCurrentLeaseDecision(null, "notStarted", record.validFrom)
-    }
+    // 3. Never decided from a candidate. Before the event begins the caller has
+    //    nothing to verify, so this is reached with an empty candidate list and
+    //    must not depend on one being present. The end comes first: an event
+    //    that is over does not start, even if it had no complete ENIN.
     if (clock > record.validUntil) return blockedBy("expired")
+    val startsAt = if (schedule == null) record.validFrom else schedule.requiredStartEnin * schedule.eninSeconds
+    if (clock < startsAt) return VenueCurrentLeaseDecision(null, "notStarted", startsAt)
 
     // 4. First coherent candidate in bundle order wins.
     var sawExpired = false
@@ -228,7 +271,11 @@ public fun evaluateVenueCurrentLease(
         )
     }
 
-    // 5. Precedence, so a mixed set is not decided by list order.
+    // 5. Precedence, so a mixed set is not decided by list order. requiredEndEnin
+    //    is the last complete ENIN, which no signed envelope covers.
+    if (schedule != null && clock >= schedule.requiredEndEnin * schedule.eninSeconds) {
+        return blockedBy("noCurrentEnvelope")
+    }
     if (sawExpired) return blockedBy("expired")
     if (sawVerifiedCandidate) return blockedBy("noCurrentEnvelope")
     if (candidates.isNotEmpty()) return blockedBy("envelopeRejected")

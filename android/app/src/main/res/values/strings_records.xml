@@ -15,17 +15,11 @@
         <item quantity="one">%d event</item>
         <item quantity="other">%d events</item>
     </plurals>
-    <!-- records.title -->
-    <string name="records_home_title">Records</string>
     <!-- "BY EVENT"; its glyph announces "Records by event". -->
     <string name="records_home_by_event">By event</string>
     <string name="records_home_by_event_accessibility">Records by event</string>
-    <!-- "Saved records appear here after sensing." -->
-    <string name="records_home_empty">Saved records appear here after sensing.</string>
     <!-- Title of a saved record tile, one per event. -->
     <string name="records_home_attendance">Record</string>
-    <!-- records.record.accessibilityLabel -->
-    <string name="records_home_record_accessibility">Record for %1$s</string>
     <!--
       Android-only entry: iOS #795 leaves Today without an entry point. This is
       main's iOS quiet text control (collection.dailySummaryButton, "Today").

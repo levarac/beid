@@ -735,10 +735,14 @@ final class FlatScreenshotTourD: XCTestCase {
     app.buttons["Scan QR code"].scrollToHittable(in: app, within: venueContent, ignoringBackgroundTabBar: true)
     assertVenueControls()
     XCTAssertTrue(app.staticTexts["NOT A VENUE LINK"].exists)
+    XCTAssertTrue(
+      app.staticTexts["That is not a venue link. Paste the whole link, including everything after the #."].exists
+    )
   }
 
   func testShot_14e2_NoSource() {
     assertVenueFrame("14e2", outcome: "Link names no source")
+    XCTAssertTrue(app.staticTexts["This link names an event but does not say where to get its pack."].exists)
   }
 
   func testShot_14e3_UnsupportedSource() {

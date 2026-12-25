@@ -1,5 +1,6 @@
 package org.levarac.beid.venue
 
+import android.app.Activity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -1474,6 +1475,7 @@ class VenueControllerTest {
         var permission: ((Boolean) -> Unit)? = null
         var permissionRequests = 0
         val containers = mutableListOf<ByteArray>()
+        override fun setActivity(activity: Activity?) = Unit
         override fun requestPermission(completion: (Boolean) -> Unit) {
             permissionRequests++
             if (deferPermission) permission = completion else completion(true)

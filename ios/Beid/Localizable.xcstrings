@@ -736,17 +736,6 @@
         }
       }
     },
-    "sigil.record.accessibilitySummary": {
-      "comment": "VoiceOver summary for a device record. Mutual confirmation is decided off device and is unavailable here; never translate this as a measured zero. Keep the detected-device and observed-window counts from this exact rendered layout. Generic measured-layout narration uses sigil.accessibilitySummary.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Devices heard: %1$lld. Window %2$lld. Mutual check not available yet."
-          }
-        }
-      }
-    },
     "record.receivedProgress": {
       "localizations": {
         "en": {
@@ -1785,7 +1774,6 @@
     "Setup · 1 / 1": {},
     "You can change this anytime in Settings": {},
     "%lld": {},
-    "Account": {},
     "Active": {
       "comment": "Generic on/off status label shown next to a colored dot — used for the Bluetooth power state (Account sheet) and for the currently-broadcasting entry in the venue-device reassignment history (gh#138)."
     },
@@ -1805,7 +1793,6 @@
         }
       }
     },
-    "Bluetooth is off": {},
     "Turn it on in Settings > Bluetooth.": {},
     "SENSING PAUSED": {},
     "Sensing paused.": {},
@@ -2285,9 +2272,6 @@
         }
       }
     },
-    "beid": {
-      "comment": "Brand name, appears as the app title on the Welcome screen. Not translated in any target locale."
-    },
     "beid couldn't join that event. Check the code and try again.": {},
     "beid found a nearby event signal.": {},
     "Collection": {
@@ -2549,7 +2533,7 @@
       }
     },
     "sigil.accessibilitySummary": {
-      "comment": "VoiceOver summary spoken in place of the Proof Sigil, the generated circular mark on a proof. It replaces the whole drawing, so it is the only thing a VoiceOver user gets — keep all three numbers. The first number counts nearby people's devices whose presence was mutual (both devices confirmed each other); the second counts devices this device merely detected, without that confirmation; the two never overlap and together they are every device drawn. The third is how many time windows the whole mark spans, not a position or an index into them — \"window\" is the unit of recorded time, roughly a few seconds each, and is not a GUI window. On current builds the first number is always 0, because mutual confirmation is not measurable on the device yet and this project deliberately shows 0 rather than guessing; translate it as a real count of zero, never as \"unknown\" or \"not available\". Device-record narration uses the separate sigil.record.accessibilitySummary key; this generic measured-layout instruction remains unchanged.",
+      "comment": "VoiceOver summary spoken in place of the Proof Sigil, the generated circular mark on a proof. It replaces the whole drawing, so it is the only thing a VoiceOver user gets — keep all three numbers. The first number counts nearby people's devices whose presence was mutual (both devices confirmed each other); the second counts devices this device merely detected, without that confirmation; the two never overlap and together they are every device drawn. The third is how many time windows the whole mark spans, not a position or an index into them — \"window\" is the unit of recorded time, roughly a few seconds each, and is not a GUI window. On current builds the first number is always 0, because mutual confirmation is not measurable on the device yet and this project deliberately shows 0 rather than guessing; translate it as a real count of zero, never as \"unknown\" or \"not available\". Device-record narration uses the separate sigil_record_accessibility_summary key; this generic measured-layout instruction remains unchanged.",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3271,8 +3255,6 @@
     "Beid couldn’t reach Levarac or check its reply.": {},
     "Checking with Levarac.": {},
     "Waiting to check with Levarac.": {},
-    "Share support information": {},
-    "Includes app version, recent states and failure reasons from this app session. Choose who to share it with.": {},
     "Off · Fix": {
       "comment": "Bluetooth-off status and action to open Settings in the Account sheet."
     },
@@ -3280,7 +3262,6 @@
       "comment": "Accessibility label for the Account Bluetooth-off recovery control."
     },
     "Sensing is paused until Bluetooth is on. Tap to open Settings.": {},
-    "Venue broadcast": {},
     "About\nsensing": {},
     "HOW IT WORKS": {},
     "Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event.": {},
@@ -3288,7 +3269,7 @@
     "SENDING": {},
     "About sensing": {},
     "Privacy Policy": {
-      "comment": "Account sheet link opening beid's privacy policy.",
+      "comment": "Link to beid's privacy policy in the question before the first sending.",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3307,7 +3288,7 @@
     "A random record ID": {},
     "A new random value for each record, so each record can be told apart.": {},
     "The time window": {},
-    "The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background.": {},
+    "The five-minute window this record covers, and the time this device closed that window. A window usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background.": {},
     "The rotating IDs of the devices near you": {},
     "Each device announces an ID that changes every five minutes. It is not a name, an account, or a device serial.": {},
     "Your own rotating ID for that window": {},
@@ -3315,6 +3296,8 @@
     "A commitment for this event": {},
     "A one-way value made from keys on this device and a random value that beid does not keep or send. It does not include your wallet address.": {},
     "A signature from this device": {},
+    "A signature lets a reader check whether a record was changed, but it doesn't prove who was there.": {},
+    "DONE · YOU CAN CLOSE THE APP": {},
     "A signature, and the public key that checks it, so a reader can tell whether the record has changed. The key stays the same within one event, so your records from that event can be linked to each other. Each event uses a different key.": {},
     "WHAT WE SEND": {},
     "WHAT WE DON’T SEND": {},
@@ -3338,9 +3321,6 @@
       }
     },
     "A saved pack is checked again every time it is loaded.": {},
-    "Asked to broadcast": {
-      "comment": "The radio request was made; the system has not confirmed that the device is on air."
-    },
     "Asked to broadcast. Reception is unconfirmed.": {
       "comment": "Accessibility label for a Bluetooth broadcast request. No receiver confirmation is available."
     },
@@ -3405,7 +3385,6 @@
     "Stop broadcasting": {},
     "That link redirects elsewhere, so beid didn't follow it.": {},
     "That file is larger than a pack may be.": {},
-    "That is not a venue link. Paste the whole link, including everything after the #.": {},
     "The camera could not start. Paste the link instead.": {},
     "The camera is ready.": {},
     "The event record could not be reached, so it is unknown whether this may broadcast.": {},
@@ -3421,7 +3400,6 @@
     "This event has been updated. Ask the organizer for a current link.": {},
     "This event isn't in the event registration list.": {},
     "This event needs an entry code. Broadcasting those is not supported yet.": {},
-    "This link names an event but does not say where to get its pack.": {},
     "This link points somewhere this app cannot fetch from.": {},
     "This pack came from a different event record than the one this app is set up for.": {},
     "This pack could not be read.": {},
@@ -3432,7 +3410,6 @@
       "comment": "Label for the expiration of the currently verified individual broadcast permit.",
       "extractionState": "manual"
     },
-    "Use this link": {},
     "Venue\nbroadcast": {
       "comment": "Two-line heading for the venue operator broadcast screen."
     },
@@ -4191,17 +4168,6 @@
         }
       }
     },
-    "records.title": {
-      "comment": "Tab and heading for saved participation records.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Records"
-          }
-        }
-      }
-    },
     "now.join.action": {
       "comment": "The demo button label and the join action at the start of a nearby event's VoiceOver label.",
       "localizations": {
@@ -4242,17 +4208,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ – %2$@"
-          }
-        }
-      }
-    },
-    "records.record.accessibilityLabel": {
-      "comment": "Opens the participation record for the named event.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Record for %@"
           }
         }
       }
@@ -4803,17 +4758,6 @@
     "Record grouping": {
       "comment": "Title of the inline picker inside the Records grouping menu."
     },
-    "Saved records appear here after sensing.": {
-      "comment": "Empty Records tab.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved records appear here after sensing."
-          }
-        }
-      }
-    },
     "records.header.counts": {
       "comment": "Saved record count and distinct event count, pluralized independently.",
       "localizations": {
@@ -4889,7 +4833,6 @@
         }
       }
     },
-    "Record you were there.": {},
     "Nearby devices say hello to each other, and keep a note anyone can verify.": {},
     "Listening for nearby devices…": {},
     "Listening paused.": {},
@@ -4958,7 +4901,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep the app open while sensing. Tap STOP SENSING when you want to finish."
+            "value": "Keep the app open while sensing. Tap Stop sensing when you want to finish."
           }
         }
       }

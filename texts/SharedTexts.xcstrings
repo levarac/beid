@@ -1,6 +1,90 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "account_bluetooth_label" : {
+      "comment" : "Label beside the Bluetooth status on the account screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth"
+          }
+        }
+      }
+    },
+    "account_privacy_policy_button" : {
+      "comment" : "Link on the account screen that opens the privacy policy.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Privacy Policy"
+          }
+        }
+      }
+    },
+    "account_support_description" : {
+      "comment" : "Note under the support button on the account screen explaining what is shared and who chooses the recipient.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Includes app version, recent states and failure reasons from this app session. Choose who to share it with."
+          }
+        }
+      }
+    },
+    "account_support_share" : {
+      "comment" : "Button on the account screen that opens the share sheet for support information. Also the share sheet title on Android.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share support information"
+          }
+        }
+      }
+    },
+    "account_title" : {
+      "comment" : "Navigation title of the account screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account"
+          }
+        }
+      }
+    },
+    "bluetooth_denied_open_settings_button" : {
+      "comment" : "Button after Bluetooth permission was denied. Opens the app’s system settings to change permission.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Settings"
+          }
+        }
+      }
+    },
+    "bluetooth_off_title" : {
+      "comment" : "Heading on the Bluetooth recovery screen when the radio is switched off. Also the warning on the Now tab on iPhone.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth is off"
+          }
+        }
+      }
+    },
     "clock_preflight_over_title" : {
       "comment" : "Title of the notice above the nearby events when the clock of the device differs too much from the time on the network.",
       "extractionState" : "manual",
@@ -45,6 +129,150 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't check this device's clock"
+          }
+        }
+      }
+    },
+    "records_home_empty" : {
+      "comment" : "Explanation on the Records screen when there are no saved records yet.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved records appear here after sensing."
+          }
+        }
+      }
+    },
+    "records_home_record_accessibility" : {
+      "comment" : "Screen reader label for a tile that opens a saved record. %@ is the name of the event, or on Android a short form of its code when no name was saved.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record for %@"
+          }
+        }
+      }
+    },
+    "records_title" : {
+      "comment" : "Tab label and heading for saved participation records.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Records"
+          }
+        }
+      }
+    },
+    "sigil_record_accessibility_summary" : {
+      "comment" : "Screen reader summary in place of the mark on a device record. The first number counts devices detected and the second counts observed time windows. Mutual confirmation is unavailable, never a measured zero.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devices heard: %1$lld. Window %2$lld. Mutual check not available yet."
+          }
+        }
+      }
+    },
+    "venue_address_missing" : {
+      "comment" : "Error on the venue broadcast screen when the link identifies the event but omits the address for downloading its pack.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This link names an event but does not say where to get its pack."
+          }
+        }
+      }
+    },
+    "venue_link_unreadable" : {
+      "comment" : "Error on the venue broadcast screen when a venue link cannot be read. Keep the literal # that marks the last part of the link.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That is not a venue link. Paste the whole link, including everything after the #."
+          }
+        }
+      }
+    },
+    "venue_requested" : {
+      "comment" : "Venue broadcast status after the device was asked to advertise. Reception has not been confirmed.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asked to broadcast"
+          }
+        }
+      }
+    },
+    "venue_scan" : {
+      "comment" : "Button on the venue broadcast screen that opens the scanner to read a venue link.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scan QR code"
+          }
+        }
+      }
+    },
+    "venue_title" : {
+      "comment" : "Title of the venue broadcast screen and label of the organizer action that opens it.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Venue broadcast"
+          }
+        }
+      }
+    },
+    "venue_use_link" : {
+      "comment" : "Button on the venue broadcast screen that loads the event pack from a pasted link.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use this link"
+          }
+        }
+      }
+    },
+    "welcome_subtitle" : {
+      "comment" : "Headline on the welcome screen introducing what the app lets people record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record you were there."
+          }
+        }
+      }
+    },
+    "welcome_title" : {
+      "comment" : "Brand name at the top of the welcome screen. Keep beid lowercase and untranslated. The style controls capitalization.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "beid"
           }
         }
       }
