@@ -85,12 +85,25 @@ final class RecordSigilPresentationTests: XCTestCase {
     )
   }
 
-  func testAccessibilitySummaryOmitsNeutralRing() {
-    XCTAssertNil(RecordSigilSlot.accessibilitySummary(
-      input: nil,
-      placement: .recordsGrid,
-      isDeviceRecord: true
-    ))
+  func testSavedRecordWithoutDataAnnouncesMissingArtwork() {
+    for placement: RecordSigilPlacement in [
+      .proofDetail, .eventDetailRow, .reportDetailRow, .recordsGrid, .homePastRow,
+    ] {
+      XCTAssertEqual(
+        RecordSigilSlot.accessibilitySummary(input: nil, placement: placement, isDeviceRecord: true),
+        "No artwork for this record",
+        "\(placement)"
+      )
+    }
+  }
+
+  func testLiveSessionWithoutDataKeepsTheRingSilent() {
+    // SensingArrivalView uses the sealed placement for the live drawing.
+    for placement: RecordSigilPlacement in [.sensingSealed, .homeActiveCard] {
+      XCTAssertNil(RecordSigilSlot.accessibilitySummary(
+        input: nil, placement: placement, isDeviceRecord: true
+      ))
+    }
   }
 
   // MARK: - No data keeps the ring
