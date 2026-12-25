@@ -2,9 +2,8 @@ package org.levarac.beid.navigation
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import org.levarac.beid.shared.event.HomeStandbyCodeEntryStyle
 
 /**
  * JUnit port of iOS `HomeStandbyStateTests` (`ios/BeidTests/HomeStandbyStateTests.swift`,
@@ -14,11 +13,11 @@ class HomeStandbyStateTest {
     private fun s(seconds: Long): Long = seconds * 1_000L
 
     @Test
-    fun fallbackUsesTheThirtySecondBoundary() {
+    fun codeEntryGainsEmphasisAtThirtySeconds() {
         val state = HomeStandbyState().update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(100))
-        assertFalse(state.offersCodeEntry(atMillis = s(129)))
-        assertFalse(state.offersCodeEntry(atMillis = s(130) - 1))
-        assertTrue(state.offersCodeEntry(atMillis = s(130)))
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, state.codeEntryStyle(atMillis = s(129)))
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, state.codeEntryStyle(atMillis = s(130) - 1))
+        assertEquals(HomeStandbyCodeEntryStyle.PRIMARY, state.codeEntryStyle(atMillis = s(130)))
     }
 
     @Test
@@ -26,10 +25,10 @@ class HomeStandbyStateTest {
         var state = HomeStandbyState()
         state = state.update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(100))
         state = state.update(isEnabled = true, hasJoinableCandidates = true, nowMillis = s(129))
-        assertFalse(state.offersCodeEntry(atMillis = s(200)))
+        assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, state.codeEntryStyle(atMillis = s(200)))
         state = state.update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(300))
-        assertFalse(state.offersCodeEntry(atMillis = s(329)))
-        assertTrue(state.offersCodeEntry(atMillis = s(330)))
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, state.codeEntryStyle(atMillis = s(329)))
+        assertEquals(HomeStandbyCodeEntryStyle.PRIMARY, state.codeEntryStyle(atMillis = s(330)))
     }
 
     @Test
@@ -37,10 +36,10 @@ class HomeStandbyStateTest {
         var state = HomeStandbyState()
         state = state.update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(100))
         state = state.update(isEnabled = false, hasJoinableCandidates = false, nowMillis = s(129))
-        assertFalse(state.offersCodeEntry(atMillis = s(500)))
+        assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, state.codeEntryStyle(atMillis = s(500)))
         state = state.update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(600))
-        assertFalse(state.offersCodeEntry(atMillis = s(629)))
-        assertTrue(state.offersCodeEntry(atMillis = s(630)))
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, state.codeEntryStyle(atMillis = s(629)))
+        assertEquals(HomeStandbyCodeEntryStyle.PRIMARY, state.codeEntryStyle(atMillis = s(630)))
     }
 
     @Test
@@ -49,16 +48,16 @@ class HomeStandbyStateTest {
         state = state.update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(100))
         state = state.update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(115))
         state = state.update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(129))
-        assertTrue(state.offersCodeEntry(atMillis = s(130)))
+        assertEquals(HomeStandbyCodeEntryStyle.PRIMARY, state.codeEntryStyle(atMillis = s(130)))
         assertEquals(s(30), state.elapsedMillis(atMillis = s(130)))
     }
 
     @Test
     fun noFallbackBeforeDiscoveryBeginsOrWhileCandidatesExist() {
         var state = HomeStandbyState()
-        assertFalse(state.offersCodeEntry(atMillis = s(300)))
+        assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, state.codeEntryStyle(atMillis = s(300)))
         state = state.update(isEnabled = true, hasJoinableCandidates = true, nowMillis = s(100))
-        assertFalse(state.offersCodeEntry(atMillis = s(300)))
+        assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, state.codeEntryStyle(atMillis = s(300)))
         assertEquals(0L, state.elapsedMillis(atMillis = s(300)))
         assertNull(state.listeningStartedAtMillis)
     }
@@ -67,6 +66,6 @@ class HomeStandbyStateTest {
     fun aClockReadingBeforeTheStartNeverYieldsNegativeElapsedTime() {
         val state = HomeStandbyState().update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(100))
         assertEquals(0L, state.elapsedMillis(atMillis = s(90)))
-        assertFalse(state.offersCodeEntry(atMillis = s(90)))
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, state.codeEntryStyle(atMillis = s(90)))
     }
 }

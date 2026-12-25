@@ -651,7 +651,7 @@ class EventJoinScreenTest {
 
     /**
      * iOS #795 replaces beid#463's in-list rescue offer on Now with the
-     * standby gate's ENTER EVENT CODE (30 s with no candidate, see
+     * standby control ENTER EVENT CODE (emphasized after 30 s, see
      * `HomeStandbyViewModelTest`). The shared search outcome alone no longer
      * puts a code entry on Now.
      */
