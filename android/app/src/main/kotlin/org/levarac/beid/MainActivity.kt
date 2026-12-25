@@ -38,8 +38,8 @@ import org.levarac.parallax.registry.RegistryClient
 /**
  * Without a foreground service Android may stop sensing once the screen turns
  * off. So the screen stays on for as long as a session is open, on every
- * screen of this activity (beid#975). The venue device screen is an activity
- * of its own and is not covered.
+ * screen of this activity (beid#975). The venue screen is an activity of its
+ * own and keeps itself on, in `VenueScreen`.
  */
 @Composable
 internal fun KeepScreenOnWhileSensing(state: StateFlow<EventJoinUiState>) {
