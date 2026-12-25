@@ -24,6 +24,8 @@ import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
 import org.levarac.beid.persistence.withFolderSync
 import org.levarac.beid.wireProofRecording
+import org.levarac.parallax.submission.restoreStoredObservation
+import org.levarac.parallax.submission.storedObservationDefinition
 
 /**
  * beid#1114: a window file that cannot be written costs at most its own
@@ -32,7 +34,7 @@ import org.levarac.beid.wireProofRecording
  * The failures are injected where every store hands over its writes, so a
  * test can fail exactly one of the writes that a single detection makes.
  *
- * A failed signature at the closing ends the same way (beid#1115, case 1).
+ * If signing fails, the closed window survives separately from the next draft.
  */
 class WindowWriteFailureTest {
     private val directory: File = Files.createTempDirectory("window-write-failure").toFile()
@@ -46,6 +48,7 @@ class WindowWriteFailureTest {
     private val submissionRecordWrites = FaultyWrites()
     private val signer = Signer()
     private var drainTriggers = 0
+    private var now = 1_800_000_000.75
     private val observationFolder = directory.resolve("observations")
 
     @Test
@@ -260,17 +263,27 @@ class WindowWriteFailureTest {
     }
 
     @Test
-    fun aFailedSignatureGivesUpTheWindowAndTheNextOneIsSaved() {
+    fun aFailedSignatureKeepsTheFirstWindowSeparateFromTheNextDraft() {
         val accumulator = accumulator()
         accumulator.detect(FIRST_ENIN, PEER_ONE)
-
+        now = 1_800_000_300.75
         signer.failNext = 1
         accumulator.detect(NEXT_ENIN, PEER_TWO)
-        assertEquals(0, observationWrites.attempts, "an unsigned window has nothing to save")
-        assertTrue(accumulator.close())
+        assertEquals(0, observationWrites.attempts)
+        assertEquals(NEXT_WINDOW, draft()?.windowId)
+        assertEquals(listOf(FIRST_WINDOW), accumulator.closedUnsignedWindowIds())
 
-        assertOnlyTheNextWindowIsSaved()
-        assertEquals(3L, ledgerRevision(), "the failed window's row must stay open")
+        now += 60
+        assertEquals(ClosedWindowStep.Signed, accumulator.signClosedWindow(FIRST_WINDOW))
+        val stored = assertNotNull(restoreStoredObservation(observations().single().readBytes().toHex()))
+        assertEquals(1_800_000_300L, assertNotNull(storedObservationDefinition(stored)).observedAtEpochSeconds)
+        assertTrue(PEER_ONE in signer.signed.single())
+        assertFalse(PEER_TWO in signer.signed.single())
+        assertEquals(NEXT_WINDOW, draft()?.windowId)
+        assertTrue(accumulator.close())
+        assertEquals(listOf(FIRST_WINDOW, NEXT_WINDOW), savedWindows())
+        assertTrue(PEER_TWO in signer.signed.last())
+        assertFalse(PEER_ONE in signer.signed.last())
     }
 
     @Test
@@ -287,29 +300,18 @@ class WindowWriteFailureTest {
     }
 
     @Test
-    fun theNextWindowReplacesTheDraftOfAWindowThatCouldNotBeSignedAndNothingIsBlockedAfterARelaunch() {
-        val accumulator = accumulator()
-        accumulator.detect(FIRST_ENIN, PEER_ONE)
-
-        signer.failNext = 1
-        accumulator.detect(NEXT_ENIN, PEER_TWO)
-        assertEquals(NEXT_WINDOW, draft()?.windowId)
-        assertTrue(accumulator.close())
-
-        assertTheFirstWindowIsGoneAndBlocksNothingAfterARelaunch()
-    }
-
-    @Test
     fun aFailedSignatureAtTheSessionEndLetsTheSessionEndAndIsTriedAgainAtTheNextLaunch() {
         val accumulator = accumulator()
         accumulator.detect(FIRST_ENIN, PEER_ONE)
-
         signer.failNext = 1
         assertTrue(accumulator.close())
         assertEquals(emptyList(), savedWindows())
+        assertNull(draft())
 
-        relaunch()
+        val restarted = relaunch()
+        assertEquals(ClosedWindowStep.Signed, restarted.signClosedWindow(FIRST_WINDOW))
         assertEquals(listOf(FIRST_WINDOW), savedWindows())
+        assertTrue(restarted.closedUnsignedWindowIds().isEmpty())
     }
 
     /** The write next to the ledger row and the draft at the opening. Without it a signed window can never be sent. */
@@ -489,7 +491,7 @@ class WindowWriteFailureTest {
             ledgerStore = UnsentWindowLedgerStore(ledgerFile).also { it.serialization = ledgerWrites },
             draftStore = WindowObservationDraftStore(draftFile).also { it.serialization = draftWrites },
             observationDirectory = observationDirectory,
-            nowEpochSeconds = { 1_800_000_000.75 },
+            nowEpochSeconds = { now },
             artifactSerialization = observationWrites,
             submissionRecordStore = SubmissionRecordStore(submissionRecordFile).also {
                 it.serialization = submissionRecordWrites
