@@ -2248,6 +2248,8 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   - Under Reduce Motion dots appear in place, nothing turns, and the page
     changes with a fade. The drawing is hidden from VoiceOver, which announces
     each stage after the first one once.
+  - Below the Sigil, Record detail says how many minutes one of its rings
+    covers: 5, or more when a long Record puts several windows on one ring.
   - The three rings in the live details are another picture: their number is
     fixed, and a device sits nearer to the middle when its signal is stronger.
   - With Bluetooth off the live details stay on screen instead.
