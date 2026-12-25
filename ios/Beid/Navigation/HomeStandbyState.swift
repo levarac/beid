@@ -9,7 +9,7 @@ import Foundation
 /// disabled (for example an expired registration) does not.
 ///
 /// `BeidSharedKit.event` decides when the interval starts, continues or resets
-/// and when code entry is offered. This type owns the clock readings only.
+/// and which code action to show. This type owns the clock readings only.
 struct HomeStandbyState: Equatable {
   private(set) var listeningStartedAt: TimeInterval?
 
@@ -32,8 +32,8 @@ struct HomeStandbyState: Equatable {
     return max(0, now - listeningStartedAt)
   }
 
-  func offersCodeEntry(at now: TimeInterval) -> Bool {
-    BeidSharedKit.event.homeStandbyOffersCodeEntry(
+  func codeEntryStyle(at now: TimeInterval) -> BeidSharedKit.event.HomeStandbyCodeEntryStyle {
+    BeidSharedKit.event.homeStandbyCodeEntryStyle(
       isListening: listeningStartedAt != nil,
       elapsedSeconds: elapsed(at: now)
     )

@@ -313,7 +313,8 @@ final class ParticipantRelayTests: XCTestCase {
     let coordinator = makeIsolatedSensingCoordinator(
       for: self,
       participantRelayControl: relay,
-      eventJoinControl: RecordingEventJoinControl()
+      eventJoinControl: RecordingEventJoinControl(),
+      nearbyDiscoveryClock: { [joinableNowEpochSeconds] in joinableNowEpochSeconds * 1_000 }
     )
     coordinator.useDemoEventMode = false
 
@@ -353,7 +354,8 @@ final class ParticipantRelayTests: XCTestCase {
     let coordinator = makeIsolatedSensingCoordinator(
       for: self,
       participantRelayControl: relay,
-      eventJoinControl: RecordingEventJoinControl()
+      eventJoinControl: RecordingEventJoinControl(),
+      nearbyDiscoveryClock: { [joinableNowEpochSeconds] in joinableNowEpochSeconds * 1_000 }
     )
     coordinator.useDemoEventMode = false
     let context = try XCTUnwrap(
@@ -399,7 +401,8 @@ final class ParticipantRelayTests: XCTestCase {
     let coordinator = makeIsolatedSensingCoordinator(
       for: self,
       participantRelayControl: relay,
-      eventJoinControl: RecordingEventJoinControl()
+      eventJoinControl: RecordingEventJoinControl(),
+      nearbyDiscoveryClock: { [joinableNowEpochSeconds] in joinableNowEpochSeconds * 1_000 }
     )
     coordinator.useDemoEventMode = false
     let context = try XCTUnwrap(
@@ -452,7 +455,8 @@ final class ParticipantRelayTests: XCTestCase {
     let coordinator = makeIsolatedSensingCoordinator(
       for: self,
       participantRelayControl: relay,
-      eventJoinControl: RecordingEventJoinControl()
+      eventJoinControl: RecordingEventJoinControl(),
+      nearbyDiscoveryClock: { [joinableNowEpochSeconds] in joinableNowEpochSeconds * 1_000 }
     )
     coordinator.useDemoEventMode = false
     // Reaches `.sensing` so the detection below takes the transition branch.

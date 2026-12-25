@@ -13,7 +13,7 @@ import XCTest
 private final class DeferredEventDefinitionContextProvider: EventDefinitionContextProvider {
   private let verified: VerifiedSubmissionDefinition
   private(set) var requestedEventIds: [String] = []
-  private var completions: [(VerifiedSubmissionDefinition?) -> Void] = []
+  private var completions: [(VerifiedSubmissionDefinition?, String?) -> Void] = []
 
   var pendingResolutionCount: Int { completions.count }
 
@@ -24,7 +24,8 @@ private final class DeferredEventDefinitionContextProvider: EventDefinitionConte
 
   func resolve(
     eventIdHex: String,
-    completion: @escaping (VerifiedSubmissionDefinition?) -> Void
+    observedAt: Int64,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
   ) {
     requestedEventIds.append(eventIdHex)
     completions.append(completion)
@@ -33,7 +34,7 @@ private final class DeferredEventDefinitionContextProvider: EventDefinitionConte
   func resolveAll() {
     let pending = completions
     completions.removeAll()
-    pending.forEach { $0(verified) }
+    pending.forEach { $0(verified, nil) }
   }
 }
 
@@ -49,11 +50,12 @@ private final class RecordingRegistryLookup {
 
   func resolve(
     eventIdHex: String,
-    completion: @escaping (VerifiedSubmissionDefinition?) -> Void
+    observedAt: Int64,
+    completion: @escaping (VerifiedSubmissionDefinition?, String?) -> Void
   ) {
     requestedEventIds.append(eventIdHex)
     DispatchQueue.main.async { [verified] in
-      completion(verified)
+      completion(verified, nil)
     }
   }
 }
@@ -1264,8 +1266,8 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
           receiptPublicKeyHex: receiptPublicKeyHex,
           eventIdHex: eventIdHex,
           eventDefinitionDigestHex: definitionDigestHex,
-          validFrom: nil,
-          validUntil: nil,
+          validFrom: 0,
+          validUntil: 4_102_444_800,
           allowInsecureLoopbackForTests: true
         ),
       "endpoint=\(endpoint.absoluteString)"
@@ -1400,8 +1402,8 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
           receiptPublicKeyHex: receiptKeyHex,
           eventIdHex: eventIdHex,
           eventDefinitionDigestHex: definitionDigestHex,
-          validFrom: nil,
-          validUntil: nil,
+          validFrom: 0,
+          validUntil: 4_102_444_800,
           allowInsecureLoopbackForTests: true
         )
     )

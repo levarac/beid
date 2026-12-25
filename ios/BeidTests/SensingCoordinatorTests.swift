@@ -5,6 +5,7 @@ import BarnardCore
 import BeidSharedKit
 import Combine
 import XCTest
+import os
 @testable import Beid
 
 @MainActor
@@ -21,6 +22,7 @@ func makeIsolatedSensingCoordinator(
   nearbyDiscoveryClock: @escaping () -> Int64 = {
     Int64((Date().timeIntervalSince1970 * 1_000).rounded())
   },
+  windowCloseScheduler: (any ReportSubmissionRetryScheduler)? = nil,
   joinDiagnosticLog: @escaping (String) -> Void = { _ in },
   joinRefusalLog: @escaping (String) -> Void = SensingCoordinator.defaultJoinRefusalLog,
   relayCadenceNanoseconds: UInt64 = SensingCoordinator.relayDecisionBoundaryNanoseconds
@@ -58,6 +60,7 @@ func makeIsolatedSensingCoordinator(
     eventJoinRegistry: eventJoinRegistry,
     nearbyDiscoveryStore: nearbyDiscoveryStore,
     nearbyDiscoveryClock: nearbyDiscoveryClock,
+    windowCloseScheduler: windowCloseScheduler,
     joinDiagnosticLog: joinDiagnosticLog,
     joinRefusalLog: joinRefusalLog,
     participantRelayControl: participantRelayControl,
@@ -968,6 +971,122 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertTrue(presentation.isSearching)
     XCTAssertTrue(presentation.showsManualEntryRescue)
     XCTAssertTrue(presentation.cards.isEmpty)
+  }
+
+  func testNearbyTapRefreshesCoverageSinceDiscoveryBeforeAnOfflineWake() async throws {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    let joined: Int64 = 1_800_000_000
+    var now = joined
+    let store = makeNearbyDiscoveryStore(
+      observedAtEpochMillis: joined * 1_000, validFromEpochSeconds: joined - 300,
+      validUntilEpochSeconds: joined + 600
+    )
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: "0x" + nearbyVectorEventIdHex, nowEpochSeconds: joined
+    ))
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine, eventJoinRegistry: registry,
+      nearbyDiscoveryStore: store, nearbyDiscoveryClock: { now * 1_000 }
+    )
+    coordinator.useDemoEventMode = false
+    coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+    XCTAssertEqual(registry.requestedEventIdHexes, [nearbyVectorEventIdHex])
+    await Task.yield()
+    registry.answer = .readFails(errorCode: nil)
+    now = joined + 601
+    coordinator.reconcileRecordingPeriod()
+    XCTAssertEqual(coordinator.phase, .sensing)
+    now = joined + 86_401
+    coordinator.reconcileRecordingPeriod()
+    XCTAssertEqual(coordinator.phase, .idle)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testNearbyJoinRefreshScheduleWithAControlledClock() async throws {
+    let last: Int64 = 1_800_000_000
+    // Seconds before 18:00:00. At 17:56 the extension announced at 17:57
+    // is visible on the 17:59 read. In the last minute read halfway through.
+    for (before, remaining, online, wake) in [
+      (240, 60, true, false), (240, 60, true, true), (40, 20, true, false),
+      (240, 60, false, false), (600, 299, false, false),
+    ] {
+      let joined = last - Int64(before)
+      let clock = OSAllocatedUnfairLock(initialState: joined * 1_000)
+      let engine = RecordingEventJoinControl()
+      engine.permissionOutcome = .granted
+      let registry = FakeEventJoinRegistry()
+      registry.answer = .holds
+      let coordinator = makeIsolatedSensingCoordinator(
+        for: self, eventJoinControl: engine, eventJoinRegistry: registry,
+        nearbyDiscoveryStore: makeNearbyDiscoveryStore(
+          observedAtEpochMillis: joined * 1_000, validFromEpochSeconds: last - 3_600,
+          validUntilEpochSeconds: last
+        ),
+        nearbyDiscoveryClock: { clock.withLock { $0 } }
+      )
+      coordinator.useDemoEventMode = false
+      coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
+      try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+      XCTAssertTrue(registry.isHoldingRead)
+      if wake {
+        // On returning at 17:56:30 there is still no extension. This
+        // foreground read must not consume the scheduled 17:59 check.
+        clock.withLock { $0 = (joined + 30) * 1_000 }
+        registry.answer = .readFails(errorCode: nil)
+        coordinator.reconcileRecordingPeriod()
+      }
+      let initialReads = wake ? 2 : 1
+      let target = (last - Int64(remaining)) * 1_000
+      clock.withLock { $0 = target - 1 }
+      coordinator.reconcileRecordingPeriod(onWake: false)
+      XCTAssertEqual(registry.requestedEventIdHexes.count, initialReads)
+      registry.answer = online ? .resolves(FakeEventJoinRegistry.admittingResolution(
+        eventIdHex: "0x" + nearbyVectorEventIdHex, nowEpochSeconds: last
+      )) : .readFails(errorCode: nil)
+      clock.withLock { $0 = target }
+      coordinator.reconcileRecordingPeriod(onWake: false)
+      XCTAssertEqual(registry.requestedEventIdHexes.count, initialReads + 1)
+      XCTAssertEqual(registry.cancelCount, wake ? 1 : 0, "A pending join read must still be able to extend coverage")
+      registry.answerHeldReadAsFailure()
+      clock.withLock { $0 = last * 1_000 + 999 }
+      coordinator.reconcileRecordingPeriod(onWake: false)
+      XCTAssertEqual(registry.requestedEventIdHexes.count, initialReads + 1)
+      XCTAssertEqual(coordinator.phase, .sensing)
+      clock.withLock { $0 = (last + 1) * 1_000 }
+      coordinator.reconcileRecordingPeriod(onWake: false)
+      XCTAssertEqual(coordinator.phase, online ? .sensing : .idle)
+      XCTAssertEqual(registry.requestedEventIdHexes.count, initialReads + 1)
+      if online { coordinator.stopSensing() }
+      XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
+    }
+  }
+
+  func testNearbyAdmissionEndsAfterTheLastRegisteredSecondEvenInSilence() async throws {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let last: Int64 = 1_800_000_000
+    var now = last * 1_000
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine,
+      nearbyDiscoveryStore: makeNearbyDiscoveryStore(
+        observedAtEpochMillis: now, validFromEpochSeconds: last - 60, validUntilEpochSeconds: last
+      ),
+      nearbyDiscoveryClock: { now }
+    )
+    coordinator.useDemoEventMode = false
+    coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+    now += 999
+    coordinator.reconcileRecordingPeriod()
+    XCTAssertEqual(coordinator.phase, .sensing)
+    now += 1
+    coordinator.reconcileRecordingPeriod()
+    XCTAssertEqual(coordinator.phase, .idle)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
+    XCTAssertEqual(engine.leaveJoinedEventCallCount, 1)
   }
 
   func testEligibleNearbyCandidateJoinsExactlyOnceThroughCapabilitySeam() async throws {

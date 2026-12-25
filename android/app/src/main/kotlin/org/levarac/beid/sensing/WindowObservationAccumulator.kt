@@ -3,7 +3,7 @@ package org.levarac.beid.sensing
 import java.io.File
 import java.io.IOException
 import java.util.UUID
-import kotlin.math.ceil
+import kotlin.math.roundToLong
 import org.levarac.beid.persistence.ClosedUnsignedWindowStore
 import org.levarac.beid.persistence.DurableFiles
 import org.levarac.beid.persistence.ReportProofLinkStore
@@ -42,6 +42,7 @@ import org.levarac.beid.shared.report.reconcileUnsentWindowLedgerAfterRelaunch
 import org.levarac.beid.shared.report.recordUnsentWindowSubmissionAcceptance
 import org.levarac.beid.shared.report.retryNotBeforeEpochMilliseconds as sharedRetryNotBeforeEpochMilliseconds
 import org.levarac.beid.shared.report.resumeUnsentWindowSubmissionAfterRestore
+import org.levarac.beid.shared.report.windowCloseWaitMillis
 import org.levarac.beid.shared.report.windowDefinitionDecision
 import org.levarac.beid.shared.report.windowObservedAtEpochSeconds
 import org.levarac.parallax.observation.InvalidObservationSignatureException
@@ -243,6 +244,7 @@ internal class WindowObservationRuntimeOwner(
             // `drain` is assigned below, before this lambda can ever run.
             onSubmissionEmitted = { submission, origin -> drain.receiveEmittedSubmission(submission, origin) },
             onWindowClosed = { drain.start() },
+            onDefinitionNeeded = { drain.requestDefinitions() },
             windowCloseScheduler = windowCloseScheduler,
         )
         val definitionRequests = definitionSource?.let {
@@ -329,6 +331,8 @@ internal class WindowObservationAccumulator(
      * [observe]. Without one, only a later window or [close] closes a window.
      */
     private val windowCloseScheduler: WindowCloseScheduler? = null,
+    /** A window without a ledger row still needs a definition before it can be signed. */
+    private val onDefinitionNeeded: () -> Unit = {},
 ) {
     private var ledger: UnsentWindowLedger = ledgerStore.load()?.ledger
         ?: requireNotNull(createUnsentWindowLedger(ledgerInstanceId()).ledger)
@@ -336,6 +340,7 @@ internal class WindowObservationAccumulator(
     private var rpids = linkedSetOf<String>()
     private var reporterRpid: String? = null
     private var openedWindowId: UUID? = null
+    private var openedWithoutLedgerRow = false
     private var openedContext: WindowObservationContext? = null
     private var openedReporterRpid: String? = null
 
@@ -418,7 +423,12 @@ internal class WindowObservationAccumulator(
         // about.
         restoreDurableDraftEvidence()
         removeClosedWindowsWithArtifact()
-        reconcileDurableArtifactsAfterRelaunch()
+        try {
+            reconcileDurableArtifactsAfterRelaunch()
+        } catch (error: LedgerFullException) {
+            // Keep the last durable snapshot and every signed file for a later launch.
+            writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, error)
+        }
     }
 
     @Synchronized
@@ -490,27 +500,27 @@ internal class WindowObservationAccumulator(
     }
 
     /**
-     * Sets the time at which the window of [enin] closes by itself:
-     * [WINDOW_CLOSE_GRACE_SECONDS] after its five minutes. The time comes from
-     * the ENIN, so later detections do not move it. A window that a late
-     * detection opens after that time closes the same number of seconds after
-     * its opening.
+     * Starts the timer that closes the window of [enin] by itself.
+     * [windowCloseWaitMillis] owns the closing time and how long one wait is.
      */
     private fun armClosingTimer(enin: Long) {
-        val now = nowEpochSeconds()
-        val windowEnd = (enin + 1) * BARNARD_ENGINE_ENIN_SECONDS
-        val deadline = (windowEnd + WINDOW_CLOSE_GRACE_SECONDS).toDouble()
-        scheduleClosing(if (now < deadline) deadline else now + WINDOW_CLOSE_GRACE_SECONDS)
+        val windowEndEpochMillis = (enin + 1) * BARNARD_ENGINE_ENIN_SECONDS * 1_000L
+        scheduleClosing(windowEndEpochMillis, completedAtEpochMillis = nowEpochMillis())
     }
 
-    private fun scheduleClosing(deadlineEpochSeconds: Double) {
+    private fun scheduleClosing(windowEndEpochMillis: Long, completedAtEpochMillis: Long) {
         cancelClosingTimer()
         val scheduler = windowCloseScheduler ?: return
-        val timer = ClosingTimer(deadlineEpochSeconds)
+        val timer = ClosingTimer(windowEndEpochMillis, completedAtEpochMillis)
         closingTimer = timer
-        val restMillis = ceil((deadlineEpochSeconds - nowEpochSeconds()) * 1_000.0).toLong()
-        timer.cancel = scheduler.schedule(minOf(restMillis, WINDOW_CLOSE_LONGEST_WAIT_MILLIS)) { onClosingTimer(timer) }
+        timer.cancel = scheduler.schedule(waitMillis(timer)) { onClosingTimer(timer) }
     }
+
+    private fun waitMillis(timer: ClosingTimer): Long =
+        windowCloseWaitMillis(timer.windowEndEpochMillis, timer.completedAtEpochMillis, nowEpochMillis())
+
+    /** The clock counts whole milliseconds. Rounding gives back exactly the one it was read at. */
+    private fun nowEpochMillis(): Long = (nowEpochSeconds() * 1_000.0).roundToLong()
 
     private fun cancelClosingTimer() {
         closingTimer?.cancel?.invoke()
@@ -531,8 +541,8 @@ internal class WindowObservationAccumulator(
         if (closingTimer !== timer) return
         closingTimer = null
         // One wait can be shorter than the rest, and the clock can be set back.
-        if (nowEpochSeconds() < timer.deadlineEpochSeconds) {
-            scheduleClosing(timer.deadlineEpochSeconds)
+        if (waitMillis(timer) > 0L) {
+            scheduleClosing(timer.windowEndEpochMillis, timer.completedAtEpochMillis)
             return
         }
         openCurrentWindowIfEligible()
@@ -569,6 +579,7 @@ internal class WindowObservationAccumulator(
         windowGivenUp = true
         draftStored = false
         openedWindowId = null
+        openedWithoutLedgerRow = false
         openedContext = null
         openedReporterRpid = null
         openedSigningPublicKeyHex = null
@@ -604,10 +615,16 @@ internal class WindowObservationAccumulator(
         val id = newWindowId()
         val prepared = preparedObservation(id, openingContext, openingReporter, rpids, openingPublicKeyHex)
         if (prepared == null) return false
-        val rowOpened = writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
-            apply(openUnsentWindow(ledger, id.toString().lowercase()))
+        // Keep the draft, submission metadata and signed file even when a row
+        // cannot fit. Relaunch reconciliation already handles signed files
+        // without a row. Never signal a durable close for such a file.
+        val opening = openUnsentWindow(ledger, id.toString().lowercase())
+        openedWithoutLedgerRow = opening.errorCode == LEDGER_FULL
+        if (openedWithoutLedgerRow) {
+            writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, LedgerFullException())
+        } else if (!writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) { apply(opening) }) {
+            return false
         }
-        if (!rowOpened) return false
         openedWindowId = id
         openedContext = openingContext
         openedReporterRpid = openingReporter
@@ -777,7 +794,7 @@ internal class WindowObservationAccumulator(
         // nothing, because `restoreDurableDraftEvidence` already discards a
         // draft whose window has a durable artifact rather than signing it
         // again.
-        val rowClosed = observationStored && writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
+        val rowClosed = observationStored && !openedWithoutLedgerRow && writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
             apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
         }
         clearCurrentWindow()
@@ -796,7 +813,7 @@ internal class WindowObservationAccumulator(
 
     /**
      * Stores the window with its closing time instead of signing it, and has
-     * the definition asked for. Its ledger row stays open, so it is neither
+     * the definition asked for. Any existing ledger row stays open, so it is neither
      * sent nor counted as waiting. If the window cannot be stored, it is
      * given up as after any other failed write.
      */
@@ -809,8 +826,11 @@ internal class WindowObservationAccumulator(
             )
         }
         // The draft goes only after the closed window is on the disk.
+        val missingRow = openedWithoutLedgerRow
         clearCurrentWindow()
-        if (kept) onWindowClosed()
+        if (kept) {
+            if (missingRow) onDefinitionNeeded() else onWindowClosed()
+        }
         if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=waits_for_definition stored=$kept")
         return true
     }
@@ -1041,6 +1061,7 @@ internal class WindowObservationAccumulator(
         rpids.clear()
         reporterRpid = null
         openedWindowId = null
+        openedWithoutLedgerRow = false
         openedContext = null
         openedReporterRpid = null
         openedSigningPublicKeyHex = null
@@ -1061,6 +1082,7 @@ internal class WindowObservationAccumulator(
      * the way [beginNextSubmissionAttempt] can prove its own is.
      */
     private fun apply(transition: UnsentWindowLedgerTransition) {
+        if (transition.errorCode == LEDGER_FULL) throw LedgerFullException()
         check(transition.isSuccess) { "Shared ledger rejected transition: ${transition.errorCode}" }
         if (!transition.changed) {
             ledger = transition.ledger
@@ -1162,7 +1184,6 @@ internal class WindowObservationAccumulator(
         unsavedSubmissionResult = null
         return try {
             val transition = result(ledger)
-            if (transition.errorCode == LEDGER_FULL) throw LedgerFullException()
             apply(transition)
             true
         } catch (error: IOException) {
@@ -1497,6 +1518,7 @@ internal class WindowObservationAccumulator(
 
     private fun reconcileDurableArtifactsAfterRelaunch() {
         val recoveryInput = createUnsentWindowObservationRecoveryInput()
+        var previousWindowId: String? = null
         observationDirectory.listFiles().orEmpty()
             .filter { it.isFile && it.extension == "cose" }
             .sortedBy { it.name }
@@ -1509,34 +1531,25 @@ internal class WindowObservationAccumulator(
                 check(restored.observationDigest.toByteArray().toHex() == expectedDigest) {
                     "Durable observation digest mismatch: ${artifact.name}"
                 }
-                check(addPersistedUnsentWindowObservationForRecovery(recoveryInput, windowId, expectedDigest)) {
-                    "Invalid durable observation recovery input: ${artifact.name}"
+                if (!addPersistedUnsentWindowObservationForRecovery(recoveryInput, windowId, expectedDigest)) {
+                    // Names are validated and sorted by UUID. A rejected new UUID
+                    // means the recovery input itself is full. Never reconcile a prefix.
+                    check(previousWindowId != windowId) {
+                        "Conflicting durable observation recovery input: ${artifact.name}"
+                    }
+                    throw LedgerFullException()
                 }
+                previousWindowId = windowId
             }
         apply(reconcileUnsentWindowLedgerAfterRelaunch(ledger, recoveryInput))
     }
 
     /** Compared by identity: each arming is a timer of its own. */
-    private class ClosingTimer(val deadlineEpochSeconds: Double) {
+    private class ClosingTimer(val windowEndEpochMillis: Long, val completedAtEpochMillis: Long) {
         var cancel: (() -> Unit)? = null
     }
 
     private companion object {
-        /**
-         * How long after its five minutes a window closes by itself. Long
-         * enough for a detection that is still being delivered at the
-         * boundary, and short against the 300 seconds before the end of the
-         * event in which an operator no longer accepts an observation.
-         */
-        const val WINDOW_CLOSE_GRACE_SECONDS = 30L
-
-        /**
-         * The longest single wait before the clock is read again. A wait
-         * follows neither a clock that is set forward nor the time the phone
-         * sleeps, so this is how late the closing can be after either.
-         */
-        const val WINDOW_CLOSE_LONGEST_WAIT_MILLIS = 30_000L
-
         /** The shared ledger's error code when a change does not fit into it. */
         const val LEDGER_FULL = "ledger_capacity_exceeded"
 

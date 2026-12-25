@@ -82,6 +82,7 @@ final class FakeEventJoinRegistry: EventJoinRegistry {
   /// depth the old tests never got to.
   private(set) var requestedEventIdHexes: [String] = []
   private(set) var cancelCount = 0
+  var onCancel: (() -> Void)?
 
   private var heldCompletion: (
     (
@@ -127,6 +128,7 @@ final class FakeEventJoinRegistry: EventJoinRegistry {
     }
     return FakeEventJoinRequest { [weak self] in
       self?.cancelCount += 1
+      self?.onCancel?()
     }
   }
 

@@ -95,6 +95,24 @@ protocol EventJoinRegistry: AnyObject {
       _ failureErrorCode: String?
     ) -> Void
   ) -> any EventIdentityVerificationRequest
+
+  /// Publish verified coverage before queueing UI work. The completion
+  /// must be safe on the registry callback thread.
+  func readRecordingCoverage(
+    eventIdHex: String, nowEpochSeconds: Int64,
+    completion: @escaping @Sendable (ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution) -> Void
+  ) -> any EventIdentityVerificationRequest
+}
+
+extension EventJoinRegistry {
+  func readRecordingCoverage(
+    eventIdHex: String, nowEpochSeconds: Int64,
+    completion: @escaping @Sendable (ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution) -> Void
+  ) -> any EventIdentityVerificationRequest {
+    resolveEventDefinition(eventIdHex: eventIdHex, nowEpochSeconds: nowEpochSeconds) { answer, _ in
+      if let answer { completion(answer) }
+    }
+  }
 }
 
 /// Production adapter over the KMP registry client.
@@ -130,6 +148,13 @@ final class RegistryEventJoinRegistry: EventJoinRegistry {
   /// failed resolution, which is the shape that client actually returns.
   init(testReader: @escaping DefinitionReader) {
     self.readDefinition = testReader
+  }
+
+  func readRecordingCoverage(
+    eventIdHex: String, nowEpochSeconds: Int64,
+    completion: @escaping @Sendable (ExportedKotlinPackages.org.levarac.parallax.registry.EventDefinitionResolution) -> Void
+  ) -> any EventIdentityVerificationRequest {
+    readDefinition(eventIdHex, nowEpochSeconds, completion)
   }
 
   @discardableResult

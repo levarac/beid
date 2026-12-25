@@ -71,9 +71,12 @@ struct ReportSubmissionCapture: Identifiable, Codable, Equatable {
   let eventSigningPublicKey: Data?
   let finalizedAt: TimeInterval
   let createdAt: Date
-  /// Set when the registry reports that no definition can ever be resolved for
-  /// this window. Presentation metadata only: the saved inputs stay untouched.
+  /// Set when the registry answers that the event has no definition for the
+  /// closing time. Presentation metadata only: the saved inputs stay untouched.
   var definitionUnavailableCode: String?
+  /// Set when that answer cannot change any more (beid#1120). The window stays
+  /// saved, but it is never asked for or signed again.
+  var definitionIsFinal: Bool?
 
   init(
     id: UUID,
@@ -373,6 +376,12 @@ final class ReportSubmissionStore: ObservableObject {
     return record
   }
 
+  /// Whether the window was captured before: it waits for its signature, is
+  /// signed, or is excluded.
+  func hasClosedWindow(id: UUID) -> Bool {
+    pendingCaptures.contains { $0.id == id } || record(id: id) != nil || exclusions.contains { $0.id == id }
+  }
+
   @discardableResult
   func addPendingCapture(_ capture: ReportSubmissionCapture) throws -> ReportSubmissionCapture {
     try ensureWritable()
@@ -444,15 +453,16 @@ final class ReportSubmissionStore: ObservableObject {
     exclusions = updated
   }
 
-  /// Keeps the saved inputs but stops the unsent notice from counting a window
-  /// whose definition lookup can never succeed.
-  func markCaptureDefinitionUnavailable(id: UUID, code: String) throws {
+  /// Keeps the saved inputs of a window that has no definition for its closing
+  /// time. A `code` stops the unsent notice from counting the window. `isFinal`
+  /// means that the answer cannot change any more. Both are written together.
+  func markCaptureDefinitionUnavailable(id: UUID, code: String?, isFinal: Bool = false) throws {
     try ensureWritable()
-    guard let index = pendingCaptures.firstIndex(where: { $0.id == id }),
-          pendingCaptures[index].definitionUnavailableCode != code
-    else { return }
+    guard let index = pendingCaptures.firstIndex(where: { $0.id == id }) else { return }
     var updated = pendingCaptures
-    updated[index].definitionUnavailableCode = code
+    if let code { updated[index].definitionUnavailableCode = code }
+    if isFinal { updated[index].definitionIsFinal = true }
+    guard updated != pendingCaptures else { return }
     try persistPendingCaptures(updated)
     pendingCaptures = updated
   }

@@ -4,7 +4,7 @@ import org.levarac.beid.shared.sensing.defaultEventConfirmThreshold
 
 /**
  * Android reads the shared threshold for starting a local recording.
- * iOS uses its own value in BeidConfig.swift and can override it in DEBUG.
+ * iOS can override the shared value in DEBUG.
  */
 object BeidConfig {
     val eventConfirmThreshold: Int = defaultEventConfirmThreshold

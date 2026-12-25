@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BeidSharedKit
 import Foundation
 
 /// Centralized, app-wide protocol/UX constants — see
@@ -12,7 +13,7 @@ enum BeidConfig {
   static var eventConfirmThresholdOverrideForTesting: Int?
   #endif
 
-  /// One other device using the same event code starts recording on iOS.
+  /// The shared default starts recording after one same-event peer is detected.
   static var eventConfirmThreshold: Int {
     #if DEBUG
     if let override = eventConfirmThresholdOverrideForTesting {
@@ -25,7 +26,7 @@ enum BeidConfig {
       return override
     }
     #endif
-    return 1
+    return Int(BeidSharedKit.sensing.defaultEventConfirmThreshold)
   }
 
   // MARK: - Radar node signal strength (beid#652)

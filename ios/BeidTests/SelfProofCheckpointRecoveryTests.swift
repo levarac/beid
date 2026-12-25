@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import BarnardCore
+import BeidSharedKit
 import XCTest
 @testable import Beid
 
@@ -604,6 +605,134 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     )
   }
 
+  func testFirstWindowSurvivesRelaunchWithItsSummary() throws {
+    try checkRecovery(afterWindows: 1)
+  }
+
+  func testRotationIncludesTheDetectionThatOpenedTheNextWindow() throws {
+    try checkRecovery(afterWindows: 2)
+  }
+
+  private func checkRecovery(afterWindows count: Int) throws {
+    let directory = makeTemporaryDirectory()
+    let parents = directory.appendingPathComponent("proofs.json")
+    let signatures = directory.appendingPathComponent("signatures.json")
+    let input = directory.appendingPathComponent("checkpoint.json")
+    let id: UUID
+    do {
+      let store = ProofStore(fileURL: parents)
+      let live = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                                     checkpointURL: input, proofStore: store)
+      live.onProofCollected = { proof in
+        XCTAssertNil(SelfProofCheckpointStore(fileURL: input).checkpoint)
+        XCTAssertTrue(store.add(proof))
+      }
+      live.useDemoEventMode = false
+      live.startSensing(eventCode: "RECOVERY")
+      for index in 0..<count {
+        live.handleDetection(enin: index + 1, rpid: "peer-\(index)",
+                             detectedDisplayId: DetectionFixture.displayId(device: index))
+      }
+      id = try XCTUnwrap(live.currentProofID)
+      XCTAssertTrue(ProofStore(fileURL: parents).hasPersistedProof(withId: id))
+      XCTAssertNil(live.sessionAggregateSnapshot(forProofId: id))
+      XCTAssertTrue(SelfProofStore(fileURL: signatures).records.isEmpty)
+      XCTAssertEqual(SelfProofCheckpointStore(fileURL: input).checkpoint?.proofId, id)
+    }
+    // No Stop. Reconstruct every store from disk, then repeat to catch duplicate recovery.
+    for _ in 0..<2 {
+      let relaunched = recoveryCoordinator(
+        directory: directory, store: SelfProofStore(fileURL: signatures), checkpointURL: input,
+        proofStore: ProofStore(fileURL: parents))
+      let records = SelfProofStore(fileURL: signatures).records
+      XCTAssertEqual(records.map(\.proofId), [id])
+      XCTAssertEqual(records.first?.eninStart, 1)
+      XCTAssertEqual(records.first?.eninEnd, UInt64(count))
+      XCTAssertNil(SelfProofCheckpointStore(fileURL: input).checkpoint)
+      let summary = try XCTUnwrap(relaunched.sessionAggregateSnapshot(forProofId: id))
+      XCTAssertEqual(Int(summary.deviceCount), count)
+      XCTAssertEqual(Int(summary.windowCount), count)
+    }
+  }
+
+  func testLeavingAndRejoiningTheSameEventRecoversThePreviousRecordBeforeStartingAnother() throws {
+    let directory = makeTemporaryDirectory()
+    let input = directory.appendingPathComponent("checkpoint.json")
+    let parents = ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
+    let signatures = directory.appendingPathComponent("signatures.json")
+    let live = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                                   checkpointURL: input, proofStore: parents)
+    live.onProofCollected = { proof in XCTAssertTrue(parents.add(proof)) }
+    live.useDemoEventMode = false
+    let code = "LEAVE-AND-REJOIN"
+    XCTAssertTrue(live.joinEvent(code))
+    live.startSensing(eventCode: code)
+    live.handleDetection(enin: 1, rpid: "first", detectedDisplayId: DetectionFixture.displayId(device: 0))
+    let first = try XCTUnwrap(live.currentProofID)
+    XCTAssertEqual(SelfProofCheckpointStore(fileURL: input).checkpoint?.proofId, first)
+
+    live.leaveEvent()
+    XCTAssertTrue(live.joinEvent(code))
+    live.startSensing(eventCode: code)
+    XCTAssertNil(live.joinRefusalReasonKey)
+    XCTAssertEqual(live.phase, .sensing)
+    XCTAssertEqual(SelfProofStore(fileURL: signatures).records.map(\.proofId), [first])
+    XCTAssertNil(SelfProofCheckpointStore(fileURL: input).checkpoint)
+    XCTAssertEqual(live.sessionAggregateSnapshot(forProofId: first)?.windowCount, 1)
+
+    live.handleDetection(enin: 2, rpid: "second", detectedDisplayId: DetectionFixture.displayId(device: 1))
+    let second = try XCTUnwrap(live.currentProofID)
+    XCTAssertNotEqual(second, first)
+    XCTAssertEqual(SelfProofCheckpointStore(fileURL: input).checkpoint?.proofId, second)
+    XCTAssertEqual(SelfProofStore(fileURL: signatures).records.map(\.proofId), [first])
+  }
+
+  func testFailedRecordWriteLeavesNoRecoveryInput() throws {
+    let directory = makeTemporaryDirectory()
+    let input = directory.appendingPathComponent("checkpoint.json")
+    let parents = ProofStore(fileURL: directory.appendingPathComponent("proofs.json"),
+                             writeData: { _, _ in throw CocoaError(.fileWriteNoPermission) })
+    let signatures = SelfProofStore(fileURL: directory.appendingPathComponent("signatures.json"))
+    let live = recoveryCoordinator(directory: directory, store: signatures, checkpointURL: input, proofStore: parents)
+    live.onProofCollected = { proof in XCTAssertFalse(parents.add(proof)) }
+    live.useDemoEventMode = false
+    live.startSensing(eventCode: "FAILED-WRITE")
+    for index in 0..<2 {
+      live.handleDetection(enin: index + 1, rpid: "peer-\(index)",
+                           detectedDisplayId: DetectionFixture.displayId(device: index))
+      XCTAssertNotNil(live.currentProofID)
+      XCTAssertNotNil(parents.lastPersistenceError)
+      XCTAssertNil(SelfProofCheckpointStore(fileURL: input).checkpoint)
+    }
+  }
+
+  func testPendingLegacyCheckpointSurvivesAnotherStartAndRecoversWithoutASummary() throws {
+    let directory = makeTemporaryDirectory()
+    let input = directory.appendingPathComponent("checkpoint.json")
+    let parents = ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
+    let signatures = directory.appendingPathComponent("signatures.json")
+    let old = Proof(eventName: "Previous", date: Date(), peersVerified: 1, eventCode: "OLD")
+    XCTAssertTrue(parents.add(old))
+    let key = DeterministicSensingCryptography().eventSigningPublicKey(eventCode: "OLD")
+    let bytes = Data("""
+      {"schemaVersion":1,"record":{"proofId":"\(old.id)","eventCode":"OLD",
+       "eninStart":4,"eninEnd":5,"eventSigningPublicKey":"\(key.base64EncodedString())"}}
+      """.utf8)
+    try bytes.write(to: input)
+    let failing = SelfProofStore(fileURL: signatures, writeData: { _, _ in throw CocoaError(.fileWriteNoPermission) })
+    let blocked = recoveryCoordinator(directory: directory, store: failing, checkpointURL: input, proofStore: parents)
+    blocked.useDemoEventMode = false
+    blocked.startSensing(eventCode: "NEXT")
+    XCTAssertEqual(blocked.joinRefusalReasonKey, "storage_recovery_required")
+    XCTAssertEqual(try Data(contentsOf: input), bytes)
+
+    let reopened = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                                       checkpointURL: input, proofStore: parents)
+    XCTAssertEqual(SelfProofStore(fileURL: signatures).records.map(\.proofId), [old.id])
+    XCTAssertNil(reopened.sessionAggregateSnapshot(forProofId: old.id))
+    XCTAssertNil(SelfProofCheckpointStore(fileURL: input).checkpoint)
+  }
+
   func testReconciliationRecoversASelfProofAfterASimulatedCrashMidSession() throws {
     let directory = makeTemporaryDirectory()
     let windowReportFileURL = directory.appendingPathComponent("window-reports.json")
@@ -975,17 +1104,23 @@ private func bytesFromHex(_ hex: String) -> [UInt8] {
 
 // MARK: - Clock moves back, and window signing failures
 
-private final class FailingWindowSignatureCryptography: SensingCryptography {
-  let inner = BarnardBackedSelfProofCryptography()
+final class FailingWindowSignatureCryptography: SensingCryptography {
+  private let inner: any SensingCryptography
   var failsWindowSignature = false
   private(set) var signedWindowPayloads: [Data] = []
+  private(set) var failedWindowSignatures = 0
 
-  func eventSigningPublicKey(eventCode: String) -> Data { inner.eventSigningPublicKey(eventCode: eventCode) }
+  init(inner: any SensingCryptography = BarnardBackedSelfProofCryptography()) { self.inner = inner }
+
+  func eventSigningPublicKey(eventCode: String) throws -> Data { try inner.eventSigningPublicKey(eventCode: eventCode) }
   func ownerPublicKey() throws -> Data { try inner.ownerPublicKey() }
   func signWindowReport(eventCode: String, bytes: Data) throws -> SensingRecoverableSignature {
-    if failsWindowSignature { throw CocoaError(.fileReadNoPermission) }
+    if failsWindowSignature {
+      failedWindowSignatures += 1
+      throw CocoaError(.fileReadNoPermission)
+    }
     signedWindowPayloads.append(bytes)
-    return inner.signWindowReport(eventCode: eventCode, bytes: bytes)
+    return try inner.signWindowReport(eventCode: eventCode, bytes: bytes)
   }
   func signSelfProof(
     eventIdHash: Data, eventSigningPublicKey: Data, eninStart: UInt64, eninEnd: UInt64

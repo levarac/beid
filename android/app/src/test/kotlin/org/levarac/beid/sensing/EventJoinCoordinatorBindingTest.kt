@@ -1,5 +1,6 @@
 package org.levarac.beid.sensing
 
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -8,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.levarac.beid.persistence.BindingRecordStore
+import org.levarac.beid.persistence.DurableFiles
 import org.levarac.beid.persistence.SelfProofRecord
 import org.levarac.beid.persistence.SelfProofRecordStore
 import kotlin.test.Test
@@ -277,6 +279,109 @@ class EventJoinCoordinatorBindingTest {
         WalletBindingFlow(coordinator, wallet).start()
         assertTrue(coordinator.bindingState is EventBindingState.Bound)
         assertEquals(1, wallet.signCalls)
+    }
+
+    @Test
+    fun unwritableBindingFileFailsWithoutStoppingRecordingAndAllowsRetry() = runTest {
+        assertBindingRetry(afterReplacement = false)
+    }
+
+    @Test
+    fun failedFolderSyncAllowsRetryToReplaceTheLinkAlreadyOnDisk() = runTest {
+        assertBindingRetry(afterReplacement = true)
+    }
+
+    private suspend fun TestScope.assertBindingRetry(afterReplacement: Boolean) {
+        val folder = newTempRecordFile("wallet-folder")
+        assertTrue(folder.mkdir())
+        val file = BindingRecordStore.defaultFile(folder).apply { deleteOnExit() }
+        val store = BindingRecordStore(file)
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val coordinator = coordinator(engine, FakeSensingCryptography(), bindingRecordStore = store, nearbyRegistry = registry)
+        joinPromotedVectorEvent(coordinator, engine, registry)
+        confirmRecording(engine)
+        val notifications = mutableListOf<Boolean>()
+        coordinator.onProofSignatureStateChanged = { _, _, bound -> notifications += bound }
+        val signature = "0x" + "0a".repeat(65)
+        val wallet = FakeWalletConnector(WalletConnectOutcome.Connected(live(walletAddress)), WalletConnectOutcome.Signed(signature))
+        val flow = WalletBindingFlow(coordinator, wallet)
+        val outcomes = mutableListOf<WalletConnectOutcome>()
+        val sync = DurableFiles.syncDirectory
+        try {
+            if (afterReplacement) {
+                DurableFiles.syncDirectory = {
+                    if (it == folder) throw IOException("Cannot sync the binding folder")
+                    sync(it)
+                }
+            } else {
+                assertTrue(file.mkdir()) // A file cannot replace a directory.
+            }
+            flow.start { outcomes += it }
+        } finally {
+            DurableFiles.syncDirectory = sync
+            if (!afterReplacement) assertTrue(file.delete())
+        }
+
+        assertEquals(WalletConnectOutcome.Failed(WalletBindingFailure.VerificationFailed), outcomes.single())
+        assertEquals(EventBindingState.Failed(WalletBindingFailure.VerificationFailed), coordinator.bindingState)
+        assertTrue(notifications.isEmpty())
+        assertIs<ScanPhase.Recording>(assertIs<EventJoinUiState.Sensing>(coordinator.state.value).phase)
+        val previous = BindingRecordStore(file).records
+        assertEquals(if (afterReplacement) 1 else 0, previous.size)
+        if (afterReplacement) assertNull(store.recordForProofId(previous.single().proofId))
+
+        coordinator.declineBinding()
+        flow.start { outcomes += it }
+
+        val bound = assertIs<EventBindingState.Bound>(coordinator.bindingState).record
+        assertEquals(2, outcomes.size)
+        assertEquals(WalletConnectOutcome.Signed(signature), outcomes.last())
+        assertEquals(listOf(true), notifications)
+        assertEquals(bound, store.recordForProofId(bound.proofId))
+        assertEquals(listOf(bound), BindingRecordStore(file).records)
+        if (afterReplacement) {
+            assertEquals(previous.single().proofId, bound.proofId)
+            assertTrue(previous.single().id != bound.id)
+        }
+    }
+
+    @Test
+    fun anotherTapAfterSuccessCannotReplaceTheConfirmedLink() = runTest {
+        val folder = newTempRecordFile("confirmed-wallet")
+        assertTrue(folder.mkdir())
+        val file = BindingRecordStore.defaultFile(folder).apply { deleteOnExit() }
+        val store = BindingRecordStore(file)
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val coordinator = coordinator(engine, FakeSensingCryptography(), bindingRecordStore = store, nearbyRegistry = registry)
+        joinPromotedVectorEvent(coordinator, engine, registry)
+        confirmRecording(engine)
+        val wallet = FakeWalletConnector(
+            WalletConnectOutcome.Connected(live(walletAddress)),
+            WalletConnectOutcome.Signed("0x" + "0a".repeat(65)),
+        )
+        val flow = WalletBindingFlow(coordinator, wallet)
+        flow.start()
+        val confirmed = assertIs<EventBindingState.Bound>(coordinator.bindingState)
+        val sync = DurableFiles.syncDirectory
+        try {
+            DurableFiles.syncDirectory = {
+                if (it == folder) throw IOException("Cannot sync a second link")
+                sync(it)
+            }
+            flow.start()
+        } finally {
+            DurableFiles.syncDirectory = sync
+        }
+
+        assertEquals(1, wallet.signCalls)
+        assertNull(coordinator.beginBinding(walletAddress, chainId = 1))
+        flow.cancel()
+        assertEquals(confirmed, coordinator.bindingState)
+        assertTrue(!store.saveBinding(confirmed.record.copy(id = UUID.randomUUID())))
+        assertEquals(confirmed.record, store.recordForProofId(confirmed.record.proofId))
+        assertEquals(listOf(confirmed.record), BindingRecordStore(file).records)
     }
 
     @Test

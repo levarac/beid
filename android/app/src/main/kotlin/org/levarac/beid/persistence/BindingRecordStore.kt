@@ -1,6 +1,7 @@
 package org.levarac.beid.persistence
 
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -31,8 +32,35 @@ class BindingRecordStore(internal val file: File) {
 
     fun add(record: BindingRecord) = store.addRecord(record)
 
+    // A replacement that failed folder sync stays in the file. Keep it out of
+    // session finalization until a retry succeeds or the store is reopened.
+    private val unconfirmed = mutableSetOf<UUID>()
+
+    internal fun saveBinding(record: BindingRecord): Boolean = serialization.serialized {
+        if (isPersistenceSuspended) return@serialized false
+        try {
+            if (record.proofId in unconfirmed) {
+                if (!store.updateRecord({ it.proofId == record.proofId }) { record }) return@serialized false
+            } else {
+                if (store.recordMatching { it.proofId == record.proofId } != null) return@serialized false
+                store.addRecord(record)
+            }
+        } catch (_: FolderNotSyncedException) {
+            unconfirmed.add(record.proofId)
+            return@serialized false
+        } catch (_: IOException) {
+            return@serialized false
+        } catch (_: SecurityException) {
+            return@serialized false
+        }
+        unconfirmed.remove(record.proofId)
+        true
+    }
+
     /** A `Proof` is bound at most once, so the first match is the only match. */
-    fun recordForProofId(proofId: UUID): BindingRecord? = store.recordMatching { it.proofId == proofId }
+    fun recordForProofId(proofId: UUID): BindingRecord? = serialization.serialized {
+        if (proofId in unconfirmed) null else store.recordMatching { it.proofId == proofId }
+    }
 
     internal fun readBackRecordForProofId(id: UUID): BindingRecord? =
         store.readBackRecordMatching { it.proofId == id }

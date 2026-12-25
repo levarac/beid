@@ -31,6 +31,17 @@ class HomeStandbyCodeEntryTest {
     }
 
     @Test
+    fun codeEntryStyleTracksTheListeningInterval() {
+        fun style(listening: Boolean, seconds: Double) =
+            homeStandbyCodeEntryStyle(listening, seconds).name
+
+        for (seconds in listOf(0.0, 29.0, 29.999, 29.999999999999996, 30.0, 31.0)) {
+            assertEquals("HIDDEN", style(false, seconds))
+            assertEquals(if (seconds < 30.0) "COMPACT" else "PRIMARY", style(true, seconds), "at $seconds s")
+        }
+    }
+
+    @Test
     fun codeEntryIsOfferedFromExactlyThirtySeconds() {
         assertFalse(homeStandbyOffersCodeEntry(isListening = true, elapsedSeconds = 0.0))
         // The earlier 20-second rescue timing must not reach Home.

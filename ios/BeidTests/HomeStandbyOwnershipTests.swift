@@ -32,8 +32,8 @@ final class HomeStandbyOwnershipTests: XCTestCase {
           return max(0, now - listeningStartedAt)
         }
 
-        func offersCodeEntry(at now: TimeInterval) -> Bool {
-          BeidSharedKit.event.homeStandbyOffersCodeEntry(
+        func codeEntryStyle(at now: TimeInterval) -> BeidSharedKit.event.HomeStandbyCodeEntryStyle {
+          BeidSharedKit.event.homeStandbyCodeEntryStyle(
             isListening: listeningStartedAt != nil,
             elapsedSeconds: elapsed(at: now)
           )
@@ -61,9 +61,9 @@ final class HomeStandbyOwnershipTests: XCTestCase {
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 0)
     XCTAssertEqual(state.elapsed(at: 30.0.nextDown), 30.0.nextDown)
     XCTAssertEqual(state.elapsed(at: 30.0.nextUp), 30.0.nextUp)
-    XCTAssertEqual(state.offersCodeEntry(at: 30.0.nextDown), false)
-    XCTAssertEqual(state.offersCodeEntry(at: 30), true)
-    XCTAssertEqual(state.offersCodeEntry(at: 30.0.nextUp), true)
+    XCTAssertEqual(state.codeEntryStyle(at: 30.0.nextDown), .COMPACT)
+    XCTAssertEqual(state.codeEntryStyle(at: 30), .PRIMARY)
+    XCTAssertEqual(state.codeEntryStyle(at: 30.0.nextUp), .PRIMARY)
   }
 
   func testAdapterAnswersWithTheSharedDecisions() {
@@ -98,8 +98,8 @@ final class HomeStandbyOwnershipTests: XCTestCase {
           for seconds in [0, 19.5, 20, 29, 30, 31, 300] {
             let now = (state.listeningStartedAt ?? 0) + seconds
             XCTAssertEqual(
-              state.offersCodeEntry(at: now),
-              BeidSharedKit.event.homeStandbyOffersCodeEntry(
+              state.codeEntryStyle(at: now),
+              BeidSharedKit.event.homeStandbyCodeEntryStyle(
                 isListening: state.listeningStartedAt != nil, elapsedSeconds: state.elapsed(at: now)
               ),
               "listening=\(isListening) enabled=\(isEnabled) joinable=\(hasJoinableCandidates) after \(seconds) s"

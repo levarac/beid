@@ -1055,6 +1055,7 @@ struct SensingWindowBars: View {
   var demoCurrentWindowIndex: Int64? = nil
   var firstSightingAt: Date? = nil
   var sealedDemo = false
+  var lastDetection: Date?
   var labelStyle = DS.Font.Library.labelMono10Tight
 
   /// ENIN window index of the rightmost slot, or nil when there is nothing
@@ -1145,8 +1146,14 @@ struct SensingWindowBars: View {
             .foregroundStyle(DS.Color.textSecondaryOnInk)
         }
         Spacer()
-        Text(endsSession ? "END" : "NOW")
-          .foregroundStyle(DS.Color.labelOnActionPrimary)
+        Group {
+          if endsSession, let lastDetection {
+            Text(lastDetection.formatted(date: .omitted, time: .shortened))
+          } else {
+            Text(endsSession ? "END" : "NOW")
+          }
+        }
+        .foregroundStyle(DS.Color.labelOnActionPrimary)
       }
       .beidTextStyle(labelStyle)
     }

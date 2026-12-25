@@ -11,6 +11,32 @@ final class RecordingBindingSheetUITests: XCTestCase {
 
   override func setUpWithError() throws { continueAfterFailure = false }
 
+  func testPeriodEndExplainsTheSavedRangeAndTheEmptySession() {
+    for saved in [true, false] {
+      app.launchArguments = ["-beid-ui-test", "-beid-period-ended"]
+        + (saved ? ["-beid-home-frame-04", "-beid-now-capture-sealed"] : ["-beid-home-frame-04b"])
+      app.launchBeid()
+      app.buttons["Continue"].assertHittable()
+      app.buttons["Continue"].tap()
+      app.buttons["bluetooth.permission.continue"].assertHittable()
+      app.buttons["bluetooth.permission.continue"].tap()
+      let reason = app.staticTexts["The event period has ended."]
+      reason.assertExists()
+      if saved {
+        app.staticTexts["1:04:00"].assertExists()
+        app.buttons["Done"].tap()
+        app.buttons["home.saved.view-record"].assertExists()
+      } else {
+        app.staticTexts["home.stopped.title"].assertExists()
+        XCTAssertFalse(app.buttons["home.saved.view-record"].exists)
+        app.buttons["home.look-for-events"].tap()
+        app.staticTexts["home.listening"].assertExists()
+      }
+      reason.assertDisappears()
+      app.terminate()
+    }
+  }
+
   func testKeepSensingReturnsToLiveRecordingWithoutWalletSheet() {
     reachRecording()
     XCTAssertFalse(app.buttons["Cancel"].exists)

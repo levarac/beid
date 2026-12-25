@@ -49,8 +49,7 @@ import org.robolectric.annotation.GraphicsMode
  *
  * Records 1, 2, 3 and 5 have a stored Sigil row; record 4 has none, so its
  * slot keeps the neutral ring. Pass -Dbeid.screenshots.dir=<absolute dir> to
- * the test JVM (JAVA_TOOL_OPTIONS) and -Pbeid.eventCodeLookupUrlTemplate= to
- * Gradle, as for [CollectionHomeScreenshotTest].
+ * the test JVM (JAVA_TOOL_OPTIONS), as for [CollectionHomeScreenshotTest].
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "en-rUS-w411dp-h891dp-xxhdpi")
@@ -116,7 +115,10 @@ class SigilWiringScreenshotTest {
             view = ComposeView(compose.activity)
             compose.activity.setContentView(view)
             view.setContent {
-                BeidAppTheme { AppNavHost(session, store, sigilPresenceStore = sigilStore) }
+                BeidAppTheme {
+                    AppNavHost(session, store, sigilPresenceStore = sigilStore,
+                        clockPreflight = { rememberUnansweredClockPreflight() })
+                }
             }
         }
         compose.onNodeWithTag(HomeScreenTestTags.ROOT).assertIsDisplayed()

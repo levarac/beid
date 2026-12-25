@@ -111,8 +111,13 @@ internal class WindowObservationSubmissionDrain(
         fun close() = Unit
     }
 
+    /** Ask about unsigned windows without starting a report when the ledger is full. */
+    fun requestDefinitions() {
+        if (!closed) askForDefinitions()
+    }
+
     /**
-     * The entry for everything outside this class: a window has closed, the
+     * A window with a ledger row has closed, the
      * app comes to the foreground or has started. On these occasions, and
      * when [drain] sends a report again, closed windows without a signature
      * ask for their definition (beid#1150). The question comes first here
