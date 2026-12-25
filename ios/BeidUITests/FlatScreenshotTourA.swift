@@ -427,8 +427,11 @@ final class FlatScreenshotTourA: XCTestCase {
     XCTAssertTrue(version.waitForExistence(timeout: 5))
     var attempts = 0
     while !aboutSensing.isHittable || aboutSensing.frame.maxY > version.frame.minY - versionPadding,
-      attempts < 6 {
-      accountList.swipeUp()
+      attempts < 12 {
+      // A swipe passes the row in the short sheet on iPad, so move a quarter of the list at a time.
+      let start = accountList.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+      let end = accountList.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+      start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
       attempts += 1
     }
     XCTAssertTrue(aboutSensing.isHittable)
