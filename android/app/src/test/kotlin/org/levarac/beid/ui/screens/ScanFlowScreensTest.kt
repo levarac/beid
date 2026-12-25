@@ -178,7 +178,7 @@ class ScanFlowScreensTest {
         composeTestRule.onNodeWithText("9").assertIsDisplayed()
         composeTestRule.onNodeWithText("Recording observations").assertIsDisplayed()
         composeTestRule.onNodeWithText(
-            "Keep beid open so nearby devices running beid can observe each other.",
+            "Stay nearby. Keep the app open.",
         ).assertIsDisplayed()
     }
 
