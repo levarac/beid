@@ -466,6 +466,88 @@ class VenueControllerTest {
     }
 
     @Test
+    fun clockSetBackBeforeTheStartOfTheEventChecksAgainWhenItStarts() {
+        val setup = ExpirySetup()
+        setup.setTheClockBackDuringTheCheck(to = 500, startOfTheEvent = 900)
+        assertFalse(setup.state.isBroadcasting)
+        assertTrue(setup.state.isInterrupted)
+        assertEquals(900L, setup.expiry.armedFor)
+
+        setup.imported.clear()
+        setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0c", stopAt = 1_200))
+        setup.expiry.advanceTo(899)
+        setup.scope.advanceUntilIdle()
+        assertEquals(emptyList(), setup.imported)
+        setup.expiry.advanceTo(900)
+        setup.scope.advanceUntilIdle()
+
+        assertEquals(listOf(LINK_A), setup.imported)
+        assertTrue(setup.state.isBroadcasting)
+        assertFalse(setup.state.isInterrupted)
+        assertEquals("0c".repeat(32), setup.state.pack?.eventIdHex)
+        assertEquals(1_200L, setup.expiry.armedFor)
+        assertEquals(listOf<Byte>(0x0a, 0x0c), setup.radio.containers.map { it.single() })
+        assertEquals(1, setup.radio.stopCalls)
+    }
+
+    @Test
+    fun startOfTheEventThatPassesDuringTheCheckIsCheckedAgainASecondLater() {
+        val setup = ExpirySetup()
+        setup.setTheClockBackDuringTheCheck(to = 905, startOfTheEvent = 900)
+
+        assertTrue(setup.state.isInterrupted)
+        assertEquals(906L, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun linkEnteredBeforeTheStartOfTheEventDoesNotMoveTheCheck() {
+        val setup = ExpirySetup()
+        setup.setTheClockBackDuringTheCheck(to = 500, startOfTheEvent = 900)
+        setup.outcomes[LINK_B] = VenueImportOutcome.Ready(pack("0b", stopAt = 9_000))
+
+        setup.controller.useLink(LINK_B)
+        setup.scope.advanceUntilIdle()
+        assertTrue(setup.state.isInterrupted)
+        assertEquals(900L, setup.expiry.armedFor)
+
+        // The outcome of the other link says nothing about the link that was broadcasting.
+        setup.outcomes[LINK_B] = VenueImportOutcome.NotReady("notStarted", 700)
+        setup.controller.start()
+        setup.scope.advanceUntilIdle()
+        assertTrue(setup.state.isInterrupted)
+        assertEquals(900L, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun checkThatIsCutOffCountsAsNoAnswerEvenAfterNotStarted() {
+        val setup = ExpirySetup()
+        setup.setTheClockBackDuringTheCheck(to = 500, startOfTheEvent = 900)
+        setup.outcomes[LINK_B] = VenueImportOutcome.LinkUnreadable
+        setup.expiry.advanceTo(600)
+
+        setup.controller.start()
+        setup.controller.useLink(LINK_B)
+        setup.scope.advanceUntilIdle()
+
+        assertTrue(setup.state.isInterrupted)
+        assertEquals(630L, setup.expiry.armedFor)
+    }
+
+    @Test
+    fun stopAndDisposeEndTheWaitForTheStartOfTheEvent() {
+        for (end in listOf(VenueController::stop, VenueController::dispose)) {
+            val setup = ExpirySetup()
+            setup.setTheClockBackDuringTheCheck(to = 500, startOfTheEvent = 900)
+            assertEquals(900L, setup.expiry.armedFor)
+
+            end(setup.controller)
+
+            assertFalse(setup.state.isInterrupted)
+            assertNull(setup.expiry.armedFor)
+        }
+    }
+
+    @Test
     fun checksEndWithTheEventOfThePack() {
         val setup = ExpirySetup()
         setup.broadcast(LINK_A, pack("0a", stopAt = 1_300, validUntil = 1_360))
@@ -474,8 +556,12 @@ class VenueControllerTest {
         setup.scope.advanceUntilIdle()
         // The last second of the event still gets its check.
         assertEquals(1_360L, setup.expiry.armedFor)
-
         setup.expiry.advanceTo(1_360)
+        setup.scope.advanceUntilIdle()
+        // The last wait is cut short to the end of the event.
+        assertEquals(1_361L, setup.expiry.armedFor)
+
+        setup.expiry.advanceTo(1_361)
         setup.scope.advanceUntilIdle()
 
         assertNull(setup.expiry.armedFor)
@@ -825,6 +911,21 @@ class VenueControllerTest {
         fun failAtTheStopTime(answer: VenueImportOutcome) {
             outcomes[LINK_A] = answer
             expiry.advanceTo(1_300)
+            scope.advanceUntilIdle()
+        }
+
+        /**
+         * The broadcast of [LINK_A] stops at 1,300 seconds. While its check is under way the clock is set
+         * back [to] an earlier time, and the check answers that the event starts at [startOfTheEvent].
+         */
+        fun setTheClockBackDuringTheCheck(to: Long, startOfTheEvent: Long) {
+            broadcast(LINK_A, pack("0a", stopAt = 1_300))
+            outcomes[LINK_A] = VenueImportOutcome.NotReady("notStarted", startOfTheEvent)
+            val check = CompletableDeferred<Unit>().also { waits[LINK_A] = it }
+            expiry.advanceTo(1_300)
+            scope.advanceUntilIdle()
+            expiry.now = to
+            check.complete(Unit)
             scope.advanceUntilIdle()
         }
 

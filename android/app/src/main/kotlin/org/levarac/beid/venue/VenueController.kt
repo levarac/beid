@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.levarac.beid.R
+import org.levarac.parallax.venue.venueRecheckWaitSeconds
 
 internal enum class VenueNotice(@get:StringRes val text: Int) {
     CHECKED(R.string.venue_checked),
@@ -62,6 +63,8 @@ internal class VenueController(
     private var selectedLink: String? = null
     // The link whose pack the active radio request carries.
     private var broadcastLink: String? = null
+    // What the last check of broadcastLink answered. It decides when the next one is.
+    private var lastCheck: VenueImportOutcome = VenueImportOutcome.FetchFailed
     private var operation = 0L
     private var disposed = false
 
@@ -171,6 +174,8 @@ internal class VenueController(
         val interruptedImport = importingLink
         val request = nextOperation()
         expiry.cancel()
+        // Another link can cut this check off. It then got no answer, like a fetch that failed.
+        lastCheck = VenueImportOutcome.FetchFailed
         mutableState.value = mutableState.value.copy(isImporting = true, isStarting = true, message = VenueNotice.EXPIRED)
         importJob = scope.launch {
             val result = importer.import(link) { progress ->
@@ -180,7 +185,8 @@ internal class VenueController(
             if (!isCurrent(request)) return@launch
             mutableState.value = mutableState.value.copy(isImporting = false)
             if (result !is VenueImportOutcome.Ready) {
-                if (result.mayPassLater()) planNextCheck() else endChecks(VenueNotice.EXPIRED)
+                lastCheck = result
+                planNextCheck()
                 interruptedImport?.let(::useLink)
                 return@launch
             }
@@ -204,13 +210,21 @@ internal class VenueController(
         }
     }
 
-    /** Plans one check, unless the event of the interrupted pack is over by then. */
+    /** Plans one check, or ends the checks. [venueRecheckWaitSeconds] decides which, and when it is. */
     private fun planNextCheck() {
-        val checkAt = nowSeconds() + RECHECK_SECONDS
-        val lastSecond = mutableState.value.pack?.validUntilUnixSeconds
-        if (lastSecond == null || checkAt > lastSecond) return endChecks(mutableState.value.message)
+        val now = nowSeconds()
+        val wait = venueRecheckWaitSeconds(
+            blockCode = lastCheck.blockCode(),
+            recheckAtUnixSeconds = (lastCheck as? VenueImportOutcome.NotReady)?.recheckAtUnixSeconds,
+            // Stop and a refusal both end the interruption, and only an interrupted broadcast gets here.
+            broadcastWasStarted = true,
+            packWasRefused = false,
+            // The event still runs in the second that validUntil names.
+            endsAtUnixSeconds = mutableState.value.pack?.let { it.validUntilUnixSeconds + 1 },
+            nowUnixSeconds = now,
+        ) ?: return endChecks(mutableState.value.message)
         mutableState.value = mutableState.value.copy(isStarting = false)
-        expiry.schedule(checkAt, ::checkAgain)
+        expiry.schedule(now + wait, ::checkAgain)
     }
 
     private fun endChecks(message: VenueNotice?) {
@@ -262,21 +276,17 @@ internal class VenueController(
             linkEventIdHex = progress.eventIdHex, importStage = progress.stage,
         )
     }
-
-    private companion object {
-        /** The same wait as iOS: `VenueSignedServingViewModel.registryRecheckSeconds`. */
-        const val RECHECK_SECONDS = 30L
-    }
 }
 
 /**
- * True when the same link can give another answer a little later: the pack could not be fetched, or
- * the registry not be read. The importer reports a registry failure as VerificationFailed too.
+ * The code that shared uses for this answer to a check, or null when it has none. The importer reports
+ * a registry that it could not read as VerificationFailed, and a pack that it could not fetch says as
+ * little, so both count as no answer.
  */
-private fun VenueImportOutcome.mayPassLater(): Boolean = when (this) {
-    VenueImportOutcome.FetchFailed, VenueImportOutcome.VerificationFailed -> true
-    is VenueImportOutcome.NotReady -> reason == "registryUnavailable"
-    else -> false
+private fun VenueImportOutcome.blockCode(): String? = when (this) {
+    VenueImportOutcome.FetchFailed, VenueImportOutcome.VerificationFailed -> "registryUnavailable"
+    is VenueImportOutcome.NotReady -> reason
+    else -> null
 }
 
 private fun VenueImportOutcome.notice(): VenueNotice = when (this) {

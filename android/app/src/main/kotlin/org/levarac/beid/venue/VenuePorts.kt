@@ -26,7 +26,8 @@ internal sealed interface VenueImportOutcome {
     data object FetchFailed : VenueImportOutcome
     data object LinkPackMismatch : VenueImportOutcome
     data object VerificationFailed : VenueImportOutcome
-    data class NotReady(val reason: String) : VenueImportOutcome
+    /** [recheckAtUnixSeconds] is the time from which `notStarted` no longer applies. */
+    data class NotReady(val reason: String, val recheckAtUnixSeconds: Long? = null) : VenueImportOutcome
 }
 
 internal enum class VenueImportStage { GETTING, CHECKING }

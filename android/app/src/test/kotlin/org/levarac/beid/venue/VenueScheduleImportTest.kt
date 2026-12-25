@@ -31,7 +31,7 @@ class VenueScheduleImportTest {
 
     @Test fun validImportScheduleDoesNotOverrideNotStartedServingGate() = runTest {
         withImporter(full = true, now = 1_790_294_399) { importer, link ->
-            assertEquals(VenueImportOutcome.NotReady("notStarted"), importer.import(link))
+            assertEquals(VenueImportOutcome.NotReady("notStarted", 1_790_294_400), importer.import(link))
         }
     }
 
