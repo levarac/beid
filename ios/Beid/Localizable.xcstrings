@@ -2981,13 +2981,13 @@
       }
     },
     "sensing.newDeviceKey": {
-      "comment": "Notice on the sensing screen when this iPhone starts using a new signing key with earlier data still on the phone.",
+      "comment": "Notice on the sensing screen when this device starts using a new signing key with earlier data still on it.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can still read your earlier Records. This iPhone does not have the key that signed them. New Records are signed with a new key."
+            "value": "You can still read your earlier Records. This device does not have the key that signed them. New Records are signed with a new key."
           }
         }
       }

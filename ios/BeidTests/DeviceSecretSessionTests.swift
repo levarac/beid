@@ -1264,6 +1264,14 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
   }
 
+  func testNewSigningKeyNoticeAppliesToBothPhoneAndTablet() {
+    XCTAssertEqual(
+      Bundle.main.localizedString(forKey: "sensing.newDeviceKey", value: nil, table: nil),
+      "You can still read your earlier Records. This device does not have the key that signed them. "
+        + "New Records are signed with a new key."
+    )
+  }
+
   func testFirstSessionWithNoEarlierDataCreatesTheKeySilently() throws {
     let directory = try makeDirectory()
     let keychain = InMemoryDeviceSecretKeychain()
