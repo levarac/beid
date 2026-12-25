@@ -18,7 +18,7 @@ struct BluetoothOffView: View {
         BluetoothNearbyIllustration(isOff: true)
 
         VStack(spacing: DS.Space.s + DS.Space.xs) {
-          Text("Bluetooth is off")
+          Text(.SharedTexts.bluetoothOffTitle)
             .beidTextStyle(DS.Font.Library.title19)
             .accessibilityAddTraits(.isHeader)
           Text("beid can’t find nearby events or record observations while Bluetooth is off.")

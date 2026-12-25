@@ -11,7 +11,7 @@ struct WelcomeView: View {
     FlatOnboardingPage {
       VStack(alignment: .leading, spacing: 0) {
         HStack {
-          Text("beid")
+          Text(.SharedTexts.welcomeTitle)
             .beidTextStyle(DS.Font.Library.labelMono11)
             .foregroundStyle(DS.Color.textPrimary)
           Spacer()
@@ -36,7 +36,7 @@ struct WelcomeView: View {
           .frame(maxWidth: .infinity)
           .padding(.top, DS.Onboarding.welcomeHeroGap)
 
-        Text("Record you were there.")
+        Text(.SharedTexts.welcomeSubtitle)
           .beidTextStyle(DS.Font.Library.display52)
           .foregroundStyle(DS.Color.textPrimary)
           .fixedSize(horizontal: false, vertical: true)
