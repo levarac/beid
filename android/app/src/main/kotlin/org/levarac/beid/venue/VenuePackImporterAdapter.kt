@@ -156,7 +156,7 @@ internal class SharedVenuePackImporter(
             }
         }
         val decision = evaluateVenueCurrentLease(identity, candidates, now)
-        val lease = decision.lease ?: return VenueImportOutcome.NotReady(decision.blockCode ?: "unknown")
+        val lease = decision.lease ?: return VenueImportOutcome.NotReady(decision.blockCode ?: "unknown", decision.recheckAtUnixSeconds)
         val selected = containers[lease.selectedEnvelopeIndex]
             ?: return VenueImportOutcome.VerificationFailed
         return VenueImportOutcome.Ready(

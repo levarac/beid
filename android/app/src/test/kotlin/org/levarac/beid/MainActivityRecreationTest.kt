@@ -26,6 +26,7 @@ import org.levarac.beid.sensing.EventJoinCoordinator
 import org.levarac.beid.sensing.EventJoinEngine
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.FakeEventJoinEngine
+import org.levarac.beid.sensing.FakeEventJoinRegistry
 import org.levarac.beid.sensing.FakeNearbyEventRegistry
 import org.levarac.beid.sensing.FakeSensingCryptography
 import org.levarac.beid.sensing.MetaMaskSdkTransport
@@ -81,6 +82,8 @@ class MainActivityRecreationTest {
             val discovery = field<Any>(coordinator, "nearbyDiscovery")
             ReflectionHelpers.setField(discovery, "nowEpochMillis", { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS })
             ReflectionHelpers.setField(discovery, "registry", registry)
+            // Joining also reads the event's period, through the join gate's own registry.
+            ReflectionHelpers.setField(coordinator, "eventJoinRegistry", FakeEventJoinRegistry())
             // Window submission is independently covered; this lifecycle test performs no HTTP.
             ReflectionHelpers.setField(coordinator, "windowAccumulator", null)
             ReflectionHelpers.setField(coordinator, "windowObservationRuntime", null)
