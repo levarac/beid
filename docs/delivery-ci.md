@@ -568,7 +568,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
   skipped by their changed-path classifier; the iOS aggregate validates and
   reports its classifier skip as success. A skipped required check counts as
   passing. Do not require the
-  main-only delivery, trusted comparison or Release compilation jobs, nor the
+  delivery, trusted comparison or Release compilation jobs, nor the
   release-notes metadata warning.
 
   The merge queue is active on `main` (ruleset `main merge queue`, id
@@ -623,12 +623,13 @@ requires a separate private repository and an owner decision; never reconnect a
 persistent signing host to this public repository.
 
 `internal-google-play.yml` uses disposable `ubuntu-24.04`, the
-`google-play-internal` environment, `GHA_ANDROID_DELIVERY == on`, and main-only
-push/manual events. Configure required human reviewers and a custom `main`
-deployment branch policy before enabling it. Store `PLAY_KEYSTORE_B64`,
+`google-play-internal` environment, `GHA_ANDROID_DELIVERY == on`, and
+push/manual events on `main` and `release/*`. Configure required human
+reviewers and allow only those branches in the environment. Store `PLAY_KEYSTORE_B64`,
 `PLAY_SERVICE_ACCOUNT_JSON_B64`, `PLAY_KEYSTORE_PASSWORD`, and
 `PLAY_KEY_PASSWORD` only as environment secrets. The private Parallax token
-belongs only to `parallax-comparison`, with the same reviewer/main restrictions.
+belongs only to `parallax-comparison`, with required reviewers and a
+`main`-only branch policy.
 Environment names in YAML do not create protection rules automatically.
 
 During public cutover, keep Actions disabled and all Xcode Cloud workflows
@@ -650,11 +651,12 @@ contributors. Only the metadata-only `pull_request_target` comment job receives
 
 ### Android delivery
 
-The protected hosted workflow builds/signs the AAB and uploads to Google Play
-internal testing after a main-only trigger and human environment approval.
-It retains the two-file push filter (`what_to_test.json` and
-`what_to_test.android.json`) plus manual execution on main. Workflow or script
-edits alone do not trigger delivery. The resolver selects the job-installed
+The [protected Android workflow](google-play.md#when-a-build-reaches-internal-testing)
+builds and signs the AAB for Google Play internal testing after human approval.
+It accepts pushes changing `what_to_test.json` or `what_to_test.android.json`
+and manual runs on `main` or `release/*`. Release branches must match the
+Android version before signing. Workflow or script edits alone do not trigger
+delivery. The resolver selects the job-installed
 JDK 17. Environment credentials are materialized under `RUNNER_TEMP` with
 restricted file permissions; values must never appear in logs.
 
@@ -685,9 +687,7 @@ restricted file permissions; values must never appear in logs.
   in this repo and can drift from the docs. When observed behavior
   contradicts `docs/xcode-cloud.md`, trust App Store Connect, then update
   the doc with a new verification date.
-- Release-branch conventions (`release/X.Y.Z` stabilization branches,
-  version rules, CI guards) are being established in issue #55 — read it
-  before doing release work.
+- Follow the [shared and Android-only release branch rules](xcode-cloud.md#release-branches-and-store-submission-procedure).
 - **Code signing / team ID**: `DEVELOPMENT_TEAM` in `ios/project.yml` is
   the maintainer's personal Apple Developer team. To build on a device
   with a different account, change the team locally (Xcode signing pane
