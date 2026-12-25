@@ -150,6 +150,7 @@ class WindowSigningKeyContinuityTest {
         signer.key = KEY_TWO
         accumulator.detect(NEXT_ENIN, PEER_TWO)
         assertEquals(1, signer.signatureCount, "the window must have been closed")
+        assertTrue(accumulator.closedUnsignedWindowIds().isEmpty(), "a different key cannot sign the old window")
         assertEquals(emptyList(), savedWindows())
         assertNull(accumulator.beginNextSubmissionAttempt(NOW_EPOCH_MILLIS), "there must be nothing to send")
         assertTrue(accumulator.close())

@@ -8,12 +8,7 @@
 > walking-skeleton completion conditions §3; build commands §6; stacked-branch
 > rebase rule §8. This signpost is not a second summary of those rules.
 
-最終更新: 2026-08-08
-
-実装照合: `origin/main` @
-`f3714c36b24952ad760d9e5a6ff927de8d2b09e1`、`shared/src/`、
-`ios/Beid/Sensing/`、`ios/Beid/Persistence/`、Android の shared bridge / native store、
-`ios/project.yml`、`Package.resolved`、Android Gradle graph、`.github/workflows/pr-ci.yml`。
+最終更新: 2026-12-25（実装照合: `7fd0e41b`）
 
 この文書は、beid に Kotlin Multiplatform の `shared/` module を導入し、iOS と Android の共通判断を一つずつ移すための手順書です。設計案を並べる文書ではありません。作業者は上から順に実施し、各 gate を満たしてから次へ進んでください。
 
@@ -21,7 +16,11 @@
 
 beid は greenfield の KMP 導入です。既存 runtime からの移行で使う一括置換や旧 runtime の削除は、この手順の前提にしません。
 
-上の照合時点で walking skeleton は両 app に接続済みです。未送信 window ledger の reducer と snapshot codec は `shared/` にあり、iOS の production `SensingCoordinator` が shared runtime を使用します。iOS と Android には snapshot bytes を保存する native store があります。Android の store も production に接続済みです（2026-12-23 に `61a25df5` で確認）。`EventJoinCoordinator` の production constructor が `ledgerFilesDir` を渡し、`WindowObservationRuntimeOwner.acquire` が書き込み側の `WindowObservationAccumulator` と送信側の `WindowObservationSubmissionDrain` を組み立てます。iOS の `SensingCoordinator` は `BarnardIdentity` を直接保持せず、native 境界の `SensingCryptography` を一つ保持し、production では `BarnardSensingCryptography` を注入します。これは署名器を交換可能にする native facade であり、新しい shared 判断ではありません。
+上の照合時点で両 app が使っている shared の判断は、未送信 window ledger の reducer と snapshot codec、5 分の窓を timer で閉じるまでの待ち時間（`windowCloseWaitMillis`）、送信に失敗した後の扱い（`failedSubmissionDisposition`）などです。送信の許可は、Android が shared の `SendingChoice` を使い、iOS はまだ Swift で判断します。
+
+iOS はバックグラウンドに移る時に開いている窓を閉じます。そのため、同じ 5 分の間に戻って再び検出すると、iOS は 1 つの窓で 2 件の観測に署名することがあります。Android は窓を開いたままにし、署名は 1 件です。
+
+iOS の production `SensingCoordinator` が shared runtime を使用します。iOS と Android には snapshot bytes を保存する native store があります。Android では `EventJoinCoordinator` の production constructor が `ledgerFilesDir` を渡し、`WindowObservationRuntimeOwner.acquire` が書き込み側の `WindowObservationAccumulator` と送信側の `WindowObservationSubmissionDrain` を組み立てます。iOS の `SensingCoordinator` は `BarnardIdentity` を直接保持せず、native 境界の `SensingCryptography` を一つ保持し、production では `BarnardSensingCryptography` を注入します。これは署名器を交換可能にする native facade であり、新しい shared 判断ではありません。
 
 以下の family 一覧は移行台帳であり、この current-state 要約だけを根拠に他の family まで実装済みと扱いません。各 family の code、両 platform の production caller、test が揃うまで「動いている」と扱いません。
 
@@ -48,7 +47,7 @@ owner | shared_symbol | licensing_test | platform_callers | status
 
 | family | 初期 class | 方針 |
 | --- | --- | --- |
-| Barnard `EventIdHash` / ceremony 入出力 | shared 対象外 | KMP-002 により Barnard native SDK が所有する。beid shared は null / length の shape check だけを行う |
+| `EventIdHash` / ceremony 入出力 | shared 対象外 | event code の SHA-256 は両 app がそれぞれ native の `EventIdHash.compute` で計算する。ceremony は KMP-002 により Barnard native SDK が所有する。beid shared は null / length の shape check だけを行う |
 | `EventDefinition/v1` | C | EventRegistry を正本とする不変条件を先に固定する |
 | `DelegationCert/v1` | C | 検証可能な data model は shared。BLE 送受信と ceremony は Barnard に残す |
 | report client DTO / bundle 参照 | C | facilitator spec が定める CBOR/COSE・receipt・reportRoot を依存先とし、beid 側で canonical format を再定義しない |
@@ -88,25 +87,18 @@ beid `shared/` が Barnard 境界で確認してよいのは null、byte length�
 
 候補イベントの時間 window filter と deterministic ranking は、両 OS で同じ候補順を出すため shared の pure function 候補です。候補を実際に採用する操作と表示は Issue #100 が所有します。この family は Issue #100 担当者が interface を ACK するまで移行台帳へ入れません。
 
-以下は family の移行先を示す**目標 layout**です。directory は対応する
-family を実装する時にだけ作り、現在の file inventory として読まないで
-ください。
+`shared/src` の現在の構成です。
 
 ```text
-shared/
-├── build.gradle.kts
-├── src/
-│   ├── commonMain/kotlin/org/levarac/beid/shared/
-│   │   ├── event/       registry response decode、EventDefinition、candidate scoring
-│   │   ├── delegation/  DelegationCert の data model と検証
-│   │   ├── report/      payload/digest、集約、ledger reducer / snapshot codec
-│   │   └── ports/       platform effect の interface
-│   ├── commonTest/kotlin/...
-│   ├── androidMain/kotlin/...    Android 固有の engine が必要な時だけ
-│   ├── androidHostTest/kotlin/...
-│   ├── iosMain/kotlin/...        iOS 固有の engine が必要な時だけ
-│   └── iosTest/kotlin/...
-└── testdata/vectors/
+shared/src/
+├── commonMain/kotlin/org/levarac/
+│   ├── beid/shared/  aggregation, clock, event, jointestsupport, report, sensing, sigil, support
+│   └── parallax/     collection, discovery, observation, registry, submission, venue
+├── commonTest/      kotlin, fixtures, resources
+├── androidMain/kotlin/
+├── androidHostTest/kotlin/
+├── iosMain/kotlin/
+└── iosTest/kotlin/
 ```
 
 次の「`commonMain` に置くもの」と「`shared/` に置かないもの」は、family を移す時の ownership 契約です。現在 production に配線済みの実装一覧ではありません。現在の配線状態は本書冒頭の実装照合だけで判断します。
@@ -298,27 +290,17 @@ xcodebuild -project ios/Beid.xcodeproj -scheme Beid \
   build-for-testing
 ```
 
-現在の local host には beta Xcode しか入っていないため、この command も active な beta toolchain で動きます。これは host の性質であり project requirement ではありません。local beta と Xcode Cloud の stable Xcode で結果が異なる場合、project compatibility の基準は Xcode Cloud の stable lane です。
-
 link error が、この host の simulator に存在しない architecture を名指ししたら、symbol 名から自分の code を疑う前に destination を確認します。dependency が変わっても使える signal は error に出た architecture です。
 
 ### GitHub-hosted Ubuntu
 
-現在の hosted job set と GitHub Actions / Xcode Cloud の分担は、repository の正本である [`docs/delivery-ci.md` の PR CI contract](delivery-ci.md#pr-ci) と実行定義 `.github/workflows/pr-ci.yml` を確認します。本書では task list を複製しません。KMP change は、上の local gate に加えてその PR CI contract を満たします。
+現在の hosted job set は、repository の正本である [`docs/delivery-ci.md` の PR CI contract](delivery-ci.md#pr-ci) と `.github/workflows/` の実行定義を確認します。本書では task list を複製しません。KMP change は、上の local gate に加えてその PR CI contract を満たします。
 
 toolchain は checkout だけから再現できるよう repo 内で pin します。Kotlin plugin version、Gradle wrapper と distribution checksum、CI の JDK version を暗黙の latest にしません。
 
-### Xcode Cloud
+### iOS の build と test
 
-Xcode Cloud の app build/test 自体が `:shared:embedSwiftExportForXcode` を実行しなければなりません。生成物を事前に commit して Xcode build phase を迂回してはいけません。
-
-Xcode Cloud で確認するもの:
-
-- XcodeGen の drift guard が通る。
-- 対応 JDK を明示的に選び、ambient `JAVA_HOME` に依存しない。
-- Swift Export が空でない。
-- iOS app build と tests が fresh output に対して通る。
-- ownership gate が iOS production caller を含めて通る。
+app の build は、その中で `:shared:embedSwiftExportForXcode` を実行します。生成物を事前に commit して Xcode の build phase を迂回してはいけません。Xcode Cloud の PR workflow は止めてあります。
 
 iOS の build と test は GitHub Actions の `iOS simulator` check が受け持ちます。この check は、test が動いた時だけでなく、build だけの時や何も動かさなかった時にも green になります。どれだったかを run の summary で確かめます。規則は [`docs/delivery-ci.md` の PR CI contract](delivery-ci.md#pr-ci) を正本とします。
 

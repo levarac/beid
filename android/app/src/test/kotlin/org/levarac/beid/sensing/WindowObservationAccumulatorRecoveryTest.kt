@@ -247,40 +247,23 @@ class WindowObservationAccumulatorRecoveryTest {
         assertEquals(1, artifacts(directory).size)
     }
 
-    /**
-     * A draft outlives its process by design; the event signing key need not.
-     * The user may have left the event, or the Keystore entry may have been
-     * invalidated by a lock-screen change, between the window being collected
-     * and the app next starting.
-     *
-     * This restore runs inside a constructor, so a key that throws would take
-     * the whole app down at launch rather than costing one window. Barnard is
-     * a binary dependency here with no sources, so what it actually does for
-     * an absent key cannot be read — which is the reason the guard is
-     * unconditional rather than tuned to one exception type. Both reachable
-     * crypto calls are covered, because covering only the one that looked
-     * likelier is how the other survives.
-     */
     @Test
-    fun aRestoreWhoseSigningKeyIsGoneQuarantinesTheDraftInsteadOfFailingToStart() {
+    fun aKeyReadOrSignatureFailureDuringRestoreKeepsTheWindowForAnotherAttempt() {
         listOf(true, false).forEach { failsOnPublicKey ->
-            val directory = Files.createTempDirectory("window-372-key-gone").toFile()
+            val directory = Files.createTempDirectory("window-retry").toFile()
             persistOpenWindow(directory, REPORTER_RPID)
-            val evidence = draftFile(directory).readText()
+            val signer = ThrowingCryptography(onPublicKey = failsOnPublicKey)
+            val restored = relaunched(directory, signer, ledgerInstanceId = { LEDGER_INSTANCE_ID })
 
-            relaunched(
-                directory,
-                ThrowingCryptography(onPublicKey = failsOnPublicKey),
-                ledgerInstanceId = { LEDGER_INSTANCE_ID },
-            )
-
-            assertTrue(artifacts(directory).isEmpty(), "nothing may be signed without the key")
+            assertTrue(artifacts(directory).isEmpty())
             assertFalse(draftFile(directory).exists())
-            val setAside = assertNotNull(
-                directory.listFiles().orEmpty().singleOrNull { it.name.contains(".corrupt-") },
-                "the unsignable evidence must be preserved rather than deleted",
-            )
-            assertEquals(evidence, setAside.readText())
+            assertEquals(listOf(WINDOW_ID), restored.closedUnsignedWindowIds())
+            assertEquals(ClosedWindowStep.Kept, restored.signClosedWindow(WINDOW_ID))
+
+            signer.available = true
+            assertEquals(ClosedWindowStep.Signed, restored.signClosedWindow(WINDOW_ID))
+            assertContentEquals(controlArtifact().readBytes(), artifacts(directory).single().readBytes())
+            assertTrue(restored.closedUnsignedWindowIds().isEmpty())
         }
     }
 
@@ -505,11 +488,13 @@ class WindowObservationAccumulatorRecoveryTest {
             0,
         ),
     ) {
+        var available = false
+
         override fun eventSigningPublicKey(eventCode: String): ByteArray =
-            if (onPublicKey) throw IllegalStateException("event signing key is gone") else super.eventSigningPublicKey(eventCode)
+            if (!available && onPublicKey) throw IllegalStateException("event signing key is gone") else super.eventSigningPublicKey(eventCode)
 
         override fun signWindowReport(eventCode: String, bytes: ByteArray): SensingRecoverableSignature =
-            if (onPublicKey) super.signWindowReport(eventCode, bytes) else throw IllegalStateException("event signing key is gone")
+            if (available || onPublicKey) super.signWindowReport(eventCode, bytes) else throw IllegalStateException("event signing key is gone")
     }
 
     private class VectorCryptography : FakeSensingCryptography(

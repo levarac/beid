@@ -6,9 +6,11 @@ fields through `BeidSharedKit.event.participantRelayValidity`.
 
 ## Sources
 
-Both hosts pin Barnard 0.9.2 (`61e2f0bacde14d78b18278bf743f587380f76cba`):
+Both hosts pin Barnard 0.10.0 in
 `android/app/build.gradle.kts`, `ios/project.yml`, and the committed
 `ios/Beid.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
+
+The Barnard excerpts below are from 0.9.2.
 
 - [Barnard spec 122, Signed envelope](https://github.com/levarac/barnard/blob/v0.9.2/specs/122-b005-v2-signed-envelope/spec.md#signed-envelope):
   “Integers are unsigned and big-endian.” Its table gives size **4** for

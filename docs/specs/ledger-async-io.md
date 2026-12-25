@@ -415,6 +415,12 @@ tuples that `handleDetection` appended (in arrival order, via a plain
 replaying each queued tuple through the **unchanged**, still-synchronous
 `handleDetection` in order.
 
+*In the code*: `SensingCoordinator.beginLedgerLoad` runs this recovery in a
+`Task` that inherits the main actor. Each queued detection also carries
+`reporterRpid` and `observedAt`. After the self-proof checkpoint is
+reconciled, the task clears `isLedgerLoading`, requests pending submissions
+and calls `drainQueuedDetectionsAfterLoad`.
+
 *Why gate the whole detection, not just the store-touching calls inside it*:
 a tempting narrower version only queues the `openWindow`/`closeWindow` calls
 while letting `phase` transitions (`beginEventFound`/`beginRecording`)
