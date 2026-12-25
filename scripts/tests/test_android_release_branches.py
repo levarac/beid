@@ -81,6 +81,14 @@ class AndroidReleaseBranchesTest(unittest.TestCase):
             for value in ("0.1.0", None, "1.0.0\nversionName=1.0.0", "1.0.0\nversionName:0.1.0"):
                 self.run_check("release/android-1.0.0", value, "1.0.0", delivery=delivery, succeeds=False)
 
+    def test_carriage_return_cannot_hide_an_android_version_override(self):
+        # java.util.Properties reads a bare CR as a line terminator too.
+        value = "1.0.0\nversionCode=1\rversionName=9.9.9"
+        for delivery in (False, True):
+            with self.subTest(delivery=delivery):
+                self.run_check("release/android-1.0.0", value, None, delivery=delivery, succeeds=False)
+                self.run_check("release/android-1.0.0", "1.0.0 \r", None, delivery=delivery)
+
     def test_shared_branch_reports_android_eligibility_but_requires_ios(self):
         both = self.run_check("release/1.2.0", "1.2.0", "1.2.0")
         self.assertIn("versionName", both)

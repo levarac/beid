@@ -63,7 +63,9 @@ jobs:
           abort "::error::Expected release/X.Y.Z or release/android-X.Y.Z, got #{branch.inspect}" unless match
           expected = match[2]
           file = "android/version.properties"
-          lines = File.file?(file) ? File.readlines(file, chomp: true).map(&:strip) : []
+          # Properties.load accepts LF, CRLF and bare CR. Gradle trims the value.
+          raw = File.file?(file) ? File.read(file) : ""
+          lines = raw.split(/\r\n?|\n/).map { |line| line.gsub(/\A[ \t\f]+|[ \t\f]+\z/, "") }
           entries = lines.reject { |line| line.empty? || line.start_with?("#", "!") }
           # Require the repository's plain key=value format. Do not overlook a second
           # definition written with a different Java properties separator or escape.
