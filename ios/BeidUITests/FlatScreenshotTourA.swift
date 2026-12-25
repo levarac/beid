@@ -300,7 +300,7 @@ final class FlatScreenshotTourA: XCTestCase {
     assertContainsText("IDs made for each event")
     assertContainsText("Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event.")
     assertContainsText("Keep beid open")
-    assertContainsText("Keep the app open while sensing. Tap STOP SENSING when you want to finish.")
+    assertContainsText("Keep the app open while sensing. Tap Stop sensing when you want to finish.")
   }
 
   private func assertExactText(_ text: String, message: String = "Expected complete screen copy") {
@@ -345,6 +345,9 @@ final class FlatScreenshotTourA: XCTestCase {
     let aboutSection = app.staticTexts["HOW IT WORKS"]
     XCTAssertEqual(aboutSection.frame.minX, aboutTitle.frame.minX, accuracy: 1.0,
                    "The first section should align with the navigation title")
+    let trust = app.staticTexts[Self.trustSentence]
+    XCTAssertTrue(trust.isHittable)
+    XCTAssertLessThan(trust.frame.maxY, aboutSection.frame.minY, "The sentence stands above the first section")
     keepScreenshot(named: "15")
     assertMinimumHitTarget(app.buttons["aboutSensing.whatWeSend"])
     assertMinimumHitTarget(app.navigationBars.buttons.firstMatch)
@@ -379,8 +382,29 @@ final class FlatScreenshotTourA: XCTestCase {
     assertMinimumHitTarget(app.navigationBars.buttons.firstMatch)
   }
 
-  private func openAboutSensing() {
-    app.launchArguments = ["-beid-ui-test"]
+  func testAboutSensingShowsWhatASignatureProvesAtTheLargestTextSize() {
+    openAboutSensing(arguments: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+    ])
+    let trust = app.staticTexts[Self.trustSentence]
+    XCTAssertTrue(trust.waitForExistence(timeout: 5))
+    let window = app.windows.firstMatch.frame
+    XCTAssertGreaterThanOrEqual(trust.frame.minX, window.minX)
+    XCTAssertLessThanOrEqual(trust.frame.maxX, window.maxX)
+    keepScreenshot(named: "15-largest-text")
+    let section = app.staticTexts["HOW IT WORKS"]
+    let scroll = app.scrollViews["aboutSensing.scroll"]
+    for _ in 0..<6 where !section.isHittable { scroll.swipeUp() }
+    XCTAssertTrue(section.isHittable, "The page scrolls past the whole sentence")
+    XCTAssertLessThan(trust.frame.maxY, section.frame.minY)
+    keepScreenshot(named: "15-largest-text-scrolled")
+  }
+
+  private static let trustSentence =
+    "A signature lets a reader check whether a record was changed, but it doesn't prove who was there."
+
+  private func openAboutSensing(arguments: [String] = []) {
+    app.launchArguments = ["-beid-ui-test"] + arguments
     app.launchBeid()
 
     let getStarted = app.buttons["Continue"]

@@ -105,6 +105,17 @@ final class ReleaseStringCatalogTests: XCTestCase {
     }
   }
 
+  /// DESIGN.md §15 asks for one sentence on what cryptography guarantees.
+  func testAboutSensingSaysWhatASignatureProves() throws {
+    let strings = try catalog()
+    for key in [
+      "A signature lets a reader check whether a record was changed, but it doesn't prove who was there.",
+      "DONE · YOU CAN CLOSE THE APP"
+    ] {
+      XCTAssertNotNil(strings[key], "Missing catalog entry: \(key)")
+    }
+  }
+
   /// The observation time sent with a record is the device clock when its
   /// five-minute window closes, so the copy must not say it hides when you
   /// arrived or left.

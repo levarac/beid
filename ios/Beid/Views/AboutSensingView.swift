@@ -45,8 +45,14 @@ struct AboutSensingView: View {
     ScrollView {
       BeidLargeTitleContent {
         VStack(alignment: .leading, spacing: 0) {
-          SensingExplainerSectionLabel("HOW IT WORKS")
+          // DESIGN.md §15, trust model: what cryptography guarantees, up front, in one sentence.
+          Text("A signature lets a reader check whether a record was changed, but it doesn't prove who was there.")
+            .beidTextStyle(DS.Font.Library.body13)
+            .foregroundStyle(DS.Color.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, DS.Space.l)
+          SensingExplainerSectionLabel("HOW IT WORKS")
+            .padding(.top, DS.Space.xl)
           SensingExplainerRule()
 
           SensingExplainerStep(
