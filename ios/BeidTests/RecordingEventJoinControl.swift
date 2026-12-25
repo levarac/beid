@@ -151,8 +151,11 @@ final class RecordingEventJoinControl: EventJoinControlling, @unchecked Sendable
     currentEventCode = nil
   }
 
+  var onStopAutomaticOperation: (() -> Void)?
+
   func stopAutomaticOperation() {
     stopAutomaticOperationCallCount += 1
+    onStopAutomaticOperation?()
   }
 
   func currentJoinedEventCode() -> String? {

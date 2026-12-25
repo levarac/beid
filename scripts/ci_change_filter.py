@@ -36,6 +36,16 @@ def _is_documentation(path: str) -> bool:
 # which `pr-ci-lab-cli.yml` provides.
 LAB_CLI_PREFIX = "tools/beid-lab-cli/"
 
+# Files that select every other lane but no lab CLI build. Hosted Macs are scarce,
+# and neither the package, its workflow nor its two repository checks read them.
+# Exact names only: every other file under scripts/ and every unknown path
+# still runs the lab CLI. A test fails when one of its inputs names a file here.
+LAB_CLI_INDEPENDENT_FILES = frozenset({
+    "lint/baseline.template.json",
+    "scripts/ios-ui-durations.json",
+    "scripts/ios-ui-iphone-skips.txt",
+})
+
 # android/app/build.gradle.kts includes this iOS directory as a JVM test
 # resource root, alongside shared/src/commonTest/fixtures (already shared/).
 ANDROID_VENUE_FIXTURE_PREFIX = "ios/BeidTests/Fixtures/venue-bundle-conformance/"
@@ -134,6 +144,11 @@ def _classify_product_lanes(files: Iterable[str]) -> dict[str, bool]:
 def classify(files: Iterable[str]) -> dict[str, bool]:
     paths = list(files)
     result = _classify_product_lanes(paths)
+    others = [path for path in paths if path.removeprefix("./") not in LAB_CLI_INDEPENDENT_FILES]
+    if len(others) < len(paths) and not (others and _classify_product_lanes(others)["labcli"]):
+        # The workflow of the lab CLI also runs on an error, and an exempt file
+        # outside the known folders is no longer an unknown one.
+        result["labcli"] = result["error"] = False
     # Only proven independent inputs may skip iOS. settings.gradle.kts includes
     # :app and :shared, so Gradle configures both even when Xcode invokes only
     # :shared:embedSwiftExportForXcode. Only app sources/resources are exempt;

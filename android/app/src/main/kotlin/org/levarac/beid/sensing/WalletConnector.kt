@@ -298,7 +298,7 @@ class WalletBindingFlow(
     }
 
     fun start(onResult: (WalletConnectOutcome) -> Unit = {}) {
-        if (currentAttemptId != null) return
+        if (currentAttemptId != null || coordinator.bindingState is EventBindingState.Bound) return
         val attemptId = ++nextAttemptId
         currentAttemptId = attemptId
         when (val connectorState = connector.state.value) {

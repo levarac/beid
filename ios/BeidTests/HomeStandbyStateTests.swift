@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BeidSharedKit
 import Combine
 import XCTest
 @testable import Beid
@@ -9,28 +10,28 @@ final class HomeStandbyStateTests: XCTestCase {
   func testFallbackUsesTheThirtySecondBoundary() {
     var state = HomeStandbyState()
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 100)
-    XCTAssertFalse(state.offersCodeEntry(at: 129))
-    XCTAssertTrue(state.offersCodeEntry(at: 130))
+    XCTAssertEqual(state.codeEntryStyle(at: 129), .COMPACT)
+    XCTAssertEqual(state.codeEntryStyle(at: 130), .PRIMARY)
   }
 
   func testCandidateArrivalCancelsAndRemovalRestartsTheInterval() {
     var state = HomeStandbyState()
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 100)
     state.update(isEnabled: true, hasJoinableCandidates: true, now: 129)
-    XCTAssertFalse(state.offersCodeEntry(at: 200))
+    XCTAssertEqual(state.codeEntryStyle(at: 200), .HIDDEN)
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 300)
-    XCTAssertFalse(state.offersCodeEntry(at: 329))
-    XCTAssertTrue(state.offersCodeEntry(at: 330))
+    XCTAssertEqual(state.codeEntryStyle(at: 329), .COMPACT)
+    XCTAssertEqual(state.codeEntryStyle(at: 330), .PRIMARY)
   }
 
   func testLeavingHomeOrPausingDiscoveryDiscardsTheInterval() {
     var state = HomeStandbyState()
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 100)
     state.update(isEnabled: false, hasJoinableCandidates: false, now: 129)
-    XCTAssertFalse(state.offersCodeEntry(at: 500))
+    XCTAssertEqual(state.codeEntryStyle(at: 500), .HIDDEN)
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 600)
-    XCTAssertFalse(state.offersCodeEntry(at: 629))
-    XCTAssertTrue(state.offersCodeEntry(at: 630))
+    XCTAssertEqual(state.codeEntryStyle(at: 629), .COMPACT)
+    XCTAssertEqual(state.codeEntryStyle(at: 630), .PRIMARY)
   }
 
   func testRepeatedUpdatesDoNotRestartAnUninterruptedInterval() {
@@ -38,7 +39,7 @@ final class HomeStandbyStateTests: XCTestCase {
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 100)
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 115)
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 129)
-    XCTAssertTrue(state.offersCodeEntry(at: 130))
+    XCTAssertEqual(state.codeEntryStyle(at: 130), .PRIMARY)
     XCTAssertEqual(state.elapsed(at: 130), 30)
   }
 
@@ -48,40 +49,41 @@ final class HomeStandbyStateTests: XCTestCase {
     // caller reports no joinable candidate and the timer keeps running.
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 100)
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 115)
-    XCTAssertFalse(state.offersCodeEntry(at: 129))
-    XCTAssertTrue(state.offersCodeEntry(at: 130))
+    XCTAssertEqual(state.codeEntryStyle(at: 129), .COMPACT)
+    XCTAssertEqual(state.codeEntryStyle(at: 130), .PRIMARY)
   }
 
   func testNoCandidatesOffersCodeEntryAtThirtySeconds() {
     var state = HomeStandbyState()
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 0)
-    XCTAssertFalse(state.offersCodeEntry(at: 29))
-    XCTAssertTrue(state.offersCodeEntry(at: 30))
+    XCTAssertEqual(state.codeEntryStyle(at: 0), .COMPACT)
+    XCTAssertEqual(state.codeEntryStyle(at: 29), .COMPACT)
+    XCTAssertEqual(state.codeEntryStyle(at: 30), .PRIMARY)
   }
 
   func testJoinableCandidateKeepsCodeEntryHidden() {
     var state = HomeStandbyState()
     state.update(isEnabled: true, hasJoinableCandidates: true, now: 0)
-    XCTAssertFalse(state.offersCodeEntry(at: 30))
-    XCTAssertFalse(state.offersCodeEntry(at: 300))
+    XCTAssertEqual(state.codeEntryStyle(at: 30), .HIDDEN)
+    XCTAssertEqual(state.codeEntryStyle(at: 300), .HIDDEN)
   }
 
   func testUnjoinableCandidateBecomingJoinableResetsTheTimer() {
     var state = HomeStandbyState()
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 100)
     state.update(isEnabled: true, hasJoinableCandidates: true, now: 125)
-    XCTAssertFalse(state.offersCodeEntry(at: 200))
+    XCTAssertEqual(state.codeEntryStyle(at: 200), .HIDDEN)
     XCTAssertNil(state.listeningStartedAt)
     state.update(isEnabled: true, hasJoinableCandidates: false, now: 210)
-    XCTAssertFalse(state.offersCodeEntry(at: 239))
-    XCTAssertTrue(state.offersCodeEntry(at: 240))
+    XCTAssertEqual(state.codeEntryStyle(at: 239), .COMPACT)
+    XCTAssertEqual(state.codeEntryStyle(at: 240), .PRIMARY)
   }
 
   func testNoFallbackBeforeDiscoveryBeginsOrWhileCandidatesExist() {
     var state = HomeStandbyState()
-    XCTAssertFalse(state.offersCodeEntry(at: 300))
+    XCTAssertEqual(state.codeEntryStyle(at: 300), .HIDDEN)
     state.update(isEnabled: true, hasJoinableCandidates: true, now: 100)
-    XCTAssertFalse(state.offersCodeEntry(at: 300))
+    XCTAssertEqual(state.codeEntryStyle(at: 300), .HIDDEN)
     XCTAssertEqual(state.elapsed(at: 300), 0)
   }
 }
@@ -310,7 +312,7 @@ final class HomeStandbyLifecycleTests: XCTestCase {
     XCTAssertEqual(sensing.phase, .idle)
     XCTAssertNil(sensing.currentProofID)
     XCTAssertFalse(app.scanPresented)
-    XCTAssertFalse(app.homeStandby.offersCodeEntry(at: app.homeStandbyNow + 60))
+    XCTAssertEqual(app.homeStandby.codeEntryStyle(at: app.homeStandbyNow + 60), .HIDDEN)
     app.joinDemoEventFromHome()
     XCTAssertTrue(app.scanPresented)
     XCTAssertNotEqual(sensing.phase, .idle)

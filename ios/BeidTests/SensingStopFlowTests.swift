@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import XCTest
+import os
 @testable import Beid
 
 @MainActor
@@ -246,6 +247,298 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(try fixture.effects(), acknowledged)
   }
 
+  private func registeredFixture(signer: StopWindowSigner? = nil) async throws -> StopNoticeBoundaryFixture {
+    let fixture = try makeNoticeBoundaryFixture(windowSigner: signer, registered: true)
+    fixture.app.screen = .home
+    fixture.sensing.useDemoEventMode = false
+    fixture.engine.permissionOutcome = .granted
+    let eventID = "0x" + String(repeating: "a", count: 64)
+    fixture.registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: eventID, nowEpochSeconds: fixture.clock.last - 86_400
+    ))
+    fixture.sensing.joinEvent("ethtokyo2026", canonicalEventIdHex: eventID)
+    fixture.sensing.startSensing()
+    for _ in 0..<100 where !fixture.engine.didJoin { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertTrue(fixture.engine.didJoin)
+    return fixture
+  }
+
+  func testPeriodTimerStopsInSilenceAndExplainsTheEmptyResultOnNow() async throws {
+    let fixture = try await registeredFixture()
+    fixture.app.selectedHomeTab = .records
+    fixture.registry.answer = .holds
+    fixture.clock.millis = fixture.clock.last * 1_000 + 999
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertTrue(fixture.registry.isHoldingRead)
+    XCTAssertEqual(fixture.sensing.phase, .sensing)
+    fixture.clock.millis += 1
+    for _ in 0..<100 where fixture.sensing.phase != .idle { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(fixture.sensing.phase, .idle)
+    XCTAssertEqual(fixture.app.selectedHomeTab, .now)
+    XCTAssertTrue(fixture.app.periodEndedWithoutRecord)
+    XCTAssertNil(fixture.app.sealedSnapshot)
+    XCTAssertNil(fixture.app.stoppedSessionRecordID)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+    XCTAssertEqual(fixture.engine.leaveJoinedEventCallCount, 1)
+    XCTAssertEqual(try fixture.effects().recordWrites, 0)
+    fixture.app.lookForEvents()
+    XCTAssertFalse(fixture.app.periodEndedWithoutRecord)
+  }
+
+  func testExpiryStopsRelayAndDrainsTheLastCallbackDeliveredByRadioShutdown() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    XCTAssertNotNil(fixture.relay.verifier)
+    fixture.engine.onStopAutomaticOperation = { [weak fixture] in
+      guard let fixture else { return XCTFail("Fixture released before radio shutdown") }
+      XCTAssertNil(fixture.relay.verifier)
+      XCTAssertNil(fixture.sensing.relayGateJoinedEventIdHexForTesting)
+      fixture.sensing.enqueueRadioDetection { sensing in
+        let enin = Int(last / 300)
+        sensing.receiveRadioDetection(
+          enin: enin, rpid: DetectionFixture.rotatingRpid(device: 0, enin: enin),
+          detectedDisplayId: DetectionFixture.displayId(device: 0),
+          reporterRpid: nil, rssi: -50, observedAt: Date(timeIntervalSince1970: Double(last))
+        )
+      }
+    }
+    fixture.clock.millis = (last + 1) * 1_000
+    fixture.sensing.reconcileRecordingPeriod()
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertTrue(saved.periodEnded)
+    XCTAssertEqual(saved.firstSightingAt, saved.sealedAt)
+    XCTAssertEqual(saved.detectedDeviceCount, 1)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testManualStopDrainsQueuedSamplesAndOnlyTheSavedRangeUsesTheEarliestTimestamp() async throws {
+    let fixture = try await registeredFixture()
+    let start = fixture.clock.last - 86_400
+    fixture.clock.millis = (start + 4_000) * 1_000
+    fixture.detect(at: start + 60, device: 0)
+    fixture.detect(at: start, device: 0)
+    XCTAssertEqual(fixture.sensing.firstSightingAt, Date(timeIntervalSince1970: Double(start + 60)))
+    fixture.app.requestScanClose()
+    let end = start + 3_840
+    fixture.sensing.enqueueRadioDetection { sensing in
+      let enin = Int(end / 300)
+      sensing.receiveRadioDetection(
+        enin: enin, rpid: DetectionFixture.rotatingRpid(device: 1, enin: enin),
+        detectedDisplayId: DetectionFixture.displayId(device: 1), reporterRpid: nil,
+        rssi: -60, observedAt: Date(timeIntervalSince1970: Double(end))
+      )
+    }
+    fixture.app.confirmStopSensing()
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertFalse(saved.periodEnded)
+    XCTAssertEqual(saved.detectedDeviceCount, 2)
+    XCTAssertEqual(saved.firstSightingAt, Date(timeIntervalSince1970: Double(start)))
+    XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(end)))
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testImmediateStopDoesNotCreateARecordFromTheFirstDetectionDuringShutdown() async throws {
+    let fixture = try await registeredFixture()
+    let now = fixture.clock.millis / 1_000
+    XCTAssertEqual(fixture.sensing.phase, .sensing)
+    fixture.engine.onStopAutomaticOperation = { [weak fixture] in
+      fixture?.sensing.enqueueRadioDetection { sensing in
+        let enin = Int(now / 300)
+        sensing.receiveRadioDetection(
+          enin: enin, rpid: DetectionFixture.rotatingRpid(device: 0, enin: enin),
+          detectedDisplayId: DetectionFixture.displayId(device: 0), reporterRpid: nil,
+          rssi: -60, observedAt: Date(timeIntervalSince1970: Double(now))
+        )
+      }
+    }
+    fixture.app.requestScanClose()
+    await Task.yield()
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+    XCTAssertEqual(fixture.sensing.phase, .idle)
+    XCTAssertNil(fixture.app.stopConfirmSnapshot)
+    XCTAssertNil(fixture.app.sealedSnapshot)
+    XCTAssertNil(fixture.app.stoppedSessionRecordID)
+    XCTAssertEqual(try fixture.effects().recordWrites, 0)
+    XCTAssertTrue(fixture.proofStore.proofs.isEmpty)
+  }
+
+  func testConfirmedManualStopIncludesDetectionsDeliveredByRadioShutdown() async throws {
+    let fixture = try await registeredFixture()
+    let end = fixture.clock.last - 600
+    fixture.clock.millis = end * 1_000
+    fixture.detect(at: end - 30, device: 0)
+    fixture.app.requestScanClose()
+    fixture.engine.onStopAutomaticOperation = { [weak fixture] in
+      fixture?.sensing.enqueueRadioDetection { sensing in
+        let enin = Int(end / 300)
+        sensing.receiveRadioDetection(
+          enin: enin, rpid: DetectionFixture.rotatingRpid(device: 1, enin: enin),
+          detectedDisplayId: DetectionFixture.displayId(device: 1), reporterRpid: nil,
+          rssi: -60, observedAt: Date(timeIntervalSince1970: Double(end))
+        )
+      }
+    }
+    fixture.app.confirmStopSensing()
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertFalse(saved.periodEnded)
+    XCTAssertEqual(saved.detectedDeviceCount, 2)
+    XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(end)))
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testShortExtensionSchedulesAnotherReadBeforeItsOwnEnd() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    let eventID = "0x" + String(repeating: "a", count: 64)
+    let initialReads = fixture.registry.requestedEventIdHexes.count
+    // The first scheduled read extends coverage by two minutes. Its own
+    // five-minute check would already be in the past.
+    fixture.clock.millis = (last - 60) * 1_000
+    fixture.registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: eventID, nowEpochSeconds: last + 120 - 86_400
+    ))
+    fixture.sensing.reconcileRecordingPeriod(onWake: false)
+    fixture.sensing.reconcileRecordingPeriod(onWake: false)
+    XCTAssertEqual(fixture.registry.requestedEventIdHexes.count, initialReads + 1)
+    fixture.registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: eventID, nowEpochSeconds: last + 240 - 86_400
+    ))
+    fixture.clock.millis = (last + 60) * 1_000
+    fixture.sensing.reconcileRecordingPeriod(onWake: false)
+    XCTAssertEqual(fixture.registry.requestedEventIdHexes.count, initialReads + 2)
+    fixture.clock.millis = (last + 121) * 1_000
+    fixture.sensing.reconcileRecordingPeriod(onWake: false)
+    XCTAssertEqual(fixture.sensing.phase, .sensing)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 0)
+  }
+
+  func testRefreshRetainsAnExtensionDeliveredWhileReplacingThePreviousRequest() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    let registry = fixture.registry
+    registry.answer = .holds
+    fixture.clock.millis = last * 1_000
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertTrue(registry.isHoldingRead)
+    registry.onCancel = { [weak registry] in
+      registry?.answerHeldRead(with: FakeEventJoinRegistry.admittingResolution(
+        eventIdHex: "0x" + String(repeating: "a", count: 64), nowEpochSeconds: last
+      ))
+    }
+    registry.answer = .readFails(errorCode: nil)
+    fixture.sensing.reconcileRecordingPeriod()
+    registry.onCancel = nil
+    XCTAssertFalse(registry.isHoldingRead)
+    fixture.clock.millis += 1_000
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertEqual(fixture.sensing.phase, .sensing)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 0)
+  }
+
+  func testExtensionReceivedInTimeSurvivesAMainActorDelayPastExpiry() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    fixture.registry.answer = .holds
+    fixture.clock.millis = last * 1_000 + 999
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertTrue(fixture.registry.isHoldingRead)
+    fixture.registry.answerHeldRead(with: FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: "0x" + String(repeating: "a", count: 64), nowEpochSeconds: last
+    ))
+    // Advance without yielding to the queued UI update.
+    fixture.clock.millis += 1
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertEqual(fixture.sensing.phase, .sensing)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 0)
+    fixture.clock.millis = (last + 86_401) * 1_000
+    fixture.sensing.reconcileRecordingPeriod()
+    XCTAssertTrue(fixture.app.periodEndedWithoutRecord)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testWakeBeforeRadioCallbacksDrainsAllInPeriodSamplesAndRejectsTheNextSecond() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    for (instant, device) in [(last - 90, 0), (last, 1), (last + 1, 2)] {
+      fixture.sensing.enqueueRadioDetection { sensing in
+        let enin = Int(instant / 300)
+        sensing.receiveRadioDetection(
+          enin: enin, rpid: DetectionFixture.rotatingRpid(device: device, enin: enin),
+          detectedDisplayId: DetectionFixture.displayId(device: device),
+          reporterRpid: nil, rssi: -60, observedAt: Date(timeIntervalSince1970: Double(instant))
+        )
+      }
+    }
+    // No suspension above: the foreground callback beats every queued hop.
+    fixture.clock.millis = (last + 60) * 1_000
+    fixture.sensing.reconcileRecordingPeriod()
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertTrue(saved.periodEnded)
+    XCTAssertEqual(saved.detectedDeviceCount, 2)
+    XCTAssertEqual(saved.firstSightingAt, Date(timeIntervalSince1970: Double(last - 90)))
+    XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(last)))
+    await Task.yield()
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+    XCTAssertEqual(fixture.engine.leaveJoinedEventCallCount, 1)
+  }
+
+  func testDelayedInPeriodDetectionIsCountedBeforeClosingAndPendingStopCannotRepeatIt() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    fixture.detect(at: last - 3_840, device: 0)
+    fixture.app.requestScanClose()
+    XCTAssertNotNil(fixture.app.stopConfirmSnapshot)
+    fixture.clock.millis = (last + 1) * 1_000
+    fixture.detect(at: last, device: 0)
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertTrue(saved.periodEnded)
+    XCTAssertNil(fixture.app.stopConfirmSnapshot)
+    XCTAssertEqual(saved.detectedDeviceCount, 1)
+    XCTAssertEqual(saved.firstSightingAt, Date(timeIntervalSince1970: Double(last - 3_840)))
+    XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(last)))
+    XCTAssertTrue(fixture.app.scanPresented)
+    XCTAssertEqual(fixture.sensing.phase, .idle)
+    let effects = try fixture.effects()
+    XCTAssertEqual(effects.engineStops, 1)
+    fixture.app.confirmStopSensing()
+    fixture.sensing.reconcileRecordingPeriod()
+    fixture.detect(at: last + 1, device: 1)
+    XCTAssertEqual(try fixture.effects(), effects)
+    XCTAssertEqual(fixture.app.sealedSnapshot?.detectedDeviceCount, 1)
+  }
+
+  func testStopAtExpiryKeepsTheExistingErrorInsteadOfShowingSuccess() async throws {
+    let fixture = try await registeredFixture(signer: StopWindowSigner(fails: true))
+    fixture.detect(at: fixture.clock.last - 100, device: 0)
+    fixture.app.requestScanClose()
+    fixture.clock.millis = (fixture.clock.last + 1) * 1_000
+    fixture.app.confirmStopSensing()
+    XCTAssertEqual(fixture.sensing.phase, .idle)
+    XCTAssertNil(fixture.app.sealedSnapshot)
+    XCTAssertFalse(fixture.app.periodEndedWithoutRecord)
+    XCTAssertEqual(fixture.sensing.eventSigningKeyFailure, .unavailable)
+    XCTAssertEqual(fixture.windowSigner?.throwsCount, 1)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
+  func testSavedRangeEndsAtTheLastDetectionEvenForARepeatedDevice() throws {
+    let fixture = try makeNoticeBoundaryFixture()
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let end = start.addingTimeInterval(1_526)
+    _ = try prepareRealWindowRecording(fixture)
+    for instant in [start, end, start.addingTimeInterval(900)] {
+      fixture.sensing.handleDetection(
+        enin: 7, rpid: DetectionFixture.rotatingRpid(device: 0, enin: 7),
+        detectedDisplayId: DetectionFixture.displayId(device: 0), observedAt: instant
+      )
+    }
+    fixture.app.requestScanClose()
+    fixture.app.confirmStopSensing()
+    let snapshot = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertEqual(snapshot.firstSightingAt, start)
+    XCTAssertEqual(snapshot.sealedAt, end)
+  }
+
   private func prepareRealWindowRecording(_ fixture: StopNoticeBoundaryFixture) throws -> UUID {
     fixture.sensing.useDemoEventMode = false
     // The existing engine fake never answers permissions. Synthetic detections
@@ -467,8 +760,10 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(try fixture.effects(), stopped)
   }
 
-  private func makeNoticeBoundaryFixture(windowSigner: StopWindowSigner? = nil) throws -> StopNoticeBoundaryFixture {
-    let fixture = try StopNoticeBoundaryFixture(windowSigner: windowSigner)
+  private func makeNoticeBoundaryFixture(
+    windowSigner: StopWindowSigner? = nil, registered: Bool = false
+  ) throws -> StopNoticeBoundaryFixture {
+    let fixture = try StopNoticeBoundaryFixture(windowSigner: windowSigner, registered: registered)
     addTeardownBlock { @MainActor in
       fixture.runtime.onNextCapture = nil
       fixture.runtime.onNextSubmit = nil
@@ -1282,7 +1577,28 @@ private final class StopNoticeBoundaryFixture {
   let app: AppCoordinator
   private let writes: WriteCounter
 
-  init(windowSigner: StopWindowSigner? = nil) throws {
+  final class Clock: Sendable {
+    let last: Int64 = 1_800_086_400
+    private let value = OSAllocatedUnfairLock<Int64>(initialState: 1_800_000_000_000)
+    var millis: Int64 {
+      get { value.withLock { $0 } }
+      set { value.withLock { $0 = newValue } }
+    }
+  }
+  let clock = Clock()
+  let registry = FakeEventJoinRegistry()
+  let relay = RecordingParticipantRelayControl()
+
+  func detect(at second: Int64, device: Int) {
+    let enin = Int(second / 300)
+    sensing.handleDetection(
+      enin: enin, rpid: DetectionFixture.rotatingRpid(device: device, enin: enin),
+      detectedDisplayId: DetectionFixture.displayId(device: device),
+      observedAt: Date(timeIntervalSince1970: Double(second))
+    )
+  }
+
+  init(windowSigner: StopWindowSigner? = nil, registered: Bool = false) throws {
     let defaultsName = "stop-notice-\(UUID().uuidString)"
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(defaultsName, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1307,7 +1623,9 @@ private final class StopNoticeBoundaryFixture {
       sigilPresenceStore: SigilPresenceStore(fileURL: directory.appendingPathComponent("presence.json")),
       unsentWindowLedgerRuntime: nil, sensingCryptography: signing, reportSubmissionRuntime: runtime,
       ownerKeyRestorationAcknowledgementDefaults: defaults,
-      eventJoinControl: engine, participantRelayControl: RecordingParticipantRelayControl(), proofStore: proofStore
+      nearbyDiscoveryClock: { [clock] in registered ? clock.millis : Int64(Date().timeIntervalSince1970 * 1_000) },
+      eventJoinControl: engine, eventJoinRegistry: registered ? registry : nil,
+      participantRelayControl: relay, proofStore: proofStore
     )
     app = AppCoordinator(
       proofStore: proofStore, sensingCoordinator: sensing,

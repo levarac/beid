@@ -75,6 +75,24 @@ final class ReleaseStringCatalogTests: XCTestCase {
     }
   }
 
+  func testSensingAndSavedPanelCopyIsInCatalog() throws {
+    let strings = try catalog()
+    let expected = [
+      "DEVICES HEARD": "DEVICES HEARD",
+      "ELAPSED": "ELAPSED",
+      "NOW": "NOW",
+      "END": "END",
+      "sensing.event.venueSince": "%1$@ · since %2$@",
+      "sensing.event.since": "Since %@",
+      "sensing.sealed.savedRange": "Record saved · %@"
+    ]
+    for (key, value) in expected {
+      let entry = try XCTUnwrap(strings[key], "Missing catalog entry: \(key)")
+      XCTAssertEqual(stringValues(in: entry), [value], key)
+    }
+    XCTAssertNotNil(strings["Record saved"])
+  }
+
   func testSensingAndBluetoothDeviceCopyIsInCatalog() throws {
     let strings = try catalog()
     for key in [

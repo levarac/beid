@@ -4,9 +4,13 @@ import org.levarac.beid.shared.sensing.defaultEventConfirmThreshold
 
 /**
  * Android reads the shared threshold for starting a local recording.
- * iOS uses its own value in BeidConfig.swift and can override it in DEBUG.
+ * iOS can override the shared value in DEBUG.
  */
 object BeidConfig {
+    // The first Android release keeps observations local, even on upgrade.
+    // Before enabling delivery, require fresh consent covering any stored reports.
+    internal const val observationSendingEnabled = false
+
     val eventConfirmThreshold: Int = defaultEventConfirmThreshold
 
     // Radar node signal strength (beid#722, porting iOS beid#652). Display

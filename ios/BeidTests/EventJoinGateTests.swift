@@ -270,6 +270,24 @@ final class EventJoinGateTests: XCTestCase {
     XCTAssertEqual(coordinator.phase, .idle, "a refusal must not leave the user on a sensing screen")
   }
 
+  func testRecordingCoverageIsReceivedOnTheRegistryCallbackThread() async {
+    let delivered = expectation(description: "coverage delivered before the main actor hop")
+    let answer = FakeEventJoinRegistry.admittingResolution(eventIdHex: canonicalEventIdHex)
+    let registry = RegistryEventJoinRegistry(testReader: { _, _, completion in
+      DispatchQueue.global().async { completion(answer) }
+      return NoopEventJoinRequest()
+    })
+    let request = registry.readRecordingCoverage(
+      eventIdHex: canonicalEventIdHex, nowEpochSeconds: Int64(Date().timeIntervalSince1970)
+    ) { response in
+      XCTAssertFalse(Thread.isMainThread)
+      XCTAssertTrue(response.isSuccess)
+      delivered.fulfill()
+    }
+    await fulfillment(of: [delivered], timeout: 3)
+    request.cancel()
+  }
+
   func testRegistryAdapterFiltersFailedNonNullResolutionToNil() async {
     let failedResolution = BeidSharedKit.jointestsupport
       .createFailedEventDefinitionResolutionForTesting(
@@ -428,6 +446,80 @@ final class EventJoinGateTests: XCTestCase {
     guard case .sensing = coordinator.phase else {
       return XCTFail("an admitted join must leave the session sensing, not \(coordinator.phase)")
     }
+  }
+
+  func testWakeIntoKnownExtensionWorksOfflineAndLateAnswerCannotReviveSession() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    let joined: Int64 = 1_800_000_000
+    let last = joined + 86_400
+    var now = joined
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: canonicalEventIdHex, nowEpochSeconds: joined
+    ))
+    let sensing = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine, eventJoinRegistry: registry, nearbyDiscoveryClock: { now * 1_000 }
+    )
+    sensing.useDemoEventMode = false
+    sensing.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
+    sensing.startSensing()
+    await settle()
+    XCTAssertTrue(engine.didJoin)
+    now = last - 300
+    sensing.reconcileRecordingPeriod()
+    XCTAssertEqual(registry.requestedEventIdHexes.count, 1)
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: canonicalEventIdHex, nowEpochSeconds: joined + 600
+    ))
+    now += 1
+    sensing.reconcileRecordingPeriod()
+    await settle()
+    XCTAssertEqual(registry.requestedEventIdHexes.count, 2)
+    registry.answer = .holds
+    now = last + 1
+    sensing.reconcileRecordingPeriod()
+    XCTAssertEqual(sensing.phase, .sensing)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, 0)
+    now = last + 600
+    sensing.reconcileRecordingPeriod()
+    XCTAssertTrue(registry.isHoldingRead)
+    now += 1
+    registry.answerHeldRead(with: FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: canonicalEventIdHex, nowEpochSeconds: now
+    ))
+    await settle()
+    XCTAssertEqual(sensing.phase, .idle)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
+    XCTAssertEqual(engine.joinAndStartContexts.count, 1)
+  }
+
+  func testFirstDetectionAfterThePeriodCannotStartARecord() async {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    let joined: Int64 = 1_800_000_000
+    var now = joined
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: canonicalEventIdHex, nowEpochSeconds: joined
+    ))
+    let sensing = makeIsolatedSensingCoordinator(
+      for: self, eventJoinControl: engine, eventJoinRegistry: registry, nearbyDiscoveryClock: { now * 1_000 }
+    )
+    sensing.useDemoEventMode = false
+    sensing.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
+    sensing.startSensing()
+    await settle()
+    XCTAssertTrue(engine.didJoin)
+    now = joined + 86_401
+    sensing.handleDetection(
+      enin: Int(now / 300), rpid: DetectionFixture.rotatingRpid(device: 0, enin: Int(now / 300)),
+      detectedDisplayId: DetectionFixture.displayId(device: 0),
+      observedAt: Date(timeIntervalSince1970: TimeInterval(now))
+    )
+    XCTAssertEqual(sensing.phase, .idle)
+    XCTAssertNil(sensing.currentProofID)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
   }
 
   /// The same read, refused for one reason: the definition is not open

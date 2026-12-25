@@ -168,11 +168,17 @@ final class FlatScreenshotTourB: XCTestCase {
   func testShot_04b_Empty() {
     launchHome(arguments: ["-beid-now-standby-fixture"])
     XCTAssertTrue(app.staticTexts["home.listening"].waitForExistence(timeout: 5))
-    app.buttons["fixture.now.advance29"].tap()
-    XCTAssertFalse(app.buttons["home.enter-code"].exists)
-    app.buttons["fixture.now.advance1"].tap()
+    let entry = app.buttons["home.enter-code"]
+    for step in ["fixture.now.advance29", "fixture.now.advance1"] {
+      let advance = app.buttons[step]
+      advance.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+      advance.tap()
+      entry.assertExists()
+    }
+    app.staticTexts["Not found yet."].assertExists()
+    entry.scrollToHittable(in: app, within: app.scrollViews["home.now"])
     capture("04b")
-    app.buttons["home.enter-code"].tap()
+    entry.tap()
     let bar = app.navigationBars["Enter event code"]
     bar.staticTexts["Enter event code"].assertExists()
     XCTAssertFalse(app.staticTexts["eventCode.title"].exists)

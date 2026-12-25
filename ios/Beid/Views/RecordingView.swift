@@ -78,6 +78,7 @@ struct SensingSealedSnapshot {
   let sealedAt: Date?
   var isDemo = false
   var demoBarsFirstSightingAt: Date? = nil
+  var periodEnded = false
 }
 
 /// Frame 06. Routing and the DONE action belong to #655's closure flow.
@@ -124,6 +125,13 @@ struct SensingSealedView: View {
                 .foregroundStyle(DS.Color.textSecondaryOnInk)
                 .padding(.top, DS.Space.s)
 
+              if snapshot.periodEnded {
+                Text("sensing.period.ended")
+                  .beidTextStyle(DS.Font.Library.body15)
+                  .foregroundStyle(DS.Color.textSecondaryOnInk)
+                  .padding(.top, DS.Space.s)
+              }
+
               let layout = sideBySide
                 ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
                 : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.l))
@@ -162,7 +170,8 @@ struct SensingSealedView: View {
         aggregate: snapshot.aggregate,
         endsSession: true,
         firstSightingAt: snapshot.demoBarsFirstSightingAt,
-        sealedDemo: snapshot.isDemo
+        sealedDemo: snapshot.isDemo,
+        lastDetection: snapshot.sealedAt
       )
 
       Rectangle()
@@ -179,10 +188,10 @@ struct SensingSealedView: View {
           .foregroundStyle(DS.Color.labelOnActionPrimary)
         Text("Your record is saved on this device. You'll find it in Records.")
           .beidTextStyle(DS.Font.Library.body13)
-          .foregroundStyle(DS.Color.textSecondaryOnInk)
+          .foregroundStyle(DS.Color.labelOnActionPrimary)
         Text("record.explainer", comment: "One-line explanation of what a Record is, shown where people first meet one.")
           .beidTextStyle(DS.Font.Library.body13)
-          .foregroundStyle(DS.Color.textSecondaryOnInk)
+          .foregroundStyle(DS.Color.labelOnActionPrimary)
           .accessibilityIdentifier("scan.sealed.explainer")
       }
       .padding(DS.Space.m)
@@ -199,11 +208,10 @@ struct SensingSealedView: View {
 
   private var sealedSubtitle: String {
     guard let firstSightingAt = snapshot.firstSightingAt, let sealedAt = snapshot.sealedAt else {
-      return "Record saved"
+      return String(localized: "Record saved")
     }
-    let start = firstSightingAt.formatted(date: .omitted, time: .shortened)
-    let end = sealedAt.formatted(date: .omitted, time: .shortened)
-    return "Record saved · \(start) – \(end)"
+    let range = ElapsedTimeFormat.range(from: firstSightingAt, to: sealedAt)
+    return String(localized: "sensing.sealed.savedRange", defaultValue: "Record saved · \(range)")
   }
 
   private var metrics: some View {

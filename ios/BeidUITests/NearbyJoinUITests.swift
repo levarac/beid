@@ -172,7 +172,7 @@ final class NowNavigationUITests: XCTestCase {
         "code-entry", ["-beid-now-standby-fixture", "-beid-now-capture-not-found"], "Not found yet.",
         app.buttons["home.enter-code"]
       ),
-      ("listening", ["-beid-home-frame-04b"], "Listening.", app.staticTexts["home.listening"]),
+      ("listening", ["-beid-home-frame-04b"], "Listening.", app.buttons["home.enter-code"]),
       (
         "paused", ["-beid-home-frame-04", "-beid-now-capture-recent", "-beid-now-bluetooth-off-fixture"],
         "Sensing paused.", app.otherElements["home.live-panel"]
@@ -197,6 +197,7 @@ final class NowNavigationUITests: XCTestCase {
     ]
 
     var failures: [String] = []
+    var defaultCodeLabel: CGRect?
     for (size, category) in sizes {
       for state in states {
         let mode = contentOnly ? "now-audit-content-only" : "now-audit"
@@ -332,6 +333,43 @@ final class NowNavigationUITests: XCTestCase {
               failures.append("\(name) — could not locate the status and timer")
             }
           }
+          // Keep the audit and the initial screenshot at the top of Now. At
+          // large sizes scroll only after checking the status and timer.
+          if state.name == "listening" || state.name == "code-entry" {
+            let button = state.marker
+            let scroll = app.scrollViews["home.now"]
+            if size == "accessibility-xxxl" {
+              button.scrollToHittable(in: app, within: scroll)
+              let visibleAction = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+              visibleAction.name = "\(name)-action-screen"
+              visibleAction.lifetime = .keepAlways
+              activity.add(visibleAction)
+            }
+            button.assertHittable()
+            XCTAssertEqual(button.label, "Enter event code")
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            report["codeButtonFrame"] = NSCoder.string(for: button.frame)
+            if state.name == "listening" {
+              let label = app.staticTexts["ENTER EVENT CODE"]
+              label.assertExists()
+              let frame = label.frame
+              let visible = app.visibleScrollFrame(for: scroll.frame)
+              report["codeLabelFrame"] = NSCoder.string(for: frame)
+              report["codeViewport"] = NSCoder.string(for: visible)
+              XCTAssertFalse(frame.isEmpty)
+              XCTAssertTrue(visible.contains(frame), "Code label \(frame) outside \(visible)")
+              if size == "default" {
+                defaultCodeLabel = frame
+              } else {
+                let original = try XCTUnwrap(defaultCodeLabel)
+                XCTAssertGreaterThan(frame.height, original.height)
+                XCTAssertGreaterThan(frame.width, original.width)
+              }
+            }
+            button.tap()
+            app.navigationBars["Enter event code"].buttons["Cancel"].assertHittable()
+          }
           let attachment = XCTAttachment(
             data: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
             uniformTypeIdentifier: "public.json"
@@ -399,9 +437,11 @@ final class NowNavigationUITests: XCTestCase {
          (.textClipped, "bluetooth-off", "accessibility-xxxl", "Listening paused."):
       return "The Display/46 headline wraps vertically and displays every word and punctuation at both sizes."
     case (.textClipped, "listening", "default", "HOW SENSING WORKS"),
+         (.textClipped, "listening", "default", "ENTER EVENT CODE"),
          (.textClipped, "bluetooth-off", "default", "HOW SENSING WORKS"):
-      return "The entire help title and arrow fit on the default-size row."
+      return "Both text controls fit in full. The code label is measured before and after scaling, and both sizes open the sheet."
     case (.dynamicType, "listening", "default", "HOW SENSING WORKS"),
+         (.dynamicType, "listening", "default", "ENTER EVENT CODE"),
          (.dynamicType, "bluetooth-off", "default", "HOW SENSING WORKS"):
       return "The shared control uses Label/Mono 11 with a relative text style; its title grows and wraps at the largest size."
     case (.dynamicType, "listening", "default", "→"),
@@ -433,6 +473,9 @@ final class NowNavigationUITests: XCTestCase {
          (.dynamicType, "code-entry", "accessibility-xxxl", "home.listening", "STILL LISTENING"):
       return "In both states the status glyph height grows from 14 to 53 px in the 2x iPad screenshots. "
         + "The status stays inside the viewport and clears the timer."
+    case (.dynamicType, "listening", "accessibility-xxxl", "", "ENTER EVENT CODE"):
+      return "The label grows from 120 × 44 to 445.5 × 53.5 points and stays fully inside the viewport. "
+        + "This test checks the growth and position at both sizes."
     case (.dynamicType, "listening", "accessibility-xxxl", "", "HOW SENSING WORKS"),
          (.dynamicType, "bluetooth-off", "accessibility-xxxl", "", "HOW SENSING WORKS"):
       return "The help title grows from 15 to 59 pixels in the 2x iPad screenshots and remains fully visible."
@@ -784,45 +827,67 @@ final class NowNavigationUITests: XCTestCase {
 
   func testCodeFallbackAppearsAtThirtySecondsAndResetsAfterCandidates() {
     launchHome(["-beid-now-standby-fixture"])
-    let fallback = app.buttons["home.enter-code"]
-    XCTAssertTrue(app.staticTexts["Listening."].exists)
-    XCTAssertFalse(fallback.exists)
-    app.buttons["fixture.now.advance29"].tap()
-    XCTAssertFalse(fallback.exists, "29 seconds is below the fallback boundary")
-    app.buttons["fixture.now.advance1"].tap()
-    XCTAssertTrue(fallback.waitForExistence(timeout: 5))
-    XCTAssertTrue(app.staticTexts["Not found yet."].exists)
-    XCTAssertGreaterThanOrEqual(fallback.frame.height, 48)
-    app.buttons["fixture.now.add-candidate"].tap()
-    XCTAssertTrue(app.buttons["home.demo.join"].waitForExistence(timeout: 5))
-    XCTAssertFalse(fallback.exists, "a candidate cancels the empty-discovery interval")
-    app.buttons["fixture.now.remove-candidate"].tap()
-    app.buttons["fixture.now.advance29"].tap()
-    XCTAssertFalse(fallback.exists)
-    app.buttons["fixture.now.advance1"].tap()
-    XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+    let entry = app.buttons["home.enter-code"]
+    let promoted = app.staticTexts["Not found yet."]
+    entry.assertHittable()
+    XCTAssertEqual(app.buttons.matching(identifier: "home.enter-code").count, 1)
+    XCTAssertEqual(entry.label, "Enter event code")
+    XCTAssertGreaterThanOrEqual(entry.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(entry.frame.height, 44)
+    let compactWidth = entry.frame.width
+    entry.tap()
+    let sheet = app.navigationBars["Enter event code"]
+    sheet.buttons["Cancel"].assertHittable()
+    sheet.buttons["Cancel"].tap()
+    sheet.assertDisappears()
+    app.staticTexts["Listening."].assertExists()
+    advanceStandby("advance29")
+    XCTAssertEqual(entry.frame.width, compactWidth, accuracy: 1)
+    XCTAssertFalse(promoted.exists)
+    advanceStandby("advance1")
+    promoted.assertExists()
+    XCTAssertEqual(app.buttons.matching(identifier: "home.enter-code").count, 1)
+    XCTAssertEqual(entry.label, "Enter event code")
+    XCTAssertGreaterThan(entry.frame.width, compactWidth)
+    XCTAssertGreaterThanOrEqual(entry.frame.height, 48)
+    advanceStandby("add-candidate")
+    app.buttons["home.demo.join"].assertExists()
+    XCTAssertFalse(entry.exists, "a joinable candidate ends the empty-discovery interval")
+    advanceStandby("remove-candidate")
+    advanceStandby("advance29")
+    XCTAssertEqual(entry.frame.width, compactWidth, accuracy: 1)
+    XCTAssertFalse(promoted.exists)
+    advanceStandby("advance1")
+    promoted.assertExists()
     capture("now-fallback")
+  }
+
+  private func advanceStandby(_ action: String) {
+    let control = app.buttons["fixture.now." + action]
+    control.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+    control.tap()
   }
 
   func testLeavingNowAndBackgroundingRestartTheFallbackInterval() {
     launchHome(["-beid-now-standby-fixture"])
-    let fallback = app.buttons["home.enter-code"]
-    app.buttons["fixture.now.advance29"].tap()
+    let promoted = app.staticTexts["Not found yet."]
+    advanceStandby("advance29")
     app.tabButton("Records").tap()
     app.tabButton("Now").tap()
-    XCTAssertFalse(fallback.exists)
-    app.buttons["fixture.now.advance1"].tap()
-    XCTAssertFalse(fallback.exists, "time from the previous visible interval is discarded")
-    app.buttons["fixture.now.advance29"].tap()
-    XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+    app.buttons["home.enter-code"].assertExists()
+    advanceStandby("advance1")
+    XCTAssertFalse(promoted.exists, "time from the previous visible interval is discarded")
+    advanceStandby("advance29")
+    promoted.assertExists()
     XCUIDevice.shared.press(.home)
     app.activate()
-    XCTAssertTrue(app.staticTexts["home.listening"].waitForExistence(timeout: 5))
-    XCTAssertFalse(fallback.exists, "background discovery time must not show a fallback")
-    app.buttons["fixture.now.advance29"].tap()
-    XCTAssertFalse(fallback.exists)
-    app.buttons["fixture.now.advance1"].tap()
-    XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+    app.staticTexts["home.listening"].assertExists()
+    app.buttons["home.enter-code"].assertExists()
+    XCTAssertFalse(promoted.exists, "background discovery time must not promote code entry")
+    advanceStandby("advance29")
+    XCTAssertFalse(promoted.exists)
+    advanceStandby("advance1")
+    promoted.assertExists()
   }
 
   func testCaptureNotFoundShowsCodeActionWithoutFixtureControls() {

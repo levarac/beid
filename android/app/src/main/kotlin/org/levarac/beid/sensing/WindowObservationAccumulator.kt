@@ -189,6 +189,7 @@ internal class WindowObservationRuntimeOwner(
     private val checkpointRuntimeOwner: SessionCheckpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
     /** The process-wide owner passes the main-thread one. JVM tests have no main thread and leave it out. */
     private val windowCloseScheduler: WindowCloseScheduler? = null,
+    private val sendingEnabled: Boolean = BeidConfig.observationSendingEnabled,
 ) {
     private var activeRuntime: WindowObservationRuntime? = null
     private var activeFilesPath: String? = null
@@ -219,7 +220,7 @@ internal class WindowObservationRuntimeOwner(
         val observationDirectory = File(filesDir, "canonical-observations-v1")
         val submissionRecordStore = checkpointRuntimeOwner.submissionStore(SubmissionRecordStore.defaultFile(filesDir))
         val definitionSource = eventJoinRegistry?.let(::registryDefinitionSource)
-        val reportSending = ReportSending(ReportSending.defaultFile(filesDir))
+        val reportSending = ReportSending(ReportSending.defaultFile(filesDir), enabled = sendingEnabled)
         lateinit var drain: WindowObservationSubmissionDrain
         val accumulator = WindowObservationAccumulator(
             context = { contextState.value },
@@ -244,6 +245,7 @@ internal class WindowObservationRuntimeOwner(
             // `drain` is assigned below, before this lambda can ever run.
             onSubmissionEmitted = { submission, origin -> drain.receiveEmittedSubmission(submission, origin) },
             onWindowClosed = { drain.start() },
+            onDefinitionNeeded = { drain.requestDefinitions() },
             windowCloseScheduler = windowCloseScheduler,
         )
         val definitionRequests = definitionSource?.let {
@@ -307,7 +309,7 @@ internal class WindowObservationAccumulator(
      */
     private val submissionRecordStore: SubmissionRecordStore =
         SubmissionRecordStore(requireNotNull(observationDirectory.parentFile).resolve("submission-records-v1.json")),
-    /** Closed windows that wait for their definition. A sibling directory by default, as above. */
+    /** Closed windows waiting for a definition or a signature. A sibling directory by default, as above. */
     private val closedWindowStore: ClosedUnsignedWindowStore =
         ClosedUnsignedWindowStore(ClosedUnsignedWindowStore.defaultDirectory(requireNotNull(observationDirectory.parentFile))),
     private val newWindowId: () -> UUID = UUID::randomUUID,
@@ -330,6 +332,8 @@ internal class WindowObservationAccumulator(
      * [observe]. Without one, only a later window or [close] closes a window.
      */
     private val windowCloseScheduler: WindowCloseScheduler? = null,
+    /** A window without a ledger row still needs a definition before it can be signed. */
+    private val onDefinitionNeeded: () -> Unit = {},
 ) {
     private var ledger: UnsentWindowLedger = ledgerStore.load()?.ledger
         ?: requireNotNull(createUnsentWindowLedger(ledgerInstanceId()).ledger)
@@ -337,6 +341,7 @@ internal class WindowObservationAccumulator(
     private var rpids = linkedSetOf<String>()
     private var reporterRpid: String? = null
     private var openedWindowId: UUID? = null
+    private var openedWithoutLedgerRow = false
     private var openedContext: WindowObservationContext? = null
     private var openedReporterRpid: String? = null
 
@@ -365,7 +370,7 @@ internal class WindowObservationAccumulator(
     private var recordingProofId: UUID? = null
     private var recovered = false
 
-    /** Set when a write or the signing of this window failed: nothing more of it is written (beid#1114). */
+    /** Set when a write failed or the signature did not verify: nothing more of it is written (beid#1114). */
     private var windowGivenUp = false
 
     /**
@@ -389,22 +394,9 @@ internal class WindowObservationAccumulator(
      * Reads storage left by a previous process and reconciles it. **Call this
      * off the main thread, and never from a constructor.**
      *
-     * It used to run from this class's `init`, which reached the filesystem
-     * and — once beid#372 added evidence recovery — the event signing key,
-     * during `EventJoinCoordinator` construction during Activity setup.
-     * Constructor-time I/O was already there and its failures are transient
-     * or data-shaped, so a relaunch clears them. A hardware-backed signing
-     * key is different in kind: it can refuse with a user-not-authenticated
-     * or permanently-invalidated condition that PERSISTS across launches,
-     * cannot be prompted for because no UI exists yet, and is triggered by a
-     * durable draft that is still on disk every single time. That is not a
-     * crash the next launch clears; it is a boot loop escapable only by
-     * wiping app data.
-     *
-     * Making the recovery an explicit call the caller schedules is what
-     * removes that surface, rather than catching harder inside it. The catch
-     * inside [restoreDurableDraftEvidence] stays, because a draft that cannot
-     * be signed must still be set aside rather than retried forever.
+     * Recovery runs off the main thread. A failed key read or signing
+     * attempt leaves a closed window for the next pass. A known mismatch
+     * with the opening key still disqualifies the draft.
      *
      * Safe to call more than once; the work happens on the first call only.
      */
@@ -419,7 +411,12 @@ internal class WindowObservationAccumulator(
         // about.
         restoreDurableDraftEvidence()
         removeClosedWindowsWithArtifact()
-        reconcileDurableArtifactsAfterRelaunch()
+        try {
+            reconcileDurableArtifactsAfterRelaunch()
+        } catch (error: LedgerFullException) {
+            // Keep the last durable snapshot and every signed file for a later launch.
+            writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, error)
+        }
     }
 
     @Synchronized
@@ -570,6 +567,7 @@ internal class WindowObservationAccumulator(
         windowGivenUp = true
         draftStored = false
         openedWindowId = null
+        openedWithoutLedgerRow = false
         openedContext = null
         openedReporterRpid = null
         openedSigningPublicKeyHex = null
@@ -605,10 +603,16 @@ internal class WindowObservationAccumulator(
         val id = newWindowId()
         val prepared = preparedObservation(id, openingContext, openingReporter, rpids, openingPublicKeyHex)
         if (prepared == null) return false
-        val rowOpened = writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
-            apply(openUnsentWindow(ledger, id.toString().lowercase()))
+        // Keep the draft, submission metadata and signed file even when a row
+        // cannot fit. Relaunch reconciliation already handles signed files
+        // without a row. Never signal a durable close for such a file.
+        val opening = openUnsentWindow(ledger, id.toString().lowercase())
+        openedWithoutLedgerRow = opening.errorCode == LEDGER_FULL
+        if (openedWithoutLedgerRow) {
+            writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, LedgerFullException())
+        } else if (!writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) { apply(opening) }) {
+            return false
         }
-        if (!rowOpened) return false
         openedWindowId = id
         openedContext = openingContext
         openedReporterRpid = openingReporter
@@ -754,7 +758,7 @@ internal class WindowObservationAccumulator(
                 prepared.signatureStructure.toByteArray(),
             )
         } catch (_: Exception) {
-            return giveUpUnsignedWindow()
+            return keepClosedWindowUnsigned(observedAt)
         }
         // Shared's own type for a signature that does not verify, which is
         // also what a key that changed since the opening leads to. Anything
@@ -778,7 +782,7 @@ internal class WindowObservationAccumulator(
         // nothing, because `restoreDurableDraftEvidence` already discards a
         // draft whose window has a durable artifact rather than signing it
         // again.
-        val rowClosed = observationStored && writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
+        val rowClosed = observationStored && !openedWithoutLedgerRow && writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
             apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
         }
         clearCurrentWindow()
@@ -796,8 +800,8 @@ internal class WindowObservationAccumulator(
     }
 
     /**
-     * Stores the window with its closing time instead of signing it, and has
-     * the definition asked for. Its ledger row stays open, so it is neither
+     * Stores the window with its first closing time for the next signing
+     * pass. Any existing ledger row stays open, so it is neither
      * sent nor counted as waiting. If the window cannot be stored, it is
      * given up as after any other failed write.
      */
@@ -810,9 +814,12 @@ internal class WindowObservationAccumulator(
             )
         }
         // The draft goes only after the closed window is on the disk.
+        val missingRow = openedWithoutLedgerRow
         clearCurrentWindow()
-        if (kept) onWindowClosed()
-        if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=waits_for_definition stored=$kept")
+        if (kept) {
+            if (missingRow) onDefinitionNeeded() else onWindowClosed()
+        }
+        if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=closed_unsigned stored=$kept")
         return true
     }
 
@@ -917,7 +924,10 @@ internal class WindowObservationAccumulator(
         val storedDigest = durableArtifactDigestFor(draft.windowId)
         if (storedDigest != null) return finishClosedWindow(draft.windowId, storedDigest)
 
-        val definition = knownDefinition(draft.eventIdHex, observedAt, draft.eventDefinitionDigestHex)
+        // A failed signature can leave the covering definition and its operator
+        // on disk. A fresh process has no in-memory definitions yet.
+        val recorded = recordedDefinition(draft.windowId)?.takeIf { it.covers(observedAt) }
+        val definition = recorded ?: knownDefinition(draft.eventIdHex, observedAt, draft.eventDefinitionDigestHex)
         if (definition == null) {
             val now = windowObservedAtEpochSeconds(nowEpochSeconds())
             if (!isDefinitionQuestionDue(observedAt, lastQuestionEndedAt[draft.windowId], now)) {
@@ -939,7 +949,11 @@ internal class WindowObservationAccumulator(
         val prepared = preparedObservation(draft, definition.digestHex, observedAt, observerHex)
             ?: return neverSign(window, "not_signable")
         // Before the signature, so that a failed write costs no second one.
-        if (!recordDefinitionForSigning(draft.windowId, draft.eventIdHex, definition)) return ClosedWindowStep.Kept
+        // A definition read from disk has no operator attached. Rewriting
+        // its record would erase the operator already stored there.
+        if (recorded == null && !recordDefinitionForSigning(draft.windowId, draft.eventIdHex, definition)) {
+            return ClosedWindowStep.Kept
+        }
         val signature = try {
             cryptography.signWindowReport(draft.eventCode, prepared.signatureStructure.toByteArray())
         } catch (_: Exception) {
@@ -1042,6 +1056,7 @@ internal class WindowObservationAccumulator(
         rpids.clear()
         reporterRpid = null
         openedWindowId = null
+        openedWithoutLedgerRow = false
         openedContext = null
         openedReporterRpid = null
         openedSigningPublicKeyHex = null
@@ -1062,6 +1077,7 @@ internal class WindowObservationAccumulator(
      * the way [beginNextSubmissionAttempt] can prove its own is.
      */
     private fun apply(transition: UnsentWindowLedgerTransition) {
+        if (transition.errorCode == LEDGER_FULL) throw LedgerFullException()
         check(transition.isSuccess) { "Shared ledger rejected transition: ${transition.errorCode}" }
         if (!transition.changed) {
             ledger = transition.ledger
@@ -1163,7 +1179,6 @@ internal class WindowObservationAccumulator(
         unsavedSubmissionResult = null
         return try {
             val transition = result(ledger)
-            if (transition.errorCode == LEDGER_FULL) throw LedgerFullException()
             apply(transition)
             true
         } catch (error: IOException) {
@@ -1352,16 +1367,9 @@ internal class WindowObservationAccumulator(
      * window. Every input that describes *what was observed* is restored
      * exactly.
      *
-     * A draft that decodes but cannot produce a signed observation — because
-     * it is ineligible, because the event signing key is no longer available,
-     * or because the key is not provably the one the window was opened under
-     * (beid#1117) — is quarantined rather than deleted or retried: it is
-     * evidence that something was lost, and the next window must not inherit
-     * it. A draft left in place instead would be overwritten by that window.
-     * The ledger row of a quarantined draft has no observation either, so
-     * [reconcileDurableArtifactsAfterRelaunch] drops it and it holds up no
-     * later window. Quarantining is also what keeps a stale draft from being
-     * able to stop the app from starting at all; see the comment at the catch.
+     * Ineligible evidence and a missing or mismatched opening key are
+     * quarantined. A temporary failure to use the key preserves the same
+     * evidence and closing time as a missing definition (beid#1208).
      */
     private fun restoreDurableDraftEvidence() {
         val draft = draftStore.load() ?: return
@@ -1414,53 +1422,39 @@ internal class WindowObservationAccumulator(
         }
         val observedAt = windowObservedAtEpochSeconds(nowEpochSeconds())
         val definition = recordedDefinition(draft.windowId)?.takeIf { it.covers(observedAt) }
-        // Both the preparation and the signing reach the event signing key,
-        // and this runs inside a constructor — so a key that is gone would
-        // otherwise take the whole app down at launch rather than costing one
-        // window. A draft outlives its process by design; the key need not,
-        // since the user may have left the event, or the Keystore entry may
-        // have been invalidated by a lock-screen change. Barnard ships as a
-        // binary dependency with no sources here, so what it does for an
-        // absent key cannot be read — which is exactly why this is caught
-        // unconditionally rather than for the one exception type that seemed
-        // likely.
-        //
-        // The disk writes below are deliberately OUTSIDE this: a failed write
-        // is transient, and quarantining a draft for it would destroy
-        // recoverable evidence over a full disk. Leaving the draft in place
-        // lets the next launch try again.
-        //
-        // The signature below is verified against the compared key, so a key
-        // that changes between the comparison and the signing is caught too.
-        var signed: SignedObservationV1? = null
-        val usable = try {
-            val observerHex = cryptography.unchangedEventSigningPublicKeyHex(draft.eventCode, draft.eventSigningPublicKeyHex)
-            val prepared = observerHex?.let {
-                preparedObservation(
-                    draft = draft,
-                    definitionDigestHex = definition?.digestHex ?: draft.eventDefinitionDigestHex,
-                    observedAtEpochSeconds = observedAt,
-                    observerHex = it,
-                )
-            }
-            if (prepared != null && definition != null) {
-                val signature = cryptography.signWindowReport(
-                    draft.eventCode,
-                    prepared.signatureStructure.toByteArray(),
-                )
-                signed = prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
-            }
-            prepared != null
+        val closed = createClosedUnsignedWindow(draft, observedAt) ?: return draftStore.quarantineUnusable()
+
+        // Only a durable closed window may take the place of this draft.
+        fun defer() {
+            closedWindowStore.persist(closed)
+            draftStore.clear()
+        }
+
+        // Barnard declares no specific exception for an unavailable key.
+        // Keep storage writes outside these catches so an I/O failure leaves
+        // the draft in place for the next launch.
+        val observerHex = try {
+            cryptography.unchangedEventSigningPublicKeyHex(draft.eventCode, draft.eventSigningPublicKeyHex)
         } catch (_: Exception) {
-            false
+            return defer()
+        } ?: return draftStore.quarantineUnusable()
+        val prepared = preparedObservation(
+            draft, definition?.digestHex ?: draft.eventDefinitionDigestHex, observedAt, observerHex,
+        ) ?: return draftStore.quarantineUnusable()
+        if (definition == null) return defer()
+
+        val signature = try {
+            cryptography.signWindowReport(draft.eventCode, prepared.signatureStructure.toByteArray())
+        } catch (_: Exception) {
+            return defer()
         }
-        val closed = createClosedUnsignedWindow(draft, observedAt)
-        if (!usable || closed == null) {
-            if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_recovery outcome=draft_set_aside")
-            draftStore.quarantineUnusable()
-            return
+        val signed = try {
+            prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
+        } catch (_: InvalidObservationSignatureException) {
+            // The key may have changed between the comparison and signing.
+            return draftStore.quarantineUnusable()
         }
-        if (signed != null) persistSigned(draft.windowId, signed) else closedWindowStore.persist(closed)
+        persistSigned(draft.windowId, signed)
         draftStore.clear()
     }
 
@@ -1498,6 +1492,7 @@ internal class WindowObservationAccumulator(
 
     private fun reconcileDurableArtifactsAfterRelaunch() {
         val recoveryInput = createUnsentWindowObservationRecoveryInput()
+        var previousWindowId: String? = null
         observationDirectory.listFiles().orEmpty()
             .filter { it.isFile && it.extension == "cose" }
             .sortedBy { it.name }
@@ -1510,9 +1505,15 @@ internal class WindowObservationAccumulator(
                 check(restored.observationDigest.toByteArray().toHex() == expectedDigest) {
                     "Durable observation digest mismatch: ${artifact.name}"
                 }
-                check(addPersistedUnsentWindowObservationForRecovery(recoveryInput, windowId, expectedDigest)) {
-                    "Invalid durable observation recovery input: ${artifact.name}"
+                if (!addPersistedUnsentWindowObservationForRecovery(recoveryInput, windowId, expectedDigest)) {
+                    // Names are validated and sorted by UUID. A rejected new UUID
+                    // means the recovery input itself is full. Never reconcile a prefix.
+                    check(previousWindowId != windowId) {
+                        "Conflicting durable observation recovery input: ${artifact.name}"
+                    }
+                    throw LedgerFullException()
                 }
+                previousWindowId = windowId
             }
         apply(reconcileUnsentWindowLedgerAfterRelaunch(ledger, recoveryInput))
     }

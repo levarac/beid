@@ -248,12 +248,18 @@ final class AppCoordinator: ObservableObject {
   /// joins an event. While true, Now never restarts nearby-event discovery,
   /// across foreground/background and tab changes (beid#892).
   @Published private(set) var homeDiscoveryHeldAfterStop = false {
-    didSet { if !homeDiscoveryHeldAfterStop { stoppedSessionRecordID = nil } }
+    didSet {
+      if !homeDiscoveryHeldAfterStop {
+        stoppedSessionRecordID = nil
+        periodEndedWithoutRecord = false
+      }
+    }
   }
   /// The durable Record the explicit Stop left behind, whether or not it was
   /// signed. Now uses it to tell a saved Record from no Record; the sealed
   /// screen still depends on `sealedSnapshot` alone.
   @Published private(set) var stoppedSessionRecordID: UUID?
+  @Published private(set) var periodEndedWithoutRecord = false
   @Published private(set) var nowEventRegistration: HomeEventRegistration?
   #if DEBUG
   @Published private(set) var homeStandbyFixtureTime: TimeInterval = 0
@@ -533,6 +539,9 @@ final class AppCoordinator: ObservableObject {
       seedPendingRecordForUITesting()
       seedEventDetailFrameForUITesting()
     }
+    self.sensingCoordinator.onRecordingPeriodEnded = { [weak self] in
+      self?.endRegisteredSession()
+    }
     self.sensingCoordinator.onProofCollected = { [weak self] proof in
       self?.proofStore.add(proof)
     }
@@ -607,6 +616,11 @@ final class AppCoordinator: ObservableObject {
     guard isEvents || isEmpty || isClock else { return }
 
     walletAddress = "0x7aF3c2D451eA0B7684f6A23D87c9e910f13b9E2b"
+    let periodEnded = arguments.contains("-beid-period-ended")
+    if isEmpty, periodEnded {
+      homeDiscoveryHeldAfterStop = true
+      periodEndedWithoutRecord = true
+    }
     guard !isEmpty else { return }
     proofStore.add(Proof(
       eventName: "DeFi Summit Singapore", date: Date(timeIntervalSince1970: 1_726_315_200),
@@ -638,8 +652,10 @@ final class AppCoordinator: ObservableObject {
           recordID: record.id,
           event: EventSession(id: "ACTIVE-EVENT", name: record.eventName, venue: nil),
           aggregate: nil, detectedDeviceCount: record.peersVerified,
-          firstSightingAt: nil, sealedAt: record.date, isDemo: true
+          firstSightingAt: periodEnded ? record.date.addingTimeInterval(-3_840) : nil,
+          sealedAt: record.date, isDemo: true, periodEnded: periodEnded
         )
+        if periodEnded { scanPresented = true }
       } else {
         sensingCoordinator.injectHomeRecordingForUITesting()
       }
@@ -1617,9 +1633,26 @@ final class AppCoordinator: ObservableObject {
     }
   }
 
+  private func endRegisteredSession() {
+    stopConfirmSnapshot = nil
+    selectedHomeTab = .now
+    switch sensingCoordinator.phase {
+    case .idle, .sensing:
+      resetAndDismissScan()
+      periodEndedWithoutRecord = true
+    case .eventFound(let event), .recording(let event, _), .signalLost(let event, _):
+      scanPresented = true
+      finalizeStop(
+        SensingStopConfirmSnapshot(proofID: sensingCoordinator.currentProofID, event: event),
+        periodEnded: true
+      )
+    }
+  }
+
   /// Returning with Back never calls this method. Only an explicit stop
   /// requests confirmation for the current participation.
   func requestScanClose() {
+    guard sensingCoordinator.prepareForManualStop() else { return }
     guard sealedSnapshot == nil,
       stopConfirmSnapshot == nil, stopOutcome == nil else { return }
     sensingCoordinator.recordDiagnostic(.lifecycle(.stopRequested))
@@ -1628,6 +1661,7 @@ final class AppCoordinator: ObservableObject {
     case .eventFound(let currentEvent), .recording(let currentEvent, _), .signalLost(let currentEvent, _):
       event = currentEvent
     case .idle, .sensing:
+      // With no detection at the tap, Stop is final. Radio shutdown must not create an unseen Record.
       resetAndDismissScan()
       return
     }
@@ -1652,6 +1686,11 @@ final class AppCoordinator: ObservableObject {
   func confirmStopSensing() {
     guard let snapshot = stopConfirmSnapshot else { return }
     stopConfirmSnapshot = nil
+    guard sensingCoordinator.prepareForManualStop() else { return }
+    finalizeStop(snapshot, periodEnded: false)
+  }
+
+  private func finalizeStop(_ snapshot: SensingStopConfirmSnapshot, periodEnded: Bool) {
     let event: EventSession
     switch sensingCoordinator.phase {
     case .eventFound(let currentEvent), .recording(let currentEvent, _), .signalLost(let currentEvent, _):
@@ -1663,13 +1702,15 @@ final class AppCoordinator: ObservableObject {
       return
     }
     guard event.sessionID == snapshot.event.sessionID else { return }
+    if let expectedID = snapshot.proofID, sensingCoordinator.currentProofID != expectedID { return }
+    if !periodEnded, !sensingCoordinator.stopRadioForConfirmedStop() { return }
     let proofID = sensingCoordinator.currentProofID
-    if let expectedID = snapshot.proofID, proofID != expectedID { return }
     sensingCoordinator.recordDiagnostic(.lifecycle(.stopConfirmed))
     let aggregate = sensingCoordinator.sessionAggregate
     let detectedDeviceCount = sensingCoordinator.devicesVerified
-    let firstSightingAt = sensingCoordinator.firstSightingAt
-    let sealedAt = sensingCoordinator.sensingPresentationNow(Date())
+    let span = sensingCoordinator.detectionSpan
+    let firstSightingAt = span.map { Date(timeIntervalSince1970: $0.first) }
+    let sealedAt = span.map { Date(timeIntervalSince1970: $0.last) }
     let isDemo = sensingCoordinator.demoWindowBarsIndex != nil
     let demoBarsFirstSightingAt = sensingCoordinator.demoBarsFirstSightingAt
     homeDiscoveryHeldAfterStop = true
@@ -1705,7 +1746,8 @@ final class AppCoordinator: ObservableObject {
       firstSightingAt: firstSightingAt,
       sealedAt: sealedAt,
       isDemo: isDemo,
-      demoBarsFirstSightingAt: demoBarsFirstSightingAt
+      demoBarsFirstSightingAt: demoBarsFirstSightingAt,
+      periodEnded: periodEnded
     )
   }
 

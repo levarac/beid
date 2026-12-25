@@ -14,7 +14,7 @@ public enum class HomeStandbyIntervalAction {
 
 /**
  * Seconds of uninterrupted listening on Home, with nothing joinable, before
- * code entry is offered. This is product timing and nothing on the wire
+ * code entry becomes the primary action. This is product timing and nothing on the wire
  * depends on it.
  */
 private const val HOME_CODE_ENTRY_DELAY_SECONDS: Double = 30.0
@@ -37,12 +37,22 @@ public fun homeStandbyIntervalAction(
     else -> HomeStandbyIntervalAction.START
 }
 
+/** Presentation of the single manual entry action on Now. */
+public enum class HomeStandbyCodeEntryStyle { HIDDEN, COMPACT, PRIMARY }
+
 /**
- * Whether Home offers code entry after [elapsedSeconds] of the current
- * interval. A host that is not listening never offers it.
- *
- * The input is elapsed time, never a clock reading. Each host owns its uptime
- * clock, the stored start and the subtraction, including the clamp at zero.
+ * While listening with nothing joinable, show the action immediately and
+ * promote it at 30 seconds. The host supplies elapsed uptime in seconds.
  */
+public fun homeStandbyCodeEntryStyle(
+    isListening: Boolean,
+    elapsedSeconds: Double,
+): HomeStandbyCodeEntryStyle = when {
+    !isListening -> HomeStandbyCodeEntryStyle.HIDDEN
+    elapsedSeconds >= HOME_CODE_ENTRY_DELAY_SECONDS -> HomeStandbyCodeEntryStyle.PRIMARY
+    else -> HomeStandbyCodeEntryStyle.COMPACT
+}
+
+/** Android still shows only the primary action. */
 public fun homeStandbyOffersCodeEntry(isListening: Boolean, elapsedSeconds: Double): Boolean =
-    isListening && elapsedSeconds >= HOME_CODE_ENTRY_DELAY_SECONDS
+    homeStandbyCodeEntryStyle(isListening, elapsedSeconds) == HomeStandbyCodeEntryStyle.PRIMARY

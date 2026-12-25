@@ -1,6 +1,8 @@
 package org.levarac.beid.sensing
 
+import java.io.File
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -16,6 +18,95 @@ import org.levarac.beid.persistence.WindowObservationDraftStore
 import org.levarac.parallax.submission.restoreStoredObservation
 
 class WindowObservationAccumulatorTest {
+    @Test
+    fun capacityAtOpenKeepsTheObservationAcrossRelaunch() = checkCapacity(Long.MAX_VALUE - 1)
+
+    @Test
+    fun capacityAtCloseKeepsTheObservationAcrossRelaunch() = checkCapacity(Long.MAX_VALUE - 2)
+
+    // The last legal revision triggers the same capacity rejection as an 8 MiB snapshot.
+    private fun checkCapacity(revision: Long) {
+        val directory = Files.createTempDirectory("window-capacity").toFile()
+        val ledgerFile = directory.resolve("ledger.snapshot")
+        val observations = directory.resolve("observations")
+        writeLedger(ledgerFile, revision)
+        var now = 1_800_000_000.75
+        val signer = object : FakeSensingCryptography(eventSigningPublicKeyResult = PUBLIC_KEY.hexBytes()) {
+            override fun signWindowReport(eventCode: String, bytes: ByteArray): SensingRecoverableSignature {
+                val (r, s) = TestSecp256k1.sign(MessageDigest.getInstance("SHA-256").digest(bytes), 1)
+                return SensingRecoverableSignature(r, s, 0)
+            }
+        }
+        fun launch() = WindowObservationAccumulator(
+            context = { VECTOR_CONTEXT }, cryptography = signer,
+            ledgerStore = UnsentWindowLedgerStore(ledgerFile),
+            draftStore = WindowObservationDraftStore(directory.resolve("draft.snapshot")),
+            observationDirectory = observations, nowEpochSeconds = { now },
+            newWindowId = sequenceIds(), onWindowClosed = { error("No durable ledger close") },
+        )
+        val beforeOpen = ledgerFile.readBytes()
+        val writer = launch()
+        writer.observe(6_000_000, RPID_ONE, REPORTER_RPID, recording = true)
+        writer.observe(6_000_000, RPID_TWO, REPORTER_RPID, recording = true)
+        val beforeClose = ledgerFile.readBytes()
+        // The open case must leave the revision alone. The close case must use the last one.
+        assertEquals("revision\t${Long.MAX_VALUE - 1}", beforeClose.decodeToString().lineSequence().elementAt(1))
+        if (revision == Long.MAX_VALUE - 1) assertContentEquals(beforeOpen, beforeClose)
+        // Cross a boundary on the same recorder after the first refusal.
+        now += 300
+        writer.observe(6_000_001, RPID_TWO, REPORTER_RPID, recording = true)
+        assertContentEquals(beforeClose, ledgerFile.readBytes())
+        val first = observations.listFiles().orEmpty().single()
+        val firstBytes = first.readBytes()
+        assertNotNull(restoreStoredObservation(firstBytes.toHex()))
+
+        writer.close()
+        assertContentEquals(beforeClose, ledgerFile.readBytes())
+        val second = observations.listFiles().orEmpty().single { it != first }
+        val secondBytes = second.readBytes()
+        assertNotNull(restoreStoredObservation(secondBytes.toHex()))
+        assertContentEquals(firstBytes, first.readBytes())
+
+        launch().recoverAfterRelaunch()
+        assertContentEquals(beforeClose, ledgerFile.readBytes())
+        assertEquals(setOf(first, second), observations.listFiles().orEmpty().toSet())
+        assertContentEquals(firstBytes, first.readBytes())
+        assertContentEquals(secondBytes, second.readBytes())
+    }
+
+    private fun writeLedger(ledgerFile: File, revision: Long) {
+        val empty = assertNotNull(createUnsentWindowLedger("000102030405060708090a0b0c0d0e0f").ledger)
+        ledgerFile.writeText(
+            org.levarac.beid.shared.report.encodeUnsentWindowLedgerSnapshot(empty)
+                .replace("revision\t0\n", "revision\t$revision\n"),
+        )
+    }
+
+    @Test
+    fun aWindowWithoutARowAsksForItsDefinitionWithoutStartingSubmission() {
+        val directory = Files.createTempDirectory("capacity-without-definition").toFile()
+        val ledgerFile = directory.resolve("ledger.snapshot")
+        writeLedger(ledgerFile, Long.MAX_VALUE - 1)
+        val before = ledgerFile.readBytes()
+        val context = VECTOR_CONTEXT.copy(definitionPeriod = 1_700_000_000L..1_800_000_000L)
+        var now = 1_800_000_000.0
+        var questions = 0
+        val writer = WindowObservationAccumulator(
+            context = { context }, cryptography = VectorCryptography(),
+            ledgerStore = UnsentWindowLedgerStore(ledgerFile),
+            draftStore = WindowObservationDraftStore(directory.resolve("draft.snapshot")),
+            observationDirectory = directory.resolve("observations"), nowEpochSeconds = { now },
+            newWindowId = sequenceIds(), onWindowClosed = { error("No durable ledger close") },
+            onDefinitionNeeded = { questions++ },
+        )
+        writer.observe(6_000_000, RPID_ONE, REPORTER_RPID, recording = true)
+        now += 1
+        writer.close()
+        assertEquals(1, questions)
+        assertEquals(listOf(WINDOW_ID), writer.closedUnsignedWindowIds())
+        assertContentEquals(before, ledgerFile.readBytes())
+    }
+
     @Test
     fun boundaryClosesSignsAndDurablyWritesWithoutAUiObserver() {
         val directory = Files.createTempDirectory("window-accumulator").toFile()

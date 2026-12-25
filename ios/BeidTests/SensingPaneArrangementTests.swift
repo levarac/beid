@@ -181,7 +181,7 @@ final class SensingPanelSizeTests: XCTestCase {
     }
     func metrics(_ values: String...) -> SensingMetricsView {
       SensingMetricsView(
-        items: values.map { SensingMetric(value: $0, label: $0) },
+        items: values.map { SensingMetric(value: $0, label: LocalizedStringResource(stringLiteral: $0)) },
         numberStyle: large.numberStyle, keepsNumbersOnOneLine: true
       )
     }

@@ -272,7 +272,10 @@ struct EventCodeEntryView: View {
       }
       .frame(minHeight: DS.Size.minHitTarget)
 
-      TextField("Event code", text: $code, prompt: Text("eventCode.input.placeholder"))
+      TextField(
+        "Event code", text: $code,
+        prompt: Text("eventCode.input.placeholder").foregroundStyle(DS.Color.textSecondary)
+      )
         .beidTextStyle(DS.Font.Library.displayAddress34)
         .foregroundStyle(DS.Color.textPrimary)
         .textInputAutocapitalization(.characters)

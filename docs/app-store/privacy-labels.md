@@ -66,7 +66,7 @@ Google Play は Android（v1.2）の範囲で、[Data safety 回答案](../googl
 ## 公開ポリシーと API の利用理由
 
 - Privacy Policy URL は [アプリ内のリンク](https://levarac.org/privacy)と同じ（`RootView.swift:186`、`AccountSheetView.swift:42`）。Privacy Choices URL はない。
-- マニフェストの required-reason API は UserDefaults（CA92.1。`ReportSubmissionRuntime.swift:554`、`AppCoordinator.swift:316`）、system boot time（35F9.1。`AppCoordinator.swift:1355`、`ClockPreflightController.swift:82`）、file timestamp（C617.1）。file timestamp を呼ぶ処理はアプリのソースに見つからなかった。宣言は残す（未使用の宣言で審査は落ちない）が、根拠は未確認。
+- マニフェストの required-reason API は UserDefaults（CA92.1。`ReportSubmissionRuntime.swift:554`、`AppCoordinator.swift:316`）、system boot time（35F9.1。`AppCoordinator.swift:1355`、`ClockPreflightController.swift:82`）、file timestamp（C617.1）。file timestamp は、旧形式の診断設定を復元する時に予約ファイルの作成日時を読むために使う（`ios/Beid/Support/DiagnosticsQueue.swift:204-214`）。
 
 ## 調査対象と限界
 
@@ -149,7 +149,7 @@ RPID は端末同士が交換する仮名で、アドレス帳を読むもので
 ### O2
 
 **operator へ送った観測は公開の読み取り経路でそのまま出る。** `operator/src/http-handler.ts:920-924` の `isPublicOperatorRead` が `/health`、`/artifacts/*`、`/v1/*`（POST の `/v1/observations` を除く）を公開の読み取りとし、`:626-636` が CORS を `*` にする。`:865-903` の `/v1/events/:context/verification` は署名済みの観測のバイト列（`signedObservation`）を返す。利用者の認証は無い。形は `operator/docs/verification-envelope.md`。
-返すのは anchor 済みの範囲に限る（同文書）ので、受理した観測がすべて今すぐ公開されるとは限らない。
+検証用の経路が返すのは anchor 済みの範囲に限る（同文書）。封印済みの束は、検証できない時も別の経路からダウンロードできる（対応表の P1 と P3）。受理した観測がすべて今すぐ公開されるとは限らない。
 ブラウザの検証ページ（`operator/src/workers-entry.ts:565-566`、ソースは `verifier-web/src/main.ts:11-27`）は、再計算した関係の数（`tally.count`）と関係の一覧を出す。最小人数の制限は parallax のコードに無い。
 
 ### O3

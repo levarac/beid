@@ -331,10 +331,11 @@ private struct NowHomeView: View {
         clockInstructionsForNetwork = stateKey != "overTolerance"
         showsClockInstructions = true
       }
-      let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
+      let codeStyle = coordinator.homeStandby.codeEntryStyle(at: coordinator.homeStandbyNow)
+      let prominent = codeStyle == .PRIMARY
       let hasJoinable = nearby.cards.contains { $0.joinActionEventCodeHashHex != nil }
       stateHeading(
-        offersCode
+        prominent
           ? "Not found yet."
           : (hasJoinable
             ? "Event found."
@@ -343,7 +344,7 @@ private struct NowHomeView: View {
       if coordinator.homeBluetoothIsOff {
         bluetoothWarning
       } else if !hasJoinable {
-        listeningStrip
+        listeningStrip(prominent: prominent)
       }
       if coordinator.homeHasDemoCandidate {
         instructionTile(
@@ -352,15 +353,18 @@ private struct NowHomeView: View {
         )
         demoCandidate
       } else {
-        if offersCode {
+        if prominent {
           instructionTile(title: "At the venue with a code? Enter it here.", body: "Otherwise, head to the venue and keep the app open.")
-          codeEntryButton
+          codeEntryButton(prominent: true)
         } else if hasJoinable {
           Text("Choose your event to join.").beidTextStyle(DS.Font.Library.title19)
         } else if coordinator.homeBluetoothIsOff {
           Text("Keep the app open and head to the venue.").beidTextStyle(DS.Font.Library.title19)
         } else {
           instructionTile(title: "Keep the app open and head to the venue.", body: "beid listens for nearby events over Bluetooth. Tap Join when your event appears.")
+          if codeStyle == .COMPACT {
+            codeEntryButton(prominent: false)
+          }
         }
         if !nearby.cards.isEmpty { nearbyCards }
       }
@@ -369,7 +373,7 @@ private struct NowHomeView: View {
           .beidTextStyle(DS.Font.Library.body13)
           .foregroundStyle(DS.Color.textSecondary)
       }
-      if !coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
+      if !prominent
         && !nearby.cards.contains(where: { $0.joinActionEventCodeHashHex != nil }) {
         BeidTextControl("HOW SENSING WORKS", glyph: .trailing("→", announcing: "How sensing works")) {
           showAboutSensing = true
@@ -385,19 +389,23 @@ private struct NowHomeView: View {
     .foregroundStyle(DS.Color.textPrimary)
   }
 
-  private var codeEntryButton: some View {
-    BeidPrimaryButton("Enter event code") {
-      coordinator.homeEventCodeSheetPresented = true
+  private func codeEntryButton(prominent: Bool) -> some View {
+    let openSheet = { coordinator.homeEventCodeSheetPresented = true }
+    return Group {
+      if prominent {
+        BeidPrimaryButton("Enter event code", action: openSheet)
+      } else {
+        BeidTextControl("Enter event code", accessibilityLabel: "Enter event code", action: openSheet)
+      }
     }
     .accessibilityIdentifier("home.enter-code")
   }
 
-  private var listeningStrip: some View {
-    let offersCode = coordinator.homeStandby.offersCodeEntry(at: coordinator.homeStandbyNow)
-    let state: NowStateCard = offersCode ? .notFoundYet : .listening
-    let symbol = Image(systemName: offersCode ? "magnifyingglass" : "dot.radiowaves.left.and.right")
+  private func listeningStrip(prominent: Bool) -> some View {
+    let state: NowStateCard = prominent ? .notFoundYet : .listening
+    let symbol = Image(systemName: prominent ? "magnifyingglass" : "dot.radiowaves.left.and.right")
       .accessibilityHidden(true)
-    let status = Text(offersCode ? "STILL LISTENING" : "LISTENING FOR EVENTS NEARBY")
+    let status = Text(prominent ? "STILL LISTENING" : "LISTENING FOR EVENTS NEARBY")
       .beidTextStyle(DS.Font.Library.labelMono10)
       .accessibilityIdentifier("home.listening")
     let elapsed = coordinator.homeStandby.elapsed(at: coordinator.homeStandbyNow)
@@ -683,6 +691,11 @@ private struct NowHomeView: View {
           .beidTextStyle(headingStyle)
           .accessibilityAddTraits(.isHeader)
           .accessibilityIdentifier("home.stopped.title")
+        if coordinator.periodEndedWithoutRecord {
+          Text("sensing.period.ended")
+            .beidTextStyle(DS.Font.Library.body15)
+            .foregroundStyle(secondary)
+        }
         if let recordID = coordinator.stoppedSessionRecordID,
           let record = coordinator.proofStore.proof(withId: recordID) {
           Text("home.stopped.body.record", comment: "Now after Stop when a Record was saved. A Record is kept in the Records tab on this device.")
