@@ -133,12 +133,34 @@ final class ClockPreflightTests: XCTestCase {
     )
   }
 
-  func testUndeterminableClockExplainsWhyToCheckTheConnection() {
+  /// The app shows the key when it cannot find a text, so check the words too.
+  func testNoticeWordsComeFromTheSharedCatalog() {
+    XCTAssertEqual(
+      ClockPreflightPresentation.forStateKey("overTolerance")?.title, .SharedTexts.clockPreflightOverTitle
+    )
+    XCTAssertEqual(
+      ClockPreflightPresentation.forStateKey("undeterminable")?.title,
+      .SharedTexts.clockPreflightUndeterminableTitle
+    )
     XCTAssertEqual(
       ClockPreflightPresentation.forStateKey("undeterminable")?.message,
-      LocalizedStringKey(
-        "beid couldn't compare the clock with the network, so event times can't be trusted yet. Check your connection, then try again."
-      )
+      .SharedTexts.clockPreflightUndeterminableBody
+    )
+    XCTAssertEqual(
+      ClockPreflightPresentation.forStateKey("overTolerance").map { String(localized: $0.title) },
+      "This device's clock is off"
+    )
+    XCTAssertEqual(
+      ClockPreflightPresentation.forStateKey("undeterminable").map { String(localized: $0.title) },
+      "Couldn't check this device's clock"
+    )
+    XCTAssertEqual(String(localized: .SharedTexts.clockPreflightRetry), "Check again")
+  }
+
+  func testUndeterminableClockExplainsWhyToCheckTheConnection() {
+    XCTAssertEqual(
+      ClockPreflightPresentation.forStateKey("undeterminable").map { String(localized: $0.message) },
+      "beid couldn't compare the clock with the network, so event times can't be trusted yet. Check your connection, then try again."
     )
   }
 
