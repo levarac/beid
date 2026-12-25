@@ -37,7 +37,7 @@ final class SensingGravityFieldTests: XCTestCase {
   }
 
   func testThirtySecondsGiveThreeRingsAndOneLineOfDots() {
-    let field = picture(of: arrival(hearing: ["a": Array(1...29)]), at: 30, settlesAt: 30)
+    let field = picture(of: arrival(hearing: ["a": every(1...29)]), at: 30, settlesAt: 30)
     XCTAssertEqual(field.rings.map(\.slot), [0, 1, 2])
     XCTAssertEqual(field.dots.map(\.previous), [nil, 0, 1])
     for (dot, radius) in zip(field.dots, [0.30, 0.455, 0.61]) {
@@ -52,7 +52,7 @@ final class SensingGravityFieldTests: XCTestCase {
   }
 
   func testThePictureIsAtRestWhenTheOpeningFinishes() {
-    let heard = arrival(hearing: ["a": Array(1...30), "b": Array(4...30)])
+    let heard = arrival(hearing: ["a": every(1...30), "b": every(4...30)])
     let field = picture(of: heard, at: 30, settlesAt: 30)
     XCTAssertTrue(field.dots.allSatisfy { $0.trail.isEmpty })
     XCTAssertEqual(picture(of: heard, at: 300, settlesAt: 30).dots.map(\.angle), field.dots.map(\.angle))
@@ -62,7 +62,7 @@ final class SensingGravityFieldTests: XCTestCase {
   }
 
   func testAPersonWhoComesBackFindsTheSamePicture() {
-    let heard = arrival(hearing: ["a": Array(1...20), "b": Array(4...20)])
+    let heard = arrival(hearing: ["a": every(1...20), "b": every(4...20)])
     var watched = SensingGravityField()
     for tick in 1...(20 * 60) {
       watched.advance(to: Double(tick) / 60, heard: heard.devices, settlesAt: nil, isStill: false)
@@ -75,7 +75,7 @@ final class SensingGravityFieldTests: XCTestCase {
   }
 
   func testReduceMotionPlacesDotsWithoutTravel() {
-    let heard = arrival(hearing: ["a": Array(1...19)])
+    let heard = arrival(hearing: ["a": every(1...19)])
     let early = picture(of: heard, at: 3.1, isStill: true)
     XCTAssertEqual(early.dots[0].radius, 0.30, accuracy: 0.001)
     XCTAssertTrue(early.dots[0].trail.isEmpty)
@@ -93,6 +93,8 @@ final class SensingGravityFieldTests: XCTestCase {
     arrival.hear(devices[0].id, at: start.addingTimeInterval(31))
     XCTAssertEqual(arrival.devices, devices)
   }
+
+  private func every(_ seconds: ClosedRange<Int>) -> [TimeInterval] { seconds.map(TimeInterval.init) }
 
   private func arrival(hearing devices: [String: [TimeInterval]]) -> SensingArrival {
     var arrival = SensingArrival()
