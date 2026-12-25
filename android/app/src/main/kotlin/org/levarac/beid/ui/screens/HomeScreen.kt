@@ -100,7 +100,6 @@ fun HomeRoute(
     onOpenRecord: (UUID) -> Unit,
     onOpenToday: () -> Unit,
     onOpenByEvent: () -> Unit,
-    onStartWalletBinding: () -> Unit = {},
     /** beid#464. Injectable so tests can pass a fake date source; production uses the default. */
     clockPreflight: ClockPreflightController = rememberOperatorClockPreflight(),
     standbyUptimeMillis: () -> Long = SystemClock::uptimeMillis,
@@ -159,7 +158,6 @@ fun HomeRoute(
                 onOpenSettings = viewModel::openAppSettings,
                 onSimulateSignalLost = viewModel::simulateSignalLost,
                 onResumeSensing = viewModel::resumeSensing,
-                onStartWalletBinding = onStartWalletBinding,
                 onRetryClockPreflight = viewModel::retryClockPreflight,
                 showEntranceCeremony = !uiState.recordingCeremonyShown,
                 onCeremonyFinished = viewModel::markRecordingCeremonyShown,

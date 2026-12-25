@@ -1,8 +1,10 @@
 package org.levarac.beid.ui.screens
 
 import android.content.Context
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -211,24 +213,26 @@ class ScanFlowScreensTest {
         assertTrue(simulated)
     }
 
+    /** Android shows no wallet on Recording. The peers row proves the ceremony is over, so the absence is not vacuous. */
     @Test
-    fun recordingScreenWalletButtonInvokesProductionCallerCallback() {
-        var walletBindingStarted = false
+    fun recordingScreenShowsNoWalletTextAfterTheEntranceCeremony() {
         composeTestRule.setContent {
             BeidAppTheme {
                 RecordingScreen(
                     session = session,
                     peersVerified = 1,
-                    showEntranceCeremony = false,
+                    showEntranceCeremony = true,
                     onCeremonyFinished = {},
                     onSimulateSignalLost = {},
-                    onStartWalletBinding = { walletBindingStarted = true },
+                    ceremonyDwellMillis = 0,
                 )
             }
         }
+        composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.BIND_WALLET_BUTTON).performClick()
-        assertTrue(walletBindingStarted)
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("wallet", substring = true, ignoreCase = true, useUnmergedTree = true)
+            .assertCountEquals(0)
     }
 
     @Test
