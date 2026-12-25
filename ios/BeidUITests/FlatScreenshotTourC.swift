@@ -326,9 +326,9 @@ final class FlatScreenshotTourC: XCTestCase {
   }
 
   private func assertRecordDetailSays(_ text: String, in app: XCUIApplication) {
-    app.buttons["home.past-event.ETHTOKYO2026"].assertHittable()
+    app.buttons["home.past-event.ETHTOKYO2026"].scrollToHittable(in: app)
     app.buttons["home.past-event.ETHTOKYO2026"].tap()
-    app.buttons["event-detail.proof.1"].assertHittable()
+    app.buttons["event-detail.proof.1"].scrollToHittable(in: app)
     app.buttons["event-detail.proof.1"].tap()
     let detail = app.scrollViews["proof.detail.content"]
     detail.assertExists()
