@@ -90,6 +90,8 @@ class ProofRecordStore(internal val file: File) {
         hasBinding: Boolean,
         eventName: String? = null,
         eventIdHex: String? = null,
+        firstDetectionMillis: Long? = null,
+        lastDetectionMillis: Long? = null,
     ) = serialization.serialized {
         synchronized(lock) {
             store.updateRecord(
@@ -97,7 +99,9 @@ class ProofRecordStore(internal val file: File) {
                 // Recover missing verified metadata in the same durable replacement.
                 // Existing identity survives checkpoints that predate these fields.
                 transform = { it.copy(hasSelfProof = hasSelfProof, hasBinding = hasBinding,
-                    eventName = it.eventName ?: eventName, eventIdHex = it.eventIdHex ?: eventIdHex) },
+                    eventName = it.eventName ?: eventName, eventIdHex = it.eventIdHex ?: eventIdHex,
+                    firstDetectionMillis = firstDetectionMillis ?: it.firstDetectionMillis,
+                    lastDetectionMillis = lastDetectionMillis ?: it.lastDetectionMillis) },
             )
             _recordsFlow.value = store.records
         }
@@ -127,6 +131,8 @@ class ProofRecordStore(internal val file: File) {
             put("hasBinding", record.hasBinding)
             record.eventName?.let { put("eventName", it) }
             record.eventIdHex?.let { put("eventIdHex", it) }
+            record.lastDetectionMillis?.let { put("lastDetectionMillis", it) }
+            record.firstDetectionMillis?.let { put("firstDetectionMillis", it) }
         }
 
         private fun fromJson(json: JsonObject): ProofRecord = ProofRecord(
@@ -138,6 +144,8 @@ class ProofRecordStore(internal val file: File) {
             hasBinding = json.getValue("hasBinding").jsonPrimitive.boolean,
             eventName = json["eventName"]?.jsonPrimitive?.contentOrNull,
             eventIdHex = json["eventIdHex"]?.jsonPrimitive?.contentOrNull,
+            lastDetectionMillis = json["lastDetectionMillis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
+            firstDetectionMillis = json["firstDetectionMillis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
         )
     }
 }

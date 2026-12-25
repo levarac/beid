@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="wallet_error_title">Couldn’t seal attendance</string>
+    <string name="wallet_error_title">Couldn’t link wallet</string>
     <string name="wallet_error_declined">Declined in wallet</string>
     <string name="wallet_error_not_connected">Wallet not connected</string>
     <string name="wallet_error_timed_out">Wallet did not respond in time</string>

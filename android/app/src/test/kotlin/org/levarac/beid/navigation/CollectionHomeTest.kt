@@ -8,6 +8,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -56,6 +60,7 @@ import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
 /**
@@ -110,7 +115,7 @@ class CollectionHomeTest {
         compose.waitForIdle()
     }
     /**
-     * The entry comes at 30 seconds. The tests here check it at 31, because the
+     * The entry gains emphasis at 30 seconds. The tests here check it at 31, because the
      * wait can start a moment after the clock they move; the timer is then one
      * second behind. `HomeStandbyViewModelTest` and `HomeStandbyStateTest`
      * check the exact limit.
@@ -159,50 +164,63 @@ class CollectionHomeTest {
         assertEquals(2, session.nearbyEventDiscoveryStartCalls)
     }
 
-    @Test fun accountFromTheTopBarPausesDiscoveryAndStillReachesRecordsAndCodeEntry() {
-        val first = ProofRecord(UUID.randomUUID(), "first", Instant.ofEpochSecond(10), 3).also(store::add)
+    // Account no longer leads to Records or code entry (owner decision
+    // 2026-12-23, iOS d1ef71a9): Records are reached from the Records tab
+    // (recordsByEventRow... below) and code entry from Now
+    // (nowCodeEntrySubmits... above).
+    @Test fun accountFromTheTopBarPausesDiscoveryAndBackRestartsIt() {
         val session = FakeEventJoinSession()
         launch(session)
         compose.onNodeWithContentDescription(context.getString(R.string.home_account_title))
             .assertIsDisplayed().performClick()
-        compose.onNodeWithTag(AccountScreenTestTags.RECORDS_BUTTON).assertIsDisplayed()
+        compose.onNodeWithTag(AccountScreenTestTags.BLUETOOTH_ROW).assertIsDisplayed()
         assertEquals(1, session.nearbyEventDiscoveryStopCalls)
-        compose.onNodeWithTag(AccountScreenTestTags.RECORDS_BUTTON).performScrollTo().performClick()
-        compose.onNodeWithTag(RecordsScreenTestTags.recordRow(first.id)).assertIsDisplayed()
-        back()
-        compose.onNodeWithTag(AccountScreenTestTags.MANUAL_EVENT_CODE_BUTTON).performScrollTo().performClick()
-        compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertIsDisplayed()
-        back()
         back()
         home()
         assertEquals(2, session.nearbyEventDiscoveryStartCalls)
     }
 
-    @Test fun codeEntryAppearsAtThirtySecondsNotTwentyNine() {
-        launch(FakeEventJoinSession())
-        home()
-        codeEntry().assertDoesNotExist()
-        idleFor(29)
-        codeEntry().assertDoesNotExist()
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING_ELAPSED).assertIsDisplayed()
-            .assert(hasText("0:28") or hasText("0:29"))
-        idleFor(2)
-        codeEntry().performScrollTo().assertIsDisplayed()
+    // Callers need native text metrics. Legacy graphics measure this label as 17 dp even at 2x.
+    private fun visibleCodeEntry() = codeEntry().performScrollTo().assertIsDisplayed()
+        .assertContentDescriptionEquals("Enter event code")
+        .assertWidthIsAtLeast(48.dp)
+        .assertHeightIsAtLeast(48.dp)
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun codeEntryOpensImmediatelyAtLargeTextSize() {
+        launch(FakeEventJoinSession(), fontScale = 2f)
+        visibleCodeEntry().performClick()
+        compose.onNodeWithTag(EventJoinScreenTestTags.PASTE_BUTTON).performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun switchingTabsResetsTheWait() {
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun codeEntryStaysAvailableAsTheTimerPassesThirtySeconds() {
+        launch(FakeEventJoinSession(), fontScale = 2f)
+        home()
+        visibleCodeEntry()
+        idleFor(29)
+        compose.onNodeWithTag(NowScreenTestTags.LISTENING_ELAPSED).performScrollTo().assertIsDisplayed()
+            .assert(hasText("0:28") or hasText("0:29"))
+        visibleCodeEntry()
+        idleFor(2)
+        visibleCodeEntry().performClick()
+        compose.onNodeWithTag(EventJoinScreenTestTags.PASTE_BUTTON).performScrollTo().assertIsDisplayed()
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun returningToNowRestoresCodeEntry() {
         launch(FakeEventJoinSession())
         idleFor(29)
         compose.onNodeWithTag(HomeScreenTestTags.RECORDS_TAB).performClick()
         idleFor(5)
         compose.onNodeWithTag(HomeScreenTestTags.NOW_TAB).performClick()
         idleFor(29)
-        // 29 + 5 + 29 s on Home: without the reset the entry would be here.
-        codeEntry().assertDoesNotExist()
+        visibleCodeEntry()
         idleFor(2)
         codeEntry().performScrollTo().assertIsDisplayed()
     }
 
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun aCandidateAppearingWithdrawsTheEntryAndResetsTheWait() {
         val session = FakeEventJoinSession()
         launch(session)
@@ -212,7 +230,7 @@ class CollectionHomeTest {
         codeEntry().assertDoesNotExist()
         compose.runOnIdle { session.emitNearbyEventCards(emptyList()) }
         idleFor(29)
-        codeEntry().assertDoesNotExist()
+        visibleCodeEntry()
         idleFor(2)
         codeEntry().performScrollTo().assertIsDisplayed()
     }
@@ -250,6 +268,14 @@ class CollectionHomeTest {
         assertEquals(1, session.nearbyEventDiscoveryStartCalls)
     }
 
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun turningBluetoothOffWithdrawsCodeEntryWhileListening() {
+        launch(FakeEventJoinSession())
+        visibleCodeEntry()
+        radioOff()
+        codeEntry().assertDoesNotExist()
+    }
+
     @Test fun bluetoothOffReplacesDiscoveryAtRestAndClosesTheGate() {
         val session = FakeEventJoinSession(nearbyEventCards = listOf(card))
         launch(session)
@@ -272,7 +298,7 @@ class CollectionHomeTest {
         val session = FakeEventJoinSession()
         launch(session)
         compose.onNodeWithContentDescription(context.getString(R.string.home_account_title)).performClick()
-        compose.onNodeWithTag(AccountScreenTestTags.RECORDS_BUTTON).assertIsDisplayed()
+        compose.onNodeWithTag(AccountScreenTestTags.BLUETOOTH_ROW).assertIsDisplayed()
         assertEquals(1, session.nearbyEventDiscoveryStopCalls)
 
         radioOff()

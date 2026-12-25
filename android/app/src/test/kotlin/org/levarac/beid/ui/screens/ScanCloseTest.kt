@@ -170,7 +170,7 @@ class ScanCloseTest {
                 return@runTest
             }
             // Retain the old callback before any external session change removes its screen.
-            val confirm = compose.onNodeWithText("Stop and keep record").performScrollTo().assertIsDisplayed()
+            val confirm = compose.onNodeWithText("Stop sensing").performScrollTo().assertIsDisplayed()
                 .fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
             if (replaceSession) {
                 coordinator.leaveEvent()

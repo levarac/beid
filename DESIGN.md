@@ -2061,6 +2061,7 @@ and deliberately omitted empty sections are not empty-state layouts.
   footer while its instructions scroll. At regular width the button sits
   with the instructions in a centered column to keep both within the
   same reading area.
+  **[Android: Bluetooth off adds "Open Settings" and reads "Turn on Bluetooth, then return to beid." because Android can open Bluetooth settings and the settings path varies by vendor.]**
 
 ## 11. Screen Patterns
 
@@ -2911,7 +2912,7 @@ Acceptance criteria for every component and screen, not post-hoc QA:
 - MUST: State never by color alone. **[Platform-neutral principle,
   already followed on Android: `BeidStatusPill`'s label text names the
   state independent of the dot color (§10), and `ScanPhaseDetail`'s
-  `BeidMetricRow` "Devices sensed" figure is a real `peersVerified` count,
+  `BeidMetricRow` "Devices heard" figure is a real `peersVerified` count,
   never an invented denominator (verified `EventJoinScreen.kt`,
   `RecordDetailScreen.kt`).]**
 - SHOULD: The sensing session posts meaningful VoiceOver announcements on

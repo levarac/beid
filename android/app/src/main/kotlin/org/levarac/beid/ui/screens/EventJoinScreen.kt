@@ -349,7 +349,7 @@ fun ManualEventCodeContent(
             BeidTextField(
                 value = state.eventCode,
                 onValueChange = onEventCodeChanged,
-                placeholder = stringResource(R.string.event_join_code_label),
+                placeholder = stringResource(R.string.event_join_code_placeholder),
                 isError = state.fieldError != null,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
@@ -552,7 +552,7 @@ private fun AlsoNearbyRow(card: NearbyEventCard, enabled: Boolean, onJoin: (Stri
                 )
             }
             NowStyledText(
-                stringResource(R.string.now_join_arrow),
+                "${stringResource(R.string.now_join_action)} →",
                 BeidFont.Library.labelMono11,
                 if (joinable) BeidTheme.colors.textPrimary else BeidTheme.colors.textSecondary,
             )

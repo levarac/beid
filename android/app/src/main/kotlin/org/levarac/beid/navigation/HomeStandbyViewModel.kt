@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
+import org.levarac.beid.shared.event.HomeStandbyCodeEntryStyle
 
 /** What Now renders from the standby gate. */
 data class NowStandbyPresentation(
@@ -19,8 +20,7 @@ data class NowStandbyPresentation(
     val listening: Boolean = false,
     /** Whole seconds of the uninterrupted wait, for the listening strip's `m:ss`. */
     val elapsedSeconds: Long = 0L,
-    /** The 30-second event-code entry (iOS `home.enter-code`). */
-    val offersCodeEntry: Boolean = false,
+    val codeEntryStyle: HomeStandbyCodeEntryStyle = HomeStandbyCodeEntryStyle.HIDDEN,
 )
 
 /**
@@ -142,13 +142,13 @@ class HomeStandbyViewModel(
         _presentation.value = NowStandbyPresentation(
             listening = standby.listeningStartedAtMillis != null,
             elapsedSeconds = standby.elapsedMillis(now) / 1_000L,
-            offersCodeEntry = standby.offersCodeEntry(now),
+            codeEntryStyle = standby.codeEntryStyle(now),
         )
     }
 
     /**
      * Republishes on every whole second of the wait, so the strip's timer
-     * advances and the entry appears exactly at 30 s rather than up to one
+     * advances and the entry gains emphasis exactly at 30 s rather than up to one
      * tick late.
      */
     private fun startTicking() {
