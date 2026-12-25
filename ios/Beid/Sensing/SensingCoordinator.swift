@@ -859,10 +859,12 @@ final class SensingCoordinator: ObservableObject {
           arguments.contains("-beid-event-detail-frame-08") ||
           arguments.contains("-beid-event-detail-frame-08c") ||
           arguments.contains("-beid-observation-frame-11") else { return }
+    // Thirteen windows no longer fit on rings of one window each.
+    let windowCount = arguments.contains("-beid-long-session-fixture") ? 13 : 3
     let input = BeidSharedKit.aggregation.createAggregationObservationInput()
     for index in 0..<deviceCount {
       _ = BeidSharedKit.aggregation.addAggregationObservation(
-        input: input, windowIndex: windowIndex + Int64(index % 3),
+        input: input, windowIndex: windowIndex + Int64(index % windowCount),
         peerKey: "fixture-peer-\(proofId)-\(index)",
         displayId: "fixture-device-\(index)", mutual: false
       )
