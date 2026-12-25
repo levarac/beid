@@ -185,6 +185,7 @@ final class SensingArrivalSessionTests: XCTestCase {
       proofStore: store
     )
     sensing.onProofCollected = { store.add($0) }
+    sensing.onPeersVerifiedChanged = { store.updatePeersVerified(for: $0, to: $1) }
     sensing.useDemoEventMode = false
     return sensing
   }
