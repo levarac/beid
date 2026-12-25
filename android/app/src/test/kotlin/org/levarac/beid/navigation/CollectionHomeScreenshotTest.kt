@@ -207,9 +207,19 @@ class CollectionHomeScreenshotTest {
 
     @Test fun nowCodeEntryOffered() {
         launch(session = FakeEventJoinSession())
-        idleFor(30)
+        idleFor(31)
         composeTestRule.onNodeWithTag(NowScreenTestTags.ENTER_CODE).performScrollTo().assertIsDisplayed()
         capture("now-code-entry-offered")
+    }
+
+    @Test fun nowCodeEntryAtLargeTextSize() {
+        launch(session = FakeEventJoinSession(), fontScale = 2f)
+        val entry = composeTestRule.onNodeWithTag(NowScreenTestTags.ENTER_CODE)
+        entry.performScrollTo().assertIsDisplayed()
+        capture("now-code-entry-compact-large")
+        idleFor(31)
+        entry.performScrollTo().assertIsDisplayed()
+        capture("now-code-entry-primary-large")
     }
 
     @Test fun nowLargeFont() {
