@@ -21,6 +21,13 @@ final class SensingArrivalTests: XCTestCase {
     XCTAssertEqual(arrival.stage(at: at(30), recordIsStored: true), .finished)
   }
 
+  func testARecordThatWasNotStoredIsNotAnEmptyRoom() {
+    var arrival = SensingArrival()
+    arrival.join(at: at(0))
+    arrival.createRecord(at: at(4))
+    XCTAssertEqual(arrival.stage(at: at(61), recordIsStored: false), .looking)
+  }
+
   func testALateRecordStaysOnScreenForEightSeconds() {
     var arrival = SensingArrival()
     arrival.join(at: at(0))

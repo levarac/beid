@@ -60,9 +60,10 @@ struct SensingArrival: Equatable {
   func stage(at now: Date, recordIsStored: Bool) -> Stage {
     if isFinished { return .finished }
     if recordIsStored { return .recordCreated }
-    guard let joinedAt, now.timeIntervalSince(joinedAt) >= BeidConfig.sensingNobodyYetAfterJoin else {
-      return .looking
-    }
+    // A Record that could not be stored means that a device was heard.
+    guard let joinedAt, recordCreatedAt == nil,
+      now.timeIntervalSince(joinedAt) >= BeidConfig.sensingNobodyYetAfterJoin
+    else { return .looking }
     return .nobodyYet
   }
 }
