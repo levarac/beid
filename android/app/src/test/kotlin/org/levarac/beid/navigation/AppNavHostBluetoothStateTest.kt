@@ -78,7 +78,7 @@ class AppNavHostBluetoothStateTest {
         shadowAdapter.setEnabled(false)
         pauseAndResume()
 
-        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
     }
 
     @Test
@@ -124,13 +124,13 @@ class AppNavHostBluetoothStateTest {
         shadowAdapter.setEnabled(false)
         val session = FakeEventJoinSession()
         composeTestRule.setContent { BeidAppTheme { AppNavHost(session, proofRecordStore()) } }
-        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
 
         shadowAdapter.setEnabled(true)
         broadcastRadioState(BluetoothAdapter.STATE_ON)
         pauseAndResume()
 
-        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
     }
 
     @Test

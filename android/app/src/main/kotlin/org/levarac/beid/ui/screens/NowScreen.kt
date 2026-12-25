@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import org.levarac.beid.R
+import org.levarac.beid.navigation.LocalOpenAboutSensing
 import org.levarac.beid.navigation.NowStandbyPresentation
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.SensingRadarPeerSignal
@@ -52,6 +53,7 @@ object NowScreenTestTags {
     const val LISTENING = "home_listening"
     const val LISTENING_ELAPSED = "home_listening_elapsed"
     const val ENTER_CODE = "home_enter_code"
+    const val HOW_SENSING_WORKS = "home_how_sensing_works"
     const val ALSO_NEARBY = "home_also_nearby"
     const val BLUETOOTH_OFF = "home_bluetooth_off"
     const val BLUETOOTH_OFF_DOT = "home_bluetooth_off_dot"
@@ -181,6 +183,25 @@ fun NowContent(
                         trailingArrow = true,
                         onClick = onOpenCodeEntry,
                         modifier = Modifier.testTag(NowScreenTestTags.ENTER_CODE),
+                    )
+                }
+                // iOS CollectionHomeView.swift:361-365: shown unless code entry is
+                // offered or a card can be joined (its `joinActionEventCodeHashHex`
+                // is non-nil exactly when `eventIdHex` is).
+                val openAboutSensing = LocalOpenAboutSensing.current
+                if (openAboutSensing != null && !standby.offersCodeEntry &&
+                    state.nearbyEventCards.none { it.eventIdHex != null }
+                ) {
+                    // Sentence-case source: labelMono11 (NowStyledText) uppercases what is
+                    // drawn, and the same string is the spoken label, so TalkBack reads
+                    // words rather than capitals (DESIGN.md §15).
+                    val howSensingWorks = stringResource(R.string.now_how_sensing_works)
+                    NowTextControl(
+                        label = howSensingWorks,
+                        accessibilityLabel = howSensingWorks,
+                        trailingArrow = true,
+                        onClick = openAboutSensing,
+                        modifier = Modifier.testTag(NowScreenTestTags.HOW_SENSING_WORKS),
                     )
                 }
             }

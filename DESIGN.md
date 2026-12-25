@@ -2058,6 +2058,7 @@ and deliberately omitted empty sections are not empty-state layouts.
   footer while its instructions scroll. At regular width the button sits
   with the instructions in a centered column to keep both within the
   same reading area.
+  **[Android: Bluetooth off adds "Open Settings" and reads "Turn on Bluetooth, then return to beid." because Android can open Bluetooth settings and the settings path varies by vendor.]**
 
 ## 11. Screen Patterns
 
