@@ -56,6 +56,7 @@ struct AccountSheetView: View {
           .accessibilityIdentifier("account.support.share")
         } footer: {
           Text("Includes app version, recent states and failure reasons from this app session. Choose who to share it with.")
+            .foregroundStyle(DS.Color.textSecondary)
         }
         Section {
           NavigationLink(organizerToolsLabel, value: Destination.organizerTools)
@@ -340,6 +341,7 @@ private struct AccountBluetoothRow: View {
         // DECISIONS 2026-09-26 (#642 Q2 / #644): keep relay disclosure visible.
         Text(verbatim: relayNote)
       }
+      .foregroundStyle(DS.Color.textSecondary)
     }
   }
 

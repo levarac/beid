@@ -188,10 +188,10 @@ struct SensingSealedView: View {
           .foregroundStyle(DS.Color.labelOnActionPrimary)
         Text("Your record is saved on this device. You'll find it in Records.")
           .beidTextStyle(DS.Font.Library.body13)
-          .foregroundStyle(DS.Color.textSecondaryOnInk)
+          .foregroundStyle(DS.Color.labelOnActionPrimary)
         Text("record.explainer", comment: "One-line explanation of what a Record is, shown where people first meet one.")
           .beidTextStyle(DS.Font.Library.body13)
-          .foregroundStyle(DS.Color.textSecondaryOnInk)
+          .foregroundStyle(DS.Color.labelOnActionPrimary)
           .accessibilityIdentifier("scan.sealed.explainer")
       }
       .padding(DS.Space.m)
@@ -208,9 +208,10 @@ struct SensingSealedView: View {
 
   private var sealedSubtitle: String {
     guard let firstSightingAt = snapshot.firstSightingAt, let sealedAt = snapshot.sealedAt else {
-      return "Record saved"
+      return String(localized: "Record saved")
     }
-    return "Record saved · " + ElapsedTimeFormat.range(from: firstSightingAt, to: sealedAt)
+    let range = ElapsedTimeFormat.range(from: firstSightingAt, to: sealedAt)
+    return String(localized: "sensing.sealed.savedRange", defaultValue: "Record saved · \(range)")
   }
 
   private var metrics: some View {

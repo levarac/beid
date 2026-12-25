@@ -291,7 +291,7 @@ struct VenueSignedServingView: View {
       }
     case .checking:
       VStack(spacing: DS.Space.s) {
-        ProgressView { Text(statusLabel) }
+        ProgressView { Text(statusLabel).foregroundStyle(DS.Color.textSecondary) }
           .frame(maxWidth: .infinity, minHeight: DS.Size.minHitTarget)
         if isInterrupted { stopButton }
       }
@@ -359,7 +359,10 @@ struct VenueSignedServingView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("Paste venue link")
       }
-      TextField("Link", text: $venueLinkText, prompt: Text("Paste the link"), axis: .vertical)
+      TextField(
+        "Link", text: $venueLinkText,
+        prompt: Text("Paste the link").foregroundStyle(DS.Color.textSecondary), axis: .vertical
+      )
         .beidTextStyle(DS.Font.Library.title17)
         .lineLimit(1...3)
         .textInputAutocapitalization(.never)
