@@ -16,7 +16,7 @@ import org.levarac.parallax.submission.restoreStoredObservation
 /** For tests of what happens after the person has allowed sending. */
 internal fun allowedReportSending(): ReportSending {
     val file = Files.createTempDirectory("report-sending").resolve("allowed").toFile()
-    return ReportSending(file).also { it.answer(allows = true) }
+    return ReportSending(file, enabled = true).also { it.answer(allows = true) }
 }
 
 /**
