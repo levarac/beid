@@ -1,0 +1,451 @@
+{
+  "cases": [
+    {
+      "code": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "outcome": "joined",
+        "reason": null,
+        "recordsFirstDevice": true
+      },
+      "name": "open-code",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "outcome": "joined",
+        "reason": null,
+        "recordsFirstDevice": true
+      },
+      "name": "open-code-uppercase",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "outcome": "joined",
+        "reason": null,
+        "recordsFirstDevice": true
+      },
+      "name": "open-code-0x-prefix",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": " \t000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "outcome": "joined",
+        "reason": null,
+        "recordsFirstDevice": true
+      },
+      "name": "open-code-surrounding-whitespace",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "outcome": "joined",
+        "reason": null,
+        "recordsFirstDevice": true
+      },
+      "name": "human-code",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "outcome": "joined",
+        "reason": null,
+        "recordsFirstDevice": true
+      },
+      "name": "first-second-of-the-period",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1800000000,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "outcome": "joined",
+        "reason": null,
+        "recordsFirstDevice": true
+      },
+      "name": "last-second-of-the-period",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800000000
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": " \n\t ",
+      "expected": {
+        "definitionReadFor": null,
+        "joinedEventIdHex": null,
+        "outcome": "code_required",
+        "reason": null,
+        "recordsFirstDevice": false
+      },
+      "name": "blank-code",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": {
+        "definitionReadFor": "0xabababababababababababababababababababababababababababababababab",
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "code_mismatch",
+        "recordsFirstDevice": false
+      },
+      "name": "open-code-answered-with-another-event",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0xabababababababababababababababababababababababababababababababab",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0xabababababababababababababababababababababababababababababababab"
+        }
+      }
+    },
+    {
+      "code": "0X000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
+      "expected": {
+        "definitionReadFor": "0xabababababababababababababababababababababababababababababababab",
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "code_mismatch",
+        "recordsFirstDevice": false
+      },
+      "name": "open-code-0X-uppercase-answered-with-another-event",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0xabababababababababababababababababababababababababababababababab",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0xabababababababababababababababababababababababababababababababab"
+        }
+      }
+    },
+    {
+      "code": " \t000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n",
+      "expected": {
+        "definitionReadFor": "0xabababababababababababababababababababababababababababababababab",
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "code_mismatch",
+        "recordsFirstDevice": false
+      },
+      "name": "open-code-surrounding-whitespace-answered-with-another-event",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0xabababababababababababababababababababababababababababababababab",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0xabababababababababababababababababababababababababababababababab"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "event_not_active",
+        "recordsFirstDevice": false
+      },
+      "name": "gated-event",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "GATED",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "event_not_active",
+        "recordsFirstDevice": false
+      },
+      "name": "before-the-period",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1800000001,
+          "validUntilEpochSeconds": 1800003600
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "event_not_active",
+        "recordsFirstDevice": false
+      },
+      "name": "after-the-period",
+      "registry": {
+        "definition": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "joinMode": "OPEN",
+          "validFromEpochSeconds": 1799996400,
+          "validUntilEpochSeconds": 1799999999
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": null,
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "network_required",
+        "recordsFirstDevice": false
+      },
+      "name": "lookup-unreachable",
+      "registry": {
+        "definition": null,
+        "lookup": {
+          "errorCode": "event_code_lookup_http_error"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": null,
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "event_not_found",
+        "recordsFirstDevice": false
+      },
+      "name": "lookup-not-found",
+      "registry": {
+        "definition": null,
+        "lookup": {
+          "errorCode": "event_code_lookup_not_found"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": null,
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "verification_failed",
+        "recordsFirstDevice": false
+      },
+      "name": "lookup-not-configured",
+      "registry": {
+        "definition": null,
+        "lookup": {
+          "errorCode": "event_code_lookup_not_configured"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": null,
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "unknown",
+        "recordsFirstDevice": false
+      },
+      "name": "lookup-unlisted-error",
+      "registry": {
+        "definition": null,
+        "lookup": {
+          "errorCode": "unlisted_error"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "network_required",
+        "recordsFirstDevice": false
+      },
+      "name": "definition-timeout",
+      "registry": {
+        "definition": {
+          "errorCode": "timeout"
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "event_not_found",
+        "recordsFirstDevice": false
+      },
+      "name": "definition-not-found",
+      "registry": {
+        "definition": {
+          "errorCode": "definition_not_found"
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "verification_failed",
+        "recordsFirstDevice": false
+      },
+      "name": "definition-hash-mismatch",
+      "registry": {
+        "definition": {
+          "errorCode": "definition_hash_mismatch"
+        },
+        "lookup": {
+          "eventIdHex": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        }
+      }
+    },
+    {
+      "code": "Community-Meetup",
+      "expected": {
+        "definitionReadFor": null,
+        "joinedEventIdHex": null,
+        "outcome": "refused",
+        "reason": "verification_failed",
+        "recordsFirstDevice": false
+      },
+      "name": "no-registry-configured",
+      "registry": null
+    }
+  ],
+  "nowEpochSeconds": 1800000000,
+  "schema": "beid-golden/event-join-outcomes/v1"
+}

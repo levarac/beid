@@ -136,7 +136,9 @@ class EventJoinSubmissionConfigurationTest {
             runCurrent()
             assertEquals(1, engine.joinEventCalls)
             assertSame(firstRuntime.reportSending, first.reportSending)
-            assertEquals(1, registry.definitionReads, "one verified definition read at join/discovery")
+            // The nearby refresh times out. Its failure must leave the original settings intact.
+            val admissionReads = if (nearby) 2 else 1
+            assertEquals(admissionReads, registry.definitionReads)
             repeat(3) { index ->
                 engine.emitDetection(NearbyEventPromotionFixture.ENIN, "01" + "${index + 1}".repeat(32), "peer-$index", REPORTER)
             }
@@ -172,7 +174,7 @@ class EventJoinSubmissionConfigurationTest {
             runCurrent()
             second = coordinator(directory, FakeEventJoinEngine(), secondOwner, registry, signingCryptography()) { now }
 
-            assertEquals(1, registry.definitionReads, "restart must use the window's verified settings without a registry read")
+            assertEquals(admissionReads, registry.definitionReads, "restart must use the window's verified settings without a registry read")
             val posted = secondTransport.requests.single { it.method == "POST" }
             assertEquals("$ENDPOINT/v1/observations", posted.url)
             assertContentEquals(signedBytes, posted.body, "send exactly the original signed observation")

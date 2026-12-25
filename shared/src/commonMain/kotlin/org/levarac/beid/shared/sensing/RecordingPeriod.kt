@@ -35,6 +35,10 @@ public class RecordingPeriod(
 
     public fun hasEnded(now: Long): Boolean = now > validUntil
 
+    /** A verified reply can extend live coverage through the last covered second, never after it. */
+    public fun applyingReply(id: String, from: Long, until: Long, receivedAt: Long): RecordingPeriod =
+        if (hasEnded(receivedAt)) this else extending(id, from, until)
+
     public fun extending(id: String, from: Long, until: Long): RecordingPeriod {
         if (!eventId.removePrefix("0x").equals(id.removePrefix("0x"), ignoreCase = true)) return this
         if (until <= validUntil || from > validUntil + 1) return this

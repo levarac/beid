@@ -36,6 +36,7 @@ import org.levarac.beid.ui.designsystem.BeidPanel
 import org.levarac.beid.ui.designsystem.BeidScreen
 import org.levarac.beid.ui.designsystem.RecordSigilPlacement
 import org.levarac.beid.ui.designsystem.RecordSigilSlot
+import org.levarac.beid.ui.theme.BeidFont
 import org.levarac.beid.ui.theme.BeidSize
 import org.levarac.beid.ui.theme.BeidSpacing
 import org.levarac.beid.ui.theme.BeidTheme
@@ -68,7 +69,7 @@ object RecordDetailScreenTestTags {
  * badge or score (iOS's own `TransparencyView` sets this precedent: five
  * independent rows with no composite, because a composite would imply a
  * confidence its missing parts don't justify):
- * 1. Devices sensed — real data, [ProofRecord.peersVerified].
+ * 1. Devices heard — real data, [ProofRecord.peersVerified].
  * 2. Self-proof — real data, [ProofRecord.hasSelfProof] presence.
  * 3. Owner-key binding — real data, [ProofRecord.hasBinding] presence.
  * 4. Mutual confirmation — unconditionally "Not yet available": parity with
@@ -112,9 +113,11 @@ fun RecordDetailScreen(
             )
             if (record.eventName != null) {
                 record.eventIdHex?.let { eventId ->
+                    // An identifier, so DM Mono (ledgerMono), as iOS sets
+                    // record IDs in Library.labelMono13Value.
                     Text(
                         text = eventId,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = BeidFont.ledgerMono.textStyle,
                         color = BeidTheme.colors.textSecondary,
                     )
                 }

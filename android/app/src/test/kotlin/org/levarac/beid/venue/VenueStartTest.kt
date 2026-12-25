@@ -24,7 +24,7 @@ class VenueStartTest {
         val controller = VenueController(VenuePackImporter { link ->
             imports += link
             VenueImportOutcome.Ready(if (link == "first") first else second)
-        }, radio, this)
+        }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("first")
         runCurrent()
         controller.start()
@@ -59,7 +59,7 @@ class VenueStartTest {
         val controller = VenueController(VenuePackImporter { link ->
             imports += link
             VenueImportOutcome.Ready(first)
-        }, radio, this)
+        }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("first")
         runCurrent()
         controller.start()
@@ -84,7 +84,7 @@ class VenueStartTest {
         val controller = VenueController(VenuePackImporter { link ->
             imports += link
             if (link == "first") VenueImportOutcome.Ready(first) else VenueImportOutcome.VerificationFailed
-        }, radio, this)
+        }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("first")
         runCurrent()
         controller.start()
@@ -121,7 +121,7 @@ class VenueStartTest {
         val controller = VenueController(VenuePackImporter { link ->
             imports += link
             VenueImportOutcome.Ready(if (link == "first") first else second)
-        }, radio, this)
+        }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("first")
         runCurrent()
         controller.start()
@@ -160,7 +160,7 @@ class VenueStartTest {
         val controller = VenueController(VenuePackImporter { link ->
             imports += link
             VenueImportOutcome.Ready(first)
-        }, radio, this)
+        }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("first")
         runCurrent()
         controller.start()
@@ -189,7 +189,7 @@ class VenueStartTest {
         val controller = VenueController(VenuePackImporter { link ->
             imports += link
             if (link == "first") VenueImportOutcome.Ready(first) else VenueImportOutcome.VerificationFailed
-        }, radio, this)
+        }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("first")
         runCurrent()
         controller.start()
@@ -222,7 +222,7 @@ class VenueStartTest {
         val radio = VenueTestRadio()
         val controller = VenueController(VenuePackImporter { link ->
             VenueImportOutcome.Ready(if (link == "first") first else second)
-        }, radio, this)
+        }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("first")
         runCurrent()
         controller.start()
@@ -248,7 +248,7 @@ class VenueStartTest {
         var imports = 0
         var result: VenueImportOutcome = VenueImportOutcome.Ready(venueTestPack())
         val radio = VenueTestRadio()
-        val controller = VenueController(VenuePackImporter { imports++; result }, radio, this)
+        val controller = VenueController(VenuePackImporter { imports++; result }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("link")
         runCurrent()
         result = VenueImportOutcome.NotReady("expired")
@@ -261,7 +261,7 @@ class VenueStartTest {
 
     @Test fun stopDuringPermissionRequestCannotRestartTheRadioLater() = runTest {
         val radio = VenueTestRadio().apply { deferPermission = true }
-        val controller = VenueController(VenuePackImporter { VenueImportOutcome.Ready(venueTestPack()) }, radio, this)
+        val controller = VenueController(VenuePackImporter { VenueImportOutcome.Ready(venueTestPack()) }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("link")
         runCurrent()
         controller.start()
@@ -277,7 +277,7 @@ class VenueStartTest {
         val second = first.copy(eventIdHex = "04".repeat(32), displayName = "Second Event", container = byteArrayOf(4))
         var result = first
         val radio = VenueTestRadio()
-        val controller = VenueController(VenuePackImporter { VenueImportOutcome.Ready(result) }, radio, this)
+        val controller = VenueController(VenuePackImporter { VenueImportOutcome.Ready(result) }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("first")
         runCurrent()
         controller.start()

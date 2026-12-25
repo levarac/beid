@@ -56,7 +56,9 @@ class AppNavHostBluetoothStateTest {
         OnboardingPreferences(context).hasCompletedOnboarding = true
         shadowAdapter.setEnabled(true)
         val session = FakeEventJoinSession(initialBluetoothPermissionState = BluetoothPermissionState.Denied)
-        composeTestRule.setContent { BeidAppTheme { AppNavHost(session, proofRecordStore()) } }
+        composeTestRule.setContent {
+            BeidAppTheme { AppNavHost(session, proofRecordStore(), clockPreflight = { rememberUnansweredClockPreflight() }) }
+        }
         composeTestRule.onNodeWithTag(BluetoothDeniedScreenTestTags.OPEN_SETTINGS_BUTTON).assertIsDisplayed()
 
         session.bluetoothPermissionState = BluetoothPermissionState.Granted
@@ -78,7 +80,7 @@ class AppNavHostBluetoothStateTest {
         shadowAdapter.setEnabled(false)
         pauseAndResume()
 
-        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
     }
 
     @Test
@@ -86,7 +88,9 @@ class AppNavHostBluetoothStateTest {
         OnboardingPreferences(context).hasCompletedOnboarding = true
         shadowAdapter.setEnabled(true)
         val session = FakeEventJoinSession()
-        composeTestRule.setContent { BeidAppTheme { AppNavHost(session, proofRecordStore()) } }
+        composeTestRule.setContent {
+            BeidAppTheme { AppNavHost(session, proofRecordStore(), clockPreflight = { rememberUnansweredClockPreflight() }) }
+        }
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertIsDisplayed()
 
         session.bluetoothPermissionState = BluetoothPermissionState.Denied
@@ -107,7 +111,9 @@ class AppNavHostBluetoothStateTest {
         val session = FakeEventJoinSession()
         val store = proofRecordStore()
         val restorationTester = StateRestorationTester(composeTestRule)
-        restorationTester.setContent { BeidAppTheme { AppNavHost(session, store) } }
+        restorationTester.setContent {
+            BeidAppTheme { AppNavHost(session, store, clockPreflight = { rememberUnansweredClockPreflight() }) }
+        }
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertIsDisplayed()
 
         session.bluetoothPermissionState = BluetoothPermissionState.Denied
@@ -117,20 +123,20 @@ class AppNavHostBluetoothStateTest {
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertDoesNotExist()
     }
 
-    /** iOS's Bluetooth-off screen recovers only through "I've turned it on" (#832 ignores it). */
+    /** iOS's Bluetooth-off screen recovers only through "Check again" (#832 ignores it). */
     @Test
     fun bluetoothOffScreenStaysWhenTheRadioComesBack() {
         OnboardingPreferences(context).hasCompletedOnboarding = true
         shadowAdapter.setEnabled(false)
         val session = FakeEventJoinSession()
         composeTestRule.setContent { BeidAppTheme { AppNavHost(session, proofRecordStore()) } }
-        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
 
         shadowAdapter.setEnabled(true)
         broadcastRadioState(BluetoothAdapter.STATE_ON)
         pauseAndResume()
 
-        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
     }
 
     @Test
@@ -138,7 +144,9 @@ class AppNavHostBluetoothStateTest {
         OnboardingPreferences(context).hasCompletedOnboarding = true
         shadowAdapter.setEnabled(true)
         val session = FakeEventJoinSession()
-        composeTestRule.setContent { BeidAppTheme { AppNavHost(session, proofRecordStore()) } }
+        composeTestRule.setContent {
+            BeidAppTheme { AppNavHost(session, proofRecordStore(), clockPreflight = { rememberUnansweredClockPreflight() }) }
+        }
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertIsDisplayed()
 
         shadowAdapter.setEnabled(false)

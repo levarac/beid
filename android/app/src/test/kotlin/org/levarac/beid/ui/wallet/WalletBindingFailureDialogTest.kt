@@ -27,6 +27,7 @@ class WalletBindingFailureDialogTest {
         compose.setContent {
             BeidAppTheme { WalletBindingFailureDialog(WalletBindingFailure.TimedOut, { retries++ }, {}) }
         }
+        compose.onNodeWithText("Couldn’t link wallet").assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.wallet_error_timed_out)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.wallet_error_try_again)).performClick()
         assertEquals(1, retries)

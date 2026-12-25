@@ -149,7 +149,7 @@ class EventJoinScreenTest {
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertExists()
         composeTestRule.onNodeWithText(context.getString(R.string.now_found_nearby)).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Verified beacon").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checked)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checked).uppercase()).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag(NowScreenTestTags.ALSO_NEARBY).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Unverified beacon").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checking).uppercase())
@@ -272,7 +272,7 @@ class EventJoinScreenTest {
         // so a plain Text's width says nothing here; the status line is
         // asserted present and the JOIN target is asserted by its height.
         val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checked))
+        composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checked).uppercase())
             .performScrollTo()
             .assertIsDisplayed()
         val join = composeTestRule.onNodeWithTag(EventJoinScreenTestTags.nearbyEventJoin(hash))
@@ -429,8 +429,8 @@ class EventJoinScreenTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).performClick()
         assertEquals(1, accountOpened)
-        composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checked)).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_join_action)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checked).uppercase()).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_join_action).uppercase()).performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -651,7 +651,7 @@ class EventJoinScreenTest {
 
     /**
      * iOS #795 replaces beid#463's in-list rescue offer on Now with the
-     * standby gate's ENTER EVENT CODE (30 s with no candidate, see
+     * standby control ENTER EVENT CODE (emphasized after 30 s, see
      * `HomeStandbyViewModelTest`). The shared search outcome alone no longer
      * puts a code entry on Now.
      */

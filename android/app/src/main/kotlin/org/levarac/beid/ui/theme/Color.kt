@@ -60,7 +60,9 @@ internal object BeidPalette {
  *
  * Semantic colors ([statusOn], [statusPending], [statusOff]) are indicators:
  * on the page ground they color a dot paired with a text label, never the
- * text itself (DESIGN.md §5, §13).
+ * text itself (DESIGN.md §5, §13). The one exception is Now's state card,
+ * which they may fill, with [textPrimary] for everything on it (DESIGN.md "Now
+ * guidance exception", `ui/designsystem/NowStateCard.kt`).
  */
 data class BeidColorScheme(
     /** Page ground of every screen. Library `bg`. */
@@ -71,7 +73,7 @@ data class BeidColorScheme(
     val textSecondary: Color,
     /** Row and list dividers on the page ground. Library `line`. */
     val strokeHairline: Color,
-    /** Dashed frame of the empty block (`Block/Empty`). Library `line-dashed`. */
+    /** Dashed frame of the empty block (`Block/Empty`) and of Now's listening card. Library `line-dashed`. */
     val strokeEmptyState: Color,
     /** Gray tiles and the timeline track. Library `tile`. */
     val surfaceTile: Color,
@@ -91,7 +93,10 @@ data class BeidColorScheme(
     val actionInverse: Color,
     /** Label on an [actionInverse] fill. Library `ink`. */
     val labelOnActionInverse: Color,
-    /** Active / on. A dot on the page ground; text only on an ink ground. Library `semantic/green`. */
+    /**
+     * Active / on. A dot on the page ground, text only on an ink ground, or the
+     * fill of a Now state card. Library `semantic/green`.
+     */
     val statusOn: Color,
     /** Verifying / pending. Same restriction as [statusOn]. Library `semantic/amber`. */
     val statusPending: Color,

@@ -1,6 +1,150 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "sensing.arrival.looking.title": {
+      "comment": "Heading on the Sensing screen after joining an event, before any other device has been heard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking for nearby devices"
+          }
+        }
+      }
+    },
+    "sensing.arrival.looking.body": {
+      "comment": "Below 'Looking for nearby devices'. What the person should do meanwhile.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stay nearby. Keep the app open."
+          }
+        }
+      }
+    },
+    "sensing.arrival.nobody.title": {
+      "comment": "Heading on the Sensing screen when about a minute has passed after joining and no other device has been heard. Sensing goes on.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No devices nearby yet"
+          }
+        }
+      }
+    },
+    "sensing.arrival.nobody.body": {
+      "comment": "Below 'No devices nearby yet'. beid is the app's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move closer to others who have beid open. Sensing continues."
+          }
+        }
+      }
+    },
+    "sensing.arrival.created.title": {
+      "comment": "Heading on the Sensing screen once the first device was heard and this session's Record is stored on the device.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record created"
+          }
+        }
+      }
+    },
+    "sensing.arrival.created.body": {
+      "comment": "Below 'Record created'. Devices heard from now on are added to the Record.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adding devices nearby."
+          }
+        }
+      }
+    },
+    "sensing.arrival.finished.title": {
+      "comment": "Heading at the end of the opening of a session. The Record is stored on this device. It does not say that sensing ended or that anything was verified.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record saved"
+          }
+        }
+      }
+    },
+    "sensing.arrival.finished.body": {
+      "comment": "Below 'Record saved'. The person may look away, but the app should stay open. Never say that the app can be closed. beid is the app's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You don't need to watch the screen. Keep beid open to keep adding nearby devices."
+          }
+        }
+      }
+    },
+    "sensing.arrival.done": {
+      "comment": "Button below 'Record saved'. Returns to Now while sensing goes on.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "home.record-saved.title": {
+      "comment": "Now, in the live panel, after the opening of a session. The Record is stored and the session is still running.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RECORD SAVED"
+          }
+        }
+      }
+    },
+    "home.record-saved.body": {
+      "comment": "Now, under RECORD SAVED, while the session is still running. beid is the app's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Still sensing. Keep beid open to keep adding nearby devices."
+          }
+        }
+      }
+    },
+    "home.record-saved.accessibility": {
+      "comment": "VoiceOver label for the whole RECORD SAVED mark on Now while the session is still running.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record saved. Still sensing. Keep beid open to keep adding nearby devices."
+          }
+        }
+      }
+    },
     "Send observations": {
       "localizations": {
         "en": {
@@ -1700,9 +1844,8 @@
     "beid couldn't verify that event. Check the code with the event organizer.": {},
     "beid needs a connection to verify this event, and couldn't reach the network. Check your connection and try again.": {},
     "beid can't trust event times while the clock is wrong. Open Settings, choose General, then Date & Time, and check the time settings.": {},
-    "beid couldn't compare the clock with the network, so event times can't be trusted yet. Check your connection, then try again.": {},
     "Check again": {
-      "comment": "Re-runs the clock preflight comparison after the user follows the clock help instructions.",
+      "comment": "Button: looks again whether Bluetooth is on, or checks the saved venue pack again.",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1712,8 +1855,6 @@
         }
       }
     },
-    "Couldn't check this device's clock": {},
-    "This device's clock is off": {},
     "demo.scenario.longDisplayNames.eventName": {
       "comment": "Long fictional event name used only in the Debug demo scenario to verify wrapping and hierarchy.",
       "localizations": {
@@ -3154,7 +3295,7 @@
     "A random record ID": {},
     "A new random value for each record, so each record can be told apart.": {},
     "The time window": {},
-    "The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background.": {},
+    "The five-minute window this record covers, and the time this device closed that window. A window usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background.": {},
     "The rotating IDs of the devices near you": {},
     "Each device announces an ID that changes every five minutes. It is not a name, an account, or a device serial.": {},
     "Your own rotating ID for that window": {},
@@ -3162,6 +3303,8 @@
     "A commitment for this event": {},
     "A one-way value made from keys on this device and a random value that beid does not keep or send. It does not include your wallet address.": {},
     "A signature from this device": {},
+    "A signature lets a reader check whether a record was changed, but it doesn't prove who was there.": {},
+    "DONE · YOU CAN CLOSE THE APP": {},
     "A signature, and the public key that checks it, so a reader can tell whether the record has changed. The key stays the same within one event, so your records from that event can be linked to each other. Each event uses a different key.": {},
     "WHAT WE SEND": {},
     "WHAT WE DON’T SEND": {},
@@ -4805,7 +4948,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep the app open while sensing. Tap STOP SENSING when you want to finish."
+            "value": "Keep the app open while sensing. Tap Stop sensing when you want to finish."
           }
         }
       }

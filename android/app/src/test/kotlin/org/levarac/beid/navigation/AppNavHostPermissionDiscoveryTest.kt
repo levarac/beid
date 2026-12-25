@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import androidx.lifecycle.Lifecycle
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -69,7 +70,15 @@ class AppNavHostPermissionDiscoveryTest {
 
     @After fun tearDown() = scope.cancel()
 
+    /**
+     * What the coordinator's runtime-permission re-read returns, as the OS
+     * would after Settings; null keeps the coordinator's cached answer, as
+     * the other tests need.
+     */
+    private var systemPermission: BluetoothPermissionState? = null
+
     private fun launch(permission: BluetoothPermissionState = BluetoothPermissionState.NotDetermined) {
+        val reader = systemPermission?.let { { systemPermission ?: it } }
         val coordinator = EventJoinCoordinator(
             engine = engine,
             nowEpochMillis = System::currentTimeMillis,
@@ -78,9 +87,12 @@ class AppNavHostPermissionDiscoveryTest {
             selfProofRecordStore = SelfProofRecordStore(File(folder.root, "self-proofs.json")),
             bindingRecordStore = BindingRecordStore(File(folder.root, "bindings.json")),
             initialBluetoothPermissionState = permission,
+            readBluetoothPermissionState = reader,
         )
         val store = ProofRecordStore(File(folder.root, "records.json"))
-        compose.setContent { BeidAppTheme { AppNavHost(coordinator, store) } }
+        compose.setContent {
+            BeidAppTheme { AppNavHost(coordinator, store, clockPreflight = { rememberUnansweredClockPreflight() }) }
+        }
     }
 
     private fun radio(on: Boolean) {
@@ -93,9 +105,15 @@ class AppNavHostPermissionDiscoveryTest {
         compose.waitForIdle()
     }
 
+    private fun pauseAndResume() {
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+    }
+
     private fun allowBluetooth() {
         compose.onNodeWithTag(WelcomeScreenTestTags.GET_STARTED_BUTTON).performClick()
-        compose.onNodeWithTag(BluetoothPermissionScreenTestTags.ALLOW_BUTTON).performClick()
+        compose.onNodeWithTag(BluetoothPermissionScreenTestTags.CONTINUE_BUTTON).performClick()
         compose.waitForIdle()
     }
 
@@ -105,16 +123,16 @@ class AppNavHostPermissionDiscoveryTest {
 
         allowBluetooth()
 
-        compose.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        compose.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
         assertEquals(0, engine.startScanCalls, "the grant routes to the Bluetooth-off guidance and starts nothing")
 
         radio(on = true)
 
-        compose.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        compose.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
         assertEquals(0, engine.startScanCalls, "the radio returning behind the guidance starts nothing")
         assertFalse(engine.engineState.isScanning)
 
-        compose.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).performClick()
+        compose.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).performClick()
 
         compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertIsDisplayed()
         assertEquals(1, engine.startScanCalls, "Now's gate starts standby discovery once")
@@ -132,15 +150,18 @@ class AppNavHostPermissionDiscoveryTest {
         assertTrue(engine.engineState.isScanning)
     }
 
-    @Test fun grantedFromTheDeniedGuidanceReachesDiscoveryThroughNowOnce() {
+    // iOS: the denied guidance has only Open Settings; a grant made there
+    // returns the app on the next resume (DECISIONS 2026-11-19).
+    @Test fun grantedInSettingsFromTheDeniedGuidanceReachesDiscoveryThroughNowOnce() {
         OnboardingPreferences(context).hasCompletedOnboarding = true
         adapter.setEnabled(true)
+        systemPermission = BluetoothPermissionState.Denied
         launch(BluetoothPermissionState.Denied)
-        compose.onNodeWithTag(BluetoothDeniedScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
+        compose.onNodeWithTag(BluetoothDeniedScreenTestTags.OPEN_SETTINGS_BUTTON).assertIsDisplayed()
         assertEquals(0, engine.startScanCalls)
 
-        compose.onNodeWithTag(BluetoothDeniedScreenTestTags.CHECK_AGAIN_BUTTON).performClick()
-        compose.waitForIdle()
+        systemPermission = BluetoothPermissionState.Granted
+        pauseAndResume()
 
         compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertIsDisplayed()
         assertEquals(1, engine.startScanCalls, "Now's gate starts standby discovery once")

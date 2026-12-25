@@ -93,6 +93,32 @@ final class ReleaseStringCatalogTests: XCTestCase {
     XCTAssertNotNil(strings["Record saved"])
   }
 
+  /// The opening says that the Record is saved, never that sensing ended, that
+  /// the app can be closed, or that anything was verified.
+  func testSensingArrivalCopyIsInCatalog() throws {
+    let strings = try catalog()
+    let expected = [
+      "sensing.arrival.looking.title": "Looking for nearby devices",
+      "sensing.arrival.looking.body": "Stay nearby. Keep the app open.",
+      "sensing.arrival.nobody.title": "No devices nearby yet",
+      "sensing.arrival.nobody.body": "Move closer to others who have beid open. Sensing continues.",
+      "sensing.arrival.created.title": "Record created",
+      "sensing.arrival.created.body": "Adding devices nearby.",
+      "sensing.arrival.finished.title": "Record saved",
+      "sensing.arrival.finished.body":
+        "You don't need to watch the screen. Keep beid open to keep adding nearby devices.",
+      "sensing.arrival.done": "Done",
+      "home.record-saved.title": "RECORD SAVED",
+      "home.record-saved.body": "Still sensing. Keep beid open to keep adding nearby devices.",
+      "home.record-saved.accessibility":
+        "Record saved. Still sensing. Keep beid open to keep adding nearby devices."
+    ]
+    for (key, value) in expected {
+      let entry = try XCTUnwrap(strings[key], "Missing catalog entry: \(key)")
+      XCTAssertEqual(stringValues(in: entry), [value], key)
+    }
+  }
+
   func testSensingAndBluetoothDeviceCopyIsInCatalog() throws {
     let strings = try catalog()
     for key in [
@@ -100,6 +126,17 @@ final class ReleaseStringCatalogTests: XCTestCase {
       "Keep the app open. Sensing starts when beid hears another device at this event.",
       "Keep the app open nearby to help devices observe each other and keep signed records.",
       "beid uses Bluetooth to find nearby events and hear nearby devices. Turn it on for beid in Settings."
+    ] {
+      XCTAssertNotNil(strings[key], "Missing catalog entry: \(key)")
+    }
+  }
+
+  /// DESIGN.md §15 asks for one sentence on what cryptography guarantees.
+  func testAboutSensingSaysWhatASignatureProves() throws {
+    let strings = try catalog()
+    for key in [
+      "A signature lets a reader check whether a record was changed, but it doesn't prove who was there.",
+      "DONE · YOU CAN CLOSE THE APP"
     ] {
       XCTAssertNotNil(strings[key], "Missing catalog entry: \(key)")
     }
@@ -113,8 +150,12 @@ final class ReleaseStringCatalogTests: XCTestCase {
     XCTAssertNil(
       strings["Which five-minute stretch of the event this record covers, not the moment you arrived or left."]
     )
-    XCTAssertNotNil(
+    // The last window no longer waits for the end of the session (beid#1121).
+    XCTAssertNil(
       strings["The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background."]
+    )
+    XCTAssertNotNil(
+      strings["The five-minute window this record covers, and the time this device closed that window. A window usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background."]
     )
   }
 

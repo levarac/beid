@@ -16,7 +16,7 @@
 
 beid は greenfield の KMP 導入です。既存 runtime からの移行で使う一括置換や旧 runtime の削除は、この手順の前提にしません。
 
-上の照合時点で両 app が使っている shared の判断は、未送信 window ledger の reducer と snapshot codec、5 分の窓を timer で閉じるまでの待ち時間（`windowCloseWaitMillis`）、送信に失敗した後の扱い（`failedSubmissionDisposition`）などです。送信の許可は、Android が shared の `SendingChoice` を使い、iOS はまだ Swift で判断します。
+上の照合時点で両 app が使っている shared の判断は、未送信 window ledger の reducer と snapshot codec、5 分の窓を timer で閉じるまでの待ち時間（`windowCloseWaitMillis`）、送信に失敗した後の扱い（`failedSubmissionDisposition`）などです。送信の許可は、Android が shared の `SendingChoice` を使い、iOS はまだ Swift で判断します。会場の発信を止めた後に自動で確かめ直すか、いつ確かめるか（`venueRecheckWaitSeconds`）も同じで、Android が shared を使い、iOS は同じ規則を Swift に持ちます。
 
 iOS はバックグラウンドに移る時に開いている窓を閉じます。そのため、同じ 5 分の間に戻って再び検出すると、iOS は 1 つの窓で 2 件の観測に署名することがあります。Android は窓を開いたままにし、署名は 1 件です。
 

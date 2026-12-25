@@ -23,9 +23,9 @@ struct BeidTextControlGlyph {
   let placement: Placement
   let character: String
   /// What VoiceOver announces for the **whole** control, glyph included.
-  let accessibilityLabel: LocalizedStringKey
+  let accessibilityLabel: LocalizedStringResource
 
-  private init(placement: Placement, character: String, accessibilityLabel: LocalizedStringKey) {
+  private init(placement: Placement, character: String, accessibilityLabel: LocalizedStringResource) {
     self.placement = placement
     self.character = character
     self.accessibilityLabel = accessibilityLabel
@@ -34,7 +34,7 @@ struct BeidTextControlGlyph {
   /// A glyph before the title, e.g. `.leading("←", announcing: "Back to Events")`.
   static func leading(
     _ character: String,
-    announcing accessibilityLabel: LocalizedStringKey
+    announcing accessibilityLabel: LocalizedStringResource
   ) -> BeidTextControlGlyph {
     BeidTextControlGlyph(
       placement: .leading,
@@ -46,7 +46,7 @@ struct BeidTextControlGlyph {
   /// A glyph after the title, e.g. `.trailing("→", announcing: "Open event")`.
   static func trailing(
     _ character: String,
-    announcing accessibilityLabel: LocalizedStringKey
+    announcing accessibilityLabel: LocalizedStringResource
   ) -> BeidTextControlGlyph {
     BeidTextControlGlyph(
       placement: .trailing,
@@ -72,17 +72,17 @@ struct BeidTextControlGlyph {
 /// - A glyph-bearing control takes a `BeidTextControlGlyph`, which carries its
 ///   spoken label with it. There is no way to pass the one without the other.
 struct BeidTextControlLabel: View {
-  let title: LocalizedStringKey
+  let title: LocalizedStringResource
   let glyph: BeidTextControlGlyph?
   let labelColor: Color
-  let accessibilityLabel: LocalizedStringKey?
+  let accessibilityLabel: LocalizedStringResource?
 
   /// A plain text control, with no glyph. `accessibilityLabel` is an override
   /// for copy that reads badly aloud; omit it and the visible text is used.
   init(
-    _ title: LocalizedStringKey,
+    _ title: LocalizedStringResource,
     labelColor: Color = DS.Color.textPrimary,
-    accessibilityLabel: LocalizedStringKey? = nil
+    accessibilityLabel: LocalizedStringResource? = nil
   ) {
     self.title = title
     self.glyph = nil
@@ -93,7 +93,7 @@ struct BeidTextControlLabel: View {
   /// A glyph-bearing control. The glyph supplies the VoiceOver label, so there
   /// is no `accessibilityLabel` parameter to forget.
   init(
-    _ title: LocalizedStringKey,
+    _ title: LocalizedStringResource,
     glyph: BeidTextControlGlyph,
     labelColor: Color = DS.Color.textPrimary
   ) {
@@ -150,7 +150,7 @@ private extension View {
   /// that looks correct in the source. Collapsing to a single element first
   /// makes the supplied label the only thing announced.
   @ViewBuilder
-  func accessibilityLabelIfProvided(_ label: LocalizedStringKey?) -> some View {
+  func accessibilityLabelIfProvided(_ label: LocalizedStringResource?) -> some View {
     if let label {
       self
         .accessibilityElement(children: .ignore)
@@ -173,10 +173,10 @@ private extension View {
 /// `textPrimary` and carries its weight in the copy. Pass `labelColor`
 /// explicitly only where §5 allows it.
 struct BeidTextControl: View {
-  let title: LocalizedStringKey
+  let title: LocalizedStringResource
   let glyph: BeidTextControlGlyph?
   let labelColor: Color
-  let accessibilityLabel: LocalizedStringKey?
+  let accessibilityLabel: LocalizedStringResource?
   let role: ButtonRole?
   /// DESIGN.md §9: haptics only at meaningful commits. Off by default; turn it
   /// on only where the tap changes state (join, copy, confirm), never for
@@ -187,9 +187,9 @@ struct BeidTextControl: View {
   /// A plain text control, with no glyph. See `BeidTextControlLabel`'s
   /// matching initializer for what `accessibilityLabel` does and does not do.
   init(
-    _ title: LocalizedStringKey,
+    _ title: LocalizedStringResource,
     labelColor: Color = DS.Color.textPrimary,
-    accessibilityLabel: LocalizedStringKey? = nil,
+    accessibilityLabel: LocalizedStringResource? = nil,
     role: ButtonRole? = nil,
     haptic: Bool = false,
     action: @escaping () -> Void
@@ -206,7 +206,7 @@ struct BeidTextControl: View {
   /// A glyph-bearing control. The glyph supplies the VoiceOver label, so there
   /// is no `accessibilityLabel` parameter to forget.
   init(
-    _ title: LocalizedStringKey,
+    _ title: LocalizedStringResource,
     glyph: BeidTextControlGlyph,
     labelColor: Color = DS.Color.textPrimary,
     role: ButtonRole? = nil,

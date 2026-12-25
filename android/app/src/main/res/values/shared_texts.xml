@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from texts/SharedTexts.xcstrings by scripts/generate_android_texts.py. Do not edit. -->
+<resources>
+    <string name="clock_preflight_over_title">This device\'s clock is off</string>
+    <string name="clock_preflight_retry">Check again</string>
+    <string name="clock_preflight_undeterminable_body">beid couldn\'t compare the clock with the network, so event times can\'t be trusted yet. Check your connection, then try again.</string>
+    <string name="clock_preflight_undeterminable_title">Couldn\'t check this device\'s clock</string>
+</resources>

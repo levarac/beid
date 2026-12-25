@@ -200,7 +200,7 @@ interface EventJoinSession {
      * Triggers the real Android runtime-permission flow for BLE
      * (BLUETOOTH_SCAN/CONNECT/ADVERTISE) — the same underlying
      * `engine.requestPermissions` call [joinEvent] makes — so onboarding's
-     * "Allow Bluetooth" CTA (`BluetoothPermissionScreen`) actually produces
+     * "Continue" CTA (`BluetoothPermissionScreen`) actually produces
      * the OS prompt its copy promises, instead of being purely cosmetic.
      *
      * The callback receives the real runtime result. A failed request remains
@@ -252,7 +252,7 @@ interface EventJoinSession {
 
     /**
      * Whether this session's Recording-phase entrance ceremony
-     * ("Proof Collected") has already been shown — mirrors iOS's
+     * ("Recording started") has already been shown — mirrors iOS's
      * `SensingCoordinator.recordingCeremonyShown`
      * (`ios/Beid/Sensing/SensingCoordinator.swift`). `false` for a fresh
      * session; set once via [markRecordingCeremonyShown] and never reset by

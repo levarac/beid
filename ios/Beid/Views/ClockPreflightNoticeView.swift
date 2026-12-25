@@ -4,14 +4,14 @@
 import SwiftUI
 
 /// The presentation contract for beid#464's device-clock notice. The verdict
-/// is shared's (`clockPreflightStateKey`); this only chooses the words, which
-/// match Android's `clock_preflight_*` strings.
+/// is shared's (`clockPreflightStateKey`); this only chooses the words. Android
+/// uses the same ones from SharedTexts.xcstrings, except for the settings steps.
 struct ClockPreflightPresentation: Equatable {
   static let noticeAccessibilityIdentifier = "scan.clock-preflight"
   static let retryAccessibilityIdentifier = "scan.clock-preflight.retry"
 
-  let title: LocalizedStringKey
-  let message: LocalizedStringKey
+  let title: LocalizedStringResource
+  let message: LocalizedStringResource
   let statusAccessibilityIdentifier: String
 
   /// nil while the first check runs and when the clock is within tolerance.
@@ -23,14 +23,14 @@ struct ClockPreflightPresentation: Equatable {
       return nil
     case "overTolerance":
       return ClockPreflightPresentation(
-        title: "This device's clock is off",
+        title: .SharedTexts.clockPreflightOverTitle,
         message: "beid can't trust event times while the clock is wrong. Open Settings, choose General, then Date & Time, and check the time settings.",
         statusAccessibilityIdentifier: "scan.clock-preflight.over-tolerance"
       )
     default:
       return ClockPreflightPresentation(
-        title: "Couldn't check this device's clock",
-        message: "beid couldn't compare the clock with the network, so event times can't be trusted yet. Check your connection, then try again.",
+        title: .SharedTexts.clockPreflightUndeterminableTitle,
+        message: .SharedTexts.clockPreflightUndeterminableBody,
         statusAccessibilityIdentifier: "scan.clock-preflight.undeterminable"
       )
     }
@@ -72,7 +72,9 @@ struct ClockPreflightNotice: View {
             .foregroundStyle(DS.Color.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
           // #631: a Flat 2b text control, not an accent-tinted button.
-          BeidTextControl("Check again", accessibilityLabel: "Check again") {
+          BeidTextControl(
+            .SharedTexts.clockPreflightRetry, accessibilityLabel: .SharedTexts.clockPreflightRetry
+          ) {
             onRetry()
           }
           .accessibilityIdentifier(ClockPreflightPresentation.retryAccessibilityIdentifier)
