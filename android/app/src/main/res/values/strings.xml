@@ -50,8 +50,7 @@
     <string name="bluetooth_denied_message">beid uses Bluetooth to find nearby events and hear nearby devices. Turn it on for beid in Settings.</string>
 
     <!-- Home tabs (iOS #795 CollectionHomeView): Now / Records, Account in the top bar.
-         English copy matches ios/Beid/Localizable.xcstrings exactly. The Records tab
-         label reuses records_title ("Records", iOS records.title). -->
+         The Records tab label reuses records_title from shared_texts.xml. -->
     <string name="home_now_title">Now</string>
     <string name="home_account_title">Account</string>
     <string name="now_listening">LISTENING FOR EVENTS NEARBY</string>

@@ -89,7 +89,7 @@ object RecordsHomeScreenTestTags {
  * shared's [homeProofRecordGroups] decision; nothing here re-decides them.
  *
  * Content only: the tab shell supplies the tab bar and any top bar. The large
- * title scrolls with the content, as iOS's `records.title` does.
+ * title scrolls with the content, as on iOS.
  *
  * Each tile leads with the newest session's Sigil (beid#722, iOS
  * `RecordSigilSlot(..., placement: .recordsGrid, isDeviceRecord: true)`, as

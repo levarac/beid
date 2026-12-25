@@ -3113,7 +3113,7 @@
     "SENDING": {},
     "About sensing": {},
     "Privacy Policy": {
-      "comment": "Account sheet link opening beid's privacy policy.",
+      "comment": "Link to beid's privacy policy in the question before the first sending.",
       "localizations": {
         "en": {
           "stringUnit": {
