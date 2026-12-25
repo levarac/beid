@@ -1,5 +1,6 @@
 package org.levarac.beid.venue
 
+import android.Manifest
 import android.app.Activity
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
@@ -141,10 +142,20 @@ internal class BarnardVenueRadio(activity: Activity) : VenueRadio {
     private val engine = BarnardEngine(activity.applicationContext).apply { setActivity(activity) }
 
     override fun requestPermission(completion: (Boolean) -> Unit) {
-        engine.requestPermissions { completion(it is BarnardPermissionResult.Granted) }
+        // Granted only means that the dialog was answered. Its status has the answer. Up to Android 11 it
+        // also names the location permission, which a broadcast does not need.
+        engine.requestPermissions { result ->
+            completion(
+                result is BarnardPermissionResult.Granted &&
+                    result.status.missingPermissions.none { it in ADVERTISE_PERMISSIONS },
+            )
+        }
     }
 
     override fun start(container: ByteArray): Boolean = runCatching {
+        // Barnard still takes itself for advertising after Bluetooth was turned off and on, and its start
+        // then does nothing. Stopping first makes every start a real one, and isAdvertising its result.
+        engine.stopAdvertise()
         // Barnard keeps the last joined event code in preferences and every new engine reads
         // it, so without this leave the broadcast serves that event's B002 to B004 values.
         // It must come before the install: leaveEvent also clears an installed container.
@@ -153,7 +164,9 @@ internal class BarnardVenueRadio(activity: Activity) : VenueRadio {
         engine.configureOwnEventInfoEnvelopeV2(null)
         engine.configureOwnEventInfoEnvelopeV2(container)
         engine.startAdvertise()
-    }.isSuccess
+        // Barnard reports a missing permission, or Bluetooth that is off, as an event and not as an exception.
+        engine.getState().isAdvertising
+    }.getOrDefault(false)
 
     override fun stop() {
         engine.configureOwnEventInfoEnvelopeV2(null)
@@ -167,4 +180,9 @@ internal class BarnardVenueRadio(activity: Activity) : VenueRadio {
     ): Boolean = engine.onRequestPermissionsResult(requestCode, permissions, grantResults)
 
     override fun dispose() = engine.dispose()
+
+    private companion object {
+        val ADVERTISE_PERMISSIONS =
+            setOf(Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT)
+    }
 }

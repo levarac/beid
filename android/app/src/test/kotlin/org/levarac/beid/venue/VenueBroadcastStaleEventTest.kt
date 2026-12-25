@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattServer
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import java.util.UUID
 import kotlin.test.AfterTest
@@ -60,6 +61,7 @@ class VenueBroadcastStaleEventTest {
             Manifest.permission.BLUETOOTH_ADVERTISE,
             Manifest.permission.BLUETOOTH_CONNECT,
         )
+        shadowOf(application.packageManager).setSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE, true)
         shadowOf(BluetoothAdapter.getDefaultAdapter()).apply {
             setEnabled(true)
             setIsMultipleAdvertisementSupported(true)
