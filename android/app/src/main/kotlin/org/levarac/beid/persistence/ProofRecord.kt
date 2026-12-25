@@ -33,4 +33,6 @@ data class ProofRecord(
     /** Historical verified join metadata; absent on older records. */
     val eventName: String? = null,
     val eventIdHex: String? = null,
+    val firstDetectionMillis: Long? = null,
+    val lastDetectionMillis: Long? = null,
 )
