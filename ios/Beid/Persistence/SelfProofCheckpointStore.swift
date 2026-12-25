@@ -3,30 +3,9 @@
 
 import Foundation
 
-/// On-device JSON store for one in-progress `SelfProofCheckpoint` — same
-/// pattern as `WindowReportStore`/`SelfProofStore`/`BindingRecordStore`
-/// (flat, atomic, on-device only), except it holds at most one record
-/// rather than an accumulating collection: a session has at most one
-/// self-proof in progress at a time (`docs/specs/session-end-finalization.md`
-/// §7.1 Option B, §8.3).
+/// Each recording owns one file. The former single file is only read for recovery.
 @MainActor
-final class SelfProofCheckpointStore: ObservableObject {
-  @Published private(set) var checkpoint: SelfProofCheckpoint?
-
-  /// Set when `load()` preserved a file that failed to decode, so the event
-  /// is not invisible. Broader observability is beid#131's job.
-  private(set) var quarantinedFileURL: URL?
-
-  /// Set when the existing file could neither be read nor preserved.
-  /// Saving would destroy bytes that were never captured, so this instance
-  /// stops writing and keeps its checkpoint in memory only. Readable for
-  /// the same reason `quarantinedFileURL` is: a `print` is invisible in a
-  /// shipped build, and a store that silently stops persisting is the shape
-  /// of the defect this file exists to fix.
-  private(set) var persistenceSuspensionReason: Error?
-
-  var isPersistenceSuspended: Bool { persistenceSuspensionReason != nil }
-
+final class SelfProofCheckpointStore {
   private let fileURL: URL
   private let removeFile: (URL) throws -> Void
 
@@ -36,19 +15,18 @@ final class SelfProofCheckpointStore: ObservableObject {
   ) {
     self.fileURL = fileURL ?? Self.defaultFileURL()
     self.removeFile = removeFile
-    load()
   }
 
-  nonisolated private static func defaultFileURL() -> URL {
+  private nonisolated static func defaultFileURL() -> URL {
     let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     return dir.appendingPathComponent("self-proof-checkpoint.json")
   }
 
-  nonisolated private static func sessionDirectory(for fileURL: URL) -> URL {
+  private nonisolated static func sessionDirectory(for fileURL: URL) -> URL {
     fileURL.deletingPathExtension().appendingPathExtension("sessions")
   }
 
-  nonisolated private static func sessionFiles(for fileURL: URL) throws -> [URL] {
+  private nonisolated static func sessionFiles(for fileURL: URL) throws -> [URL] {
     try FileManager.default.contentsOfDirectory(at: sessionDirectory(for: fileURL), includingPropertiesForKeys: nil)
       .filter { $0.pathExtension == "json" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
   }
@@ -66,61 +44,43 @@ final class SelfProofCheckpointStore: ObservableObject {
 
   var hasCheckpointFiles: Bool { Self.hasCheckpointFiles(at: fileURL) }
 
-  /// Overwrites any prior in-progress checkpoint — each save
-  /// holds the whole range observed so far, so this upserts rather than
-  /// accumulates.
-  func save(_ checkpoint: SelfProofCheckpoint) {
-    self.checkpoint = checkpoint
-    persist()
+  private func sessionFile(for proofId: UUID) -> URL {
+    Self.sessionDirectory(for: fileURL).appendingPathComponent("\(proofId.uuidString).json")
   }
 
-  /// Removes the checkpoint, either because the real `SelfProofRecord` it
-  /// was standing in for now exists (a graceful session end, or
-  /// reconciliation itself just produced one) or because it was already
-  /// stale when reconciliation ran.
-  func clear() {
-    guard checkpoint != nil else { return }
-    checkpoint = nil
-    persist()
-  }
-
-  /// Leaves the in-memory input intact unless its durable removal succeeds.
-  func clearDurably() throws {
-    if let persistenceSuspensionReason { throw persistenceSuspensionReason }
+  /// A failed update leaves the last complete range in place.
+  @discardableResult
+  func save(_ checkpoint: SelfProofCheckpoint) -> Bool {
     do {
-      try removeFile(fileURL)
+      try FileManager.default.createDirectory(at: Self.sessionDirectory(for: fileURL), withIntermediateDirectories: true)
+      let data = try RecordSchemaEnvelope.encodeRecord(checkpoint)
+      try data.write(to: sessionFile(for: checkpoint.proofId), options: .atomic)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /// Read one input at a time. An unreadable file stays at its original path
+  /// for the next launch, even if other recordings finish successfully.
+  func forEachCheckpoint(_ recover: (SelfProofCheckpoint, URL) -> Void) {
+    let sessions = (try? Self.sessionFiles(for: fileURL)) ?? []
+    for url in [fileURL] + sessions {
+      guard let data = try? Data(contentsOf: url),
+            let checkpoint = try? RecordSchemaEnvelope.decodeRecord(SelfProofCheckpoint.self, from: data),
+            url == fileURL || UUID(uuidString: url.deletingPathExtension().lastPathComponent) == checkpoint.proofId
+      else { continue }
+      recover(checkpoint, url)
+    }
+  }
+
+  /// Only recovery can remove the legacy file. A live recording always uses its own ID.
+  func clearDurably(for proofId: UUID, recoveredFrom source: URL? = nil) throws {
+    let url = source ?? sessionFile(for: proofId)
+    do {
+      try removeFile(url)
     } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
       // A completed removal is also safe when repeated.
     }
-    checkpoint = nil
-  }
-
-  private func load() {
-    guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
-    do {
-      let data = try Data(contentsOf: fileURL)
-      checkpoint = try RecordSchemaEnvelope.decodeRecord(SelfProofCheckpoint.self, from: data)
-    } catch {
-      // Same corrupt-file policy as the other proof-bearing stores
-      // (beid#135) — preserve the unreadable bytes before anything can
-      // overwrite them, then continue as if no checkpoint existed.
-      let outcome = CorruptStoreQuarantine.resolve(
-        loadFailure: error,
-        fileURL: fileURL,
-        storeDescription: "self-proof checkpoint store"
-      )
-      quarantinedFileURL = outcome.quarantinedFileURL
-      persistenceSuspensionReason = outcome.persistenceSuspensionReason
-    }
-  }
-
-  private func persist() {
-    guard !isPersistenceSuspended else { return }
-    guard let checkpoint else {
-      try? FileManager.default.removeItem(at: fileURL)
-      return
-    }
-    guard let data = try? RecordSchemaEnvelope.encodeRecord(checkpoint) else { return }
-    try? data.write(to: fileURL, options: .atomic)
   }
 }

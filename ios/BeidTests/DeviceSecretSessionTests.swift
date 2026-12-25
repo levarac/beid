@@ -71,32 +71,17 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertNil(provider.completion)
   }
 
-  func testOrphanDiscardDecisionSurvivesRemovalAndRelaunchUntilAcknowledged() throws {
+  func testOrphanDecisionAndInputSurviveRelaunchUntilNoticeAcknowledged() throws {
     let directory = try makeDirectory()
     _ = try seedCheckpoint(in: directory, publicKey: nil)
     let parentURL = directory.appendingPathComponent("proofs.json")
     try FileManager.default.removeItem(at: parentURL)
     let checkpointURL = directory.appendingPathComponent("checkpoint.json")
     let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
-    var removalAttempted = false
-    let checkpoints = SelfProofCheckpointStore(fileURL: checkpointURL, removeFile: { _ in
-      removalAttempted = true
-      let decisions = ProofStore(fileURL: parentURL)
-      XCTAssertEqual(decisions.unacknowledgedSigningKeyChangeEventCodes, ["PREVIOUS"])
-      XCTAssertTrue(decisions.proofs.isEmpty)
-      throw CocoaError(.fileWriteNoPermission)
-    })
-    let interrupted = makeCoordinator(
-      directory: directory, cryptography: makeCryptography(keychain), checkpointStore: checkpoints
-    )
-    XCTAssertTrue(removalAttempted)
-    XCTAssertEqual(interrupted.eventSigningKeyFailure, .discardFailed)
-    XCTAssertNil(interrupted.eventSigningKeyNoticeEventCode)
-    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
-
-    let removed = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
-    XCTAssertEqual(removed.eventSigningKeyFailure, .unverifiable)
+    let original = try Data(contentsOf: checkpointURL)
+    let first = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
+    XCTAssertEqual(first.eventSigningKeyFailure, .unverifiable)
+    XCTAssertEqual(try Data(contentsOf: checkpointURL), original)
     let decisions = ProofStore(fileURL: parentURL)
     XCTAssertTrue(decisions.proofs.isEmpty)
     decisions.add(Proof(eventName: "Another event", date: Date(), peersVerified: 1, eventCode: "OTHER"))
@@ -107,6 +92,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     relaunched.dismissEventSigningKeyFailure()
 
     XCTAssertEqual(ProofStore(fileURL: parentURL).acknowledgedSigningKeyChangeEventCodes, ["PREVIOUS"])
+    XCTAssertEqual(try Data(contentsOf: checkpointURL), original)
     XCTAssertNil(makeCoordinator(directory: directory, cryptography: makeCryptography(keychain)).eventSigningKeyFailure)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
   }
@@ -153,13 +139,13 @@ final class DeviceSecretSessionTests: XCTestCase {
 
     await coordinator.waitForLedgerLoadToFinish()
 
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
+    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
     XCTAssertEqual(coordinator.eventSigningKeyNoticeEventCode, "PREVIOUS")
     XCTAssertEqual(coordinator.eventSigningKeyFailure, .changed)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
   }
 
-  func testAsyncInitializationDoesNotAnnounceDiscardWithUnreadableCheckpoint() async throws {
+  func testAsyncInitializationRestoresDurableNoticeEvenWithUnreadableCheckpoint() async throws {
     let directory = try makeDirectory()
     let proofId = try seedCheckpoint(in: directory, publicKey: nil)
     let parents = ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
@@ -174,8 +160,8 @@ final class DeviceSecretSessionTests: XCTestCase {
 
     await coordinator.waitForLedgerLoadToFinish()
 
-    XCTAssertNil(coordinator.eventSigningKeyNoticeEventCode)
-    XCTAssertNil(coordinator.eventSigningKeyFailure)
+    XCTAssertEqual(coordinator.eventSigningKeyNoticeEventCode, "PREVIOUS")
+    XCTAssertEqual(coordinator.eventSigningKeyFailure, .changed)
     XCTAssertTrue(FileManager.default.fileExists(atPath: checkpointURL.path))
   }
 
@@ -203,12 +189,11 @@ final class DeviceSecretSessionTests: XCTestCase {
 
     XCTAssertTrue(try Data(contentsOf: checkpointURL) == original)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
-    XCTAssertFalse(engine.isHoldingPermissionRequest)
-    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 0)
+    XCTAssertTrue(engine.isHoldingPermissionRequest)
+    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
     XCTAssertFalse(parents.hasReadableProofs)
-    XCTAssertEqual(coordinator.joinRefusalReasonKey, "storage_recovery_required")
-    // Admission must wait for readable parent records before preparing a session key.
-    XCTAssertEqual(keychain.readCount, reads)
+    XCTAssertNil(coordinator.joinRefusalReasonKey)
+    XCTAssertEqual(keychain.readCount, reads + 1)
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
 
     try FileManager.default.removeItem(at: parentURL)
@@ -216,13 +201,15 @@ final class DeviceSecretSessionTests: XCTestCase {
     coordinator.startSensing(eventCode: "NEXT")
 
     XCTAssertFalse(parents.isPersistenceSuspended)
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
-    XCTAssertNotNil(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).record(forProofId: proofId))
+    XCTAssertEqual(try Data(contentsOf: checkpointURL), original)
     XCTAssertTrue(engine.isHoldingPermissionRequest)
-    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
+    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 2)
     XCTAssertNil(coordinator.joinRefusal)
     XCTAssertNil(coordinator.joinRefusalReasonKey)
     XCTAssertNil(coordinator.eventSigningKeyFailure)
+    _ = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
+    XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
+    XCTAssertNotNil(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).record(forProofId: proofId))
   }
 
   func testOrphanCheckpointSurvivesKeychainReadFailure() throws {
@@ -248,10 +235,13 @@ final class DeviceSecretSessionTests: XCTestCase {
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "NEXT")
 
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
+    XCTAssertEqual(try Data(contentsOf: checkpointURL), original)
     XCTAssertTrue(engine.isHoldingPermissionRequest)
     XCTAssertNil(coordinator.joinRefusal)
-    XCTAssertEqual(coordinator.eventSigningKeyFailure, .unverifiable)
+    XCTAssertNil(coordinator.eventSigningKeyFailure)
+    let relaunched = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
+    XCTAssertEqual(relaunched.eventSigningKeyFailure, .unverifiable)
+    XCTAssertEqual(try Data(contentsOf: checkpointURL), original)
   }
 
   func testCheckpointRequiresDurablySavedParent() throws {
@@ -345,56 +335,29 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
   }
 
-  func testCheckpointDiscardNoticeWaitsForRemoval() throws {
-    try assertCheckpointDiscardNoticeWaitsForRemoval(parentDecisionAlreadySaved: false)
-  }
-
-  func testCheckpointDiscardNoticeWaitsForRemovalOnRelaunch() throws {
-    try assertCheckpointDiscardNoticeWaitsForRemoval(parentDecisionAlreadySaved: true)
-  }
-
-  private func assertCheckpointDiscardNoticeWaitsForRemoval(parentDecisionAlreadySaved: Bool) throws {
+  func testChangedKeyNoticeCanBeAcknowledgedWithoutRemovingOrSigningTheCheckpoint() throws {
     let directory = try makeDirectory()
     let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
     let publicKey = try makeCryptography(keychain).eventSigningPublicKey(eventCode: "PREVIOUS")
     let proofId = try seedCheckpoint(in: directory, publicKey: publicKey)
     let parentURL = directory.appendingPathComponent("proofs.json")
-    if parentDecisionAlreadySaved {
-      try ProofStore(fileURL: parentURL).discardSelfProofForKeyChange(for: proofId)
-    }
     let checkpointURL = directory.appendingPathComponent("checkpoint.json")
-    var removalFails = true
-    let checkpoints = SelfProofCheckpointStore(fileURL: checkpointURL, removeFile: { url in
-      if removalFails { throw CocoaError(.fileWriteNoPermission) }
-      try FileManager.default.removeItem(at: url)
-    })
+    let original = try Data(contentsOf: checkpointURL)
     keychain.storedData = Data(repeating: 0x42, count: 32)
-    let coordinator = makeCoordinator(
-      directory: directory, cryptography: makeCryptography(keychain), checkpointStore: checkpoints
-    )
-
-    XCTAssertEqual(coordinator.eventSigningKeyFailure, .discardFailed)
-    XCTAssertNil(coordinator.eventSigningKeyNoticeEventCode)
-    XCTAssertEqual(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint?.proofId, proofId)
-    XCTAssertTrue(try XCTUnwrap(ProofStore(fileURL: parentURL).proof(withId: proofId)).selfProofDiscardedForKeyChange)
-    XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
-
-    removalFails = false
-    keychain.storedData = Data(repeating: 0x31, count: 32)
-    coordinator.useDemoEventMode = false
-    coordinator.startSensing(eventCode: "NEXT")
-
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
+    let coordinator = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
     XCTAssertEqual(coordinator.eventSigningKeyFailure, .changed)
     XCTAssertEqual(coordinator.eventSigningKeyNoticeEventCode, "PREVIOUS")
-    XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
+    XCTAssertTrue(try XCTUnwrap(ProofStore(fileURL: parentURL).proof(withId: proofId)).selfProofDiscardedForKeyChange)
     coordinator.dismissEventSigningKeyFailure()
     XCTAssertNil(coordinator.eventSigningKeyFailure)
+    keychain.storedData = Data(repeating: 0x31, count: 32)
     let relaunched = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
     XCTAssertNil(relaunched.eventSigningKeyFailure)
+    XCTAssertEqual(try Data(contentsOf: checkpointURL), original)
+    XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
   }
 
-  func testOrphanCheckpointIsDiscardedOnceWithoutBlockingLaterJoins() throws {
+  func testOrphanCheckpointIsRetainedWithoutBlockingLaterJoins() throws {
     let directory = try makeDirectory()
     let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
     let publicKey = try makeCryptography(keychain).eventSigningPublicKey(eventCode: "PREVIOUS")
@@ -408,7 +371,7 @@ final class DeviceSecretSessionTests: XCTestCase {
       directory: directory, cryptography: makeCryptography(keychain), eventJoinControl: engine
     )
 
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
+    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
     XCTAssertGreaterThan(keychain.readCount, reads)
     XCTAssertEqual(coordinator.eventSigningKeyFailure?.message, unverifiableKeyWarning)
@@ -566,7 +529,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     let proofId = try seedCheckpoint(in: directory, publicKey: nil)
     let parents = ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
     try parents.discardSelfProofForKeyChange(for: proofId)
-    try SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).clearDurably()
+    try FileManager.default.removeItem(at: directory.appendingPathComponent("checkpoint.json"))
     let fileURL = directory.appendingPathComponent("submissions.json")
     let store = ReportSubmissionStore(fileURL: fileURL)
     let capture = try seedCapture(in: store, publicKey: nil)
@@ -714,7 +677,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
   }
 
-  func testCheckpointRecoveryReadClearsAcknowledgedDeviceKeyOutageBeforeJoinFailure() throws {
+  func testJoinAfterAcknowledgedOutageReadsOnlyTheNewSessionKey() throws {
     let directory = try makeDirectory()
     let secret = Data(repeating: 0x31, count: 32)
     let keychain = InMemoryDeviceSecretKeychain(storedData: secret)
@@ -732,10 +695,10 @@ final class DeviceSecretSessionTests: XCTestCase {
     let reads = keychain.readCount
     coordinator.startSensing(eventCode: "NEXT")
 
-    XCTAssertEqual(keychain.readCount, reads + 2, "checkpoint recovery succeeds before the next session read fails")
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
-    XCTAssertEqual(coordinator.joinRefusal, .eventSigningKeyUnavailable)
-    XCTAssertEqual(coordinator.eventSigningKeyFailure, .unavailable)
+    XCTAssertEqual(keychain.readCount, reads + 1)
+    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
+    XCTAssertNil(coordinator.joinRefusal)
+    XCTAssertNil(coordinator.eventSigningKeyFailure)
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
   }
 
@@ -845,7 +808,7 @@ final class DeviceSecretSessionTests: XCTestCase {
 
     let coordinator = makeCoordinator(directory: directory, cryptography: cryptography)
 
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
+    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
     XCTAssertEqual(coordinator.eventSigningKeyFailure, .changed)
     XCTAssertTrue(try cryptography.eventSigningPublicKey(eventCode: "PREVIOUS") == publicKey)
@@ -965,7 +928,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertNil(coordinator.eventSigningKeyFailure)
   }
 
-  func testRelaunchCheckpointWithChangedKeyIsDroppedAndReportedOnce() throws {
+  func testRelaunchCheckpointWithChangedKeyIsRetainedAndReportedOnce() throws {
     let directory = try makeDirectory()
     let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
     let publicKey = try makeCryptography(keychain).eventSigningPublicKey(eventCode: "PREVIOUS")
@@ -974,7 +937,7 @@ final class DeviceSecretSessionTests: XCTestCase {
 
     let coordinator = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
 
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
+    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
     XCTAssertNotNil(coordinator.eventSigningKeyFailure)
     XCTAssertNotEqual(coordinator.eventSigningKeyFailure, .unavailable)
@@ -1009,7 +972,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
   }
 
-  func testDurableParentDiscardPreventsSigningAfterInterruptedCheckpointRemoval() throws {
+  func testDurableParentDiscardPreventsSigningWhenThePreviousKeyReturns() throws {
     let directory = try makeDirectory()
     let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
     let publicKey = try makeCryptography(keychain).eventSigningPublicKey(eventCode: "PREVIOUS")
@@ -1023,7 +986,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertEqual(coordinator.eventSigningKeyFailure, .changed)
     XCTAssertEqual(keychain.readCount, reads)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
+    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
     XCTAssertTrue(try XCTUnwrap(ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
       .proof(withId: proofId)).selfProofDiscardedForKeyChange)
   }
@@ -1045,18 +1008,21 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
   }
 
-  func testRelaunchCheckpointWithoutCapturedKeyIsDropped() throws {
+  func testRelaunchCheckpointWithoutCapturedKeyIsRetainedAndReportedOnce() throws {
     let directory = try makeDirectory()
     _ = try seedCheckpoint(in: directory, publicKey: nil)
     let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
 
     let coordinator = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
 
-    XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
+    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
     XCTAssertTrue(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).records.isEmpty)
     XCTAssertEqual(coordinator.eventSigningKeyFailure?.message, unverifiableKeyWarning)
     let relaunched = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
     XCTAssertEqual(relaunched.eventSigningKeyFailure?.message, coordinator.eventSigningKeyFailure?.message)
+    relaunched.dismissEventSigningKeyFailure()
+    XCTAssertNil(makeCoordinator(directory: directory, cryptography: makeCryptography(keychain)).eventSigningKeyFailure)
+    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
   }
 
@@ -1426,18 +1392,15 @@ final class DeviceSecretSessionTests: XCTestCase {
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "NEXT")
 
-    // A failed record write requires storage recovery, not a replacement signing key.
-    XCTAssertEqual(coordinator.phase, .idle)
     XCTAssertNil(coordinator.joinRefusal)
-    XCTAssertEqual(coordinator.joinRefusalReasonKey, "storage_recovery_required")
-    XCTAssertEqual(coordinator.eventSigningKeyFailure, .discardFailed)
-    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 0)
-    XCTAssertFalse(engine.didJoin)
+    XCTAssertNil(coordinator.joinRefusalReasonKey)
+    XCTAssertTrue(engine.isHoldingPermissionRequest)
+    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
     XCTAssertEqual(try Data(contentsOf: checkpointURL), original)
     XCTAssertTrue(SelfProofStore(fileURL: selfProofURL).records.isEmpty)
 
     shouldFail = false
-    coordinator.retrySessionAdmissionAfterStorageFailure()
+    _ = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain), selfProofStore: records)
 
     let recovered = SelfProofStore(fileURL: selfProofURL)
     XCTAssertEqual(recovered.records.count, 1)
@@ -1799,7 +1762,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
   }
 
-  func testUnavailableLaunchCheckpointIsPreservedUntilAStartCanResolveTheSecret() throws {
+  func testUnavailableLaunchCheckpointWaitsForRelaunchEvenWhenANewStartResolvesTheSecret() throws {
     let directory = try makeDirectory()
     let proofId = UUID()
     let checkpointURL = directory.appendingPathComponent("checkpoint.json")
@@ -1826,6 +1789,9 @@ final class DeviceSecretSessionTests: XCTestCase {
     coordinator.startSensing(eventCode: "NEXT")
 
     XCTAssertNil(coordinator.eventSigningKeyFailure)
+    XCTAssertNil(coordinator.joinRefusalReasonKey)
+    XCTAssertEqual(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint?.proofId, proofId)
+    _ = makeCoordinator(directory: directory, cryptography: makeCryptography(keychain))
     XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
     XCTAssertNotNil(SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")).record(forProofId: proofId))
     _ = coordinator.stopSensing()
@@ -1930,15 +1896,13 @@ final class DeviceSecretSessionTests: XCTestCase {
     deviceSecretStore: DeviceSecretKeychainStore = .shared,
     proofStore: ProofStore? = nil,
     selfProofStore: SelfProofStore? = nil,
-    checkpointStore: SelfProofCheckpointStore? = nil,
     reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)? = nil
   ) -> SensingCoordinator {
     let parents = proofStore ?? ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
     let coordinator = SensingCoordinator(
       windowReportStore: reports ?? WindowReportStore(fileURL: directory.appendingPathComponent("reports.json")),
       selfProofStore: selfProofStore ?? SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json")),
-      selfProofCheckpointStore: checkpointStore
-        ?? SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")),
+      selfProofCheckpointStore: SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")),
       bindingRecordStore: BindingRecordStore(fileURL: directory.appendingPathComponent("bindings.json")),
       sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: directory.appendingPathComponent("aggregate.json")),
       unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),

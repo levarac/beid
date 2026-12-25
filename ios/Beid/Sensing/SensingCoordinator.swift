@@ -2143,12 +2143,7 @@ final class SensingCoordinator: ObservableObject {
   }
 
   private func rebuildSelfProofDiscardNotices() {
-    guard !selfProofCheckpointStore.isPersistenceSuspended else { return }
-    // A terminal parent is not a completed discard while its input remains.
-    let retainedCheckpointProofId = selfProofCheckpointStore.checkpoint?.proofId
-    let unacknowledgedEvents = (proofStore?.unacknowledgedSigningDiscardEvents(
-      excludingProofId: retainedCheckpointProofId
-    ) ?? [])
+    let unacknowledgedEvents = (proofStore?.unacknowledgedSigningKeyChangeEventCodes ?? [])
       .subtracting(reportSubmissionRuntime?.acknowledgedSigningKeyChangeEventCodes ?? [])
     for eventCode in unacknowledgedEvents.sorted() {
       recordSigningKeyChange(
@@ -3964,16 +3959,6 @@ final class SensingCoordinator: ObservableObject {
       // Reading a new session's key does not resolve an earlier capture.
       if !hasUnacknowledgedCaptureFailure { signingKeyAvailabilityFailure = nil }
       eventSigningKeyFailure = pendingSigningKeyChangeEvents.first?.reason.failure ?? signingKeyAvailabilityFailure
-      // Complete any existing launch checkpoint with the resolved secret
-      // before a new session can replace that checkpoint.
-      proofStore?.reloadAfterReadFailure()
-      reconcileSelfProofCheckpointIfNeeded()
-      guard selfProofCheckpointStore.checkpoint == nil else {
-        discoveryOnlyScanOwned = false
-        engine.stopAutomaticOperation()
-        refuseJoin(.eventSigningKeyUnavailable, "The earlier record could not be completed.", reasonKey: "device_key_unavailable")
-        return false
-      }
       return true
     } catch {
       if !suppressAcknowledgedOutage || !hasAcknowledgedDeviceKeyUnavailable {
@@ -5893,7 +5878,7 @@ final class SensingCoordinator: ObservableObject {
     }
 
     if proofStore?.proof(withId: proofId)?.selfProofDiscardedForKeyChange == true {
-      discardSelfProofCheckpoint(proofId: proofId, onExplainingAlert: onExplainingAlert)
+      markSelfProofIncomplete(proofId: proofId, onExplainingAlert: onExplainingAlert)
       return result
     }
     do {
@@ -5912,7 +5897,7 @@ final class SensingCoordinator: ObservableObject {
       }
       #endif
     } catch let error as EventSigningKeyContinuityError {
-      discardSelfProofCheckpoint(proofId: proofId, reason: error.discardReason, onExplainingAlert: onExplainingAlert)
+      markSelfProofIncomplete(proofId: proofId, reason: error.discardReason, onExplainingAlert: onExplainingAlert)
     } catch {
       recordEventSigningKeyFailure(.unavailable)
       onExplainingAlert()
@@ -5921,15 +5906,13 @@ final class SensingCoordinator: ObservableObject {
   }
 
   private func persistSelfProofRecord(
-    _ record: SelfProofRecord, onExplainingAlert: () -> Void = {}
+    _ record: SelfProofRecord, recoveredFrom source: URL? = nil, onExplainingAlert: () -> Void = {}
   ) -> SelfProofRecord? {
     do {
       if selfProofStore.record(forProofId: record.proofId) == nil {
         try selfProofStore.addDurably(record)
       }
-      if selfProofCheckpointStore.checkpoint?.proofId == record.proofId {
-        try selfProofCheckpointStore.clearDurably()
-      }
+      try selfProofCheckpointStore.clearDurably(for: record.proofId, recoveredFrom: source)
       return record
     } catch {
       recordEventSigningKeyFailure(.discardFailed)
@@ -5938,7 +5921,7 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  private func discardSelfProofCheckpoint(
+  private func markSelfProofIncomplete(
     proofId: UUID, reason: EventSigningDiscardReason = .unverifiable, onExplainingAlert: () -> Void = {}
   ) {
     do {
@@ -5947,9 +5930,6 @@ final class SensingCoordinator: ObservableObject {
         for: proofId, reason: reason,
         acknowledgedEventCodes: reportSubmissionRuntime?.acknowledgedSigningKeyChangeEventCodes ?? []
       )
-      if selfProofCheckpointStore.checkpoint?.proofId == proofId {
-        try selfProofCheckpointStore.clearDurably()
-      }
       if let parent = proofStore.proof(withId: proofId), !parent.signingKeyChangeNoticeAcknowledged {
         recordSigningKeyChange(
           forEventCode: parent.eventCode ?? parent.id.uuidString, reason: parent.selfProofDiscardReason ?? .unverifiable
@@ -6063,7 +6043,7 @@ final class SensingCoordinator: ObservableObject {
       onExplainingAlert()
       return
     }
-    selfProofCheckpointStore.save(
+    let saved = selfProofCheckpointStore.save(
       SelfProofCheckpoint(
         proofId: proofId,
         eventCode: eventCode,
@@ -6075,9 +6055,12 @@ final class SensingCoordinator: ObservableObject {
         }
       )
     )
+    if !saved {
+      recordEventSigningKeyFailure(.discardFailed)
+      onExplainingAlert()
+    }
   }
 
-  /// A new session must not replace the only recovery input for an older one.
   /// Loading waits for the real store; an empty placeholder grants no admission.
   private func prepareForSessionAdmission(retry: @escaping () -> Void) -> Bool {
     if isLedgerLoading {
@@ -6095,15 +6078,8 @@ final class SensingCoordinator: ObservableObject {
                               stage: "admission", outcome: "waiting_storage_load")
       return false
     }
-    // A parent read failure must be retried before its checkpoint can block
-    // admission; prepareDeviceSecret is reached only after this gate passes.
     proofStore?.reloadAfterReadFailure()
-    if !selfProofCheckpointStore.isPersistenceSuspended {
-      reconcileSelfProofCheckpointIfNeeded()
-    }
-    guard !selfProofCheckpointStore.isPersistenceSuspended,
-          !selfProofStore.isPersistenceSuspended,
-          selfProofCheckpointStore.checkpoint == nil else {
+    guard !selfProofStore.isPersistenceSuspended else {
       refuseSessionAdmissionForStorage(retry: retry)
       return false
     }
@@ -6140,7 +6116,12 @@ final class SensingCoordinator: ObservableObject {
   /// Restore the summary even if a previous attempt already wrote the
   /// signature. Never sign the same Record twice.
   private func reconcileSelfProofCheckpointIfNeeded() {
-    guard let checkpoint = selfProofCheckpointStore.checkpoint else { return }
+    selfProofCheckpointStore.forEachCheckpoint { checkpoint, source in
+      reconcileSelfProof(checkpoint, from: source)
+    }
+  }
+
+  private func reconcileSelfProof(_ checkpoint: SelfProofCheckpoint, from source: URL) {
     if let proofStore {
       guard proofStore.hasReadableProofs else {
         recordEventSigningKeyFailure(.discardFailed)
@@ -6159,7 +6140,6 @@ final class SensingCoordinator: ObservableObject {
           try proofStore.discardOrphanedSelfProof(
             checkpoint, acknowledgedEventCodes: reportSubmissionRuntime?.acknowledgedSigningKeyChangeEventCodes ?? []
           )
-          try selfProofCheckpointStore.clearDurably()
           if !proofStore.isSigningKeyChangeAcknowledged(forEventCode: checkpoint.eventCode) {
             recordSigningKeyChange(forEventCode: checkpoint.eventCode, reason: .unverifiable)
           }
@@ -6168,15 +6148,14 @@ final class SensingCoordinator: ObservableObject {
         }
         return
       }
-      if parent.selfProofDiscardedForKeyChange {
-        discardSelfProofCheckpoint(proofId: checkpoint.proofId)
-        return
-      }
+      // The parent owns this decision and its acknowledgement. Retain the
+      // original input without signing or announcing it again after dismissal.
+      if parent.selfProofDiscardedForKeyChange { return }
     }
     restoreSessionSummary(from: checkpoint)
     guard selfProofStore.durableRecord(forProofId: checkpoint.proofId) == nil else {
       do {
-        try selfProofCheckpointStore.clearDurably()
+        try selfProofCheckpointStore.clearDurably(for: checkpoint.proofId, recoveredFrom: source)
       } catch {
         recordEventSigningKeyFailure(.discardFailed)
       }
@@ -6195,9 +6174,9 @@ final class SensingCoordinator: ObservableObject {
         capturedPublicKey: checkpoint.eventSigningPublicKey,
         signingCryptography: signingCryptography
       ) else { return }
-      _ = persistSelfProofRecord(record)
+      _ = persistSelfProofRecord(record, recoveredFrom: source)
     } catch let error as EventSigningKeyContinuityError {
-      discardSelfProofCheckpoint(proofId: checkpoint.proofId, reason: error.discardReason)
+      markSelfProofIncomplete(proofId: checkpoint.proofId, reason: error.discardReason)
     } catch {
       recordEventSigningKeyFailure(.unavailable)
     }

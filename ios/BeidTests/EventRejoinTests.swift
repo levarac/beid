@@ -298,17 +298,12 @@ final class EventRejoinTests: XCTestCase {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let cryptography = DeterministicSensingCryptography()
-    let checkpoint = SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json"))
-    checkpoint.save(SelfProofCheckpoint(
-      proofId: UUID(), eventCode: "previous-event", eninStart: 10, eninEnd: 11,
-      eventSigningPublicKey: cryptography.eventSigningPublicKey(eventCode: "previous-event")
-    ))
+    let records = directory.appendingPathComponent("self-proofs.json")
+    try FileManager.default.createDirectory(at: records, withIntermediateDirectories: false)
     let sensing = SensingCoordinator(
       windowReportStore: WindowReportStore(fileURL: directory.appendingPathComponent("windows.json")),
-      selfProofStore: SelfProofStore(fileURL: directory.appendingPathComponent("self-proofs.json"), writeData: { _, _ in
-        throw CocoaError(.fileWriteNoPermission)
-      }),
-      selfProofCheckpointStore: checkpoint,
+      selfProofStore: SelfProofStore(fileURL: records),
+      selfProofCheckpointStore: SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")),
       bindingRecordStore: BindingRecordStore(fileURL: directory.appendingPathComponent("bindings.json")),
       sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: directory.appendingPathComponent("aggregates.json")),
       unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
