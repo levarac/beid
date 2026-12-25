@@ -740,24 +740,37 @@ class WindowDefinitionTest {
 
     @Test
     fun aSignatureDeferredAcrossARestartKeepsTheFirstClosingTimeAndOperatorOffline() {
-        val closing = PERIOD_1.first + 60
-        signer.canSign = false
+        val closing = PERIOD_1.first + 300
+        val nextPeer = "0144444444444444444444444444444444"
         registry.error = "timeout"
-        Phone().closeWindowAt(closing)
-        assertEquals(listOf(window(1)), waiting())
+        val phone = Phone()
+        now = closing - 20
+        phone.detect()
+        signer.canSign = false
+        now = closing
+        phone.accumulator.observe(now / 300, nextPeer, REPORTER, recording = true)
+        assertEquals(window(2), WindowObservationDraftStore(draftFile).load()?.windowId)
+        assertEquals(window(1), closedWindow().draft.windowId)
         assertEquals(closing, closedWindow().observedAtEpochSeconds)
+        phone.drain.close()
 
-        now = PERIOD_2.first
+        val recovery = closing + 60
+        now = recovery
         val restarted = Phone()
         restarted.recover()
         assertTrue(observations().isEmpty())
-        assertEquals(listOf(window(1)), waiting())
+        assertEquals(listOf(window(1), window(2)), waiting())
 
+        now = PERIOD_2.first
         signer.canSign = true
         restarted.drain.start()
         restarted.drain.start()
         assertSigned(window(1), closing, definition1)
-        assertEquals(1, signer.signatureCount)
+        assertSigned(window(2), recovery, definition1)
+        val (first, second) = observationFiles().map { it.readBytes().toLowercaseHex() }
+        assertTrue(PEER in first && nextPeer !in first)
+        assertTrue(nextPeer in second && PEER !in second)
+        assertEquals(2, signer.signatureCount)
         assertTrue(waiting().isEmpty())
         assertTrue(registry.asked.isEmpty())
     }
