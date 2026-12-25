@@ -24,6 +24,8 @@ import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
 import org.levarac.beid.persistence.withFolderSync
 import org.levarac.beid.wireProofRecording
+import org.levarac.parallax.submission.restoreStoredObservation
+import org.levarac.parallax.submission.storedObservationDefinition
 
 /**
  * beid#1114: a window file that cannot be written costs at most its own
@@ -46,6 +48,7 @@ class WindowWriteFailureTest {
     private val submissionRecordWrites = FaultyWrites()
     private val signer = Signer()
     private var drainTriggers = 0
+    private var now = 1_800_000_000.75
     private val observationFolder = directory.resolve("observations")
 
     @Test
@@ -263,13 +266,17 @@ class WindowWriteFailureTest {
     fun aFailedSignatureKeepsTheFirstWindowSeparateFromTheNextDraft() {
         val accumulator = accumulator()
         accumulator.detect(FIRST_ENIN, PEER_ONE)
+        now = 1_800_000_300.75
         signer.failNext = 1
         accumulator.detect(NEXT_ENIN, PEER_TWO)
         assertEquals(0, observationWrites.attempts)
         assertEquals(NEXT_WINDOW, draft()?.windowId)
         assertEquals(listOf(FIRST_WINDOW), accumulator.closedUnsignedWindowIds())
 
+        now += 60
         assertEquals(ClosedWindowStep.Signed, accumulator.signClosedWindow(FIRST_WINDOW))
+        val stored = assertNotNull(restoreStoredObservation(observations().single().readBytes().toHex()))
+        assertEquals(1_800_000_300L, assertNotNull(storedObservationDefinition(stored)).observedAtEpochSeconds)
         assertTrue(PEER_ONE in signer.signed.single())
         assertFalse(PEER_TWO in signer.signed.single())
         assertEquals(NEXT_WINDOW, draft()?.windowId)
@@ -484,7 +491,7 @@ class WindowWriteFailureTest {
             ledgerStore = UnsentWindowLedgerStore(ledgerFile).also { it.serialization = ledgerWrites },
             draftStore = WindowObservationDraftStore(draftFile).also { it.serialization = draftWrites },
             observationDirectory = observationDirectory,
-            nowEpochSeconds = { 1_800_000_000.75 },
+            nowEpochSeconds = { now },
             artifactSerialization = observationWrites,
             submissionRecordStore = SubmissionRecordStore(submissionRecordFile).also {
                 it.serialization = submissionRecordWrites
