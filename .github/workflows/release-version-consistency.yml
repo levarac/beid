@@ -36,13 +36,14 @@ jobs:
 
           file = "android/version.properties"
           # Properties.load accepts LF, CRLF and bare CR. Gradle trims the value.
-          raw = File.file?(file) ? File.read(file) : ""
+          raw = File.file?(file) ? File.binread(file) : ""
           lines = raw.split(/\r\n?|\n/).map { |line| line.gsub(/\A[ \t\f]+|[ \t\f]+\z/, "") }
           entries = lines.reject { |line| line.empty? || line.start_with?("#", "!") }
           # Require the repository's plain key=value format. Do not overlook a second
           # definition written with a different Java properties separator or escape.
           valid = entries.all? { |line| line.match?(/\A[\w.-]+=[^\\]*\z/) }
-          matches = valid && entries.grep(/\AversionName=/) == ["versionName=#{expected}"]
+          versions = entries.grep(/\AversionName=/).map { |line| line.sub(/\AversionName=[ \t\f]*/, "") }
+          matches = valid && versions == [expected]
           if matches
             puts "#{branch} matches Android versionName #{expected}"
           elsif match[1]

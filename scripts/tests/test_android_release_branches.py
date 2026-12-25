@@ -62,7 +62,8 @@ class AndroidReleaseBranchesTest(unittest.TestCase):
             root = Path(tmp)
             if android is not None:
                 (root / "android").mkdir()
-                (root / "android/version.properties").write_text(f"versionName={android}\nversionCode=1\n")
+                data = android if isinstance(android, bytes) else f"versionName={android}\nversionCode=1\n".encode()
+                (root / "android/version.properties").write_bytes(data)
             if ios is not None:
                 (root / "ios").mkdir()
                 (root / "ios/Version.xcconfig").write_text(f"MARKETING_VERSION = {ios}\n")
@@ -88,6 +89,13 @@ class AndroidReleaseBranchesTest(unittest.TestCase):
             with self.subTest(delivery=delivery):
                 self.run_check("release/android-1.0.0", value, None, delivery=delivery, succeeds=False)
                 self.run_check("release/android-1.0.0", "1.0.0 \r", None, delivery=delivery)
+
+    def test_trimmed_values_and_non_utf8_comments(self):
+        for delivery in (False, True):
+            with self.subTest(delivery=delivery):
+                self.run_check("release/android-1.0.0", " 1.0.0 ", None, delivery=delivery)
+        notice = self.run_check("release/1.2.0", b"# \xff\nversionName=0.1.0\n", "1.2.0")
+        self.assertIn("::notice::", notice)
 
     def test_shared_branch_reports_android_eligibility_but_requires_ios(self):
         both = self.run_check("release/1.2.0", "1.2.0", "1.2.0")
