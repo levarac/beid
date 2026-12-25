@@ -188,10 +188,10 @@ struct SensingSealedView: View {
           .foregroundStyle(DS.Color.labelOnActionPrimary)
         Text("Your record is saved on this device. You'll find it in Records.")
           .beidTextStyle(DS.Font.Library.body13)
-          .foregroundStyle(DS.Color.textSecondaryOnInk)
+          .foregroundStyle(DS.Color.labelOnActionPrimary)
         Text("record.explainer", comment: "One-line explanation of what a Record is, shown where people first meet one.")
           .beidTextStyle(DS.Font.Library.body13)
-          .foregroundStyle(DS.Color.textSecondaryOnInk)
+          .foregroundStyle(DS.Color.labelOnActionPrimary)
           .accessibilityIdentifier("scan.sealed.explainer")
       }
       .padding(DS.Space.m)
