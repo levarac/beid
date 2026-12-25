@@ -27,6 +27,69 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinSubmissionConfigurationTest {
     @Test
+    fun localOnlyWithSavedPermission() = localOnly(savedPermission = true)
+
+    @Test
+    fun localOnlyWithoutPermission() = localOnly(savedPermission = false)
+
+    @Test
+    fun localOnlyAfterUpgradeWithQueuedObservation() = localOnly(savedPermission = true, upgrade = true)
+
+    @Test
+    fun localOnlyAfterRestartWithUnconfirmedSubmission() =
+        localOnly(savedPermission = true, upgrade = true, unconfirmed = true)
+
+    private fun localOnly(savedPermission: Boolean, upgrade: Boolean = false, unconfirmed: Boolean = false) = runTest {
+        val directory = Files.createTempDirectory("local-observations").toFile()
+        val transport = JoinSubmissionFixture()
+        val client = transport.client(backgroundScope)
+        val now = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS
+        fun launch() = WindowObservationRuntimeOwner().acquire(
+            directory, signingCryptography(), { now / 1_000.0 }, client,
+        )
+        val permission = ReportSending.defaultFile(directory)
+        if (savedPermission) assertTrue(permission.createNewFile())
+        var runtime = launch()
+        try {
+            runtime.recoverAfterRelaunch()
+            runtime.updateContext(WindowObservationContext(
+                eventCode = "community-meetup",
+                eventIdHex = NearbyEventPromotionFixture.EVENT_ID_HEX,
+                eventDefinitionDigestHex = NearbyEventPromotionFixture.DEFINITION_HASH_HEX,
+                definitionPeriod = VALID_FROM..VALID_UNTIL,
+                submissionConfiguration = expectedConfiguration,
+            ))
+            // Seed the previous installation without contacting the operator.
+            if (upgrade) runtime.submissionDrain.close()
+            runtime.accumulator.observe(NearbyEventPromotionFixture.ENIN, "01" + "11".repeat(16), REPORTER, recording = true)
+            assertTrue(runtime.accumulator.close())
+            val artifact = directory.resolve("canonical-observations-v1").listFiles().orEmpty().single()
+            val signedBytes = artifact.readBytes()
+            assertTrue(signedBytes.isNotEmpty())
+            if (unconfirmed) {
+                // The last process died after the durable transition but before acknowledgement.
+                assertNotNull(runtime.accumulator.beginNextSubmissionAttempt(now))
+            }
+            if (upgrade) {
+                runCurrent()
+                assertTrue(transport.requests.isEmpty())
+                runtime = launch()
+                runtime.recoverAfterRelaunch()
+            }
+            runtime.drainPendingSubmissions()
+            runCurrent()
+            assertEquals(emptyList<String>(), transport.requests.map { it.method }, "no POST or receipt GET")
+            assertContentEquals(signedBytes, artifact.readBytes())
+            assertEquals(savedPermission, permission.exists())
+            assertFalse(runtime.reportSending.choice.value.isAllowed)
+        } finally {
+            runtime.submissionDrain.close()
+            client.close()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun nearbyJoinSubmitsVerifiedSettingsAfterRestartWithRegistryOffline() = restart(nearby = true, expired = false)
 
     @Test
