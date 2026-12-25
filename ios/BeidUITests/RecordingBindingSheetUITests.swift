@@ -407,18 +407,24 @@ final class RecordingBindingSheetUITests: XCTestCase {
     let body = app.staticTexts["scan.arrival.body"]
     arrivalTitle("Record created").assertExists()
     keepScreenshot("opening-record-created-largest-text")
-    body.scrollToHittable(in: app)
-    app.buttons["scan.stop-sensing"].assertHittable()
+    assertEnds(body, above: app.buttons["scan.stop-sensing"])
 
     let done = app.buttons["scan.arrival.done"]
     XCTAssertTrue(done.waitForExistence(timeout: 60))
     arrivalTitle("Record saved").assertExists()
     keepScreenshot("opening-record-saved-largest-text")
-    body.scrollToHittable(in: app)
+    assertEnds(body, above: done)
     keepScreenshot("opening-record-saved-largest-text-end")
-    done.assertHittable()
     done.tap()
     app.descendants(matching: .any)["home.record-created"].assertExists()
+  }
+
+  /// Scrolls to the last line of a text and checks that the button below the
+  /// scroll view does not cover it.
+  private func assertEnds(_ text: XCUIElement, above button: XCUIElement) {
+    for _ in 0..<5 where text.frame.maxY > button.frame.minY { app.swipeUp() }
+    XCTAssertLessThanOrEqual(text.frame.maxY, button.frame.minY)
+    button.assertHittable()
   }
 
   private func keepScreenshot(_ name: String) {
