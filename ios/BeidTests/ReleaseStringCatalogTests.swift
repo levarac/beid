@@ -131,6 +131,17 @@ final class ReleaseStringCatalogTests: XCTestCase {
     }
   }
 
+  /// DESIGN.md §15 asks for one sentence on what cryptography guarantees.
+  func testAboutSensingSaysWhatASignatureProves() throws {
+    let strings = try catalog()
+    for key in [
+      "A signature lets a reader check whether a record was changed, but it doesn't prove who was there.",
+      "DONE · YOU CAN CLOSE THE APP"
+    ] {
+      XCTAssertNotNil(strings[key], "Missing catalog entry: \(key)")
+    }
+  }
+
   /// The observation time sent with a record is the device clock when its
   /// five-minute window closes, so the copy must not say it hides when you
   /// arrived or left.
@@ -139,8 +150,12 @@ final class ReleaseStringCatalogTests: XCTestCase {
     XCTAssertNil(
       strings["Which five-minute stretch of the event this record covers, not the moment you arrived or left."]
     )
-    XCTAssertNotNil(
+    // The last window no longer waits for the end of the session (beid#1121).
+    XCTAssertNil(
       strings["The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background."]
+    )
+    XCTAssertNotNil(
+      strings["The five-minute window this record covers, and the time this device closed that window. A window usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background."]
     )
   }
 
