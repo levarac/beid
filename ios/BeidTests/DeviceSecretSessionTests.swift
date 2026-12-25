@@ -1361,7 +1361,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertEqual(keychain.addCount, 1)
   }
 
-  func testUnreadableOrQuarantinedFilesCountEvenWhenNoRecordsCanBeLoaded() throws {
+  func testUnreadableOrQuarantinedFilesCountEvenWhenNoRecordsCanBeLoaded() async throws {
     for name in [
       "proofs.json", "proofs.json.corrupt-1", "self-proof-checkpoint.json",
       "self-proof-checkpoint.json.corrupt-1", "self-proof-checkpoint.sessions/\(UUID().uuidString).json",
@@ -1372,8 +1372,16 @@ final class DeviceSecretSessionTests: XCTestCase {
       try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
       try Data("unreadable".utf8).write(to: file)
       let keychain = InMemoryDeviceSecretKeychain()
-      _ = try noticeSigner(keychain, directory).prepareSession()
-      XCTAssertNotNil(NewDeviceKeyNotice(directory: directory).pendingID, name)
+      let coordinator = SensingCoordinator(
+        loadingFromDirectory: directory, sensingCryptography: noticeSigner(keychain, directory),
+        eventJoinControl: SessionJoinControl(), proofStore: ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
+      )
+      coordinator.useDemoEventMode = false
+      coordinator.startSensing(eventCode: "FIRST")
+      await coordinator.waitForLedgerLoadToFinish()
+      XCTAssertEqual(coordinator.phase, .sensing, name)
+      XCTAssertNil(coordinator.joinRefusalReasonKey, name)
+      XCTAssertNotNil(coordinator.newDeviceKeyNoticeID, name)
       XCTAssertEqual(keychain.addCount, 1)
     }
   }
@@ -1412,6 +1420,39 @@ final class DeviceSecretSessionTests: XCTestCase {
       _ = try noticeSigner(keychain, directory).prepareSession()
       XCTAssertEqual(NewDeviceKeyNotice(directory: directory).pendingID, original)
     }
+  }
+
+  func testOnlyTheCurrentNoticeCanBeDismissedAndItStaysOnThisDevice() throws {
+    let directory = try makeDirectory()
+    try Data("unreadable".utf8).write(to: directory.appendingPathComponent("proofs.json"))
+    let keychain = InMemoryDeviceSecretKeychain()
+    let original = noticeSigner(keychain, directory)
+    _ = try original.prepareSession()
+    let first = try XCTUnwrap(original.newDeviceKeyNotice?.pendingID)
+    keychain.storedData = nil
+    _ = try noticeSigner(keychain, directory).prepareSession()
+    let second = try XCTUnwrap(NewDeviceKeyNotice(directory: directory).pendingID)
+    XCTAssertNotEqual(first, second)
+    original.newDeviceKeyNotice?.dismiss(first)
+    XCTAssertEqual(NewDeviceKeyNotice(directory: directory).pendingID, second)
+    let marker = directory.appendingPathComponent("new-device-key-notice")
+    XCTAssertEqual(try marker.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+  }
+
+  func testMarkerWriteFailureStillAllowsSensingAndDismissal() throws {
+    let directory = try makeDirectory()
+    let blocked = directory.appendingPathComponent("new-device-key-notice")
+    try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+    try Data("unreadable".utf8).write(to: directory.appendingPathComponent("report-submissions.pending.json"))
+    let signer = noticeSigner(InMemoryDeviceSecretKeychain(), directory)
+    let coordinator = makeCoordinator(directory: directory, cryptography: signer)
+    coordinator.useDemoEventMode = false
+    coordinator.startSensing(eventCode: "FIRST")
+    XCTAssertEqual(coordinator.phase, .sensing)
+    XCTAssertNotNil(coordinator.newDeviceKeyNoticeID)
+    coordinator.dismissNewDeviceKeyNotice()
+    XCTAssertNil(signer.newDeviceKeyNotice?.pendingID)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: blocked.path))
   }
 
   private func noticeSigner(_ keychain: InMemoryDeviceSecretKeychain, _ directory: URL) -> BarnardSensingCryptography {

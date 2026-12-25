@@ -96,6 +96,7 @@ final class NewDeviceKeyNotice {
   private let directory: URL
   private let file: URL
   private var pendingInMemory: UUID?
+  private var dismissedID: UUID?
 
   init(directory: URL) {
     self.directory = directory
@@ -105,7 +106,8 @@ final class NewDeviceKeyNotice {
   var pendingID: UUID? {
     if let pendingInMemory { return pendingInMemory }
     guard let data = try? Data(contentsOf: file) else { return nil }
-    return UUID(uuidString: String(decoding: data, as: UTF8.self))
+    let saved = UUID(uuidString: String(decoding: data, as: UTF8.self))
+    return saved == dismissedID ? nil : saved
   }
 
   fileprivate func prepareForCreation() {
@@ -113,14 +115,30 @@ final class NewDeviceKeyNotice {
   }
 
   fileprivate func replace(with id: UUID?) {
-    guard id != pendingID else { return }
-    // A persistence failure must not prevent joining or hide this session's notice.
-    pendingInMemory = id
-    if let id {
-      try? Data(id.uuidString.utf8).write(to: file, options: .atomic)
-    } else {
-      try? FileManager.default.removeItem(at: file)
+    let prior = pendingID
+    guard id != prior else { return }
+    pendingInMemory = nil
+    guard let id else {
+      dismissedID = prior
+      if (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+        try? FileManager.default.removeItem(at: file)
+      }
+      return
     }
+    dismissedID = nil
+    do {
+      try Data(id.uuidString.utf8).write(to: file, options: .atomic)
+    } catch {
+      // A failed write must not prevent joining or hide this session's notice.
+      pendingInMemory = id
+      return
+    }
+    // This notice belongs to the device that created the key. On migration
+    // the destination makes its own decision from its Keychain and files.
+    var marker = file
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? marker.setResourceValues(values)
   }
 
   func dismiss(_ id: UUID) {
