@@ -328,22 +328,24 @@ class AppNavHostTest {
         composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.BINDING_VALUE).performScrollTo().assertIsDisplayed()
     }
 
-    // Code entry is reached from Now (Home -> ENTER EVENT CODE ->
-    // Screen.HomeEventCode) since Account dropped its Enter event code row
-    // (owner decision 2026-12-23, iOS d1ef71a9). Now offers it only after the
-    // 30 s standby wait; Robolectric's paused looper moves that clock.
     @Test
-    fun manualEventCodeEntryIsReachableFromNowAfterTheStandbyWaitAndAbsentBefore() {
+    fun compactAndPrimaryCodeEntryOnNowBothOpenManualEventCode() {
         OnboardingPreferences(context).hasCompletedOnboarding = true
         shadowAdapter.setEnabled(true)
         val session = FakeEventJoinSession()
         composeTestRule.setContent { BeidAppTheme { AppNavHost(session, proofRecordStore(), clockPreflight = { rememberUnansweredClockPreflight() }) } }
 
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertDoesNotExist()
-        composeTestRule.onNodeWithTag(NowScreenTestTags.ENTER_CODE).assertDoesNotExist()
-        composeTestRule.waitForIdle()
+        // About sensing accompanies compact entry and disappears when entry becomes primary.
+        composeTestRule.onNodeWithTag(NowScreenTestTags.HOW_SENSING_WORKS).assertExists()
+        composeTestRule.onNodeWithTag(NowScreenTestTags.ENTER_CODE).performScrollTo().performClick()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertIsDisplayed()
+        pressBack()
+
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertDoesNotExist()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(NowScreenTestTags.HOW_SENSING_WORKS).assertDoesNotExist()
         composeTestRule.onNodeWithTag(NowScreenTestTags.ENTER_CODE).performScrollTo().performClick()
 
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertIsDisplayed()

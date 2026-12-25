@@ -21,6 +21,7 @@ import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.NearbyEventCard
 import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.shared.event.EventJoinFailureReason
+import org.levarac.beid.shared.event.HomeStandbyCodeEntryStyle
 import org.levarac.beid.ui.screens.FakeEventJoinSession
 
 /**
@@ -105,19 +106,20 @@ class HomeStandbyViewModelTest {
     }
 
     @Test
-    fun codeEntryIsOfferedAtThirtySecondsAndNotAtTwentyNine() = standbyTest { viewModel, _ ->
+    fun codeEntryStartsCompactAndBecomesPrimaryAtThirtySeconds() = standbyTest { viewModel, _ ->
         enable(viewModel)
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, viewModel.presentation.value.codeEntryStyle)
         advanceTimeBy(29_000)
         runCurrent()
         assertEquals(29L, viewModel.presentation.value.elapsedSeconds)
-        assertFalse(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, viewModel.presentation.value.codeEntryStyle)
         advanceTimeBy(999)
         runCurrent()
-        assertFalse(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, viewModel.presentation.value.codeEntryStyle)
         advanceTimeBy(1)
         runCurrent()
         assertEquals(30L, viewModel.presentation.value.elapsedSeconds)
-        assertTrue(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.PRIMARY, viewModel.presentation.value.codeEntryStyle)
     }
 
     @Test
@@ -131,10 +133,10 @@ class HomeStandbyViewModelTest {
         assertEquals(0L, viewModel.presentation.value.elapsedSeconds)
         advanceTimeBy(29_000)
         runCurrent()
-        assertFalse(viewModel.presentation.value.offersCodeEntry, "The wait restarted when Now came back")
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, viewModel.presentation.value.codeEntryStyle)
         advanceTimeBy(1_000)
         runCurrent()
-        assertTrue(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.PRIMARY, viewModel.presentation.value.codeEntryStyle)
     }
 
     @Test
@@ -142,22 +144,23 @@ class HomeStandbyViewModelTest {
         enable(viewModel)
         advanceTimeBy(30_000)
         runCurrent()
-        assertTrue(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.PRIMARY, viewModel.presentation.value.codeEntryStyle)
 
         session.emitNearbyEventCards(listOf(card))
         runCurrent()
-        assertFalse(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, viewModel.presentation.value.codeEntryStyle)
         assertFalse(viewModel.presentation.value.listening)
         assertEquals(0, session.nearbyEventDiscoveryStopCalls, "A candidate never stops discovery")
 
         session.emitNearbyEventCards(emptyList())
         runCurrent()
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, viewModel.presentation.value.codeEntryStyle)
         advanceTimeBy(29_000)
         runCurrent()
-        assertFalse(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, viewModel.presentation.value.codeEntryStyle)
         advanceTimeBy(1_000)
         runCurrent()
-        assertTrue(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.PRIMARY, viewModel.presentation.value.codeEntryStyle)
     }
 
     /**
@@ -174,10 +177,10 @@ class HomeStandbyViewModelTest {
         assertTrue(viewModel.presentation.value.listening, "An unjoinable card leaves Now listening")
         advanceTimeBy(29_000)
         runCurrent()
-        assertFalse(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, viewModel.presentation.value.codeEntryStyle)
         advanceTimeBy(1_000)
         runCurrent()
-        assertTrue(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.PRIMARY, viewModel.presentation.value.codeEntryStyle)
     }
 
     @Test
@@ -188,7 +191,7 @@ class HomeStandbyViewModelTest {
         advanceTimeBy(60_000)
         runCurrent()
         assertFalse(viewModel.presentation.value.listening)
-        assertFalse(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, viewModel.presentation.value.codeEntryStyle)
     }
 
     @Test
@@ -201,7 +204,7 @@ class HomeStandbyViewModelTest {
         assertFalse(viewModel.presentation.value.listening)
         advanceTimeBy(60_000)
         runCurrent()
-        assertFalse(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, viewModel.presentation.value.codeEntryStyle)
         viewModel.onBluetoothOffChanged(false)
         runCurrent()
         assertEquals(2, session.nearbyEventDiscoveryStartCalls)
@@ -215,7 +218,7 @@ class HomeStandbyViewModelTest {
         assertEquals(0, session.nearbyEventDiscoveryStartCalls)
         assertEquals(0, session.nearbyEventDiscoveryStopCalls)
         assertFalse(viewModel.presentation.value.listening)
-        assertFalse(viewModel.presentation.value.offersCodeEntry)
+        assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, viewModel.presentation.value.codeEntryStyle)
     }
 
     /**

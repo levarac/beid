@@ -3,6 +3,10 @@ package org.levarac.beid.persistence
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.levarac.beid.shared.aggregation.AggregationObservationInput
 import org.levarac.beid.shared.aggregation.addAggregationObservation
 import org.levarac.beid.shared.aggregation.createAggregationObservationInput
@@ -149,6 +153,51 @@ class SigilPresenceStoreTest {
         val (session, observations) = makeSession()
         store.persist(session, observations, proofId)
         assertEquals(IOS_STORE_VECTOR, SigilPresenceStore(file).records.single().presenceText)
+    }
+
+    @Test
+    fun aBlockOfZeroBytesAcrossSeveralRecordsIsQuarantinedEvenWhenTheRestStillDecodes() {
+        val store = SigilPresenceStore(file)
+        val proofIds = List(4) { UUID.randomUUID() }
+        proofIds.forEach { store.seedDetectedSigil(it) }
+        val text = file.readText()
+        val texts = Regex("beid-sigil-presence").findAll(text).map { it.range.first }.toList()
+        assertEquals(4, texts.size)
+        val bytes = file.readBytes()
+        bytes.fill(0, texts[1] + 3, texts[3] + 3)
+        // The parser takes the block as part of one string: two of the four rows are left, without an error.
+        val left = Json.parseToJsonElement(bytes.decodeToString()).jsonObject.getValue("records").jsonArray
+        assertEquals(
+            listOf(proofIds[0].toString(), proofIds[1].toString()),
+            left.map { it.jsonObject.getValue("proofId").jsonPrimitive.content },
+        )
+
+        assertQuarantinedAndStillWritable(bytes)
+    }
+
+    @Test
+    fun aBrokenUtf8ByteInsideAStringIsQuarantined() {
+        SigilPresenceStore(file).seedDetectedSigil(UUID.randomUUID())
+        val bytes = file.readBytes()
+        bytes[file.readText().indexOf("beid-sigil-presence") + 3] = 0xFF.toByte()
+
+        assertQuarantinedAndStillWritable(bytes)
+    }
+
+    /** Opens a store on [bytes]: they are moved aside unchanged, and a later save does not touch them. */
+    private fun assertQuarantinedAndStillWritable(bytes: ByteArray) {
+        file.writeBytes(bytes)
+        val store = SigilPresenceStore(file)
+
+        assertEquals(emptyList(), store.records)
+        assertFalse(store.isPersistenceSuspended)
+        val quarantined = assertNotNull(store.quarantinedFile)
+        assertFalse(file.exists())
+
+        val proofId = UUID.randomUUID()
+        store.seedDetectedSigil(proofId)
+        assertEquals(listOf(proofId), SigilPresenceStore(file).records.map { it.proofId })
+        assertTrue(bytes.contentEquals(quarantined.readBytes()), "the damaged bytes must be kept as they were")
     }
 
     @Test
