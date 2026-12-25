@@ -105,6 +105,19 @@ class AndroidReleaseBranchesTest(unittest.TestCase):
                 for duplicate in (b"versionName 2.0.0", b"version\\u004eame=2.0.0", b"version\\\nName=2.0.0"):
                     self.run_check("release/android-1.0.0", data + duplicate, None, delivery=delivery, succeeds=False)
 
+    def test_unsupported_properties_explain_how_to_restore_the_plain_format(self):
+        data = b"versionName=1.0.0\nbuild\\ label=internal\n"
+        for delivery in (False, True):
+            with self.subTest(delivery=delivery):
+                error = self.run_check("release/android-1.0.0", data, None, delivery=delivery, succeeds=False)
+                self.assertIn("android/version.properties", error)
+                self.assertIn("versionName=1.0.0", error)
+                self.assertIn("unescaped keys", error)
+                self.assertIn("one line per property", error)
+        notice = self.run_check("release/1.0.0", data, "1.0.0")
+        self.assertIn("::notice::Android", notice)
+        self.assertIn("unescaped keys", notice)
+
     def test_shared_branch_reports_android_eligibility_but_requires_ios(self):
         both = self.run_check("release/1.2.0", "1.2.0", "1.2.0")
         self.assertIn("versionName", both)

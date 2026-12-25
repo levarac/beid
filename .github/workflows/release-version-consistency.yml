@@ -44,11 +44,13 @@ jobs:
           plain = pairs.none? { |key, _| key.include?("\\") } && entries.none? { |line| line.end_with?("\\") }
           versions = pairs.select { |key, _| key == "versionName" }.map(&:last)
           matches = plain && versions == [expected]
+          fix = "Set versionName=#{expected} exactly once in #{file}."
+          fix += " Use unescaped keys and one line per property." unless plain
           if matches
             puts "#{branch} matches Android versionName #{expected}"
           elsif match[1]
-            abort "::error::Set versionName=#{expected} exactly once in #{file} for #{branch}"
+            abort "::error::Invalid Android version for #{branch}. #{fix}"
           else
-            puts "::notice::Android will not be delivered from #{branch}. #{file} must set versionName=#{expected} exactly once."
+            puts "::notice::Android will not be delivered from #{branch}. #{fix}"
           end
           RUBY

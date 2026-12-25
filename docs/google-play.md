@@ -17,8 +17,10 @@ for TestFlight notes.
 
 After checkout, before preparing credentials or signing, a release run
 requires `release/X.Y.Z` or `release/android-X.Y.Z` and exactly one matching
-`versionName=X.Y.Z` in `android/version.properties`. A mismatch stops the
-run even if the separate iPhone version check passed. There is no branch
+`versionName=X.Y.Z` in `android/version.properties`. Keep the two properties
+on separate lines with plain keys. Escaped keys and line continuations can
+hide duplicate definitions, so the checks reject them. A mismatch stops
+the run even if the separate iPhone version check passed. There is no branch
 version check on `main`. See the [release branch rules](xcode-cloud.md#release-branches-and-store-submission-procedure).
 
 The historical store-side bootstrap is recorded below: the `org.levarac.beid` Play Console app

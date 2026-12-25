@@ -72,7 +72,9 @@ jobs:
           plain = pairs.none? { |key, _| key.include?("\\") } && entries.none? { |line| line.end_with?("\\") }
           versions = pairs.select { |key, _| key == "versionName" }.map(&:last)
           matches = plain && versions == [expected]
-          abort "::error::Set versionName=#{expected} exactly once in #{file} before delivering Android from #{branch}" unless matches
+          fix = "Set versionName=#{expected} exactly once in #{file}."
+          fix += " Use unescaped keys and one line per property." unless plain
+          abort "::error::Cannot deliver Android from #{branch}. #{fix}" unless matches
           puts "#{branch} matches Android versionName #{expected}"
           RUBY
 
