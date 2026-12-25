@@ -10,6 +10,7 @@ import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -195,22 +196,10 @@ internal class JsonRecordFileStore<T>(
         } catch (error: SecurityException) {
             return FileRead.Unreadable(error)
         }
-        val text = try {
-            Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (_: CharacterCodingException) {
-            return FileRead.Damaged("not valid UTF-8")
-        }
         val root = try {
-            Json.parseToJsonElement(text)
-        } catch (_: IllegalArgumentException) {
-            return FileRead.Damaged("empty or not valid JSON")
-        }
-        if (!hasOnlyStrictJsonText(text)) {
-            return FileRead.Damaged("not valid JSON")
+            parseStrictJson(bytes)
+        } catch (error: DamagedJsonException) {
+            return FileRead.Damaged(error.reason)
         }
         val envelope = root as? JsonObject
         val version = (envelope?.get("schemaVersion") as? JsonPrimitive)
@@ -235,44 +224,6 @@ internal class JsonRecordFileStore<T>(
         Files.notExists(file.toPath())
     } catch (_: Exception) {
         false
-    }
-
-    /**
-     * The parser is more lenient than JSON. It accepts any unquoted text as a
-     * value, hides it when the same name follows again, reads on after the end of
-     * an array, and accepts a raw control character inside a string. The last one
-     * matters after a power loss: a block of zero bytes that starts inside one
-     * string and ends inside another is taken as one string, the records in
-     * between are gone, and the rest still decodes.
-     * This only looks at what the parser lets through, so call it after parsing.
-     */
-    private fun hasOnlyStrictJsonText(text: String): Boolean {
-        var index = 0
-        // The last character or value that is not white space. The text starts like after a comma.
-        var before = ','
-        while (index < text.length) {
-            val character = text[index]
-            if (character !in "}]:, \t\n\r" && before !in "{[:,") return false
-            if (character !in " \t\n\r") before = character
-            when (character) {
-                '"' -> {
-                    index++
-                    while (index < text.length && text[index] != '"') {
-                        if (text[index] < ' ') return false
-                        // The escaped character never ends the string.
-                        index += if (text[index] == '\\') 2 else 1
-                    }
-                    index++
-                }
-                in JSON_BETWEEN_VALUES -> index++
-                else -> {
-                    val start = index
-                    while (index < text.length && text[index] != '"' && text[index] !in JSON_BETWEEN_VALUES) index++
-                    if (!JSON_LITERAL.matches(text.substring(start, index))) return false
-                }
-            }
-        }
-        return true
     }
 
     private fun log(message: String) {
@@ -321,9 +272,7 @@ internal class JsonRecordFileStore<T>(
 
     private companion object {
         const val LOG_TAG = "BeidRecordStore"
-        const val JSON_BETWEEN_VALUES = "{}[]:, \t\n\r"
         val INTEGER_LITERAL = Regex("-?(0|[1-9][0-9]*)")
-        val JSON_LITERAL = Regex("true|false|null|-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
 
         private val pathLocks = Array(64) { Any() }
 
@@ -337,4 +286,72 @@ internal class JsonRecordFileStore<T>(
             return pathLocks[(key.hashCode() and Int.MAX_VALUE) % pathLocks.size]
         }
     }
+}
+
+/** The bytes of a record file are not strict JSON. [reason] names the check that failed and never quotes the file. */
+internal class DamagedJsonException(val reason: String) : Exception(reason)
+
+private const val JSON_BETWEEN_VALUES = "{}[]:, \t\n\r"
+private val JSON_LITERAL = Regex("true|false|null|-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
+
+/**
+ * Parses the raw bytes of a record file, or throws [DamagedJsonException].
+ * Use it for a store file instead of the parser alone, which takes some damaged
+ * files as valid ones with fewer records.
+ */
+internal fun parseStrictJson(bytes: ByteArray): JsonElement {
+    val text = try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (_: CharacterCodingException) {
+        throw DamagedJsonException("not valid UTF-8")
+    }
+    val root = try {
+        Json.parseToJsonElement(text)
+    } catch (_: IllegalArgumentException) {
+        throw DamagedJsonException("empty or not valid JSON")
+    }
+    if (!hasOnlyStrictJsonText(text)) throw DamagedJsonException("not valid JSON")
+    return root
+}
+
+/**
+ * The parser is more lenient than JSON. It accepts any unquoted text as a
+ * value, hides it when the same name follows again, reads on after the end of
+ * an array, and accepts a raw control character inside a string. The last one
+ * matters after a power loss: a block of zero bytes that starts inside one
+ * string and ends inside another is taken as one string, the records in
+ * between are gone, and the rest still decodes.
+ * This only looks at what the parser lets through, so call it after parsing.
+ */
+private fun hasOnlyStrictJsonText(text: String): Boolean {
+    var index = 0
+    // The last character or value that is not white space. The text starts like after a comma.
+    var before = ','
+    while (index < text.length) {
+        val character = text[index]
+        if (character !in "}]:, \t\n\r" && before !in "{[:,") return false
+        if (character !in " \t\n\r") before = character
+        when (character) {
+            '"' -> {
+                index++
+                while (index < text.length && text[index] != '"') {
+                    if (text[index] < ' ') return false
+                    // The escaped character never ends the string.
+                    index += if (text[index] == '\\') 2 else 1
+                }
+                index++
+            }
+            in JSON_BETWEEN_VALUES -> index++
+            else -> {
+                val start = index
+                while (index < text.length && text[index] != '"' && text[index] !in JSON_BETWEEN_VALUES) index++
+                if (!JSON_LITERAL.matches(text.substring(start, index))) return false
+            }
+        }
+    }
+    return true
 }
