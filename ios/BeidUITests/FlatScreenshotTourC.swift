@@ -1064,6 +1064,17 @@ final class FlatScreenshotTourC: XCTestCase {
       XCTAssertTrue(app.staticTexts["DEVICES HEARD"].exists, file: file, line: line)
       XCTAssertTrue(app.staticTexts["ELAPSED"].exists, file: file, line: line)
     }
+    if ["05", "06"].contains(code) {
+      let bars = app.descendants(matching: .any).matching(identifier: "sensing.window-bars").firstMatch
+      XCTAssertTrue(bars.exists, file: file, line: line)
+      XCTAssertTrue(
+        bars.label.hasPrefix("Devices heard in each five-minute window, oldest first: "), bars.label,
+        file: file, line: line
+      )
+      let ending = code == "05"
+        ? "The last number is the current window." : "The last number is the last window of the session."
+      XCTAssertTrue(bars.label.contains(ending), bars.label, file: file, line: line)
+    }
     if code == "06" {
       XCTAssertTrue(app.staticTexts["DONE · YOU CAN CLOSE THE APP"].exists, file: file, line: line)
     }
