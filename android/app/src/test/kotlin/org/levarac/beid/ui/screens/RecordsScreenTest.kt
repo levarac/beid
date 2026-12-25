@@ -142,7 +142,7 @@ class RecordsScreenTest {
             BeidAppTheme { RecordsScreen(records = listOf(record), onOpenDetail = {}) }
         }
 
-        composeTestRule.onNodeWithText(context.getString(R.string.records_signature_status_self_proof)).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Signed on this device").assertIsDisplayed()
     }
 
     @Test

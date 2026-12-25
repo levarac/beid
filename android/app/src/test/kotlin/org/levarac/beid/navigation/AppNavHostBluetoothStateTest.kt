@@ -78,7 +78,7 @@ class AppNavHostBluetoothStateTest {
         shadowAdapter.setEnabled(false)
         pauseAndResume()
 
-        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
     }
 
     @Test
@@ -117,20 +117,20 @@ class AppNavHostBluetoothStateTest {
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertDoesNotExist()
     }
 
-    /** iOS's Bluetooth-off screen recovers only through "I've turned it on" (#832 ignores it). */
+    /** iOS's Bluetooth-off screen recovers only through "Check again" (#832 ignores it). */
     @Test
     fun bluetoothOffScreenStaysWhenTheRadioComesBack() {
         OnboardingPreferences(context).hasCompletedOnboarding = true
         shadowAdapter.setEnabled(false)
         val session = FakeEventJoinSession()
         composeTestRule.setContent { BeidAppTheme { AppNavHost(session, proofRecordStore()) } }
-        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
 
         shadowAdapter.setEnabled(true)
         broadcastRadioState(BluetoothAdapter.STATE_ON)
         pauseAndResume()
 
-        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.TURNED_ON_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).assertIsDisplayed()
     }
 
     @Test

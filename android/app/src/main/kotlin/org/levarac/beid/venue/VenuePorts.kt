@@ -43,7 +43,10 @@ internal interface VenueRadio {
     fun dispose()
 }
 
-/** A venue-only engine. It never shares participant engine state. */
+/**
+ * A venue-only engine. It is a separate instance from the participant engine, but
+ * Barnard's preferences, including the last joined event code, are shared by both.
+ */
 internal class BarnardVenueRadio(activity: Activity) : VenueRadio {
     private val engine = BarnardEngine(activity.applicationContext).apply { setActivity(activity) }
 
@@ -52,6 +55,10 @@ internal class BarnardVenueRadio(activity: Activity) : VenueRadio {
     }
 
     override fun start(container: ByteArray): Boolean = runCatching {
+        // Barnard keeps the last joined event code in preferences and every new engine reads
+        // it, so without this leave the broadcast serves that event's B002 to B004 values.
+        // It must come before the install: leaveEvent also clears an installed container.
+        engine.leaveEvent()
         // Clear first: Barnard deliberately retains an older value if replacement fails.
         engine.configureOwnEventInfoEnvelopeV2(null)
         engine.configureOwnEventInfoEnvelopeV2(container)

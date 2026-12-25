@@ -37,6 +37,7 @@ class ReportSending internal constructor(private val file: File, private val ena
     internal var onAllowed: () -> Unit = {}
 
     internal val isAllowed: Boolean get() = enabled && _choice.value.isAllowed
+    internal val isEnabled: Boolean get() = enabled
 
     /** The answer given before a join. The join goes on with either answer. */
     fun answerAtJoin(allows: Boolean) = answer(allows) { sendingChoiceAfterJoinAnswer(it, allows) }

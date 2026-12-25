@@ -185,6 +185,7 @@ class RecordDetailScreenTest {
             BeidAppTheme { RecordDetailScreen(record = record) }
         }
 
+        composeTestRule.onNodeWithText("Device signature").assertExists()
         composeTestRule.onNodeWithText("Verified", substring = true, ignoreCase = true).assertDoesNotExist()
     }
 

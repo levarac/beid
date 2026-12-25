@@ -72,7 +72,7 @@ class ScanCloseScreenshotTest {
         if (confirmation) {
             compose.onNodeWithText("Close").performClick()
             compose.onNodeWithText("Stop sensing?").assertIsDisplayed()
-            compose.onNodeWithText("Stop and keep record").assertIsDisplayed()
+            compose.onNodeWithText("Stop sensing").assertIsDisplayed()
             compose.onNodeWithText("Keep sensing").assertIsDisplayed()
         }
         compose.runOnIdle {

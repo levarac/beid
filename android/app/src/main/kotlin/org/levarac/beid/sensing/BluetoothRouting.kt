@@ -44,7 +44,7 @@ fun bluetoothAvailabilityOf(permission: BluetoothPermissionState, radioOn: Boole
  *   but then restores the saved back stack, which skips the
  *   start-destination check.
  * - Everything else keeps the current route, as #832's guard does. The
- *   Bluetooth-off screen returns only through "I've turned it on"
+ *   Bluetooth-off screen returns only through "Check again"
  *   (integration/ios-1.1.1 `ios/Beid/Views/BluetoothOffView.swift:56-58`), and a
  *   radio drop on Home does not leave Home: the same branch shows an inline block
  *   there instead (`ios/Beid/Views/CollectionHomeView.swift:84,186,244-264`; see

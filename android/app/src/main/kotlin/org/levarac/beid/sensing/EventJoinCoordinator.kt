@@ -1660,7 +1660,7 @@ class EventJoinCoordinator internal constructor(
      * `AppCoordinator.requestBluetoothPermission` → `applyBluetoothState`
      * likewise only sets `screen`. Starting here would queue a deferred scan
      * when the radio is off, which the radio returning would then run behind
-     * the Bluetooth-off guidance, before the user confirms "I've turned it on".
+     * the Bluetooth-off guidance, before the user confirms "Check again".
      */
     override fun requestBluetoothPermission(onResult: (BluetoothPermissionState) -> Unit) {
         if (disposed) return
