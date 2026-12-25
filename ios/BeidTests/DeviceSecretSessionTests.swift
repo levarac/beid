@@ -1264,6 +1264,42 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
   }
 
+  func testRestoredKeyDuringDefinitionLookupPreventsSigningAnEarlierWindow() async throws {
+    let directory = try makeDirectory()
+    let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
+    let cryptography = makeCryptography(keychain)
+    let publicKey = try cryptography.eventSigningPublicKey(eventCode: "PREVIOUS")
+    let store = ReportSubmissionStore(fileURL: directory.appendingPathComponent("submissions.json"))
+    let capture = try seedCapture(in: store, publicKey: publicKey)
+    let provider = DelayedDeviceSecretDefinitionProvider()
+    let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { false },
+      bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
+      definitionProvider: provider, store: store
+    ))
+    defer { runtime.stop() }
+    let configuration = try XCTUnwrap(ExportedKotlinPackages.org.levarac.parallax.submission
+      .createSubmissionOperatorConfiguration(
+        endpoint: "https://operator.example",
+        receiptPublicKeyHex: "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+        eventIdHex: capture.eventIdHex, eventDefinitionDigestHex: String(repeating: "22", count: 32),
+        validFrom: 0, validUntil: 4_102_444_800, allowInsecureLoopbackForTests: false
+      ))
+
+    runtime.submitPending()
+    keychain.storedData = Data(repeating: 0x42, count: 32)
+    try XCTUnwrap(provider.completion)(VerifiedSubmissionDefinition(configuration: configuration), nil)
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      !runtime.isResolvingDefinitionsForTesting
+    }
+
+    XCTAssertTrue(settled)
+    XCTAssertTrue(store.records.isEmpty)
+    XCTAssertTrue(store.pendingCaptures.isEmpty)
+    XCTAssertEqual(store.exclusions.map(\.id), [capture.id])
+    XCTAssertEqual(runtime.eventSigningKeyFailure, .changed)
+  }
+
   func testRelaunchPendingCaptureWithMatchingKeySignsWithTheCapturedKey() async throws {
     let directory = try makeDirectory()
     let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
