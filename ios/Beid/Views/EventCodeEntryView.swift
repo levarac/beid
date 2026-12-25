@@ -683,7 +683,14 @@ private enum SuggestedEventsUITestFixture {
         }
         return onNotification("deliver", perform: deliver)
       },
-      wait: { ended in holds ? onNotification("end-wait", perform: ended) : {} },
+      wait: { ended in
+        guard holds else { return {} }
+        return onNotification("end-wait") {
+          ended()
+          // Tells the test that the wait had not been cancelled.
+          notify_post("org.levarac.beid.ui-test.suggested-events.wait-ended")
+        }
+      },
       now: {
         guard let time = times.first else { return Date() }
         if times.count > 1 { times.removeFirst() }

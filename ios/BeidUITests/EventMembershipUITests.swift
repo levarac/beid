@@ -435,7 +435,9 @@ final class EventMembershipUITests: XCTestCase {
     field.assertHittable()
     XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "the keyboard must wait for the list")
 
+    let waitEnded = XCTDarwinNotificationExpectation(notificationName: waitEndedNotification)
     XCTAssertEqual(notify_post("org.levarac.beid.ui-test.suggested-events.end-wait"), 0)
+    wait(for: [waitEnded], timeout: UITestWait.timeout)
     app.keyboards.firstMatch.assertExists()
     XCTAssertFalse(app.buttons["eventCode.suggestion.join"].exists)
     XCTAssertEqual(notify_post("org.levarac.beid.ui-test.suggested-events.deliver"), 0)
@@ -443,6 +445,31 @@ final class EventMembershipUITests: XCTestCase {
     field.typeText("TYPED-")
     XCTAssertEqual(field.value as? String, "TYPED-")
     XCTAssertTrue(app.keyboards.firstMatch.exists)
+  }
+
+  func testKeyboardStaysClosedWhenTheWaitWouldEndDuringTheSendingQuestion() {
+    setSuggestedEvents(runningEvent, clock: "1500", holdsList: true)
+    launchManualCodeHome(with: [
+      "-beid-code-entry-progress-fixture", "-beid-now-standby-fixture",
+      "-firstUploadNotice.continued.v1_1", "NO",
+    ])
+    openHomeCodeEntry()
+    app.textFields["Event code"].typeText("TYPED-CODE\n")
+    app.buttons["firstUpload.close"].assertHittable()
+    app.keyboards.firstMatch.assertDisappears()
+
+    // Join event must have cancelled the wait. The check does not rely on the
+    // keyboard alone, because iOS may hold it back while the question is open.
+    let waitEnded = XCTDarwinNotificationExpectation(notificationName: waitEndedNotification)
+    waitEnded.isInverted = true
+    XCTAssertEqual(notify_post("org.levarac.beid.ui-test.suggested-events.end-wait"), 0)
+    wait(for: [waitEnded], timeout: 2)
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+
+    app.buttons["firstUpload.close"].tap()
+    assertCodeLookupPending()
+    assertCodeReceipt("submissions=1 resumed=0")
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
   }
 
   func testTapOnTheFieldOpensTheKeyboardBeforeTheListArrives() {
@@ -586,6 +613,9 @@ final class EventMembershipUITests: XCTestCase {
   /// An event that runs from second 1000 to second 2000.
   private let runningEvent =
     #"{"version": 1, "events": [{"code": "SAMPLE-ONE", "startsAt": 1000, "endsAt": 2000}]}"#
+
+  /// The app posts this when a held wait ends, but not after it is cancelled.
+  private let waitEndedNotification = "org.levarac.beid.ui-test.suggested-events.wait-ended"
 
   /// Without this the app has no list, and it never reads the published one.
   private func setSuggestedEvents(_ json: String, clock: String, holdsList: Bool = false) {
