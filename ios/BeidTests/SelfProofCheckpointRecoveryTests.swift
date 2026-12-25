@@ -22,6 +22,80 @@ import XCTest
 /// instead of the direct `stopSensing()` path.
 @MainActor
 final class SelfProofCheckpointRecoveryTests: XCTestCase {
+  func testSigningFailureLeavesItsOwnFileAndDoesNotBlockOrRetryOnTheNextJoin() throws {
+    let directory = makeTemporaryDirectory()
+    let legacy = directory.appendingPathComponent("checkpoint.json")
+    let signatures = directory.appendingPathComponent("signatures.json")
+    let signer = FailingWindowSignatureCryptography(inner: DeterministicSensingCryptography())
+    signer.failingSelfProofStart = 10
+    let sensing = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                                      checkpointURL: legacy, cryptography: signer)
+    sensing.useDemoEventMode = false
+
+    func record(_ start: Int) throws -> UUID {
+      sensing.startSensing(eventCode: "SAME-EVENT")
+      XCTAssertNil(sensing.joinRefusalReasonKey)
+      for index in 0..<BeidConfig.eventConfirmThreshold {
+        sensing.handleDetection(enin: start, rpid: "peer-\(index)",
+                                detectedDisplayId: DetectionFixture.displayId(device: index))
+      }
+      return try XCTUnwrap(sensing.currentProofID)
+    }
+
+    let first = try record(10)
+    XCTAssertNil(sensing.stopSensing())
+    XCTAssertEqual(signer.selfProofStarts, [10])
+    let firstFile = directory.appendingPathComponent("checkpoint.sessions/\(first).json")
+    let original = try? Data(contentsOf: firstFile)
+    let second = try record(20)
+    XCTAssertNotEqual(first, second)
+    XCTAssertEqual(signer.selfProofStarts, [10])
+    let secondFile = directory.appendingPathComponent("checkpoint.sessions/\(second).json")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: secondFile.path))
+    XCTAssertEqual(sensing.stopSensing()?.proofId, second)
+    XCTAssertEqual(signer.selfProofStarts, [10, 20])
+    XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: secondFile.path))
+    XCTAssertEqual(try Data(contentsOf: firstFile), try XCTUnwrap(original))
+  }
+
+  func testLaunchTriesEachSessionOnceAndLeavesFailedAndUnreadableFilesIntact() throws {
+    let directory = makeTemporaryDirectory()
+    let legacy = directory.appendingPathComponent("checkpoint.json")
+    let sessions = directory.appendingPathComponent("checkpoint.sessions")
+    try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: false)
+    let signer = FailingWindowSignatureCryptography(inner: DeterministicSensingCryptography())
+    signer.failingSelfProofStart = 10
+    let key = try signer.eventSigningPublicKey(eventCode: "RECOVERY")
+    let first = SelfProofCheckpoint(proofId: UUID(), eventCode: "RECOVERY", eninStart: 10, eninEnd: 11,
+                                    eventSigningPublicKey: key)
+    let second = SelfProofCheckpoint(proofId: UUID(), eventCode: "RECOVERY", eninStart: 20, eninEnd: 21,
+                                     eventSigningPublicKey: key)
+    let firstFile = sessions.appendingPathComponent("\(first.proofId).json")
+    let secondFile = sessions.appendingPathComponent("\(second.proofId).json")
+    let unreadable = sessions.appendingPathComponent("\(UUID()).json")
+    let original = try RecordSchemaEnvelope.encodeRecord(first)
+    try original.write(to: firstFile)
+    try RecordSchemaEnvelope.encodeRecord(second).write(to: secondFile)
+    try Data([0xff]).write(to: unreadable)
+
+    let signatures = directory.appendingPathComponent("signatures.json")
+    _ = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                            checkpointURL: legacy, cryptography: signer)
+    XCTAssertEqual(signer.selfProofStarts.sorted(), [10, 20])
+    XCTAssertEqual(SelfProofStore(fileURL: signatures).records.map(\.proofId), [second.proofId])
+    XCTAssertFalse(FileManager.default.fileExists(atPath: secondFile.path))
+    XCTAssertEqual(try Data(contentsOf: firstFile), original)
+    XCTAssertEqual(try Data(contentsOf: unreadable), Data([0xff]))
+
+    signer.failingSelfProofStart = nil
+    _ = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                            checkpointURL: legacy, cryptography: signer)
+    XCTAssertEqual(signer.selfProofStarts.sorted(), [10, 10, 20])
+    XCTAssertFalse(FileManager.default.fileExists(atPath: firstFile.path))
+    XCTAssertEqual(try Data(contentsOf: unreadable), Data([0xff]))
+  }
+
   func testNextJoinReloadsRecoveredParentStoreBeforeAdmission() async throws {
     for entry in ["typed", "nearby", "demo"] {
       for useRetry in [false, true] {
@@ -723,7 +797,8 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     let blocked = recoveryCoordinator(directory: directory, store: failing, checkpointURL: input, proofStore: parents)
     blocked.useDemoEventMode = false
     blocked.startSensing(eventCode: "NEXT")
-    XCTAssertEqual(blocked.joinRefusalReasonKey, "storage_recovery_required")
+    XCTAssertNil(blocked.joinRefusalReasonKey)
+    XCTAssertEqual(blocked.phase, .sensing)
     XCTAssertEqual(try Data(contentsOf: input), bytes)
 
     let reopened = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
@@ -1107,6 +1182,8 @@ private func bytesFromHex(_ hex: String) -> [UInt8] {
 final class FailingWindowSignatureCryptography: SensingCryptography {
   private let inner: any SensingCryptography
   var failsWindowSignature = false
+  var failingSelfProofStart: UInt64?
+  private(set) var selfProofStarts: [UInt64] = []
   private(set) var signedWindowPayloads: [Data] = []
   private(set) var failedWindowSignatures = 0
 
@@ -1125,7 +1202,9 @@ final class FailingWindowSignatureCryptography: SensingCryptography {
   func signSelfProof(
     eventIdHash: Data, eventSigningPublicKey: Data, eninStart: UInt64, eninEnd: UInt64
   ) throws -> SensingRecoverableSignature? {
-    try inner.signSelfProof(eventIdHash: eventIdHash, eventSigningPublicKey: eventSigningPublicKey,
+    selfProofStarts.append(eninStart)
+    if eninStart == failingSelfProofStart { throw CocoaError(.fileReadNoPermission) }
+    return try inner.signSelfProof(eventIdHash: eventIdHash, eventSigningPublicKey: eventSigningPublicKey,
                             eninStart: eninStart, eninEnd: eninEnd)
   }
   func signWalletAcknowledgement(walletAddress: Data, walletSignature: Data) throws -> SensingRecoverableSignature? {
