@@ -40,21 +40,19 @@ final class ObservedEninRangeOwnershipTests: XCTestCase {
     let coordinator = makeIsolatedSensingCoordinator(for: self)
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "TEST-OBSERVED-RANGE")
-    var expected = BeidSharedKit.sensing.ObservedEninRange(lowest: 7, highest: 7)
     for enin in [7, 9, 6, 8] {
       for device in 0..<BeidConfig.eventConfirmThreshold {
         coordinator.handleDetection(
           enin: enin, rpid: "peer-\(device)", detectedDisplayId: DetectionFixture.displayId(device: device)
         )
       }
-      expected = expected.including(enin: Int64(enin))
     }
 
     let stored = Mirror(reflecting: coordinator).children.first { $0.label == "observedEninRange" }?.value
     let range = try XCTUnwrap(stored as? BeidSharedKit.sensing.ObservedEninRange)
-    XCTAssertEqual([range.lowest, range.highest], [expected.lowest, expected.highest])
+    XCTAssertEqual([range.lowest, range.highest], [6, 9])
 
     let record = try XCTUnwrap(coordinator.stopSensing())
-    XCTAssertEqual([Int64(record.eninStart), Int64(record.eninEnd)], [expected.lowest, expected.highest])
+    XCTAssertEqual([record.eninStart, record.eninEnd], [6, 9])
   }
 }
