@@ -2219,18 +2219,29 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
     details.
   - The drawing (`ios/Beid/Views/SensingGravityView.swift`) has this device
     in the middle. A device that is heard drifts at the rim as a hollow dot.
-    When it is heard again two seconds or more later, it is pulled in: it
-    travels along a spiral with a tail, never straight to the centre, and
-    fills as it goes. Everything turns faster near the centre.
-  - A new ring starts every ten seconds, outside the last one, and only when a
-    device is heard in them. A device that is still heard gets a dot on the new
-    ring and a line to its dot before. A ring MUST NOT be called a window or
+    When it has been heard for two seconds, it is pulled in: it travels along
+    a spiral with a tail, never straight to the centre, and fills as it goes.
+    Everything turns faster near the centre. A pause of more than 15 seconds
+    starts the two seconds again.
+  - A new ring starts every ten seconds, outside the last one, up to five. It
+    is faint until a device is pulled onto it. The open ring is the strongest
+    line. When the next one opens, it becomes thinner and stops turning. A
+    device that is still heard gets a dot on the new ring and a line to its
+    dot before.
+  - A device that was not heard for two seconds stays at the rim until its
+    ring has closed. Then it follows along the same spiral, one device after
+    another, and remains a hollow dot on that ring, without a line.
+  - A ring MUST NOT be called a window or
     be given a number: signing windows last five minutes, and the Record's
     Sigil keeps one ring for each of those.
-  - A green ring around this device appears when the Record is stored, next to
-    the text that says so. It does not wait for a number of devices.
-  - A filled dot means that this device heard the other one more than once. It
-    does not mean that the other one heard this device, and no text may say so.
+  - Waves go out from this device while it senses. They turn green when the
+    Record is stored, next to the text that says so, and do not wait for a
+    number of devices. At the end a green ring around this device replaces
+    them. Under Reduce Motion the green ring is there from the start of the
+    stored Record, without waves.
+  - Filled and hollow tell only for how long this device heard the other one.
+    They do not mean "mutual" and "one-sided": the device cannot know whether
+    the other one heard it, and no text may say so.
   - The page is ink with white marks until the end. In the last three seconds
     the motion eases to rest, and the page turns to the light ground with the
     same drawing in black. The drawing holds at most 24 devices.
@@ -3611,7 +3622,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 | 2026-12-24 | **Android keeps the screen on during a session** (beid#975): from joining until Stop the screen does not turn off by itself, because Android may stop sensing without it. The venue screen does so while a broadcast runs or is about to resume by itself, and it stops the radio when it is hidden (beid#1263). iOS goes on sensing in the background and lets the screen turn off. This ends when Android has a foreground service | Adopted |
 | 2026-12-25 | **The opening of a session ends on its own (iOS)** (maintainer decision): 30 seconds after joining, the Sensing screen changes to "Record saved" if the session's Record is stored, and Done returns to Now while sensing goes on. Before, the screen looked the same until Stop, so nothing told a person that they could stop watching. Only the display changes: detection, the five-minute signing windows and submissions are untouched. A Record that comes late is shown for 8 seconds first, and without a Record the screen says "No devices nearby yet" and does not finish. The rule against threshold-based transitions stays for everything else, and the opening shows no count, goal or time left (§9, §11, Now guidance exception) | Adopted — maintainer decision |
-| 2026-12-25 | **The opening draws devices being pulled onto rings (iOS)** (maintainer decision): the still radar of the opening is replaced by a field in which a device drifts at the rim, is pulled in along a spiral after it was heard for two seconds, and gets a dot on a new ring every ten seconds. The green ring marks the stored Record, not a fifth device, and the dark page turns light when the opening ends. The picture is not the Record's Sigil, which keeps one ring for each five-minute window (§9, §11) | Adopted — maintainer decision |
+| 2026-12-25 | **The opening draws devices being pulled onto rings (iOS)** (maintainer decision): the still radar of the opening is replaced by a field in which a device drifts at the rim, is pulled in along a spiral after it was heard for two seconds, and gets a dot on a new ring every ten seconds. A device heard for less time follows when its ring closes and stays hollow; a closed ring stops turning. Green marks the stored Record, not a fifth device, and the dark page turns light when the opening ends. The picture is not the Record's Sigil, which keeps one ring for each five-minute window (§9, §11) | Adopted — maintainer decision |
 
 ### D. Deprecated patterns
 

@@ -25,17 +25,28 @@ struct SensingArrival: Equatable {
   struct Device: Equatable {
     let id: String
     let firstHeard: TimeInterval
-    /// Set once the device was heard again two seconds or more later.
-    fileprivate(set) var stayedSince: TimeInterval?
-    /// For every ten seconds in which it was heard, the first time in them.
-    fileprivate(set) var slots: [Int: TimeInterval]
+    /// One entry for every ring during which it was heard.
+    fileprivate(set) var visits: [Int: Visit]
+    fileprivate var presentSince: TimeInterval
+    fileprivate var lastHeard: TimeInterval
+  }
+
+  struct Visit: Equatable {
+    let heardAt: TimeInterval
+    /// When the device had been heard for two seconds. This can be after the
+    /// ring has closed, for a device that came just before that.
+    fileprivate(set) var stayedAt: TimeInterval?
   }
 
   /// The most devices the opening draws. More would touch on the inner ring.
   static let deviceLimit = 24
+  static let stayDuration: TimeInterval = 2
+  /// A device that was not heard for this long has to stay again.
+  static let longestPause: TimeInterval = 15
 
-  static func ringSlot(at seconds: TimeInterval) -> Int {
-    Int(seconds / SensingGravityField.ringDuration)
+  /// The last ring stays open, so it takes everything after it as well.
+  static func ring(at seconds: TimeInterval) -> Int {
+    min(SensingGravityField.ringLimit - 1, Int(seconds / SensingGravityField.ringDuration))
   }
 
   private(set) var devices: [Device] = []
@@ -44,16 +55,27 @@ struct SensingArrival: Equatable {
   mutating func hear(_ id: String, at now: Date) {
     guard let joinedAt, !isFinished else { return }
     let seconds = max(0, now.timeIntervalSince(joinedAt))
-    let slot = Self.ringSlot(at: seconds)
+    let ring = Self.ring(at: seconds)
     guard let index = devices.firstIndex(where: { $0.id == id }) else {
       guard devices.count < Self.deviceLimit else { return }
-      devices.append(Device(id: id, firstHeard: seconds, slots: [slot: seconds]))
+      devices.append(
+        Device(
+          id: id, firstHeard: seconds, visits: [ring: Visit(heardAt: seconds)], presentSince: seconds,
+          lastHeard: seconds
+        )
+      )
       return
     }
-    if devices[index].stayedSince == nil, seconds - devices[index].firstHeard >= 2 {
-      devices[index].stayedSince = seconds
+    var device = devices[index]
+    if seconds - device.lastHeard > Self.longestPause { device.presentSince = seconds }
+    device.lastHeard = seconds
+    if device.visits[ring] == nil { device.visits[ring] = Visit(heardAt: seconds) }
+    if seconds - device.presentSince >= Self.stayDuration {
+      for visited in Self.ring(at: device.presentSince)...ring where device.visits[visited]?.stayedAt == nil {
+        device.visits[visited]?.stayedAt = seconds
+      }
     }
-    if devices[index].slots[slot] == nil { devices[index].slots[slot] = seconds }
+    devices[index] = device
   }
 
   private(set) var joinedAt: Date?

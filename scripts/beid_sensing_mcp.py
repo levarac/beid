@@ -81,6 +81,11 @@ TOOLS: dict[str, dict] = {
         ("seconds",),
         seconds={"type": "number", "minimum": 0, "maximum": 86400},
     ),
+    "closed_rings": _tool(
+        "Compare how a ring of the opening moves once the next one is open: 0 stops it (the app's own setting), 0.2 slows it, 1 keeps it turning.",
+        ("speed",),
+        speed={"type": "number", "minimum": 0, "maximum": 1},
+    ),
     "signal_lost": _tool("Lose the signal of a session that has a Record."),
     "resume": _tool("Resume after signal_lost."),
     "bluetooth": _tool("Show the app as if Bluetooth were on or off.", ("on",), on={"type": "boolean"}),

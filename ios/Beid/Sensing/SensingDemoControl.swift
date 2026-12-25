@@ -56,6 +56,11 @@ final class SensingDemoControl {
     case "leave": try change(input) { $0.isNear = false }
     case "return": try change(input) { $0.isNear = true }
     case "advance": try advance(input["seconds"])
+    case "closed_rings":
+      guard let speed = (input["speed"] as? NSNumber)?.doubleValue, (0...1).contains(speed) else {
+        throw Failure(message: "speed must be 0 to 1.")
+      }
+      sensing.demoControlClosedRingSpeed = speed
     case "signal_lost":
       guard case .recording = sensing.phase else { throw Failure(message: "There is no Record yet.") }
       sensing.simulateSignalLost()
@@ -135,6 +140,7 @@ final class SensingDemoControl {
   private func reset() {
     coordinator.demoControlBluetoothIsOff = false
     coordinator.proofStore.demoControlFailsWrites = false
+    sensing.demoControlClosedRingSpeed = 0
     devices = [:]
     deviceCount = 0
     coordinator.resetAndDismissScan()
@@ -175,6 +181,7 @@ final class SensingDemoControl {
       "sensing_screen_is_open": coordinator.scanPresented,
       "stop_is_waiting_for_confirmation": coordinator.stopConfirmSnapshot != nil,
       "records": coordinator.proofStore.proofs.count,
+      "closed_ring_speed": sensing.demoControlClosedRingSpeed,
       "devices": devices.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }.map { id, device in
         [
           "id": id, "rssi": device.rssi, "is_near": device.isNear,

@@ -564,6 +564,8 @@ final class SensingCoordinator: ObservableObject {
   /// Set before `startSensing`, so the session waits for the control instead of
   /// playing a scripted scenario.
   var demoControlOwnsDemo = false
+  /// See `SensingGravityField.closedRingSpeed`.
+  var demoControlClosedRingSpeed = 0.0
   var demoControlEventToJoin: EventSession?
   #endif
 
