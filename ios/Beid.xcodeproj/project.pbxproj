@@ -257,6 +257,7 @@
 		9A2B3BDF160CCAA0B45E2B5E /* MetaMaskConnector.swift in Sources */ = {isa = PBXBuildFile; fileRef = C91E549BC973FCF8B0F1B275 /* MetaMaskConnector.swift */; };
 		9A8DD777F901EC84325D512A /* DiagnosticsWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34F0550D683211369B2FCFDF /* DiagnosticsWire.swift */; };
 		9AF57AA98679B17508065714 /* SensingCryptography.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDBD7729D4F63584EA8130EB /* SensingCryptography.swift */; };
+		9BC57FD5C48ADF1BEB56662C /* SharedTexts.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 23ACD17C50B5363673295419 /* SharedTexts.xcstrings */; };
 		9DE92F9A95331CD822BD43A6 /* EventDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 585ED83B70A07B98029AD182 /* EventDetailView.swift */; };
 		9E2D155E6ECFFA1C6D379659 /* ProofSignature.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29E157C35B263F222E1DBDD5 /* ProofSignature.swift */; };
 		9E337258C7DB06C41ADCC141 /* RecordSchemaEnvelopeMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D133F06DAE45C0813736C592 /* RecordSchemaEnvelopeMigrationTests.swift */; };
@@ -367,6 +368,7 @@
 		D94D3E9CB438EDA6F4FF5C8A /* SensingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FAD458D67D1864749F00726 /* SensingCoordinator.swift */; };
 		D9C7575BA9CA4B5E9BC83F75 /* VenueDeviceAssignmentRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCC678447413084162F17C12 /* VenueDeviceAssignmentRecord.swift */; };
 		DA1CBA7E259447EA0B9251AE /* VenueDeviceAssignmentRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCC678447413084162F17C12 /* VenueDeviceAssignmentRecord.swift */; };
+		DA341ECB99EFF6C479C744B7 /* SharedTexts.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 23ACD17C50B5363673295419 /* SharedTexts.xcstrings */; };
 		DA918FE023F66F37F4B0884B /* ClockPreflightUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64CB05B6DCBD1B33574B9347 /* ClockPreflightUITests.swift */; };
 		DB300E5E9950A71F122054FC /* ReportProofLinkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 406E26F0C45DB040AE808FE0 /* ReportProofLinkStore.swift */; };
 		DC6602DAD2654B56CFBC9B7D /* Barnard in Frameworks */ = {isa = PBXBuildFile; productRef = 85120383F176FDA459C0D6E8 /* Barnard */; };
@@ -519,6 +521,7 @@
 		227F031B1D42A852CC6278C8 /* ReportSubmissionOperatorIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportSubmissionOperatorIntegrationTests.swift; sourceTree = "<group>"; };
 		22A402697F1DFB5D1FDC3B75 /* AdaptiveContinuityUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveContinuityUITests.swift; sourceTree = "<group>"; };
 		23A7CBFE0F3CC0DFE56DD777 /* CorruptStoreQuarantineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CorruptStoreQuarantineTests.swift; sourceTree = "<group>"; };
+		23ACD17C50B5363673295419 /* SharedTexts.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = SharedTexts.xcstrings; sourceTree = "<group>"; };
 		23D891FA92885297F5C4D602 /* VenueDeviceAssignmentStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenueDeviceAssignmentStoreTests.swift; sourceTree = "<group>"; };
 		23F7FC4FB9C8848377685B64 /* EventIdentityVerificationPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventIdentityVerificationPresentationTests.swift; sourceTree = "<group>"; };
 		24484D87C1409892A5EE1045 /* EventJoinGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventJoinGateTests.swift; sourceTree = "<group>"; };
@@ -882,6 +885,7 @@
 				B3ED809F880D0F16E840AADB /* ios */,
 				A1E9D5CB79093CF80756E358 /* Lab */,
 				2D3FC70C0D371CE89503E6F3 /* positive */,
+				E27DEC8916BFFE84B79C2D27 /* texts */,
 				FD5D5F11FE5F3503CFF91250 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -1285,6 +1289,15 @@
 			path = BeidTests;
 			sourceTree = "<group>";
 		};
+		E27DEC8916BFFE84B79C2D27 /* texts */ = {
+			isa = PBXGroup;
+			children = (
+				23ACD17C50B5363673295419 /* SharedTexts.xcstrings */,
+			);
+			name = texts;
+			path = ../texts;
+			sourceTree = "<group>";
+		};
 		EED8243C846FD6037CB47396 /* Onboarding */ = {
 			isa = PBXGroup;
 			children = (
@@ -1484,6 +1497,7 @@
 				2B4875CCE69995E4552A14DD /* OFL-DMSans.txt in Resources */,
 				8FB126F96CE2F0559B0D7CF6 /* PrivacyInfo.xcprivacy in Resources */,
 				808DF3DBBFEC1A79E45C2B32 /* README.md in Resources */,
+				DA341ECB99EFF6C479C744B7 /* SharedTexts.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1507,6 +1521,7 @@
 				B620D311DB1ED264F001363C /* OFL-DMMono.txt in Resources */,
 				7D086D84906505EA47C16199 /* OFL-DMSans.txt in Resources */,
 				15B16EACE3130C5115A0A2D5 /* README.md in Resources */,
+				9BC57FD5C48ADF1BEB56662C /* SharedTexts.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2114,6 +2129,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = org.levarac.beid;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -2313,6 +2329,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = org.levarac.beid.lab;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEVICE_HARNESS";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -2373,6 +2390,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.levarac.beid;
 				PROVISIONING_PROFILE_SPECIFIER = "$(BEID_PROVISIONING_PROFILE)";
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -2402,6 +2420,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = org.levarac.beid.lab;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEVICE_HARNESS";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";

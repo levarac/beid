@@ -1844,9 +1844,8 @@
     "beid couldn't verify that event. Check the code with the event organizer.": {},
     "beid needs a connection to verify this event, and couldn't reach the network. Check your connection and try again.": {},
     "beid can't trust event times while the clock is wrong. Open Settings, choose General, then Date & Time, and check the time settings.": {},
-    "beid couldn't compare the clock with the network, so event times can't be trusted yet. Check your connection, then try again.": {},
     "Check again": {
-      "comment": "Re-runs the clock preflight comparison after the user follows the clock help instructions.",
+      "comment": "Button: looks again whether Bluetooth is on, or checks the saved venue pack again.",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1856,8 +1855,6 @@
         }
       }
     },
-    "Couldn't check this device's clock": {},
-    "This device's clock is off": {},
     "demo.scenario.longDisplayNames.eventName": {
       "comment": "Long fictional event name used only in the Debug demo scenario to verify wrapping and hierarchy.",
       "localizations": {

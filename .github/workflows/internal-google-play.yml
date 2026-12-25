@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - "release/*"
     paths:
       - what_to_test.json
       - what_to_test.android.json
@@ -19,8 +20,8 @@ concurrency:
 jobs:
   deliver:
     name: Build and upload AAB to internal testing
-    # Environment approval and main-only policy must be configured before enabling.
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.GHA_ANDROID_DELIVERY == 'on' }}
+    # Environment approval and the main and release/* branch policies must be configured before enabling.
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.GHA_ANDROID_DELIVERY == 'on' }}
     environment: google-play-internal
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -50,6 +51,32 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Check Android release version
+        if: startsWith(github.ref, 'refs/heads/release/')
+        env:
+          RELEASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          ruby <<'RUBY'
+          branch = ENV.fetch("RELEASE_BRANCH")
+          match = branch.match(%r{\Arelease/(android-)?(\d+\.\d+\.\d+)\z})
+          abort "::error::Expected release/X.Y.Z or release/android-X.Y.Z, got #{branch.inspect}" unless match
+          expected = match[2]
+          file = "android/version.properties"
+          # Properties.load accepts LF, CRLF and bare CR. Gradle trims the value.
+          raw = File.file?(file) ? File.binread(file) : ""
+          lines = raw.split(/\r\n?|\n/).map { |line| line.gsub(/\A[ \t\f]+|[ \t\f]+\z/, "") }
+          entries = lines.reject { |line| line.empty? || line.start_with?("#", "!") }
+          # Read only versionName. Escaped keys or continuations could hide a second definition.
+          pairs = entries.map { |line| line.split(/[ \t\f]*[=:][ \t\f]*|[ \t\f]+/, 2) }
+          plain = pairs.none? { |key, _| key.include?("\\") } && entries.none? { |line| line.end_with?("\\") }
+          versions = pairs.select { |key, _| key == "versionName" }.map(&:last)
+          matches = plain && versions == [expected]
+          fix = "Set versionName=#{expected} exactly once in #{file}."
+          fix += " Use unescaped keys and one line per property." unless plain
+          abort "::error::Cannot deliver Android from #{branch}. #{fix}" unless matches
+          puts "#{branch} matches Android versionName #{expected}"
+          RUBY
 
       - name: Calculate git height
         id: git-height
