@@ -196,6 +196,100 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     )
   }
 
+  func testOnlyWindowOutsideEventTimeReplacesBothEmptyStates() throws {
+    let stores = makeStores()
+    let proof = seedThreeSessions(in: stores.proofs)[0]
+    try addWindow(11, to: proof, in: stores)
+
+    let session = try sessionReports(for: proof, in: stores)
+    let ladder = presentation(for: session)
+    XCTAssertTrue(session.reports.isEmpty)
+    XCTAssertEqual(ladder.rungs.map(\.reached), [true, false, false, false])
+    XCTAssertEqual(ladder.rungs[1].title, "DELIVERY TO EVENT OPERATOR")
+    XCTAssertEqual(ladder.deliveryStatus, "1 window can't be sent, because it closed outside the event's time. It is kept on this device.")
+    XCTAssertFalse(ladder.showsDeliveryPlaceholder)
+    XCTAssertEqual(ladder.receiptPlaceholder, "1 window not sent")
+    XCTAssertEqual(RecordReports.marker(for: [session]), "1 window not sent")
+  }
+
+  func testWindowOutsideEventTimeKeepsAcceptedReportWithoutCompletingDelivery() throws {
+    let stores = makeStores()
+    let proofs = seedThreeSessions(in: stores.proofs)
+    var accepted = makeRecord(id: 11, createdAt: 110)
+    accepted.submissionState = .accepted
+    accepted.acceptanceReceiptHex = "ab"
+    try stores.submissions.add(accepted)
+    try stores.links.add(windowId: accepted.id, proofId: proofs[0].id)
+    try addWindow(12, to: proofs[1], in: stores)
+    try addWindow(13, to: proofs[0], in: stores, event: "ANOTHER")
+    try addWindow(14, to: proofs[0], in: stores, unavailable: false)
+    try addWindow(11, to: proofs[0], in: stores) // A report already supersedes this capture.
+    let complete = try sessionReports(for: proofs[0], in: stores)
+    XCTAssertNil(RecordReports.marker(for: [complete]))
+    XCTAssertEqual(presentation(for: complete).rungs.map(\.reached), [true, true, true, false])
+
+    try addWindow(15, to: proofs[0], in: stores)
+    let partial = try sessionReports(for: proofs[0], in: stores)
+    let ladder = presentation(for: partial)
+    XCTAssertEqual(partial.reports, [LinkedReport(ordinal: 1, record: accepted)])
+    XCTAssertEqual(ladder.rungs.map(\.reached), [true, false, false, false])
+    XCTAssertEqual(ladder.rungs[1].title, "DELIVERY TO EVENT OPERATOR")
+    XCTAssertEqual(ladder.deliveryStatus, "1 window can't be sent, because it closed outside the event's time. It is kept on this device.")
+    XCTAssertEqual(RecordReports.marker(for: [partial]), "1 window not sent")
+    let other = try sessionReports(for: proofs[1], in: stores)
+    XCTAssertEqual(RecordReports.marker(for: [partial, other, partial]), "2 windows not sent")
+  }
+
+  func testStoppedAndWaitingReportsKeepTheirMessagesBeforeUnsentWindows() throws {
+    let stores = makeStores()
+    let proof = seedThreeSessions(in: stores.proofs)[0]
+    var stopped = makeRecord(id: 11, createdAt: 110)
+    stopped.terminalErrorCode = "local-error"
+    let waiting = makeRecord(id: 12, createdAt: 120)
+    for record in [stopped, waiting] {
+      try stores.submissions.add(record)
+      try stores.links.add(windowId: record.id, proofId: proof.id)
+    }
+    for id in 13...15 { try addWindow(id, to: proof, in: stores) }
+    let session = try sessionReports(for: proof, in: stores)
+    XCTAssertEqual(session.reports.map(\.record), [stopped, waiting])
+    let ladder = presentation(for: session, permission: false)
+    XCTAssertEqual(ladder.deliveryStatus, "Waiting for permission to send")
+    XCTAssertEqual(ladder.additionalDeliveryStatuses, [
+      "Submission stopped for 1 of 2 reports. Your Record is kept on this device. This app can't resend stopped reports.",
+      "3 windows can't be sent, because they closed outside the event's time. They are kept on this device."
+    ])
+    XCTAssertEqual(RecordReports.marker(for: [session]), "Submission stopped for 1 report\n3 windows not sent")
+  }
+
+  private func addWindow(
+    _ id: Int, to proof: Proof, in stores: Stores, event: String? = nil, unavailable: Bool = true
+  ) throws {
+    let capture = ReportSubmissionCapture(
+      id: uuid(id), eventCode: event ?? eventCode, eventIdHex: nil, enin: id,
+      peerRpids: ["peer"], reporterRpid: "reporter", participantCommitment: nil,
+      createdAt: Date(timeIntervalSince1970: 110)
+    )
+    try stores.submissions.addPendingCapture(capture)
+    if unavailable {
+      try stores.submissions.markCaptureDefinitionUnavailable(id: capture.id, code: "definition_validity_mismatch")
+    }
+    try stores.links.add(windowId: capture.id, proofId: proof.id)
+  }
+
+  private func sessionReports(for proof: Proof, in stores: Stores) throws -> RecordReports {
+    try XCTUnwrap(RecordReports(
+      for: proof, submissionStore: stores.submissions, linkStore: stores.links, proofStore: stores.proofs
+    ))
+  }
+
+  private func presentation(for session: RecordReports, permission: Bool = true) -> RecordSendingLadderPresentation {
+    RecordSendingLadderPresentation(
+      hasSelfProof: true, records: session.reports.map(\.record),
+      unsentWindowCount: session.unsentWindowCount, hasSendingPermission: permission
+    )
+  }
+
   func testUnreadableReportStoreShowsNoLinkedReports() throws {
     let reportURL = directory.appendingPathComponent("report-submissions.json")
     try Data("not a report list".utf8).write(to: reportURL)
