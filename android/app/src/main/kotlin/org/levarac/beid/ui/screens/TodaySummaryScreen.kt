@@ -24,7 +24,6 @@ import org.levarac.beid.shared.report.UnsentWindowSubmissionSummary
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -33,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.levarac.beid.R
+import org.levarac.beid.ui.pluralText
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.ui.designsystem.BeidPanel
@@ -92,7 +92,7 @@ fun TodaySummaryScreen(
         } else {
             BeidPanel {
                 Text(
-                    text = pluralStringResource(
+                    text = pluralText(
                         R.plurals.today_summary_record_count,
                         recordCount,
                         recordCount,

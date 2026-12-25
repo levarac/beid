@@ -1,4 +1,6 @@
 <resources>
+    <!-- The language of the texts in this folder. Every values-<language> folder needs its own. See PluralText.kt. -->
+    <string name="text_language">en</string>
     <string name="app_name">beid</string>
     <!-- Screen 01: Welcome (mirrors iOS's WelcomeView). -->
     <string name="welcome_title">beid</string>
