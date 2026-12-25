@@ -423,8 +423,12 @@ than SwiftData. Its Documents stores include:
 - `binding-records-v2.json` — wallet/event binding records
   (`BindingRecordStore`).
 - `self-proofs.json` — owner-key-signed self-proofs (`SelfProofStore`).
-- `self-proof-checkpoint.json` — recoverable self-proof state
-  (`SelfProofCheckpointStore`).
+- `self-proof-checkpoint.sessions/<proofId>.json` — one atomic checkpoint per
+  recording (`SelfProofCheckpointStore`). At startup, iOS tries each file
+  once before admitting joins. It removes a file only after the self-proof
+  is saved. Unfinished recordings do not block a new join.
+- `self-proof-checkpoint.json` — a checkpoint from an older app version.
+  Recovery reads it in place. New recordings never write to it.
 - `report-submissions.json` — durable submission records, with
   `report-submissions.pending.json` for pending captures and
   `report-submissions.exclusions.json` for exclusions (`ReportSubmissionStore`).
