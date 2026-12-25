@@ -78,7 +78,7 @@
     <string name="now_bluetooth_fix">FIX</string>
     <string name="now_bluetooth_fix_accessibility">Turn on Bluetooth</string>
     <string name="now_bluetooth_off_tile_title">Turn Bluetooth back on.</string>
-    <string name="now_bluetooth_off_tile_body">Your records are safe. Sensing resumes when Bluetooth is back.</string>
+    <string name="now_bluetooth_off_tile_body">Return to beid after turning on Bluetooth to sense nearby devices.</string>
     <string name="now_open_settings">OPEN SETTINGS</string>
     <string name="now_open_settings_accessibility">Open Settings</string>
     <string name="event_join_title">Join an event</string>
@@ -122,8 +122,8 @@
     <!-- "Signal lost" here is our own manual/simulated trigger, not a real Bluetooth radio outage. -->
     <string name="event_join_status_signal_lost">Signal lost — recording paused</string>
     <string name="event_join_peers_verified_label">Devices heard</string>
-    <!-- Status pill dot label — sensing is actively running (mirrors iOS's BeidStatusPill.State.sensingAutomatically). -->
-    <string name="event_join_status_pill_active">Sensing automatically</string>
+    <!-- Status pill dot label — sensing is actively running. -->
+    <string name="event_join_status_pill_active">Sensing nearby devices</string>
     <!-- Status pill dot label — sensing is paused (signal lost; mirrors iOS's BeidStatusPill.State.sensingPaused). -->
     <string name="event_join_status_pill_paused">Sensing paused</string>
     <!-- Verb: resumes a paused recording session in place, does not restart it. -->
@@ -132,7 +132,7 @@
     <string name="event_join_simulate_signal_lost">Simulate signal lost</string>
 
     <!-- Scan flow (beid#336): Sensing/Event Found/Recording/Signal Lost full-screen bodies shown inside EventJoinScreen once a session reaches EventJoinUiState.Sensing — mirrors iOS's ScanFlowView (screens 05-07/06d). -->
-    <string name="scan_sensing_message">Walk into an event — it will show up here automatically.</string>
+    <string name="scan_sensing_message">Keep beid open while it listens for the event signal.</string>
     <string name="scan_sensing_heading">Looking for a nearby event</string>
     <string name="scan_close">Close</string>
     <string name="scan_stop_heading">Stop sensing?</string>
@@ -145,17 +145,17 @@
     <string name="scan_stop_keep_sensing">Keep sensing</string>
     <string name="scan_stop_since">since %1$s</string>
     <string name="scan_event_found_title">Event Found</string>
-    <string name="scan_event_found_message">Verification starts automatically — stay nearby</string>
+    <string name="scan_event_found_message">Keep beid open and stay nearby.</string>
     <string name="scan_event_found_status">Checking event details</string>
-    <!-- One-time entrance-ceremony header shown the instant Recording begins, mirrors iOS's retired ProofCollectedView copy. -->
-    <string name="scan_recording_ceremony_title">Proof Collected</string>
-    <string name="scan_recording_ceremony_subtitle">Added to your collection.</string>
-    <string name="scan_recording_heading">Recording your participation</string>
-    <string name="scan_recording_supporting">Keep beid open nearby while it collects proof from other devices.</string>
+    <!-- One-time header shown when recording starts. -->
+    <string name="scan_recording_ceremony_title">Recording started</string>
+    <string name="scan_recording_ceremony_subtitle">Stop sensing when you are done.</string>
+    <string name="scan_recording_heading">Recording observations</string>
+    <string name="scan_recording_supporting">Keep beid open so nearby devices running beid can observe each other.</string>
     <string name="scan_signal_lost_title">Signal Lost</string>
-    <!-- %1$s is the event code — Android's ScanEventSession has no event display name yet (see beid#336's data-gap note), unlike iOS's richer EventSession.name. -->
-    <string name="scan_signal_lost_message">beid lost the connection to %1$s. Move closer and we\'ll pick it back up automatically.</string>
-    <string name="scan_signal_lost_supporting">Your progress is saved. Move closer, then resume this session.</string>
+    <!-- %1$s is the event name or, when unavailable, the event code. -->
+    <string name="scan_signal_lost_message">beid lost the signal for %1$s. Move closer, then tap Resume.</string>
+    <string name="scan_signal_lost_supporting">Resume continues this session.</string>
 
     <!-- Reused for both the nav entry-point label on EventJoinScreen (tap target that opens the Account screen) and the Account screen's own title, so both say the same word. -->
     <string name="account_title">Account</string>
@@ -188,7 +188,7 @@
     <!-- Signature status pill — no self-proof or binding evidence recorded yet for this proof. -->
     <string name="records_signature_status_not_signed">Not yet signed</string>
     <!-- Signature status pill — an owner-key self-proof has been recorded, but no wallet binding yet. -->
-    <string name="records_signature_status_self_proof">Self-proof recorded</string>
+    <string name="records_signature_status_self_proof">Signed on this device</string>
     <!-- Signature status pill — a wallet binding has been recorded for this proof, the strongest of the three states. -->
     <string name="records_signature_status_bound">Bound</string>
 
@@ -222,7 +222,7 @@
     <!-- Metric row label paired with a device count. "Devices", not people: distinct nearby devices sensed during the event, each counted once however long it stayed. Does not imply mutual/reciprocal confirmation. Matches iOS's "detail.devicesSensed.label" wording on its own Proof Detail screen. -->
     <string name="record_detail_devices_sensed_label">Devices sensed</string>
     <!-- Independent row label: whether an owner-key self-proof has been recorded for this proof (device-signed, presence-based — see ProofRecord.hasSelfProof). Not a claim of third-party verification. -->
-    <string name="record_detail_self_proof_label">Self-proof</string>
+    <string name="record_detail_self_proof_label">Device signature</string>
     <!-- Independent row label: whether a wallet owner-key binding has been recorded for this proof (presence-based — see ProofRecord.hasBinding). Not a claim of third-party verification. -->
     <string name="record_detail_binding_label">Owner-key binding</string>
     <!-- Independent row label: whether two devices have confirmed they mutually sensed each other for this proof. Always shows record_detail_not_yet_available — on-device mutual/reciprocal confirmation is structurally unmeasurable today, not merely uncaptured (beid#222). -->
