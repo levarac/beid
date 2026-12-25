@@ -21,7 +21,10 @@ struct ScanFlowView: View {
   var body: some View {
     VStack(spacing: 0) {
       content
-      if showsStopControl {
+      if showsFinish {
+        finishFooter
+          .layoutPriority(1)
+      } else if showsStopControl {
         stopFooter
           .layoutPriority(1)
       }
@@ -74,6 +77,31 @@ struct ScanFlowView: View {
         if newPhase == .background { sensing.checkpointOpenWindowForBackgrounding() }
         if newPhase == .active { sensing.retryPendingSubmissionsOnForeground() }
       }
+  }
+
+  /// With Bluetooth off nothing is being heard, so the live details, which
+  /// make no promise about it, stay on screen.
+  private var showsArrival: Bool { sensing.showsArrival && !coordinator.homeBluetoothIsOff }
+
+  /// An open Stop confirmation keeps its button, and so the alert, in place.
+  private var showsFinish: Bool {
+    guard coordinator.sealedSnapshot == nil, coordinator.stopOutcome == nil,
+          coordinator.stopConfirmSnapshot == nil else { return false }
+    return showsArrival && sensing.arrival.isFinished
+  }
+
+  /// Done leaves the screen. It does not stop sensing.
+  private var finishFooter: some View {
+    BeidAdaptiveContent {
+      BeidPrimaryButton("sensing.arrival.done") {
+        sensing.acknowledgeSensingFinish()
+        coordinator.scanPresented = false
+      }
+      .accessibilityIdentifier("scan.arrival.done")
+      .padding(.horizontal, DS.Space.pageMargin)
+    }
+    .padding(.vertical, DS.Space.s)
+    .background(DS.Color.surfaceCanvas)
   }
 
   private var stopFooter: some View {
@@ -168,6 +196,8 @@ struct ScanFlowView: View {
       stopOutcomeView
     } else if let sealed = coordinator.sealedSnapshot {
       SensingSealedView(snapshot: sealed, sigilInput: sealed.recordID.flatMap { sensing.sigilInput(forProofId: $0) })
+    } else if showsArrival {
+      SensingArrivalView(sensing: sensing, onRetryVerification: { sensing.retryEventIdentityVerification() })
     } else {
       ScanFlowContent.view(phase: sensing.phase, sensing: sensing, clockPreflight: coordinator.clockPreflight)
     }

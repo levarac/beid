@@ -93,6 +93,32 @@ final class ReleaseStringCatalogTests: XCTestCase {
     XCTAssertNotNil(strings["Record saved"])
   }
 
+  /// The opening says that the Record is saved, never that sensing ended, that
+  /// the app can be closed, or that anything was verified.
+  func testSensingArrivalCopyIsInCatalog() throws {
+    let strings = try catalog()
+    let expected = [
+      "sensing.arrival.looking.title": "Looking for nearby devices",
+      "sensing.arrival.looking.body": "Stay nearby. Keep the app open.",
+      "sensing.arrival.nobody.title": "No devices nearby yet",
+      "sensing.arrival.nobody.body": "Move closer to others who have beid open. Sensing continues.",
+      "sensing.arrival.created.title": "Record created",
+      "sensing.arrival.created.body": "Adding devices nearby.",
+      "sensing.arrival.finished.title": "Record saved",
+      "sensing.arrival.finished.body":
+        "You don't need to watch the screen. Keep beid open to keep adding nearby devices.",
+      "sensing.arrival.done": "Done",
+      "home.record-saved.title": "RECORD SAVED",
+      "home.record-saved.body": "Still sensing. Keep beid open to keep adding nearby devices.",
+      "home.record-saved.accessibility":
+        "Record saved. Still sensing. Keep beid open to keep adding nearby devices."
+    ]
+    for (key, value) in expected {
+      let entry = try XCTUnwrap(strings[key], "Missing catalog entry: \(key)")
+      XCTAssertEqual(stringValues(in: entry), [value], key)
+    }
+  }
+
   func testSensingAndBluetoothDeviceCopyIsInCatalog() throws {
     let strings = try catalog()
     for key in [

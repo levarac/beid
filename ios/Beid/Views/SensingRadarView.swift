@@ -142,19 +142,23 @@ struct SensingRadarView: View {
   let observedWindowCount: Int
   let showsEdges: Bool
   let size: CGFloat
+  /// A device that is heard for the first time comes in from the rim.
+  let animatesArrivals: Bool
 
   init(
     peers: [SensingRadarPeer],
     mutualDeviceCount: Int,
     observedWindowCount: Int,
     showsEdges: Bool = true,
-    size: CGFloat = DS.Size.radarField
+    size: CGFloat = DS.Size.radarField,
+    animatesArrivals: Bool = false
   ) {
     self.peers = peers
     self.mutualDeviceCount = mutualDeviceCount
     self.observedWindowCount = observedWindowCount
     self.showsEdges = showsEdges
     self.size = size
+    self.animatesArrivals = animatesArrivals
   }
 
   var body: some View {
@@ -197,10 +201,12 @@ struct SensingRadarView: View {
           .opacity(node.isDimmed ? DS.Opacity.radarSilentNode : 1)
           .position(node.point)
           .animation(reduceMotion ? nil : DS.Motion.standard, value: node.point)
+          .transition(arrivalTransition(for: node))
       }
     }
+    .animation(animatesArrivals ? DS.Motion.entrance : nil, value: projection.nodes.map(\.peerID))
     .frame(width: size, height: size)
-    .background(DS.Color.textPrimary)
+    .background(animatesArrivals ? .clear : DS.Color.textPrimary)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(SensingRadarProjection.accessibilitySummary(
       peers: peers,
@@ -208,6 +214,13 @@ struct SensingRadarView: View {
       observedWindowCount: observedWindowCount
     )))
     .accessibilityIdentifier("sensing.radar")
+  }
+
+  private func arrivalTransition(for node: SensingRadarNode) -> AnyTransition {
+    guard animatesArrivals else { return .identity }
+    guard !reduceMotion else { return .opacity }
+    let center = size / 2
+    return .offset(x: node.point.x - center, y: node.point.y - center).combined(with: .opacity)
   }
 
   /// Figma 05's detected-only mark: ink fill and idle outline. The aggregate
@@ -240,5 +253,17 @@ private struct SensingRadarEdgeShape: Shape {
     path.move(to: CGPoint(x: rect.midX, y: rect.midY))
     path.addLine(to: endpoint)
     return path
+  }
+}
+
+extension SensingCoordinator {
+  /// The devices heard in the last five minutes, as the radar draws them.
+  func radarPeers(at now: Date) -> [SensingRadarPeer] {
+    currentlyDetectedDisplayIDs(at: now).sorted().map { id in
+      SensingRadarPeer(
+        id: id, signalStrength: signalStrength(forNodeId: id),
+        isDimmed: isDetectedDeviceDimmed(id, at: now)
+      )
+    }
   }
 }
