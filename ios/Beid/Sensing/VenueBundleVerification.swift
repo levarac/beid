@@ -705,6 +705,12 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
       )
     else { return .malformed }
 
+    if let code = ExportedKotlinPackages.org.levarac.parallax.venue.venueBundlePreflightFailureCode(
+      bundle: bundle, handoff: handoff
+    ) {
+      return .rejected(code)
+    }
+
     let eventIdHex = Self.hexString(Self.swiftBytes(fromKotlin: bundle.eventId.toByteArray()))
     guard let snapshot = await resolveRegistry(eventIdHex) else {
       return .noClient

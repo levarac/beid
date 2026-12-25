@@ -33,10 +33,11 @@ class VenueLinkScreenTest {
     @get:Rule val compose = createComposeRule()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val radio = VenueTestRadio()
+    private val expiry = VenueTestExpiry()
     @After fun close() { scope.cancel() }
 
     private fun show(importer: VenuePackImporter = VenuePackImporter { VenueImportOutcome.Ready(venueTestPack()) }): VenueController {
-        val controller = VenueController(importer, radio, scope)
+        val controller = VenueController(importer, radio, scope, nowSeconds = { expiry.now }, expiry = expiry)
         compose.setContent { BeidAppTheme { VenueScreen(controller) } }
         return controller
     }
@@ -48,7 +49,7 @@ class VenueLinkScreenTest {
     }
 
     /**
-     * TalkBack names the editable link field "Venue link" whether it is empty
+     * TalkBack names the editable link field "Link" whether it is empty
      * or holds a link, as release/1.1.0's Material `label` did. The visual
      * caption above the field is hidden from semantics so the name is read
      * once, on the field it labels.
@@ -95,11 +96,37 @@ class VenueLinkScreenTest {
         compose.onNodeWithTag("venue-start").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Asked to broadcast").assertIsDisplayed()
-        compose.onNodeWithText("The system has not confirmed it is on air.").assertIsDisplayed()
+        compose.onNodeWithText("Reception is unconfirmed.").assertIsDisplayed()
         compose.onNodeWithText("Refresh pack").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithTag("venue-stop").performClick()
         compose.onNodeWithText("Broadcast stopped.").assertIsDisplayed()
         compose.onNodeWithText("Example Event").assertIsDisplayed()
+    }
+
+    @Test fun packThatReachedItsStopTimeIsNoLongerShownAsRequested() {
+        var result: VenueImportOutcome = VenueImportOutcome.Ready(venueTestPack())
+        show(VenuePackImporter { result })
+        paste()
+        compose.onNodeWithTag("venue-start").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Asked to broadcast").assertIsDisplayed()
+
+        result = VenueImportOutcome.FetchFailed
+        compose.runOnIdle { expiry.advanceTo(1_790_294_700) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Asked to broadcast").assertDoesNotExist()
+        compose.onNodeWithText("Requested until", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("This pack’s current period has ended. Refresh it.").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for Bluetooth permission.").assertDoesNotExist()
+        compose.onNodeWithText("Start broadcasting").assertIsDisplayed().assertIsEnabled()
+        kotlin.test.assertEquals(1, radio.stops)
+
+        // The next check is planned, so Stop has something to end.
+        compose.onNodeWithTag("venue-stop").assertIsEnabled().performClick()
+        compose.onNodeWithText("Broadcast stopped.").assertIsDisplayed()
+        compose.onNodeWithTag("venue-stop").assertIsNotEnabled()
+        kotlin.test.assertNull(expiry.armedFor)
     }
 
     @Test fun decodedEventIsVisibleBeforeFetchingWithoutInventingAName() {
@@ -109,7 +136,7 @@ class VenueLinkScreenTest {
             .use { it.readBytes().decodeToString().trim().chunked(2).map { it.toInt(16).toByte() }.toByteArray() }
         paste("https://venue.example/#" + Base64.getUrlEncoder().withoutPadding().encodeToString(handoff))
         compose.onNodeWithText("Link event: 996ab4d7cd078519…").assertIsDisplayed()
-        compose.onNodeWithText("Getting the pack.").assertIsDisplayed()
+        compose.onNodeWithText("Getting pack").assertIsDisplayed()
         compose.onNodeWithText("Example Event").assertDoesNotExist()
         compose.onNodeWithTag("venue-start").assertIsNotEnabled()
         kotlin.test.assertEquals(0, radio.starts)
@@ -129,7 +156,7 @@ class VenueLinkScreenTest {
         compose.waitForIdle()
         result = VenueImportOutcome.LinkPackMismatch
         compose.runOnIdle { controller.useLink("https://venue.example/#changed") }
-        compose.onNodeWithText("The link and the pack do not agree. Ask the organiser for a current link.").assertIsDisplayed()
+        compose.onNodeWithText("The link and the pack do not agree. Ask the organizer for a current link.").assertIsDisplayed()
         compose.onNodeWithText("Asked to broadcast").assertIsDisplayed()
         kotlin.test.assertEquals(0, radio.stops)
     }
@@ -176,4 +203,22 @@ internal class VenueTestRadio : VenueRadio {
     override fun stop() { stops++ }
     override fun forwardPermissionResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) = false
     override fun dispose() = Unit
+}
+
+/** Runs the task when a test moves [now] to its stop time, and at once when that time has come already. */
+internal class VenueTestExpiry(var now: Long = 0) : VenueExpiryScheduler {
+    private var waiting: Pair<Long, () -> Unit>? = null
+    val armedFor: Long? get() = waiting?.first
+    override fun schedule(stopAtUnixSeconds: Long, task: () -> Unit) {
+        waiting = stopAtUnixSeconds to task
+        advanceTo(now)
+    }
+    override fun cancel() { waiting = null }
+    fun advanceTo(time: Long) {
+        now = time
+        val (stopAt, task) = waiting ?: return
+        if (now < stopAt) return
+        waiting = null
+        task()
+    }
 }

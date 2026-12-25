@@ -26,18 +26,22 @@ public class VenueBundleIdentityCheck internal constructor(
     public val failureCode: String?,
 )
 
-/** No signature work is reachable without the decoder's bounded [VenueBundle]. */
-public fun verifyVenueBundleIdentity(
-    bundle: VenueBundle,
-    handoff: VenueHandoff,
-    registry: RegistryResolution,
-): VenueBundleIdentityCheck {
+/**
+ * The failure code these two artifacts already have by their own bytes, or null
+ * when only the registry can decide.
+ *
+ * Call this before the registry read: a refusal here needs no request, and it
+ * stays the answer when the registry cannot be reached. Null is not an
+ * identity; [verifyVenueBundleIdentity] still has to run, and applies the same
+ * check itself.
+ */
+public fun venueBundlePreflightFailureCode(bundle: VenueBundle, handoff: VenueHandoff): String? {
     if (bundle.chainId != handoff.chainId ||
         bundle.eventId != handoff.eventId ||
         bundle.eventRegistry != handoff.eventRegistry ||
         bundle.eventDefinitionRegistry != handoff.eventDefinitionRegistry ||
         bundle.bundleDigest != handoff.bundleDigest
-    ) return VenueBundleIdentityCheck(null, "handoff_mismatch")
+    ) return "handoff_mismatch"
 
     // Agreement between two untrusted artifacts does not choose a deployment.
     // This reader's immutable registry pair is the configured Sepolia deployment
@@ -45,7 +49,18 @@ public fun verifyVenueBundleIdentity(
     if (bundle.chainId != SEPOLIA_CHAIN_ID ||
         !SEPOLIA_EVENT_REGISTRY.matchesBytes(bundle.eventRegistry.toByteArray()) ||
         !SEPOLIA_DEFINITION_REGISTRY.matchesBytes(bundle.eventDefinitionRegistry.toByteArray())
-    ) return VenueBundleIdentityCheck(null, "deployment_mismatch")
+    ) return "deployment_mismatch"
+
+    return null
+}
+
+/** No signature work is reachable without the decoder's bounded [VenueBundle]. */
+public fun verifyVenueBundleIdentity(
+    bundle: VenueBundle,
+    handoff: VenueHandoff,
+    registry: RegistryResolution,
+): VenueBundleIdentityCheck {
+    venueBundlePreflightFailureCode(bundle, handoff)?.let { return VenueBundleIdentityCheck(null, it) }
 
     val context = registry.context
     val source = registry.readKey

@@ -76,7 +76,7 @@ class VenueScreenScreenshotTest {
             }
         }
         val radio = VenueTestRadio().apply { deferPermission = waitPermission }
-        val controller = VenueController(importer, radio, scope)
+        val controller = VenueController(importer, radio, scope, expiry = VenueTestExpiry())
         compose.setContent { BeidAppTheme { VenueScreen(controller) } }
         compose.runOnIdle { if (outcome != null || waitStage != null) controller.useLink("https://venue.example/#test") }
         compose.waitForIdle()
@@ -104,8 +104,8 @@ class VenueScreenScreenshotTest {
             compose.onNodeWithText("Next Event").assertIsDisplayed()
             compose.onNodeWithText("Example Event").assertDoesNotExist()
             compose.onNodeWithText("New pack checked. Refresh to use it.").assertDoesNotExist()
-            compose.onNodeWithText("Ready").assertIsDisplayed()
-            compose.onNodeWithText(if (failRefresh) "The radio could not start." else "Broadcast stopped.").assertIsDisplayed()
+            compose.onNodeWithText("Ready to broadcast").assertIsDisplayed()
+            compose.onNodeWithText(if (failRefresh) "Broadcasting could not start." else "Broadcast stopped.").assertIsDisplayed()
             compose.onNodeWithText("Link event: 0404040404040404…").assertIsDisplayed()
             compose.onNodeWithTag("venue-link").assertTextContains("https://venue.example/#next")
             compose.onNodeWithText("Start broadcasting").assertIsDisplayed()

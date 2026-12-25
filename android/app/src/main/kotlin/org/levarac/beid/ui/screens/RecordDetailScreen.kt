@@ -69,7 +69,7 @@ object RecordDetailScreenTestTags {
  * badge or score (iOS's own `TransparencyView` sets this precedent: five
  * independent rows with no composite, because a composite would imply a
  * confidence its missing parts don't justify):
- * 1. Devices sensed — real data, [ProofRecord.peersVerified].
+ * 1. Devices heard — real data, [ProofRecord.peersVerified].
  * 2. Self-proof — real data, [ProofRecord.hasSelfProof] presence.
  * 3. Owner-key binding — real data, [ProofRecord.hasBinding] presence.
  * 4. Mutual confirmation — unconditionally "Not yet available": parity with

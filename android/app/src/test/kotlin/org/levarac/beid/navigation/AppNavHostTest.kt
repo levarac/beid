@@ -142,7 +142,7 @@ class AppNavHostTest {
             BeidAppTheme { AppNavHost(session, proofRecordStore(), clockPreflight = { rememberUnansweredClockPreflight() }) }
         }
 
-        // 1. Welcome -> tap Get Started -> BluetoothPermission screen shown.
+        // 1. Welcome -> tap Continue -> BluetoothPermission screen shown.
         composeTestRule.onNodeWithTag(WelcomeScreenTestTags.GET_STARTED_BUTTON).performClick()
         composeTestRule.onNodeWithTag(BluetoothPermissionScreenTestTags.CONTINUE_BUTTON).assertIsDisplayed()
 

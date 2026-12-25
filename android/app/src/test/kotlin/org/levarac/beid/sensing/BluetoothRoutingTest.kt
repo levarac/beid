@@ -55,7 +55,7 @@ class BluetoothRoutingTest {
     /**
      * Other updates retain the current route, as #832's guard does
      * (fix/ios-1.1.1-bluetooth-denied-recovery `AppCoordinator.swift:273-278`): the Bluetooth-off screen recovers only
-     * through "I've turned it on", and onboarding is never interrupted.
+     * through "Check again", and onboarding is never interrupted.
      */
     @Test
     fun otherUpdatesKeepTheCurrentScreen() {
