@@ -14,8 +14,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -55,12 +57,14 @@ internal fun VenueScreen(
     scanner: VenueQrLinkScanner = UnavailableVenueQrLinkScanner,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
-    var link by remember { mutableStateOf("") }
+    var link by rememberSaveable { mutableStateOf("") }
     var isScanning by remember { mutableStateOf(false) }
     var scanUnavailable by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val canUseInput = !state.isImporting && !state.isStarting && !isScanning
     BeidScreen(
+        // With the screen off the broadcast stops, and nothing brings it back until the operator returns.
+        modifier = if (state.isBroadcasting || state.isInterrupted) Modifier.keepScreenOn() else Modifier,
         footer = {
             Column(
                 modifier = Modifier.padding(bottom = BeidSpacing.l),
