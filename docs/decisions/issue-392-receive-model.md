@@ -25,10 +25,15 @@ requires an authenticated OPEN definition whose signed and independently
 derived event-code hashes match the candidate's hash. It can promote on
 agreement whichever input arrives first.
 
-The tier rises monotonically for a live candidate and clears on discovery
-expiry or reset. The signed container is held in memory for discovery and
-relay. Once promoted, only an envelope that agrees with the registry can
-replace the retained container. [PR #387](https://github.com/levarac/beid/pull/387)
+On expiry or disagreement, the tier drops only if no supporting envelope
+remains. With only v1 hints it drops to UNVERIFIED. With only envelopes
+that disagreed with the registry it drops to RADIO_SELF_VERIFIED. An
+envelope that has yet to be compared can sustain an existing verified
+tier but cannot earn it. Discovery expiry or reset clears the tier.
+
+The signed container is held in memory for discovery and relay. While the
+tier is REGISTRY_VERIFIED, only an envelope that agrees with the registry
+can replace the retained container. [PR #387](https://github.com/levarac/beid/pull/387)
 introduced this receive path.
 
 ## 2. Nearby join and the retired fallback

@@ -214,6 +214,19 @@ class NearbyEventRelayExpiryTest {
     }
 
     @Test
+    fun aDisagreementCoversCopiesOfTheSameSignedEnvelopeFromOtherSources() {
+        val store = createNearbyEventDiscoveryStore()
+        recordEnvelope(store, "other", hop = 0, expiresAtEnin = 12L, observedAt = 2_900_000L)
+        recordEnvelope(store, "relay", hop = 1, expiresAtEnin = 10L, observedAt = 2_950_000L)
+        verifyRegistration(store)
+        assertEquals(NearbyEventJoinEligibility.ELIGIBLE, eligibilityAt(store, 3_000_000L))
+
+        // The same signed bytes arrive with a different hop count and are now compared.
+        recordEnvelope(store, "another", hop = 1, expiresAtEnin = 12L, observedAt = 3_010_000L)
+        assertEquals(NearbyEventJoinEligibility.NOT_REGISTRY_VERIFIED, eligibilityAt(store, 3_010_000L))
+    }
+
+    @Test
     fun aRelayedCopyThatArrivesAfterItsRelayPeriodIsNotRecorded() {
         val store = createNearbyEventDiscoveryStore()
         val late = recordEnvelope(store, "relay", hop = 1, expiresAtEnin = 10L, observedAt = 3_000_000L)
@@ -289,7 +302,6 @@ class NearbyEventRelayExpiryTest {
             nowEpochSeconds = nowEpochMillis / 1_000L,
         )
 
-    @Suppress("UNUSED_PARAMETER")
     private fun recordEnvelope(
         store: NearbyEventDiscoveryStore,
         peripheralId: String,
@@ -304,6 +316,9 @@ class NearbyEventRelayExpiryTest {
         eventDisplayName = "Event",
         eventCodeHash = HASH.hexBytes(),
         rawContainer = byteArrayOf(3, hop.toByte(), 0, 1, expiresAtEnin.toByte()),
+        relayHopCount = hop,
+        relayExpiresAtEnin = expiresAtEnin,
+        eninSeconds = eninSeconds,
         agreesWithRegistry = agreesWithRegistry,
         additionalNamesOmitted = false,
         additionalEventsOmitted = false,
@@ -319,6 +334,9 @@ class NearbyEventRelayExpiryTest {
         eventDisplayName = "Event",
         eventCodeHashHex = eventCodeHashHex,
         rawContainerHex = "030100010a",
+        relayHopCount = 1,
+        relayExpiresAtEnin = 10L,
+        eninSeconds = 300,
         agreesWithRegistry = false,
         additionalNamesOmitted = false,
         additionalEventsOmitted = false,

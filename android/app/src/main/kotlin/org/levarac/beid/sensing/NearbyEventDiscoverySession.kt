@@ -230,12 +230,19 @@ internal class NearbyEventDiscoverySession(
      * An `UNVERIFIED` receipt must not reach here: barnard's `verify` returns
      * nothing for both a malformed container and a bad signature, so such a
      * receipt has no event-code hash and describes no candidate.
+     *
+     * [relayHopCount], [relayExpiresAtEnin] and [eninSeconds] come from the
+     * same envelope. The shared store decides with them when a relayed copy
+     * stops counting; the wake-up timer below refreshes the list at that time.
      */
     fun recordRadioSelfVerifiedEnvelope(
         peripheralId: String,
         eventDisplayName: String,
         eventCodeHash: ByteArray,
         rawContainer: ByteArray,
+        relayHopCount: Int,
+        relayExpiresAtEnin: Long,
+        eninSeconds: Int,
         verifiedEventIdHex: String? = null,
         registryAgreement: (BarnardEventDefinitionV1) -> Boolean,
     ) {
@@ -252,12 +259,19 @@ internal class NearbyEventDiscoverySession(
             eventDisplayName = eventDisplayName,
             eventCodeHash = eventCodeHash,
             rawContainer = rawContainer,
+            relayHopCount = relayHopCount,
+            relayExpiresAtEnin = relayExpiresAtEnin,
+            eninSeconds = eninSeconds,
             agreesWithRegistry = agrees,
             additionalNamesOmitted = false,
             additionalEventsOmitted = false,
             observedAtEpochMillis = nowEpochMillis(),
         )
-        if (!update.acceptedHint) return
+        if (!update.acceptedHint) {
+            // An envelope can expire between verification and this callback.
+            if (update.changed) publishAndSchedule(update.snapshot)
+            return
+        }
         emitJoinStageDiagnostic(
             log,
             eventIdHex = verifiedEventIdHex,
