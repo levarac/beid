@@ -739,6 +739,30 @@ class WindowDefinitionTest {
     }
 
     @Test
+    fun aSignatureDeferredAcrossARestartKeepsTheFirstClosingTimeAndOperatorOffline() {
+        val closing = PERIOD_1.first + 60
+        signer.canSign = false
+        registry.error = "timeout"
+        Phone().closeWindowAt(closing)
+        assertEquals(listOf(window(1)), waiting())
+        assertEquals(closing, closedWindow().observedAtEpochSeconds)
+
+        now = PERIOD_2.first
+        val restarted = Phone()
+        restarted.recover()
+        assertTrue(observations().isEmpty())
+        assertEquals(listOf(window(1)), waiting())
+
+        signer.canSign = true
+        restarted.drain.start()
+        restarted.drain.start()
+        assertSigned(window(1), closing, definition1)
+        assertEquals(1, signer.signatureCount)
+        assertTrue(waiting().isEmpty())
+        assertTrue(registry.asked.isEmpty())
+    }
+
+    @Test
     fun aWindowWhoseSigningKeyHasChangedIsNeverSigned() {
         registry.error = "timeout"
         val phone = Phone()
@@ -1010,6 +1034,7 @@ class WindowDefinitionTest {
     private class Signer : FakeSensingCryptography() {
         var key = 1
         var readable = true
+        var canSign = true
         var signatureCount = 0
 
         override fun eventSigningPublicKey(eventCode: String): ByteArray {
@@ -1018,6 +1043,7 @@ class WindowDefinitionTest {
         }
 
         override fun signWindowReport(eventCode: String, bytes: ByteArray): SensingRecoverableSignature {
+            check(canSign) { "signing temporarily unavailable" }
             signatureCount++
             val (r, s) = TestSecp256k1.sign(MessageDigest.getInstance("SHA-256").digest(bytes), key)
             return SensingRecoverableSignature(r, s, 0)
