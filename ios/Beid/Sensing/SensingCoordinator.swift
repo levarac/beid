@@ -308,7 +308,6 @@ final class SensingCoordinator: ObservableObject {
   }
   @Published private(set) var phase: ScanPhase = .idle {
     didSet {
-      if phase == .sensing { arrival.join(at: Date()) }
       guard phase == .idle else { return }
       endArrival()
       firstUploadNoticeDeferredForSession = false
@@ -3527,6 +3526,8 @@ final class SensingCoordinator: ObservableObject {
       guard !settlePeriodAndCheckExpiry() else { finishExpiredRecording(); return }
       pendingDetections.withLock { $0.acceptsDetections = true }
       engine.joinAndStart(context)
+      // Not at `.sensing`, which begins before the permissions and the registry read.
+      arrival.join(at: Date())
       recordDiagnostic(.lifecycle(.joined))
       // The relay gate opens here, from the capability the gate just admitted,
       // in the same shape as Android's `EventJoinCoordinator.beginVerifiedJoin`
@@ -6313,6 +6314,8 @@ final class SensingCoordinator: ObservableObject {
     phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStartSensing())
     guard beginEventFoundSessionState(session) else { return }
     phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStartSensing())
+
+    arrival.join(at: Date())
 
     let resolvedScenario = scenario.replacingEvent(session)
     demoInterpreterScenario = resolvedScenario

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BeidSharedKit
 import XCTest
 @testable import Beid
 
@@ -91,9 +92,23 @@ final class SensingArrivalTests: XCTestCase {
 final class SensingArrivalSessionTests: XCTestCase {
   private var store: ProofStore!
 
-  func testTheOpeningFinishesWhileSensingGoesOn() throws {
+  /// Permissions and the registry read can take longer than the opening. The
+  /// time spent on them must not count.
+  func testTheOpeningStartsWhenTheJoinIsAdmitted() throws {
     let sensing = makeSensing()
     sensing.startSensing(eventCode: "ARRIVAL")
+    XCTAssertNil(sensing.arrival.joinedAt)
+    XCTAssertFalse(sensing.showsArrival, "nothing is being looked for before the join is admitted")
+
+    let admittedAt = Date()
+    try admit(sensing)
+    XCTAssertGreaterThanOrEqual(try XCTUnwrap(sensing.arrival.joinedAt), admittedAt)
+    XCTAssertTrue(sensing.showsArrival)
+  }
+
+  func testTheOpeningFinishesWhileSensingGoesOn() throws {
+    let sensing = makeSensing()
+    try join(sensing, "ARRIVAL")
     XCTAssertTrue(sensing.showsArrival)
     sensing.finishArrivalIfDue(at: .distantFuture)
     XCTAssertFalse(sensing.arrival.isFinished, "no Record, no finish")
@@ -116,7 +131,7 @@ final class SensingArrivalSessionTests: XCTestCase {
 
   func testADeviceHeardAfterDoneIsAddedToTheSameRecord() throws {
     let sensing = makeSensing()
-    sensing.startSensing(eventCode: "ARRIVAL")
+    try join(sensing, "ARRIVAL")
     hearDevice(sensing)
     sensing.finishArrivalIfDue(at: .distantFuture)
     sensing.acknowledgeSensingFinish()
@@ -130,27 +145,62 @@ final class SensingArrivalSessionTests: XCTestCase {
     XCTAssertEqual(store.proofs.first?.peersVerified, 2)
   }
 
-  func testARecordThatCouldNotBeSavedNeverFinishes() {
+  func testARecordThatCouldNotBeSavedNeverFinishes() throws {
     let sensing = makeSensing(writeData: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
-    sensing.startSensing(eventCode: "ARRIVAL")
+    try join(sensing, "ARRIVAL")
     hearDevice(sensing)
     assertRecording(sensing)
     sensing.finishArrivalIfDue(at: .distantFuture)
     XCTAssertFalse(sensing.arrival.isFinished)
   }
 
-  func testTheNextSessionHasItsOwnOpening() {
+  func testTheNextSessionHasItsOwnOpening() throws {
     let sensing = makeSensing()
-    sensing.startSensing(eventCode: "ARRIVAL")
+    try join(sensing, "ARRIVAL")
     hearDevice(sensing)
     sensing.finishArrivalIfDue(at: .distantFuture)
     sensing.acknowledgeSensingFinish()
     _ = sensing.stopSensing()
 
-    sensing.startSensing(eventCode: "ARRIVAL-2")
+    try join(sensing, "ARRIVAL-2")
     XCTAssertTrue(sensing.showsArrival)
     XCTAssertFalse(sensing.arrival.isFinished)
     XCTAssertNil(sensing.arrival.recordCreatedAt)
+  }
+
+  private func join(_ sensing: SensingCoordinator, _ eventCode: String) throws {
+    sensing.startSensing(eventCode: eventCode)
+    try admit(sensing)
+  }
+
+  /// Hands the coordinator the answer it gets after the permissions and the
+  /// registry read. A Swift test cannot build the operator-lookup resolution,
+  /// so the context comes from a nearby candidate (see `ParticipantRelayTests`).
+  private func admit(_ sensing: SensingCoordinator) throws {
+    typealias Discovery = ExportedKotlinPackages.org.levarac.parallax.discovery
+    let now = Int64(Date().timeIntervalSince1970)
+    let hashHex = "6c86c6aac5fb24bc"
+    let eventIdHex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    let store = Discovery.createNearbyEventDiscoveryStore()
+    _ = Discovery.recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
+      store: store, peripheralId: "peripheral-a", eventDisplayName: "Community night",
+      eventCodeHashHex: hashHex, rawContainerHex: "0300000411223344",
+      agreesWithRegistry: false, additionalNamesOmitted: false, additionalEventsOmitted: false,
+      observedAtEpochMillis: now * 1_000)
+    let attempt = try XCTUnwrap(Discovery.beginNearbyEventRegistryResolutionFromHex(
+      store: store, eventCodeHashHex: hashHex))
+    let candidates = Discovery.completeNearbyEventRegistryResolutionFromHex(
+      store: store, attempt: attempt, result: .VERIFIED, resolvedEventIdHex: eventIdHex,
+      verifiedDefinitionJoinMode: .OPEN, verifiedDefinitionEventIdHex: eventIdHex,
+      verifiedDefinitionEventCodeHashHex: hashHex, envelopeAgreesWithRegistry: true,
+      verifiedDefinitionHashHex: String(repeating: "b", count: 64),
+      registryBlockHashHex: String(repeating: "c", count: 64),
+      verifiedDefinitionValidFromEpochSeconds: now - 600,
+      verifiedDefinitionValidUntilEpochSeconds: now + 3_600
+    ).snapshot
+    let context = try XCTUnwrap(Discovery.RegistryVerifiedJoinContext.Companion.shared.fromNearbyCandidate(
+      candidates: candidates, eventCodeHashHex: hashHex, nowEpochSeconds: now))
+    sensing.applyJoinGateDecision(.admit(context))
   }
 
   private func hearDevice(_ sensing: SensingCoordinator, device: Int = 0) {
@@ -182,6 +232,7 @@ final class SensingArrivalSessionTests: XCTestCase {
       sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: file("aggregates.json")),
       unsentWindowLedgerFileURL: file("ledger.snapshot"),
       sensingCryptography: DeterministicSensingCryptography(),
+      eventJoinControl: RecordingEventJoinControl(),
       proofStore: store
     )
     sensing.onProofCollected = { store.add($0) }

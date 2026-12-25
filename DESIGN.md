@@ -2192,13 +2192,15 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   The right edge of the saved chart marks the last detection. Do not infer
   precise times from historical window indices or signature timestamps.
 
-  **Opening (iOS).** From joining until Done, this screen shows the opening
+  **Opening (iOS).** From the admitted join until Done, this screen shows the opening
   (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It
   has four stages in one view: "Looking for nearby devices"; "No devices
   nearby yet" after 60 seconds without a Record; "Record created" once the
   session's Record is stored; and "Record saved", which replaces the Stop
   button with Done. The last stage begins 30 seconds after joining and at
-  least 8 seconds after the Record was created, whichever is later. It never
+  least 8 seconds after the Record was created, whichever is later. Both times
+  from joining count from the admitted join. While permissions and the event
+  are still being checked, the waiting state of the live details is shown. It never
   begins without a stored Record, so a failed save or an empty room does not
   reach it. The three durations are in `BeidConfig` and are provisional until
   the time from joining to the first detection is measured on devices.
