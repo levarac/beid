@@ -1620,14 +1620,17 @@ Rules:
   accessibility setting) is the platform analogue to iOS's Reduce Motion.
   Not read or honored anywhere in the current Android codebase — a real
   gap, not a naming gap.]**
-- SHOULD: Haptics only at meaningful commits: event found (light), proof
-  sealed (success). FORBIDDEN: haptics on every phase change of
+- SHOULD: Haptics only at meaningful commits: event found (light), the
+  session's Record stored for the first time while the opening is on screen
+  (success, once), proof sealed (success). The end of the opening (§11) has
+  none. FORBIDDEN: haptics on every phase change of
   `ScanPhase`. **[Android counterpart: `HapticFeedback`/
   `LocalHapticFeedback.current.performHapticFeedback(...)`, same
   restraint rule. No haptic call exists anywhere in the current Android
   codebase — not yet exercised, so the FORBIDDEN clause has no current
   violation to point at either.]**
 - FORBIDDEN: `repeatForever` animations on screens other than `SensingView`
+  and the opening of a session, `SensingArrivalView`
   (ambient motion is the Encounter Field motif's privilege, nobody else's).
   **[iOS-only as written for now: no Android screen has an ambient/looping
   animation at all today (no `SensingView` counterpart exists — §11), so
@@ -1759,7 +1762,7 @@ and deliberately omitted empty sections are not empty-state layouts.
   successful finalization. Each phase view owns content, and this container
   owns its navigation and stop controls. See §11 for the lifecycle contract.
 
-### Component: Sensing pulse (in SensingView)
+### Component: Sensing pulse (in SensingView and SensingArrivalView)
 
 > **Platform scope:** iOS-only as written — no Android counterpart exists
 > (§9's motion section already establishes Android has zero animation code
@@ -2188,8 +2191,36 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   The right edge of the saved chart marks the last detection. Do not infer
   precise times from historical window indices or signature timestamps.
 
-  There is no threshold-based transition or
-  countdown. While sensing, show devices heard and elapsed time without a
+  **Opening (iOS).** From joining until Done, this screen shows the opening
+  (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It
+  has four stages in one view: "Looking for nearby devices"; "No devices
+  nearby yet" after 60 seconds without a Record; "Record created" once the
+  session's Record is stored; and "Record saved", which replaces the Stop
+  button with Done. The last stage begins 30 seconds after joining and at
+  least 8 seconds after the Record was created, whichever is later. It never
+  begins without a stored Record, so a failed save or an empty room does not
+  reach it. The three durations are in `BeidConfig` and are provisional until
+  the time from joining to the first detection is measured on devices.
+  - The end of the opening changes the display only. Sensing, signing windows
+    and submissions go on. The app cannot know whether other devices heard
+    this one, so the text says that the Record is saved and asks to keep beid
+    open. It MUST NOT say that sensing ended, that the app can be closed, that
+    a condition was met, or that devices found each other.
+  - The opening shows no seconds, no time left, no device count, no goal and
+    no progress. The live details show the count, the elapsed time and the
+    windows after Done.
+  - Done returns to Now and does not stop sensing. Until the session stops,
+    Now shows "RECORD SAVED" and "Still sensing", and offers `Stop sensing`,
+    which opens the same confirmation. `Sensing details` then opens the live
+    details.
+  - Each device heard moves in from the rim of the radar. At the end the
+    points give way to the Record's Sigil. Under Reduce Motion both are
+    opacity fades and there are no waves. VoiceOver announces each stage
+    after the first one once.
+  - With Bluetooth off the live details stay on screen instead.
+
+  Apart from the end of the opening there is no timed or threshold-based
+  transition, and there is no countdown anywhere. In the live details, show devices heard and elapsed time without a
   mutual count or an achievement state. Once the session's Record is stored,
   Now and Sensing details say that it exists (RECORD CREATED, see "Now
   guidance exception"); that states a fact about the Record, with no goal,
@@ -2404,8 +2435,8 @@ decision. Each line names its tracking issue, or says none.
   (`ios/Beid/Views/AccountSheetView.swift:7`). Tracking issues: beid#63,
   beid#197 and dispatch#34 (all milestone v2.0).
 - The unmet screen (N4) and the keep-open screens (05f, 04-3b): the app
-  stays on the Now sensing panel until Stop and has no threshold-based
-  transition (§11, Sensing detail). Tracking issue: none.
+  stays on the Now sensing panel until Stop. Only the opening ends on its own
+  (§11, Sensing detail). Tracking issue: none.
 - The rescue screen (05g): not built. Tracking issue: beid#23, which
   records the constraints a future rescue-path screen must follow.
 - Tap-a-dot on the radar and the window bars (09b): neither has a tap
@@ -3559,6 +3590,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-13 | **Show terminally stopped submissions in Records** (beid#899): a Record tile or grouped row uses a neutral text marker with the distinct stopped report count. Record detail states how many of its reports stopped and that the Record remains on the device, alongside any permission-waiting status. Unavailable status is not treated as zero. This changes no Now content, receipt fallback, or color, and implies no operator rejection or retry action | Adopted — maintainer decision |
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 | 2026-12-24 | **Android keeps the screen on during a session** (beid#975): from joining until Stop the screen does not turn off by itself, because Android may stop sensing without it. The venue device screen is an exception. iOS goes on sensing in the background and lets the screen turn off. This ends when Android has a foreground service | Adopted |
+| 2026-12-25 | **The opening of a session ends on its own (iOS)** (maintainer decision): 30 seconds after joining, the Sensing screen changes to "Record saved" if the session's Record is stored, and Done returns to Now while sensing goes on. Before, the screen looked the same until Stop, so nothing told a person that they could stop watching. Only the display changes: detection, the five-minute signing windows and submissions are untouched. A Record that comes late is shown for 8 seconds first, and without a Record the screen says "No devices nearby yet" and does not finish. The rule against threshold-based transitions stays for everything else, and the opening shows no count, goal or time left (§9, §11, Now guidance exception) | Adopted — maintainer decision |
 
 ### D. Deprecated patterns
 
@@ -3627,7 +3659,10 @@ one opacity fade (`DS.Motion.standard`), and there is no animation under
 Reduce Motion; there is no scale, repeat, haptic or sound. Sensing details
 show the same fact as text only, "RECORD CREATED · ANYTHING MORE ADDS TO IT"
 (`labelMono10`, or `labelMono11` in a regular-width window), in the facts
-pane where the waiting caption sits, with no icon.
+pane where the waiting caption sits, with no icon. Once the opening has ended
+(§11, Sensing detail), the same row on Now reads "RECORD SAVED" and "Still
+sensing. Keep beid open to keep adding nearby devices.", and `Stop sensing`
+stands below the instruction.
 
 While sensing runs, Now says "Stay nearby. Keep the app open." before the
 Record is stored and "You can stop or keep sensing." once it is, and Sensing
