@@ -828,9 +828,10 @@ struct SensingSessionSurface: View {
   private var eventSubtitle: String? {
     let since = sensing.firstSightingAt?.formatted(date: .omitted, time: .shortened)
     switch (event?.venue, since) {
-    case (let venue?, let time?): return "\(venue) · since \(time)"
+    case (let venue?, let time?):
+      return String(localized: "sensing.event.venueSince", defaultValue: "\(venue) · since \(time)")
     case (let venue?, nil): return venue
-    case (nil, let time?): return "Since \(time)"
+    case (nil, let time?): return String(localized: "sensing.event.since", defaultValue: "Since \(time)")
     case (nil, nil): return nil
     }
   }
@@ -1003,8 +1004,8 @@ enum SensingPaneArrangement: Equatable {
 
 struct SensingMetric: Identifiable {
   let value: String
-  let label: String
-  var id: String { label }
+  let label: LocalizedStringResource
+  var id: String { label.key }
 }
 
 struct SensingMetricsView: View {
@@ -1028,7 +1029,7 @@ struct SensingMetricsView: View {
             .beidTextStyle(numberStyle)
             .foregroundStyle(DS.Color.labelOnActionPrimary)
             .fixedSize(horizontal: keepsNumbersOnOneLine, vertical: false)
-          Text(verbatim: item.label)
+          Text(item.label)
             .beidTextStyle(labelStyle)
             .foregroundStyle(DS.Color.textSecondaryOnInk)
             .fixedSize(horizontal: false, vertical: true)
@@ -1204,7 +1205,7 @@ struct SensingWindowBars: View {
           if let endTime {
             Text(endTime)
           } else {
-            Text(endsSession ? "END" : "NOW")
+            Text(endsSession ? LocalizedStringKey("END") : LocalizedStringKey("NOW"))
           }
         }
         .foregroundStyle(DS.Color.labelOnActionPrimary)

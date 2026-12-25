@@ -4333,6 +4333,78 @@
         }
       }
     },
+    "ELAPSED": {
+      "comment": "Label below the time since the first device was heard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ELAPSED"
+          }
+        }
+      }
+    },
+    "sensing.event.venueSince": {
+      "comment": "Line under the event name while sensing: the venue, then the time of the first device heard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · since %2$@"
+          }
+        }
+      }
+    },
+    "sensing.event.since": {
+      "comment": "Line under the event name while sensing, for an event without a venue: the time of the first device heard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Since %@"
+          }
+        }
+      }
+    },
+    "sensing.sealed.savedRange": {
+      "comment": "Line under the event name after the record is saved: the times of the first and last device heard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record saved · %@"
+          }
+        }
+      }
+    },
+    "NOW": {
+      "comment": "Below the newest bar while sensing: this bar is the current five-minute window.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NOW"
+          }
+        }
+      }
+    },
+    "END": {
+      "comment": "Below the newest bar of a saved record when the time of the last device heard is not known.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "END"
+          }
+        }
+      }
+    },
     "RECORD CREATED": {
       "comment": "Now, in the live panel, once this session's Record is stored on the device. States that the Record exists; it never changes with the device count.",
       "localizations": {

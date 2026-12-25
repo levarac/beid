@@ -208,9 +208,10 @@ struct SensingSealedView: View {
 
   private var sealedSubtitle: String {
     guard let firstSightingAt = snapshot.firstSightingAt, let sealedAt = snapshot.sealedAt else {
-      return "Record saved"
+      return String(localized: "Record saved")
     }
-    return "Record saved · " + ElapsedTimeFormat.range(from: firstSightingAt, to: sealedAt)
+    let range = ElapsedTimeFormat.range(from: firstSightingAt, to: sealedAt)
+    return String(localized: "sensing.sealed.savedRange", defaultValue: "Record saved · \(range)")
   }
 
   private var metrics: some View {
