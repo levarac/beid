@@ -658,26 +658,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     }
     guard capture.definitionIsFinal != true else { return }
     guard !definitionQueue.contains(where: { $0.capture.id == capture.id }) else { return }
-    let signingCryptography: any SensingCryptography
-    do {
-      let snapshot: any SensingCryptography
-      if activeSessionCaptureIds.contains(capture.id) {
-        snapshot = try eventSigningCryptography.signingSnapshot()
-      } else {
-        snapshot = try eventSigningCryptography.recoverySigningSnapshot()
-        onRecoveryDeviceKeyRead?()
-      }
-      signingCryptography = try snapshot.signingSnapshot(
-        eventCode: capture.eventCode, matching: capture.eventSigningPublicKey
-      )
-    } catch let error as EventSigningKeyContinuityError {
-      discardCapture(capture, reason: error.discardReason)
-      return
-    } catch {
-      recordSigningKeyFailure(.unavailable)
-      Self.log.error("Deferred canonical submission while the device signing key is unavailable")
-      return
-    }
+    guard let signingCryptography = matchingSigner(for: capture) else { return }
     guard let eventIdHex = capture.eventIdHex?.normalizedCanonicalEventIdHex else {
       Self.log.error("Deferred canonical submission without a canonical Event ID")
       return
@@ -700,12 +681,34 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     definitionQueue.append(window)
   }
 
+  private func matchingSigner(for capture: ReportSubmissionCapture) -> (any SensingCryptography)? {
+    do {
+      let snapshot: any SensingCryptography
+      if activeSessionCaptureIds.contains(capture.id) {
+        snapshot = try eventSigningCryptography.signingSnapshot()
+      } else {
+        snapshot = try eventSigningCryptography.recoverySigningSnapshot()
+        onRecoveryDeviceKeyRead?()
+      }
+      return try snapshot.signingSnapshot(
+        eventCode: capture.eventCode, matching: capture.eventSigningPublicKey
+      )
+    } catch let error as EventSigningKeyContinuityError {
+      discardCapture(capture, reason: error.discardReason)
+      return nil
+    } catch {
+      recordSigningKeyFailure(.unavailable)
+      Self.log.error("Deferred canonical submission while the device signing key is unavailable")
+      return nil
+    }
+  }
+
   private struct UnsignedWindow {
     let capture: ReportSubmissionCapture
     let eventIdHex: String
     /// The closing time as the signed Observation carries it.
     let observedAt: Int64
-    /// The key read before the question. The same one signs after the answer.
+    /// Only a still-running session can use the signer from before the lookup.
     let signingCryptography: any SensingCryptography
   }
 
@@ -791,9 +794,16 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     if knownDefinition(for: window) == nil {
       knownDefinitions[window.eventIdHex, default: []].append(definition)
     }
-    prepareAndQueueWindow(
-      capture: window.capture, verified: definition, signingCryptography: window.signingCryptography
-    )
+    // An earlier window may have waited across a restore, or the session
+    // that captured it may have ended while the registry was answering.
+    let signer: any SensingCryptography
+    if activeSessionCaptureIds.contains(id) {
+      signer = window.signingCryptography
+    } else {
+      guard let current = matchingSigner(for: window.capture) else { return }
+      signer = current
+    }
+    prepareAndQueueWindow(capture: window.capture, verified: definition, signingCryptography: signer)
     if store.record(id: id) != nil { submitPending() }
   }
 
