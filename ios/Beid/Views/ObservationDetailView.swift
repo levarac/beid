@@ -69,6 +69,7 @@ struct ObservationDetailPresentation {
 /// The native NavigationStack supplies its back control and pop gesture.
 struct ObservationDetailView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let proof: Proof
   let sessionNumber: Int
   let aggregate: BeidSharedKit.aggregation.SessionAggregate?
@@ -233,9 +234,13 @@ struct ObservationDetailView: View {
   }
 
   private func unavailableRow(_ label: LocalizedStringKey) -> some View {
-    HStack {
+    let usesStack = dynamicTypeSize.isAccessibilitySize
+    let layout = usesStack
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+      : AnyLayout(HStackLayout())
+    return layout {
       Text(label).beidTextStyle(DS.Font.Library.labelMono10)
-      Spacer(minLength: DS.Space.s)
+      if !usesStack { Spacer(minLength: DS.Space.s) }
       Text("NOT YET AVAILABLE").beidTextStyle(DS.Font.Library.labelMono10)
     }
     .foregroundStyle(DS.Color.textSecondary)
