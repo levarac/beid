@@ -862,6 +862,18 @@
         }
       }
     },
+    "record.sigil.minutesPerRing": {
+      "comment": "Below the picture of a saved Record. The number is always 5 or a multiple of 5. The rings on the Sensing screen are different: they follow every 10 seconds.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each ring covers %lld minutes of sensing."
+          }
+        }
+      }
+    },
     "record.selectedWindow": {
       "localizations": {
         "en": {

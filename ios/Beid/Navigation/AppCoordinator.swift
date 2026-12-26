@@ -562,6 +562,9 @@ final class AppCoordinator: ObservableObject {
       restoreAfterOnboarding()
     }
     #if DEBUG
+    #if targetEnvironment(simulator)
+    if SensingDemoControl.port() != nil { screen = .home }
+    #endif
     let captureArguments = ProcessInfo.processInfo.arguments
     if captureArguments.contains("-beid-ui-test"), captureArguments.contains("-beid-now-capture") {
       screen = .home
@@ -1388,7 +1391,14 @@ final class AppCoordinator: ObservableObject {
     return ProcessInfo.processInfo.systemUptime
   }
 
+  #if DEBUG && targetEnvironment(simulator)
+  @Published var demoControlBluetoothIsOff = false
+  #endif
+
   var homeBluetoothIsOff: Bool {
+    #if DEBUG && targetEnvironment(simulator)
+    if demoControlBluetoothIsOff { return true }
+    #endif
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("-beid-ui-test"),
       ProcessInfo.processInfo.arguments.contains("-beid-now-bluetooth-off-fixture") { return true }
@@ -1605,7 +1615,7 @@ final class AppCoordinator: ObservableObject {
     requestScanClose()
   }
 
-  private func resetAndDismissScan() {
+  func resetAndDismissScan() {
     homeDiscoveryHeldAfterStop = true
     stoppedSessionRecordID = nil
     stopConfirmSnapshot = nil

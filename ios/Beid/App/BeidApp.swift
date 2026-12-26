@@ -13,6 +13,7 @@ struct BeidApp: App {
   @Environment(\.scenePhase) private var scenePhase
   #if DEBUG && targetEnvironment(simulator)
   private let firstUploadFixture: FirstUploadNoticeUITestFixture?
+  @State private var demoControl: SensingDemoControlServer?
   #endif
 
   init() {
@@ -65,6 +66,11 @@ struct BeidApp: App {
         diagnostics.refreshClock = { [weak clock = coordinator.clockPreflight] in
           await clock?.check(force: true)
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if demoControl == nil, let port = SensingDemoControl.port() {
+          demoControl = SensingDemoControlServer(port: port, control: SensingDemoControl(coordinator: coordinator))
+        }
+        #endif
       }
       .onChange(of: scenePhase, initial: true) { _, phase in
         if phase == .active {

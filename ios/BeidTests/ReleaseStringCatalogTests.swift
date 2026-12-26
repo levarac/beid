@@ -112,7 +112,8 @@ final class ReleaseStringCatalogTests: XCTestCase {
       "home.record-saved.title": "RECORD SAVED",
       "home.record-saved.body": "Still sensing. Keep beid open to keep adding nearby devices.",
       "home.record-saved.accessibility":
-        "Record saved. Still sensing. Keep beid open to keep adding nearby devices."
+        "Record saved. Still sensing. Keep beid open to keep adding nearby devices.",
+      "record.sigil.minutesPerRing": "Each ring covers %lld minutes of sensing."
     ]
     for (key, value) in expected {
       let entry = try XCTUnwrap(strings[key], "Missing catalog entry: \(key)")
