@@ -85,6 +85,19 @@ final class ProofStore: ObservableObject {
     persistedProofIds.contains(id)
   }
 
+  /// Only the optional notice can advance in memory on write failure. Never
+  /// publish an unsaved parent or promote it to a persisted record here.
+  func updateWindowSaves(for id: UUID, _ change: (inout RecordingWindowSaves) -> Void) {
+    guard hasPersistedProof(withId: id),
+          let index = proofs.firstIndex(where: { $0.id == id }),
+          var saves = proofs[index].windowSaves else { return }
+    change(&saves)
+    guard saves != proofs[index].windowSaves || lastPersistenceError != nil else { return }
+    var updated = proofs
+    updated[index].windowSaves = saves
+    if !save(updated) { proofs = updated }
+  }
+
   /// A later join may resume once the protected file becomes readable.
   func reloadAfterReadFailure() {
     guard !hasReadableProofs else { return }

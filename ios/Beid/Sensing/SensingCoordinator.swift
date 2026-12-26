@@ -722,7 +722,12 @@ final class SensingCoordinator: ObservableObject {
   /// ledger-derived count would be lifetime-cumulative across every
   /// session ever run rather than scoped to this event.
   func recordedWindowCount(forEventCode eventCode: String) -> Int {
-    windowReportStore.reports.filter { $0.eventCode == eventCode }.count
+    let failed = failedCaptureIDs
+    return windowReportStore.reports.filter { $0.eventCode == eventCode && !failed.contains($0.id) }.count
+  }
+
+  private var failedCaptureIDs: Set<UUID> {
+    Set(proofStore?.proofs.flatMap { $0.windowSaves?.failed ?? [] } ?? [])
   }
 
   /// Display metadata for an already-linked UUID; absence is never an ENIN guess.
@@ -738,7 +743,8 @@ final class SensingCoordinator: ObservableObject {
 
   func availableRecordedWindowCount(forEventCode eventCode: String) -> Int? {
     guard !isLedgerLoading, let reports = try? windowReportStore.persistedReportsForLedgerRecovery() else { return nil }
-    return reports.filter { EventGrouping.sameEvent($0.eventCode, eventCode) }.count
+    let failed = failedCaptureIDs
+    return reports.filter { !failed.contains($0.id) && EventGrouping.sameEvent($0.eventCode, eventCode) }.count
   }
 
   /// beid#292's Transparency screen ("Sent"/"Acceptance receipt" rows): the
@@ -3941,6 +3947,9 @@ final class SensingCoordinator: ObservableObject {
     joinRefusalReasonKey = nil
     activeCommit = nil
     activeEventSigningPublicKey = nil
+    if let activeProofId {
+      proofStore?.updateWindowSaves(for: activeProofId) { $0.openLaunchID = nil }
+    }
     activeProofId = nil
     pendingBindingMessage = nil
     bindingState = .none
@@ -5045,7 +5054,12 @@ final class SensingCoordinator: ObservableObject {
     phase = .recording(event: event, peersVerified: peersVerified)
     let proofId = UUID()
     activeProofId = proofId
-    let proof = Proof(id: proofId, eventName: event.name, date: Date(), peersVerified: peersVerified, eventCode: event.id)
+    var proof = Proof(id: proofId, eventName: event.name, date: Date(), peersVerified: peersVerified, eventCode: event.id)
+    // Write the first open marker with the parent itself. A kill can precede
+    // the first checkpoint. Demo sessions never open native report windows.
+    if currentWindowId != nil {
+      proof.windowSaves = RecordingWindowSaves(openLaunchID: RecordingWindowSaves.launchID)
+    }
     onProofCollected?(proof)
     arrival.createRecord(at: Date())
     scheduleArrivalFinish()
@@ -5430,6 +5444,9 @@ final class SensingCoordinator: ObservableObject {
     recordDiagnostic(.windowOpened(enin))
     let windowId = UUID()
     currentWindowId = windowId
+    if let activeProofId {
+      proofStore?.updateWindowSaves(for: activeProofId) { $0.openLaunchID = RecordingWindowSaves.launchID }
+    }
     currentWindowEnin = enin
     // The clock can move back, so the newest window is not always the highest.
     // Barnard refuses a self-proof whose start is above its end.
@@ -5651,6 +5668,16 @@ final class SensingCoordinator: ObservableObject {
       participantCommitment: commit,
       eventSigningPublicKey: activeEventSigningPublicKey
     )
+
+    // The local legacy report cannot restore the peer IDs of a failed
+    // capture. When submission is disabled it is the only report we write.
+    defer {
+      if let activeProofId {
+        let saved = reportSubmissionRuntime?.hasSavedWindow(id: currentWindowId)
+          ?? (windowReportStore.report(id: currentWindowId) != nil)
+        proofStore?.updateWindowSaves(for: activeProofId) { $0.record(currentWindowId, saved: saved) }
+      }
+    }
 
     let observationReference: String
     if let currentWindowObservationReference {

@@ -1126,7 +1126,7 @@ final class WindowSaveNoticeTests: XCTestCase {
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "WINDOW-DEFINITION", eventIdHex: String(repeating: "11", count: 32))
     for peer in 0..<BeidConfig.eventConfirmThreshold {
-      detect(coordinator, enin: Int(firstEnin), peer: peer)
+      detect(coordinator, enin: firstEnin, peer: peer)
     }
     return coordinator
   }
@@ -1138,16 +1138,51 @@ final class WindowSaveNoticeTests: XCTestCase {
     let coordinator = start(phone, proofs: proofs)
     func restart() throws -> Snapshot { try snapshot(ProofStore(fileURL: url)) }
 
+    let nextLaunch = UUID()
+    func afterKill() -> [String] {
+      let saved = ProofStore(fileURL: url).proofs.first?.windowSaves
+      return WindowSaveNotice.messages(for: saved, launch: nextLaunch).map { String(localized: $0) }
+    }
+    let interrupted = ["Up to five minutes may be missing from the end of this recording."]
+    XCTAssertTrue(WindowSaveNotice.messages(for: proofs.proofs.first?.windowSaves).isEmpty)
     XCTAssertNotNil(try restart().openLaunchID)
+    XCTAssertEqual(afterKill(), interrupted)
     coordinator.checkpointOpenWindowForBackgrounding()
     XCTAssertNil(try restart().openLaunchID)
-    detect(coordinator, enin: Int(firstEnin) + 1, peer: 1)
+    XCTAssertTrue(afterKill().isEmpty)
+    detect(coordinator, enin: firstEnin + 1, peer: 1)
+    XCTAssertEqual(afterKill(), interrupted)
     XCTAssertNotNil(try restart().openLaunchID)
     _ = coordinator.stopSensing()
+    // The test signer returns no self-proof. The retained checkpoint still
+    // allows later signing and does not turn this normal Stop into a kill.
+    let checkpoint = url.deletingLastPathComponent().appendingPathComponent("checkpoint.json")
+    XCTAssertTrue(SelfProofCheckpointStore.hasCheckpointFiles(at: checkpoint))
+    XCTAssertTrue(afterKill().isEmpty)
     let ended = try restart()
     XCTAssertNil(ended.openLaunchID)
     XCTAssertEqual(ended.saved.count, 2)
     XCTAssertTrue(ended.failed.isEmpty)
+  }
+
+  func testSavedAndFailedPluralsRemainSeparateAndAnInterruptionAddsNoFailure() {
+    XCTAssertTrue(WindowSaveNotice.messages(for: nil).isEmpty)
+    var saves = RecordingWindowSaves(openLaunchID: nil)
+    let first = UUID()
+    saves.record(first, saved: false)
+    func messages() -> [String] {
+      WindowSaveNotice.messages(for: saves).map { String(localized: $0) }
+    }
+    XCTAssertEqual(messages(), ["0 windows saved.", "1 window could not be saved."])
+    saves.record(UUID(), saved: false)
+    saves.record(UUID(), saved: true)
+    XCTAssertEqual(messages(), ["1 window saved.", "2 windows could not be saved."])
+    saves.record(first, saved: true)
+    saves.openLaunchID = UUID()
+    XCTAssertEqual(messages(), [
+      "2 windows saved.", "1 window could not be saved.",
+      "Up to five minutes may be missing from the end of this recording."
+    ])
   }
 
   func testFailedRawCaptureIsNotSavedEvenIfTheLegacyReportWasWritten() throws {

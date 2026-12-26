@@ -1,7 +1,32 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BeidSharedKit
 import Foundation
+
+/// Local display metadata only. An earlier process left a real window open.
+/// A signing checkpoint can survive a normal end and is independent of this.
+struct RecordingWindowSaves: Hashable, Codable {
+  static let launchID = UUID()
+  var openLaunchID: UUID?
+  private(set) var saved: Set<UUID> = []
+  private(set) var failed: Set<UUID> = []
+
+  func mayBeMissingEnd(in launch: UUID = Self.launchID) -> Bool {
+    guard let openLaunchID else { return false }
+    return openLaunchID != launch
+  }
+
+  mutating func record(_ id: UUID, saved didSave: Bool) {
+    let tally = BeidSharedKit.report.WindowSaveTally()
+    for window in saved { tally.record(windowId: window.uuidString, saved: true) }
+    for window in failed { tally.record(windowId: window.uuidString, saved: false) }
+    tally.record(windowId: id.uuidString, saved: didSave)
+    saved = Set((0..<tally.savedCount).compactMap { tally.savedAt(index: $0).flatMap(UUID.init(uuidString:)) })
+    failed = Set((0..<tally.failedCount).compactMap { tally.failedAt(index: $0).flatMap(UUID.init(uuidString:)) })
+    openLaunchID = nil
+  }
+}
 
 /// A locally collected proof of attendance. No server or chain calls in this
 /// slice — proofs live only in `ProofStore`'s on-device JSON file.
@@ -19,6 +44,7 @@ struct Proof: Identifiable, Codable, Hashable {
   var peersVerified: Int
   let gradientSeed: Int
   var signatureState: ProofSignatureState
+  var windowSaves: RecordingWindowSaves?
   /// The event join code this proof was recorded under (beid#137, DECISIONS
   /// 2026-08-09 "#137 は履歴スコープを採り、Proof に eventCode を optional で追加
   /// する"). `nil` for any proof persisted before this field existed —
@@ -83,7 +109,7 @@ struct Proof: Identifiable, Codable, Hashable {
   private enum CodingKeys: String, CodingKey {
     case id, eventName, date, method, peersVerified, gradientSeed, signatureState, eventCode
     case selfProofDiscardedForKeyChange, signingKeyChangeNoticeAcknowledged
-    case selfProofDiscardReason
+    case selfProofDiscardReason, windowSaves
   }
 
   /// Custom `init(from:)` so proofs persisted before `signatureState` or
@@ -101,6 +127,7 @@ struct Proof: Identifiable, Codable, Hashable {
     signatureState = try container.decodeIfPresent(ProofSignatureState.self, forKey: .signatureState) ?? .notRequested
     eventCode = try container.decodeIfPresent(String.self, forKey: .eventCode)
     selfProofDiscardedForKeyChange = try container.decodeIfPresent(Bool.self, forKey: .selfProofDiscardedForKeyChange) ?? false
+    windowSaves = try? container.decode(RecordingWindowSaves.self, forKey: .windowSaves)
     selfProofDiscardReason = try container.decodeIfPresent(EventSigningDiscardReason.self, forKey: .selfProofDiscardReason)
     signingKeyChangeNoticeAcknowledged = try container.decodeIfPresent(Bool.self, forKey: .signingKeyChangeNoticeAcknowledged) ?? false
   }
@@ -116,6 +143,7 @@ struct Proof: Identifiable, Codable, Hashable {
     try container.encode(signatureState, forKey: .signatureState)
     try container.encodeIfPresent(eventCode, forKey: .eventCode)
     try container.encode(selfProofDiscardedForKeyChange, forKey: .selfProofDiscardedForKeyChange)
+    try container.encodeIfPresent(windowSaves, forKey: .windowSaves)
     try container.encodeIfPresent(selfProofDiscardReason, forKey: .selfProofDiscardReason)
     try container.encode(signingKeyChangeNoticeAcknowledged, forKey: .signingKeyChangeNoticeAcknowledged)
   }

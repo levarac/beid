@@ -292,6 +292,7 @@ protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
   var acknowledgedSigningKeyChangeEventCodes: Set<String> { get }
   func acknowledgeSigningKeyChanges() throws
   func acknowledgeSigningKeyChanges(forEventCode eventCode: String) throws
+  func hasSavedWindow(id: UUID) -> Bool
   func captureAndQueueWindow(
     id: UUID,
     eventCode: String,
@@ -320,6 +321,7 @@ protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
 }
 
 extension WindowReportSubmissionRuntimeProtocol {
+  func hasSavedWindow(id: UUID) -> Bool { false }
   var hasSendingPermission: Bool { true }
   var onFirstUploadNoticeRequired: (() -> Void)? {
     get { nil }
@@ -567,6 +569,10 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       allowInsecureLoopbackForTests: allowInsecureLoopbackForTests
     )
   }
+
+  // A retained capture is already saved even if the event definition is
+  // unavailable, signing failed or the report cannot be sent.
+  func hasSavedWindow(id: UUID) -> Bool { store.hasClosedWindow(id: id) }
 
   func captureAndQueueWindow(
     id: UUID,
