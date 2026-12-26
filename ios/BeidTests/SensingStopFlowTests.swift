@@ -1490,8 +1490,7 @@ final class SensingStopFlowTests: XCTestCase {
   }
 
   private func fixtureArtifacts(_ fixture: StopOutcomeUITestFixture) throws -> [String: Data] {
-    let urls = try FileManager.default.contentsOfDirectory(at: fixture.directory, includingPropertiesForKeys: nil)
-    return try Dictionary(uniqueKeysWithValues: urls.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+    try stopArtifacts(in: fixture.directory)
   }
 
   private func makeCoordinator(sensingCoordinator: SensingCoordinator? = nil,
@@ -1514,6 +1513,19 @@ final class SensingStopFlowTests: XCTestCase {
     await coordinator.sensingCoordinator.waitForDemoSequenceToFinish()
     XCTAssertNotNil(coordinator.sensingCoordinator.currentProofID)
   }
+}
+
+private func stopArtifacts(in directory: URL) throws -> [String: Data] {
+  var artifacts: [String: Data] = [:]
+  let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey])
+  for file in files {
+    if try file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+      artifacts.merge(try stopArtifacts(in: file)) { _, new in new }
+    } else {
+      artifacts[file.path] = try Data(contentsOf: file)
+    }
+  }
+  return artifacts
 }
 
 /// Existing native protocol only: the tests run the real STOP boundary and
@@ -1647,9 +1659,8 @@ private final class StopNoticeBoundaryFixture {
   }
 
   func effects() throws -> Effects {
-    let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
     return Effects(
-      files: try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, try Data(contentsOf: $0)) }),
+      files: try stopArtifacts(in: directory),
       cryptoCalls: crypto.calls, windowSignAttempts: windowSigner?.attempts ?? [],
       windowSignThrows: windowSigner?.throwsCount ?? 0,
       recordWrites: writes.count, submits: runtime.submits, captures: runtime.captures,

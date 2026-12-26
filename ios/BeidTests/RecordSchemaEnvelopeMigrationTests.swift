@@ -181,9 +181,9 @@ final class RecordSchemaEnvelopeMigrationTests: XCTestCase {
     XCTAssertNil(reloaded.quarantinedFileURL)
   }
 
-  // MARK: - SelfProofCheckpoint (single-optional-record store)
+  // MARK: - SelfProofCheckpoint
 
-  func testSelfProofCheckpointStoreV0FixtureMigratesToVersionedEnvelopeOnNextSave() throws {
+  func testSelfProofCheckpointStoreReadsV0AndSavesNewSessionsSeparately() throws {
     let directory = try makeIsolatedDirectory(named: "beid-migration-checkpoint")
     let fileURL = directory.appendingPathComponent("self-proof-checkpoint.json")
     let proofID = UUID(uuidString: "88888888-8888-8888-8888-888888888888")!
@@ -197,19 +197,16 @@ final class RecordSchemaEnvelopeMigrationTests: XCTestCase {
     XCTAssertEqual(store.checkpoint?.proofId, proofID)
     XCTAssertEqual(store.checkpoint?.eninStart, 100)
     XCTAssertEqual(store.checkpoint?.eninEnd, 200)
-    XCTAssertNil(store.quarantinedFileURL)
 
-    // (b) triggering a save (an upsert with identical content) rewrites the
-    // file as the versioned envelope.
-    store.save(SelfProofCheckpoint(proofId: proofID, eventCode: "TEST-EVENT", eninStart: 100, eninEnd: 200))
-    try assertFileIsNowVersionedEnvelope(at: fileURL)
+    let newID = UUID()
+    let next = SelfProofCheckpoint(proofId: newID, eventCode: "TEST-EVENT", eninStart: 201, eninEnd: 202)
+    XCTAssertTrue(store.save(next))
+    try assertFileIsNowVersionedEnvelope(at: directory.appendingPathComponent("self-proof-checkpoint.sessions/\(newID).json"))
+    XCTAssertEqual(try Data(contentsOf: fileURL), v0Fixture)
 
-    // (c) a fresh store against the now-rewritten file reloads correctly.
     let reloaded = SelfProofCheckpointStore(fileURL: fileURL)
-    XCTAssertEqual(reloaded.checkpoint?.proofId, proofID)
-    XCTAssertEqual(reloaded.checkpoint?.eninStart, 100)
-    XCTAssertEqual(reloaded.checkpoint?.eninEnd, 200)
-    XCTAssertNil(reloaded.quarantinedFileURL)
+    XCTAssertEqual(Set(reloaded.savedCheckpoints.map(\.proofId)), [proofID, newID])
+    XCTAssertTrue(reloaded.savedCheckpoints.contains(next))
   }
 
   // MARK: - Unknown schemaVersion fails closed via the "unpreserved" branch

@@ -4,10 +4,8 @@
 import Foundation
 
 /// Corrupt-file policy for the flat-JSON stores that route a decode
-/// failure through this type: the four proof-bearing stores
-/// (`ProofStore`, `BindingRecordStore`, `SelfProofStore`,
-/// `SelfProofCheckpointStore`) plus `VenueDeviceAssignmentStore` and
-/// `SessionAggregateSnapshotStore` (beid#281).
+/// failure through this type. Session checkpoints stay in place because
+/// each new recording has its own file and recovery retries older files.
 ///
 /// The mechanism is the one `WindowReportStore.recoveringCorruptReports`
 /// and `UnsentWindowLedgerStore.recoveringCorruptSnapshot` already use: the
@@ -22,7 +20,7 @@ import Foundation
 /// `SensingCoordinator`'s `BindingRecordStore()` property initializer
 /// (beid#135).
 /// `ProofStore` also exposes read success so checkpoint recovery can retain
-/// its input until a later join reads the parent file successfully.
+/// its input until a later launch reads the parent file successfully.
 enum CorruptStoreQuarantine {
   /// What a store may do after a load failure on a file that exists.
   enum Outcome {

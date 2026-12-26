@@ -134,9 +134,13 @@ final class ProofStore: ObservableObject {
     try persistDurably(updated)
   }
 
+  func hasOrphanDiscard(for proofId: UUID) -> Bool {
+    orphanDiscards.contains { $0.proofId == proofId }
+  }
+
   func discardOrphanedSelfProof(_ checkpoint: SelfProofCheckpoint, acknowledgedEventCodes: Set<String>) throws {
     guard hasReadableProofs else { throw CocoaError(.fileReadUnknown) }
-    guard !orphanDiscards.contains(where: { $0.proofId == checkpoint.proofId }) else { return }
+    guard !hasOrphanDiscard(for: checkpoint.proofId) else { return }
     let decision = OrphanDiscard(
       proofId: checkpoint.proofId, eventCode: checkpoint.eventCode,
       acknowledged: acknowledgedEventCodes.contains(checkpoint.eventCode)
