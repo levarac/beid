@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.levarac.beid.persistence.BindingRecord
 import org.levarac.beid.persistence.BindingRecordStore
+import org.levarac.beid.persistence.SelfProofRecord
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.persistence.SessionAggregateSnapshotStore
 import org.levarac.beid.persistence.SessionCheckpointStore
@@ -229,12 +230,43 @@ class CheckpointSigningIdentityTest {
     }
 
     @Test
+    fun existingSignatureWithAnotherOwnerKeepsTheLegacyCheckpointAndStopsRecovery() = runTest {
+        val before = legacyCheckpointWithBinding()
+        val checkpoint = assertNotNull(store.load(store.proofIds().single()))
+        val original = FakeSensingCryptography()
+        val signed = SelfProofRecord(
+            proofId = checkpoint.proofId, eventCode = checkpoint.eventCode,
+            eventIdHash = EventIdHash.compute(checkpoint.eventCode),
+            eventSigningPublicKey = original.eventSigningPublicKey(checkpoint.eventCode),
+            eninStart = checkpoint.eninStart, eninEnd = checkpoint.eninEnd,
+            ownerPublicKey = replacementKey(), signature = SensingRecoverableSignature(ByteArray(32), ByteArray(32), 0),
+        )
+        SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).add(signed)
+        val stored = proofs.single()
+
+        recover(original)
+        assertEquals(0, signCount(original))
+        assertEquals(listOf(stored), proofs)
+        val snapshots = SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(directory))
+        assertEquals(3, snapshots.snapshot(checkpoint.proofId)?.observationCount)
+        assertContentEquals(before, file().readBytes())
+        assertTrue(File(folder, checkpoint.proofId.toString() + ".key-mismatch").isFile)
+    }
+
+    @Test
     fun matchingLegacyBindingStillSignsTheRecordedRange() = runTest {
-        legacyCheckpointWithBinding()
+        val before = legacyCheckpointWithBinding()
+        val backup = file()
         val original = FakeSensingCryptography()
         recover(original)
         assertEquals(1, signCount(original))
         assertEquals(7L to 7L, proofs.single().let { it.eninStart to it.eninEnd })
+        assertTrue(store.proofIds().isEmpty())
+
+        // A restart after writing the signature but before deleting the backup.
+        backup.writeBytes(before)
+        recover(original)
+        assertEquals(1, signCount(original))
         assertTrue(store.proofIds().isEmpty())
     }
 
