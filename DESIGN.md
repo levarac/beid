@@ -2196,7 +2196,8 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   **Opening (iOS).** From the admitted join until Done, this screen shows the opening
   (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It
   has four stages in one view: "Looking for nearby devices"; "No devices
-  nearby yet" after 60 seconds without a Record; "Record created" once the
+  nearby yet" after 60 seconds without a Record, with the text that another
+  device nearby must have joined this event; "Record created" once the
   session's Record is stored; and "Record saved", which replaces the Stop
   button with Done. The last stage begins 30 seconds after joining and at
   least 8 seconds after the Record was created, whichever is later. Both times
@@ -2418,6 +2419,26 @@ recover sensing that fails after the join. Agents MUST NOT
 improvise these surfaces. Design them against this contract. The event-code
 rescue path uses the Recovery register in §3.
 
+**Suggested event on the code entry screen (iOS, beid#1258).** While a
+published public event is running, `EventCodeEntryView` shows one short
+explanation and one secondary button below the field and its note or error.
+The explanation says that two or more devices are needed and that the button
+is tapped on each one. The explanation and the button stand below the field
+so that the field does not move when they appear while someone types, and
+`Join event` stays the only primary button. The button enters the code and
+takes the same steps as `Join event`. Nothing joins before the tap. If
+the event has ended at the tap, the explanation and the button go away.
+Without a running event, a network or a readable list, the screen shows
+nothing: no placeholder, progress or error. The screen reads the list once
+each time it opens from Now or from the Sensing screen, and never during
+onboarding. `SuggestedEvents` in `shared/` decides which event is suggested.
+On these two routes the keyboard waits up to one second for the list. It
+opens by itself if no event is running or if the wait ends first, and stays
+closed if a running event arrives in time, because it would cover the button
+on a small iPhone. A tap on the field opens it at once. An event that
+arrives later does not close it.
+Android does not show this yet.
+
 > **Platform scope — #23, verified facts only (see the decision doc for
 > the full treatment):** Android already has its own manual event-code
 > screen, `ManualEventCodeScreen`/`ManualEventCodeRoute`
@@ -2454,7 +2475,7 @@ decision. Each line names its tracking issue, or says none.
   branch (`ios/Beid/Views/EventDetailView.swift:201-202`). Tracking issue:
   none.
 - Participant entry by QR, link or paste (13): the code sheet takes typed
-  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:160`, `:253`);
+  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:287`, `:265`);
   QR scanning exists only under Organizer tools. Tracking issue:
   dispatch#42 (milestone v2.0).
 - Venue key screen (14c): the venue device holds a signed pack and no key

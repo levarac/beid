@@ -101,7 +101,8 @@ final class ReleaseStringCatalogTests: XCTestCase {
       "sensing.arrival.looking.title": "Looking for nearby devices",
       "sensing.arrival.looking.body": "Stay nearby. Keep the app open.",
       "sensing.arrival.nobody.title": "No devices nearby yet",
-      "sensing.arrival.nobody.body": "Move closer to others who have beid open. Sensing continues.",
+      "sensing.arrival.nobody.body":
+        "You need another device nearby that has joined this event. Sensing continues.",
       "sensing.arrival.created.title": "Record created",
       "sensing.arrival.created.body": "Adding devices nearby.",
       "sensing.arrival.finished.title": "Record saved",
@@ -113,6 +114,21 @@ final class ReleaseStringCatalogTests: XCTestCase {
       "home.record-saved.accessibility":
         "Record saved. Still sensing. Keep beid open to keep adding nearby devices.",
       "record.sigil.minutesPerRing": "Each ring covers %lld minutes of sensing."
+    ]
+    for (key, value) in expected {
+      let entry = try XCTUnwrap(strings[key], "Missing catalog entry: \(key)")
+      XCTAssertEqual(stringValues(in: entry), [value], key)
+    }
+  }
+
+  /// One device alone records nothing, so the explanation says how many are
+  /// needed before the person taps the button.
+  func testSuggestedEventCopyIsInCatalog() throws {
+    let strings = try catalog()
+    let expected = [
+      "eventCode.suggestion.explanation":
+        "Don't have a code? Try beid with two or more devices nearby. Tap this button on each one.",
+      "eventCode.suggestion.join": "Join a practice event"
     ]
     for (key, value) in expected {
       let entry = try XCTUnwrap(strings[key], "Missing catalog entry: \(key)")
