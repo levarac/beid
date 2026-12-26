@@ -88,6 +88,7 @@ struct ObservationDetailView: View {
   }
 
   var body: some View {
+    let storedInput = coordinator.sensingCoordinator.sigilInput(forProofId: proof.id)
     ScrollView {
       BeidAdaptiveContent {
         VStack(alignment: .leading, spacing: 0) {
@@ -95,6 +96,9 @@ struct ObservationDetailView: View {
             .beidTextStyle(DS.Font.Library.display46)
             .foregroundStyle(DS.Color.textPrimary)
             .accessibilityAddTraits(.isHeader)
+            .modifier(OptionalAccessibilityValue(
+              value: selectedWindow == nil && storedInput == nil ? Text(verbatim: RecordSigilSlot.noArtwork) : nil
+            ))
             .accessibilityIdentifier("observation-detail.title")
 
           Text(verbatim: "\(sessionTitle) · \(proof.date.formatted(.dateTime.month(.abbreviated).day().year()))")
@@ -106,7 +110,7 @@ struct ObservationDetailView: View {
             observedWindowsChart(presentation)
               .padding(.top, DS.Space.xl)
             if let selectedWindow {
-              selectedWindowContent(selectedWindow, presentation: presentation)
+              selectedWindowContent(selectedWindow, presentation: presentation, storedInput: storedInput)
                 .padding(.top, DS.Space.l)
             }
             sensingData(presentation)
@@ -192,19 +196,23 @@ struct ObservationDetailView: View {
 
   private func selectedWindowContent(
     _ window: ObservationDetailWindow,
-    presentation: ObservationDetailPresentation
+    presentation: ObservationDetailPresentation,
+    storedInput: BeidSharedKit.sigil.SigilInput?
   ) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.m) {
       Text(String(localized: "record.selectedWindow", defaultValue: "WINDOW \(window.ordinal)"))
         .beidTextStyle(DS.Font.Library.labelMono10)
       if let input = presentation.selectedSigilInput(
-        storedInput: coordinator.sensingCoordinator.sigilInput(forProofId: proof.id),
+        storedInput: storedInput,
         storedProofID: proof.id, selectedProofID: proof.id, throughWindowIndex: window.windowIndex
       ) {
         RecordSigilSlot(input: input, placement: .proofDetail, isDeviceRecord: true)
           .frame(maxWidth: .infinity)
       } else {
-        BeidEmptyState("Artwork is not available for this window.")
+        let message = Text("Artwork is not available for this window.")
+        BeidEmptyState(text: storedInput == nil
+          ? message.accessibilityLabel(Text(verbatim: RecordSigilSlot.noArtwork))
+          : message)
       }
       metricRow("DEVICES IN THIS WINDOW", value: window.peerCount)
       unavailableRow("WINDOW DURATION")

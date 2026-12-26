@@ -796,6 +796,17 @@
         }
       }
     },
+    "record.sigil.noArtwork": {
+      "comment": "VoiceOver description of a saved record without a device pattern.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No artwork for this record"
+          }
+        }
+      }
+    },
     "record.stoppedReports.detail": {
       "comment": "Record delivery status. The total report count controls singular or plural wording. This app cannot resend terminally stopped reports. This is local state, not an operator verdict.",
       "localizations": {

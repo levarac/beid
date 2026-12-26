@@ -4,7 +4,7 @@
 import SwiftUI
 import UIKit
 
-private struct OptionalAccessibilityValue: ViewModifier {
+struct OptionalAccessibilityValue: ViewModifier {
   let value: Text?
 
   @ViewBuilder func body(content: Content) -> some View {
@@ -1385,9 +1385,11 @@ private struct RecordsHomeView: View {
         let isOpen = self.isOpen(group.members, openItem)
         let stoppedMarker = stoppedReportMarker(for: group.members)
         let sigilInput = sensing.sigilInput(forProofId: proof.id)
-        let artworkSummary = RecordSigilSlot.accessibilitySummary(
-          input: sigilInput, placement: .homePastRow, isDeviceRecord: true
-        )
+        // The row opens an event. Its representative record can describe a
+        // pattern, but an empty ring says nothing about the other sessions.
+        let artworkSummary = sigilInput.flatMap {
+          RecordSigilSlot.accessibilitySummary(input: $0, placement: .homePastRow, isDeviceRecord: true)
+        }
         let sessionCaptionValue = String(
           localized: "home.past.sessionCaption",
           defaultValue: "\(proof.date.formatted(.dateTime.month(.abbreviated).day())) · \(group.members.count) sessions",
@@ -1415,6 +1417,7 @@ private struct RecordsHomeView: View {
         let sigil = RecordSigilSlot(
           input: sigilInput, placement: .homePastRow, isDeviceRecord: true
         )
+        .accessibilityHidden(true, isEnabled: sigilInput == nil)
         Button {
           select(.event(proof.id))
         } label: {
