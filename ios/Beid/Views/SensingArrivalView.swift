@@ -35,6 +35,8 @@ struct SensingArrivalCopy {
 /// the picture that stays. Sensing goes on after that.
 struct SensingArrivalView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.sensingSaveProgress) private var saveProgress
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ObservedObject var sensing: SensingCoordinator
   var onRetryVerification: () -> Void = {}
   @State private var field = SensingGravityFieldModel()
@@ -51,15 +53,7 @@ struct SensingArrivalView: View {
       let now = sensing.sensingPresentationNow(timeline.date)
       let stage = sensing.arrival.stage(at: now, recordIsStored: sensing.currentRecordIsStored)
       GeometryReader { geometry in
-        ZStack {
-          // One page over the other: the light one fades in on the same drawing.
-          if stage == .finished {
-            page(stage: stage, palette: .record, available: geometry.size).transition(.opacity)
-          } else {
-            page(stage: stage, palette: .sensing, available: geometry.size).transition(.opacity)
-          }
-        }
-        .animation(DS.Motion.recordReveal, value: stage == .finished)
+        page(stage: stage, available: geometry.size)
       }
       .sensoryFeedback(trigger: stage) { old, new in
         Self.marksRecord(from: old, to: new) ? .success : nil
@@ -76,16 +70,27 @@ struct SensingArrivalView: View {
     (old == .looking || old == .nobodyYet) && new == .recordCreated
   }
 
-  private func page(stage: SensingArrival.Stage, palette: SensingGravityPalette, available: CGSize) -> some View {
-    ScrollView {
+  private func page(stage: SensingArrival.Stage, available: CGSize) -> some View {
+    let saved = stage == .finished
+    // Switch ink at the midpoint instead of fading the drawing into its own
+    // background. A single Canvas and field model span the entire reveal.
+    let palette: SensingGravityPalette = saved && saveProgress >= 0.5 ? .record : .sensing
+    return ScrollView {
       BeidAdaptiveContent {
-        VStack(alignment: .leading, spacing: DS.Space.l) {
-          message(stage: stage, palette: palette)
-          Spacer(minLength: 0)
+        ArrivalLayout(viewport: available) {
+          ZStack(alignment: .topLeading) {
+            // Reserve the last line in advance where it fits. At accessibility
+            // sizes the actual message takes priority over a fixed position.
+            if stage == .recordCreated && !dynamicTypeSize.isAccessibilitySize {
+              message(stage: .finished, palette: .record).hidden().accessibilityHidden(true)
+            }
+            if saved {
+              message(stage: .finished, palette: .record).opacity(saveProgress)
+            } else {
+              message(stage: stage, palette: .sensing)
+            }
+          }
           SensingGravityView(sensing: sensing, field: field, palette: palette, isStill: reduceMotion)
-            .frame(width: fieldSize(in: available), height: fieldSize(in: available))
-            .frame(maxWidth: .infinity)
-          Spacer(minLength: 0)
           if let event, EventIdentityVerificationPresentation.forStatus(event.identityVerification) != nil {
             BeidPanel {
               EventIdentityVerificationRow(status: event.identityVerification, onRetry: onRetryVerification)
@@ -93,19 +98,10 @@ struct SensingArrivalView: View {
           }
         }
         .padding(.horizontal, DS.Space.pageMargin)
-        .padding(.vertical, DS.Space.m)
-        .frame(minHeight: available.height, alignment: .top)
       }
     }
     .scrollBounceBehavior(.basedOnSize)
-    .background(palette.ground)
     .accessibilityIdentifier("scan.arrival")
-  }
-
-  /// Leaves room for the text above it, and stops growing on an iPad.
-  private func fieldSize(in available: CGSize) -> CGFloat {
-    let width = available.width - 2 * DS.Space.pageMargin
-    return max(DS.Size.liveSessionRadarField, min(width, available.height * 0.6, DS.Size.sensingGravityFieldMax))
   }
 
   private func message(stage: SensingArrival.Stage, palette: SensingGravityPalette) -> some View {
@@ -133,9 +129,12 @@ struct SensingArrivalView: View {
             .accessibilityIdentifier("scan.arrival.body")
         }
         .id(stage)
-        .transition(.opacity)
+        .transition(.asymmetric(
+          insertion: .opacity.animation(DS.Motion.recordReveal.speed(2).delay(0.3)),
+          removal: .opacity.animation(DS.Motion.recordReveal.speed(2))
+        ))
       }
-      .animation(DS.Motion.standard, value: stage)
+      .animation(DS.Motion.recordReveal, value: stage)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -145,5 +144,45 @@ struct SensingArrivalView: View {
     AccessibilityNotification.Announcement(
       "\(String(localized: copy.title)). \(String(localized: copy.body))"
     ).post()
+  }
+}
+
+/// Measure the wrapped message and optional verification panel at their actual
+/// column width. The footer already sits outside this viewport. Only the picture
+/// gives up space; when even a compact field cannot fit, the page scrolls.
+private struct ArrivalLayout: Layout {
+  let viewport: CGSize
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? viewport.width
+    let space = measure(width: width, subviews: subviews)
+    return CGSize(width: width, height: space.height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let space = measure(width: bounds.width, subviews: subviews)
+    let column = ProposedViewSize(width: bounds.width, height: nil)
+    subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + DS.Space.m), proposal: column)
+    subviews[1].place(
+      at: CGPoint(x: bounds.midX, y: bounds.minY + space.center), anchor: .center,
+      proposal: ProposedViewSize(width: space.side, height: space.side)
+    )
+    if subviews.count > 2 {
+      subviews[2].place(
+        at: CGPoint(x: bounds.minX, y: bounds.maxY - DS.Space.s), anchor: .bottomLeading, proposal: column
+      )
+    }
+  }
+
+  private func measure(width: CGFloat, subviews: Subviews) -> (height: CGFloat, center: CGFloat, side: CGFloat) {
+    let column = ProposedViewSize(width: width, height: nil)
+    let top = DS.Space.m + subviews[0].sizeThatFits(column).height + DS.Space.s
+    let bottom = DS.Space.s + (subviews.count > 2 ? subviews[2].sizeThatFits(column).height + DS.Space.s : 0)
+    // Leave room for the 21-point center mark and rings on both sides.
+    let minimum = min(width, 88)
+    let height = max(viewport.height, top + minimum + bottom)
+    let free = height - top - bottom
+    let side = max(minimum, min(width, free, viewport.height * 0.6, DS.Size.sensingGravityFieldMax))
+    return (height, top + free / 2, side)
   }
 }

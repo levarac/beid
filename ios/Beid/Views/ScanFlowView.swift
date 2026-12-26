@@ -7,15 +7,20 @@ import SwiftUI
 struct ScanFlowView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
   @ObservedObject private var sensing: SensingCoordinator
+  @ObservedObject private var bluetooth: BluetoothMonitor
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("beid.sensing.firstTimeHintShown") private var hasShownFirstTimeHint = false
   // Latch eligibility for this navigation lifetime, including phase changes
   // and returning from About sensing. Only a later visit reads persistence.
   @State private var showsFirstTimeHint: Bool?
+  // This destination has its own scanRouteID. Done acknowledges the opening
+  // before the navigation controller finishes sliding this page away.
+  @State private var displayedFinish = false
 
-  init(sensing: SensingCoordinator) {
+  init(sensing: SensingCoordinator, bluetooth: BluetoothMonitor) {
     self.sensing = sensing
+    self.bluetooth = bluetooth
   }
 
   var body: some View {
@@ -23,13 +28,33 @@ struct ScanFlowView: View {
       content
       if showsFinish {
         finishFooter
+          .modifier(SavedControlFade())
           .layoutPriority(1)
       } else if showsStopControl {
         stopFooter
           .layoutPriority(1)
       }
     }
-      .beidScreenBackground(ground)
+      .animation(showsFinish ? DS.Motion.recordReveal : nil) { page in
+        page.modifier(ScanPageReveal(light: isDark ? 0 : 1, saved: showsFinish))
+      }
+      .onChange(of: showsFinish, initial: true) { _, finished in
+        if coordinator.scanPresented { displayedFinish = finished }
+      }
+      .environment(\.sensingPause, pause)
+      .onChange(of: pause) { _, reason in
+        guard coordinator.scanPresented, coordinator.sealedSnapshot == nil,
+              coordinator.stopOutcome == nil, showsStopControl || showsArrival else { return }
+        let status: LocalizedStringResource
+        if let reason {
+          status = reason.title
+        } else if case .signalLost = sensing.phase {
+          status = "Signal lost"
+        } else {
+          status = "Sensing"
+        }
+        AccessibilityNotification.Announcement(String(localized: status)).post()
+      }
       .environment(\.showsFirstSensingHint, showsFirstTimeHint ?? false)
       .onAppear {
         if showsFirstTimeHint == nil { showsFirstTimeHint = !hasShownFirstTimeHint }
@@ -38,9 +63,6 @@ struct ScanFlowView: View {
       .navigationTitle(statusTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar(.hidden, for: .tabBar)
-      .toolbarBackground(ground, for: .navigationBar)
-      .toolbarBackground(.visible, for: .navigationBar)
-      .toolbarColorScheme(isDark ? .dark : .light, for: .navigationBar)
       .toolbar {
         if coordinator.sealedSnapshot != nil || isSealedScreenshotFixture {
           ToolbarItem(placement: .confirmationAction) {
@@ -79,17 +101,23 @@ struct ScanFlowView: View {
       }
   }
 
-  /// With Bluetooth off nothing is being heard, so the live details, which
-  /// make no promise about it, stay on screen.
-  private var showsArrival: Bool { sensing.showsArrival && !coordinator.homeBluetoothIsOff }
+  /// Observe the monitor directly: its changes do not publish on AppCoordinator.
+  /// Initial denial has its own screen. A later denial is not a power-off.
+  private var pause: SensingPause? {
+    if coordinator.homeBluetoothIsOff { return .poweredOff }
+    return bluetooth.state == .denied ? .denied : nil
+  }
+
+  private var showsArrival: Bool {
+    if !coordinator.scanPresented && displayedFinish && sensing.arrival.isAcknowledged { return true }
+    return sensing.showsArrival && pause == nil
+  }
 
   /// The opening is dark until its Record is saved. The bar above and the
   /// button below belong to the same page.
   private var isDark: Bool {
     coordinator.sealedSnapshot == nil && coordinator.stopOutcome == nil && showsArrival && !sensing.arrival.isFinished
   }
-
-  private var ground: Color { isDark ? DS.Color.actionPrimary : DS.Color.surfaceCanvas }
 
   /// An open Stop confirmation keeps its button, and so the alert, in place.
   private var showsFinish: Bool {
@@ -109,7 +137,6 @@ struct ScanFlowView: View {
       .padding(.horizontal, DS.Space.pageMargin)
     }
     .padding(.vertical, DS.Space.s)
-    .background(DS.Color.surfaceCanvas)
   }
 
   private var stopFooter: some View {
@@ -135,7 +162,6 @@ struct ScanFlowView: View {
       Text(verbatim: snapshot.copy.body)
     }
     .padding(.vertical, DS.Space.s)
-    .background(ground)
   }
 
   private func finishSealedScan() {
@@ -227,6 +253,50 @@ struct ScanFlowView: View {
       }
     }
     .background(DS.Color.surfaceCanvas.ignoresSafeArea())
+  }
+}
+
+extension EnvironmentValues {
+  @Entry var sensingSaveProgress: Double = 1
+}
+
+private struct SavedControlFade: ViewModifier {
+  @Environment(\.sensingSaveProgress) private var progress
+
+  func body(content: Content) -> some View {
+    content.opacity(progress)
+  }
+}
+
+/// The bar and the entire page share a single fade, also with Reduce Motion.
+/// Only the new message and button fade. The drawing stays opaque.
+private struct ScanPageReveal: ViewModifier, Animatable {
+  var light: Double
+  let saved: Bool
+
+  var animatableData: Double {
+    get { light }
+    set { light = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    let ground = DS.Color.actionPrimary.mix(with: DS.Color.surfaceCanvas, by: light)
+    content
+      .environment(\.sensingSaveProgress, saved ? light : 1)
+      .beidScreenBackground(ground)
+      // Keep the bar's foreground scheme while letting the page paint
+      // through it. A second opaque ground animates on UIKit's own clock.
+      .toolbarBackground(saved || light < 1 ? DS.Color.surfaceCanvas.opacity(0) : ground, for: .navigationBar)
+      .toolbarBackground(.visible, for: .navigationBar)
+      .toolbarColorScheme(light < 0.5 ? .dark : .light, for: .navigationBar)
+      .transaction { transaction in
+        // light is already interpolated. Animating the background again
+        // makes the field switch to dark ink while the page is still dark.
+        if saved {
+          transaction.animation = nil
+          transaction.disablesAnimations = true
+        }
+      }
   }
 }
 
@@ -382,7 +452,8 @@ struct ScanFlowPreviewHarness: View {
 
 #Preview("Sensing") {
   let coordinator = AppCoordinator()
-  return ScanFlowView(sensing: coordinator.sensingCoordinator).environmentObject(coordinator)
+  return ScanFlowView(sensing: coordinator.sensingCoordinator, bluetooth: coordinator.bluetoothMonitor)
+    .environmentObject(coordinator)
 }
 
 #Preview("Signal Lost scenario") {

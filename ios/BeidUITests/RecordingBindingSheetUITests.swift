@@ -395,6 +395,12 @@ final class RecordingBindingSheetUITests: XCTestCase {
     reachRecording(extraArguments: [
       "-beid-bluetooth-off-while-recording", "-beid-sensing-finish-after", "1"
     ])
+    // Check the live panel before leaving it. Now has its own status.
+    keepScreenshot("details-recording-bluetooth-off")
+    app.staticTexts["BLUETOOTH OFF · SENSING PAUSED"].assertExists()
+    XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", "SENSING")).firstMatch.exists)
+    XCTAssertTrue(app.staticTexts["scan.record-created"].exists)
+    XCTAssertTrue(app.staticTexts["DEVICES HEARD"].exists)
     app.navigationBars.buttons.firstMatch.tap()
     app.staticTexts["SENSING PAUSED"].assertExists()
     let saved = app.descendants(matching: .any).matching(NSPredicate(
@@ -682,6 +688,19 @@ enum SensingVisualOracle {
     test.add(attachment)
   }
 
+  static func assertOpeningMark(
+    _ screenshot: XCUIScreenshot, window: CGRect, below top: CGFloat, above bottom: CGFloat,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    guard let pixels = Pixels(screenshot, window: window) else {
+      return XCTFail("Missing portrait screen pixels", file: file, line: line)
+    }
+    // Stay clear of both the text and the button. Even the smallest field
+    // draws this device with a white disc more than 20 points across.
+    XCTAssertTrue(pixels.hasCenterMark(below: top + 4, above: bottom - 4),
+                  "The waiting picture must fit above Stop", file: file, line: line)
+  }
+
   /// Same sRGB CGContext decoding technique as SingleAppearanceUITests; no appearance driver or sleeps.
   private struct Pixels {
     let width: Int
@@ -743,6 +762,18 @@ enum SensingVisualOracle {
       let core = foreground[min(foreground.count - 1, foreground.count * 95 / 100)]
       return Sample(crop: crop, background: tile, foreground: core, contrast: (core + 0.05) / (tile + 0.05),
                     brightCounts: bands, minimumBright: max(6, Int(crop.width * crop.height / 6 * 0.005)))
+    }
+
+    func hasCenterMark(below top: CGFloat, above bottom: CGFloat) -> Bool {
+      let scale = CGFloat(width) / window.width
+      let first = max(0, Int((top - window.minY) * scale))
+      let last = min(height, Int((bottom - window.minY) * scale))
+      guard last > first else { return false }
+      let offset = Int(4 * scale)
+      let bright = (first..<last).filter { y in
+        luminance(width / 2 - offset, y) >= 0.8 && luminance(width / 2 + offset, y) >= 0.8
+      }
+      return bright.count >= Int(12 * scale)
     }
 
     private func luminance(_ x: Int, _ y: Int) -> Double {

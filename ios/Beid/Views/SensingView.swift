@@ -537,7 +537,20 @@ private struct FirstSensingHintKey: EnvironmentKey {
   static let defaultValue = false
 }
 
+enum SensingPause: Equatable {
+  case poweredOff, denied
+
+  var title: LocalizedStringResource {
+    switch self {
+    case .poweredOff: "BLUETOOTH OFF · SENSING PAUSED"
+    case .denied: "SENSING PAUSED"
+    }
+  }
+}
+
 extension EnvironmentValues {
+  @Entry var sensingPause: SensingPause? = nil
+
   var showsFirstSensingHint: Bool {
     get { self[FirstSensingHintKey.self] }
     set { self[FirstSensingHintKey.self] = newValue }
@@ -545,6 +558,7 @@ extension EnvironmentValues {
 }
 
 struct SensingSessionSurface: View {
+  @Environment(\.sensingPause) private var pause
   @Environment(\.showsFirstSensingHint) private var showsFirstSensingHint
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -652,6 +666,16 @@ struct SensingSessionSurface: View {
     return false
   }
 
+  private var statusDot: Color {
+    if pause != nil { return NowStateCard.sensing.style.secondary }
+    return presentation == .signalLost ? DS.Color.statusPending : DS.Color.statusOn
+  }
+
+  private var statusTitle: LocalizedStringResource {
+    if let pause { return pause.title }
+    return presentation == .signalLost ? "Signal lost" : "Sensing"
+  }
+
   private func livePanel<Content: View>(@ViewBuilder panes: () -> Content) -> some View {
     BeidLiveSessionPanel {
       VStack(alignment: .leading, spacing: DS.Space.m) {
@@ -660,12 +684,19 @@ struct SensingSessionSurface: View {
         VStack(alignment: .leading, spacing: DS.Space.m) {
           HStack(spacing: DS.Space.s) {
             Circle()
-              .fill(presentation == .signalLost ? DS.Color.statusPending : DS.Color.statusOn)
+              .fill(statusDot)
               .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
               .accessibilityHidden(true)
-            Text(presentation == .signalLost ? LocalizedStringKey("Signal lost") : LocalizedStringKey("Sensing"))
+            Text(statusTitle)
               .beidTextStyle(DS.Font.Library.labelMono11)
               .foregroundStyle(DS.Color.textSecondaryOnInk)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          if pause == .poweredOff {
+            Text("Turn it on in Settings > Bluetooth.")
+              .beidTextStyle(DS.Font.Library.body13)
+              .foregroundStyle(DS.Color.textSecondaryOnInk)
+              .fixedSize(horizontal: false, vertical: true)
           }
           if presentation == .steady || presentation == .waiting || presentation == .signalLost {
             eventHeading
@@ -754,7 +785,7 @@ struct SensingSessionSurface: View {
   private func factsPane(at now: Date, panelSize: SensingPanelSize) -> some View {
     let labels = SensingPanelLabels.resolve(isRegularWidth: horizontalSizeClass == .regular)
     return VStack(alignment: .leading, spacing: DS.Space.m) {
-      if presentation == .waiting {
+      if presentation == .waiting && pause == nil {
         Text("LOOKING FOR PEERS · STAY NEARBY")
           .beidTextStyle(labels.caption)
           .foregroundStyle(DS.Color.textSecondaryOnInk)

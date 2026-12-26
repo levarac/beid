@@ -245,7 +245,7 @@ private struct NowHomeView: View {
       .navigationDestination(isPresented: $showWhatWeSend) { WhatWeSendView() }
       .navigationDestination(isPresented: $coordinator.scanPresented) {
         let routeID = coordinator.scanRouteID
-        ScanFlowView(sensing: sensing)
+        ScanFlowView(sensing: sensing, bluetooth: bluetooth)
           .environmentObject(coordinator)
           .onDisappear { coordinator.scanRouteDidDisappear(routeID) }
           .id(routeID)
