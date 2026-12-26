@@ -782,6 +782,7 @@ internal class WindowObservationAccumulator(
         val signed = try {
             prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
         } catch (_: InvalidObservationSignatureException) {
+            recordSave(id, saved = false)
             return giveUpUnsignedWindow()
         }
         val stored = storeSignedObservation(signed)
