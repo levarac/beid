@@ -11,6 +11,7 @@ import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
+import org.levarac.beid.persistence.WindowSaveStore
 import org.levarac.beid.persistence.SessionCheckpointStore
 import org.levarac.beid.persistence.StoreWriteSerialization
 import org.levarac.beid.persistence.DirectStoreWrites
@@ -389,6 +390,13 @@ internal class WindowObservationAccumulator(
     /** The last [beginNextSubmissionAttempt] had a report to start and could not store that in the ledger. */
     private var submissionStartUnsaved = false
     private val writeWarnings = RecordWriteWarnings()
+    internal val windowSaves = WindowSaveStore(
+        WindowSaveStore.defaultDirectory(requireNotNull(observationDirectory.parentFile)),
+    )
+
+    private fun recordSave(windowId: UUID, saved: Boolean) {
+        recordingProofId?.let { windowSaves.record(it, windowId, saved) }
+    }
 
     /**
      * Reads storage left by a previous process and reconciles it. **Call this
@@ -410,12 +418,14 @@ internal class WindowObservationAccumulator(
         // before its evidence exists, which is precisely the loss beid#372 is
         // about.
         restoreDurableDraftEvidence()
-        removeClosedWindowsWithArtifact()
+        val saved = removeClosedWindowsWithArtifact()
         try {
-            reconcileDurableArtifactsAfterRelaunch()
+            reconcileDurableArtifactsAfterRelaunch(saved)
         } catch (error: LedgerFullException) {
             // Keep the last durable snapshot and every signed file for a later launch.
             writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, error)
+        } finally {
+            windowSaves.recover(saved, onLaunch = true)
         }
     }
 
@@ -544,7 +554,7 @@ internal class WindowObservationAccumulator(
     @Synchronized
     fun close(): Boolean {
         openCurrentWindowIfEligible()
-        return closeCurrentWindow()
+        return closeCurrentWindow().also { windowSaves.retryWrites() }
     }
 
     /**
@@ -554,11 +564,16 @@ internal class WindowObservationAccumulator(
      * launch closes its row. The draft is kept until the next window writes
      * its own; without draft and observation, the next launch drops the row.
      */
-    private inline fun writeForCurrentWindow(kind: RecordWriteKind, write: () -> Unit): Boolean = try {
+    private inline fun writeForCurrentWindow(
+        kind: RecordWriteKind,
+        lostOnFailure: UUID? = openedWindowId,
+        write: () -> Unit,
+    ): Boolean = try {
         write()
         true
     } catch (error: IOException) {
         writeWarnings.warn(kind, error)
+        lostOnFailure?.let { recordSave(it, saved = false) }
         giveUpCurrentWindow()
         false
     }
@@ -606,11 +621,12 @@ internal class WindowObservationAccumulator(
         // Keep the draft, submission metadata and signed file even when a row
         // cannot fit. Relaunch reconciliation already handles signed files
         // without a row. Never signal a durable close for such a file.
+        recordingProofId?.let { windowSaves.begin(it, id) }
         val opening = openUnsentWindow(ledger, id.toString().lowercase())
         openedWithoutLedgerRow = opening.errorCode == LEDGER_FULL
         if (openedWithoutLedgerRow) {
             writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, LedgerFullException())
-        } else if (!writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) { apply(opening) }) {
+        } else if (!writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER, lostOnFailure = id) { apply(opening) }) {
             return false
         }
         openedWindowId = id
@@ -766,6 +782,7 @@ internal class WindowObservationAccumulator(
         val signed = try {
             prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
         } catch (_: InvalidObservationSignatureException) {
+            recordSave(id, saved = false)
             return giveUpUnsignedWindow()
         }
         val stored = storeSignedObservation(signed)
@@ -782,9 +799,11 @@ internal class WindowObservationAccumulator(
         // nothing, because `restoreDurableDraftEvidence` already discards a
         // draft whose window has a durable artifact rather than signing it
         // again.
-        val rowClosed = observationStored && !openedWithoutLedgerRow && writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
-            apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
-        }
+        if (observationStored) recordSave(id, saved = true)
+        val rowClosed = observationStored && !openedWithoutLedgerRow &&
+            writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER, lostOnFailure = null) {
+                apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
+            }
         clearCurrentWindow()
         if (!rowClosed) return true
         // beid#525's "after a window's durable close" drain trigger. Safe to
@@ -814,6 +833,7 @@ internal class WindowObservationAccumulator(
             )
         }
         // The draft goes only after the closed window is on the disk.
+        if (kept) openedWindowId?.let { recordSave(it, saved = true) }
         val missingRow = openedWithoutLedgerRow
         clearCurrentWindow()
         if (kept) {
@@ -969,6 +989,7 @@ internal class WindowObservationAccumulator(
     }
 
     private fun finishClosedWindow(windowId: String, digest: String): ClosedWindowStep {
+        windowSaves.recover(setOf(windowId))
         val closed = closeUnsentWindow(ledger, windowId, digest)
         if (closed.errorCode == "unknown_window_id") {
             // A start of the app in between has dropped the open row, because
@@ -1484,13 +1505,14 @@ internal class WindowObservationAccumulator(
      * removing it. The observation is what counts now; its row is closed by
      * the reconcile pass that follows.
      */
-    private fun removeClosedWindowsWithArtifact() {
-        closedWindowStore.loadAll()
-            .filter { durableArtifactDigestFor(it.draft.windowId) != null }
+    private fun removeClosedWindowsWithArtifact(): MutableSet<String> {
+        val closed = closedWindowStore.loadAll()
+        closed.filter { durableArtifactDigestFor(it.draft.windowId) != null }
             .forEach { removeFinishedWindow(it.draft.windowId) }
+        return closed.mapTo(mutableSetOf()) { it.draft.windowId }
     }
 
-    private fun reconcileDurableArtifactsAfterRelaunch() {
+    private fun reconcileDurableArtifactsAfterRelaunch(saved: MutableSet<String>) {
         val recoveryInput = createUnsentWindowObservationRecoveryInput()
         var previousWindowId: String? = null
         observationDirectory.listFiles().orEmpty()
@@ -1505,6 +1527,7 @@ internal class WindowObservationAccumulator(
                 check(restored.observationDigest.toByteArray().toHex() == expectedDigest) {
                     "Durable observation digest mismatch: ${artifact.name}"
                 }
+                saved.add(windowId)
                 if (!addPersistedUnsentWindowObservationForRecovery(recoveryInput, windowId, expectedDigest)) {
                     // Names are validated and sorted by UUID. A rejected new UUID
                     // means the recovery input itself is full. Never reconcile a prefix.

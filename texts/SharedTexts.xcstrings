@@ -133,6 +133,54 @@
         }
       }
     },
+    "record_windows_not_saved" : {
+      "comment" : "Recording detail. Count of five-minute windows the app could not keep on the device.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld interval could not be saved."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld intervals could not be saved."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "record_windows_saved" : {
+      "comment" : "Recording detail. Count saved on the device, including zero. This says nothing about delivery.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld interval saved."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld intervals saved."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "records_home_empty" : {
       "comment" : "Explanation on the Records screen when there are no saved records yet.",
       "extractionState" : "manual",

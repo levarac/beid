@@ -1304,6 +1304,52 @@
         }
       }
     },
+    "OBSERVED INTERVALS": {
+      "comment": "Number of windows with detections, including those whose reports could not be saved.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OBSERVED INTERVALS"
+          }
+        }
+      }
+    },
+    "proofDetail.with.observedWindows": {
+      "comment": "Number of time windows with observations, including failed saves.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld observed interval"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld observed intervals"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Up to five minutes may be missing from the end of this recording.": {
+      "comment": "A previous launch ended with a window still open. There may have been no nearby devices then.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to five minutes may be missing from the end of this recording."
+          }
+        }
+      }
+    },
     "WINDOWS": {
       "comment": "Number of windows containing recorded observations in this session, not elapsed time windows.",
       "localizations": {

@@ -23,7 +23,8 @@ struct ProofDetailPresentation {
     deviceCount: Int?,
     windowCount: Int?,
     sessionCount: Int,
-    selfProofDiscardedForKeyChange: Bool = false
+    selfProofDiscardedForKeyChange: Bool = false,
+    hasWindowLoss: Bool = false
   ) {
     self.method = method == "Bluetooth Sensing"
       ? String(localized: "proofDetail.method.bluetooth", defaultValue: "Bluetooth sensing")
@@ -70,7 +71,11 @@ struct ProofDetailPresentation {
         defaultValue: "^[\(deviceCount) devices](inflect: true)",
         comment: "Number of distinct nearby devices in this Proof's session aggregate; this does not imply mutual confirmation."
       )
-      let windows = String(
+      let windows = hasWindowLoss ? String(
+        localized: "proofDetail.with.observedWindows",
+        defaultValue: "^[\(windowCount) observed intervals](inflect: true)",
+        comment: "Number of time windows with observations, including failed saves."
+      ) : String(
         localized: "proofDetail.with.windows",
         defaultValue: "^[\(windowCount) windows](inflect: true)",
         comment: "Number of observed time windows in this Proof's session aggregate."
@@ -102,6 +107,44 @@ struct ProofDetailPresentation {
   }
 }
 
+/// The same selected recording supplies both detail screens, including when
+/// its summary could not be written. Keep each sentence a VoiceOver element.
+struct WindowSaveNotice: View {
+  let proofID: UUID
+  @ObservedObject var proofStore: ProofStore
+
+  static func messages(
+    for saves: RecordingWindowSaves?, launch: UUID = RecordingWindowSaves.launchID
+  ) -> [LocalizedStringResource] {
+    guard let saves else { return [] }
+    var lines: [LocalizedStringResource] = []
+    if !saves.failed.isEmpty {
+      lines.append(.SharedTexts.recordWindowsSaved(saves.saved.count))
+      lines.append(.SharedTexts.recordWindowsNotSaved(saves.failed.count))
+    }
+    if saves.mayBeMissingEnd(in: launch) {
+      lines.append("Up to five minutes may be missing from the end of this recording.")
+    }
+    return lines
+  }
+
+  var body: some View {
+    let lines = Self.messages(for: proofStore.proof(withId: proofID)?.windowSaves)
+    if !lines.isEmpty {
+      VStack(alignment: .leading, spacing: DS.Space.xs) {
+        ForEach(lines.indices, id: \.self) { index in
+          Text(lines[index])
+            .beidTextStyle(DS.Font.Library.body13)
+            .foregroundStyle(DS.Color.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .accessibilityElement(children: .contain)
+      .padding(.vertical, DS.Space.m)
+    }
+  }
+}
+
 /// Flat 2b frame 09, backed by the selected Proof's own durable data.
 /// The native NavigationStack owns the back button and interactive pop.
 struct ItemDetailView: View {
@@ -129,7 +172,8 @@ struct ItemDetailView: View {
       windowCount: aggregate.map { Int($0.windowCount) },
       sessionCount: groupSessions.count,
       selfProofDiscardedForKeyChange: coordinator.proofStore.proof(withId: proof.id)?.selfProofDiscardedForKeyChange
-        ?? proof.selfProofDiscardedForKeyChange
+        ?? proof.selfProofDiscardedForKeyChange,
+      hasWindowLoss: coordinator.proofStore.proof(withId: proof.id)?.windowSaves?.failed.isEmpty == false
     )
   }
 
@@ -191,6 +235,7 @@ struct ItemDetailView: View {
             keyValueRow(String(localized: "METHOD"), value: presentation.method)
             keyValueRow(String(localized: "SIGNATURE"), value: presentation.signature)
             keyValueRow(String(localized: "WITH"), value: presentation.withValue)
+            WindowSaveNotice(proofID: proof.id, proofStore: coordinator.proofStore)
             NavigationLink { WhatWeSendView().onAppear(perform: onPersonUsesRecord) } label: {
               BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
             }

@@ -102,6 +102,7 @@ struct ObservationDetailView: View {
             .foregroundStyle(DS.Color.textSecondary)
             .padding(.top, DS.Space.s + DS.Space.xs)
 
+          WindowSaveNotice(proofID: proof.id, proofStore: coordinator.proofStore)
           if let presentation {
             observedWindowsChart(presentation)
               .padding(.top, DS.Space.xl)
@@ -273,7 +274,8 @@ struct ObservationDetailView: View {
         .padding(.bottom, DS.Space.s + DS.Space.xs)
       metricRow("DEVICES HEARD", value: presentation.deviceCount)
         .accessibilityIdentifier("observation-detail.peers")
-      metricRow("WINDOWS", value: presentation.windowCount)
+      let hasLoss = coordinator.proofStore.proof(withId: proof.id)?.windowSaves?.failed.isEmpty == false
+      metricRow(hasLoss ? "OBSERVED INTERVALS" : "WINDOWS", value: presentation.windowCount)
         .accessibilityIdentifier("observation-detail.windows")
     }
   }

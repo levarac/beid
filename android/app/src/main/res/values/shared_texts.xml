@@ -12,6 +12,14 @@
     <string name="clock_preflight_retry">Check again</string>
     <string name="clock_preflight_undeterminable_body">beid couldn\'t compare the clock with the network, so event times can\'t be trusted yet. Check your connection, then try again.</string>
     <string name="clock_preflight_undeterminable_title">Couldn\'t check this device\'s clock</string>
+    <plurals name="record_windows_not_saved">
+        <item quantity="one">%1$d interval could not be saved.</item>
+        <item quantity="other">%1$d intervals could not be saved.</item>
+    </plurals>
+    <plurals name="record_windows_saved">
+        <item quantity="one">%1$d interval saved.</item>
+        <item quantity="other">%1$d intervals saved.</item>
+    </plurals>
     <string name="records_home_empty">Saved records appear here after sensing.</string>
     <string name="records_home_record_accessibility">Record for %1$s</string>
     <string name="records_title">Records</string>

@@ -3055,6 +3055,11 @@ Unknown report-window links keep a report-only detail route rather than being
 attached to a guessed window. Show matching, non-discarded SelfProofRecord evidence, or NOT AVAILABLE;
 these screens offer no new wallet connection.
 
+When an interval could not be saved, iOS Record detail and Session detail
+distinguish observed intervals from saved ones. Show and read the two counts
+separately, for example “2 intervals saved.” and “1 interval could not be saved.”
+An interrupted interval gets a separate notice and adds no failure to the count.
+
 > **Platform scope:** mixed, annotated per bullet. The voice/vocabulary/
 > forbidden-term/trust-model/error-formula/CTA-shape rules are
 > platform-neutral. The localization *mechanism* (String Catalog) is
