@@ -3,6 +3,11 @@ package org.levarac.beid.sensing
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -92,6 +97,69 @@ class CheckpointSigningIdentityTest {
         val marker = folder.listFiles()!!.single { it.extension == "key-mismatch" }
         marker.writeBytes(byteArrayOf())
         val original = FakeSensingCryptography()
+        recover(original)
+        assertUnsigned(original, before)
+    }
+
+    @Test
+    fun disposalDuringKeyReadDoesNotLetASecondRecoverySignTheProof() = runTest {
+        val before = checkpoint()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val replacing = object : FakeSensingCryptography() {
+            override fun eventSigningPublicKey(eventCode: String): ByteArray {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                return replacementKey()
+            }
+        }
+        val executor = Executors.newSingleThreadExecutor()
+        executor.asCoroutineDispatcher().use { dispatcher ->
+            val first = coordinator(replacing, dispatcher = dispatcher)
+            val original = FakeSensingCryptography()
+            try {
+                first.drainPendingSubmissionsOnForeground()
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                first.dispose()
+                // The original attempt still owns the proof while its read is in progress.
+                recover(original)
+                assertEquals(0, signCount(original))
+            } finally {
+                release.countDown()
+                executor.submit {}.get(10, TimeUnit.SECONDS)
+                first.dispose()
+            }
+            assertUnsigned(replacing, before)
+            recover(original)
+            assertUnsigned(original, before)
+        }
+    }
+
+    @Test
+    fun failedMarkerWriteIsRetriedBeforeTheSameProcessCanSign() = runTest {
+        val before = checkpoint()
+        val marker = File(folder, store.proofIds().single().toString() + ".key-mismatch")
+        val owner = SessionCheckpointRuntimeOwner()
+        val replacement = object : FakeSensingCryptography() {
+            override fun eventSigningPublicKey(eventCode: String): ByteArray {
+                // A directory at the destination prevents the atomic rename.
+                check(marker.mkdir())
+                return replacementKey()
+            }
+        }
+        val first = coordinator(replacement, owner = owner)
+        first.drainPendingSubmissionsOnForeground()
+        runCurrent()
+        first.dispose()
+        assertUnsigned(replacement, before)
+        assertTrue(marker.isDirectory && marker.delete())
+        val original = FakeSensingCryptography()
+        val second = coordinator(original, owner = owner)
+        second.drainPendingSubmissionsOnForeground()
+        runCurrent()
+        second.dispose()
+        assertUnsigned(original, before)
+        assertTrue(marker.isFile)
         recover(original)
         assertUnsigned(original, before)
     }
@@ -238,6 +306,8 @@ class CheckpointSigningIdentityTest {
         crypto: FakeSensingCryptography,
         engine: FakeEventJoinEngine = FakeEventJoinEngine(),
         registry: FakeNearbyEventRegistry = FakeNearbyEventRegistry(),
+        owner: SessionCheckpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
+        dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
     ) = EventJoinCoordinator(
         engine = engine,
         nearbyRegistry = registry,
@@ -247,8 +317,8 @@ class CheckpointSigningIdentityTest {
         selfProofRecordStore = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)),
         bindingRecordStore = BindingRecordStore(BindingRecordStore.defaultFile(directory)),
         ledgerFilesDir = directory,
-        checkpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
-        checkpointDispatcher = StandardTestDispatcher(testScheduler),
+        checkpointRuntimeOwner = owner,
+        checkpointDispatcher = dispatcher,
     )
 
     private class SwitchingCrypto : FakeSensingCryptography() {
