@@ -1108,7 +1108,8 @@ final class WindowSaveNoticeTests: XCTestCase {
   }
 
   private func start(
-    _ phone: DefinitionPhone, proofs: ProofStore
+    _ phone: DefinitionPhone, proofs: ProofStore,
+    cryptography: any SensingCryptography = TestSensingCryptography(), recording: Bool = true
   ) -> SensingCoordinator {
     let directory = phone.fileURL.deletingLastPathComponent()
     let coordinator = SensingCoordinator(
@@ -1118,11 +1119,12 @@ final class WindowSaveNoticeTests: XCTestCase {
       bindingRecordStore: BindingRecordStore(fileURL: directory.appendingPathComponent("bindings.json")),
       sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: directory.appendingPathComponent("summary.json")),
       unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
-      sensingCryptography: TestSensingCryptography(), reportSubmissionRuntime: phone.runtime,
+      sensingCryptography: cryptography, reportSubmissionRuntime: phone.runtime,
       reportProofLinkStore: ReportProofLinkStore(fileURL: directory.appendingPathComponent("links.json")),
       windowCloseScheduler: phone.time.scheduler, proofStore: proofs
     )
     coordinator.onProofCollected = { proofs.add($0) }
+    guard recording else { return coordinator }
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "WINDOW-DEFINITION", eventIdHex: String(repeating: "11", count: 32))
     for peer in 0..<BeidConfig.eventConfirmThreshold {
@@ -1203,6 +1205,57 @@ final class WindowSaveNoticeTests: XCTestCase {
   private func blockCaptures(_ phone: DefinitionPhone) throws {
     let pending = phone.fileURL.deletingPathExtension().appendingPathExtension("pending.json")
     try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+  }
+
+  func testEventTotalIncludesRawOnlyAndExcludesLegacyOnly() throws {
+    let phone = try DefinitionPhone(for: self)
+    let url = phone.fileURL.deletingLastPathComponent().appendingPathComponent("proofs.json")
+    let proofs = ProofStore(fileURL: url)
+    let signer = FailingWindowSignatureCryptography(inner: TestSensingCryptography())
+    let coordinator = start(phone, proofs: proofs, cryptography: signer)
+    let failed = try XCTUnwrap(coordinator.currentWindowIdForTesting)
+    try blockCaptures(phone)
+    coordinator.checkpointOpenWindowForBackgrounding()
+    try FileManager.default.removeItem(at: phone.fileURL.deletingPathExtension().appendingPathExtension("pending.json"))
+    detect(coordinator, enin: firstEnin + 1, peer: 1)
+    let saved = try XCTUnwrap(coordinator.currentWindowIdForTesting)
+    signer.failsWindowSignature = true
+    _ = coordinator.stopSensing()
+    let ended = try snapshot(proofs)
+    XCTAssertEqual(ended.failed, [failed])
+    XCTAssertEqual(ended.saved, [saved])
+    let code = try XCTUnwrap(proofs.proofs.first?.eventCode)
+    XCTAssertEqual(coordinator.availableRecordedWindowCount(forEventCode: code), 1)
+    XCTAssertEqual(coordinator.recordedWindowCount(forEventCode: code), 1)
+  }
+
+  func testRelaunchRepairsFailedCountAfterRetrySavedOnlyTheCapture() throws {
+    let phone = try DefinitionPhone(for: self)
+    let url = phone.fileURL.deletingLastPathComponent().appendingPathComponent("proofs.json")
+    var blocked = false
+    let proofs = ProofStore(fileURL: url, writeData: { data, destination in
+      if blocked { throw CocoaError(.fileWriteOutOfSpace) }
+      try data.write(to: destination, options: .atomic)
+    })
+    let signer = FailingWindowSignatureCryptography(inner: TestSensingCryptography())
+    let coordinator = start(phone, proofs: proofs, cryptography: signer)
+    let id = try XCTUnwrap(coordinator.currentWindowIdForTesting)
+    try blockCaptures(phone)
+    signer.failsWindowSignature = true
+    coordinator.checkpointOpenWindowForBackgrounding()
+    XCTAssertEqual(try snapshot(proofs).failed, [id])
+    try FileManager.default.removeItem(at: phone.fileURL.deletingPathExtension().appendingPathExtension("pending.json"))
+    blocked = true
+    signer.failsWindowSignature = false
+    _ = coordinator.stopSensing()
+    try phone.store.markCaptureDefinitionUnavailable(id: id, code: "definition_validity_mismatch")
+    let restarted = ProofStore(fileURL: url)
+    XCTAssertEqual(try snapshot(restarted).failed, [id])
+    try phone.restart()
+    XCTAssertEqual(phone.store.pendingCaptures.first?.id, id)
+    _ = start(phone, proofs: restarted, recording: false)
+    XCTAssertEqual(try snapshot(restarted).saved, [id])
+    XCTAssertTrue(try snapshot(restarted).failed.isEmpty)
   }
 
   func testASecondWriteFailureKeepsTheCountInMemory() throws {
