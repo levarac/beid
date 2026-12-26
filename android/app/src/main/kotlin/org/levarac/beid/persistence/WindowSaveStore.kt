@@ -23,7 +23,7 @@ internal class WindowSaveStore(private val directory: File) {
     private fun load(proofId: UUID): WindowSaveTally? {
         recordings[proofId]?.let { return it }
         val file = file(proofId)
-        if (Files.notExists(file.toPath())) return null
+        if (!directory.isDirectory || Files.notExists(file.toPath())) return null
         return try {
             val row = Json.parseToJsonElement(file.readText()).jsonObject
             WindowSaveTally().also { tally ->
