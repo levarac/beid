@@ -3,8 +3,11 @@ package org.levarac.beid.persistence
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.UUID
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -14,6 +17,30 @@ import kotlinx.serialization.json.putJsonArray
 import org.levarac.beid.shared.aggregation.SessionAggregate
 import org.levarac.beid.shared.aggregation.decodeSessionAggregateSnapshot
 import org.levarac.beid.shared.aggregation.encodeSessionAggregateSnapshot
+
+/** Only a missing field in an older file can opt into legacy recovery. */
+internal sealed interface CheckpointSigningIdentity {
+    data object Legacy : CheckpointSigningIdentity
+    data object Unavailable : CheckpointSigningIdentity
+    data class Captured(val ownerPublicKeyHex: String, val eventSigningPublicKeyHex: String) :
+        CheckpointSigningIdentity
+
+    companion object {
+        private val publicKeyHex = Regex("[0-9a-f]{66}")
+
+        fun fromPublicKeys(owner: String?, event: String?): CheckpointSigningIdentity =
+            if (owner != null && event != null && owner.matches(publicKeyHex) && event.matches(publicKeyHex)) {
+                Captured(owner, event)
+            } else Unavailable
+
+        fun decode(record: JsonObject): CheckpointSigningIdentity {
+            val value = record["signingIdentity"] ?: return Legacy
+            if (value !is JsonObject) return Unavailable
+            fun field(name: String) = (value[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            return fromPublicKeys(field("ownerPublicKeyHex"), field("eventSigningPublicKeyHex"))
+        }
+    }
+}
 
 /** Native session metadata; aggregate decisions and snapshot validation remain shared. */
 internal data class SessionCheckpoint(
@@ -27,6 +54,7 @@ internal data class SessionCheckpoint(
     val eventIdHex: String? = null,
     val firstDetectionMillis: Long? = null,
     val lastDetectionMillis: Long? = null,
+    val signingIdentity: CheckpointSigningIdentity = CheckpointSigningIdentity.Legacy,
 )
 
 /**
@@ -37,6 +65,25 @@ internal data class SessionCheckpoint(
  * independent and continues through its existing shared recovery path.
  */
 internal class SessionCheckpointStore(private val directory: File) {
+    // Shared across coordinators by SessionCheckpointRuntimeOwner. Access only in
+    // the checkpoint transaction. A failed write is retried before another attempt.
+    private val pendingMismatches = mutableSetOf<UUID>()
+
+    private fun marker(proofId: UUID) = File(directory, "$proofId.key-mismatch")
+
+    fun markKeyMismatch(proofId: UUID) {
+        pendingMismatches.add(proofId)
+        DurableFiles.replace(marker(proofId), byteArrayOf(1), temporaryPrefix = "mismatch-")
+        pendingMismatches.remove(proofId)
+    }
+
+    // A marker's presence is enough. A damaged or inaccessible marker cannot
+    // grant permission to sign. Its name stays outside the checkpoint JSON list.
+    fun mismatchAbsent(proofId: UUID): Boolean {
+        if (proofId in pendingMismatches) markKeyMismatch(proofId)
+        return Files.notExists(marker(proofId).toPath(), LinkOption.NOFOLLOW_LINKS)
+    }
+
     fun proofIds(): List<UUID> {
         if (!directory.exists()) return emptyList()
         val files = directory.listFiles() ?: throw IOException("Unable to list session checkpoints")
@@ -57,6 +104,7 @@ internal class SessionCheckpointStore(private val directory: File) {
     }
 
     private fun persistEncoded(checkpoint: SessionCheckpoint, bytes: ByteArray) {
+        check(mismatchAbsent(checkpoint.proofId))
         // Validate existing bytes before replacing them; unreadable evidence survives.
         val store = open(checkpoint.proofId)
         check(store.records.size <= 1 && store.records.all { it.proofId == checkpoint.proofId })
@@ -70,6 +118,7 @@ internal class SessionCheckpointStore(private val directory: File) {
     }
 
     fun clear(proofId: UUID) {
+        check(mismatchAbsent(proofId))
         // Unknown/corrupt bytes must not be silently discarded on graceful end.
         load(proofId) ?: return
         Files.deleteIfExists(file(proofId).toPath())
@@ -102,6 +151,14 @@ internal class SessionCheckpointStore(private val directory: File) {
                 checkpoint.eventIdHex?.let { put("eventIdHex", it) }
                 checkpoint.lastDetectionMillis?.let { put("lastDetectionMillis", it) }
                 checkpoint.firstDetectionMillis?.let { put("firstDetectionMillis", it) }
+                when (val identity = checkpoint.signingIdentity) {
+                    CheckpointSigningIdentity.Legacy -> Unit
+                    CheckpointSigningIdentity.Unavailable -> put("signingIdentity", JsonNull)
+                    is CheckpointSigningIdentity.Captured -> put("signingIdentity", buildJsonObject {
+                        put("ownerPublicKeyHex", identity.ownerPublicKeyHex)
+                        put("eventSigningPublicKeyHex", identity.eventSigningPublicKeyHex)
+                    })
+                }
             }
         }
 
@@ -123,6 +180,7 @@ internal class SessionCheckpointStore(private val directory: File) {
                 eventIdHex = json["eventIdHex"]?.jsonPrimitive?.contentOrNull,
                 lastDetectionMillis = json["lastDetectionMillis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
                 firstDetectionMillis = json["firstDetectionMillis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
+                signingIdentity = CheckpointSigningIdentity.decode(json),
             )
         }
     }

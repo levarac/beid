@@ -43,6 +43,7 @@ import org.levarac.beid.shared.sensing.RecordingPeriod
 import org.levarac.beid.shared.sensing.DetectionSpan
 import org.levarac.beid.persistence.BindingRecord
 import org.levarac.beid.persistence.BindingRecordStore
+import org.levarac.beid.persistence.CheckpointSigningIdentity
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SelfProofRecord
@@ -428,6 +429,7 @@ class EventJoinCoordinator internal constructor(
      * session end: the session never reached `Recording`.
      */
     @Volatile private var activeProofId: UUID? = null
+    private var activeSigningIdentity: CheckpointSigningIdentity = CheckpointSigningIdentity.Unavailable
     private var firstSightingAt: java.time.Instant? = null
 
     override val currentProofId: UUID? get() = activeProofId
@@ -1281,6 +1283,15 @@ class EventJoinCoordinator internal constructor(
         }
         activeProofId = UUID.randomUUID()
         ProcessSessionCheckpointProofs.add(activeProofId!!)
+        // A later flush cannot establish which keys belonged to this recording.
+        activeSigningIdentity = try {
+            CheckpointSigningIdentity.fromPublicKeys(
+                sensingCryptography.ownerPublicKey().toLowercaseHex(),
+                sensingCryptography.eventSigningPublicKey(recording.session.eventCode).toLowercaseHex(),
+            )
+        } catch (_: Exception) {
+            CheckpointSigningIdentity.Unavailable
+        }
         onProofCollected?.invoke(activeProofId!!, recording.session, recording.peersVerified)
         bindingState = EventBindingState.PendingConnect(recording.session)
     }
@@ -1468,12 +1479,55 @@ class EventJoinCoordinator internal constructor(
         val eninEnd = accounting.lastWindowEnin ?: return null
         val aggregate = aggregationRuntime.snapshotAggregate()
         val span = detectionSpan
+        val identity = activeSigningIdentity
         return {
             SessionCheckpoint(proofId, session.eventCode, eninStart, eninEnd, aggregate(),
+                signingIdentity = identity,
                 eventName = session.eventName, eventIdHex = session.eventIdHex,
                 firstDetectionMillis = span?.let { Math.round(it.first * 1000) },
                 lastDetectionMillis = span?.let { Math.round(it.last * 1000) })
         }
+    }
+
+    // A same-proof binding is the only older record of both keys. Check it
+    // again on replay when the self-proof was saved before the process died.
+    private fun expectedIdentity(checkpoint: SessionCheckpoint): CheckpointSigningIdentity {
+        if (checkpoint.signingIdentity != CheckpointSigningIdentity.Legacy) return checkpoint.signingIdentity
+        if (bindingRecordStore.isPersistenceSuspended) return CheckpointSigningIdentity.Unavailable
+        val binding = bindingRecordStore.recordForProofId(checkpoint.proofId)
+            ?: return CheckpointSigningIdentity.Legacy
+        if (binding.eventCode != checkpoint.eventCode) return CheckpointSigningIdentity.Unavailable
+        return CheckpointSigningIdentity.fromPublicKeys(binding.ownerPublicKeyHex, binding.eventSigningPublicKeyHex)
+    }
+
+    // The caller owns this ID in ProcessSessionCheckpointProofs through commit,
+    // including when disposal cancels a recovery with a key read still in progress.
+    private fun prepareSelfProof(checkpoint: SessionCheckpoint): SelfProofRecord? {
+        val proofId = checkpoint.proofId
+        if (selfProofRecordStore.recordForProofId(proofId) != null) return null
+        val expected = expectedIdentity(checkpoint)
+        if (expected == CheckpointSigningIdentity.Unavailable) return null
+        if (checkpointSerialization.serialized { sessionCheckpointStore?.mismatchAbsent(proofId) == false }) return null
+        // Reads may fail temporarily. Only a positive comparison between
+        // two complete pairs can permanently stop this proof.
+        val owner = sensingCryptography.ownerPublicKey().copyOf()
+        val event = sensingCryptography.eventSigningPublicKey(checkpoint.eventCode).copyOf()
+        val current = CheckpointSigningIdentity.fromPublicKeys(owner.toLowercaseHex(), event.toLowercaseHex())
+            as? CheckpointSigningIdentity.Captured ?: return null
+        if (expected is CheckpointSigningIdentity.Captured && expected != current) {
+            checkpointSerialization.serialized { sessionCheckpointStore?.markKeyMismatch(proofId) }
+            return null
+        }
+        val eventIdHash = EventIdHash.compute(checkpoint.eventCode)
+        val signature = sensingCryptography.signSelfProof(
+            eventIdHash, event, checkpoint.eninStart, checkpoint.eninEnd,
+        ) ?: return null
+        return SelfProofRecord(
+            proofId = proofId, eventCode = checkpoint.eventCode,
+            eventIdHash = eventIdHash, eventSigningPublicKey = event,
+            eninStart = checkpoint.eninStart, eninEnd = checkpoint.eninEnd,
+            ownerPublicKey = owner, signature = signature,
+        )
     }
 
     // The signed range may under-claim back to the last durable checkpoint; it is
@@ -1494,32 +1548,29 @@ class EventJoinCoordinator internal constructor(
         val preparedAggregate = runCatching {
             sessionAggregateSnapshotStore?.prepare(proofId, checkpoint.aggregate)
         }
-        val preparedProof = runCatching {
-            if (selfProofRecordStore.recordForProofId(proofId) != null) null else {
-                val eventIdHash = EventIdHash.compute(checkpoint.eventCode)
-                val eventSigningPublicKey = sensingCryptography.eventSigningPublicKey(checkpoint.eventCode)
-                val ownerPublicKey = sensingCryptography.ownerPublicKey()
-                sensingCryptography.signSelfProof(
-                    eventIdHash, eventSigningPublicKey, checkpoint.eninStart, checkpoint.eninEnd,
-                )?.let { signature ->
-                    SelfProofRecord(
-                        proofId = proofId, eventCode = checkpoint.eventCode,
-                        eventIdHash = eventIdHash, eventSigningPublicKey = eventSigningPublicKey,
-                        eninStart = checkpoint.eninStart, eninEnd = checkpoint.eninEnd,
-                        ownerPublicKey = ownerPublicKey, signature = signature,
-                    )
-                }
-            }
-        }
+        val preparedProof = runCatching { prepareSelfProof(checkpoint) }
         return checkpointSerialization.serialized {
             val aggregatePersistence = preparedAggregate.mapCatching { prepared ->
                 prepared?.let { sessionAggregateSnapshotStore!!.persistPrepared(it) }
             }
+            // Retry any pending marker write only after attempting the aggregate.
+            if (sessionCheckpointStore?.mismatchAbsent(proofId) == false) return@serialized null
             // Another finalizer may have committed while this one was signing.
             if (selfProofRecordStore.recordForProofId(proofId) == null) {
                 preparedProof.getOrThrow()?.also(selfProofRecordStore::add) ?: return@serialized null
             }
             val record = selfProofRecordStore.recordForProofId(proofId) ?: return@serialized null
+            val expected = expectedIdentity(checkpoint)
+            if (expected == CheckpointSigningIdentity.Unavailable || record.eventCode != checkpoint.eventCode ||
+                record.eninStart != checkpoint.eninStart || record.eninEnd != checkpoint.eninEnd) return@serialized null
+            if (expected is CheckpointSigningIdentity.Captured) {
+                val signed = CheckpointSigningIdentity.fromPublicKeys(record.ownerPublicKeyHex, record.eventSigningPublicKeyHex)
+                if (signed == CheckpointSigningIdentity.Unavailable) return@serialized null
+                if (expected != signed) {
+                    sessionCheckpointStore?.markKeyMismatch(proofId)
+                    return@serialized null
+                }
+            }
             val binding = bindingRecordStore.recordForProofId(proofId)
             val rows = proofRecordStore ?: proofRecordsFile?.let {
                 checkpointRuntimeOwner.proofRecordStore(it).also { shared -> proofRecordStore = shared }
@@ -1565,7 +1616,7 @@ class EventJoinCoordinator internal constructor(
                 check(selfProofRecordStore.readBackRecordForProofId(proofId) == record)
                 val aggregateRecord = requireNotNull(snapshots.records.singleOrNull { it.proofId == proofId })
                 check(snapshots.readBackRecordForProofId(proofId) == aggregateRecord)
-                if (binding != null) check(bindingRecordStore.readBackRecordForProofId(proofId) == binding)
+                check(bindingRecordStore.readBackRecordForProofId(proofId) == binding)
                 val row = requireNotNull(collection.recordForId(proofId))
                 check(row.eventCode == checkpoint.eventCode && row.hasSelfProof && row.hasBinding == (binding != null))
                 check(collection.readBackRecordForId(proofId) == row)
@@ -1707,6 +1758,7 @@ class EventJoinCoordinator internal constructor(
         lastNodeSignalPublishAtMillis = null
         radarLastHeard.clear()
         activeProofId = null
+        activeSigningIdentity = CheckpointSigningIdentity.Unavailable
         bindingState = EventBindingState.None
         pendingBindingMessage = null
         recordingCeremonyShown = false
