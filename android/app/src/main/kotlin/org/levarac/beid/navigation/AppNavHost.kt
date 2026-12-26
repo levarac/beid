@@ -80,7 +80,6 @@ fun AppNavHost(
     // Unread since Account dropped its wallet reference (owner decision
     // 2026-12-23, iOS d1ef71a9); kept because MainActivity passes it.
     walletState: WalletConnectorState = WalletConnectorState.Idle,
-    onStartWalletBinding: () -> Unit = {},
     /** Home's clock check, created when Home is shown. Tests pass one that needs no network. */
     clockPreflight: @Composable () -> ClockPreflightController = { rememberOperatorClockPreflight() },
 ) {
@@ -219,7 +218,6 @@ fun AppNavHost(
                     onOpenRecord = { navController.navigate(Screen.RecordDetail.route(it)) },
                     onOpenToday = { navController.navigate(Screen.TodaySummary.route) },
                     onOpenByEvent = { navController.navigate(Screen.RecordsByEvent.route) },
-                    onStartWalletBinding = onStartWalletBinding,
                     clockPreflight = clockPreflight(),
                     sigilPresenceStore = sigilPresenceStore,
                 )
