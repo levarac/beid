@@ -143,13 +143,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld window could not be saved."
+                  "value" : "%lld interval could not be saved."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld windows could not be saved."
+                  "value" : "%lld intervals could not be saved."
                 }
               }
             }
@@ -167,13 +167,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld window saved."
+                  "value" : "%lld interval saved."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld windows saved."
+                  "value" : "%lld intervals saved."
                 }
               }
             }

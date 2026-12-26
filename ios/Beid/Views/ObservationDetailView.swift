@@ -275,7 +275,7 @@ struct ObservationDetailView: View {
       metricRow("DEVICES HEARD", value: presentation.deviceCount)
         .accessibilityIdentifier("observation-detail.peers")
       let hasLoss = coordinator.proofStore.proof(withId: proof.id)?.windowSaves?.failed.isEmpty == false
-      metricRow(hasLoss ? "OBSERVED WINDOWS" : "WINDOWS", value: presentation.windowCount)
+      metricRow(hasLoss ? "OBSERVED INTERVALS" : "WINDOWS", value: presentation.windowCount)
         .accessibilityIdentifier("observation-detail.windows")
     }
   }

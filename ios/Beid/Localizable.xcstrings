@@ -1304,13 +1304,13 @@
         }
       }
     },
-    "OBSERVED WINDOWS": {
+    "OBSERVED INTERVALS": {
       "comment": "Number of windows with detections, including those whose reports could not be saved.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "OBSERVED WINDOWS"
+            "value": "OBSERVED INTERVALS"
           }
         }
       }
@@ -1325,13 +1325,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld observed window"
+                  "value": "%lld observed interval"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld observed windows"
+                  "value": "%lld observed intervals"
                 }
               }
             }

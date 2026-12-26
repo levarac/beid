@@ -1175,14 +1175,14 @@ final class WindowSaveNoticeTests: XCTestCase {
     func messages() -> [String] {
       WindowSaveNotice.messages(for: saves).map { String(localized: $0) }
     }
-    XCTAssertEqual(messages(), ["0 windows saved.", "1 window could not be saved."])
+    XCTAssertEqual(messages(), ["0 intervals saved.", "1 interval could not be saved."])
     saves.record(UUID(), saved: false)
     saves.record(UUID(), saved: true)
-    XCTAssertEqual(messages(), ["1 window saved.", "2 windows could not be saved."])
+    XCTAssertEqual(messages(), ["1 interval saved.", "2 intervals could not be saved."])
     saves.record(first, saved: true)
     saves.openLaunchID = UUID()
     XCTAssertEqual(messages(), [
-      "2 windows saved.", "1 window could not be saved.",
+      "2 intervals saved.", "1 interval could not be saved.",
       "Up to five minutes may be missing from the end of this recording."
     ])
   }

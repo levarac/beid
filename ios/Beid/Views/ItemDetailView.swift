@@ -73,7 +73,7 @@ struct ProofDetailPresentation {
       )
       let windows = hasWindowLoss ? String(
         localized: "proofDetail.with.observedWindows",
-        defaultValue: "^[\(windowCount) observed windows](inflect: true)",
+        defaultValue: "^[\(windowCount) observed intervals](inflect: true)",
         comment: "Number of time windows with observations, including failed saves."
       ) : String(
         localized: "proofDetail.with.windows",
