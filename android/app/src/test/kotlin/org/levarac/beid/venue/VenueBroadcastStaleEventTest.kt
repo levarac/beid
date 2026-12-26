@@ -1,6 +1,5 @@
 package org.levarac.beid.venue
 
-import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.bluetooth.BluetoothAdapter
@@ -20,12 +19,9 @@ import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.rules.ErrorCollector
 import org.junit.runner.RunWith
-import org.levarac.barnard.BarnardB005EnvelopeV2
 import org.levarac.barnard.BarnardEngine
-import org.levarac.parallax.venue.decodeVenueBundle
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -55,15 +51,7 @@ class VenueBroadcastStaleEventTest {
 
     @BeforeTest
     fun setUp() {
-        shadowOf(application).grantPermissions(
-            Manifest.permission.BLUETOOTH_SCAN,
-            Manifest.permission.BLUETOOTH_ADVERTISE,
-            Manifest.permission.BLUETOOTH_CONNECT,
-        )
-        shadowOf(BluetoothAdapter.getDefaultAdapter()).apply {
-            setEnabled(true)
-            setIsMultipleAdvertisementSupported(true)
-        }
+        allowVenueBroadcast(application)
 
         storeStaleEvent()
         // Shares the device secret with the radio, so its values are exactly
@@ -83,7 +71,7 @@ class VenueBroadcastStaleEventTest {
 
     @Test
     fun startLeavesTheStoredEventAndServesOnlyTheContainer() {
-        val container = signedContainer(0)
+        val container = signedVenueContainer(0)
 
         assertStarts(container)
 
@@ -92,9 +80,9 @@ class VenueBroadcastStaleEventTest {
 
     @Test
     fun refreshLeavesAnEventStoredAfterTheFirstStart() {
-        assertStarts(signedContainer(0))
+        assertStarts(signedVenueContainer(0))
         storeStaleEvent()
-        val refreshed = signedContainer(1)
+        val refreshed = signedVenueContainer(1)
 
         assertStarts(refreshed)
 
@@ -107,8 +95,8 @@ class VenueBroadcastStaleEventTest {
 
     private fun assertStarts(container: ByteArray) {
         assertTrue(radio.start(container), "precondition: the container is accepted")
-        // Barnard reports a missing permission or adapter as an event, not as
-        // an exception, so a true result alone does not mean it is on the air.
+        // start promises this. Checked on the engine itself, because one that does
+        // not advertise serves nothing and could not show the leak.
         assertTrue(engine().getState().isAdvertising, "precondition: the engine advertises")
     }
 
@@ -160,19 +148,6 @@ class VenueBroadcastStaleEventTest {
 
     /** The radio keeps its engine private and production needs no accessor for it. */
     private fun engine(): BarnardEngine = assertNotNull(radio.privateField<BarnardEngine>("engine"))
-
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> Any.privateField(name: String): T? =
-        javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this) as T?
-
-    private fun signedContainer(index: Int): ByteArray {
-        val hex = assertNotNull(javaClass.getResourceAsStream("/full-schedule.venue-bundle.hex"))
-            .use { it.readBytes().decodeToString().trim() }
-        val bundle = assertNotNull(decodeVenueBundle(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()))
-        return assertNotNull(
-            BarnardB005EnvelopeV2.encodeContainer(0, assertNotNull(bundle.envelopeAt(index), "envelope $index")),
-        )
-    }
 
     private companion object {
         const val STALE_EVENT_CODE = "stale-participant-event"

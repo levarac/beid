@@ -234,7 +234,7 @@ class GoldenSignedMessagesTest {
         assertTrue(source.contains("import org.levarac.parallax.venue.venueFloorDiv\n"), "shared floor division")
         assertTrue(code.contains("if (connection.contentLengthLong > MAX_VENUE_BUNDLE_BYTES)"), "announced size check")
         assertTrue(code.contains("readBoundedVenueBundle(input, MAX_VENUE_BUNDLE_BYTES)"), "size check while reading")
-        assertTrue(code.contains("?.let { venueFloorDiv(now, it.toLong()) }"), "window number")
+        assertTrue(code.contains("?.let { venueFloorDiv(nowUnixSeconds, it.toLong()) }"), "window number")
         assertFalse(Regex("1_?048_?576|floorDiv\\(").containsMatchIn(code.replace("venueFloorDiv(", "")), "own copy")
         // A declaration with a shared name would hide the import. Only the uses above may name them.
         assertEquals(2, Regex("\\bMAX_VENUE_BUNDLE_BYTES\\b").findAll(code).count(), "uses of the bundle limit")

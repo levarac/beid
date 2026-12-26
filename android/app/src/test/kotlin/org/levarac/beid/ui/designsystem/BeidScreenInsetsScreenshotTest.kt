@@ -21,14 +21,14 @@ import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.levarac.beid.ui.screens.BluetoothOffScreen
 import org.levarac.beid.ui.theme.BeidAppTheme
-import org.levarac.beid.venue.VenueController
-import org.levarac.beid.venue.VenueImportOutcome
+import org.levarac.beid.venue.FakeVenueImporter
 import org.levarac.beid.venue.VenueScreen
 import org.levarac.beid.venue.VenueTestRadio
-import org.levarac.beid.venue.venueTestPack
+import org.levarac.beid.venue.venueTestController
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -49,6 +49,7 @@ import org.robolectric.annotation.GraphicsMode
 class BeidScreenInsetsScreenshotTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val folder = TemporaryFolder()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var hostView: View
 
@@ -64,11 +65,9 @@ class BeidScreenInsetsScreenshotTest {
     }
 
     @Test fun venueReady() {
-        val controller = VenueController(
-            object : org.levarac.beid.venue.VenuePackImporter {
-                override suspend fun import(link: String): VenueImportOutcome = VenueImportOutcome.Ready(venueTestPack())
-            },
-            VenueTestRadio(), scope)
+        val controller = venueTestController(
+            FakeVenueImporter(), VenueTestRadio(), scope, File(folder.root, "venue-public-artifact.json"),
+        )
         render { VenueScreen(controller) }
         compose.runOnIdle { controller.useLink("https://venue.example/#test") }
         capture("venue-ready")

@@ -3,7 +3,10 @@ package org.levarac.beid.venue
 import java.util.Base64
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import org.levarac.parallax.venue.decodeVenueHandoffLink
 import org.levarac.parallax.venue.decodeVenueHandoffLinkBytes
 
@@ -12,12 +15,15 @@ class SharedVenuePackImporterTest {
 
     @Test
     fun malformedFragmentIsRejectedBySharedLinkDecoder() = runTest {
-        assertEquals(VenueImportOutcome.LinkUnreadable, importer.import("https://venue.example/#%%%"))
+        assertEquals(VenueLinkReading.Refused(VenueLinkFailure.MALFORMED_LINK), importer.readLink("https://venue.example/#%%%"))
     }
 
     @Test
     fun handoffWithoutBundleAddressIsDistinct() = runTest {
-        assertEquals(VenueImportOutcome.BundleAddressMissing, importer.import("https://venue.example/#$NO_URL_HANDOFF"))
+        assertEquals(
+            VenueLinkReading.Refused(VenueLinkFailure.MISSING_BUNDLE_URL),
+            importer.readLink("https://venue.example/#$NO_URL_HANDOFF"),
+        )
     }
 
     @Test
@@ -28,15 +34,19 @@ class SharedVenuePackImporterTest {
             byteArrayOf(7, (0x60 + fileUrl.length).toByte()) + fileUrl.encodeToByteArray()
         val fragment = Base64.getUrlEncoder().withoutPadding().encodeToString(withUrl)
         assertEquals(
-            VenueImportOutcome.BundleAddressUnsupported,
-            importer.import("https://venue.example/#$fragment"),
+            VenueLinkReading.Refused(VenueLinkFailure.UNSUPPORTED_BUNDLE_URL),
+            importer.readLink("https://venue.example/#$fragment"),
         )
     }
 
     @Test
     fun unsupportedSchemesNeverReachAcquisition() = runTest {
         for (url in listOf("http://venue.test/pack", "file:///pack", "ftp://venue.test/pack", "content://venue/pack")) {
-            assertEquals(VenueImportOutcome.BundleAddressUnsupported, importer.import(linkWithUrl(url)), url)
+            assertEquals(
+                VenueLinkReading.Refused(VenueLinkFailure.UNSUPPORTED_BUNDLE_URL),
+                importer.readLink(linkWithUrl(url)),
+                url,
+            )
         }
     }
 
@@ -48,8 +58,46 @@ class SharedVenuePackImporterTest {
         assertEquals(url, decodeVenueHandoffLink(link)?.bundleUrl)
         val fetched = mutableListOf<String>()
         val subject = SharedVenuePackImporter(null, VenueBundleAcquirer { fetched += it; null })
-        assertEquals(VenueImportOutcome.FetchFailed, subject.import(link))
+        val reading = assertIs<VenueLinkReading.Readable>(subject.readLink(link))
+        assertContentEquals(decodeVenueHandoffLinkBytes(link), reading.handoffBytes)
+        assertEquals(emptyList(), fetched)
+        assertNull(subject.fetchBundle(reading.bundleUrl))
         assertEquals(listOf(url), fetched)
+    }
+
+    @Test
+    fun bytesThatAreNotAPackAreRejectedBeforeTheRegistryIsAsked() = runTest {
+        assertEquals(
+            VenueImportResult.Rejected(VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS),
+            importer.importBundle(byteArrayOf(1), Base64.getUrlDecoder().decode(NO_URL_HANDOFF)),
+        )
+    }
+
+    @Test
+    fun everySharedCodeHasItsOwnCase() {
+        val imports = mapOf(
+            "handoff_mismatch" to VenueImportFailure.HANDOFF_MISMATCH,
+            "deployment_mismatch" to VenueImportFailure.UNSUPPORTED_DEPLOYMENT,
+            "registry_unavailable" to VenueImportFailure.REGISTRY_UNAVAILABLE,
+            "registry_source_mismatch" to VenueImportFailure.REGISTRY_SOURCE_MISMATCH,
+            "definition_not_registered" to VenueImportFailure.ANCHORED_RECORD_MISSING,
+            "invalid_definition" to VenueImportFailure.DEFINITION_REJECTED,
+            "added later" to VenueImportFailure.DEFINITION_REJECTED,
+            null to VenueImportFailure.DEFINITION_REJECTED,
+        )
+        assertEquals(imports, imports.mapValues { VenueImportFailure.ofSharedCode(it.key) })
+        val blocks = mapOf(
+            "clockUnavailable" to VenueServingBlock.CLOCK_UNAVAILABLE,
+            "notStarted" to VenueServingBlock.NOT_STARTED,
+            "expired" to VenueServingBlock.EXPIRED,
+            "noCurrentEnvelope" to VenueServingBlock.NO_CURRENT_ENVELOPE,
+            "envelopeRejected" to VenueServingBlock.ENVELOPE_REJECTED,
+            "staleDefinition" to VenueServingBlock.STALE_DEFINITION,
+            "registryUnavailable" to VenueServingBlock.REGISTRY_UNAVAILABLE,
+            "added later" to VenueServingBlock.REGISTRY_UNAVAILABLE,
+            null to VenueServingBlock.REGISTRY_UNAVAILABLE,
+        )
+        assertEquals(blocks, blocks.mapValues { VenueServingBlock.ofSharedCode(it.key) })
     }
 
     private fun linkWithUrl(url: String): String {

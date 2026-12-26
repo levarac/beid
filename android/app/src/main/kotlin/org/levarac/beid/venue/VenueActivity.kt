@@ -24,6 +24,7 @@ internal class VenueActivity : ComponentActivity() {
             SharedVenuePackImporter(registryClient),
             radio,
             lifecycleScope,
+            openStore = { VenuePublicArtifactStore.shared(VenuePublicArtifactStore.defaultFile(filesDir)) },
         )
         setContent { BeidAppTheme { VenueScreen(controller) } }
     }

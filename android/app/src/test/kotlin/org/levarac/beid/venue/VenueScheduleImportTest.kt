@@ -1,5 +1,6 @@
 package org.levarac.beid.venue
 
+import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
@@ -9,34 +10,63 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlinx.coroutines.test.runCurrent
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.levarac.parallax.venue.decodeVenueHandoffLinkBytes
 import org.levarac.parallax.registry.createSepoliaRegistryClientWithRpcEndpoints
 import org.levarac.parallax.venue.decodeVenueHandoff
 
 /** Uses the exact signed gap/full-schedule artifacts and registry recordings used on iOS. */
 class VenueScheduleImportTest {
+    @get:Rule val folder = TemporaryFolder()
+
     @Test fun gapBundleIsRejectedAtImportEvenWhileItsCurrentLeaseVerifies() = runTest {
-        withImporter(full = false, now = 1_800_000_000) { importer, link ->
-            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(link))
+        withImporter(full = false) { importer, link ->
+            assertEquals(VenueImportResult.Rejected(VenueImportFailure.DEFINITION_REJECTED), importer.importLink(link))
         }
     }
 
     @Test fun validScheduleImportsAndStillNeedsCurrentEligibility() = runTest {
-        withImporter(full = true, now = 1_790_294_401) { importer, link ->
-            val pack = assertIs<VenueImportOutcome.Ready>(importer.import(link)).pack
-            assertEquals("996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94", pack.eventIdHex)
-            assertEquals(1_790_294_700L, pack.stopAtUnixSeconds)
+        withImporter(full = true) { importer, link ->
+            val pack = assertIs<VenueImportResult.Imported>(importer.importLink(link)).pack
+            val permit = assertIs<VenueServingDecision.Permitted>(importer.evaluate(pack, 1_790_294_401)).permit
+            assertEquals("996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94", permit.eventIdHex)
+            assertEquals(1_790_294_400L, permit.startAtUnixSeconds)
+            assertEquals(1_790_294_700L, permit.stopAtUnixSeconds)
+            assertEquals("0xdf6986bbadd189309d52d437851c10e47ca02e20", permit.registrarHex)
+            assertEquals("060042290e515f7bfdad6d9d82b45ded2fb18e26d8aa8c6d0afddce9be2bb59c", permit.bundleDigestHex)
+            assertEquals(0, permit.relayHopCount)
+            assertEquals(1_790_466_900L, permit.scheduleEndsAtUnixSeconds)
+            // A later lease has its own start, so the start is not just that of the event.
+            val later = assertIs<VenueServingDecision.Permitted>(importer.evaluate(pack, 1_790_294_700)).permit
+            assertEquals(1_790_294_700L, later.startAtUnixSeconds)
+            assertEquals(1_790_295_000L, later.stopAtUnixSeconds)
         }
     }
 
     @Test fun validImportScheduleDoesNotOverrideNotStartedServingGate() = runTest {
-        withImporter(full = true, now = 1_790_294_399) { importer, link ->
-            assertEquals(VenueImportOutcome.NotReady("notStarted"), importer.import(link))
+        withImporter(full = true) { importer, link ->
+            val pack = assertIs<VenueImportResult.Imported>(importer.importLink(link)).pack
+            assertEquals(
+                VenueServingDecision.Blocked(VenueServingBlock.NOT_STARTED, recheckAtUnixSeconds = 1_790_294_400),
+                importer.evaluate(pack, 1_790_294_399),
+            )
+        }
+    }
+
+    @Test fun evaluationAsksTheRegistryAgainInsteadOfTrustingTheImport() = runTest {
+        withImporter(full = true) { importer, link ->
+            val pack = assertIs<VenueImportResult.Imported>(importer.importLink(link)).pack
+            val offline = SharedVenuePackImporter(null)
+            assertEquals(
+                VenueServingDecision.Blocked(VenueServingBlock.REGISTRY_UNAVAILABLE),
+                offline.evaluate(pack, 1_790_294_401),
+            )
         }
     }
 
     @Test fun modifiedDigestRemainsReadableButIsRejectedAsLinkPackMismatch() = runTest {
-        withImporter(full = true, now = 1_790_294_401) { importer, link ->
+        withImporter(full = true) { importer, link ->
             val bytes = requireNotNull(decodeVenueHandoffLinkBytes(link))
             val digest = requireNotNull(decodeVenueHandoff(bytes)).bundleDigest.toByteArray()
             val index = bytes.indices.first { start ->
@@ -45,29 +75,41 @@ class VenueScheduleImportTest {
             bytes[index] = (bytes[index].toInt() xor 1).toByte()
             val changed = "https://venue.example/#" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
             kotlin.test.assertNotNull(decodeVenueHandoffLinkBytes(changed))
-            assertEquals(VenueImportOutcome.LinkPackMismatch, importer.import(changed))
+            assertEquals(VenueImportResult.Rejected(VenueImportFailure.HANDOFF_MISMATCH), importer.importLink(changed))
+            // The same answer for a pack that was imported before means that something about the event changed.
+            val pack = VenueImportedPack(requireNotNull(importer.fetchBundle("https://venue.example/pack.cbor")), bytes, 0)
+            assertEquals(
+                VenueServingDecision.Blocked(VenueServingBlock.STALE_DEFINITION),
+                importer.evaluate(pack, 1_790_294_401),
+            )
         }
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun productionImportThroughControllerChecksScheduleWithoutStartingRadio() = runTest {
-        withImporter(full = true, now = 1_790_294_401) { importer, link ->
+        withImporter(full = true) { importer, link ->
             val radio = VenueTestRadio()
-            val controller = VenueController(importer, radio, this)
+            val file = File(folder.root, "venue-public-artifact.json")
+            val controller = venueTestController(importer, radio, backgroundScope, file) { 1_790_294_401_000 }
             controller.useLink(link)
             runCurrent()
             // Registry callbacks use a native dispatcher; await the terminal state.
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 kotlinx.coroutines.withTimeout(10_000) {
-                    while (controller.state.value.pack == null) kotlinx.coroutines.delay(10)
+                    while (controller.state.value.isChecking) kotlinx.coroutines.delay(10)
                 }
             }
             assertEquals(0, radio.starts)
-            kotlin.test.assertNotNull(controller.state.value.pack)
+            assertIs<VenueServingStatus.Ready>(controller.state.value.status)
         }
     }
 
-    private suspend fun withImporter(full: Boolean, now: Long, check: suspend (SharedVenuePackImporter, String) -> Unit) {
+    private suspend fun SharedVenuePackImporter.importLink(link: String): VenueImportResult {
+        val reading = assertIs<VenueLinkReading.Readable>(readLink(link))
+        return importBundle(requireNotNull(fetchBundle(reading.bundleUrl)), reading.handoffBytes)
+    }
+
+    private suspend fun withImporter(full: Boolean, check: suspend (SharedVenuePackImporter, String) -> Unit) {
         val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         val worker = Thread {
             while (!server.isClosed) {
@@ -112,7 +154,7 @@ class VenueScheduleImportTest {
                 byteArrayOf(0xa7.toByte()) + handoff.drop(1) + byteArrayOf(7, 0x78, url.size.toByte()) + url
             } else handoff
             val link = "https://venue.example/#" + Base64.getUrlEncoder().withoutPadding().encodeToString(linked)
-            check(SharedVenuePackImporter(client, VenueBundleAcquirer { bundle }, { now }), link)
+            check(SharedVenuePackImporter(client, VenueBundleAcquirer { bundle }), link)
         } finally {
             client.close()
             server.close()

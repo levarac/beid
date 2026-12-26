@@ -1,187 +1,234 @@
 package org.levarac.beid.venue
 
-import androidx.annotation.StringRes
+import java.net.URL
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import org.levarac.beid.R
-
-internal enum class VenueNotice(@get:StringRes val text: Int) {
-    CHECKED(R.string.venue_checked),
-    LINK_UNREADABLE(R.string.venue_link_unreadable),
-    ADDRESS_MISSING(R.string.venue_address_missing),
-    ADDRESS_UNSUPPORTED(R.string.venue_address_unsupported),
-    FETCH_FAILED(R.string.venue_fetch_failed),
-    LINK_PACK_MISMATCH(R.string.venue_link_pack_mismatch),
-    VERIFICATION_FAILED(R.string.venue_verification_failed),
-    NOT_STARTED(R.string.venue_not_started),
-    EXPIRED(R.string.venue_expired),
-    NO_CURRENT_PERIOD(R.string.venue_no_current_period),
-    PERIOD_REJECTED(R.string.venue_period_rejected),
-    EVENT_UPDATED(R.string.venue_event_updated),
-    CLOCK_UNAVAILABLE(R.string.venue_clock_unavailable),
-    RECORD_UNAVAILABLE(R.string.venue_record_unavailable),
-    CANNOT_BROADCAST(R.string.venue_cannot_broadcast),
-    BLUETOOTH_PERMISSION(R.string.venue_bluetooth_permission),
-    RADIO_FAILED(R.string.venue_radio_failed),
-    STOPPED(R.string.venue_stopped),
-}
+import kotlinx.coroutines.withContext
 
 internal data class VenueUiState(
-    // While a radio request is active, this remains the pack installed in that request.
-    val pack: VenuePack? = null,
-    val pendingPack: VenuePack? = null,
-    val linkEventIdHex: String? = null,
-    val importStage: VenueImportStage = VenueImportStage.CHECKING,
-    val isImporting: Boolean = false,
+    val status: VenueServingStatus = VenueServingStatus.Idle,
+    /** Null until the store has been read. Until then nothing is known about a saved pack. */
+    val savedPack: SavedPackState? = null,
+    val linkFailure: VenueLinkFailure? = null,
+    /** Start was pressed, and the radio has neither accepted nor refused yet. */
     val isStarting: Boolean = false,
-    // Means Barnard accepted a request, not confirmation that it is on air.
-    val isBroadcasting: Boolean = false,
-    val message: VenueNotice? = null,
-)
+    /** The radio ended a broadcast that it had accepted. A start that failed is not this. */
+    val wasInterrupted: Boolean = false,
+) {
+    val isServing: Boolean get() = status is VenueServingStatus.Serving
 
-/** Keeps input and import failures independent from the active radio request. */
+    val isChecking: Boolean
+        get() = when (status) {
+            VenueServingStatus.Acquiring, VenueServingStatus.Importing, VenueServingStatus.Evaluating -> true
+            else -> false
+        }
+}
+
+/**
+ * Takes a pack from a link or from storage to a permit, and a permit to the radio. Only
+ * [start] reaches the radio. Runs on the main thread, except for the work on the file.
+ */
 internal class VenueController(
     private val importer: VenuePackImporter,
     private val radio: VenueRadio,
     private val scope: CoroutineScope,
+    /** Called once, on [fileWork]. */
+    openStore: () -> VenuePublicArtifactStore,
+    private val fileWork: CoroutineDispatcher = VenuePublicArtifactStore.fileWork,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
     private val mutableState = MutableStateFlow(VenueUiState())
     val state: StateFlow<VenueUiState> = mutableState.asStateFlow()
-    private var importJob: Job? = null
-    private var selectedLink: String? = null
-    // The link whose pack the active radio request carries.
-    private var broadcastLink: String? = null
+    private val store by lazy(openStore)
+    private var imported: VenueImportedPack? = null
+    private var job: Job? = null
     private var operation = 0L
     private var disposed = false
 
+    init {
+        radio.onUpdate = ::handleRadioUpdate
+        scope.launch { showSavedPack(withContext(fileWork) { store.savedPack }) }
+    }
+
+    /** A link that cannot be used changes only what is said about the link. Any other one replaces the pack. */
     fun useLink(link: String) {
         if (disposed) return
-        val request = nextOperation()
-        val input = link.trim()
-        mutableState.value = mutableState.value.copy(
-            isImporting = true, isStarting = false, linkEventIdHex = null, message = null,
-            importStage = VenueImportStage.CHECKING,
-        )
-        importJob = scope.launch {
-            val result = import(input, request)
+        val reading = importer.readLink(link.trim())
+        mutableState.value = mutableState.value.copy(linkFailure = (reading as? VenueLinkReading.Refused)?.failure)
+        if (reading !is VenueLinkReading.Readable) return
+        val request = select(VenueServingStatus.Acquiring)
+        job = scope.launch {
+            val bundleBytes = importer.fetchBundle(reading.bundleUrl)
             if (!isCurrent(request)) return@launch
-            mutableState.value = when (result) {
-                is VenueImportOutcome.Ready -> {
-                    selectedLink = input
-                    val current = mutableState.value
-                    current.copy(
-                        pack = if (current.isBroadcasting) current.pack else result.pack,
-                        pendingPack = if (current.isBroadcasting) result.pack else null,
-                        isImporting = false, message = VenueNotice.CHECKED,
-                    )
-                }
-                else -> mutableState.value.copy(isImporting = false, message = result.notice())
-            }
-        }
-    }
-
-    fun start() {
-        if (disposed || mutableState.value.isImporting || mutableState.value.isStarting) return
-        val link = selectedLink ?: return
-        val request = nextOperation()
-        mutableState.value = mutableState.value.copy(isImporting = true, isStarting = true, message = null)
-        importJob = scope.launch {
-            // Use precisely the same import verification again: a previously checked lease can expire.
-            val result = import(link, request)
-            if (!isCurrent(request)) return@launch
-            mutableState.value = mutableState.value.copy(isImporting = false)
-            if (result !is VenueImportOutcome.Ready) {
-                val current = mutableState.value
-                // A rejected re-import is never promoted: drop the pending pack and
-                // select the link of the pack that is still on the radio again.
-                if (current.isBroadcasting) selectedLink = broadcastLink
-                mutableState.value = current.copy(pendingPack = null, isStarting = false, message = result.notice())
+            if (bundleBytes == null) {
+                show(VenueServingStatus.AcquisitionFailed)
                 return@launch
             }
-            radio.requestPermission { granted ->
-                if (!isCurrent(request) || !mutableState.value.isStarting) return@requestPermission
-                mutableState.value = when {
-                    !granted -> mutableState.value.copy(isStarting = false, message = VenueNotice.BLUETOOTH_PERMISSION)
-                    radio.start(result.pack.container) -> {
-                        broadcastLink = link
-                        mutableState.value.copy(
-                            pack = result.pack, pendingPack = null, isStarting = false,
-                            isBroadcasting = true, message = null,
-                        )
-                    }
-                    else -> {
-                        // A failed Refresh can leave the earlier request advertising
-                        // with its container cleared; stop it so the radio matches the screen.
-                        radio.stop()
-                        stoppedState(VenueNotice.RADIO_FAILED)
-                    }
+            val result = importAndEvaluate(bundleBytes, reading.handoffBytes, request) ?: return@launch
+            // Saved whatever the result is: a later check can pass, for example once the event has started.
+            save(
+                VenuePublicArtifactRecord(
+                    bundleBytes = bundleBytes,
+                    handoffBytes = reading.handoffBytes,
+                    // The host sent only the bundle. The handoff came with the link.
+                    sourceDescription = URL(reading.bundleUrl).host,
+                    storedAtEpochMillis = nowMillis(),
+                    refreshSource = VenueRefreshSource(reading.bundleUrl, reading.handoffBytes),
+                ),
+            )
+            if (isCurrent(request)) show(result)
+        }
+    }
+
+    /** Checks the saved bytes like new ones. Does nothing during a broadcast, which it would end. */
+    fun checkSavedPack() {
+        if (disposed || mutableState.value.isServing || mutableState.value.isStarting) return
+        mutableState.value = mutableState.value.copy(linkFailure = null)
+        val request = select(VenueServingStatus.Importing)
+        job = scope.launch {
+            val record = withContext(fileWork) { store.record }
+            if (!isCurrent(request)) return@launch
+            val result = if (record == null) {
+                VenueServingStatus.Idle
+            } else {
+                importAndEvaluate(record.bundleBytes, record.handoffBytes, request) ?: return@launch
+            }
+            show(result)
+        }
+    }
+
+    /** Broadcasts the checked permit. If its time has passed, the pack is evaluated again first. */
+    fun start() {
+        val permit = (mutableState.value.status as? VenueServingStatus.Ready)?.permit ?: return
+        val pack = imported ?: return
+        if (disposed || mutableState.value.isStarting) return
+        val request = nextOperation()
+        mutableState.value = mutableState.value.copy(isStarting = true)
+        radio.requestPermission { granted ->
+            when {
+                !isCurrent(request) -> Unit
+                !granted -> show(VenueServingStatus.RadioRefused(VenueRadioFailure.PERMISSION_DENIED))
+                // The dialog can stay open for long, so the time is read after it.
+                permit.covers(nowSeconds()) -> broadcast(permit)
+                else -> job = scope.launch {
+                    val result = evaluate(pack, request) ?: return@launch
+                    if (result is VenueServingStatus.Ready) broadcast(result.permit) else show(result)
                 }
             }
         }
     }
 
+    /** Back to the saved pack, which has to be checked again before the next start. */
     fun stop() {
         if (disposed) return
-        nextOperation()
-        radio.stop()
-        mutableState.value = stoppedState(VenueNotice.STOPPED)
+        mutableState.value = mutableState.value.copy(linkFailure = null)
+        select(VenueServingStatus.Idle)
     }
 
     fun dispose() {
         if (disposed) return
+        stop()
         disposed = true
-        nextOperation()
-        radio.stop()
         radio.dispose()
-        mutableState.value = stoppedState(VenueNotice.STOPPED)
     }
 
-    private fun stoppedState(message: VenueNotice): VenueUiState {
+    /** Null if a newer request took over. */
+    private suspend fun importAndEvaluate(
+        bundleBytes: ByteArray,
+        handoffBytes: ByteArray,
+        request: Long,
+    ): VenueServingStatus? {
+        progress(VenueServingStatus.Importing)
+        val result = importer.importBundle(bundleBytes, handoffBytes)
+        if (!isCurrent(request)) return null
+        return when (result) {
+            is VenueImportResult.Rejected -> VenueServingStatus.ImportRejected(result.failure)
+            is VenueImportResult.Imported -> {
+                imported = result.pack
+                evaluate(result.pack, request)
+            }
+        }
+    }
+
+    /** Asks a second time if the permit ran out while it was being decided. Null if a newer request took over. */
+    private suspend fun evaluate(pack: VenueImportedPack, request: Long): VenueServingStatus? {
+        repeat(2) {
+            progress(VenueServingStatus.Evaluating)
+            val decision = importer.evaluate(pack, nowSeconds())
+            if (!isCurrent(request)) return null
+            when (decision) {
+                is VenueServingDecision.Blocked -> return VenueServingStatus.Blocked(decision)
+                is VenueServingDecision.Permitted ->
+                    if (decision.permit.covers(nowSeconds())) return VenueServingStatus.Ready(decision.permit)
+            }
+        }
+        return VenueServingStatus.Blocked(VenueServingDecision.Blocked(VenueServingBlock.EXPIRED))
+    }
+
+    /** If the radio refuses, [handleRadioUpdate] gets the cause and ends the start. */
+    private fun broadcast(permit: VenueServePermit) {
+        if (radio.start(permit.container)) show(VenueServingStatus.Serving(permit))
+    }
+
+    private fun handleRadioUpdate(update: VenueRadioUpdate) {
         val current = mutableState.value
-        // Only a verified import sets pendingPack and selectedLink. Once stopped,
-        // show that selection as ready for the next start's verification and radio request.
-        val readyPack = current.pendingPack ?: current.pack
-        return current.copy(
-            pack = readyPack, pendingPack = null, linkEventIdHex = readyPack?.eventIdHex,
-            isImporting = false, isStarting = false, isBroadcasting = false, message = message,
+        if (disposed || !(current.isServing || current.isStarting)) return
+        when (update) {
+            VenueRadioUpdate.WaitingForBluetooth, VenueRadioUpdate.AdvertisingRequested -> Unit
+            VenueRadioUpdate.Stopped -> select(VenueServingStatus.Idle)
+            is VenueRadioUpdate.Failed -> select(VenueServingStatus.RadioRefused(update.failure))
+        }
+        mutableState.value = mutableState.value.copy(
+            wasInterrupted = current.isServing && !mutableState.value.isServing,
         )
+    }
+
+    /** Clears the radio before anything else, so the last pack never goes out under a new status. */
+    private fun select(status: VenueServingStatus): Long {
+        val request = nextOperation()
+        radio.stop()
+        imported = null
+        show(status)
+        return request
+    }
+
+    private fun show(status: VenueServingStatus) {
+        mutableState.value = mutableState.value.copy(status = status, isStarting = false, wasInterrupted = false)
+    }
+
+    /** Unlike [show], keeps a start that is under way. */
+    private fun progress(status: VenueServingStatus) {
+        mutableState.value = mutableState.value.copy(status = status)
+    }
+
+    /** Completes even if Stop, a newer request or the end of the screen cancels the caller. */
+    private suspend fun save(record: VenuePublicArtifactRecord) = withContext(NonCancellable) {
+        showSavedPack(
+            withContext(fileWork) {
+                store.store(record)
+                store.savedPack
+            },
+        )
+    }
+
+    private fun showSavedPack(savedPack: SavedPackState) {
+        if (!disposed) mutableState.value = mutableState.value.copy(savedPack = savedPack)
     }
 
     private fun nextOperation(): Long {
         operation++
-        importJob?.cancel()
+        job?.cancel()
         return operation
     }
 
     private fun isCurrent(request: Long): Boolean = !disposed && operation == request
 
-    private suspend fun import(link: String, request: Long): VenueImportOutcome = importer.import(link) { progress ->
-        if (isCurrent(request)) mutableState.value = mutableState.value.copy(
-            linkEventIdHex = progress.eventIdHex, importStage = progress.stage,
-        )
-    }
-}
-
-private fun VenueImportOutcome.notice(): VenueNotice = when (this) {
-    VenueImportOutcome.LinkUnreadable -> VenueNotice.LINK_UNREADABLE
-    VenueImportOutcome.BundleAddressMissing -> VenueNotice.ADDRESS_MISSING
-    VenueImportOutcome.BundleAddressUnsupported -> VenueNotice.ADDRESS_UNSUPPORTED
-    VenueImportOutcome.FetchFailed -> VenueNotice.FETCH_FAILED
-    VenueImportOutcome.LinkPackMismatch -> VenueNotice.LINK_PACK_MISMATCH
-    VenueImportOutcome.VerificationFailed -> VenueNotice.VERIFICATION_FAILED
-    is VenueImportOutcome.NotReady -> when (reason) {
-        "notStarted" -> VenueNotice.NOT_STARTED
-        "expired" -> VenueNotice.EXPIRED
-        "noCurrentEnvelope" -> VenueNotice.NO_CURRENT_PERIOD
-        "envelopeRejected" -> VenueNotice.PERIOD_REJECTED
-        "staleDefinition" -> VenueNotice.EVENT_UPDATED
-        "clockUnavailable" -> VenueNotice.CLOCK_UNAVAILABLE
-        "registryUnavailable" -> VenueNotice.RECORD_UNAVAILABLE
-        else -> VenueNotice.CANNOT_BROADCAST
-    }
-    is VenueImportOutcome.Ready -> VenueNotice.CHECKED
+    /** Rounded up: a permit's stop is exclusive, so its last moment must not count as a second before it. */
+    private fun nowSeconds(): Long = Math.floorDiv(nowMillis() + 999, 1_000L)
 }
