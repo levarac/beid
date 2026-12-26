@@ -521,10 +521,9 @@ public fun recordNearbyEventHint(
  *
  * The host does not decode the container: barnard has already verified the
  * signature and the self-consistency of `eventId`, and these are the fields it
- * parsed out. Source bookkeeping is identical to [recordNearbyEventHint] --
- * the same TTL, eviction, omission and identity rules apply -- and the only
- * added effect is raising this hash's [NearbyEventReceiverState] to
- * [NearbyEventReceiverState.RADIO_SELF_VERIFIED].
+ * parsed out. The same TTL, eviction, omission and identity rules apply as
+ * for [recordNearbyEventHint]. A signed envelope also contributes to the
+ * receiver tier and a relayed copy has its own exclusive deadline.
  *
  * A v2 envelope carries no census, so this never clears a census a v1 hint
  * already recorded for the same source.
@@ -737,8 +736,7 @@ public fun applyNearbyEventRegistryAgreementFromHex(
         return NearbyEventDiscoveryUpdate(false, false, store.snapshot)
     }
     val hash = EventHash(bytes)
-    store.recordRegistryVerdict(hash, agrees)
-    val changed = store.promoteToRegistryVerified(hash, agrees)
+    val changed = store.applyRegistryVerdict(hash, agrees)
     return NearbyEventDiscoveryUpdate(false, changed, store.snapshot)
 }
 
@@ -767,20 +765,30 @@ private fun NearbyEventDiscoveryStore.isRegistered(hash: EventHash): Boolean =
     registry[hash]?.status == NearbyEventRegistryStatus.REGISTERED_VIA_OPERATOR_LOOKUP
 
 /**
- * Keeps a verdict that arrived apart from its envelope with every source that
- * delivered that envelope. Below [NearbyEventReceiverState.REGISTRY_VERIFIED]
- * the retained container is the newest one, which is the one the host compares.
+ * A pending lookup compares the last envelope the host retained. Its source
+ * may have expired while a different announcement kept the event visible.
+ * Only a live copy of those signed bytes can establish verification.
  */
-private fun NearbyEventDiscoveryStore.recordRegistryVerdict(hash: EventHash, agrees: Boolean) {
-    if (!isRegistered(hash)) return
-    if (receiverStates[hash] != NearbyEventReceiverState.RADIO_SELF_VERIFIED) return
-    markCopies(hash, rawEnvelopeContainers[hash] ?: return, agrees)
+private fun NearbyEventDiscoveryStore.applyRegistryVerdict(hash: EventHash, agrees: Boolean): Boolean {
+    if (!isRegistered(hash)) return false
+    if (receiverStates[hash] != NearbyEventReceiverState.RADIO_SELF_VERIFIED) return false
+    val compared = rawEnvelopeContainers[hash] ?: return false
+    if (!markCopies(hash, compared, agrees)) return false
+    return promoteToRegistryVerified(hash, agrees)
 }
 
-private fun NearbyEventDiscoveryStore.markCopies(hash: EventHash, compared: ByteArray, agrees: Boolean) {
-    sources.values.filter { it.eventHash == hash }.flatMap { it.envelopes }
-        .filter { it.hasSameSignedBytesAs(compared) }
-        .forEach { it.disagreesWithRegistry = !agrees }
+/** Applies one comparison to every delivery of the same signed bytes. Returns whether any remain. */
+private fun NearbyEventDiscoveryStore.markCopies(hash: EventHash, compared: ByteArray, agrees: Boolean): Boolean {
+    var found = false
+    for (source in sources.values) {
+        if (source.eventHash != hash) continue
+        for (envelope in source.envelopes) {
+            if (!envelope.hasSameSignedBytesAs(compared)) continue
+            envelope.disagreesWithRegistry = !agrees
+            found = true
+        }
+    }
+    return found
 }
 
 private fun recordObservation(
@@ -1070,8 +1078,7 @@ public fun completeNearbyEventRegistryResolutionFromHex(
     }
     // Runs after `record.status` is final, and is a no-op unless a
     // radio-self-verified envelope for this same hash is already on record.
-    store.recordRegistryVerdict(hash, envelopeAgreesWithRegistry)
-    store.promoteToRegistryVerified(hash, envelopeAgreesWithRegistry)
+    store.applyRegistryVerdict(hash, envelopeAgreesWithRegistry)
     return NearbyEventDiscoveryUpdate(false, true, store.snapshot)
 }
 

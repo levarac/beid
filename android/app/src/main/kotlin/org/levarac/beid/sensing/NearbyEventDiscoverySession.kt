@@ -427,24 +427,28 @@ internal class NearbyEventDiscoverySession(
                             // it is asked with a definition this host read itself.
                             val agrees = definition != null &&
                                 envelopeAgreementByHash[hash]?.invoke(definition) == true
-                            val update = completeNearbyEventRegistryResolutionFromHex(
-                                    store = store,
-                                    attempt = attempt,
-                                    result = result,
-                                    resolvedEventIdHex = eventId,
-                                    verifiedDefinitionJoinMode = verified.joinMode,
-                                    verifiedDefinitionEventIdHex = verified.eventIdHex,
-                                    verifiedDefinitionEventCodeHashHex = verified.eventCodeHashHex,
-                                    envelopeAgreesWithRegistry = agrees,
-                                    // Retained so a later join can prove it is
-                                    // joining the definition that promoted this
-                                    // candidate, not merely the same event id.
-                                    verifiedDefinitionHashHex = verified.definitionHashHex,
-                                    registryBlockHashHex = verified.blockHashHex,
-                                    verifiedDefinitionValidFromEpochSeconds = verified.validFromEpochSeconds,
-                                    verifiedDefinitionValidUntilEpochSeconds = verified.validUntilEpochSeconds,
-                                )
-                            val armed = refreshNearbyEventDiscovery(store, nowEpochMillis())
+                            // The response can beat the timer after its deadline. Expire sources
+                            // before applying the agreement, then arm retries after completion.
+                            val completedAt = nowEpochMillis()
+                            refreshNearbyEventDiscovery(store, completedAt)
+                            completeNearbyEventRegistryResolutionFromHex(
+                                store = store,
+                                attempt = attempt,
+                                result = result,
+                                resolvedEventIdHex = eventId,
+                                verifiedDefinitionJoinMode = verified.joinMode,
+                                verifiedDefinitionEventIdHex = verified.eventIdHex,
+                                verifiedDefinitionEventCodeHashHex = verified.eventCodeHashHex,
+                                envelopeAgreesWithRegistry = agrees,
+                                // Retained so a later join can prove it is
+                                // joining the definition that promoted this
+                                // candidate, not merely the same event id.
+                                verifiedDefinitionHashHex = verified.definitionHashHex,
+                                registryBlockHashHex = verified.blockHashHex,
+                                verifiedDefinitionValidFromEpochSeconds = verified.validFromEpochSeconds,
+                                verifiedDefinitionValidUntilEpochSeconds = verified.validUntilEpochSeconds,
+                            )
+                            val armed = refreshNearbyEventDiscovery(store, completedAt)
                             logResolutionOutcome(hash, eventId, result, attemptNumber, armed.snapshot)
                             publishAndSchedule(armed.snapshot)
                             resolveUnresolvedCandidates(armed.snapshot)

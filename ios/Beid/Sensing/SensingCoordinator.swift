@@ -4904,6 +4904,11 @@ final class SensingCoordinator: ObservableObject {
           self.nearbyPeriodResolutions.removeValue(forKey: hash)
         }
         let agrees = definition.map { self.nearbyEnvelopeAgreements[hash]?($0) ?? false } ?? false
+        // The response can beat the timer after its deadline. Expire sources
+        // before applying the agreement, then arm retries after completion.
+        let completedAt = self.nearbyDiscoveryClock()
+        _ = ExportedKotlinPackages.org.levarac.parallax.discovery
+          .refreshNearbyEventDiscovery(store: self.nearbyDiscoveryStore, nowEpochMillis: completedAt)
         _ = ExportedKotlinPackages.org.levarac.parallax.discovery
           .completeNearbyEventRegistryResolutionFromHex(
             store: self.nearbyDiscoveryStore, attempt: attempt,
@@ -4917,7 +4922,6 @@ final class SensingCoordinator: ObservableObject {
             verifiedDefinitionValidFromEpochSeconds: verified?.context?.validFrom.value,
             verifiedDefinitionValidUntilEpochSeconds: verified?.context?.validUntil.value
           )
-        let completedAt = self.nearbyDiscoveryClock()
         let armed = ExportedKotlinPackages.org.levarac.parallax.discovery
           .refreshNearbyEventDiscovery(
             store: self.nearbyDiscoveryStore,
