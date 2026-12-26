@@ -175,6 +175,43 @@ class NearbyEventRelayExpiryTest {
         assertEquals("organizer", store.snapshot.candidateAt(0)?.sourceAt(0)?.peripheralId)
     }
 
+    @Test
+    fun aLateAgreementForAnExpiredRelayCannotPromoteAnUncomparedOrganizer() {
+        val store = createNearbyEventDiscoveryStore()
+        recordEnvelope(store, "organizer", hop = 0, expiresAtEnin = 12L, observedAt = 2_900_000L)
+        val attempt = assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        recordEnvelope(store, "relay", hop = 1, expiresAtEnin = 10L, observedAt = 2_950_000L)
+        refreshNearbyEventDiscovery(store, 3_000_000L)
+
+        // The host retained the comparison for the most recent envelope, the expired relay.
+        verifyRegistration(store, attempt = attempt)
+        assertEquals(NearbyEventJoinEligibility.NOT_REGISTRY_VERIFIED, eligibilityAt(store, 3_000_001L))
+        assertEquals("organizer", store.snapshot.candidateAt(0)?.sourceAt(0)?.peripheralId)
+        assertFalse(applyNearbyEventRegistryAgreementFromHex(store, HASH, agrees = true).changed)
+
+        recordEnvelope(
+            store, "organizer", hop = 0, expiresAtEnin = 12L, observedAt = 3_000_002L, agreesWithRegistry = true,
+        )
+        assertEquals(NearbyEventJoinEligibility.ELIGIBLE, eligibilityAt(store, 3_000_002L))
+    }
+
+    @Test
+    fun aRetryCanPromoteWhenADirectCopyOfTheComparedEnvelopeIsStillLive() {
+        val store = createNearbyEventDiscoveryStore()
+        recordEnvelope(store, "organizer", hop = 0, expiresAtEnin = 10L, observedAt = 2_900_000L)
+        val first = assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        completeNearbyEventRegistryResolutionFromHex(
+            store, first, NearbyEventRegistryResolutionResult.LOOKUP_UNAVAILABLE, null, null, null, null, false,
+        )
+        refreshNearbyEventDiscovery(store, 2_900_000L)
+        recordEnvelope(store, "relay", hop = 1, expiresAtEnin = 10L, observedAt = 2_950_000L)
+        val retry = assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        refreshNearbyEventDiscovery(store, 3_000_000L)
+
+        verifyRegistration(store, attempt = retry)
+        assertEquals(NearbyEventJoinEligibility.ELIGIBLE, eligibilityAt(store, 3_000_001L))
+    }
+
     /**
      * "other" is compared only when it is heard again, after the agreeing
      * source left. No source ends then, so the verdict itself has to count.
@@ -343,8 +380,11 @@ class NearbyEventRelayExpiryTest {
         observedAtEpochMillis = 2_900_000L,
     )
 
-    private fun verifyRegistration(store: NearbyEventDiscoveryStore, envelopeAgrees: Boolean = true) {
-        val attempt = assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+    private fun verifyRegistration(
+        store: NearbyEventDiscoveryStore,
+        envelopeAgrees: Boolean = true,
+        attempt: NearbyEventRegistryResolutionAttempt = assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH)),
+    ) {
         completeNearbyEventRegistryResolutionFromHex(
             store = store,
             attempt = attempt,
