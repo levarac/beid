@@ -8,6 +8,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -81,6 +82,38 @@ class EventJoinMainThreadTest {
             assertEquals(if (index == 0) 3 else 4, aggregate.snapshot(id)?.observationCount)
             assertTrue(checkpoints(image).proofIds().isEmpty())
             restored.dispose()
+        }
+    }
+
+    @Test
+    fun finalWindowDoesNotAskAgainAfterARefusalOrClearTheNextJoinsAnswer() = runTest {
+        for (nextJoin in listOf(false, true)) {
+            val directory = temporaryDirectory()
+            val engine = FakeEventJoinEngine()
+            val registry = FakeNearbyEventRegistry()
+            val owner = WindowObservationRuntimeOwner(sendingEnabled = true)
+            val live = coordinator(directory, engine, registry, signer(), owner = owner)
+            val sending = assertNotNull(live.reportSending)
+            try {
+                sending.answerAtJoin(allows = false)
+                joinPromotedVectorEvent(live, engine, registry)
+                repeat(3) {
+                    engine.emitDetection(NearbyEventPromotionFixture.ENIN, "01" + "11".repeat(16),
+                        "peer-$it", "01" + "10".repeat(16))
+                }
+                live.leaveEvent()
+                // A second answer can arrive before the old close has run.
+                if (nextJoin) sending.answerAtJoin(allows = false)
+                runCurrent()
+                assertEquals(1, directory.resolve("canonical-observations-v1").listFiles().orEmpty().size)
+                assertFalse(sending.choice.value.isAsking, "the delayed close belongs to the refused session")
+                if (nextJoin) joinPromotedVectorEvent(live, engine, registry)
+                live.drainPendingSubmissionsOnForeground()
+                runCurrent()
+                assertEquals(!nextJoin, sending.choice.value.isAsking, "only the next session's answer applies now")
+            } finally {
+                live.dispose()
+            }
         }
     }
 
@@ -228,6 +261,7 @@ class EventJoinMainThreadTest {
         registry: FakeNearbyEventRegistry = FakeNearbyEventRegistry(),
         crypto: FakeSensingCryptography = FakeSensingCryptography(),
         dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        owner: WindowObservationRuntimeOwner = WindowObservationRuntimeOwner(),
     ) = EventJoinCoordinator(
         engine = engine,
         nowEpochMillis = { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS },
@@ -237,6 +271,7 @@ class EventJoinMainThreadTest {
         selfProofRecordStore = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)),
         bindingRecordStore = BindingRecordStore(BindingRecordStore.defaultFile(directory)),
         ledgerFilesDir = directory,
+        windowObservationRuntimeOwner = owner,
         sigilPresenceStore = SigilPresenceStore(SigilPresenceStore.defaultFile(directory)),
         checkpointDispatcher = dispatcher,
         checkpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
