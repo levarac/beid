@@ -123,7 +123,6 @@ open class MainActivity : ComponentActivity() {
                     sessionAggregateSnapshotStore = coordinator.sessionAggregateSnapshotStore,
                     sigilPresenceStore = coordinator.sigilPresenceStore,
                     walletState = walletState,
-                    onStartWalletBinding = { walletBindingFlow?.start() },
                 )
                 (bindingState as? EventBindingState.Failed)?.let { failed ->
                     WalletBindingFailureDialog(

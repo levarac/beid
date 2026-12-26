@@ -207,7 +207,7 @@ class AppNavHostTest {
             BeidAppTheme { AppNavHost(session, proofRecordStore(), clockPreflight = { rememberUnansweredClockPreflight() }) }
         }
 
-        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.BIND_WALLET_BUTTON).assertExists()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertExists()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).performClick()
 
         // Account is open: its first row, the Bluetooth row, is on screen.
@@ -235,31 +235,6 @@ class AppNavHostTest {
             .performScrollTo().performClick()
 
         assertEquals(1, session.leaveEventCallCount)
-    }
-
-    @Test
-    fun recordingWalletActionReachesTheInjectedProductionCallerSeam() {
-        OnboardingPreferences(context).hasCompletedOnboarding = true
-        shadowAdapter.setEnabled(true)
-        val session = FakeEventJoinSession(
-            EventJoinUiState.Sensing(ScanPhase.Recording(ScanEventSession("ABC123"), peersVerified = 3)),
-        )
-        session.markRecordingCeremonyShown()
-        var walletStartCalls = 0
-
-        composeTestRule.setContent {
-            BeidAppTheme {
-                AppNavHost(
-                    session = session,
-                    proofRecordStore = proofRecordStore(),
-                    onStartWalletBinding = { walletStartCalls += 1 },
-                    clockPreflight = { rememberUnansweredClockPreflight() },
-                )
-            }
-        }
-
-        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.BIND_WALLET_BUTTON).performScrollTo().performClick()
-        assertEquals(1, walletStartCalls)
     }
 
     // Records are reached from Home's Records tab since Account dropped its
