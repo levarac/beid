@@ -48,6 +48,7 @@ class EventJoinCoordinatorArtifactDurabilityTest {
         val checkpoints = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
         val proofId = checkpoints.proofIds().single()
         live.leaveEvent()
+        runCurrent()
         try {
             val kept = directory.listFiles().orEmpty().filter { it.name.startsWith("${file.name}.corrupt-") }
             assertEquals(damaged, kept.single().readText(), "the damaged file must be kept under another name, byte for byte")
@@ -79,6 +80,7 @@ class EventJoinCoordinatorArtifactDurabilityTest {
         joinPromotedVectorEvent(live, engine, registry)
         repeat(3) { engine.emitDetection(enin = 7, rpid = "peer-$it", detectedDisplayId = "peer-$it") }
         live.leaveEvent()
+        runCurrent()
         live.dispose()
         val checkpoints = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
         val proofId = checkpoints.proofIds().single()
@@ -128,6 +130,7 @@ class EventJoinCoordinatorArtifactDurabilityTest {
         val checkpoints = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
         val proofId = checkpoints.proofIds().single()
         live.leaveEvent()
+        runCurrent()
         val recovery = if (recover) coordinator(directory, owner).also {
             wireProofRecording(it, ProofRecordingBridge(records))
             it.drainPendingSubmissionsOnForeground()
@@ -186,6 +189,7 @@ class EventJoinCoordinatorArtifactDurabilityTest {
         joinPromotedVectorEvent(live, engine, registry)
         repeat(3) { engine.emitDetection(enin = 7, rpid = "peer-$it", detectedDisplayId = "peer-$it") }
         live.leaveEvent()
+        runCurrent()
         live.dispose()
         val checkpoints = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
         val proofId = checkpoints.proofIds().single()

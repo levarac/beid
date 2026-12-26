@@ -166,6 +166,7 @@ class EventJoinCoordinatorSessionCheckpointTest {
         val earlierCheckpoint = checkpointFile.readBytes()
         engine.emitDetection(enin = 8, rpid = "dd", detectedDisplayId = "device-4")
         first.dispose()
+        runCurrent()
         val record = selfProofs(directory).records.single()
         assertEquals(8L, record.eninEnd)
 
@@ -198,6 +199,7 @@ class EventJoinCoordinatorSessionCheckpointTest {
         val proofId = records.records.single().id
 
         first.leaveEvent()
+        runCurrent()
         first.dispose()
         assertTrue(selfProofs(directory).records.isEmpty())
         assertEquals(listOf(proofId), SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory)).proofIds())
@@ -228,6 +230,7 @@ class EventJoinCoordinatorSessionCheckpointTest {
         unavailable.drainPendingSubmissionsOnForeground()
         runCurrent()
         unavailable.dispose()
+        runCurrent()
         assertTrue(selfProofs(directory).records.isEmpty())
         assertEquals(1, SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory)).proofIds().size)
 
@@ -251,6 +254,7 @@ class EventJoinCoordinatorSessionCheckpointTest {
         blocked.drainPendingSubmissionsOnForeground()
         runCurrent()
         blocked.dispose()
+        runCurrent()
         val record = selfProofs(directory).records.single()
         assertEquals(1, SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory)).proofIds().size)
 
@@ -279,7 +283,10 @@ class EventJoinCoordinatorSessionCheckpointTest {
                 val record = ProofRecordStore(ProofRecordStore.defaultFile(directory)).records.single()
                 seen += record.hasSelfProof to checkpoints.proofIds().isNotEmpty()
             }
-        }) { live.leaveEvent() }
+        }) {
+            live.leaveEvent()
+            runCurrent()
+        }
 
         assertEquals(true to true, seen.firstOrNull { (signed, _) -> signed },
             "when the folder is written, the final record must be renamed and the checkpoint must still exist")
@@ -299,7 +306,10 @@ class EventJoinCoordinatorSessionCheckpointTest {
             if (it == directory && ProofRecordStore(ProofRecordStore.defaultFile(directory)).records.single().hasSelfProof) {
                 throw IOException("folder not written")
             }
-        }) { live.leaveEvent() }
+        }) {
+            live.leaveEvent()
+            runCurrent()
+        }
         live.dispose()
         assertTrue(ProofRecordStore(ProofRecordStore.defaultFile(directory)).records.single().hasSelfProof, "the renamed file stays")
         val saved = selfProofs(directory).records.single()
