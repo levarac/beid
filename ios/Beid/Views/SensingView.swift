@@ -1122,12 +1122,12 @@ struct SensingWindowBars: View {
         ? String(
           localized: "sensing.windowBars.accessibility.saved",
           defaultValue:
-            "Devices heard in each five-minute window, oldest first: \(counts). The last number is the last window of the session."
+            "Devices heard in each five-minute interval, oldest first: \(counts). The last number is the last interval of the session."
         )
         : String(
           localized: "sensing.windowBars.accessibility.live",
           defaultValue:
-            "Devices heard in each five-minute window, oldest first: \(counts). The last number is the current window."
+            "Devices heard in each five-minute interval, oldest first: \(counts). The last number is the current interval."
         )
     ]
     if let startTime {

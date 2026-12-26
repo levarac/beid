@@ -561,7 +561,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Devices heard in each five-minute window, oldest first: %@. The last number is the current window."
+            "value": "Devices heard in each five-minute interval, oldest first: %@. The last number is the current interval."
           }
         }
       }
@@ -573,7 +573,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Devices heard in each five-minute window, oldest first: %@. The last number is the last window of the session."
+            "value": "Devices heard in each five-minute interval, oldest first: %@. The last number is the last interval of the session."
           }
         }
       }
@@ -879,7 +879,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "WINDOW %lld"
+            "value": "INTERVAL %lld"
           }
         }
       }
@@ -1074,22 +1074,22 @@
         }
       }
     },
-    "EVENT WINDOWS ON THIS DEVICE": {
+    "EVENT INTERVALS ON THIS DEVICE": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "EVENT WINDOWS ON THIS DEVICE"
+            "value": "EVENT INTERVALS ON THIS DEVICE"
           }
         }
       }
     },
-    "EVENT COUNT-ONLY WINDOWS": {
+    "EVENT COUNT-ONLY INTERVALS": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "EVENT COUNT-ONLY WINDOWS"
+            "value": "EVENT COUNT-ONLY INTERVALS"
           }
         }
       }
@@ -1154,22 +1154,25 @@
         }
       }
     },
-    "Artwork is not available for this window.": {
+    "Artwork is not available for this interval.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Artwork is not available for this window."
+            "value": "Artwork is not available for this interval."
           }
         }
       }
     },
-    "WINDOW DURATION": {
+    "DEVICES IN THIS INTERVAL": {
+      "comment": "Number of distinct devices heard in the selected observation window."
+    },
+    "INTERVAL DURATION": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "WINDOW DURATION"
+            "value": "INTERVAL DURATION"
           }
         }
       }
@@ -1184,32 +1187,32 @@
         }
       }
     },
-    "REPORTS FOR SELECTED WINDOW": {
+    "REPORTS FOR SELECTED INTERVAL": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "REPORTS FOR SELECTED WINDOW"
+            "value": "REPORTS FOR SELECTED INTERVAL"
           }
         }
       }
     },
-    "Report information is not available for this window.": {
+    "Report information is not available for this interval.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Report information is not available for this window."
+            "value": "Report information is not available for this interval."
           }
         }
       }
     },
-    "The observation window is unavailable for these reports.": {
+    "The observation interval is unavailable for these reports.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The observation window is unavailable for these reports."
+            "value": "The observation interval is unavailable for these reports."
           }
         }
       }
@@ -1294,13 +1297,13 @@
         }
       }
     },
-    "PEERS PER OBSERVED WINDOW": {
+    "PEERS PER OBSERVED INTERVAL": {
       "comment": "Heading for the Observation Detail bar chart. Each bar is a window with at least one recorded observation; gaps are not zero-filled.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "PEERS PER OBSERVED WINDOW"
+            "value": "PEERS PER OBSERVED INTERVAL"
           }
         }
       }
@@ -1316,13 +1319,13 @@
         }
       }
     },
-    "WINDOWS": {
+    "INTERVALS": {
       "comment": "Number of windows containing recorded observations in this session, not elapsed time windows.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "WINDOWS"
+            "value": "INTERVALS"
           }
         }
       }
@@ -1344,7 +1347,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Observed window %1$lld; peer count %2$lld"
+            "value": "Observed interval %1$lld; peer count %2$lld"
           }
         }
       }
@@ -1355,7 +1358,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Observed window %1$lld; peer count %2$lld; preceding unobserved window count %3$lld"
+            "value": "Observed interval %1$lld; peer count %2$lld; preceding unobserved interval count %3$lld"
           }
         }
       }
@@ -1388,7 +1391,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld mutual · window %2$lld"
+            "value": "%1$lld mutual · intervals: %2$lld"
           }
         }
       }
@@ -1399,7 +1402,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld mutual, %2$lld detected, window %3$lld"
+            "value": "%1$lld mutual, %2$lld detected, interval count %3$lld"
           }
         }
       }
@@ -2518,16 +2521,27 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld window recorded"
+                  "value": "%lld interval recorded"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld windows recorded"
+                  "value": "%lld intervals recorded"
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "sigil.recordAccessibilitySummary": {
+      "comment": "VoiceOver summary of a device record. The numbers count devices heard and observed windows. Mutual confirmation is unavailable.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devices heard: %1$lld. Intervals: %2$lld. Mutual check not available yet."
           }
         }
       }
@@ -2538,7 +2552,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld mutual, %2$lld detected, window %3$lld"
+            "value": "%1$lld mutual, %2$lld detected, interval count %3$lld"
           }
         }
       }
@@ -3171,13 +3185,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld window"
+                  "value": "%lld interval"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld windows"
+                  "value": "%lld intervals"
                 }
               }
             }
@@ -3287,11 +3301,11 @@
     "A short value computed from the event’s signed details, so the record can be checked against the event you joined.": {},
     "A random record ID": {},
     "A new random value for each record, so each record can be told apart.": {},
-    "The time window": {},
-    "The five-minute window this record covers, and the time this device closed that window. A window usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background.": {},
+    "The time interval": {},
+    "The five-minute interval this record covers, and the time this device closed that interval. An interval usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background.": {},
     "The rotating IDs of the devices near you": {},
     "Each device announces an ID that changes every five minutes. It is not a name, an account, or a device serial.": {},
-    "Your own rotating ID for that window": {},
+    "Your own rotating ID for that interval": {},
     "The same kind of ID, so the devices around you can be matched with this record.": {},
     "A commitment for this event": {},
     "A one-way value made from keys on this device and a random value that beid does not keep or send. It does not include your wallet address.": {},
@@ -3512,13 +3526,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg window"
+                      "value": "%arg interval"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg windows"
+                      "value": "%arg intervals"
                     }
                   }
                 }

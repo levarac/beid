@@ -75,7 +75,7 @@ final class RecordSigilPresentationTests: XCTestCase {
       )
       XCTAssertEqual(
         SigilDrawing.recordAccessibilitySummary(for: layout),
-        "Devices heard: 1. Window 3. Mutual check not available yet.",
+        "Devices heard: 1. Intervals: 3. Mutual check not available yet.",
         "\(placement) must retain measured information without claiming mutuality"
       )
     }
@@ -235,7 +235,7 @@ final class RecordSigilPresentationTests: XCTestCase {
     XCTAssertEqual(full.windowCount, aggregate.windowCount)
     XCTAssertEqual(
       SigilDrawing.accessibilitySummary(for: full),
-      "0 mutual, \(aggregate.deviceCount) detected, window \(aggregate.windowCount)"
+      "0 mutual, \(aggregate.deviceCount) detected, interval count \(aggregate.windowCount)"
     )
     XCTAssertFalse(SigilDrawing.isAccessibilityHidden(for: full))
 

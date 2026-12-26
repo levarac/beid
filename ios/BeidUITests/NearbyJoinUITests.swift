@@ -563,7 +563,7 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertEqual(tile.label, "Record for ETHGlobal Tokyo")
     let value = tile.value as? String
     XCTAssertNotNil(value?.range(
-      of: #"Devices heard: \d+\. Window \d+\. Mutual check not available yet\."#, options: .regularExpression
+      of: #"Devices heard: \d+\. Intervals: \d+\. Mutual check not available yet\."#, options: .regularExpression
     ), "The tile should expose its rendered artwork summary as its value")
     XCTAssertEqual(value?.components(separatedBy: "Devices heard:").count, 2,
                    "The tile should expose the artwork summary exactly once")
@@ -577,7 +577,7 @@ final class NowNavigationUITests: XCTestCase {
     row.assertExists()
     attachAccessibilitySnapshot(row, name: "Records grouped event row")
     XCTAssertNotNil(row.label.range(
-      of: #"Devices heard: \d+\. Window \d+\. Mutual check not available yet\."#, options: .regularExpression
+      of: #"Devices heard: \d+\. Intervals: \d+\. Mutual check not available yet\."#, options: .regularExpression
     ))
     XCTAssertTrue(row.label.contains("ETHGlobal Tokyo"))
     assertNoNumericMutualLabel(in: app.scrollViews["records.events"])
@@ -590,7 +590,7 @@ final class NowNavigationUITests: XCTestCase {
     ).firstMatch
     artwork.assertExists()
     XCTAssertTrue(artwork.label.hasPrefix("Devices heard:"))
-    XCTAssertTrue(artwork.label.contains("Window"))
+    XCTAssertTrue(artwork.label.contains("Intervals:"))
     XCTAssertTrue(artwork.label.contains("Mutual check not available yet."))
     assertNoNumericMutualLabel(in: app)
   }

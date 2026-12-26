@@ -72,7 +72,7 @@ struct ProofDetailPresentation {
       )
       let windows = String(
         localized: "proofDetail.with.windows",
-        defaultValue: "^[\(windowCount) windows](inflect: true)",
+        defaultValue: "^[\(windowCount) intervals](inflect: true)",
         comment: "Number of observed time windows in this Proof's session aggregate."
       )
       withValue = String(
@@ -495,7 +495,7 @@ private struct RecordEvidenceLadder: View {
         Text("EVENT DATA").beidTextStyle(DS.Font.Library.labelMono10)
         evidence("JOIN ACTION", value: String(localized: "Joined"))
         evidence(
-          "EVENT WINDOWS ON THIS DEVICE",
+          "EVENT INTERVALS ON THIS DEVICE",
           value: sensing.availableRecordedWindowCount(forEventCode: code).map { String($0) } ?? String(localized: "NOT YET AVAILABLE")
         )
         evidence(

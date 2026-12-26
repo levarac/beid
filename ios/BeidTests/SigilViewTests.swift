@@ -672,7 +672,7 @@ final class SigilViewTests: XCTestCase {
     XCTAssertEqual(layout.windowCount, 7)
     XCTAssertEqual(
       SigilDrawing.accessibilitySummary(for: layout),
-      "2 mutual, 3 detected, window 7"
+      "2 mutual, 3 detected, interval count 7"
     )
   }
 
@@ -685,11 +685,11 @@ final class SigilViewTests: XCTestCase {
       )
       XCTAssertEqual(
         SigilDrawing.recordAccessibilitySummary(for: layout),
-        "Devices heard: 1. Window 3. Mutual check not available yet."
+        "Devices heard: 1. Intervals: 3. Mutual check not available yet."
       )
       XCTAssertEqual(
         SigilDrawing.accessibilitySummary(for: layout),
-        includesSyntheticMutual ? "1 mutual, 1 detected, window 3" : "0 mutual, 1 detected, window 3"
+        includesSyntheticMutual ? "1 mutual, 1 detected, interval count 3" : "0 mutual, 1 detected, interval count 3"
       )
     }
   }
@@ -728,7 +728,7 @@ final class SigilViewTests: XCTestCase {
     XCTAssertTrue(SigilDrawing.isAccessibilityHidden(for: failed))
     XCTAssertEqual(
       SigilDrawing.accessibilitySummary(for: failed),
-      "0 mutual, 0 detected, window 0"
+      "0 mutual, 0 detected, interval count 0"
     )
 
     let succeeded = BeidSharedKit.sigil.layoutSigil(

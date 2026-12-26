@@ -69,6 +69,7 @@ struct ObservationDetailPresentation {
 /// The native NavigationStack supplies its back control and pop gesture.
 struct ObservationDetailView: View {
   @EnvironmentObject private var coordinator: AppCoordinator
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let proof: Proof
   let sessionNumber: Int
   let aggregate: BeidSharedKit.aggregation.SessionAggregate?
@@ -159,7 +160,7 @@ struct ObservationDetailView: View {
 
   private func observedWindowsChart(_ presentation: ObservationDetailPresentation) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("PEERS PER OBSERVED WINDOW")
+      Text("PEERS PER OBSERVED INTERVAL")
         .beidTextStyle(DS.Font.Library.labelMono10)
         .foregroundStyle(DS.Color.textSecondary)
 
@@ -195,7 +196,7 @@ struct ObservationDetailView: View {
     presentation: ObservationDetailPresentation
   ) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.m) {
-      Text(String(localized: "record.selectedWindow", defaultValue: "WINDOW \(window.ordinal)"))
+      Text(String(localized: "record.selectedWindow", defaultValue: "INTERVAL \(window.ordinal)"))
         .beidTextStyle(DS.Font.Library.labelMono10)
       if let input = presentation.selectedSigilInput(
         storedInput: coordinator.sensingCoordinator.sigilInput(forProofId: proof.id),
@@ -204,10 +205,10 @@ struct ObservationDetailView: View {
         RecordSigilSlot(input: input, placement: .proofDetail, isDeviceRecord: true)
           .frame(maxWidth: .infinity)
       } else {
-        BeidEmptyState("Artwork is not available for this window.")
+        BeidEmptyState("Artwork is not available for this interval.")
       }
-      metricRow("DEVICES IN THIS WINDOW", value: window.peerCount)
-      unavailableRow("WINDOW DURATION")
+      metricRow("DEVICES IN THIS INTERVAL", value: window.peerCount)
+      unavailableRow("INTERVAL DURATION")
       unavailableRow("AVG SIGNAL")
     }
   }
@@ -233,9 +234,13 @@ struct ObservationDetailView: View {
   }
 
   private func unavailableRow(_ label: LocalizedStringKey) -> some View {
-    HStack {
+    let usesStack = dynamicTypeSize.isAccessibilitySize
+    let layout = usesStack
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+      : AnyLayout(HStackLayout())
+    return layout {
       Text(label).beidTextStyle(DS.Font.Library.labelMono10)
-      Spacer(minLength: DS.Space.s)
+      if !usesStack { Spacer(minLength: DS.Space.s) }
       Text("NOT YET AVAILABLE").beidTextStyle(DS.Font.Library.labelMono10)
     }
     .foregroundStyle(DS.Color.textSecondary)
@@ -254,13 +259,13 @@ struct ObservationDetailView: View {
     if window.gapBefore > 0 {
       return String(
         localized: "observationDetail.chart.windowAfterGap",
-        defaultValue: "Observed window \(window.ordinal); peer count \(window.peerCount); preceding unobserved window count \(window.gapBefore)",
+        defaultValue: "Observed interval \(window.ordinal); peer count \(window.peerCount); preceding unobserved interval count \(window.gapBefore)",
         comment: "VoiceOver description for a chart bar after a gap in the saved ENIN window indices. The gap means no observation was recorded, not zero peers measured."
       )
     }
     return String(
       localized: "observationDetail.chart.window",
-      defaultValue: "Observed window \(window.ordinal); peer count \(window.peerCount)",
+      defaultValue: "Observed interval \(window.ordinal); peer count \(window.peerCount)",
       comment: "VoiceOver description for one saved observation window. Peer count is distinct within this window, not an event-wide total or mutual confirmation."
     )
   }
@@ -273,7 +278,7 @@ struct ObservationDetailView: View {
         .padding(.bottom, DS.Space.s + DS.Space.xs)
       metricRow("DEVICES HEARD", value: presentation.deviceCount)
         .accessibilityIdentifier("observation-detail.peers")
-      metricRow("WINDOWS", value: presentation.windowCount)
+      metricRow("INTERVALS", value: presentation.windowCount)
         .accessibilityIdentifier("observation-detail.windows")
     }
   }
@@ -353,12 +358,12 @@ private struct SessionWindowReports: View {
         BeidEmptyState("Reports unavailable on this device")
       case .success(let reports):
         if let windowIndex {
-          Text("REPORTS FOR SELECTED WINDOW").beidTextStyle(DS.Font.Library.labelMono10)
+          Text("REPORTS FOR SELECTED INTERVAL").beidTextStyle(DS.Font.Library.labelMono10)
           let selected = WindowReportSelection.reports(reports, at: windowIndex) {
             sensing.observedWindowIndex(forWindowID: $0)
           }
           if selected.isEmpty {
-            BeidEmptyState("Report information is not available for this window.")
+            BeidEmptyState("Report information is not available for this interval.")
           }
           ForEach(selected, id: \.record.id) { report in
             ReportEvidenceSection(record: report.record, ordinal: report.ordinal, selected: selectedReportID == report.record.id)
@@ -370,7 +375,7 @@ private struct SessionWindowReports: View {
         }
         if !unknown.isEmpty {
           Text("OTHER STORED REPORTS").beidTextStyle(DS.Font.Library.labelMono10)
-          Text("The observation window is unavailable for these reports.").beidTextStyle(DS.Font.Library.body13)
+          Text("The observation interval is unavailable for these reports.").beidTextStyle(DS.Font.Library.body13)
           ForEach(unknown, id: \.record.id) { report in
             EventReportRow(
               ordinal: report.ordinal, record: report.record,

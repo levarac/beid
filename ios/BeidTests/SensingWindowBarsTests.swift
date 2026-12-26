@@ -94,19 +94,19 @@ final class SensingWindowBarsTests: XCTestCase {
     }
     XCTAssertEqual(
       summary([1, 2, 3, 4, 5, 6], first: 90, from: "10:05 AM"),
-      "Devices heard in each five-minute window, oldest first: 1, 2, 3, 4, 5, 6. "
-        + "The last number is the current window. The chart starts at 10:05 AM."
+      "Devices heard in each five-minute interval, oldest first: 1, 2, 3, 4, 5, 6. "
+        + "The last number is the current interval. The chart starts at 10:05 AM."
     )
     // Three slots from before the session are left out. A silent window and
     // the current one are read as zero.
     XCTAssertEqual(
       summary([nil, nil, nil, 4, nil, nil], first: 98),
-      "Devices heard in each five-minute window, oldest first: 4, 0, 0. The last number is the current window."
+      "Devices heard in each five-minute interval, oldest first: 4, 0, 0. The last number is the current interval."
     )
     XCTAssertEqual(
       summary([nil, nil, nil, nil, 2, 3], first: 99, ended: true, from: "10:05 AM", to: "10:30 AM"),
-      "Devices heard in each five-minute window, oldest first: 2, 3. "
-        + "The last number is the last window of the session. "
+      "Devices heard in each five-minute interval, oldest first: 2, 3. "
+        + "The last number is the last interval of the session. "
         + "The chart starts at 10:05 AM. The chart ends at 10:30 AM."
     )
     XCTAssertNil(summary([nil, nil, nil, nil, nil, nil], first: nil))
