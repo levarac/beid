@@ -3,6 +3,7 @@ package org.levarac.beid.sensing
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
+import org.levarac.barnard.BarnardEventDefinitionV1
 import org.levarac.parallax.registry.EventJoinMode
 
 /**
@@ -188,6 +189,28 @@ internal class FakeNearbyEventRegistry : NearbyEventRegistry {
     fun completeDefinition(result: NearbyEventDefinitionVerification) {
         requireNotNull(definitionCompletion) { "no definition read was started" }(result)
     }
+}
+
+/** Records an envelope heard directly from the organizer, for tests that are not about relay. */
+internal fun NearbyEventDiscoverySession.recordRadioSelfVerifiedEnvelope(
+    peripheralId: String,
+    eventDisplayName: String,
+    eventCodeHash: ByteArray,
+    rawContainer: ByteArray,
+    verifiedEventIdHex: String? = null,
+    registryAgreement: (BarnardEventDefinitionV1) -> Boolean,
+) {
+    recordRadioSelfVerifiedEnvelope(
+        peripheralId = peripheralId,
+        eventDisplayName = eventDisplayName,
+        eventCodeHash = eventCodeHash,
+        rawContainer = rawContainer,
+        relayHopCount = 0,
+        relayExpiresAtEnin = 10L,
+        eninSeconds = 300,
+        verifiedEventIdHex = verifiedEventIdHex,
+        registryAgreement = registryAgreement,
+    )
 }
 
 internal fun String.fixtureHexBytes(): ByteArray =

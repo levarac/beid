@@ -185,6 +185,7 @@ final class SensingArrivalSessionTests: XCTestCase {
     _ = Discovery.recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
       store: store, peripheralId: "peripheral-a", eventDisplayName: "Community night",
       eventCodeHashHex: hashHex, rawContainerHex: "0300000411223344",
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       agreesWithRegistry: false, additionalNamesOmitted: false, additionalEventsOmitted: false,
       observedAtEpochMillis: now * 1_000)
     let attempt = try XCTUnwrap(Discovery.beginNearbyEventRegistryResolutionFromHex(

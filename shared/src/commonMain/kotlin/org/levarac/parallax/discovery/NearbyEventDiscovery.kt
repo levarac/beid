@@ -1,5 +1,6 @@
 package org.levarac.parallax.discovery
 
+import org.levarac.beid.shared.event.participantRelayEndEpochMillis
 import org.levarac.parallax.registry.EventJoinMode
 import org.levarac.parallax.registry.eventCodeHashForOpenEventV1
 
@@ -22,6 +23,12 @@ private val REGISTRY_RETRY_BACKOFF_MILLIS: LongArray = longArrayOf(5_000L, 30_00
 private const val STEADY_REGISTRY_RETRY_INTERVAL_MILLIS: Long = 120_000L
 private const val EVENT_CODE_HASH_BYTES: Int = 8
 private const val MAX_LIVE_SOURCE_COUNT: Int = 256
+
+/** Distinct envelopes remembered per source, so that one peripheral cannot grow the store. */
+private const val MAX_ENVELOPES_PER_SOURCE: Int = 8
+
+/** The part of a B005 v2 container that is not signed: the hop count is in it. */
+private const val DELIVERY_HEADER_BYTES: Int = 4
 
 /** A B005 hint is useful for discovery, but is not authenticated event identity. */
 public enum class NearbyEventTrustStatus {
@@ -69,10 +76,10 @@ public enum class NearbyEventRegistryResolutionResult {
  *   authenticated registry read agreed with the envelope through barnard's
  *   pure `registryAgreement`. The SDK never assigns it.
  *
- * The state is monotonically raised within one discovery session and is
- * cleared with the rest of the session by TTL expiry or reset: a later
- * observation, including a hostile one, can never lower a tier already
- * established for a hash.
+ * A later observation cannot lower a verified tier while an envelope that
+ * has not disagreed with the registry remains. Recheck the tier on expiry or
+ * disagreement. Only v1 hints support [UNVERIFIED], and envelopes that all
+ * disagreed support only [RADIO_SELF_VERIFIED].
  *
  * ## Which gate applies to which candidate
  *
@@ -413,13 +420,66 @@ internal class MutableSourceRecord(
     census: ByteArray?,
     var firstSeenAtEpochMillis: Long,
     var lastSeenAtEpochMillis: Long,
+    /** Last v1 hint or direct envelope, or null when every observation was relayed. */
+    var lastUnrelayedAtEpochMillis: Long?,
 ) {
+    /** Distinct signed envelopes this source delivered that have not ended. */
+    val envelopes: MutableList<HeardEnvelope> = mutableListOf()
+
     private var censusBytes: ByteArray? = census?.copyOf()
+
+    /** The observation whose age decides when this source is no longer heard. */
+    val ttlAnchorEpochMillis: Long?
+        get() = if (envelopes.any { it.relayEndsAtEpochMillis != null }) {
+            lastSeenAtEpochMillis
+        } else {
+            lastUnrelayedAtEpochMillis
+        }
+
+    /**
+     * Remembers [envelope], or updates the entry for the same signed bytes.
+     * Returns whether that changed what this source stands on.
+     */
+    fun hear(envelope: HeardEnvelope): Boolean {
+        val known = envelopes.firstOrNull { it.hasSameSignedBytesAs(envelope.container) }
+        if (known != null) {
+            envelopes.remove(known)
+            envelope.heardDirectly = envelope.heardDirectly || known.heardDirectly
+            envelope.relayEndsAtEpochMillis = envelope.relayEndsAtEpochMillis ?: known.relayEndsAtEpochMillis
+        } else if (envelopes.size >= MAX_ENVELOPES_PER_SOURCE) {
+            envelopes.remove(envelopes.firstOrNull { it.disagreesWithRegistry } ?: envelopes.first())
+        }
+        envelopes.add(envelope)
+        return known == null || known.relayEndsAtEpochMillis != envelope.relayEndsAtEpochMillis
+    }
 
     fun censusCopy(): ByteArray? = censusBytes?.copyOf()
 
     fun replaceCensus(census: ByteArray?) {
         censusBytes = census?.copyOf()
+    }
+}
+
+/** One signed envelope as one source delivered it, directly, relayed or both. */
+internal class HeardEnvelope(
+    val container: ByteArray,
+    val eventDisplayName: String,
+    val heardAtEpochMillis: Long,
+    var heardDirectly: Boolean,
+    /** End of the signed relay period, or null when no relayed copy is still in it. */
+    var relayEndsAtEpochMillis: Long?,
+    /**
+     * True only after a comparison with the registered definition failed. An
+     * envelope heard before the registry answered can stay uncompared, because
+     * the host compares only the newest one then, and that is not a failure.
+     */
+    var disagreesWithRegistry: Boolean,
+) {
+    /** Compares what the signature covers. Every hop changes only the header. */
+    fun hasSameSignedBytesAs(other: ByteArray): Boolean {
+        if (container.size != other.size) return false
+        val start = if (container.size > DELIVERY_HEADER_BYTES) DELIVERY_HEADER_BYTES else 0
+        return (start until container.size).all { container[it] == other[it] }
     }
 }
 
@@ -449,6 +509,8 @@ public fun recordNearbyEventHint(
     eventCodeHash = eventCodeHash,
     census = census,
     censusProvided = true,
+    envelope = null,
+    agreesWithRegistry = false,
     additionalNamesOmitted = additionalNamesOmitted,
     additionalEventsOmitted = additionalEventsOmitted,
     observedAtEpochMillis = observedAtEpochMillis,
@@ -459,10 +521,9 @@ public fun recordNearbyEventHint(
  *
  * The host does not decode the container: barnard has already verified the
  * signature and the self-consistency of `eventId`, and these are the fields it
- * parsed out. Source bookkeeping is identical to [recordNearbyEventHint] --
- * the same TTL, eviction, omission and identity rules apply -- and the only
- * added effect is raising this hash's [NearbyEventReceiverState] to
- * [NearbyEventReceiverState.RADIO_SELF_VERIFIED].
+ * parsed out. The same TTL, eviction, omission and identity rules apply as
+ * for [recordNearbyEventHint]. A signed envelope also contributes to the
+ * receiver tier and a relayed copy has its own exclusive deadline.
  *
  * A v2 envelope carries no census, so this never clears a census a v1 hint
  * already recorded for the same source.
@@ -486,6 +547,12 @@ public fun recordNearbyEventHint(
  * is worse than one relaying nothing: the candidate would claim to hold bytes
  * it does not have. Such a call is counted as a drop, exactly as a
  * verification failure is.
+ *
+ * [relayHopCount], [relayExpiresAtEnin] and [eninSeconds] are the values
+ * Barnard parsed from this envelope. A relayed copy stops counting when its
+ * signed relay period ends, and one that arrives after that is not recorded.
+ * One whose period cannot be computed is counted as a drop. Hop zero is the
+ * organizer's own broadcast, which the relay period does not limit here.
  */
 public fun recordNearbyEventRadioSelfVerifiedEnvelope(
     store: NearbyEventDiscoveryStore,
@@ -493,12 +560,22 @@ public fun recordNearbyEventRadioSelfVerifiedEnvelope(
     eventDisplayName: String,
     eventCodeHash: ByteArray,
     rawContainer: ByteArray,
+    relayHopCount: Int,
+    relayExpiresAtEnin: Long,
+    eninSeconds: Int,
     agreesWithRegistry: Boolean,
     additionalNamesOmitted: Boolean,
     additionalEventsOmitted: Boolean,
     observedAtEpochMillis: Long,
 ): NearbyEventDiscoveryUpdate {
     if (rawContainer.isEmpty()) return recordNearbyEventUnverifiedEnvelope(store)
+    var relayEndsAtEpochMillis: Long? = null
+    if (relayHopCount != 0) {
+        val endsAt = participantRelayEndEpochMillis(relayExpiresAtEnin, eninSeconds)
+            ?: return recordNearbyEventUnverifiedEnvelope(store)
+        if (observedAtEpochMillis >= endsAt) return refreshNearbyEventDiscovery(store, observedAtEpochMillis)
+        relayEndsAtEpochMillis = endsAt
+    }
     val update = recordObservation(
         store = store,
         peripheralId = peripheralId,
@@ -506,6 +583,15 @@ public fun recordNearbyEventRadioSelfVerifiedEnvelope(
         eventCodeHash = eventCodeHash,
         census = null,
         censusProvided = false,
+        envelope = HeardEnvelope(
+            container = rawContainer.copyOf(),
+            eventDisplayName = eventDisplayName,
+            heardAtEpochMillis = observedAtEpochMillis,
+            heardDirectly = relayEndsAtEpochMillis == null,
+            relayEndsAtEpochMillis = relayEndsAtEpochMillis,
+            disagreesWithRegistry = false,
+        ),
+        agreesWithRegistry = agreesWithRegistry,
         additionalNamesOmitted = additionalNamesOmitted,
         additionalEventsOmitted = additionalEventsOmitted,
         observedAtEpochMillis = observedAtEpochMillis,
@@ -513,6 +599,9 @@ public fun recordNearbyEventRadioSelfVerifiedEnvelope(
     if (!update.acceptedHint) return update
     val hash = EventHash(eventCodeHash)
     val raised = store.raiseReceiverState(hash, NearbyEventReceiverState.RADIO_SELF_VERIFIED)
+    // The disagreement can be news about an envelope the tier still stood on:
+    // one heard before the registry answered is compared only when heard again.
+    val lowered = !agreesWithRegistry && lowerTierToWhatIsLeft(store, hash)
     // Below REGISTRY_VERIFIED the newest container simply wins: spec 134
     // elects by hop among what a device can currently observe, so the freshest
     // bytes are what a relay decision should be made from, and an older copy
@@ -521,8 +610,9 @@ public fun recordNearbyEventRadioSelfVerifiedEnvelope(
     // At REGISTRY_VERIFIED that rule would be a hole. Barnard's radio
     // self-check is satisfied by any envelope that is internally consistent,
     // including one carrying a different key set for the same event-code hash.
-    // Such an envelope cannot lower the tier and its disagreement is dropped
-    // by `promoteToRegistryVerified`'s tier guard, so under a newest-wins rule
+    // Such an envelope cannot lower the tier while another one supports it,
+    // and its disagreement is dropped by `promoteToRegistryVerified`'s tier
+    // guard, so under a newest-wins rule
     // it would quietly replace the retained bytes and leave a candidate
     // reading REGISTRY_VERIFIED while holding bytes no registry read ever
     // vouched for -- the exact bytes a spec 134 relay re-sends. So once the
@@ -545,7 +635,7 @@ public fun recordNearbyEventRadioSelfVerifiedEnvelope(
     // is the shared one: no promotion without a registry read that already
     // published REGISTERED_VIA_OPERATOR_LOOKUP for this hash.
     val promoted = store.promoteToRegistryVerified(hash, agreesWithRegistry)
-    if (!raised && !containerChanged && !promoted) return update
+    if (!raised && !lowered && !containerChanged && !promoted) return update
     return NearbyEventDiscoveryUpdate(
         acceptedHint = true,
         changed = true,
@@ -589,16 +679,14 @@ public fun recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
     eventDisplayName: String,
     eventCodeHashHex: String,
     rawContainerHex: String,
+    relayHopCount: Int,
+    relayExpiresAtEnin: Long,
+    eninSeconds: Int,
     agreesWithRegistry: Boolean,
     additionalNamesOmitted: Boolean,
     additionalEventsOmitted: Boolean,
     observedAtEpochMillis: Long,
 ): NearbyEventDiscoveryUpdate {
-    // A container that does not survive the hex boundary is rejected and
-    // counted, for the same reason a verification failure is: it is the only
-    // trace the envelope can leave. An empty result is rejected one layer
-    // down, in the byte-taking entry, so a host calling that directly
-    // inherits the same rule.
     val eventCodeHash = runCatching { eventCodeHashHex.decodeHexBytes() }.getOrNull()
     val rawContainer = runCatching { rawContainerHex.decodeHexBytes() }.getOrNull()
     if (eventCodeHash == null || rawContainer == null) {
@@ -610,6 +698,9 @@ public fun recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
         eventDisplayName = eventDisplayName,
         eventCodeHash = eventCodeHash,
         rawContainer = rawContainer,
+        relayHopCount = relayHopCount,
+        relayExpiresAtEnin = relayExpiresAtEnin,
+        eninSeconds = eninSeconds,
         agreesWithRegistry = agreesWithRegistry,
         additionalNamesOmitted = additionalNamesOmitted,
         additionalEventsOmitted = additionalEventsOmitted,
@@ -644,7 +735,8 @@ public fun applyNearbyEventRegistryAgreementFromHex(
     if (bytes == null || bytes.size != EVENT_CODE_HASH_BYTES) {
         return NearbyEventDiscoveryUpdate(false, false, store.snapshot)
     }
-    val changed = store.promoteToRegistryVerified(EventHash(bytes), agrees)
+    val hash = EventHash(bytes)
+    val changed = store.applyRegistryVerdict(hash, agrees)
     return NearbyEventDiscoveryUpdate(false, changed, store.snapshot)
 }
 
@@ -669,6 +761,36 @@ internal fun NearbyEventDiscoveryStore.promoteToRegistryVerified(
     return raiseReceiverState(hash, NearbyEventReceiverState.REGISTRY_VERIFIED)
 }
 
+private fun NearbyEventDiscoveryStore.isRegistered(hash: EventHash): Boolean =
+    registry[hash]?.status == NearbyEventRegistryStatus.REGISTERED_VIA_OPERATOR_LOOKUP
+
+/**
+ * A pending lookup compares the last envelope the host retained. Its source
+ * may have expired while a different announcement kept the event visible.
+ * Only a live copy of those signed bytes can establish verification.
+ */
+private fun NearbyEventDiscoveryStore.applyRegistryVerdict(hash: EventHash, agrees: Boolean): Boolean {
+    if (!isRegistered(hash)) return false
+    if (receiverStates[hash] != NearbyEventReceiverState.RADIO_SELF_VERIFIED) return false
+    val compared = rawEnvelopeContainers[hash] ?: return false
+    if (!markCopies(hash, compared, agrees)) return false
+    return promoteToRegistryVerified(hash, agrees)
+}
+
+/** Applies one comparison to every delivery of the same signed bytes. Returns whether any remain. */
+private fun NearbyEventDiscoveryStore.markCopies(hash: EventHash, compared: ByteArray, agrees: Boolean): Boolean {
+    var found = false
+    for (source in sources.values) {
+        if (source.eventHash != hash) continue
+        for (envelope in source.envelopes) {
+            if (!envelope.hasSameSignedBytesAs(compared)) continue
+            envelope.disagreesWithRegistry = !agrees
+            found = true
+        }
+    }
+    return found
+}
+
 private fun recordObservation(
     store: NearbyEventDiscoveryStore,
     peripheralId: String,
@@ -676,6 +798,8 @@ private fun recordObservation(
     eventCodeHash: ByteArray,
     census: ByteArray?,
     censusProvided: Boolean,
+    envelope: HeardEnvelope?,
+    agreesWithRegistry: Boolean,
     additionalNamesOmitted: Boolean,
     additionalEventsOmitted: Boolean,
     observedAtEpochMillis: Long,
@@ -707,6 +831,7 @@ private fun recordObservation(
     val eventHash = EventHash(eventCodeHash)
     val key = SourceKey(eventHash, peripheralId)
     val existing = store.sources[key]
+    val relayed = envelope != null && !envelope.heardDirectly
     if (existing == null) {
         if (store.sources.size >= MAX_LIVE_SOURCE_COUNT) {
             val evicted = store.sources.values.minWithOrNull(sourceEvictionComparator)
@@ -722,6 +847,7 @@ private fun recordObservation(
             census = census,
             firstSeenAtEpochMillis = observedAtEpochMillis,
             lastSeenAtEpochMillis = observedAtEpochMillis,
+            lastUnrelayedAtEpochMillis = observedAtEpochMillis.takeIf { !relayed },
         )
         changed = true
     } else {
@@ -741,6 +867,16 @@ private fun recordObservation(
         if (observedAtEpochMillis > existing.lastSeenAtEpochMillis) {
             existing.lastSeenAtEpochMillis = observedAtEpochMillis
             changed = true
+        }
+        if (!relayed) {
+            existing.lastUnrelayedAtEpochMillis =
+                maxOf(existing.lastUnrelayedAtEpochMillis ?: observedAtEpochMillis, observedAtEpochMillis)
+        }
+    }
+    if (envelope != null) {
+        changed = store.sources.getValue(key).hear(envelope) || changed
+        if (store.isRegistered(eventHash)) {
+            store.markCopies(eventHash, envelope.container, agreesWithRegistry)
         }
     }
 
@@ -942,7 +1078,7 @@ public fun completeNearbyEventRegistryResolutionFromHex(
     }
     // Runs after `record.status` is final, and is a no-op unless a
     // radio-self-verified envelope for this same hash is already on record.
-    store.promoteToRegistryVerified(hash, envelopeAgreesWithRegistry)
+    store.applyRegistryVerdict(hash, envelopeAgreesWithRegistry)
     return NearbyEventDiscoveryUpdate(false, true, store.snapshot)
 }
 
@@ -990,7 +1126,10 @@ private fun String?.decodeEventIdHexOrNull(): ByteArray? {
     return runCatching { value.removePrefix("0x").decodeHexBytes() }.getOrNull()
 }
 
-/** Expires sources and omission facts at the exact 300,000 ms boundary. */
+/**
+ * Expires sources and omission facts at the exact 300,000 ms boundary, and
+ * relayed envelopes at the end of their signed relay period.
+ */
 public fun refreshNearbyEventDiscovery(
     store: NearbyEventDiscoveryStore,
     nowEpochMillis: Long,
@@ -1068,9 +1207,11 @@ private fun updateOmissionFacts(
 }
 
 private fun expireAt(store: NearbyEventDiscoveryStore, nowEpochMillis: Long): Boolean {
-    var changed = false
+    val hashesThatLostASource = endRelayPeriods(store, nowEpochMillis).toMutableSet()
     val expiredKeys = store.sources
-        .filterValues { source -> hasExpired(source.lastSeenAtEpochMillis, nowEpochMillis) }
+        .filterValues { source ->
+            source.ttlAnchorEpochMillis?.let { anchor -> hasExpired(anchor, nowEpochMillis) } ?: true
+        }
         .keys
     if (expiredKeys.isNotEmpty()) {
         expiredKeys.forEach(store.sources::remove)
@@ -1079,8 +1220,10 @@ private fun expireAt(store: NearbyEventDiscoveryStore, nowEpochMillis: Long): Bo
         store.receiverStates.keys.retainAll(liveHashes)
         store.rawEnvelopeContainers.keys.retainAll(liveHashes)
         store.rawEnvelopeNames.keys.retainAll(liveHashes)
-        changed = true
+        expiredKeys.mapTo(hashesThatLostASource) { it.eventHash }
     }
+    hashesThatLostASource.forEach { hash -> lowerTierToWhatIsLeft(store, hash) }
+    var changed = hashesThatLostASource.isNotEmpty()
 
     val namesObservedAt = store.additionalNamesOmittedAtEpochMillis
     if (namesObservedAt != null && hasExpired(namesObservedAt, nowEpochMillis)) {
@@ -1093,6 +1236,53 @@ private fun expireAt(store: NearbyEventDiscoveryStore, nowEpochMillis: Long): Bo
         changed = true
     }
     return changed
+}
+
+/**
+ * Stops counting relayed envelopes whose signed relay period has ended, and
+ * returns the hashes they belong to. A source that was heard in no other way
+ * is left without a TTL anchor, which removes it.
+ */
+private fun endRelayPeriods(store: NearbyEventDiscoveryStore, nowEpochMillis: Long): Set<EventHash> {
+    val hashes = mutableSetOf<EventHash>()
+    store.sources.values.forEach { source ->
+        source.envelopes.forEach { envelope ->
+            val endsAt = envelope.relayEndsAtEpochMillis
+            if (endsAt != null && nowEpochMillis >= endsAt) {
+                envelope.relayEndsAtEpochMillis = null
+                hashes.add(source.eventHash)
+            }
+        }
+        source.envelopes.removeAll { !it.heardDirectly && it.relayEndsAtEpochMillis == null }
+    }
+    return hashes
+}
+
+/**
+ * Makes a hash's tier stand on the sources that are left. A v1 hint supports
+ * no tier, and an envelope that disagreed with the registry supports only
+ * [NearbyEventReceiverState.RADIO_SELF_VERIFIED]. Returns whether an
+ * established [NearbyEventReceiverState.REGISTRY_VERIFIED] was lowered to that.
+ *
+ * Runs when time ended something and when an envelope disagreed. Eviction at
+ * [MAX_LIVE_SOURCE_COUNT] does not run it: it keeps the tier with the registry
+ * evidence on purpose (beid#523).
+ */
+private fun lowerTierToWhatIsLeft(store: NearbyEventDiscoveryStore, hash: EventHash): Boolean {
+    val left = store.sources.values.filter { it.eventHash == hash }.flatMap { it.envelopes }
+    val newest = left.maxByOrNull { it.heardAtEpochMillis }
+    if (newest == null) {
+        store.receiverStates.remove(hash)
+        store.rawEnvelopeContainers.remove(hash)
+        store.rawEnvelopeNames.remove(hash)
+        return false
+    }
+    if (store.receiverStates[hash] != NearbyEventReceiverState.REGISTRY_VERIFIED) return false
+    if (left.any { !it.disagreesWithRegistry }) return false
+    store.receiverStates[hash] = NearbyEventReceiverState.RADIO_SELF_VERIFIED
+    store.rawEnvelopeContainers[hash] = newest.container.copyOf()
+    store.rawEnvelopeNames[hash] = newest.eventDisplayName
+    return true
 }
 
 private fun hasExpired(observedAtEpochMillis: Long, nowEpochMillis: Long): Boolean =
@@ -1137,7 +1327,10 @@ private fun NearbyEventDiscoveryStore.buildSnapshot(): NearbyEventCandidates {
         }
 
     val expiryTimes = buildList {
-        sources.values.forEach { source -> add(expiryAt(source.lastSeenAtEpochMillis)) }
+        sources.values.forEach { source ->
+            source.ttlAnchorEpochMillis?.let { anchor -> add(expiryAt(anchor)) }
+            source.envelopes.forEach { envelope -> envelope.relayEndsAtEpochMillis?.let { endsAt -> add(endsAt) } }
+        }
         additionalNamesOmittedAtEpochMillis?.let { observedAt -> add(expiryAt(observedAt)) }
         additionalEventsOmittedAtEpochMillis?.let { observedAt -> add(expiryAt(observedAt)) }
     }
