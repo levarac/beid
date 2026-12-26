@@ -2,6 +2,7 @@ package org.levarac.beid.sensing
 
 import java.io.File
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -24,8 +25,10 @@ import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.persistence.SessionAggregateSnapshotStore
 import org.levarac.beid.persistence.SessionCheckpointStore
+import org.levarac.beid.persistence.SigilPresenceStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
 import org.levarac.beid.persistence.withFolderSync
+import org.levarac.beid.shared.report.addWindowObservationDraftRpid
 import org.levarac.beid.shared.report.createWindowObservationDraft
 import org.levarac.beid.wireProofRecording
 
@@ -36,14 +39,17 @@ class EventJoinMainThreadTest {
         val directory = temporaryDirectory()
         val engine = FakeEventJoinEngine()
         val registry = FakeNearbyEventRegistry()
-        val live = coordinator(directory, engine, registry)
+        val live = coordinator(directory, engine, registry, signer())
         joinPromotedVectorEvent(live, engine, registry)
-        engine.emitDetection(7, "aa", "first")
-        engine.emitDetection(7, "bb", "second")
-        engine.emitDetection(7, "cc", "third")
+        val enin = NearbyEventPromotionFixture.ENIN
+        fun detect(index: Int) {
+            engine.emitDetection(enin, "01" + index.toString().repeat(32), "c0ffee0$index", "01" + "10".repeat(16))
+        }
+        (1..3).forEach(::detect)
         val id = assertNotNull(live.currentProofId)
         live.checkpointSession()
-        engine.emitDetection(8, "dd", "fourth")
+        detect(4)
+        val draft = assertNotNull(WindowObservationDraftStore(WindowObservationDraftStore.defaultFile(directory)).load())
         val images = mutableListOf(copyOfDisk(directory))
         withFolderSync({ folder ->
             if (folder == directory || folder.parentFile == directory) images += copyOfDisk(directory)
@@ -55,11 +61,12 @@ class EventJoinMainThreadTest {
             live.dispose()
             runCurrent()
         }
-        assertTrue(images.size >= 5, "backup, aggregate, self-proof and collection must all reach disk")
+        assertTrue(images.size >= 8, "backup, window, ledger, sigil, aggregate, self-proof and collection")
+        assertEquals(1, SigilPresenceStore(SigilPresenceStore.defaultFile(directory)).records.size)
         assertTrue(checkpoints(directory).proofIds().isEmpty())
         images += copyOfDisk(directory)
         images.forEachIndexed { index, image ->
-            val restored = coordinator(image)
+            val restored = coordinator(image, crypto = signer())
             restored.drainPendingSubmissionsOnForeground()
             runCurrent()
             val row = ProofRecordStore(ProofRecordStore.defaultFile(image)).records.single()
@@ -67,7 +74,9 @@ class EventJoinMainThreadTest {
             assertTrue(row.hasSelfProof)
             val proof = SelfProofRecordStore(SelfProofRecordStore.defaultFile(image)).records.single()
             assertEquals(id, proof.proofId)
-            assertEquals(if (index == 0) 7L else 8L, proof.eninEnd)
+            assertEquals(enin, proof.eninEnd)
+            val windows = image.resolve("canonical-observations-v1").listFiles().orEmpty().filter { it.extension == "cose" }
+            assertTrue(windows.single().name.startsWith(draft.windowId + "--"), "lost or duplicated window after write $index")
             val aggregate = SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(image))
             assertEquals(if (index == 0) 3 else 4, aggregate.snapshot(id)?.observationCount)
             assertTrue(checkpoints(image).proofIds().isEmpty())
@@ -78,10 +87,11 @@ class EventJoinMainThreadTest {
     @Test
     fun joinReturnsWhileRecoveryStillOwnsTheWindowAndStartsOnlyAfterwards() = runTest {
         val directory = temporaryDirectory()
-        val draft = assertNotNull(createWindowObservationDraft(
+        val empty = assertNotNull(createWindowObservationDraft(
             "00112233-4455-6677-8899-aabbccddeeff", 7, "event", "21".repeat(32),
-            "22".repeat(32), "ab".repeat(32), "01" + "10".repeat(15), "02" + "33".repeat(32),
+            "22".repeat(32), "ab".repeat(32), "01" + "10".repeat(16), "02" + "33".repeat(32),
         ).draft)
+        val draft = assertNotNull(addWindowObservationDraftRpid(empty, "01" + "11".repeat(16)).draft)
         WindowObservationDraftStore(WindowObservationDraftStore.defaultFile(directory)).persist(draft)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -105,20 +115,106 @@ class EventJoinMainThreadTest {
             assertEquals(1L, release.count, "joining waited for the recovery lock")
             assertEquals(0, engine.joinEventCalls)
             release.countDown()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (engine.joinEventCalls == 0 && System.nanoTime() < deadline) {
-                runCurrent()
-                Thread.sleep(5)
-            }
-            assertEquals(1, engine.joinEventCalls)
+            waitFor { engine.joinEventCalls == 1 }
             assertIs<EventJoinUiState.Sensing>(live.state.value)
             assertNull(live.currentProofId)
             val closed = ClosedUnsignedWindowStore(ClosedUnsignedWindowStore.defaultDirectory(directory))
-            assertEquals(draft.windowId, closed.loadAll().single().draft.windowId)
+            val recovered = closed.loadAll().single().draft
+            assertEquals(draft.windowId, recovered.windowId)
+            assertEquals(draft.observedRpidAt(0), recovered.observedRpidAt(0))
         } finally {
             release.countDown()
             watchdog.shutdownNow()
             live.dispose()
+        }
+    }
+
+    @Test
+    fun anotherJoinCanRecordWhileThePreviousProofIsSigningEvenAcrossProcessDeath() = runTest {
+        val directory = temporaryDirectory()
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val crypto = object : FakeSensingCryptography() {
+            override fun signSelfProof(
+                eventIdHash: ByteArray, eventSigningPublicKey: ByteArray, eninStart: Long, eninEnd: Long,
+            ): SensingRecoverableSignature? {
+                entered.countDown()
+                check(release.await(15, TimeUnit.SECONDS))
+                return super.signSelfProof(eventIdHash, eventSigningPublicKey, eninStart, eninEnd)
+            }
+        }
+        val live = coordinator(directory, engine, registry, crypto, Dispatchers.IO)
+        val watchdog = Executors.newSingleThreadScheduledExecutor()
+        try {
+            joinPromotedVectorEvent(live, engine, registry)
+            waitFor { engine.joinEventCalls == 1 }
+            engine.emitDetection(7, "aa", "first")
+            engine.emitDetection(7, "bb", "second")
+            engine.emitDetection(7, "cc", "third")
+            val old = assertNotNull(live.currentProofId)
+            watchdog.schedule({ release.countDown() }, 8, TimeUnit.SECONDS)
+            live.leaveEvent()
+            runCurrent()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val overlapping = coordinator(directory)
+            overlapping.drainPendingSubmissionsOnForeground()
+            runCurrent()
+            assertTrue(SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).records.isEmpty())
+            overlapping.dispose()
+            joinPromotedVectorEvent(live, engine, registry)
+            waitFor { engine.joinEventCalls == 2 }
+            assertNull(live.currentProofId)
+            engine.emitDetection(8, "dd", "fourth")
+            engine.emitDetection(8, "ee", "fifth")
+            engine.emitDetection(8, "ff", "sixth")
+            val next = assertNotNull(live.currentProofId)
+            assertTrue(next != old)
+            live.checkpointSession()
+            assertEquals(1L, release.count, "new recording had to wait for the previous signature")
+            val image = copyOfDisk(directory)
+            release.countDown()
+            waitFor { old !in ProcessSessionCheckpointProofs }
+            val proofs = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).records
+            assertEquals(old, proofs.single().proofId)
+            assertEquals(next, live.currentProofId)
+            assertEquals(listOf(next), checkpoints(directory).proofIds())
+            live.dispose()
+            waitFor { next !in ProcessSessionCheckpointProofs }
+
+            val restored = coordinator(image)
+            restored.drainPendingSubmissionsOnForeground()
+            runCurrent()
+            val recovered = SelfProofRecordStore(SelfProofRecordStore.defaultFile(image)).records
+            assertEquals(mapOf(old to 7L, next to 8L), recovered.associate { it.proofId to it.eninEnd })
+            val snapshots = SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(image))
+            for (id in listOf(old, next)) assertEquals(3, snapshots.snapshot(id)?.observationCount)
+            assertTrue(checkpoints(image).proofIds().isEmpty())
+            restored.dispose()
+        } finally {
+            release.countDown()
+            watchdog.shutdownNow()
+            live.dispose()
+        }
+    }
+
+    private fun TestScope.waitFor(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!condition() && System.nanoTime() < deadline) {
+            runCurrent()
+            Thread.sleep(5)
+        }
+        assertTrue(condition())
+    }
+
+    private fun signer() = object : FakeSensingCryptography(
+        eventSigningPublicKeyResult =
+            "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798".fixtureHexBytes(),
+    ) {
+        override fun signWindowReport(eventCode: String, bytes: ByteArray): SensingRecoverableSignature {
+            val (r, s) = TestSecp256k1.sign(MessageDigest.getInstance("SHA-256").digest(bytes), 1)
+            return SensingRecoverableSignature(r, s, 0)
         }
     }
 
@@ -141,6 +237,7 @@ class EventJoinMainThreadTest {
         selfProofRecordStore = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)),
         bindingRecordStore = BindingRecordStore(BindingRecordStore.defaultFile(directory)),
         ledgerFilesDir = directory,
+        sigilPresenceStore = SigilPresenceStore(SigilPresenceStore.defaultFile(directory)),
         checkpointDispatcher = dispatcher,
         checkpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
     ).also { wireProofRecording(it, ProofRecordingBridge(ProofRecordStore(ProofRecordStore.defaultFile(directory)))) }

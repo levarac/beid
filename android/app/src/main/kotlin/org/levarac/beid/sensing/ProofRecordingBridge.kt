@@ -44,7 +44,7 @@ class ProofRecordingBridge(
     internal val proofRecordStore: ProofRecordStore,
     private val now: () -> Instant = Instant::now,
 ) {
-    private val writeWarnings = RecordWriteWarnings()
+    private var writeWarnings = RecordWriteWarnings()
 
     /** The session's record while its first save has not succeeded. */
     private var unsavedRecord: ProofRecord? = null
@@ -72,6 +72,19 @@ class ProofRecordingBridge(
     @Synchronized
     fun onPeersVerifiedChanged(proofId: UUID, peersVerified: Int) {
         savePeersVerified(proofId, peersVerified)
+    }
+
+    /** Move any retry and its warning budget out of the next recording's way. */
+    @Synchronized
+    internal fun detachEndingSession(): ProofRecordingBridge {
+        val ending = ProofRecordingBridge(proofRecordStore, now)
+        ending.unsavedRecord = unsavedRecord
+        ending.unsavedPeersVerified = unsavedPeersVerified
+        ending.writeWarnings = writeWarnings
+        unsavedRecord = null
+        unsavedPeersVerified = null
+        writeWarnings = RecordWriteWarnings()
+        return ending
     }
 
     /** Tries once more to save what an earlier write could not, then forgets it either way. */

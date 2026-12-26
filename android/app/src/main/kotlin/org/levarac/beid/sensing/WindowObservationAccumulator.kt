@@ -150,13 +150,30 @@ internal class WindowObservationRuntime internal constructor(
     private val contextState: WindowObservationContextState,
     val reportSending: ReportSending,
 ) {
+    // Reused across Activity owners. No join or new draft can overtake
+    // relaunch recovery or a previous session's close.
+    val transitions = SessionWorkQueue()
+
     fun updateContext(context: WindowObservationContext?) {
         contextState.value = context
     }
 
+    // Only the transition queue touches this. Even a rejoin of the same
+    // event must not append to a window that failed to close.
+    private var pendingCloseTime: Long? = null
+
+    fun closeAt(time: Long): Boolean {
+        pendingCloseTime = time
+        if (!accumulator.close(time)) return false
+        pendingCloseTime = null
+        return true
+    }
+
     /** Called once per join. A window this closes still belongs to the session before it. */
-    fun beginEvent(eventCode: String): Boolean =
-        accumulator.beginEvent(eventCode).also { accumulator.beginWarningSession() }
+    fun beginEvent(eventCode: String): Boolean {
+        pendingCloseTime?.let { if (!closeAt(it)) return false }
+        return accumulator.beginEvent(eventCode).also { accumulator.beginWarningSession() }
+    }
 
     /**
      * Runs the relaunch recovery this runtime's storage is owed. Callers must
@@ -381,7 +398,7 @@ internal class WindowObservationAccumulator(
     private var draftStored = false
 
     /** The timer of the window being collected; `null` once it has run or the window is cleared. */
-    private var closingTimer: ClosingTimer? = null
+    @Volatile private var closingTimer: ClosingTimer? = null
 
     /** What became of the last submission, while the ledger could not store it. See [applySubmissionResult]. */
     private var unsavedSubmissionResult: ((UnsentWindowLedger) -> UnsentWindowLedgerTransition)? = null
@@ -501,7 +518,10 @@ internal class WindowObservationAccumulator(
         val scheduler = windowCloseScheduler ?: return
         val timer = ClosingTimer(windowEndEpochMillis, completedAtEpochMillis)
         closingTimer = timer
-        timer.cancel = scheduler.schedule(waitMillis(timer)) { onClosingTimer(timer) }
+        timer.cancel = scheduler.schedule(waitMillis(timer)) {
+            // A stale main-thread callback must not wait for the signer.
+            if (closingTimer === timer) onClosingTimer(timer)
+        }
     }
 
     private fun waitMillis(timer: ClosingTimer): Long =
@@ -509,6 +529,12 @@ internal class WindowObservationAccumulator(
 
     /** The clock counts whole milliseconds. Rounding gives back exactly the one it was read at. */
     private fun nowEpochMillis(): Long = (nowEpochSeconds() * 1_000.0).roundToLong()
+
+    /** Called by the detection thread before handing this session to the close worker. */
+    internal fun takeCloseTime(): Long {
+        cancelClosingTimer()
+        return windowObservedAtEpochSeconds(nowEpochSeconds())
+    }
 
     private fun cancelClosingTimer() {
         closingTimer?.cancel?.invoke()
@@ -542,9 +568,9 @@ internal class WindowObservationAccumulator(
      * this. A window also closes at the next ENIN and by [onClosingTimer].
      */
     @Synchronized
-    fun close(): Boolean {
+    fun close(observedAtEpochSeconds: Long? = null): Boolean {
         openCurrentWindowIfEligible()
-        return closeCurrentWindow()
+        return closeCurrentWindow(observedAtEpochSeconds)
     }
 
     /**
@@ -708,7 +734,7 @@ internal class WindowObservationAccumulator(
         false
     }
 
-    private fun closeCurrentWindow(): Boolean {
+    private fun closeCurrentWindow(closeTime: Long? = null): Boolean {
         val id = openedWindowId
         val closingEnin = enin
         if (id == null || closingEnin == null) {
@@ -730,7 +756,7 @@ internal class WindowObservationAccumulator(
         }
         // Read once. The window closed at this time, whenever it is signed,
         // and this time decides which definition signs it (beid#1150).
-        val observedAt = windowObservedAtEpochSeconds(nowEpochSeconds())
+        val observedAt = closeTime ?: windowObservedAtEpochSeconds(nowEpochSeconds())
         val definition = knownDefinition(closingContext.eventIdHex, observedAt, closingContext.eventDefinitionDigestHex)
         val prepared = preparedObservation(
             id = id,

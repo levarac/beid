@@ -174,6 +174,9 @@ internal class SessionCheckpointWriter(
 
 /** Shared by every writer touching the same checkpoint directory in this process. */
 internal class SessionCheckpointSerialization : StoreWriteSerialization {
+    // One finalizer at a time even across Activity replacement. No window
+    // admission waits here, and signing never holds the file lock.
+    val finalizers = SessionWorkQueue()
     private val writeLock = ReentrantLock()
     private val boundaryWaiters = AtomicInteger()
     private val boundaryFinished = writeLock.newCondition()
