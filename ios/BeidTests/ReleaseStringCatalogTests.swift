@@ -78,6 +78,9 @@ final class ReleaseStringCatalogTests: XCTestCase {
   func testSensingAndSavedPanelCopyIsInCatalog() throws {
     let strings = try catalog()
     let expected = [
+      "DEVICE HEARD": "DEVICE HEARD",
+      "TOTAL DEVICE HEARD": "TOTAL DEVICE HEARD",
+      "TOTAL DEVICES HEARD": "TOTAL DEVICES HEARD",
       "DEVICES HEARD": "DEVICES HEARD",
       "ELAPSED": "ELAPSED",
       "NOW": "NOW",
@@ -108,7 +111,7 @@ final class ReleaseStringCatalogTests: XCTestCase {
       "sensing.arrival.finished.title": "Record saved",
       "sensing.arrival.finished.body":
         "You don't need to watch the screen. Keep beid open to keep adding nearby devices.",
-      "sensing.arrival.done": "Done",
+      "sensing.arrival.done": "Keep sensing",
       "home.record-saved.title": "RECORD SAVED",
       "home.record-saved.body": "Still sensing. Keep beid open to keep adding nearby devices.",
       "home.record-saved.accessibility":

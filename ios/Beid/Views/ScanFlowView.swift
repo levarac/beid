@@ -14,7 +14,7 @@ struct ScanFlowView: View {
   // Latch eligibility for this navigation lifetime, including phase changes
   // and returning from About sensing. Only a later visit reads persistence.
   @State private var showsFirstTimeHint: Bool?
-  // This destination has its own scanRouteID. Done acknowledges the opening
+  // This destination has its own scanRouteID. Keep sensing acknowledges the opening
   // before the navigation controller finishes sliding this page away.
   @State private var displayedFinish = false
 
@@ -126,7 +126,7 @@ struct ScanFlowView: View {
     return showsArrival && sensing.arrival.isFinished
   }
 
-  /// Done leaves the screen. It does not stop sensing.
+  /// Keep sensing returns to Now without stopping the session.
   private var finishFooter: some View {
     BeidAdaptiveContent {
       BeidPrimaryButton("sensing.arrival.done") {

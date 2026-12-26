@@ -6,6 +6,17 @@ import XCTest
 @testable import Beid
 
 final class SensingPaneArrangementTests: XCTestCase {
+  func testDeviceLabelsAreSingularOnlyAtOne() {
+    for count in [0, 1, 2] {
+      let detail = SensingMetric.devicesHeard(count)
+      let home = SensingMetric.devicesHeard(count, total: true)
+      XCTAssertEqual(detail.value, String(count))
+      XCTAssertEqual(home.value, String(count))
+      XCTAssertEqual(String(localized: detail.label), count == 1 ? "DEVICE HEARD" : "DEVICES HEARD")
+      XCTAssertEqual(String(localized: home.label), count == 1 ? "TOTAL DEVICE HEARD" : "TOTAL DEVICES HEARD")
+    }
+  }
+
   // Default text size: a 240-point radar, a 16-point gap and a caption
   // wrapped to two 16-point lines.
   private let paneHeight: CGFloat = 240 + 16 + 2 * 16

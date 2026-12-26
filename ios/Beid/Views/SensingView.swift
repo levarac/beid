@@ -832,7 +832,7 @@ struct SensingSessionSurface: View {
       }
       Group {
         if showsRecordCreated {
-          Text("RECORD CREATED · ANYTHING MORE ADDS TO IT")
+          Text("home.record-saved.title")
             .beidTextStyle(labels.caption)
             .foregroundStyle(DS.Color.textSecondaryOnInk)
             .fixedSize(horizontal: false, vertical: true)
@@ -908,7 +908,7 @@ struct SensingSessionSurface: View {
   private func metrics(at now: Date, panelSize: SensingPanelSize, labels: SensingPanelLabels) -> some View {
     let elapsed = sensing.firstSightingAt.map { now.timeIntervalSince($0) } ?? 0
     let items = [
-      SensingMetric(value: String(sensing.devicesVerified), label: "DEVICES HEARD"),
+      SensingMetric.devicesHeard(sensing.devicesVerified),
       SensingMetric(value: ElapsedTimeFormat.minutesSeconds(elapsed), label: "ELAPSED")
     ]
     return SensingMetricsView(
@@ -1103,6 +1103,16 @@ struct SensingMetric: Identifiable {
   let value: String
   let label: LocalizedStringResource
   var id: String { label.key }
+
+  static func devicesHeard(_ count: Int, total: Bool = false) -> Self {
+    let label: LocalizedStringResource
+    if total {
+      label = count == 1 ? "TOTAL DEVICE HEARD" : "TOTAL DEVICES HEARD"
+    } else {
+      label = count == 1 ? "DEVICE HEARD" : "DEVICES HEARD"
+    }
+    return Self(value: String(count), label: label)
+  }
 }
 
 struct SensingMetricsView: View {

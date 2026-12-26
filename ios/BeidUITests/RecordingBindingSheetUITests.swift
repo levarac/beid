@@ -45,7 +45,9 @@ final class RecordingBindingSheetUITests: XCTestCase {
     XCTAssertEqual(app.buttons["scan.stop-sensing"].label, "Stop sensing")
     XCTAssertGreaterThanOrEqual(app.buttons["scan.stop-sensing"].frame.height, 44)
     XCTAssertFalse(app.staticTexts["MUTUAL"].exists)
-    XCTAssertTrue(app.staticTexts["DEVICES HEARD"].exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+      format: "label IN %@", ["DEVICE HEARD", "DEVICES HEARD"] as NSArray
+    )).firstMatch.exists)
     XCTAssertTrue(app.staticTexts["ELAPSED"].exists)
     XCTAssertFalse(app.descendants(matching: .any)["scan.sealed"].exists)
     app.buttons["scan.stop-sensing"].tap()
@@ -334,7 +336,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
     reachRecording()
     let detailMark = app.staticTexts["scan.record-created"]
     XCTAssertTrue(detailMark.waitForExistence(timeout: UITestWait.timeout))
-    XCTAssertEqual(detailMark.label, "RECORD CREATED · ANYTHING MORE ADDS TO IT")
+    XCTAssertEqual(detailMark.label, "RECORD SAVED")
     XCTAssertTrue(app.staticTexts[SensingVisualOracle.recordCreatedGuidanceTitle].exists)
 
     app.navigationBars.buttons.firstMatch.tap()
@@ -346,7 +348,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
     XCTAssertFalse(app.staticTexts["Stay nearby. Keep the app open."].exists)
   }
 
-  /// The opening ends on its own with the saved Record. Done returns to Now,
+  /// The opening ends on its own with the saved Record. Keep sensing returns to Now,
   /// where the same session is still sensing and can be stopped.
   func testOpeningEndsWithTheSavedRecordWhileSensingGoesOn() {
     joinOpeningFixture()
@@ -359,6 +361,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
 
     let done = app.buttons["scan.arrival.done"]
     done.assertHittable()
+    XCTAssertEqual(done.label, "Keep sensing")
     arrivalTitle("Record saved").assertExists()
     XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
     keepScreenshot("opening-record-saved")
@@ -374,7 +377,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
     let alert = app.alerts["Stop sensing?"]
     alert.assertExists()
     alert.buttons["Cancel"].tap()
-    // After Done the same screen shows the live details.
+    // After Keep sensing the same screen shows the live details.
     app.staticTexts["ELAPSED"].assertExists()
     app.buttons["scan.stop-sensing"].assertHittable()
     XCTAssertFalse(app.staticTexts["scan.arrival.title"].exists)
@@ -481,7 +484,9 @@ final class RecordingBindingSheetUITests: XCTestCase {
     app.staticTexts["BLUETOOTH OFF · SENSING PAUSED"].assertExists()
     XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", "SENSING")).firstMatch.exists)
     XCTAssertTrue(app.staticTexts["scan.record-created"].exists)
-    XCTAssertTrue(app.staticTexts["DEVICES HEARD"].exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+      format: "label IN %@", ["DEVICE HEARD", "DEVICES HEARD"] as NSArray
+    )).firstMatch.exists)
     app.navigationBars.buttons.firstMatch.tap()
     app.staticTexts["SENSING PAUSED"].assertExists()
     let saved = app.descendants(matching: .any).matching(NSPredicate(
@@ -571,7 +576,8 @@ enum SensingVisualOracle {
     let image = screenshot ?? XCUIScreen.main.screenshot()
     attach(image, named: "\(name)-initial-viewport", to: test)
     let window = app.windows.firstMatch.frame
-    let labels = ["DEVICES HEARD", "ELAPSED"]
+    let singular = expected.map { $0.heard == "1" } ?? app.staticTexts["DEVICE HEARD"].exists
+    let labels = [singular ? "DEVICE HEARD" : "DEVICES HEARD", "ELAPSED"]
     let scrolls = scrollViews(in: app, holding: labels[0], window: window).map(\.frame)
     let viewport = unobscuredRect(in: app, scrolls: scrolls, window: window)
     let texts = app.staticTexts.allElementsBoundByIndex

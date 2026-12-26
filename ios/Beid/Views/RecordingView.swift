@@ -228,7 +228,7 @@ struct SensingSealedView: View {
       snapshot.sealedAt.map { max(0, Int($0.timeIntervalSince(start))) }
     }
     var items = [
-      SensingMetric(value: String(snapshot.detectedDeviceCount), label: "DEVICES HEARD")
+      SensingMetric.devicesHeard(snapshot.detectedDeviceCount)
     ]
     if let elapsed {
       items.append(SensingMetric(value: ElapsedTimeFormat.minutesSeconds(TimeInterval(elapsed)), label: "ELAPSED"))

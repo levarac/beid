@@ -128,7 +128,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Done"
+            "value": "Keep sensing"
           }
         }
       }
@@ -4468,6 +4468,42 @@
         }
       }
     },
+    "DEVICE HEARD": {
+      "comment": "Session count label for one device.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DEVICE HEARD"
+          }
+        }
+      }
+    },
+    "TOTAL DEVICE HEARD": {
+      "comment": "Session count label for one device.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TOTAL DEVICE HEARD"
+          }
+        }
+      }
+    },
+    "TOTAL DEVICES HEARD": {
+      "comment": "Session count label for zero or several devices.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TOTAL DEVICES HEARD"
+          }
+        }
+      }
+    },
     "DEVICES HEARD": {
       "comment": "Number of nearby devices this device has observed, not a mutual count.",
       "localizations": {
@@ -4580,17 +4616,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Record created. Devices heard from now on are added to it."
-          }
-        }
-      }
-    },
-    "RECORD CREATED · ANYTHING MORE ADDS TO IT": {
-      "comment": "Sensing details, in the facts pane once this session's Record is stored. Text only; the claim stops at devices observing each other.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "RECORD CREATED · ANYTHING MORE ADDS TO IT"
           }
         }
       }

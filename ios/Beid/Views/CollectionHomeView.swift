@@ -628,7 +628,8 @@ private struct NowHomeView: View {
               metric(value: "\(recent)", label: "LAST 5 MINUTES")
             }
             if let total = activeTotalCount {
-              metric(value: "\(total)", label: "TOTAL DEVICES HEARD")
+              let heard = SensingMetric.devicesHeard(total, total: true)
+              metric(value: heard.value, label: heard.label)
             }
             metric(value: elapsedString(sensing.firstSightingAt.map {
               sensing.sensingPresentationNow(now).timeIntervalSince($0)
@@ -800,7 +801,7 @@ private struct NowHomeView: View {
     }
   }
 
-  private func metric(value: String, label: LocalizedStringKey) -> some View {
+  private func metric(value: String, label: LocalizedStringResource) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.xs) {
       Text(verbatim: value).beidTextStyle(DS.Font.Library.displayNumber40)
       Text(label).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(activePanelState.style.foreground)
