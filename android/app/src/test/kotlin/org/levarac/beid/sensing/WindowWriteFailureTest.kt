@@ -15,6 +15,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
@@ -38,6 +42,36 @@ import org.levarac.parallax.submission.storedObservationDefinition
  */
 class WindowWriteFailureTest {
     private val directory: File = Files.createTempDirectory("window-write-failure").toFile()
+    private val proofId = UUID.randomUUID()
+
+    private fun assertOutcomes(saved: List<String>, failed: List<String>) {
+        val file = directory.resolve("window-saves-v1/$proofId.json")
+        assertTrue(file.isFile, "the recording must retain its window counts after launch")
+        val row = Json.parseToJsonElement(file.readText()).jsonObject
+        assertEquals(saved, row.getValue("saved").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(failed, row.getValue("failed").jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    @Test
+    fun normalEndSavesOneWindowAndNoLoss() {
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+        assertTrue(accumulator.close())
+        assertTrue(accumulator.close())
+        assertOutcomes(listOf(FIRST_WINDOW), emptyList())
+    }
+
+    @Test
+    fun aSubmissionRecordFailureCountsOnceUntilItsDraftIsRecovered() {
+        val accumulator = accumulator()
+        submissionRecordWrites.failNext = 1
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+        assertTrue(accumulator.close())
+        assertOutcomes(emptyList(), listOf(FIRST_WINDOW))
+        relaunch()
+        assertOutcomes(listOf(FIRST_WINDOW), emptyList())
+    }
+
     private val ledgerFile = directory.resolve("ledger.snapshot")
     private val draftFile = directory.resolve("draft.snapshot")
     private val submissionRecordFile = directory.resolve("submission-records.json")
@@ -85,6 +119,7 @@ class WindowWriteFailureTest {
 
         accumulator.detect(NEXT_ENIN, PEER_TWO)
         assertTrue(accumulator.close())
+        assertOutcomes(listOf(NEXT_WINDOW), listOf(FIRST_WINDOW))
 
         assertOnlyTheNextWindowIsSaved()
         assertEquals(2L, ledgerRevision(), "only the next window was opened and closed")
@@ -99,6 +134,7 @@ class WindowWriteFailureTest {
         accumulator.detect(NEXT_ENIN, PEER_TWO)
         assertEquals(0, drainTriggers, "a window the ledger did not close has nothing to send")
         assertTrue(accumulator.close())
+        assertOutcomes(listOf(FIRST_WINDOW, NEXT_WINDOW), emptyList())
 
         assertEquals(listOf(FIRST_WINDOW, NEXT_WINDOW), savedWindows(), "the file already written stays")
         assertFalse(PEER_ONE in signer.signed.last(), "the next window must start without the failed one's people")
@@ -120,6 +156,7 @@ class WindowWriteFailureTest {
         observationWrites.failNext = 1
         accumulator.detect(NEXT_ENIN, PEER_TWO)
         assertTrue(accumulator.close())
+        assertOutcomes(listOf(NEXT_WINDOW), listOf(FIRST_WINDOW))
 
         assertOnlyTheNextWindowIsSaved()
         assertEquals(3L, ledgerRevision(), "the failed window's row must stay open")
@@ -478,7 +515,7 @@ class WindowWriteFailureTest {
     }
 
     private fun WindowObservationAccumulator.detect(enin: Long, peer: String) =
-        observe(enin, peer, REPORTER, recording = true)
+        observe(enin, peer, REPORTER, recording = true, proofId = proofId)
 
     private fun accumulator(
         eventCode: String = "event",
