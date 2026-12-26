@@ -1264,6 +1264,248 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertEqual(keychain.addCount + keychain.writeCount, 0)
   }
 
+  func testNewSigningKeyNoticeAppliesToBothPhoneAndTablet() {
+    XCTAssertEqual(
+      Bundle.main.localizedString(forKey: "sensing.newDeviceKey", value: nil, table: nil),
+      "You can still read your earlier Records. This device does not have the key that signed them. "
+        + "New Records are signed with a new key."
+    )
+  }
+
+  func testFirstSessionWithNoEarlierDataCreatesTheKeySilently() throws {
+    let directory = try makeDirectory()
+    let keychain = InMemoryDeviceSecretKeychain()
+    let coordinator = makeCoordinator(directory: directory, cryptography: noticeSigner(keychain, directory))
+    coordinator.useDemoEventMode = false
+    coordinator.startSensing(eventCode: "FIRST")
+    XCTAssertEqual(coordinator.phase, .sensing)
+    XCTAssertEqual(keychain.addCount, 1)
+    XCTAssertNil(coordinator.newDeviceKeyNoticeID)
+    XCTAssertNil(NewDeviceKeyNotice(directory: directory).pendingID)
+  }
+
+  func testEmptyFilesLeftByCleanupDoNotTriggerTheNotice() throws {
+    let directory = try makeDirectory()
+    try RecordSchemaEnvelope.encodeRecords([Proof]()).write(to: directory.appendingPathComponent("proofs.json"))
+    try Data("[]".utf8).write(to: directory.appendingPathComponent("report-submissions.pending.json"))
+    _ = try noticeSigner(InMemoryDeviceSecretKeychain(), directory).prepareSession()
+    XCTAssertNil(NewDeviceKeyNotice(directory: directory).pendingID)
+  }
+
+  func testNewKeyNoticeSurvivesRecordingAndRelaunchUntilClosedAndReturnsOnNextLoss() async throws {
+    let directory = try makeDirectory()
+    let parents = ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
+    XCTAssertTrue(parents.add(Proof(eventName: "Past", date: Date(), peersVerified: 1, eventCode: "PAST")))
+    let keychain = InMemoryDeviceSecretKeychain()
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    let eventID = String(repeating: "11", count: 32)
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(eventIdHex: eventID))
+    let first = makeCoordinator(
+      directory: directory, cryptography: noticeSigner(keychain, directory),
+      eventJoinControl: engine, eventJoinRegistry: registry, proofStore: parents
+    )
+    first.useDemoEventMode = false
+    first.startSensing(eventCode: "SESSION", eventIdHex: eventID)
+    let notice = try XCTUnwrap(first.newDeviceKeyNoticeID)
+    let joined = try await SubmissionTestWait.until { engine.joinedCodes == [eventID] }
+    XCTAssertTrue(joined)
+    for index in 0..<BeidConfig.eventConfirmThreshold {
+      first.handleDetection(
+        enin: 1, rpid: "01" + String(format: "%032x", index + 1),
+        detectedDisplayId: DetectionFixture.displayId(device: index),
+        reporterRpid: "01" + String(repeating: "bb", count: 16)
+      )
+    }
+    guard case .recording = first.phase else { return XCTFail("The notice must not delay recording") }
+    XCTAssertEqual(first.newDeviceKeyNoticeID, notice)
+    first.stopSensing()
+
+    func nextSession() -> SensingCoordinator {
+      let next = makeCoordinator(directory: directory, cryptography: noticeSigner(keychain, directory))
+      next.useDemoEventMode = false
+      next.startSensing(eventCode: "NEXT")
+      return next
+    }
+    let second = nextSession()
+    XCTAssertEqual(second.newDeviceKeyNoticeID, notice)
+    second.dismissNewDeviceKeyNotice()
+    XCTAssertNil(second.newDeviceKeyNoticeID)
+    XCTAssertEqual(second.phase, .sensing)
+    XCTAssertNil(nextSession().newDeviceKeyNoticeID)
+    XCTAssertEqual(keychain.addCount, 1)
+    keychain.storedData = nil
+    let replacement = try XCTUnwrap(nextSession().newDeviceKeyNoticeID)
+    XCTAssertNotEqual(replacement, notice)
+    XCTAssertEqual(keychain.addCount, 2)
+  }
+
+  func testRecoveryCreatesTheKeyBeforeTheFirstJoinAndPreservesBothNotices() throws {
+    let directory = try makeDirectory()
+    let keychain = InMemoryDeviceSecretKeychain()
+    let signer = noticeSigner(keychain, directory)
+    let store = ReportSubmissionStore(fileURL: directory.appendingPathComponent("report-submissions.json"))
+    _ = try seedCapture(in: store, publicKey: Data(repeating: 0, count: 33))
+    let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { false },
+      bundle: try enabledBundle(in: directory), eventSigningCryptography: signer,
+      definitionProvider: DelayedDeviceSecretDefinitionProvider(), store: store
+    ))
+    defer { runtime.stop() }
+    runtime.submitPending()
+    XCTAssertTrue(store.pendingCaptures.isEmpty)
+    XCTAssertEqual(runtime.eventSigningKeyFailure, .changed)
+    XCTAssertEqual(keychain.addCount, 1)
+
+    let next = makeCoordinator(
+      directory: directory, cryptography: noticeSigner(keychain, directory), reportSubmissionRuntime: runtime
+    )
+    next.useDemoEventMode = false
+    next.startSensing(eventCode: "NEXT")
+    XCTAssertNotNil(next.newDeviceKeyNoticeID)
+    next.dismissNewDeviceKeyNotice()
+    XCTAssertEqual(next.eventSigningKeyFailure, .changed)
+    XCTAssertEqual(keychain.addCount, 1)
+  }
+
+  func testUnreadableOrQuarantinedFilesCountEvenWhenNoRecordsCanBeLoaded() async throws {
+    for name in [
+      "proofs.json", "proofs.json.corrupt-1", "self-proof-checkpoint.json",
+      "self-proof-checkpoint.json.corrupt-1", "self-proof-checkpoint.sessions/\(UUID().uuidString).json",
+      "report-submissions.pending.json",
+    ] {
+      let directory = try makeDirectory()
+      let file = directory.appendingPathComponent(name)
+      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data("unreadable".utf8).write(to: file)
+      let keychain = InMemoryDeviceSecretKeychain()
+      let coordinator = SensingCoordinator(
+        loadingFromDirectory: directory, sensingCryptography: noticeSigner(keychain, directory),
+        eventJoinControl: SessionJoinControl(), proofStore: ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
+      )
+      coordinator.useDemoEventMode = false
+      coordinator.startSensing(eventCode: "FIRST")
+      await coordinator.waitForLedgerLoadToFinish()
+      XCTAssertEqual(coordinator.phase, .sensing, name)
+      XCTAssertNil(coordinator.joinRefusalReasonKey, name)
+      XCTAssertNotNil(coordinator.newDeviceKeyNoticeID, name)
+      XCTAssertEqual(keychain.addCount, 1)
+    }
+  }
+
+  func testNoticeSurvivesAReadBackFailureButAnExistingSecretIsNeverReplaced() throws {
+    let directory = try makeDirectory()
+    try Data("unreadable".utf8).write(to: directory.appendingPathComponent("report-submissions.pending.json"))
+    let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 1, count: 31))
+    XCTAssertThrowsError(_ = try noticeSigner(keychain, directory).prepareSession())
+    keychain.readResults = [.failure(errSecInteractionNotAllowed)]
+    XCTAssertThrowsError(_ = try noticeSigner(keychain, directory).prepareSession())
+    XCTAssertEqual(keychain.addCount, 0)
+    XCTAssertNil(NewDeviceKeyNotice(directory: directory).pendingID)
+    keychain.storedData = nil
+    keychain.readResults = [.notFound, .failure(errSecInteractionNotAllowed)]
+    XCTAssertThrowsError(_ = try noticeSigner(keychain, directory).prepareSession())
+    let next = makeCoordinator(directory: directory, cryptography: noticeSigner(keychain, directory))
+    next.useDemoEventMode = false
+    next.startSensing(eventCode: "NEXT")
+    XCTAssertNotNil(next.newDeviceKeyNoticeID)
+    XCTAssertEqual(keychain.addCount, 1)
+  }
+
+  func testFailedOrDuplicateAddDoesNotCreateANoticeOrEraseAPendingOne() throws {
+    let directory = try makeDirectory()
+    try Data("unreadable".utf8).write(to: directory.appendingPathComponent("proofs.json"))
+    for hasNotice in [false, true] {
+      if hasNotice { _ = try noticeSigner(InMemoryDeviceSecretKeychain(), directory).prepareSession() }
+      let original = NewDeviceKeyNotice(directory: directory).pendingID
+      XCTAssertEqual(original != nil, hasNotice)
+      let keychain = InMemoryDeviceSecretKeychain()
+      keychain.addStatus = errSecInteractionNotAllowed
+      XCTAssertThrowsError(_ = try noticeSigner(keychain, directory).prepareSession())
+      XCTAssertEqual(NewDeviceKeyNotice(directory: directory).pendingID, original)
+      keychain.itemAddedByAnotherWriter = Data(repeating: 0x42, count: 32)
+      _ = try noticeSigner(keychain, directory).prepareSession()
+      XCTAssertEqual(NewDeviceKeyNotice(directory: directory).pendingID, original)
+    }
+  }
+
+  func testOnlyTheCurrentNoticeCanBeDismissedAndItStaysOnThisDevice() throws {
+    let directory = try makeDirectory()
+    try Data("unreadable".utf8).write(to: directory.appendingPathComponent("proofs.json"))
+    let keychain = InMemoryDeviceSecretKeychain()
+    let original = noticeSigner(keychain, directory)
+    _ = try original.prepareSession()
+    let first = try XCTUnwrap(original.newDeviceKeyNotice?.pendingID)
+    keychain.storedData = nil
+    _ = try noticeSigner(keychain, directory).prepareSession()
+    let second = try XCTUnwrap(NewDeviceKeyNotice(directory: directory).pendingID)
+    XCTAssertNotEqual(first, second)
+    original.newDeviceKeyNotice?.dismiss(first)
+    XCTAssertEqual(NewDeviceKeyNotice(directory: directory).pendingID, second)
+    let marker = directory.appendingPathComponent("new-device-key-notice")
+    XCTAssertEqual(try marker.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+  }
+
+  func testMarkerWriteFailureStillAllowsSensingAndDismissal() throws {
+    let directory = try makeDirectory()
+    let blocked = directory.appendingPathComponent("new-device-key-notice")
+    try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+    try Data("unreadable".utf8).write(to: directory.appendingPathComponent("report-submissions.pending.json"))
+    let signer = noticeSigner(InMemoryDeviceSecretKeychain(), directory)
+    let coordinator = makeCoordinator(directory: directory, cryptography: signer)
+    coordinator.useDemoEventMode = false
+    coordinator.startSensing(eventCode: "FIRST")
+    XCTAssertEqual(coordinator.phase, .sensing)
+    XCTAssertNotNil(coordinator.newDeviceKeyNoticeID)
+    coordinator.dismissNewDeviceKeyNotice()
+    XCTAssertNil(signer.newDeviceKeyNotice?.pendingID)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: blocked.path))
+  }
+
+  private func noticeSigner(_ keychain: InMemoryDeviceSecretKeychain, _ directory: URL) -> BarnardSensingCryptography {
+    BarnardSensingCryptography(
+      ownerKeyProvider: OwnerKeyProvider(keyStorage: SessionOwnerKeyStorage()),
+      deviceSecretStore: DeviceSecretKeychainStore(keychain: keychain, notice: NewDeviceKeyNotice(directory: directory))
+    )
+  }
+
+  func testRestoredKeyDuringDefinitionLookupPreventsSigningAnEarlierWindow() async throws {
+    let directory = try makeDirectory()
+    let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))
+    let cryptography = makeCryptography(keychain)
+    let publicKey = try cryptography.eventSigningPublicKey(eventCode: "PREVIOUS")
+    let store = ReportSubmissionStore(fileURL: directory.appendingPathComponent("submissions.json"))
+    let capture = try seedCapture(in: store, publicKey: publicKey)
+    let provider = DelayedDeviceSecretDefinitionProvider()
+    let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { false },
+      bundle: try enabledBundle(in: directory), eventSigningCryptography: cryptography,
+      definitionProvider: provider, store: store
+    ))
+    defer { runtime.stop() }
+    let configuration = try XCTUnwrap(ExportedKotlinPackages.org.levarac.parallax.submission
+      .createSubmissionOperatorConfiguration(
+        endpoint: "https://operator.example",
+        receiptPublicKeyHex: "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+        eventIdHex: capture.eventIdHex, eventDefinitionDigestHex: String(repeating: "22", count: 32),
+        validFrom: 0, validUntil: 4_102_444_800, allowInsecureLoopbackForTests: false
+      ))
+
+    runtime.submitPending()
+    keychain.storedData = Data(repeating: 0x42, count: 32)
+    try XCTUnwrap(provider.completion)(VerifiedSubmissionDefinition(configuration: configuration), nil)
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      !runtime.isResolvingDefinitionsForTesting
+    }
+
+    XCTAssertTrue(settled)
+    XCTAssertTrue(store.records.isEmpty)
+    XCTAssertTrue(store.pendingCaptures.isEmpty)
+    XCTAssertEqual(store.exclusions.map(\.id), [capture.id])
+    XCTAssertEqual(runtime.eventSigningKeyFailure, .changed)
+  }
+
   func testRelaunchPendingCaptureWithMatchingKeySignsWithTheCapturedKey() async throws {
     let directory = try makeDirectory()
     let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x31, count: 32))

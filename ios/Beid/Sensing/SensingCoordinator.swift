@@ -310,6 +310,7 @@ final class SensingCoordinator: ObservableObject {
     didSet {
       guard phase == .idle else { return }
       endArrival()
+      newDeviceKeyNoticeID = nil
       firstUploadNoticeDeferredForSession = false
       let shouldStopHomeDiscovery = stopHomeStandbyDiscoveryOnIdle == true
       stopHomeStandbyDiscoveryOnIdle = nil
@@ -326,6 +327,14 @@ final class SensingCoordinator: ObservableObject {
   /// Reports a failed device-key resolution before starting or recovering
   /// signing work. An active session keeps its already resolved secret.
   @Published private(set) var eventSigningKeyFailure: EventSigningKeyFailure?
+  @Published private(set) var newDeviceKeyNoticeID: UUID?
+
+  func dismissNewDeviceKeyNotice() {
+    guard let id = newDeviceKeyNoticeID else { return }
+    (sensingCryptography as? BarnardSensingCryptography)?.newDeviceKeyNotice?.dismiss(id)
+    newDeviceKeyNoticeID = nil
+  }
+
   private var pendingSigningKeyChangeEvents: [(eventCode: String, reason: EventSigningDiscardReason)] = []
   var eventSigningKeyNoticeEventCode: String? { pendingSigningKeyChangeEvents.first?.eventCode }
   private var signingKeyAvailabilityFailure: EventSigningKeyFailure?
@@ -3951,6 +3960,7 @@ final class SensingCoordinator: ObservableObject {
     do {
       if let cryptography = sensingCryptography as? BarnardSensingCryptography {
         let storage = try cryptography.prepareSession()
+        newDeviceKeyNoticeID = cryptography.newDeviceKeyNotice?.pendingID
         if prepareEngine { keychainEngine?.prepare(storage: storage) }
       } else if prepareEngine {
         try keychainEngine?.prepare()

@@ -20,6 +20,9 @@ struct ScanFlowView: View {
 
   var body: some View {
     VStack(spacing: 0) {
+      if sensing.newDeviceKeyNoticeID != nil, sensing.phase != .idle, sensing.joinRefusalReasonKey == nil {
+        newDeviceKeyNotice
+      }
       content
       if showsFinish {
         finishFooter
@@ -88,6 +91,30 @@ struct ScanFlowView: View {
     guard coordinator.sealedSnapshot == nil, coordinator.stopOutcome == nil,
           coordinator.stopConfirmSnapshot == nil else { return false }
     return showsArrival && sensing.arrival.isFinished
+  }
+
+  /// Lives above the phase content so detection and recording never replace it.
+  private var newDeviceKeyNotice: some View {
+    BeidAdaptiveContent {
+      HStack(alignment: .top, spacing: DS.Space.m) {
+        let message = Text("sensing.newDeviceKey")
+          .beidTextStyle(DS.Font.Library.body15)
+          .foregroundStyle(DS.Color.textPrimary)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("scan.new-device-key")
+        ViewThatFits(in: .vertical) {
+          message
+          ScrollView { message }
+        }
+        .frame(minHeight: DS.Size.minHitTarget)
+        BeidTextControl("Close") { sensing.dismissNewDeviceKeyNotice() }
+          .fixedSize()
+          .accessibilityIdentifier("scan.new-device-key.close")
+      }
+      .padding(.horizontal, DS.Space.pageMargin)
+      .padding(.vertical, DS.Space.s)
+    }
+    .background(DS.Color.surfaceTile)
   }
 
   /// Done leaves the screen. It does not stop sensing.

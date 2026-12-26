@@ -17,7 +17,10 @@ enum DeviceSecretError: Error, Equatable {
 final class DeviceSecretKeychainStore {
   static let service = "org.levarac.beid.device-secret"
   static let deviceSecretKey = "barnard.rpidSeed"
-  static let shared = DeviceSecretKeychainStore()
+  static let shared = DeviceSecretKeychainStore(
+    notice: NewDeviceKeyNotice(directory: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0])
+  )
+  let notice: NewDeviceKeyNotice?
 
   private let keychain: any BeidKeychainAccessing
   private let randomSource: any OwnerKeyRandomBytesGenerating
@@ -26,11 +29,13 @@ final class DeviceSecretKeychainStore {
   init(
     keychain: any BeidKeychainAccessing = SystemBeidKeychainAccess(),
     randomSource: any OwnerKeyRandomBytesGenerating = SystemOwnerKeyRandomSource(),
-    service: String = DeviceSecretKeychainStore.service
+    service: String = DeviceSecretKeychainStore.service,
+    notice: NewDeviceKeyNotice? = nil
   ) {
     self.keychain = keychain
     self.randomSource = randomSource
     self.service = service
+    self.notice = notice
   }
 
   func resolve() throws -> ResolvedDeviceSecretStorage {
@@ -46,6 +51,10 @@ final class DeviceSecretKeychainStore {
     guard generated.count == 32 else {
       throw DeviceSecretError.invalidRandomByteCount(generated.count)
     }
+    // Recovery, discovery or venue mode may create the key before a join.
+    // Leave the notice first, even if the app stops before the read-back.
+    let previousNotice = notice?.pendingID
+    notice?.prepareForCreation()
     let status = keychain.add(BeidKeychainWrite(
       service: service,
       account: Self.deviceSecretKey,
@@ -53,8 +62,9 @@ final class DeviceSecretKeychainStore {
       accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String,
       synchronizable: false
     ))
-    guard status == errSecSuccess || status == errSecDuplicateItem else {
-      throw DeviceSecretError.writeFailed(status)
+    if status != errSecSuccess {
+      notice?.replace(with: previousNotice)
+      guard status == errSecDuplicateItem else { throw DeviceSecretError.writeFailed(status) }
     }
     guard let stored = try readSecret(),
           status == errSecDuplicateItem || stored == generated else {
@@ -77,6 +87,92 @@ final class DeviceSecretKeychainStore {
 
   static func removeLegacyUserDefaultsCopy(from defaults: UserDefaults) {
     defaults.removeObject(forKey: deviceSecretKey)
+  }
+}
+
+/// One random notice ID, independent of the secret. Closing an older session's
+/// notice must not acknowledge a later replacement.
+final class NewDeviceKeyNotice {
+  private let directory: URL
+  private let file: URL
+  private var pendingInMemory: UUID?
+  private var dismissedID: UUID?
+
+  init(directory: URL) {
+    self.directory = directory
+    file = directory.appendingPathComponent("new-device-key-notice")
+  }
+
+  var pendingID: UUID? {
+    if let pendingInMemory { return pendingInMemory }
+    guard let data = try? Data(contentsOf: file) else { return nil }
+    let saved = UUID(uuidString: String(decoding: data, as: UTF8.self))
+    return saved == dismissedID ? nil : saved
+  }
+
+  fileprivate func prepareForCreation() {
+    if hasEarlierData { replace(with: UUID()) }
+  }
+
+  fileprivate func replace(with id: UUID?) {
+    let prior = pendingID
+    guard id != prior else { return }
+    pendingInMemory = nil
+    guard let id else {
+      dismissedID = prior
+      if (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+        try? FileManager.default.removeItem(at: file)
+      }
+      return
+    }
+    dismissedID = nil
+    do {
+      try Data(id.uuidString.utf8).write(to: file, options: .atomic)
+    } catch {
+      // A failed write must not prevent joining or hide this session's notice.
+      pendingInMemory = id
+      return
+    }
+    // This notice belongs to the device that created the key. On migration
+    // the destination makes its own decision from its Keychain and files.
+    var marker = file
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? marker.setResourceValues(values)
+  }
+
+  func dismiss(_ id: UUID) {
+    if pendingID == id { replace(with: nil) }
+  }
+
+  private var hasEarlierData: Bool {
+    let checkpoint = directory.appendingPathComponent("self-proof-checkpoint.json")
+    if SelfProofCheckpointStore.hasCheckpointFiles(at: checkpoint) { return true }
+    let records = ["proofs.json", "self-proofs.json"]
+    let windows = "report-submissions.pending.json"
+    if records.contains(where: { hasEntries(in: $0, enveloped: true) })
+      || hasEntries(in: windows, enveloped: false) { return true }
+    // A store may already have preserved a corrupt input under a sibling name.
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    return (records + [checkpoint.lastPathComponent]).contains { name in
+      names.contains { $0.hasPrefix(name + ".corrupt-") }
+    }
+  }
+
+  /// Empty stores can remain after cleanup. Only inspect the array shape,
+  /// without loading individual Records or observations.
+  private struct Entry: Codable {}
+
+  private func hasEntries(in name: String, enveloped: Bool) -> Bool {
+    do {
+      let data = try Data(contentsOf: directory.appendingPathComponent(name), options: .mappedIfSafe)
+      if enveloped { return try !RecordSchemaEnvelope.decodeRecords(Entry.self, from: data).isEmpty }
+      return try !JSONDecoder().decode([Entry].self, from: data).isEmpty
+    } catch CocoaError.fileReadNoSuchFile {
+      return false
+    } catch {
+      return true
+    }
   }
 }
 

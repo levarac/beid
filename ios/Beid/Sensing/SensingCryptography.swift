@@ -88,6 +88,7 @@ extension SensingCryptography {
 final class BarnardSensingCryptography: SensingCryptography {
   private let deviceSecretStore: DeviceSecretKeychainStore
   private var sessionStorage: ResolvedDeviceSecretStorage?
+  var newDeviceKeyNotice: NewDeviceKeyNotice? { deviceSecretStore.notice }
   /// Not `private`: `SensingCoordinator` downcasts to this concrete type to
   /// read `ownerKeyProvider.quarantinedSeedKey` (gh#156 Signal A,
   /// `docs/specs/owner-key-seed-read-failure.md` §8) — a beid-only signal
