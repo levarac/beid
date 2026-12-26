@@ -881,13 +881,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld window can't be sent, because it closed outside the event's time. It is kept on this device."
+                  "value": "%lld interval can't be sent, because it ended outside the event's time. It is kept on this device."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld windows can't be sent, because they closed outside the event's time. They are kept on this device."
+                  "value": "%lld intervals can't be sent, because they ended outside the event's time. They are kept on this device."
                 }
               }
             }
@@ -904,13 +904,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld window not sent"
+                  "value": "%lld interval not sent"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld windows not sent"
+                  "value": "%lld intervals not sent"
                 }
               }
             }

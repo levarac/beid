@@ -206,10 +206,10 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     XCTAssertTrue(session.reports.isEmpty)
     XCTAssertEqual(ladder.rungs.map(\.reached), [true, false, false, false])
     XCTAssertEqual(ladder.rungs[1].title, "DELIVERY TO EVENT OPERATOR")
-    XCTAssertEqual(ladder.deliveryStatus, "1 window can't be sent, because it closed outside the event's time. It is kept on this device.")
+    XCTAssertEqual(ladder.deliveryStatus, "1 interval can't be sent, because it ended outside the event's time. It is kept on this device.")
     XCTAssertFalse(ladder.showsDeliveryPlaceholder)
-    XCTAssertEqual(ladder.receiptPlaceholder, "1 window not sent")
-    XCTAssertEqual(RecordReports.marker(for: [session]), "1 window not sent")
+    XCTAssertEqual(ladder.receiptPlaceholder, "1 interval not sent")
+    XCTAssertEqual(RecordReports.marker(for: [session]), "1 interval not sent")
   }
 
   func testWindowOutsideEventTimeKeepsAcceptedReportWithoutCompletingDelivery() throws {
@@ -234,10 +234,10 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     XCTAssertEqual(partial.reports, [LinkedReport(ordinal: 1, record: accepted)])
     XCTAssertEqual(ladder.rungs.map(\.reached), [true, false, false, false])
     XCTAssertEqual(ladder.rungs[1].title, "DELIVERY TO EVENT OPERATOR")
-    XCTAssertEqual(ladder.deliveryStatus, "1 window can't be sent, because it closed outside the event's time. It is kept on this device.")
-    XCTAssertEqual(RecordReports.marker(for: [partial]), "1 window not sent")
+    XCTAssertEqual(ladder.deliveryStatus, "1 interval can't be sent, because it ended outside the event's time. It is kept on this device.")
+    XCTAssertEqual(RecordReports.marker(for: [partial]), "1 interval not sent")
     let other = try sessionReports(for: proofs[1], in: stores)
-    XCTAssertEqual(RecordReports.marker(for: [partial, other, partial]), "2 windows not sent")
+    XCTAssertEqual(RecordReports.marker(for: [partial, other, partial]), "2 intervals not sent")
   }
 
   func testStoppedAndWaitingReportsKeepTheirMessagesBeforeUnsentWindows() throws {
@@ -257,9 +257,9 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     XCTAssertEqual(ladder.deliveryStatus, "Waiting for permission to send")
     XCTAssertEqual(ladder.additionalDeliveryStatuses, [
       "Submission stopped for 1 of 2 reports. Your Record is kept on this device. This app can't resend stopped reports.",
-      "3 windows can't be sent, because they closed outside the event's time. They are kept on this device."
+      "3 intervals can't be sent, because they ended outside the event's time. They are kept on this device."
     ])
-    XCTAssertEqual(RecordReports.marker(for: [session]), "Submission stopped for 1 report\n3 windows not sent")
+    XCTAssertEqual(RecordReports.marker(for: [session]), "Submission stopped for 1 report\n3 intervals not sent")
   }
 
   private func addWindow(

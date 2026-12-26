@@ -370,7 +370,7 @@ struct RecordReports {
     guard count > 0 else { return nil }
     return String(
       localized: "record.unsentWindows.marker",
-      defaultValue: "\(count) windows not sent",
+      defaultValue: "\(count) intervals not sent",
       comment: "Record list and receipt status for windows that closed outside the event's time."
     )
   }
@@ -461,7 +461,7 @@ struct RecordSendingLadderPresentation {
     if unsentWindowCount > 0 {
       statuses.append(String(
         localized: "record.unsentWindows.detail",
-        defaultValue: "\(unsentWindowCount) windows can't be sent, because they closed outside the event's time. They are kept on this device.",
+        defaultValue: "\(unsentWindowCount) intervals can't be sent, because they ended outside the event's time. They are kept on this device.",
         comment: "Delivery message for saved observation windows that closed outside the event's time."
       ))
     }
