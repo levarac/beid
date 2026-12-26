@@ -1,6 +1,6 @@
 [
   {
     "language": "en-US",
-    "text": "This build sends your signed attendance observations to the event's server while you take part, as Android already does. Join the test event from the nearby card, keep the app in front and the screen unlocked for about ten minutes next to the other test phones, and check that Recording starts and the record grows. Tell us if the app says it could not send, or if anything looks different from the last build."
+    "text": "For this two-device test, open “Enter event code” on one phone and tap “Join a practice event” if available. Wait 60 seconds for “No devices nearby yet”, then join the same event on a second nearby device and watch it arrive on the growing rings. Try Stop and Done, then check the wording about each five-minute interval in your Record."
   }
 ]
