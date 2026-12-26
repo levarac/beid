@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.ProofRecordStore
+import org.levarac.beid.persistence.ReportProofLinkStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.persistence.StoreWriteSerialization
 import org.levarac.beid.persistence.SubmissionRecordStore
@@ -63,13 +64,28 @@ class WindowWriteFailureTest {
 
     @Test
     fun aSubmissionRecordFailureCountsOnceUntilItsDraftIsRecovered() {
-        val accumulator = accumulator()
+        val accumulator = accumulator(withLinks = true)
         submissionRecordWrites.failNext = 1
         accumulator.detect(FIRST_ENIN, PEER_ONE)
         assertTrue(accumulator.close())
         assertOutcomes(emptyList(), listOf(FIRST_WINDOW))
-        relaunch()
+        accumulator(withLinks = true).recoverAfterRelaunch()
         assertOutcomes(listOf(FIRST_WINDOW), emptyList())
+    }
+
+    @Test
+    fun countsSurviveAFailedCountWriteInMemoryAndTheNextSuccessfulCloseFlushesBoth() {
+        val accumulator = accumulator()
+        val folder = directory.resolve("window-saves-v1")
+        folder.writeText("not a directory")
+        ledgerWrites.failNext = 1
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+        assertEquals(0 to 1, accumulator.windowSaves.counts(proofId))
+        assertTrue(folder.delete())
+        accumulator.detect(NEXT_ENIN, PEER_TWO)
+        assertTrue(accumulator.close())
+        assertOutcomes(listOf(NEXT_WINDOW), listOf(FIRST_WINDOW))
+        assertEquals(1 to 1, relaunch().windowSaves.counts(proofId))
     }
 
     private val ledgerFile = directory.resolve("ledger.snapshot")
@@ -520,6 +536,7 @@ class WindowWriteFailureTest {
     private fun accumulator(
         eventCode: String = "event",
         observationDirectory: File = directory.resolve("observations"),
+        withLinks: Boolean = false,
     ): WindowObservationAccumulator {
         val ids = ArrayDeque(listOf(FIRST_WINDOW, NEXT_WINDOW))
         return WindowObservationAccumulator(
@@ -536,7 +553,7 @@ class WindowWriteFailureTest {
             newWindowId = { UUID.fromString(ids.removeFirst()) },
             ledgerInstanceId = { "000102030405060708090a0b0c0d0e0f" },
             onWindowClosed = { drainTriggers++ },
-            reportProofLinkStore = null,
+            reportProofLinkStore = if (withLinks) ReportProofLinkStore(ReportProofLinkStore.defaultFile(directory)) else null,
         )
     }
 

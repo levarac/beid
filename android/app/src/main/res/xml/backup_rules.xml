@@ -3,6 +3,7 @@
     <exclude domain="file" path="report-proof-links.json" />
     <exclude domain="file" path="report-proof-links-staging" />
     <exclude domain="file" path="closed-unsigned-windows-v1" />
+    <exclude domain="file" path="window-saves-v1" />
     <!-- The device secret, the owner key and the evidence that is not signed yet
          belong to this phone. Another phone creates its own keys (beid#1149).
          Android keeps the previous preferences in a .bak file during a write and

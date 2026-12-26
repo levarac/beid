@@ -11,6 +11,7 @@ import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
+import org.levarac.beid.persistence.WindowSaveStore
 import org.levarac.beid.persistence.SessionCheckpointStore
 import org.levarac.beid.persistence.StoreWriteSerialization
 import org.levarac.beid.persistence.DirectStoreWrites
@@ -389,6 +390,13 @@ internal class WindowObservationAccumulator(
     /** The last [beginNextSubmissionAttempt] had a report to start and could not store that in the ledger. */
     private var submissionStartUnsaved = false
     private val writeWarnings = RecordWriteWarnings()
+    internal val windowSaves = WindowSaveStore(
+        WindowSaveStore.defaultDirectory(requireNotNull(observationDirectory.parentFile)),
+    )
+
+    private fun recordSave(windowId: UUID, saved: Boolean) {
+        recordingProofId?.let { windowSaves.record(it, windowId, saved) }
+    }
 
     /**
      * Reads storage left by a previous process and reconciles it. **Call this
@@ -554,11 +562,16 @@ internal class WindowObservationAccumulator(
      * launch closes its row. The draft is kept until the next window writes
      * its own; without draft and observation, the next launch drops the row.
      */
-    private inline fun writeForCurrentWindow(kind: RecordWriteKind, write: () -> Unit): Boolean = try {
+    private inline fun writeForCurrentWindow(
+        kind: RecordWriteKind,
+        lostOnFailure: UUID? = openedWindowId,
+        write: () -> Unit,
+    ): Boolean = try {
         write()
         true
     } catch (error: IOException) {
         writeWarnings.warn(kind, error)
+        lostOnFailure?.let { recordSave(it, saved = false) }
         giveUpCurrentWindow()
         false
     }
@@ -610,7 +623,7 @@ internal class WindowObservationAccumulator(
         openedWithoutLedgerRow = opening.errorCode == LEDGER_FULL
         if (openedWithoutLedgerRow) {
             writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, LedgerFullException())
-        } else if (!writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) { apply(opening) }) {
+        } else if (!writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER, lostOnFailure = id) { apply(opening) }) {
             return false
         }
         openedWindowId = id
@@ -782,9 +795,11 @@ internal class WindowObservationAccumulator(
         // nothing, because `restoreDurableDraftEvidence` already discards a
         // draft whose window has a durable artifact rather than signing it
         // again.
-        val rowClosed = observationStored && !openedWithoutLedgerRow && writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
-            apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
-        }
+        if (observationStored) recordSave(id, saved = true)
+        val rowClosed = observationStored && !openedWithoutLedgerRow &&
+            writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER, lostOnFailure = null) {
+                apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
+            }
         clearCurrentWindow()
         if (!rowClosed) return true
         // beid#525's "after a window's durable close" drain trigger. Safe to
@@ -814,6 +829,7 @@ internal class WindowObservationAccumulator(
             )
         }
         // The draft goes only after the closed window is on the disk.
+        if (kept) openedWindowId?.let { recordSave(it, saved = true) }
         val missingRow = openedWithoutLedgerRow
         clearCurrentWindow()
         if (kept) {
@@ -1373,6 +1389,17 @@ internal class WindowObservationAccumulator(
      */
     private fun restoreDurableDraftEvidence() {
         val draft = draftStore.load() ?: return
+        fun finishRecovery() {
+            // Local metadata can never obstruct the draft's recovery.
+            try {
+                val id = UUID.fromString(draft.windowId)
+                reportProofLinkStore?.proofIdFor(id)?.let { windowSaves.record(it, id, saved = true) }
+            } catch (_: Exception) {
+                logRuntimeDiagnostic("No recording found for a recovered window")
+            }
+            draftStore.clear()
+        }
+
         // Runs before either exit below, not duplicated at each one: a
         // durable draft with no `SubmissionRecord` at all (not merely an
         // unresolved one) is possible at more than one point in this
@@ -1408,7 +1435,7 @@ internal class WindowObservationAccumulator(
             // It is stored again, because that process may have ended before
             // the folder was written.
             closedWindowStore.persist(stored)
-            draftStore.clear()
+            finishRecovery()
             return
         }
         if (durableArtifactDigestFor(draft.windowId) != null) {
@@ -1417,7 +1444,7 @@ internal class WindowObservationAccumulator(
             // artifact for one window — a different `finalizedAt` means a
             // different digest, so it would not even collide — and relaunch
             // reconciliation fails closed on exactly that conflict.
-            draftStore.clear()
+            finishRecovery()
             return
         }
         val observedAt = windowObservedAtEpochSeconds(nowEpochSeconds())
@@ -1427,7 +1454,7 @@ internal class WindowObservationAccumulator(
         // Only a durable closed window may take the place of this draft.
         fun defer() {
             closedWindowStore.persist(closed)
-            draftStore.clear()
+            finishRecovery()
         }
 
         // Barnard declares no specific exception for an unavailable key.
@@ -1455,7 +1482,7 @@ internal class WindowObservationAccumulator(
             return draftStore.quarantineUnusable()
         }
         persistSigned(draft.windowId, signed)
-        draftStore.clear()
+        finishRecovery()
     }
 
     /** The definition the window was opened with and its period, or `null` in a record of an app version before beid#1150 that lacks them. */
