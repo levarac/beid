@@ -400,6 +400,7 @@ class WindowWriteFailureTest {
         assertEquals(0, observationWrites.attempts, "a window with a wrong signature has nothing to save")
         assertTrue(accumulator.close())
 
+        assertOutcomes(listOf(NEXT_WINDOW), listOf(FIRST_WINDOW))
         assertOnlyTheNextWindowIsSaved()
     }
 
