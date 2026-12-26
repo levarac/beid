@@ -51,6 +51,10 @@ final class ProofStore: ObservableObject {
   }
   private let encodeRecords: ([Proof]) throws -> Data
   private let writeData: (Data, URL) throws -> Void
+  #if DEBUG && targetEnvironment(simulator)
+  /// Lets `SensingDemoControl` show what a failed save looks like.
+  var demoControlFailsWrites = false
+  #endif
 
   init(
     fileURL: URL? = nil,
@@ -190,6 +194,9 @@ final class ProofStore: ObservableObject {
 
   private func persistDurably(_ updated: [Proof], orphanDiscards updatedOrphanDiscards: [OrphanDiscard]? = nil) throws {
     if let persistenceSuspensionReason { throw persistenceSuspensionReason }
+    #if DEBUG && targetEnvironment(simulator)
+    if demoControlFailsWrites { throw CocoaError(.fileWriteOutOfSpace) }
+    #endif
     let decisions = updatedOrphanDiscards ?? orphanDiscards
     let encodedRecords = try encodeRecords(updated)
     guard var snapshot = try JSONSerialization.jsonObject(with: encodedRecords) as? [String: Any] else {

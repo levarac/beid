@@ -276,6 +276,36 @@ mid-run would stall it in Event Found. The scenario interpreter only
 advances demo bookkeeping and phase state: it does not open ledger windows,
 capture a report for submission, or write a window report.
 
+### Put the Sensing screen into any state
+
+`scripts/beid_sensing_mcp.py` is an MCP server that lets an agent create
+detections and look at the result, without buttons on the screen. It needs a
+Debug build on a booted simulator:
+
+```sh
+claude mcp add beid-sensing -e BEID_SIMULATOR=<UDID> -- \
+  python3 "$PWD/scripts/beid_sensing_mcp.py"
+```
+
+The same tools work from a shell, and `--help` lists them:
+
+```sh
+export BEID_SIMULATOR=<UDID>
+scripts/beid_sensing_mcp.py launch
+scripts/beid_sensing_mcp.py join
+scripts/beid_sensing_mcp.py detect '{"count": 4, "rssi": -70}'
+scripts/beid_sensing_mcp.py advance '{"seconds": 30}'
+scripts/beid_sensing_mcp.py screenshot '{"path": "/tmp/finished.png"}'
+```
+
+`advance` moves only the clock of the screen, so the opening and the dimming of
+a device can be seen without waiting. `reset` removes every Record from that
+simulator. The app cannot tell whether a detection was mutual, so there is no
+tool for a one-sided one.
+
+A device that is detected and then leaves at once stays hollow in the opening:
+call `detect`, then `leave`.
+
 For Xcode preview selection, use `ScanFlowView`'s `Sensing` or `Signal Lost
 scenario` preview, and `RecordingView`'s `Ceremony does not replay across
 peersVerified updates` preview for the App Review golden walkthrough. Those

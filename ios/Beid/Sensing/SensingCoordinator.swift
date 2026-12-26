@@ -486,20 +486,22 @@ final class SensingCoordinator: ObservableObject {
 
   /// Also called when a later detection updates the Record, because a save
   /// that failed at first may have succeeded since.
-  func finishArrivalIfDue(at now: Date = Date()) {
+  func finishArrivalIfDue(at now: Date? = nil) {
     var updated = arrival
-    updated.finishIfDue(at: now, recordIsStored: currentRecordIsStored)
+    updated.finishIfDue(at: now ?? sensingPresentationNow(Date()), recordIsStored: currentRecordIsStored)
     if updated != arrival { arrival = updated }
   }
 
   private func scheduleArrivalFinish() {
     arrivalFinish?.cancel()
     guard let finishDate = arrival.finishDate else { return }
+    let delay = max(0, finishDate.timeIntervalSince(sensingPresentationNow(Date())))
     arrivalFinish = Task { [weak self] in
       // The continuous clock keeps counting while the app is suspended.
-      try? await Task.sleep(for: .seconds(max(0, finishDate.timeIntervalSinceNow)), clock: .continuous)
+      try? await Task.sleep(for: .seconds(delay), clock: .continuous)
       guard !Task.isCancelled else { return }
-      self?.finishArrivalIfDue(at: max(Date(), finishDate))
+      guard let self else { return }
+      self.finishArrivalIfDue(at: max(self.sensingPresentationNow(Date()), finishDate))
     }
   }
 
@@ -546,8 +548,24 @@ final class SensingCoordinator: ObservableObject {
       return sensingScreenshotNow
     }
     #endif
+    #if DEBUG && targetEnvironment(simulator)
+    return liveNow.addingTimeInterval(demoControlClockOffset)
+    #else
     return liveNow
+    #endif
   }
+
+  #if DEBUG && targetEnvironment(simulator)
+  /// State of the control described in `SensingDemoControl`. The event is nil
+  /// unless a controlled session runs.
+  private var demoControlClockOffset: TimeInterval = 0
+  private var demoControlEvent: EventSession?
+  private var demoControlStartedAt: Date?
+  /// Set before `startSensing`, so the session waits for the control instead of
+  /// playing a scripted scenario.
+  var demoControlOwnsDemo = false
+  var demoControlEventToJoin: EventSession?
+  #endif
 
   #if DEBUG
   private var sensingScreenshotNow: Date?
@@ -841,10 +859,12 @@ final class SensingCoordinator: ObservableObject {
           arguments.contains("-beid-event-detail-frame-08") ||
           arguments.contains("-beid-event-detail-frame-08c") ||
           arguments.contains("-beid-observation-frame-11") else { return }
+    // Thirteen windows no longer fit on rings of one window each.
+    let windowCount = arguments.contains("-beid-long-session-fixture") ? 13 : 3
     let input = BeidSharedKit.aggregation.createAggregationObservationInput()
     for index in 0..<deviceCount {
       _ = BeidSharedKit.aggregation.addAggregationObservation(
-        input: input, windowIndex: windowIndex + Int64(index % 3),
+        input: input, windowIndex: windowIndex + Int64(index % windowCount),
         peerKey: "fixture-peer-\(proofId)-\(index)",
         displayId: "fixture-device-\(index)", mutual: false
       )
@@ -3050,6 +3070,9 @@ final class SensingCoordinator: ObservableObject {
     // Reordered callbacks must not make a recently heard device expire early.
     if let previous = detectedLastHeardAt[id], previous >= timestamp { return }
     detectedLastHeardAt[id] = timestamp
+    var updated = arrival
+    updated.hear(id, at: timestamp)
+    if updated != arrival { arrival = updated }
     if let diagnosticRpid, !useDemoEventMode {
       diagnostics?.recordLastDetection(displayID: id, rpid: diagnosticRpid, timestamp: timestamp, reason: reason)
     }
@@ -3241,6 +3264,13 @@ final class SensingCoordinator: ObservableObject {
       }
       #if DEBUG
       selectedScenario = AdaptiveLayoutUITestFixture.extending(selectedScenario)
+      #endif
+      #if DEBUG && targetEnvironment(simulator)
+      if demoControlOwnsDemo {
+        selectedScenario = DemoScenario(identifier: "controlled", event: demoControlEventToJoin ?? .demoSample, steps: [])
+        demoControlEvent = selectedScenario.event
+        demoControlStartedAt = sensingPresentationNow(Date())
+      }
       #endif
       runDemoScenario(selectedScenario, stepDelayNanos: demoStepDelayNanos, stopRoute: nil,
                       navigationRequestID: navigationRequestID)
@@ -3530,7 +3560,7 @@ final class SensingCoordinator: ObservableObject {
       pendingDetections.withLock { $0.acceptsDetections = true }
       engine.joinAndStart(context)
       // Not at `.sensing`, which begins before the permissions and the registry read.
-      arrival.join(at: Date())
+      arrival.join(at: sensingPresentationNow(Date()))
       recordDiagnostic(.lifecycle(.joined))
       // The relay gate opens here, from the capability the gate just admitted,
       // in the same shape as Android's `EventJoinCoordinator.beginVerifiedJoin`
@@ -3833,6 +3863,9 @@ final class SensingCoordinator: ObservableObject {
     if resumeParkedDemoScenarioIfNeeded() {
       return
     }
+    #if DEBUG && targetEnvironment(simulator)
+    if demoControlOwnsDemo { return }
+    #endif
     if useDemoEventMode {
       continueDemoRecording(event: event, stepDelayNanos: demoStepDelayNanos)
     }
@@ -5062,7 +5095,7 @@ final class SensingCoordinator: ObservableObject {
     activeProofId = proofId
     let proof = Proof(id: proofId, eventName: event.name, date: Date(), peersVerified: peersVerified, eventCode: event.id)
     onProofCollected?(proof)
-    arrival.createRecord(at: Date())
+    arrival.createRecord(at: sensingPresentationNow(Date()))
     scheduleArrivalFinish()
     bindingState = .pendingConnect(event)
   }
@@ -6323,7 +6356,7 @@ final class SensingCoordinator: ObservableObject {
     guard beginEventFoundSessionState(session) else { return }
     phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStartSensing())
 
-    arrival.join(at: Date())
+    arrival.join(at: sensingPresentationNow(Date()))
 
     let resolvedScenario = scenario.replacingEvent(session)
     demoInterpreterScenario = resolvedScenario
@@ -6675,3 +6708,43 @@ private extension Data {
     self = Data(bytes)
   }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+/// What `SensingDemoControl` may do to a session. A detection takes the path of
+/// the scripted demo, so it opens no window and no report is made from it.
+extension SensingCoordinator {
+  /// Hears one device once. Returns false when no session can hear it.
+  @discardableResult
+  func demoControlHear(_ id: String, rssi: Int) -> Bool {
+    guard useDemoEventMode, let event = demoControlEvent else { return false }
+    switch phase {
+    case .sensing, .eventFound, .recording: break
+    case .idle, .signalLost: return false
+    }
+    let changed = observeOneDemoDevice(displayId: id, rpid: id, enin: demoWindowEnin)
+    applyPhaseDecision(
+      coPresentDeviceCount: demoWindowRpids.count, distinctDeviceCountChanged: changed,
+      for: event, startIdentityVerification: false
+    )
+    handleSignalStrength(rssi: rssi, detectedDisplayId: id, at: sensingPresentationNow(Date()))
+    return true
+  }
+
+  /// Moves the clock of the screen forward. The wall clock, and with it the
+  /// date on the Record, stays as it is.
+  func demoControlAdvanceClock(by seconds: TimeInterval) {
+    objectWillChange.send()
+    demoControlClockOffset += max(0, seconds)
+    demoControlFollowClock()
+    scheduleArrivalFinish()
+    finishArrivalIfDue()
+  }
+
+  /// Starts the next window when the clock of the screen has passed it.
+  func demoControlFollowClock() {
+    guard phase != .idle, let demoControlStartedAt else { return }
+    let elapsed = sensingPresentationNow(Date()).timeIntervalSince(demoControlStartedAt)
+    while demoWindowEnin < Int(elapsed / 300) { advanceDemoWindow() }
+  }
+}
+#endif

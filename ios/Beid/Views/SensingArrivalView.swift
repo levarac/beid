@@ -30,17 +30,14 @@ struct SensingArrivalCopy {
 
 /// The first minute of a session, from joining to "Record saved".
 ///
-/// One view for every stage, so the drawing carries over from one to the next:
-/// each device that is heard arrives as a point, and at the end the points give
-/// way to the Record's own Sigil. Sensing goes on after the last stage.
+/// The screen is dark while devices are pulled in and turns light when the
+/// Record is saved. The drawing keeps its place, so the picture that grew is
+/// the picture that stays. Sensing goes on after that.
 struct SensingArrivalView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @ObservedObject var sensing: SensingCoordinator
   var onRetryVerification: () -> Void = {}
-  @State private var pulse = false
-  /// Set once, when the Record is stored while this view is on screen.
-  @State private var ripple = false
+  @State private var field = SensingGravityFieldModel()
 
   private var event: EventSession? {
     switch sensing.phase {
@@ -54,47 +51,23 @@ struct SensingArrivalView: View {
       let now = sensing.sensingPresentationNow(timeline.date)
       let stage = sensing.arrival.stage(at: now, recordIsStored: sensing.currentRecordIsStored)
       GeometryReader { geometry in
-        let isRegularWidth = horizontalSizeClass == .regular
-        let size = SensingPanelSize.resolve(isRegularWidth: isRegularWidth, available: geometry.size)
-        ScrollView {
-          BeidAdaptiveContent(regularMaxWidth: size.columnWidth) {
-            VStack(alignment: .leading, spacing: DS.Space.m) {
-              BeidLiveSessionPanel {
-                VStack(alignment: .leading, spacing: DS.Space.l) {
-                  if let event {
-                    Text(verbatim: event.name)
-                      .beidTextStyle(DS.Font.Library.body15)
-                      .foregroundStyle(DS.Color.textSecondaryOnInk)
-                      .fixedSize(horizontal: false, vertical: true)
-                      .accessibilityIdentifier("scan.arrival.event")
-                  }
-                  drawing(stage: stage, now: now, field: size.radarField)
-                    .frame(maxWidth: .infinity)
-                  message(stage: stage)
-                }
-              }
-              if let event, EventIdentityVerificationPresentation.forStatus(event.identityVerification) != nil {
-                BeidPanel {
-                  EventIdentityVerificationRow(status: event.identityVerification, onRetry: onRetryVerification)
-                }
-              }
-            }
-            .padding(.horizontal, DS.Space.pageMargin)
-            .padding(.vertical, DS.Space.m)
+        ZStack {
+          // One page over the other: the light one fades in on the same drawing.
+          if stage == .finished {
+            page(stage: stage, palette: .record, available: geometry.size).transition(.opacity)
+          } else {
+            page(stage: stage, palette: .sensing, available: geometry.size).transition(.opacity)
           }
         }
-        .accessibilityIdentifier("scan.arrival")
+        .animation(DS.Motion.recordReveal, value: stage == .finished)
       }
       .sensoryFeedback(trigger: stage) { old, new in
         Self.marksRecord(from: old, to: new) ? .success : nil
       }
-      .onChange(of: stage) { old, new in
-        if Self.marksRecord(from: old, to: new) { ripple = true }
+      .onChange(of: stage) { _, new in
         if new != .looking { announce(new) }
       }
     }
-    .beidScreenBackground(DS.Color.surfaceCanvas)
-    .onAppear { pulse = !reduceMotion }
   }
 
   /// The one touch of the opening: the Record came into being on this screen.
@@ -103,72 +76,68 @@ struct SensingArrivalView: View {
     (old == .looking || old == .nobodyYet) && new == .recordCreated
   }
 
-  private func message(stage: SensingArrival.Stage) -> some View {
-    let copy = SensingArrivalCopy(stage: stage)
-    return ZStack(alignment: .topLeading) {
-      VStack(alignment: .leading, spacing: DS.Space.s) {
-        Text(copy.title)
-          .beidTextStyle(DS.Font.Library.displayAddress34)
-          .foregroundStyle(DS.Color.labelOnActionPrimary)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityAddTraits(.isHeader)
-          .accessibilityIdentifier("scan.arrival.title")
-        Text(copy.body)
-          .beidTextStyle(DS.Font.Library.body15)
-          .foregroundStyle(DS.Color.textSecondaryOnInk)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityIdentifier("scan.arrival.body")
+  private func page(stage: SensingArrival.Stage, palette: SensingGravityPalette, available: CGSize) -> some View {
+    ScrollView {
+      BeidAdaptiveContent {
+        VStack(alignment: .leading, spacing: DS.Space.l) {
+          message(stage: stage, palette: palette)
+          Spacer(minLength: 0)
+          SensingGravityView(sensing: sensing, field: field, palette: palette, isStill: reduceMotion)
+            .frame(width: fieldSize(in: available), height: fieldSize(in: available))
+            .frame(maxWidth: .infinity)
+          Spacer(minLength: 0)
+          if let event, EventIdentityVerificationPresentation.forStatus(event.identityVerification) != nil {
+            BeidPanel {
+              EventIdentityVerificationRow(status: event.identityVerification, onRetry: onRetryVerification)
+            }
+          }
+        }
+        .padding(.horizontal, DS.Space.pageMargin)
+        .padding(.vertical, DS.Space.m)
+        .frame(minHeight: available.height, alignment: .top)
       }
-      .id(stage)
-      .transition(.opacity)
+    }
+    .scrollBounceBehavior(.basedOnSize)
+    .background(palette.ground)
+    .accessibilityIdentifier("scan.arrival")
+  }
+
+  /// Leaves room for the text above it, and stops growing on an iPad.
+  private func fieldSize(in available: CGSize) -> CGFloat {
+    let width = available.width - 2 * DS.Space.pageMargin
+    return max(DS.Size.liveSessionRadarField, min(width, available.height * 0.6, DS.Size.sensingGravityFieldMax))
+  }
+
+  private func message(stage: SensingArrival.Stage, palette: SensingGravityPalette) -> some View {
+    let copy = SensingArrivalCopy(stage: stage)
+    return VStack(alignment: .leading, spacing: DS.Space.s) {
+      if let event {
+        Text(verbatim: event.name)
+          .beidTextStyle(DS.Font.Library.body15)
+          .foregroundStyle(palette.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("scan.arrival.event")
+      }
+      ZStack(alignment: .topLeading) {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+          Text(copy.title)
+            .beidTextStyle(DS.Font.Library.display46)
+            .foregroundStyle(palette.mark)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("scan.arrival.title")
+          Text(copy.body)
+            .beidTextStyle(DS.Font.Library.body15)
+            .foregroundStyle(palette.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("scan.arrival.body")
+        }
+        .id(stage)
+        .transition(.opacity)
+      }
+      .animation(DS.Motion.standard, value: stage)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .animation(DS.Motion.standard, value: stage)
-  }
-
-  private func drawing(stage: SensingArrival.Stage, now: Date, field: CGFloat) -> some View {
-    ZStack {
-      if stage == .finished {
-        // Drawn at the field's size, so the points and the Sigil share one frame.
-        RecordSigilSlot(input: sensing.liveSigilInput, placement: .sensingSealed, isDeviceRecord: true)
-          .scaleEffect(field / DS.Size.sensingSealedSigil)
-          .frame(width: field, height: field)
-          .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
-      } else {
-        ZStack {
-          if !reduceMotion { waves(field: field) }
-          SensingRadarView(
-            peers: sensing.radarPeers(at: now), mutualDeviceCount: 0, observedWindowCount: 0,
-            showsEdges: false, size: field, animatesArrivals: true
-          )
-        }
-        .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
-      }
-    }
-    .frame(height: field)
-    .animation(reduceMotion ? DS.Motion.standard : DS.Motion.proofResolve, value: stage == .finished)
-  }
-
-  /// Circles that leave the centre while the device listens, and one stronger
-  /// circle when the Record is stored.
-  private func waves(field: CGFloat) -> some View {
-    ZStack {
-      ForEach(0..<3, id: \.self) { index in
-        Circle()
-          .stroke(DS.Color.textSecondaryOnInk, lineWidth: DS.Size.hairline)
-          .scaleEffect(pulse ? 1 : 0.16)
-          .opacity(pulse ? 0 : 0.75)
-          .animation(DS.Motion.sensingPulse.delay(Double(index) * DS.Motion.sensingPulsePeriod / 3), value: pulse)
-      }
-      Circle()
-        .stroke(DS.Color.labelOnActionPrimary, lineWidth: 2)
-        .scaleEffect(ripple ? 1 : 0.16)
-        .opacity(ripple ? 0 : 1)
-        .animation(ripple ? .easeOut(duration: DS.Motion.sensingPulsePeriod) : nil, value: ripple)
-        .opacity(ripple ? 1 : 0)
-    }
-    .frame(width: field, height: field)
-    .accessibilityHidden(true)
   }
 
   private func announce(_ stage: SensingArrival.Stage) {

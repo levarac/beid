@@ -1629,8 +1629,9 @@ Rules:
   restraint rule. No haptic call exists anywhere in the current Android
   codebase — not yet exercised, so the FORBIDDEN clause has no current
   violation to point at either.]**
-- FORBIDDEN: `repeatForever` animations on screens other than `SensingView`
-  and the opening of a session, `SensingArrivalView`
+- FORBIDDEN: `repeatForever` animations on screens other than `SensingView`,
+  and continuous motion anywhere but there and in the opening of a session,
+  `SensingGravityView`
   (ambient motion is the Encounter Field motif's privilege, nobody else's).
   **[iOS-only as written for now: no Android screen has an ambient/looping
   animation at all today (no `SensingView` counterpart exists — §11), so
@@ -1762,7 +1763,7 @@ and deliberately omitted empty sections are not empty-state layouts.
   successful finalization. Each phase view owns content, and this container
   owns its navigation and stop controls. See §11 for the lifecycle contract.
 
-### Component: Sensing pulse (in SensingView and SensingArrivalView)
+### Component: Sensing pulse (in SensingView)
 
 > **Platform scope:** iOS-only as written — no Android counterpart exists
 > (§9's motion section already establishes Android has zero animation code
@@ -2195,7 +2196,8 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   **Opening (iOS).** From the admitted join until Done, this screen shows the opening
   (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It
   has four stages in one view: "Looking for nearby devices"; "No devices
-  nearby yet" after 60 seconds without a Record; "Record created" once the
+  nearby yet" after 60 seconds without a Record, with the text that another
+  device nearby must have joined this event; "Record created" once the
   session's Record is stored; and "Record saved", which replaces the Stop
   button with Done. The last stage begins 30 seconds after joining and at
   least 8 seconds after the Record was created, whichever is later. Both times
@@ -2216,10 +2218,41 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
     Now shows "RECORD SAVED" and "Still sensing", and offers `Stop sensing`,
     which opens the same confirmation. `Sensing details` then opens the live
     details.
-  - Each device heard moves in from the rim of the radar. At the end the
-    points give way to the Record's Sigil. Under Reduce Motion both are
-    opacity fades and there are no waves. VoiceOver announces each stage
-    after the first one once.
+  - The drawing (`ios/Beid/Views/SensingGravityView.swift`) has this device
+    in the middle. A device that is heard drifts at the rim as a hollow dot.
+    When it has been heard for two seconds, it is pulled in: it travels along
+    a spiral with a tail, never straight to the centre, and fills as it goes.
+    Everything turns faster near the centre. A pause of more than 15 seconds
+    starts the two seconds again.
+  - A new ring starts every ten seconds, outside the last one, up to five. It
+    is faint until a device is pulled onto it. The open ring is the strongest
+    line. When the next one opens, it becomes thinner and stops turning. A
+    device that is still heard gets a dot on the new ring and a line to its
+    dot on the ring before. No line crosses a ring on which it did not stay.
+  - A device that was not heard for two seconds stays at the rim until its
+    ring has closed. Then it follows along the same spiral, one device after
+    another, and remains a hollow dot on that ring, without a line.
+  - A ring MUST NOT be called a window or
+    be given a number: signing windows last five minutes, and the Record's
+    Sigil keeps one ring for each of those.
+  - Waves go out from this device while it senses. They turn green when the
+    Record is stored, next to the text that says so, and do not wait for a
+    number of devices. At the end a green ring around this device replaces
+    them. Under Reduce Motion the green ring is there from the start of the
+    stored Record, without waves.
+  - Filled and hollow tell only for how long this device heard the other one.
+    They do not mean "mutual" and "one-sided": the device cannot know whether
+    the other one heard it, and no text may say so.
+  - The page is ink with white marks until the end. In the last three seconds
+    the motion eases to rest, and the page turns to the light ground with the
+    same drawing in black. The drawing holds at most 24 devices.
+  - Under Reduce Motion dots appear in place, nothing turns, and the page
+    changes with a fade. The drawing is hidden from VoiceOver, which announces
+    each stage after the first one once.
+  - Below the Sigil, Record detail says how many minutes one of its rings
+    covers: 5, or more when a long Record puts several windows on one ring.
+  - The three rings in the live details are another picture: their number is
+    fixed, and a device sits nearer to the middle when its signal is stronger.
   - With Bluetooth off the live details stay on screen instead.
 
   Apart from the end of the opening there is no timed or threshold-based
@@ -2386,6 +2419,26 @@ recover sensing that fails after the join. Agents MUST NOT
 improvise these surfaces. Design them against this contract. The event-code
 rescue path uses the Recovery register in §3.
 
+**Suggested event on the code entry screen (iOS, beid#1258).** While a
+published public event is running, `EventCodeEntryView` shows one short
+explanation and one secondary button below the field and its note or error.
+The explanation says that two or more devices are needed and that the button
+is tapped on each one. The explanation and the button stand below the field
+so that the field does not move when they appear while someone types, and
+`Join event` stays the only primary button. The button enters the code and
+takes the same steps as `Join event`. Nothing joins before the tap. If
+the event has ended at the tap, the explanation and the button go away.
+Without a running event, a network or a readable list, the screen shows
+nothing: no placeholder, progress or error. The screen reads the list once
+each time it opens from Now or from the Sensing screen, and never during
+onboarding. `SuggestedEvents` in `shared/` decides which event is suggested.
+On these two routes the keyboard waits up to one second for the list. It
+opens by itself if no event is running or if the wait ends first, and stays
+closed if a running event arrives in time, because it would cover the button
+on a small iPhone. A tap on the field opens it at once. An event that
+arrives later does not close it.
+Android does not show this yet.
+
 > **Platform scope — #23, verified facts only (see the decision doc for
 > the full treatment):** Android already has its own manual event-code
 > screen, `ManualEventCodeScreen`/`ManualEventCodeRoute`
@@ -2422,7 +2475,7 @@ decision. Each line names its tracking issue, or says none.
   branch (`ios/Beid/Views/EventDetailView.swift:201-202`). Tracking issue:
   none.
 - Participant entry by QR, link or paste (13): the code sheet takes typed
-  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:160`, `:253`);
+  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:287`, `:265`);
   QR scanning exists only under Organizer tools. Tracking issue:
   dispatch#42 (milestone v2.0).
 - Venue key screen (14c): the venue device holds a signed pack and no key
@@ -3597,6 +3650,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 | 2026-12-24 | **Android keeps the screen on during a session** (beid#975): from joining until Stop the screen does not turn off by itself, because Android may stop sensing without it. The venue screen does so while a broadcast runs or is about to resume by itself, and it stops the radio when it is hidden (beid#1263). iOS goes on sensing in the background and lets the screen turn off. This ends when Android has a foreground service | Adopted |
 | 2026-12-25 | **The opening of a session ends on its own (iOS)** (maintainer decision): 30 seconds after joining, the Sensing screen changes to "Record saved" if the session's Record is stored, and Done returns to Now while sensing goes on. Before, the screen looked the same until Stop, so nothing told a person that they could stop watching. Only the display changes: detection, the five-minute signing windows and submissions are untouched. A Record that comes late is shown for 8 seconds first, and without a Record the screen says "No devices nearby yet" and does not finish. The rule against threshold-based transitions stays for everything else, and the opening shows no count, goal or time left (§9, §11, Now guidance exception) | Adopted — maintainer decision |
+| 2026-12-25 | **The opening draws devices being pulled onto rings (iOS)** (maintainer decision): the still radar of the opening is replaced by a field in which a device drifts at the rim, is pulled in along a spiral after it was heard for two seconds, and gets a dot on a new ring every ten seconds. A device heard for less time follows when its ring closes and stays hollow; a closed ring stops turning. Green marks the stored Record, not a fifth device, and the dark page turns light when the opening ends. The picture is not the Record's Sigil, which keeps one ring for each five-minute window (§9, §11) | Adopted — maintainer decision |
 
 ### D. Deprecated patterns
 

@@ -135,16 +135,31 @@ struct ItemDetailView: View {
 
   var body: some View {
     let presentation = presentation
+    let sigilInput = coordinator.sensingCoordinator.sigilInput(forProofId: proof.id)
     ScrollView {
       BeidAdaptiveContent {
         VStack(alignment: .leading, spacing: 0) {
           RecordSigilSlot(
-            input: coordinator.sensingCoordinator.sigilInput(forProofId: proof.id),
+            input: sigilInput,
             placement: .proofDetail,
             isDeviceRecord: true
           )
           .frame(maxWidth: .infinity)
           .padding(.top, DS.Space.l + DS.Space.xs)
+
+          if let minutes = RecordSigilSlot.minutesPerRing(input: sigilInput, placement: .proofDetail) {
+            Text(String(
+              localized: "record.sigil.minutesPerRing",
+              defaultValue: "Each ring covers \(minutes) minutes of sensing."
+            ))
+            .beidTextStyle(DS.Font.Library.body13)
+            .foregroundStyle(DS.Color.textSecondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            .padding(.top, DS.Space.m)
+            .accessibilityIdentifier("record.sigil.minutes-per-ring")
+          }
 
           if let reason = presentation.incompleteReason {
             VStack(alignment: .leading, spacing: DS.Space.s) {

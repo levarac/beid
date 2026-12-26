@@ -315,6 +315,32 @@ final class FlatScreenshotTourC: XCTestCase {
     }
   }
 
+  func testRecordDetailSaysThatOneRingCoversFiveMinutes() {
+    assertRecordDetailSays("Each ring covers 5 minutes of sensing.", in: launchStoppedReportFixture())
+  }
+
+  func testRecordDetailOfALongSessionSaysHowManyMinutesShareARing() {
+    assertRecordDetailSays(
+      "Each ring covers 10 minutes of sensing.",
+      in: launchStoppedReportFixture(extraArguments: ["-beid-long-session-fixture"]))
+  }
+
+  private func assertRecordDetailSays(_ text: String, in app: XCUIApplication) {
+    app.buttons["home.past-event.ETHTOKYO2026"].scrollToHittable(in: app)
+    app.buttons["home.past-event.ETHTOKYO2026"].tap()
+    app.buttons["event-detail.proof.1"].scrollToHittable(in: app)
+    app.buttons["event-detail.proof.1"].tap()
+    let detail = app.scrollViews["proof.detail.content"]
+    detail.assertExists()
+    let minutes = app.staticTexts["record.sigil.minutes-per-ring"]
+    minutes.scrollToHittable(in: app, within: detail)
+    XCTAssertEqual(minutes.label, text)
+    let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    screenshot.name = "record-detail-minutes-per-ring"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+  }
+
   func testStoppedReportMarkerAndDetailStatusAppearInRecords() {
     let app = launchStoppedReportFixture()
 
@@ -994,11 +1020,11 @@ final class FlatScreenshotTourC: XCTestCase {
     launchPastEvent(arguments: ["-beid-ui-test", "-beid-event-detail-frame-08"] + extraArguments)
   }
 
-  private func launchStoppedReportFixture() -> XCUIApplication {
+  private func launchStoppedReportFixture(extraArguments: [String] = []) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = [
       "-beid-ui-test", "-beid-event-detail-frame-08", "-beid-stopped-report-899-fixture"
-    ]
+    ] + extraArguments
     app.launchBeid()
     let getStarted = app.buttons["Continue"]
     XCTAssertTrue(getStarted.waitForExistence(timeout: 10))
