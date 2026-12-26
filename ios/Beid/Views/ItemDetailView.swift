@@ -190,7 +190,6 @@ struct ItemDetailView: View {
           .frame(maxWidth: .infinity)
           .padding(.top, DS.Space.l + DS.Space.xs)
 
-          WindowSaveNotice(proofID: proof.id, proofStore: coordinator.proofStore)
           if let reason = presentation.incompleteReason {
             VStack(alignment: .leading, spacing: DS.Space.s) {
               Text(verbatim: presentation.status)
@@ -236,6 +235,7 @@ struct ItemDetailView: View {
             keyValueRow(String(localized: "METHOD"), value: presentation.method)
             keyValueRow(String(localized: "SIGNATURE"), value: presentation.signature)
             keyValueRow(String(localized: "WITH"), value: presentation.withValue)
+            WindowSaveNotice(proofID: proof.id, proofStore: coordinator.proofStore)
             NavigationLink { WhatWeSendView().onAppear(perform: onPersonUsesRecord) } label: {
               BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
             }

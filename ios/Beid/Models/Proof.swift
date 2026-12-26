@@ -24,7 +24,6 @@ struct RecordingWindowSaves: Hashable, Codable {
     tally.record(windowId: id.uuidString, saved: didSave)
     saved = Set((0..<tally.savedCount).compactMap { tally.savedAt(index: $0).flatMap(UUID.init(uuidString:)) })
     failed = Set((0..<tally.failedCount).compactMap { tally.failedAt(index: $0).flatMap(UUID.init(uuidString:)) })
-    openLaunchID = nil
   }
 }
 
