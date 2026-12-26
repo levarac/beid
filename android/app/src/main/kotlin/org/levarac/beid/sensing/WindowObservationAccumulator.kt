@@ -44,6 +44,7 @@ import org.levarac.beid.shared.report.retryNotBeforeEpochMilliseconds as sharedR
 import org.levarac.beid.shared.report.resumeUnsentWindowSubmissionAfterRestore
 import org.levarac.beid.shared.report.windowCloseWaitMillis
 import org.levarac.beid.shared.report.windowDefinitionDecision
+import org.levarac.beid.shared.report.sendingChoiceWhenReportWaits
 import org.levarac.beid.shared.report.windowObservedAtEpochSeconds
 import org.levarac.parallax.observation.InvalidObservationSignatureException
 import org.levarac.parallax.observation.ObservationPreparationResult
@@ -160,18 +161,29 @@ internal class WindowObservationRuntime internal constructor(
 
     // Only the transition queue touches this. Even a rejoin of the same
     // event must not append to a window that failed to close.
-    private var pendingCloseTime: Long? = null
+    private var pendingClose: (() -> Boolean)? = null
 
-    fun closeAt(time: Long): Boolean {
-        pendingCloseTime = time
-        if (!accumulator.close(time)) return false
-        pendingCloseTime = null
+    /** Capture the question policy before Idle ends this session's refusal.
+     * Never restore an old choice or grant permission from a snapshot. */
+    fun prepareClose(): () -> Unit {
+        val time = accumulator.takeCloseTime()
+        val mayAsk = sendingChoiceWhenReportWaits(reportSending.choice.value).isAsking
+        return {
+            pendingClose = { accumulator.close(time) { submissionDrain.start(mayAsk) } }
+            finishPendingClose()
+            Unit
+        }
+    }
+
+    private fun finishPendingClose(): Boolean {
+        if (pendingClose?.invoke() == false) return false
+        pendingClose = null
         return true
     }
 
     /** Called once per join. A window this closes still belongs to the session before it. */
     fun beginEvent(eventCode: String): Boolean {
-        pendingCloseTime?.let { if (!closeAt(it)) return false }
+        if (!finishPendingClose()) return false
         return accumulator.beginEvent(eventCode).also { accumulator.beginWarningSession() }
     }
 
@@ -568,9 +580,9 @@ internal class WindowObservationAccumulator(
      * this. A window also closes at the next ENIN and by [onClosingTimer].
      */
     @Synchronized
-    fun close(observedAtEpochSeconds: Long? = null): Boolean {
+    fun close(observedAtEpochSeconds: Long? = null, onClosed: () -> Unit = onWindowClosed): Boolean {
         openCurrentWindowIfEligible()
-        return closeCurrentWindow(observedAtEpochSeconds)
+        return closeCurrentWindow(observedAtEpochSeconds, onClosed)
     }
 
     /**
@@ -734,7 +746,7 @@ internal class WindowObservationAccumulator(
         false
     }
 
-    private fun closeCurrentWindow(closeTime: Long? = null): Boolean {
+    private fun closeCurrentWindow(closeTime: Long? = null, onClosed: () -> Unit = onWindowClosed): Boolean {
         val id = openedWindowId
         val closingEnin = enin
         if (id == null || closingEnin == null) {
@@ -769,12 +781,12 @@ internal class WindowObservationAccumulator(
             if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_not_preparable")
             return false
         }
-        if (definition == null) return keepClosedWindowUnsigned(observedAt)
+        if (definition == null) return keepClosedWindowUnsigned(observedAt, onClosed)
         if (definition.digestHex != closingContext.eventDefinitionDigestHex &&
             !recordDefinitionForSigning(id.toString().lowercase(), closingContext.eventIdHex, definition)
         ) {
             // Signed now, it would be sent with the settings of another definition.
-            return keepClosedWindowUnsigned(observedAt)
+            return keepClosedWindowUnsigned(observedAt, onClosed)
         }
         // Barnard declares no exception type for a key it cannot use, so this
         // catch is wide in type and holds nothing but that call (beid#1115).
@@ -784,7 +796,7 @@ internal class WindowObservationAccumulator(
                 prepared.signatureStructure.toByteArray(),
             )
         } catch (_: Exception) {
-            return keepClosedWindowUnsigned(observedAt)
+            return keepClosedWindowUnsigned(observedAt, onClosed)
         }
         // Shared's own type for a signature that does not verify, which is
         // also what a key that changed since the opening leads to. Anything
@@ -820,7 +832,7 @@ internal class WindowObservationAccumulator(
         // this same accumulator. Only the synchronous, already-local
         // ledger-touching part runs on this thread; `SubmissionClient`
         // dispatches the actual HTTP call onto its own coroutine scope.
-        onWindowClosed()
+        onClosed()
         if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=signed_saved")
         return true
     }
@@ -831,7 +843,7 @@ internal class WindowObservationAccumulator(
      * sent nor counted as waiting. If the window cannot be stored, it is
      * given up as after any other failed write.
      */
-    private fun keepClosedWindowUnsigned(observedAtEpochSeconds: Long): Boolean {
+    private fun keepClosedWindowUnsigned(observedAtEpochSeconds: Long, onClosed: () -> Unit): Boolean {
         val kept = writeForCurrentWindow(RecordWriteKind.CLOSED_WINDOW) {
             closedWindowStore.persist(
                 checkNotNull(currentDraft()?.let { createClosedUnsignedWindow(it, observedAtEpochSeconds) }) {
@@ -843,7 +855,7 @@ internal class WindowObservationAccumulator(
         val missingRow = openedWithoutLedgerRow
         clearCurrentWindow()
         if (kept) {
-            if (missingRow) onDefinitionNeeded() else onWindowClosed()
+            if (missingRow) onDefinitionNeeded() else onClosed()
         }
         if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=closed_unsigned stored=$kept")
         return true

@@ -123,10 +123,10 @@ internal class WindowObservationSubmissionDrain(
      * ask for their definition (beid#1150). The question comes first here
      * because it does not depend on a report that can be sent.
      */
-    fun start() {
+    fun start(mayAsk: Boolean = true) {
         if (closed) return
         askForDefinitions()
-        startNextReport(hasAsked = true)
+        startNextReport(hasAsked = true, mayAsk = mayAsk)
     }
 
     /**
@@ -141,11 +141,15 @@ internal class WindowObservationSubmissionDrain(
     fun drain() = startNextReport(hasAsked = false)
 
     /** [hasAsked] keeps one occasion from asking twice. */
-    private fun startNextReport(hasAsked: Boolean) {
+    private fun startNextReport(hasAsked: Boolean, mayAsk: Boolean = true) {
         if (closed) return
         val now = nowEpochMilliseconds()
         if (!sending.isAllowed) {
-            if (accumulator.hasReportToStart(now)) sending.reportWaits() else planRetry(now)
+            if (accumulator.hasReportToStart(now)) {
+                // A delayed close respects the answer given for its recording.
+                // reportWaits also checks the current session's choice.
+                if (mayAsk) sending.reportWaits()
+            } else planRetry(now)
             return
         }
         val submission = accumulator.beginNextSubmissionAttempt(now)

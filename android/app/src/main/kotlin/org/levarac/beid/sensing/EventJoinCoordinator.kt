@@ -984,6 +984,7 @@ class EventJoinCoordinator internal constructor(
     private class Admission(var period: RecordingPeriod, joinedAt: Long) {
         var nextRead = period.nextReadAfterJoin(joinedAt)
         var stopped = false
+        var stopBackupAttempted = false
         var wake: Job? = null
     }
 
@@ -1247,6 +1248,7 @@ class EventJoinCoordinator internal constructor(
             previousSpan == null || previousSpan.first != span.first || previousSpan.last != span.last ||
             previousEninStart != accounting.firstWindowEnin || previousEninEnd != accounting.lastWindowEnin
         if (checkpointChanged) {
+            admission?.stopBackupAttempted = false
             sessionCheckpointWriter?.let { writer -> currentSessionCheckpoint()?.let(writer::schedule) }
         }
         windowAccumulator?.observe(
@@ -1344,11 +1346,21 @@ class EventJoinCoordinator internal constructor(
      */
     override fun leaveEvent() {
         if (disposed) return
-        if (stopIfExpired()) return
+        if (stopIfExpired()) {
+            // Expiry yields to detections already posted by the radio. Protect
+            // everything received so far before returning from an explicit Stop.
+            val owner = admission ?: return
+            if (!owner.stopBackupAttempted) {
+                checkpointSession()
+                owner.stopBackupAttempted = true
+            }
+            return
+        }
         finishLeaving()
     }
 
     private fun finishLeaving() {
+        val backupAttempted = admission?.stopBackupAttempted == true
         clearAdmission()
         onBindingAttemptInvalidated?.invoke()
         // A verification still in flight belongs to the session being left.
@@ -1358,11 +1370,11 @@ class EventJoinCoordinator internal constructor(
         val handoff = Job()
         val runtime = windowObservationRuntime
         val close = if (scanPhase != ScanPhase.Idle && runtime != null) {
-            val closeTime = runtime.accumulator.takeCloseTime()
+            val closeWindow = runtime.prepareClose()
             runtime.transitions.submit(boundaryDispatcher) {
                 handoff.join()
                 try {
-                    runtime.closeAt(closeTime)
+                    closeWindow()
                 } catch (error: Exception) {
                     logWindowRecoveryFailure(error)
                 }
@@ -1371,7 +1383,7 @@ class EventJoinCoordinator internal constructor(
             if (runtime == null) windowAccumulator?.close()
             null
         }
-        finalizeSelfProofIfNeeded(close ?: handoff)
+        finalizeSelfProofIfNeeded(close ?: handoff, backupAttempted)
         engine.leaveEvent()
         stopParticipantRelay()
         discoveryOnlyScanOwned = false
@@ -1398,14 +1410,14 @@ class EventJoinCoordinator internal constructor(
      * only synchronous write. Disposal cannot cancel the accepted work or
      * release its proof ID to recovery before the final read-back.
      */
-    private fun finalizeSelfProofIfNeeded(after: Job? = null) {
+    private fun finalizeSelfProofIfNeeded(after: Job? = null, backupAttempted: Boolean = false) {
         val proofId = activeProofId ?: return
         val writer = sessionCheckpointWriter
         val snapshot = currentSessionCheckpoint()
         val bridge = proofRecordingBridge?.detachEndingSession()
         val presence = sigilPresence
         writer?.recordingEnded()
-        if (writer != null && snapshot != null) {
+        if (!backupAttempted && writer != null && snapshot != null) {
             try {
                 writer.flush(snapshot)
             } catch (error: Exception) {
