@@ -846,6 +846,26 @@ final class FlatScreenshotTourC: XCTestCase {
     add(attachment)
   }
 
+  func testUnavailableIntervalValuesFitAtLargestTextSize() {
+    let app = launchPastEvent(arguments: [
+      "-beid-ui-test", "-beid-observation-frame-11",
+      "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    ])
+    let row = app.buttons["event-detail.observation.1"]
+    row.scrollToHittable(in: app)
+    row.tap()
+    let detail = app.scrollViews.containing(.staticText, identifier: "observation-detail.title").firstMatch
+    XCTAssertTrue(detail.waitForExistence(timeout: 10))
+    let values = detail.staticTexts.matching(NSPredicate(format: "label == %@", "NOT YET AVAILABLE"))
+    for (index, name) in ["INTERVAL DURATION", "AVG SIGNAL"].enumerated() {
+      let label = detail.staticTexts[name]
+      let value = values.element(boundBy: index)
+      label.scrollToHittable(in: app, within: detail)
+      value.scrollToHittable(in: app, within: detail)
+      XCTAssertLessThan(label.frame.maxY, value.frame.minY, "Keep each unavailable value below its label")
+    }
+  }
+
   func testObservationDetailWithMissingSnapshotShowsOneUnavailableState() {
     let app = launchObservationFixture()
     let row = app.buttons["event-detail.observation.3"]
