@@ -88,6 +88,57 @@ class WindowWriteFailureTest {
         assertEquals(1 to 1, relaunch().windowSaves.counts(proofId))
     }
 
+    @Test
+    fun aFailedLinkDoesNotLeaveARecoveredDraftInTheLossCount() {
+        val linkFile = ReportProofLinkStore.defaultFile(directory)
+        linkFile.mkdir()
+        val accumulator = accumulator(withLinks = true)
+        submissionRecordWrites.failNext = 1
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+        assertTrue(accumulator.close())
+        assertOutcomes(emptyList(), listOf(FIRST_WINDOW))
+        accumulator(withLinks = true).recoverAfterRelaunch()
+        assertOutcomes(listOf(FIRST_WINDOW), emptyList())
+    }
+
+    @Test
+    fun stopRetriesTheCountEvenIfNoNewWindowOpened() {
+        val accumulator = accumulator()
+        val folder = directory.resolve("window-saves-v1")
+        folder.writeText("blocked")
+        ledgerWrites.failNext = 1
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+        assertTrue(folder.delete())
+        assertTrue(accumulator.close())
+        assertOutcomes(emptyList(), listOf(FIRST_WINDOW))
+    }
+
+    @Test
+    fun aRenamedObservationCanBeSubmittedAfterTheNextDraftOverwroteItsOwn() {
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+        withFolderSync({ if (it == observationFolder) throw IOException("folder not written") }) {
+            accumulator.detect(NEXT_ENIN, PEER_TWO)
+        }
+        assertTrue(accumulator.close())
+        val restarted = relaunch()
+        assertNotNull(restarted.beginNextSubmissionAttempt(NOW_EPOCH_MILLIS))
+        assertEquals(2 to 0, restarted.windowSaves.counts(proofId))
+    }
+
+    @Test
+    fun signingARenamedClosedWindowClearsItsFailureAfterItsDraftWasOverwritten() {
+        val accumulator = accumulator()
+        accumulator.detect(FIRST_ENIN, PEER_ONE)
+        signer.failNext = 1
+        withFolderSync({ if (it.name == "closed-unsigned-windows-v1") throw IOException("folder not written") }) {
+            accumulator.detect(NEXT_ENIN, PEER_TWO)
+        }
+        assertTrue(accumulator.close())
+        assertEquals(ClosedWindowStep.Signed, accumulator.signClosedWindow(FIRST_WINDOW))
+        assertEquals(2 to 0, accumulator.windowSaves.counts(proofId))
+    }
+
     private val ledgerFile = directory.resolve("ledger.snapshot")
     private val draftFile = directory.resolve("draft.snapshot")
     private val submissionRecordFile = directory.resolve("submission-records.json")
