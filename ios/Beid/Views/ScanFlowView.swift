@@ -29,7 +29,7 @@ struct ScanFlowView: View {
           .layoutPriority(1)
       }
     }
-      .beidScreenBackground(DS.Color.surfaceCanvas)
+      .beidScreenBackground(ground)
       .environment(\.showsFirstSensingHint, showsFirstTimeHint ?? false)
       .onAppear {
         if showsFirstTimeHint == nil { showsFirstTimeHint = !hasShownFirstTimeHint }
@@ -38,9 +38,9 @@ struct ScanFlowView: View {
       .navigationTitle(statusTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar(.hidden, for: .tabBar)
-      .toolbarBackground(DS.Color.surfaceCanvas, for: .navigationBar)
+      .toolbarBackground(ground, for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)
-      .toolbarColorScheme(.light, for: .navigationBar)
+      .toolbarColorScheme(isDark ? .dark : .light, for: .navigationBar)
       .toolbar {
         if coordinator.sealedSnapshot != nil || isSealedScreenshotFixture {
           ToolbarItem(placement: .confirmationAction) {
@@ -83,6 +83,14 @@ struct ScanFlowView: View {
   /// make no promise about it, stay on screen.
   private var showsArrival: Bool { sensing.showsArrival && !coordinator.homeBluetoothIsOff }
 
+  /// The opening is dark until its Record is saved. The bar above and the
+  /// button below belong to the same page.
+  private var isDark: Bool {
+    coordinator.sealedSnapshot == nil && coordinator.stopOutcome == nil && showsArrival && !sensing.arrival.isFinished
+  }
+
+  private var ground: Color { isDark ? DS.Color.actionPrimary : DS.Color.surfaceCanvas }
+
   /// An open Stop confirmation keeps its button, and so the alert, in place.
   private var showsFinish: Bool {
     guard coordinator.sealedSnapshot == nil, coordinator.stopOutcome == nil,
@@ -106,7 +114,7 @@ struct ScanFlowView: View {
 
   private var stopFooter: some View {
     BeidAdaptiveContent {
-      BeidPrimaryButton("Stop sensing") {
+      BeidPrimaryButton("Stop sensing", tone: isDark ? .inverse : .primary) {
         coordinator.requestScanClose()
       }
       .accessibilityIdentifier("scan.stop-sensing")
@@ -127,7 +135,7 @@ struct ScanFlowView: View {
       Text(verbatim: snapshot.copy.body)
     }
     .padding(.vertical, DS.Space.s)
-    .background(DS.Color.surfaceCanvas)
+    .background(ground)
   }
 
   private func finishSealedScan() {

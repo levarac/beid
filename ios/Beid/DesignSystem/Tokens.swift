@@ -138,6 +138,8 @@ enum DS {
     /// The same field while the window has room for the large Sensing panel
     /// (beid#1160).
     static let liveSessionRadarFieldLarge: CGFloat = 312
+    /// Widest drawing of the opening of a session (SensingGravityView).
+    static let sensingGravityFieldMax: CGFloat = 560
     /// Flat 2b 05 graph ring path diameters, measured from the 362 pt SVG.
     static let radarRingInner: CGFloat = 133.22
     static let radarRingMiddle: CGFloat = 233.12
@@ -525,6 +527,8 @@ enum DS {
     /// The proof seal/resolve ceremony (RecordingView's one-time entrance
     /// ceremony fading into its steady state).
     static let proofResolve = Animation.spring(response: 0.6, dampingFraction: 0.8)
+    /// The dark opening of a session giving way to the light Record.
+    static let recordReveal = Animation.easeInOut(duration: 0.6)
     /// Period of one sensing radar pulse cycle (SensingView).
     static let sensingPulsePeriod: TimeInterval = 1.8
     /// The sanctioned sensing-pulse animation (one ring's expand+fade,
