@@ -2860,9 +2860,9 @@ Acceptance criteria for every component and screen, not post-hoc QA:
 >   (spec §9): graphs and informative Sigils each carry a VoiceOver summary.
 >   Welcome hides its decorative sample Sigil from VoiceOver.
 >   A graph summary can include counts (for example, "7 mutual, 13 detected,
->   window 6"; #633, #634, #640). Device records cannot establish
->   mutuality, so their summary says "Devices heard: 13. Window 6. Mutual
->   check not available yet." instead (#837).
+>   interval count 6" on iOS; #633, #634, #640). Device records cannot
+>   establish mutuality, so their iOS summary says "Devices heard: 13.
+>   Intervals: 6. Mutual check not available yet." (#837).
 > - Open item 4 (D-627): non-text contrast under WCAG 1.4.11 is not
 >   covered by this section today, which covers text; recorded, no new
 >   rule.
@@ -3086,6 +3086,9 @@ lives in `docs/localization-process.md`.
 > String Catalog MUST below is unchanged: the localization mechanism stays
 > in place, so no string may bypass the catalog.
 
+- MUST: On iOS screens and in VoiceOver, call a recorded time window an
+  **interval**. Say **five-minute interval** when explaining its length.
+  Code and protocol documents keep the term **window**.
 - MUST: All copy is authored in English as the source language; the voice,
   vocabulary, and forbidden-term rules below are defined against English.
   **[Platform-neutral; applies to Android's English source strings the

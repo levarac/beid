@@ -350,7 +350,7 @@ final class FlatScreenshotTourC: XCTestCase {
     event.assertHittable()
     let rowLabel = event.label
     let stoppedMarker = "Submission stopped for 1 report"
-    let artworkSummary = "Devices heard: 31. Window 3. Mutual check not available yet."
+    let artworkSummary = "Devices heard: 31. Intervals: 3. Mutual check not available yet."
     XCTAssertEqual(rowLabel.components(separatedBy: stoppedMarker).count - 1, 1, rowLabel)
     XCTAssertEqual(rowLabel.components(separatedBy: artworkSummary).count - 1, 1, rowLabel)
     guard let statusRange = rowLabel.range(of: stoppedMarker),
@@ -731,7 +731,7 @@ final class FlatScreenshotTourC: XCTestCase {
     record.tap()
     app.scrollViews["proof.detail.content"].assertExists()
     let fullSigil = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "Devices heard: 23. Window 6. Mutual check not available yet.")
+      NSPredicate(format: "label == %@", "Devices heard: 23. Intervals: 6. Mutual check not available yet.")
     ).firstMatch
     fullSigil.assertExists()
     app.popRecordsDetail(leaving: app.scrollViews["proof.detail.content"])
@@ -745,27 +745,27 @@ final class FlatScreenshotTourC: XCTestCase {
     let fourthWindow = app.descendants(matching: .any).matching(
       NSPredicate(
         format: "label == %@",
-        "Observed window 4; peer count 19; preceding unobserved window count 1"
+        "Observed interval 4; peer count 19; preceding unobserved interval count 1"
       )
     ).firstMatch
     fourthWindow.assertHittable()
     fourthWindow.tap()
     XCTAssertTrue(
       app.descendants(matching: .any).matching(
-        NSPredicate(format: "label == %@", "Devices heard: 23. Window 4. Mutual check not available yet.")
+        NSPredicate(format: "label == %@", "Devices heard: 23. Intervals: 4. Mutual check not available yet.")
       ).firstMatch.exists,
       "Selected window 4 must render four observed windows from stored Sigil input"
     )
     XCTAssertTrue(fourthWindow.isSelected)
 
     let firstWindow = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "Observed window 1; peer count 4")
+      NSPredicate(format: "label == %@", "Observed interval 1; peer count 4")
     ).firstMatch
     firstWindow.assertHittable()
     firstWindow.tap()
     XCTAssertTrue(
       app.descendants(matching: .any).matching(
-        NSPredicate(format: "label == %@", "Devices heard: 4. Window 1. Mutual check not available yet.")
+        NSPredicate(format: "label == %@", "Devices heard: 4. Intervals: 1. Mutual check not available yet.")
       ).firstMatch.exists,
       "Selected window 1 must exclude peers first observed in later windows"
     )
@@ -773,13 +773,13 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTAssertFalse(fourthWindow.isSelected)
 
     let secondWindow = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "Observed window 2; peer count 8")
+      NSPredicate(format: "label == %@", "Observed interval 2; peer count 8")
     ).firstMatch
     secondWindow.assertHittable()
     secondWindow.tap()
     XCTAssertTrue(
       app.descendants(matching: .any).matching(
-        NSPredicate(format: "label == %@", "Devices heard: 12. Window 2. Mutual check not available yet.")
+        NSPredicate(format: "label == %@", "Devices heard: 12. Intervals: 2. Mutual check not available yet.")
       ).firstMatch.exists,
       "Selected window 2 must include only the first two observed windows"
     )
@@ -831,12 +831,12 @@ final class FlatScreenshotTourC: XCTestCase {
     if !row.isHittable { app.swipeUp() }
     row.tap()
     XCTAssertTrue(app.staticTexts["observation-detail.title"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.staticTexts["PEERS PER OBSERVED WINDOW"].exists)
+    XCTAssertTrue(app.staticTexts["PEERS PER OBSERVED INTERVAL"].exists)
     XCTAssertTrue(app.staticTexts["23"].exists)
     XCTAssertTrue(app.staticTexts["6"].exists)
     XCTAssertFalse(app.staticTexts["MUTUAL"].exists)
     XCTAssertTrue(app.staticTexts["AVG SIGNAL"].exists)
-    XCTAssertTrue(app.staticTexts["WINDOW DURATION"].exists)
+    XCTAssertTrue(app.staticTexts["INTERVAL DURATION"].exists)
     XCTAssertTrue(app.staticTexts["NOT YET AVAILABLE"].exists)
     XCTAssertFalse(app.staticTexts["INCLUDED IN REPORTS"].exists)
 
@@ -854,7 +854,7 @@ final class FlatScreenshotTourC: XCTestCase {
     row.tap()
     XCTAssertTrue(app.staticTexts["observation-detail.title"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["observation-detail.unavailable"].exists)
-    XCTAssertFalse(app.staticTexts["PEERS PER OBSERVED WINDOW"].exists)
+    XCTAssertFalse(app.staticTexts["PEERS PER OBSERVED INTERVAL"].exists)
     XCTAssertFalse(app.staticTexts["DEVICES HEARD"].exists)
   }
 
@@ -1068,11 +1068,11 @@ final class FlatScreenshotTourC: XCTestCase {
       let bars = app.descendants(matching: .any).matching(identifier: "sensing.window-bars").firstMatch
       XCTAssertTrue(bars.exists, file: file, line: line)
       XCTAssertTrue(
-        bars.label.hasPrefix("Devices heard in each five-minute window, oldest first: "), bars.label,
+        bars.label.hasPrefix("Devices heard in each five-minute interval, oldest first: "), bars.label,
         file: file, line: line
       )
       let ending = code == "05"
-        ? "The last number is the current window." : "The last number is the last window of the session."
+        ? "The last number is the current interval." : "The last number is the last interval of the session."
       XCTAssertTrue(bars.label.contains(ending), bars.label, file: file, line: line)
     }
     if code == "06" {

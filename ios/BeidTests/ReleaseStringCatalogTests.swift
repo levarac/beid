@@ -155,7 +155,7 @@ final class ReleaseStringCatalogTests: XCTestCase {
       strings["The five-minute window this record covers, and the time this device closed that window. The last window closes when the session ends or beid goes to the background."]
     )
     XCTAssertNotNil(
-      strings["The five-minute window this record covers, and the time this device closed that window. A window usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background."]
+      strings["The five-minute interval this record covers, and the time this device closed that interval. An interval usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background."]
     )
   }
 
@@ -177,7 +177,7 @@ final class ReleaseStringCatalogTests: XCTestCase {
     for key in [
       "The rotating IDs of the devices near you",
       "Each device announces an ID that changes every five minutes. It is not a name, an account, or a device serial.",
-      "Your own rotating ID for that window",
+      "Your own rotating ID for that interval",
       "The same kind of ID, so the devices around you can be matched with this record.",
       "A commitment for this event",
       "A one-way value made from keys on this device and a random value that beid does not keep or send. It does not include your wallet address.",

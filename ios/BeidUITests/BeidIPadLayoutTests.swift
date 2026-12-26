@@ -2067,7 +2067,7 @@ final class BeidIPadLayoutTests: XCTestCase {
     // This is a real stored aggregate (23 devices, six observed windows),
     // not a missing snapshot that could hide a fabricated measured zero.
     app.descendants(matching: .any).matching(NSPredicate(
-      format: "label == %@", "Devices heard: 23. Window 6. Mutual check not available yet."
+      format: "label == %@", "Devices heard: 23. Intervals: 6. Mutual check not available yet."
     )).firstMatch.assertExists()
     assertRecordDetailHidesNumericMutualCount()
   }
