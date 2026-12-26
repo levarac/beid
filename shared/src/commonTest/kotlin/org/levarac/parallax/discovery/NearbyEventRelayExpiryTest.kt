@@ -185,6 +185,8 @@ class NearbyEventRelayExpiryTest {
 
         // The host retained the comparison for the most recent envelope, the expired relay.
         verifyRegistration(store, attempt = attempt)
+        assertFalse(isNearbyEventRegistryResolutionAttemptActive(store, attempt))
+        assertEquals(NearbyEventRegistryStatus.REGISTERED_VIA_OPERATOR_LOOKUP, store.snapshot.candidateAt(0)?.registryStatus)
         assertEquals(NearbyEventJoinEligibility.NOT_REGISTRY_VERIFIED, eligibilityAt(store, 3_000_001L))
         assertEquals("organizer", store.snapshot.candidateAt(0)?.sourceAt(0)?.peripheralId)
         assertFalse(applyNearbyEventRegistryAgreementFromHex(store, HASH, agrees = true).changed)
@@ -209,6 +211,7 @@ class NearbyEventRelayExpiryTest {
         refreshNearbyEventDiscovery(store, 3_000_000L)
 
         verifyRegistration(store, attempt = retry)
+        assertFalse(isNearbyEventRegistryResolutionAttemptActive(store, retry))
         assertEquals(NearbyEventJoinEligibility.ELIGIBLE, eligibilityAt(store, 3_000_001L))
     }
 

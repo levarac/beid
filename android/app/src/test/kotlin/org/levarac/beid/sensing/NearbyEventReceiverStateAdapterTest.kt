@@ -30,6 +30,31 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class NearbyEventReceiverStateAdapterTest {
     @Test
+    fun registryCompletionChecksRelayExpiryEvenBeforeTheTimerRuns() = runTest {
+        var now = 149_000L
+        val registry = FakeRegistry()
+        val session = NearbyEventDiscoverySession(
+            nowEpochMillis = { now }, coroutineScope = backgroundScope, registry = registry,
+        )
+        session.recordRadioSelfVerifiedEnvelope("organizer", "Beacon", EVENT_HASH, CONTAINER) { true }
+        session.recordRadioSelfVerifiedEnvelope(
+            "relay", "Beacon", EVENT_HASH, byteArrayOf(3, 1, 0, 1, 2),
+            relayHopCount = 1, relayExpiresAtEnin = 5L, eninSeconds = 30,
+        ) { true }
+
+        // Advance the wall clock only. The queued expiry job has not run.
+        now = 150_000L
+        resolveVerifiedOpenDefinition(registry)
+        assertEquals(NearbyEventRegistryStatus.REGISTERED_VIA_OPERATOR_LOOKUP, candidate(session).registryStatus)
+        assertEquals(NearbyEventReceiverState.RADIO_SELF_VERIFIED, candidate(session).receiverState)
+        assertNull(session.cards.value.single().eventIdHex)
+
+        session.recordRadioSelfVerifiedEnvelope("organizer", "Beacon", EVENT_HASH, CONTAINER) { true }
+        assertNotNull(session.cards.value.single().eventIdHex)
+        assertEquals(1, registry.lookupHashes.size)
+    }
+
+    @Test
     fun aVerifiedDefinitionSurvivesSourceEvictionWhileSharedRetainsItsRegistration() = runTest {
         val registry = FakeRegistry()
         val session = session(registry)

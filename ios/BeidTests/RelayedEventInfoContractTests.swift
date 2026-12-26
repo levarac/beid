@@ -263,6 +263,34 @@ final class RelayedEventInfoContractTests: XCTestCase {
     XCTAssertEqual(presentation.cards.first?.joinActionEventCodeHashHex, Self.eventCodeHashHex)
   }
 
+  func testRegistryReplyChecksTheRelayDeadlineBeforeTheScheduledRefresh() async throws {
+    var now: Int64 = 1_800_000_580_000
+    let registry = makeRegistry()
+    let (coordinator, _) = makeCoordinator(
+      engine: RecordingEventJoinControl(), registry: registry,
+      submission: RelayedWindowSubmissionSpy(), clock: { now }
+    )
+    defer { coordinator.reset() }
+    let relay = try observedRelay(currentEnin: 6_000_001)
+    let envelope = try XCTUnwrap(relay.verifiedEnvelope)
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "organizer", eventDisplayName: "Event", eventCodeHash: Data(envelope.eventCodeHash),
+      rawContainer: Data([3, 0, 0, 1, 1]), relayHopCount: 0, relayExpiresAtEnin: 6_000_004, eninSeconds: 300,
+      verifiedEventIdHex: "0x" + Self.eventIdHex, registryAgreement: { _ in true }
+    )
+    coordinator.handleObservedEventInfoEnvelopeV2(relay)
+
+    // The registry callback reaches the main actor before the scheduled refresh.
+    now = 1_800_000_600_000
+    try await waitUntil("the definition is registered") {
+      coordinator.nearbyEventCandidates.candidateAt(index: 0)?.registryStatus == .REGISTERED_VIA_OPERATOR_LOOKUP
+    }
+    let candidate = try XCTUnwrap(coordinator.nearbyEventCandidates.candidateAt(index: 0))
+    XCTAssertEqual(candidate.sourceAt(index: 0)?.peripheralId, "organizer")
+    XCTAssertNil(candidate.sourceAt(index: 1))
+    XCTAssertEqual(candidate.receiverState, .RADIO_SELF_VERIFIED)
+  }
+
   func testRelayedAuthorityThatDisagreesWithRegisteredKeysCannotJoin() async throws {
     try await assertRegistryDisagreementPreventsJoin(
       registry: makeRegistry(keySetDigestHex: String(repeating: "a", count: 64))
