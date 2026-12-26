@@ -86,6 +86,38 @@ class EventJoinMainThreadTest {
     }
 
     @Test
+    fun explicitStopBacksUpBeforeReturningEvenIfExpiryIsWaitingForDetections() = runTest {
+        for (alreadyExpiring in listOf(false, true)) {
+            val directory = temporaryDirectory()
+            val engine = FakeEventJoinEngine()
+            val registry = FakeNearbyEventRegistry()
+            var now = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS
+            val crypto = FakeSensingCryptography()
+            val live = coordinator(directory, engine, registry, crypto, clock = { now })
+            joinPromotedVectorEvent(live, engine, registry)
+            repeat(3) { engine.emitDetection(7, "peer-$it", "peer-$it") }
+            val id = assertNotNull(live.currentProofId)
+            now += 86_400_000L
+            if (alreadyExpiring) live.reconcileRecordingPeriod()
+            var backups = 0
+            withFolderSync({ if (it == SessionCheckpointStore.defaultDirectory(directory)) backups++ }) {
+                live.leaveEvent()
+                assertEquals(3, checkpoints(directory).load(id)?.aggregate?.observationCount)
+                live.leaveEvent()
+                assertEquals(1, backups)
+                if (alreadyExpiring) engine.emitDetection(8, "fourth", "fourth")
+                runCurrent()
+            }
+            assertEquals(if (alreadyExpiring) 2 else 1, backups, "only a new detection needs another backup")
+            val aggregate = SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(directory))
+            assertEquals(if (alreadyExpiring) 4 else 3, aggregate.snapshot(id)?.observationCount)
+            assertEquals(1, crypto.calls.count { it is FakeSensingCryptography.Call.SignSelfProof })
+            assertTrue(checkpoints(directory).proofIds().isEmpty())
+            live.dispose()
+        }
+    }
+
+    @Test
     fun finalWindowDoesNotAskAgainAfterARefusalOrClearTheNextJoinsAnswer() = runTest {
         for (nextJoin in listOf(false, true)) {
             val directory = temporaryDirectory()
@@ -262,9 +294,10 @@ class EventJoinMainThreadTest {
         crypto: FakeSensingCryptography = FakeSensingCryptography(),
         dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
         owner: WindowObservationRuntimeOwner = WindowObservationRuntimeOwner(),
+        clock: () -> Long = { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS },
     ) = EventJoinCoordinator(
         engine = engine,
-        nowEpochMillis = { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS },
+        nowEpochMillis = clock,
         coroutineScope = backgroundScope,
         nearbyRegistry = registry,
         sensingCryptography = crypto,
