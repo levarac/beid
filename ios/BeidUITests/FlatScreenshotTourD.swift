@@ -43,7 +43,10 @@ final class FlatScreenshotTourD: XCTestCase {
 
       let disclosure = app.staticTexts["account.diagnostics.disclosure"]
       disclosure.assertExists()
-      XCTAssertTrue(disclosure.label.contains("When you turn sharing on or reopen beid"))
+      XCTAssertEqual(
+        disclosure.label,
+        "When you turn sharing on or reopen beid, it asks Levarac for the current hour’s key. It asks again each hour while sharing is active and may retry about every 30 seconds while no period is available. Everyone sharing in the same UTC hour gets the same key. Levarac can use it to match temporary names to the Bluetooth IDs it receives. Levarac schedules the key for deletion 24 hours after the hour ends; Cloudflare recovery copies may remain for up to 30 more days."
+      )
       let toggle = app.switches["account.diagnostics.toggle"]
       XCTAssertEqual(toggle.label, "Share diagnostics")
       XCTAssertEqual(toggle.value as? String, "0")
