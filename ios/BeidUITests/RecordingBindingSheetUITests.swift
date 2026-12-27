@@ -431,6 +431,12 @@ final class RecordingBindingSheetUITests: XCTestCase {
       }
     }
 
+    let caption = assertFirstMomentsCaption(above: picture)
+    if UIDevice.current.userInterfaceIdiom == .phone, size.width < size.height {
+      let bars = session.descendants(matching: .any)["sensing.window-bars"]
+      XCTAssertLessThanOrEqual(bars.frame.maxY, caption.frame.minY)
+    }
+
     // Only scroll after checking the initial viewport. Short phones can scroll to the picture.
     if UIDevice.current.userInterfaceIdiom == .phone,
        !app.visibleScrollFrame(for: session.frame).contains(picture.frame) {
@@ -447,13 +453,25 @@ final class RecordingBindingSheetUITests: XCTestCase {
     if sealed {
       app.buttons["Done"].assertHittable()
       picture.assertExists()
+      assertFirstMomentsCaption(above: picture)
       keepScreenshot("first-rings-sealed")
       app.buttons["Done"].tap()
     }
     stopped.assertExists()
     now.descendants(matching: .any)["firstRings.picture"].assertExists()
+    assertFirstMomentsCaption(above: picture)
     keepScreenshot("first-rings-stopped")
     checkSavedOpeningRecord(sealed: sealed)
+  }
+
+  @discardableResult
+  private func assertFirstMomentsCaption(above picture: XCUIElement) -> XCUIElement {
+    let caption = app.staticTexts["firstRings.caption"]
+    caption.assertExists()
+    XCTAssertEqual(caption.label.lowercased(), "first moments")
+    XCTAssertGreaterThan(caption.frame.height, 0)
+    XCTAssertLessThanOrEqual(caption.frame.maxY, picture.frame.minY)
+    return caption
   }
 
   private func checkSavedOpeningRecord(sealed: Bool) {
@@ -541,6 +559,35 @@ final class RecordingBindingSheetUITests: XCTestCase {
     keepScreenshot("opening-record-saved-largest-text-end")
     done.tap()
     app.descendants(matching: .any)["home.record-created"].assertExists()
+    checkLargestTextThroughStop()
+  }
+
+  private func checkLargestTextThroughStop() {
+    let now = app.scrollViews["home.now"]
+    let details = app.buttons["home.open-details"]
+    details.scrollToHittable(in: app, within: now)
+    details.tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    let picture = app.descendants(matching: .any)["firstRings.picture"]
+    picture.assertExists()
+    let caption = assertFirstMomentsCaption(above: picture)
+    caption.scrollToHittable(in: app, within: app.scrollViews["scan.sensing-session"])
+    keepScreenshot("first-rings-live-largest-text")
+    confirmStop()
+    let stopped = app.staticTexts["home.stopped.title"]
+    let sealed = app.staticTexts[SensingVisualOracle.savedCaption].assertExistsOrTransition(
+      to: stopped, from: app.buttons["scan.stop-sensing"],
+      failureContext: "Expected the saved page or Now after stopping"
+    )
+    if sealed {
+      assertFirstMomentsCaption(above: picture).scrollToHittable(in: app)
+      keepScreenshot("first-rings-sealed-largest-text")
+      app.buttons["Done"].tap()
+    }
+    stopped.assertExists()
+    assertFirstMomentsCaption(above: picture).scrollToHittable(in: app, within: now)
+    keepScreenshot("first-rings-stopped-largest-text")
+    app.buttons["home.saved.view-record"].scrollToHittable(in: app, within: now)
   }
 
   /// Scrolls to the last line of a text and checks that the button below the
