@@ -415,9 +415,23 @@ final class RecordingBindingSheetUITests: XCTestCase {
       keepScreenshot("first-rings-reopened")
     }
 
-    // In a short stack the picture follows the live readings. Only scroll
-    // after the initial viewport has been checked and captured.
     let session = app.scrollViews["scan.sensing-session"]
+    if UIDevice.current.userInterfaceIdiom == .phone, size.width < size.height {
+      let bars = session.descendants(matching: .any)["sensing.window-bars"]
+      bars.assertExists()
+      let cover = picture.frame
+      XCTAssertGreaterThan(cover.width, 0)
+      XCTAssertGreaterThan(cover.height, 0)
+      XCTAssertGreaterThan(bars.frame.height, 0)
+      XCTAssertLessThanOrEqual(bars.frame.maxY, cover.minY, "Live readings must precede the opening picture")
+      if size.height >= 812 {
+        let viewport = app.visibleScrollFrame(for: session.frame)
+        XCTAssertTrue(viewport.contains(cover), "The full opening picture must fit before scrolling")
+        XCTAssertLessThanOrEqual(cover.maxY, app.buttons["scan.stop-sensing"].frame.minY)
+      }
+    }
+
+    // Only scroll after checking the initial viewport. Short phones can scroll to the picture.
     if UIDevice.current.userInterfaceIdiom == .phone,
        !app.visibleScrollFrame(for: session.frame).contains(picture.frame) {
       picture.scrollToHittable(in: app, within: session)
