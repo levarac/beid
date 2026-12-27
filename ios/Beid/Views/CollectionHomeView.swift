@@ -751,9 +751,21 @@ private struct NowHomeView: View {
   private func stoppedPicture(_ picture: FirstRingsPicture) -> some View {
     VStack(spacing: DS.Space.s) {
       FirstMomentsCaption()
-      FirstRingsView(picture: picture)
+      let drawing = FirstRingsView(picture: picture)
         .aspectRatio(1, contentMode: .fit)
         .frame(maxWidth: DS.Size.liveSessionRadarField)
+      if horizontalSizeClass == .compact && !dynamicTypeSize.isAccessibilitySize {
+        // Use the viewport between the bars. Reserve both actions and their
+        // gaps, then give the drawing up to a third of the remaining height.
+        // On very short screens keep a legible thumbnail and allow scrolling.
+        drawing.containerRelativeFrame(.vertical) { height, _ in
+          let actions = 2 * DS.Size.primaryButtonMinHeight + 3 * DS.Space.l
+          let side = max(DS.Size.recordsGridSigil, (height - actions) / 3)
+          return min(DS.Size.liveSessionRadarField, side)
+        }
+      } else {
+        drawing
+      }
     }
     .frame(maxWidth: .infinity)
   }
