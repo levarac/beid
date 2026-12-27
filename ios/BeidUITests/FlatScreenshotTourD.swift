@@ -45,7 +45,7 @@ final class FlatScreenshotTourD: XCTestCase {
       disclosure.assertExists()
       XCTAssertEqual(
         disclosure.label,
-        "When you turn sharing on or reopen beid, it asks Levarac for the current UTC hour’s key. It checks again each hour while sharing is on and retries about every 30 seconds while beid is open and no period is available. Beid collects reports only after enrollment succeeds. Everyone sharing in the same UTC hour gets the same key. The diagnostics service uses it to compare temporary names across diagnostic reports. These names are based on rotating Bluetooth IDs, including for nearby devices whose owners have sharing off. The service does not connect diagnostic reports to signed event-observation records. Levarac schedules the key for deletion 24 hours after the hour ends. Cloudflare recovery copies may remain for up to 30 more days."
+        "When you turn sharing on or reopen beid, it asks Levarac for the current UTC hour’s key. It asks again each hour and may retry every 30 seconds while open. Reports pause without a key. Everyone sharing that hour gets the same key. Levarac can use it to match temporary names to Bluetooth IDs in event observations, even for nearby devices with sharing off. Levarac schedules key deletion 24 hours after the hour ends. Cloudflare backups may allow recovery for 30 more days."
       )
       let toggle = app.switches["account.diagnostics.toggle"]
       XCTAssertEqual(toggle.label, "Share diagnostics")
