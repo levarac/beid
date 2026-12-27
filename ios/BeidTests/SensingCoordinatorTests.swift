@@ -2419,11 +2419,14 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
       rssi: -60, observedAt: observedAt
     )
     fixture.coordinator.leaveEvent()
+    let phaseAfterLeave = fixture.coordinator.phase
+    XCTAssertNil(fixture.engine.currentJoinedEventCode())
 
     fixture.crypto.failure = nil
     fixture.coordinator.retryOwnerKeyOperation()
 
-    XCTAssertEqual(fixture.coordinator.phase, .idle)
+    XCTAssertEqual(fixture.coordinator.phase, phaseAfterLeave)
+    XCTAssertNil(fixture.engine.currentJoinedEventCode())
     XCTAssertEqual(fixture.coordinator.devicesVerified, 0)
     XCTAssertTrue(fixture.runtime.captures.isEmpty)
     XCTAssertEqual(fixture.engine.leaveJoinedEventCallCount, 1)
@@ -2725,6 +2728,7 @@ private final class OwnerKeyReplayCaptureRuntime: WindowReportSubmissionRuntimeP
     captures.append(Capture(enin: enin, peerRpids: peerRpids, reporterRpid: reporterRpid))
   }
 
+  func submitPending() {}
   func submissionState(forEventCode eventCode: String) -> ReportSubmissionState? { nil }
   func excludedWindowCount(forEventCode _: String) -> Int { 0 }
 }
