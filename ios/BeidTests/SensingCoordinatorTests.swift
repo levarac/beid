@@ -2311,6 +2311,58 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(crypto.ownerPublicKeyCallCount, 2)
   }
 
+  func testRetryOwnerKeyOperationReplaysFirstAdmittedDetectionExactlyOnce() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("owner-key-detection-replay-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let crypto = StagedOwnerKeyFailureCryptography()
+    let coordinator = SensingCoordinator(
+      loadingFromDirectory: directory,
+      sensingCryptography: crypto,
+      ownerKeyRestorationAcknowledgementDefaults: UserDefaults(suiteName: UUID().uuidString)!
+    )
+
+    await coordinator.waitForLedgerLoadToFinish()
+    crypto.failure = nil
+    coordinator.startSensing(eventCode: "REPLAY-KEY-FAILURE")
+    crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+
+    let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+    let rpid = "01" + String(repeating: "ab", count: 16)
+    let displayId = DetectionFixture.displayId(device: 81)
+    coordinator.handleDetection(
+      enin: Int(observedAt.timeIntervalSince1970) / 300,
+      rpid: rpid,
+      detectedDisplayId: displayId,
+      observedAt: observedAt
+    )
+
+    guard case .sensing = coordinator.phase else {
+      XCTFail("failed owner-key resolution must leave the admitted session pending")
+      return
+    }
+    XCTAssertEqual(coordinator.devicesVerified, 0)
+
+    crypto.failure = nil
+    coordinator.retryOwnerKeyOperation()
+    XCTAssertEqual(coordinator.devicesVerified, 1, "retry must replay the original admitted RPID")
+    guard case .eventFound = coordinator.phase else {
+      XCTFail("replayed detection must complete the session transition")
+      return
+    }
+
+    // A duplicate callback after the retry must remain idempotent.
+    coordinator.handleDetection(
+      enin: Int(observedAt.timeIntervalSince1970) / 300,
+      rpid: rpid,
+      detectedDisplayId: displayId,
+      observedAt: observedAt
+    )
+    XCTAssertEqual(coordinator.devicesVerified, 1)
+    XCTAssertEqual(coordinator.arrival.devices.count, 1)
+  }
+
   func testSignalAExplainsThatThePreviousProofIdentityWasLost() {
     let notice = OwnerKeyRestorationNotice.classify(
       quarantinedSeedKey: "beid.ownerKeySeed.quarantine.test",
