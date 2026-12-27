@@ -2498,7 +2498,46 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     XCTAssertTrue(fixture.runtime.captures.isEmpty)
   }
 
-  private func makeJoinedOwnerKeyReplayFixture() async throws -> OwnerKeyReplayFixture {
+  func testFirstOwnerReadWithEmptyReadableHistoryCanRecover() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture(knownOwner: false)
+    queueFirstPeer(fixture)
+    fixture.coordinator.retryOwnerKeyOperation()
+    fixture.coordinator.checkpointOpenWindowForBackgrounding()
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 1)
+    XCTAssertEqual(fixture.runtime.captures.count, 1)
+  }
+
+  func testOwnerKeyRetryCannotAssumeUnknownHistoryIsFirstUse() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture(knownOwner: false, readableHistory: false)
+    queueFirstPeer(fixture)
+    fixture.coordinator.retryOwnerKeyOperation()
+    fixture.coordinator.checkpointOpenWindowForBackgrounding()
+    XCTAssertNil(fixture.coordinator.currentProofID)
+    XCTAssertTrue(fixture.runtime.captures.isEmpty)
+  }
+
+  func testOwnerKeyReplayKeepsAdmissionKeyForSigningContinuityCheck() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    let admitted = fixture.crypto.eventKey
+    queueFirstPeer(fixture)
+    fixture.crypto.eventKey = Data([0x02] + [UInt8](repeating: 0x05, count: 32))
+    fixture.coordinator.retryOwnerKeyOperation()
+    fixture.coordinator.checkpointOpenWindowForBackgrounding()
+    let capture = try XCTUnwrap(fixture.runtime.captures.first)
+    XCTAssertEqual(capture.eventCode, "R2-RADIO")
+    XCTAssertEqual(capture.eventKey, admitted)
+    XCTAssertEqual(fixture.crypto.eventSigningPublicKeyCallCount, 1)
+    XCTAssertThrowsError(try fixture.crypto.signingSnapshot(eventCode: capture.eventCode, matching: capture.eventKey)) {
+      guard case EventSigningKeyContinuityError.changed = $0 else {
+        XCTFail("Expected changed event signing key")
+        return
+      }
+    }
+  }
+
+  private func makeJoinedOwnerKeyReplayFixture(
+    knownOwner: Bool = true, readableHistory: Bool = true
+  ) async throws -> OwnerKeyReplayFixture {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("owner-key-radio-replay-test-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -2529,10 +2568,13 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
       eventIdentityVerificationSource: identitySource,
       eventJoinControl: engine,
       eventJoinRegistry: registry,
-      nearbyDiscoveryClock: { clock.withLock { $0 } }
+      nearbyDiscoveryClock: { clock.withLock { $0 } },
+      proofStore: readableHistory ? ProofStore(fileURL: directory.appendingPathComponent("records.json")) : nil
     )
     coordinator.useDemoEventMode = false
-    await coordinator.waitForLedgerLoadToFinish()
+    // This synchronous fixture does not run the production asynchronous ledger
+    // initialization. Model its successful owner identity check before joining.
+    if knownOwner { coordinator.retryOwnerKeyOperation() }
     XCTAssertTrue(coordinator.joinEvent("R2-RADIO", canonicalEventIdHex: eventIdHex))
     coordinator.startSensing()
     let joinedSuccessfully = try await SubmissionTestWait.until(timeout: 2) { engine.didJoin }
@@ -2719,13 +2761,14 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
 
 private final class StagedOwnerKeyFailureCryptography: SensingCryptography {
   var owner = Data([0x03] + [UInt8](repeating: 0x02, count: 32))
+  var eventKey = Data([0x02] + [UInt8](repeating: 0x01, count: 32))
   var failure: OwnerKeyOperationError? = .storage(.readFailed(errSecInteractionNotAllowed))
   private(set) var ownerPublicKeyCallCount = 0
   private(set) var eventSigningPublicKeyCallCount = 0
 
   func eventSigningPublicKey(eventCode: String) -> Data {
     eventSigningPublicKeyCallCount += 1
-    return Data([0x02] + [UInt8](repeating: 0x01, count: 32))
+    return eventKey
   }
   func ownerPublicKey() throws -> Data {
     ownerPublicKeyCallCount += 1
@@ -2777,6 +2820,8 @@ private final class DiscoveryIsolationReportRuntimeSpy: WindowReportSubmissionRu
 @MainActor
 private final class OwnerKeyReplayCaptureRuntime: WindowReportSubmissionRuntimeProtocol {
   struct Capture {
+    let eventCode: String
+    let eventKey: Data?
     let enin: Int
     let peerRpids: Set<String>
     let reporterRpid: String?
@@ -2794,7 +2839,9 @@ private final class OwnerKeyReplayCaptureRuntime: WindowReportSubmissionRuntimeP
     participantCommitment: Data?,
     eventSigningPublicKey: Data?
   ) {
-    captures.append(Capture(enin: enin, peerRpids: peerRpids, reporterRpid: reporterRpid))
+    captures.append(Capture(
+      eventCode: eventCode, eventKey: eventSigningPublicKey, enin: enin, peerRpids: peerRpids, reporterRpid: reporterRpid
+    ))
   }
 
   func submitPending() {}
