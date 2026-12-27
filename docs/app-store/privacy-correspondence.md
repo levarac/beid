@@ -1,3 +1,17 @@
+# Privacy disclosures for iOS 1.2 with optional diagnostics
+
+The [proposed App Privacy answers](privacy-labels.md) and `ios/Beid/PrivacyInfo.xcprivacy` cover six linked types for App Functionality only. None is used for tracking. These are candidate answers pending approval. The published 1.1 comparison below covers a build without diagnostic sharing.
+
+| Area | Candidate behavior and disclosure |
+| --- | --- |
+| Availability and choice | `ios/project.yml` enables the feature in Beid. Account offers an opt-in, initially off. Turning it off does not erase reports the service received. Check the final build and published policy before submission. |
+| Device and user identifiers | `DiagnosticsWire.swift` includes a per-hour diagnostic ID and aliases derived from this and nearby devices’ Bluetooth IDs. A nearby device can appear even if its user did not opt in. Declare Device ID and User ID. |
+| Device and sensing data | Model and software details fall under Other Data Types. Scan, advertising, relay, foreground, window and radar activity fall under Other Usage Data. Timing, clock error, missed events, signal strength and read results fall under Other Diagnostic Data. Joining, leaving and stop actions fall under Product Interaction. |
+| Linkage | The same device can be recognized across events within an hour. Reports can be matched to event observations. [Apple’s linkage criteria](https://developer.apple.com/app-store/app-privacy-details/) include device-based links. The six answers cover all uses of each type, including the observation fields shared with the 1.1 disclosure. This does not imply a name, email address or wallet is present in the report. |
+| Release checks | Confirm the privacy policy, review notes, restricted access, retention and service availability against the deployed configuration and the final build. The policy must state the purpose and retention period. The release check must include the account controls and the effect of opting out. No live service or store changes are established by this source comparison. |
+
+---
+
 # What users are told versus what the iOS 1.1 build does
 
 One table that puts each fact a participant is told next to the shipping code, the privacy policy text, the first-upload notice, the App Store privacy answers and the operator's public API, and marks whether they agree. It backs the release check that the public explanations match the shipped behavior ([levarac/beid#468](https://github.com/levarac/beid/issues/468)).

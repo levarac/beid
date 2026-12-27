@@ -1,7 +1,7 @@
 """The privacy manifest and the App Store privacy answers declare the same data.
 
 ``ios/Beid/PrivacyInfo.xcprivacy`` is what the shipping app tells Apple it
-collects. ``docs/app-store/privacy-labels.md`` holds the answers entered in App
+collects. ``docs/app-store/privacy-labels.md`` holds the planned answers for App
 Store Connect. They are two copies of one fact, so a change to one that skips
 the other is a silent disagreement between the app and the store page. These
 tests read the collected-data table in the markdown and fail when it differs
@@ -141,15 +141,18 @@ class PrivacyLabelsMatchManifestTest(unittest.TestCase):
     def test_the_table_and_the_manifest_declare_the_same_collected_data(self) -> None:
         self.assertEqual(differences(self.manifest, self.labels), [])
 
-    def test_release_declares_only_three_unlinked_types_for_app_functionality(self) -> None:
+    def test_diagnostics_build_declares_six_linked_types_for_app_functionality(self) -> None:
         expected = [
             {
                 "type": "NSPrivacyCollectedDataType" + suffix,
-                "linked": False,
+                "linked": True,
                 "tracking": False,
                 "purposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
             }
-            for suffix in ("OtherDataTypes", "UserID", "OtherUsageData")
+            for suffix in (
+                "OtherDataTypes", "UserID", "OtherUsageData", "DeviceID",
+                "OtherDiagnosticData", "ProductInteraction",
+            )
         ]
         for rows, overall in (self.manifest, self.labels):
             self.assertCountEqual(rows, expected)
@@ -214,7 +217,7 @@ class DisagreementIsReportedTest(unittest.TestCase):
     def test_a_row_edited_in_the_markdown_text_is_read(self) -> None:
         """End to end: change the document text, not the parsed rows."""
         text = LABELS.read_text(encoding="utf-8")
-        edited = text.replace("`NSPrivacyCollectedDataTypeUserID` | No", "`NSPrivacyCollectedDataTypeUserID` | Yes", 1)
+        edited = text.replace("`NSPrivacyCollectedDataTypeUserID` | Yes", "`NSPrivacyCollectedDataTypeUserID` | No", 1)
         if edited == text:
             self.fail("the User ID row moved; update this test")
         self.assertTrue(differences(self.manifest, parse_labels(edited)))
