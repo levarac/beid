@@ -473,11 +473,11 @@ final class SensingCoordinator: ObservableObject {
   private var firstRingsSaved = false
   private var drawingOrdinals: [String: String] = [:]
 
-  /// The opening replaces the live details until the person presses Done.
+  /// The opening replaces the live details until the person presses Keep sensing.
   var showsArrival: Bool {
     guard arrival.joinedAt != nil, !arrival.isAcknowledged, joinRefusalReasonKey == nil else { return false }
     #if DEBUG
-    // Most UI tests are about the live details, which a person sees after Done.
+    // Most UI tests are about the live details, which a person sees after Keep sensing.
     let arguments = ProcessInfo.processInfo.arguments
     if arguments.contains("-beid-ui-test"), !arguments.contains("-beid-sensing-arrival") { return false }
     #endif

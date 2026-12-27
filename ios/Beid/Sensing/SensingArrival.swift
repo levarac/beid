@@ -87,7 +87,7 @@ struct SensingArrival: Equatable {
   private(set) var recordCreatedAt: Date?
   /// Latched, so a clock that moves back cannot reopen the opening.
   private(set) var isFinished = false
-  /// The person pressed Done. The screen shows the live details from then on.
+  /// The person pressed Keep sensing. The screen shows the live details from then on.
   private(set) var isAcknowledged = false
 
   mutating func join(at now: Date) {

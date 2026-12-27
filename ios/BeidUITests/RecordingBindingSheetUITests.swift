@@ -388,6 +388,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
     let done = app.buttons["scan.arrival.done"]
     done.assertHittable()
     let picture = app.descendants(matching: .any)["firstRings.picture"]
+    XCTAssertEqual(done.label, "Keep sensing")
     let finishedPicture = picture.waitForExistence(timeout: 5)
     keepScreenshot("first-rings-finished")
     done.tap()
@@ -397,11 +398,13 @@ final class RecordingBindingSheetUITests: XCTestCase {
     details.scrollToHittable(in: app, within: now)
     details.tap()
     app.buttons["scan.stop-sensing"].assertHittable()
+    // This fixture hears three devices. The single-device demo uses the singular.
     app.staticTexts["DEVICES HEARD"].assertExists()
+    XCTAssertEqual(app.staticTexts["scan.record-created"].label, "RECORD SAVED")
     app.staticTexts["ELAPSED"].assertExists()
     XCTAssertFalse(app.staticTexts["HEARD IN THE LAST 5 MINUTES"].exists,
                    "Reopening a finished session should replace the signal bands with its opening picture")
-    XCTAssertTrue(finishedPicture, "The saved opening must show its picture before Done")
+    XCTAssertTrue(finishedPicture, "The saved opening must show its picture before Keep sensing")
     picture.assertExists()
     let size = app.windows.firstMatch.frame.size
     if UIDevice.current.userInterfaceIdiom == .phone, size.width <= 375, size.height <= 667, size.width < size.height {
@@ -517,6 +520,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
 
     let done = app.buttons["scan.arrival.done"]
     XCTAssertTrue(done.waitForExistence(timeout: 60))
+    XCTAssertEqual(done.label, "Keep sensing")
     arrivalTitle("Record saved").assertExists()
     keepScreenshot("opening-record-saved-largest-text")
     assertEnds(body, above: done)
