@@ -20,6 +20,7 @@ struct ObservationDetailWindow: Identifiable, Equatable {
 /// session; per-window peer counts use the rotating window-scoped peer key.
 struct ObservationDetailPresentation {
   let deviceCount: Int
+  var deviceCountLabel: LocalizedStringResource { "DEVICES HEARD" }
   let windowCount: Int
   let windows: [ObservationDetailWindow]
 
@@ -276,14 +277,14 @@ struct ObservationDetailView: View {
         .beidTextStyle(DS.Font.Library.labelMono10)
         .foregroundStyle(DS.Color.textSecondary)
         .padding(.bottom, DS.Space.s + DS.Space.xs)
-      metricRow("DEVICES HEARD", value: presentation.deviceCount)
+      metricRow(presentation.deviceCountLabel, value: presentation.deviceCount)
         .accessibilityIdentifier("observation-detail.peers")
       metricRow("INTERVALS", value: presentation.windowCount)
         .accessibilityIdentifier("observation-detail.windows")
     }
   }
 
-  private func metricRow(_ label: LocalizedStringKey, value: Int) -> some View {
+  private func metricRow(_ label: LocalizedStringResource, value: Int) -> some View {
     HStack {
       Text(label)
         .beidTextStyle(DS.Font.Library.labelMono10)

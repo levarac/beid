@@ -26,6 +26,7 @@ final class ObservationDetailPresentationTests: XCTestCase {
     let presentation = try XCTUnwrap(ObservationDetailPresentation(aggregate: aggregate))
 
     XCTAssertEqual(presentation.deviceCount, 1)
+    XCTAssertEqual(String(localized: presentation.deviceCountLabel), "DEVICE HEARD")
     XCTAssertEqual(presentation.windowCount, 2)
     XCTAssertEqual(presentation.windows.map(\.windowIndex), [100, 102])
     XCTAssertEqual(presentation.windows.map(\.peerCount), [1, 2])
@@ -49,6 +50,8 @@ final class ObservationDetailPresentationTests: XCTestCase {
       input: observations, windowsPerBand: 1
     )
     let presentation = try XCTUnwrap(ObservationDetailPresentation(aggregate: aggregate))
+    XCTAssertEqual(presentation.deviceCount, 2)
+    XCTAssertEqual(String(localized: presentation.deviceCountLabel), "DEVICES HEARD")
     let source = BeidSharedKit.sigil.createSigilInput(windowCount: 3)
     XCTAssertTrue(BeidSharedKit.sigil.addSigilPresence(input: source, peerKey: "a", windowIndex: 0, presence: 1))
     XCTAssertTrue(BeidSharedKit.sigil.addSigilPresence(input: source, peerKey: "a", windowIndex: 1, presence: 1))
