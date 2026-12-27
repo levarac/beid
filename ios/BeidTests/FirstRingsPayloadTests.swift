@@ -131,6 +131,7 @@ final class FirstRingsPayloadTests: XCTestCase {
       eventSigningPublicKey: signer.eventSigningPublicKeyResult
     ))
     let seals = SelfProofStore(fileURL: file("signatures.json"))
+    let parent = ProofStore(fileURL: fixture.parentURL)
     let coordinator = SensingCoordinator(
       windowReportStore: WindowReportStore(fileURL: file("windows.json")),
       selfProofStore: seals, selfProofCheckpointStore: checkpoint,
@@ -138,9 +139,10 @@ final class FirstRingsPayloadTests: XCTestCase {
       sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: file("aggregates.json")),
       unsentWindowLedgerFileURL: file("ledger.snapshot"), sensingCryptography: signer,
       reportProofLinkStore: ReportProofLinkStore(fileURL: fixture.linksURL),
-      eventJoinControl: RecordingEventJoinControl(), proofStore: ProofStore(fileURL: fixture.parentURL)
+      eventJoinControl: RecordingEventJoinControl(), proofStore: parent
     )
-    XCTAssertEqual(coordinator.firstRings(for: proof.id)?.data, fixture.picture?.data)
+    defer { withExtendedLifetime(coordinator) {} }
+    XCTAssertEqual(parent.firstRings(for: proof.id)?.data, fixture.picture?.data)
     let seal = try XCTUnwrap(seals.durableRecord(forProofId: proof.id))
     let calls = signer.calls.filter { if case .signSelfProof = $0 { return true }; return false }
     XCTAssertEqual(calls.count, 1)

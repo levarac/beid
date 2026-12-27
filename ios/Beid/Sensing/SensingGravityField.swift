@@ -8,12 +8,13 @@ import Foundation
 /// when its ring closes, and remains hollow.
 ///
 /// Display only. Lengths are fractions of the field's radius and times are
-/// seconds since joining. The same detections always give the same picture, so
-/// a person who leaves the screen and returns finds it as it would have been.
+/// seconds since joining. Replaying the same opening uses the same starting
+/// positions, so leaving the screen and returning preserves the picture.
 struct SensingGravityField {
   /// A device at the rim that has not stayed yet. Drawn hollow.
   struct Drifter: Equatable {
     let id: String
+    let restingRadius: Double
     var angle: Double
     var radius: Double
   }
@@ -141,7 +142,8 @@ struct SensingGravityField {
       guard !isKnown else { continue }
       drifters.append(
         Drifter(
-          id: device.id, angle: Self.noise(device.id, 0) * 2 * .pi, radius: isStill ? Self.rest(device.id) : Self.rim
+          id: device.id, restingRadius: device.restingRadius,
+          angle: device.initialAngle, radius: isStill ? device.restingRadius : Self.rim
         )
       )
     }
@@ -158,7 +160,7 @@ struct SensingGravityField {
         guard let stayed = device.visits[index]?.stayedAt, stayed <= cutoff, stayed < Self.closing(ofRing: index),
           !hasDot(device.id, ring: index)
         else { continue }
-        send(device.id, to: index, isHollow: false, isStill: isStill)
+        send(device, to: index, isHollow: false, isStill: isStill)
         nextDeparture = time + min(0.35, (isSettling ? 0.6 : 4) / Double(heard.count))
       }
     }
@@ -178,7 +180,7 @@ struct SensingGravityField {
         guard let visit = device.visits[index], visit.heardAt <= cutoff, !hasDot(device.id, ring: index),
           visit.stayedAt.map({ $0 > min(cutoff, decided) }) ?? true
         else { continue }
-        send(device.id, to: index, isHollow: true, isStill: isStill)
+        send(device, to: index, isHollow: true, isStill: isStill)
         nextHollowDeparture = time + min(0.7, (isSettling ? 0.6 : 4) / Double(heard.count))
       }
     }
@@ -186,10 +188,11 @@ struct SensingGravityField {
 
   private func hasDot(_ id: String, ring: Int) -> Bool { dots.contains { $0.ring == ring && $0.id == id } }
 
-  private mutating func send(_ id: String, to ring: Int, isHollow: Bool, isStill: Bool) {
+  private mutating func send(_ device: SensingArrival.Device, to ring: Int, isHollow: Bool, isStill: Bool) {
+    let id = device.id
     let last = dots.last { $0.id == id }
     let drifter = drifters.first { $0.id == id }
-    let start = last?.angle ?? drifter?.angle ?? Self.noise(id, 0) * 2 * .pi
+    let start = last?.angle ?? drifter?.angle ?? device.initialAngle
     drifters.removeAll { $0.id == id }
     if !isHollow, rings[ring].filledAt == nil { rings[ring].filledAt = time }
     dots.append(
@@ -219,7 +222,7 @@ struct SensingGravityField {
   /// Everything stays where it was placed. This also ends a movement that was
   /// under way when Reduce Motion was turned on.
   private mutating func holdStill() {
-    for index in drifters.indices { drifters[index].radius = Self.rest(drifters[index].id) }
+    for index in drifters.indices { drifters[index].radius = drifters[index].restingRadius }
     for index in dots.indices {
       dots[index].radius = Self.radius(ofRing: dots[index].ring)
       dots[index].seat = Self.wrapped(dots[index].angle - rings[dots[index].ring].phase)
@@ -235,7 +238,7 @@ struct SensingGravityField {
       rings[index].phase += Self.angularVelocity(at: Self.radius(ofRing: index)) * rings[index].openness * turn
     }
     for index in drifters.indices {
-      drifters[index].radius = Self.approach(drifters[index].radius, Self.rest(drifters[index].id), dt)
+      drifters[index].radius = Self.approach(drifters[index].radius, drifters[index].restingRadius, dt)
       drifters[index].angle += Self.angularVelocity(at: drifters[index].radius) * turn
     }
     let leavesTrailPoint = time >= nextTrailPoint
@@ -248,8 +251,6 @@ struct SensingGravityField {
     }
     spreadNeighbours()
   }
-
-  private static func rest(_ id: String) -> Double { 0.755 + 0.04 * noise(id, 1) }
 
   private mutating func moveDot(_ index: Int, turn: Double, timeLeft: TimeInterval?) {
     let dt = Self.step
@@ -305,10 +306,4 @@ struct SensingGravityField {
   }
 
   private static func wrapped(_ angle: Double) -> Double { atan2(sin(angle), cos(angle)) }
-
-  /// The same number between 0 and 1 for the same device.
-  private static func noise(_ id: String, _ salt: UInt64) -> Double {
-    let hash = (SensingRadarProjection.stablePeerHash(id) ^ (salt &* 0x9e3779b97f4a7c15)) &* 0xff51afd7ed558ccd
-    return Double((hash ^ (hash >> 33)) % 10_007) / 10_007
-  }
 }

@@ -471,7 +471,7 @@ final class SensingCoordinator: ObservableObject {
   private(set) var arrivalField = SensingGravityFieldModel()
   @Published private(set) var firstRingsPicture: FirstRingsPicture?
   private var firstRingsSaved = false
-  private var drawingAliases: [String: String] = [:]
+  private var drawingOrdinals: [String: String] = [:]
 
   /// The opening replaces the live details until the person presses Done.
   var showsArrival: Bool {
@@ -497,7 +497,7 @@ final class SensingCoordinator: ObservableObject {
     updated.finishIfDue(at: instant, recordIsStored: currentRecordIsStored)
     guard updated != arrival else { return }
     arrival = updated
-    drawingAliases.removeAll()
+    drawingOrdinals.removeAll()
     firstRingsPicture = freezeFirstRings(at: instant)
   }
 
@@ -542,7 +542,7 @@ final class SensingCoordinator: ObservableObject {
   private func endArrival() {
     arrivalFinish?.cancel()
     arrivalFinish = nil
-    drawingAliases.removeAll()
+    drawingOrdinals.removeAll()
     arrivalField = SensingGravityFieldModel()
     firstRingsPicture = nil
     firstRingsSaved = false
@@ -3108,14 +3108,14 @@ final class SensingCoordinator: ObservableObject {
     // Reordered callbacks must not make a recently heard device expire early.
     if let previous = detectedLastHeardAt[id], previous >= timestamp { return }
     detectedLastHeardAt[id] = timestamp
-    // Only this opening knows which device goes with each drawing seed.
-    // Neither a peer ID nor a stable angle belongs in the local picture.
+    // The device-to-ordinal mapping stays here. The drawing receives only
+    // a slot local to this opening and needs no random identifier.
     if arrival.joinedAt != nil, !arrival.isFinished,
-       drawingAliases[id] != nil || drawingAliases.count < SensingArrival.deviceLimit {
-      let alias = drawingAliases[id] ?? UUID().uuidString
-      drawingAliases[id] = alias
+       drawingOrdinals[id] != nil || drawingOrdinals.count < SensingArrival.deviceLimit {
+      let ordinal = drawingOrdinals[id] ?? String(drawingOrdinals.count)
+      drawingOrdinals[id] = ordinal
       var updated = arrival
-      updated.hear(alias, at: timestamp)
+      updated.hear(ordinal, at: timestamp)
       if updated != arrival { arrival = updated }
     }
     if let diagnosticRpid, !useDemoEventMode {

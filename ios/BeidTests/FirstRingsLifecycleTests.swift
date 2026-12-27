@@ -94,7 +94,8 @@ final class FirstRingsLifecycleTests: XCTestCase {
     let sensing = app.sensingCoordinator
     let first = sensing.arrival.devices.map(\.id)
     let start = try XCTUnwrap(sensing.arrival.joinedAt)
-    XCTAssertFalse(first.contains("demo-device-1"))
+    let ordinals = first.indices.map { String($0) }
+    XCTAssertEqual(first, ordinals, "Only local ordinals may reach the opening")
     sensing.handleSignalStrength(rssi: -50, detectedDisplayId: "demo-device-1", at: start.addingTimeInterval(3))
     XCTAssertEqual(sensing.arrival.devices.map(\.id), first)
     XCTAssertNotNil(sensing.arrival.devices.first?.visits[0]?.stayedAt)
@@ -102,6 +103,8 @@ final class FirstRingsLifecycleTests: XCTestCase {
     func angles() -> [Double] {
       var field = SensingGravityField()
       field.advance(to: 4, heard: sensing.arrival.devices, settlesAt: nil, isStill: true)
+      let ids = field.dots.map(\.id) + field.drifters.map(\.id)
+      XCTAssertEqual(ids.sorted(), ordinals.sorted(), "Do not publish a device ID or a random alias")
       return field.dots.map(\.angle) + field.drifters.map(\.angle)
     }
     let before = angles()
@@ -113,7 +116,7 @@ final class FirstRingsLifecycleTests: XCTestCase {
     let next = try XCTUnwrap(sensing.arrival.joinedAt)
     sensing.handleSignalStrength(rssi: -50, detectedDisplayId: "demo-device-1", at: next.addingTimeInterval(3))
     XCTAssertEqual(sensing.arrival.devices.count, first.count)
-    XCTAssertTrue(Set(first).isDisjoint(with: sensing.arrival.devices.map(\.id)))
+    XCTAssertEqual(sensing.arrival.devices.map(\.id), ordinals)
     XCTAssertNotEqual(angles(), before)
     _ = sensing.stopSensing()
   }
