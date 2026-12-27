@@ -2363,6 +2363,94 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     XCTAssertEqual(coordinator.arrival.devices.count, 1)
   }
 
+  func testSecondDetectionAfterTemporaryOwnerKeyFailurePreservesBothObservations() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("owner-key-second-detection-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let crypto = StagedOwnerKeyFailureCryptography()
+    let coordinator = SensingCoordinator(
+      loadingFromDirectory: directory,
+      sensingCryptography: crypto,
+      ownerKeyRestorationAcknowledgementDefaults: UserDefaults(suiteName: UUID().uuidString)!
+    )
+    await coordinator.waitForLedgerLoadToFinish()
+    crypto.failure = nil
+    coordinator.startSensing(eventCode: "SECOND-CALLBACK")
+
+    let firstTime = Date(timeIntervalSince1970: 1_800_000_000)
+    let secondTime = firstTime.addingTimeInterval(300)
+    crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    coordinator.handleDetection(
+      enin: Int(firstTime.timeIntervalSince1970) / 300,
+      rpid: "01" + String(repeating: "11", count: 16),
+      detectedDisplayId: DetectionFixture.displayId(device: 82),
+      observedAt: firstTime
+    )
+    crypto.failure = nil
+    coordinator.handleDetection(
+      enin: Int(secondTime.timeIntervalSince1970) / 300,
+      rpid: "01" + String(repeating: "22", count: 16),
+      detectedDisplayId: DetectionFixture.displayId(device: 83),
+      observedAt: secondTime
+    )
+
+    XCTAssertEqual(coordinator.devicesVerified, 2, "a later valid callback must not strand the earlier admitted RPID")
+    XCTAssertEqual(coordinator.arrival.devices.count, 2)
+    guard case .eventFound(let session) = coordinator.phase else {
+      XCTFail("the second callback should admit the original event")
+      return
+    }
+    XCTAssertEqual(session.id, "SECOND-CALLBACK")
+
+    // An explicit retry after the session transition must not replay either
+    // callback a second time.
+    coordinator.retryOwnerKeyOperation()
+    XCTAssertEqual(coordinator.devicesVerified, 2)
+    XCTAssertEqual(coordinator.arrival.devices.count, 2)
+  }
+
+  func testOwnerKeyFailureQueueDoesNotCrossStopAndRestartToAnotherEvent() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("owner-key-restart-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let crypto = StagedOwnerKeyFailureCryptography()
+    let coordinator = SensingCoordinator(
+      loadingFromDirectory: directory,
+      sensingCryptography: crypto,
+      ownerKeyRestorationAcknowledgementDefaults: UserDefaults(suiteName: UUID().uuidString)!
+    )
+    await coordinator.waitForLedgerLoadToFinish()
+    crypto.failure = nil
+    coordinator.startSensing(eventCode: "OLD-EVENT")
+    crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    coordinator.handleDetection(
+      enin: 6_000_000,
+      rpid: "01" + String(repeating: "33", count: 16),
+      detectedDisplayId: DetectionFixture.displayId(device: 84),
+      observedAt: Date(timeIntervalSince1970: 1_800_000_000)
+    )
+    XCTAssertEqual(coordinator.devicesVerified, 0)
+
+    crypto.failure = nil
+    coordinator.startSensing(eventCode: "NEW-EVENT")
+    coordinator.handleDetection(
+      enin: 6_000_001,
+      rpid: "01" + String(repeating: "44", count: 16),
+      detectedDisplayId: DetectionFixture.displayId(device: 85),
+      observedAt: Date(timeIntervalSince1970: 1_800_000_300)
+    )
+
+    XCTAssertEqual(coordinator.devicesVerified, 1, "the old event's pending detection must be discarded on restart")
+    XCTAssertEqual(coordinator.arrival.devices.count, 1)
+    guard case .eventFound(let session) = coordinator.phase else {
+      XCTFail("the restarted event should be admitted by its own detection")
+      return
+    }
+    XCTAssertEqual(session.id, "NEW-EVENT", "a key recovery must never revive another event's context")
+  }
+
   func testSignalAExplainsThatThePreviousProofIdentityWasLost() {
     let notice = OwnerKeyRestorationNotice.classify(
       quarantinedSeedKey: "beid.ownerKeySeed.quarantine.test",
