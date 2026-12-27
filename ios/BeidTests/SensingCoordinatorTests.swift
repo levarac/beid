@@ -2386,7 +2386,11 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     )
     fixture.coordinator.checkpointOpenWindowForBackgrounding()
 
-    XCTAssertEqual(fixture.coordinator.devicesVerified, 5)
+    // Only the first peer supplied a stable display ID, on its second callback.
+    // The four unresolved RPIDs still belong in their respective signed windows.
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 1)
+    XCTAssertEqual(fixture.coordinator.detectedDisplayIDs, Set([displayId]))
+    XCTAssertEqual(fixture.coordinator.unidentifiedRpidCount, 4)
     XCTAssertEqual(fixture.coordinator.arrival.devices.map(\.id), [displayId])
     XCTAssertEqual(fixture.runtime.captures.count, 2)
     guard fixture.runtime.captures.count == 2 else { return }
