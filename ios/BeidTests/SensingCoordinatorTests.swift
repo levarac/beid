@@ -2351,6 +2351,7 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     let secondRpid = DetectionFixture.rotatingRpid(device: 92, enin: secondEnin)
     let nextWindowEnin = Int(nextWindowTime.timeIntervalSince1970) / 300
     let thirdRpid = DetectionFixture.rotatingRpid(device: 95, enin: secondEnin)
+    let fifthRpid = DetectionFixture.rotatingRpid(device: 97, enin: secondEnin)
     let fourthRpid = DetectionFixture.rotatingRpid(device: 93, enin: nextWindowEnin)
     let displayId = DetectionFixture.displayId(device: 91)
     let reporterRpid = DetectionFixture.rotatingRpid(device: 96, enin: firstEnin)
@@ -2374,6 +2375,10 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
       enin: secondEnin, rpid: thirdRpid, detectedDisplayId: nil, reporterRpid: nil,
       rssi: -61, observedAt: secondTime.addingTimeInterval(1)
     )
+    fixture.coordinator.receiveRadioDetection(
+      enin: secondEnin, rpid: fifthRpid, detectedDisplayId: nil, reporterRpid: nil,
+      rssi: -61, observedAt: secondTime.addingTimeInterval(2)
+    )
     fixture.crypto.failure = nil
     fixture.coordinator.receiveRadioDetection(
       enin: nextWindowEnin, rpid: fourthRpid, detectedDisplayId: nil, reporterRpid: nil,
@@ -2381,15 +2386,15 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     )
     fixture.coordinator.checkpointOpenWindowForBackgrounding()
 
-    XCTAssertEqual(fixture.coordinator.devicesVerified, 4)
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 5)
     XCTAssertEqual(fixture.coordinator.arrival.devices.map(\.id), [displayId])
     XCTAssertEqual(fixture.runtime.captures.count, 2)
     guard fixture.runtime.captures.count == 2 else { return }
-    XCTAssertEqual(fixture.runtime.captures[0].peerRpids, Set([firstRpid, secondRpid, thirdRpid]))
+    XCTAssertEqual(fixture.runtime.captures[0].peerRpids, Set([firstRpid, secondRpid, thirdRpid, fifthRpid]))
     XCTAssertEqual(fixture.runtime.captures[0].reporterRpid, reporterRpid)
     XCTAssertEqual(fixture.runtime.captures[0].enin, firstEnin)
     XCTAssertEqual(fixture.runtime.captures[1].peerRpids, Set([fourthRpid]))
-    XCTAssertEqual(fixture.runtime.captures[1].reporterRpid, reporterRpid)
+    XCTAssertNil(fixture.runtime.captures[1].reporterRpid)
     XCTAssertEqual(fixture.runtime.captures[1].enin, nextWindowEnin)
     XCTAssertEqual(fixture.crypto.eventSigningPublicKeyCallCount, 1)
     XCTAssertEqual(fixture.identitySource.resolveCallCount, 1)
