@@ -2436,6 +2436,68 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     XCTAssertEqual(fixture.engine.leaveJoinedEventCallCount, 1)
   }
 
+  private func queueFirstPeer(_ fixture: OwnerKeyReplayFixture) {
+    let observed = fixture.joinedAt.addingTimeInterval(1)
+    let enin = Int(observed.timeIntervalSince1970) / 300
+    fixture.crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    fixture.coordinator.receiveRadioDetection(
+      enin: enin, rpid: DetectionFixture.rotatingRpid(device: 91, enin: enin),
+      detectedDisplayId: DetectionFixture.displayId(device: 91), reporterRpid: nil,
+      rssi: -60, observedAt: observed
+    )
+    XCTAssertNotNil(fixture.coordinator.ownerKeyOperationFailure)
+    fixture.crypto.failure = nil
+  }
+
+  func testChangedOwnerKeyCannotReplayKeptDetection() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    queueFirstPeer(fixture)
+    fixture.crypto.owner = Data([0x03] + [UInt8](repeating: 0x07, count: 32))
+    fixture.coordinator.retryOwnerKeyOperation()
+    fixture.coordinator.checkpointOpenWindowForBackgrounding()
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 0)
+    XCTAssertNil(fixture.coordinator.currentProofID)
+    XCTAssertTrue(fixture.runtime.captures.isEmpty)
+  }
+
+  func testChangedOwnerKeyOnNextCallbackDoesNotAdmitEarlierPeer() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    queueFirstPeer(fixture)
+    fixture.crypto.owner = Data([0x03] + [UInt8](repeating: 0x07, count: 32))
+    let observed = fixture.joinedAt.addingTimeInterval(2)
+    let enin = Int(observed.timeIntervalSince1970) / 300
+    let next = DetectionFixture.rotatingRpid(device: 92, enin: enin)
+    fixture.coordinator.receiveRadioDetection(
+      enin: enin, rpid: next, detectedDisplayId: DetectionFixture.displayId(device: 92),
+      reporterRpid: nil, rssi: -61, observedAt: observed
+    )
+    fixture.coordinator.checkpointOpenWindowForBackgrounding()
+    XCTAssertEqual(fixture.runtime.captures.first?.peerRpids, Set([next]))
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 1)
+  }
+
+  func testStopBeforeOwnerKeyRetryClearsKeptDetection() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    queueFirstPeer(fixture)
+    _ = fixture.coordinator.stopSensing()
+    fixture.coordinator.retryOwnerKeyOperation()
+    fixture.coordinator.checkpointOpenWindowForBackgrounding()
+    XCTAssertEqual(fixture.coordinator.phase, .idle)
+    XCTAssertNil(fixture.coordinator.currentProofID)
+    XCTAssertTrue(fixture.runtime.captures.isEmpty)
+  }
+
+  func testOwnerKeyRetryChecksExpiryBeforePeriodWake() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    queueFirstPeer(fixture)
+    fixture.clock.withLock { $0 += 86_401_000 }
+    fixture.coordinator.retryOwnerKeyOperation()
+    fixture.coordinator.checkpointOpenWindowForBackgrounding()
+    XCTAssertEqual(fixture.coordinator.phase, .idle)
+    XCTAssertNil(fixture.coordinator.currentProofID)
+    XCTAssertTrue(fixture.runtime.captures.isEmpty)
+  }
+
   private func makeJoinedOwnerKeyReplayFixture() async throws -> OwnerKeyReplayFixture {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("owner-key-radio-replay-test-\(UUID().uuidString)", isDirectory: true)
@@ -2453,6 +2515,7 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
       nowEpochSeconds: Int64(joined.timeIntervalSince1970)
     ))
     let runtime = OwnerKeyReplayCaptureRuntime()
+    let clock = OSAllocatedUnfairLock(initialState: Int64(joined.timeIntervalSince1970 * 1_000))
     let identitySource = OwnerKeyReplayIdentitySource()
     let coordinator = SensingCoordinator(
       windowReportStore: WindowReportStore(fileURL: directory.appendingPathComponent("reports.json")),
@@ -2466,7 +2529,7 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
       eventIdentityVerificationSource: identitySource,
       eventJoinControl: engine,
       eventJoinRegistry: registry,
-      nearbyDiscoveryClock: { Int64(joined.timeIntervalSince1970 * 1_000) }
+      nearbyDiscoveryClock: { clock.withLock { $0 } }
     )
     coordinator.useDemoEventMode = false
     await coordinator.waitForLedgerLoadToFinish()
@@ -2476,7 +2539,7 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     XCTAssertTrue(joinedSuccessfully)
     return OwnerKeyReplayFixture(
       coordinator: coordinator, crypto: crypto, engine: engine, runtime: runtime,
-      identitySource: identitySource, joinedAt: joined
+      identitySource: identitySource, joinedAt: joined, clock: clock
     )
   }
 
@@ -2487,6 +2550,7 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     let runtime: OwnerKeyReplayCaptureRuntime
     let identitySource: OwnerKeyReplayIdentitySource
     let joinedAt: Date
+    let clock: OSAllocatedUnfairLock<Int64>
   }
 
   func testSignalAExplainsThatThePreviousProofIdentityWasLost() {
@@ -2654,6 +2718,7 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
 }
 
 private final class StagedOwnerKeyFailureCryptography: SensingCryptography {
+  var owner = Data([0x03] + [UInt8](repeating: 0x02, count: 32))
   var failure: OwnerKeyOperationError? = .storage(.readFailed(errSecInteractionNotAllowed))
   private(set) var ownerPublicKeyCallCount = 0
   private(set) var eventSigningPublicKeyCallCount = 0
@@ -2665,7 +2730,7 @@ private final class StagedOwnerKeyFailureCryptography: SensingCryptography {
   func ownerPublicKey() throws -> Data {
     ownerPublicKeyCallCount += 1
     if let failure { throw failure }
-    return Data([0x03] + [UInt8](repeating: 0x02, count: 32))
+    return owner
   }
   func signWindowReport(eventCode: String, bytes: Data) -> SensingRecoverableSignature {
     SensingRecoverableSignature(r: Data(repeating: 0, count: 32), s: Data(repeating: 0, count: 32), v: 0)
