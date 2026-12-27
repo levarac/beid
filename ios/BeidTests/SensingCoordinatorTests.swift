@@ -2451,6 +2451,47 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     XCTAssertEqual(session.id, "NEW-EVENT", "a key recovery must never revive another event's context")
   }
 
+  func testRepeatedOwnerKeyFailuresAndDuplicateCallbacksReplayOneObservation() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("owner-key-repeated-failure-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let crypto = StagedOwnerKeyFailureCryptography()
+    let coordinator = SensingCoordinator(
+      loadingFromDirectory: directory,
+      sensingCryptography: crypto,
+      ownerKeyRestorationAcknowledgementDefaults: UserDefaults(suiteName: UUID().uuidString)!
+    )
+    await coordinator.waitForLedgerLoadToFinish()
+    crypto.failure = nil
+    coordinator.startSensing(eventCode: "REPEATED-KEY-FAILURE")
+
+    let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+    let detection = (
+      enin: Int(observedAt.timeIntervalSince1970) / 300,
+      rpid: "01" + String(repeating: "55", count: 16),
+      displayId: DetectionFixture.displayId(device: 86),
+      observedAt: observedAt
+    )
+    crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    for _ in 0..<64 {
+      coordinator.handleDetection(
+        enin: detection.enin, rpid: detection.rpid,
+        detectedDisplayId: detection.displayId, observedAt: detection.observedAt
+      )
+    }
+    XCTAssertEqual(coordinator.devicesVerified, 0)
+
+    // A failed explicit retry must leave the pending observation available.
+    coordinator.retryOwnerKeyOperation()
+    XCTAssertEqual(coordinator.devicesVerified, 0)
+    crypto.failure = nil
+    coordinator.retryOwnerKeyOperation()
+
+    XCTAssertEqual(coordinator.devicesVerified, 1)
+    XCTAssertEqual(coordinator.arrival.devices.count, 1)
+  }
+
   func testSignalAExplainsThatThePreviousProofIdentityWasLost() {
     let notice = OwnerKeyRestorationNotice.classify(
       quarantinedSeedKey: "beid.ownerKeySeed.quarantine.test",
