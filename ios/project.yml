@@ -233,7 +233,12 @@ targets:
           - "$(BUILT_PRODUCTS_DIR)/Starscream.o"
           - "-lecies"
       configs:
+        Debug:
+          # Local builds may exercise the opt-in UI. Without an explicit
+          # receiver and write credential, DiagnosticsController stays unavailable.
+          BEID_DIAGNOSTICS_AVAILABLE: "YES"
         Release:
+          BEID_DIAGNOSTICS_AVAILABLE: "YES"
           # Public write-only marker. Never put a reader credential here.
           BEID_DIAGNOSTICS_ORIGIN: "https://diagnostics.levarac.org"
           BEID_DIAGNOSTICS_SOURCE_SHA: "$(BEID_DIAGNOSTICS_CI_SHA)"

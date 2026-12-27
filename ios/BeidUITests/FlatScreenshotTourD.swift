@@ -14,12 +14,45 @@ final class FlatScreenshotTourD: XCTestCase {
 
   func testAccountAtBothSizes() {
     for largest in [false, true] {
-      openAccount(extraArguments: largest
+      openAccount(extraArguments: ["-beid-diagnostics-receiver-fixture"] + (largest
         ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        : [])
+        : []))
       app.navigationBars["Account"].staticTexts["Account"].assertExists()
       app.staticTexts["account.version.value"].assertExists()
+      let diagnostics = app.buttons["diagnostics.details"]
+      let accountList = app.collectionViews.firstMatch
+      for _ in 0..<10 where !diagnostics.isHittable { accountList.swipeUp() }
+      diagnostics.assertHittable()
+      XCTAssertTrue(diagnostics.label.contains("Share diagnostics"))
+      XCTAssertTrue(diagnostics.label.contains("Off"))
       attachScreenshot(largest ? "account-AX5" : "account-standard")
+      app.terminate()
+    }
+  }
+
+  func testAccountDiagnosticsDisclosureAndSwitchAtBothSizes() {
+    for largest in [false, true] {
+      openAccount(extraArguments: ["-beid-diagnostics-receiver-fixture"] + (largest
+        ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        : []))
+      let details = app.buttons["diagnostics.details"]
+      let accountList = app.collectionViews.firstMatch
+      for _ in 0..<10 where !details.isHittable { accountList.swipeUp() }
+      details.assertHittable()
+      details.tap()
+
+      let disclosure = app.staticTexts["account.diagnostics.disclosure"]
+      disclosure.assertExists()
+      XCTAssertTrue(disclosure.label.contains("When you turn sharing on or reopen beid"))
+      let toggle = app.switches["account.diagnostics.toggle"]
+      XCTAssertEqual(toggle.label, "Share diagnostics")
+      XCTAssertEqual(toggle.value as? String, "0")
+      attachScreenshot(largest ? "account-diagnostics-AX5" : "account-diagnostics-standard")
+
+      let diagnosticsList = app.collectionViews.firstMatch
+      for _ in 0..<10 where !toggle.isHittable { diagnosticsList.swipeUp() }
+      toggle.assertHittable()
+      attachScreenshot(largest ? "account-diagnostics-toggle-AX5" : "account-diagnostics-toggle-standard")
       app.terminate()
     }
   }

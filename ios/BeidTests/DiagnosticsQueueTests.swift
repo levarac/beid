@@ -59,6 +59,18 @@ final class DiagnosticsQueueTests: XCTestCase {
   }
 
   @MainActor
+  func testOptInDefaultsOffWhenDiagnosticsAreAvailable() {
+    let controller = DiagnosticsController(
+      queue: DiagnosticsQueue(directory: directory),
+      enroll: { try self.activeTrial() }
+    ) { _ in 204 }
+
+    XCTAssertTrue(controller.canUpload)
+    XCTAssertFalse(controller.isOptedIn)
+    XCTAssertFalse(controller.isEnabled)
+  }
+
+  @MainActor
   func testEnrollmentWithoutCodeRollsOverAtCorrectedEnd() async throws {
     var now = DiagnosticsTimestamp(wall: 1_800_000_000_000, monotonic: 1_000)
     let period: Int64 = 3_600_000
