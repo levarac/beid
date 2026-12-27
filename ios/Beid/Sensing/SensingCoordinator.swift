@@ -1901,11 +1901,11 @@ final class SensingCoordinator: ObservableObject {
   /// device diagnostics, and the same facts are latched as one user-facing
   /// notice (beid#311). The notice stays queryable until acknowledged; this
   /// slice deliberately adds no restoration operation.
-  private func logOwnerKeyRegenerationSignalsIfNeeded() {
+  private func logOwnerKeyRegenerationSignalsIfNeeded(resolvedOwnerPublicKey: Data? = nil) {
     // Resolve the owner key before reading Signal A. Quarantine happens
     // during that resolution, so reading `quarantinedOwnerKeySeedKey` first
     // can miss the event that this very startup check triggers.
-    guard let activeOwnerPublicKey = resolvedOwnerPublicKey() else { return }
+    guard let activeOwnerPublicKey = resolvedOwnerPublicKey ?? self.resolvedOwnerPublicKey() else { return }
     let mismatchDetected = OwnerKeyRegenerationDetector.ownerPublicKeyMismatchDetected(
       activeOwnerPublicKey: activeOwnerPublicKey,
       selfProofRecords: selfProofStore.records,
@@ -1946,7 +1946,7 @@ final class SensingCoordinator: ObservableObject {
 
   func retryOwnerKeyOperation() {
     guard let ownerPublicKey = resolvedOwnerPublicKey() else { return }
-    logOwnerKeyRegenerationSignalsIfNeeded()
+    logOwnerKeyRegenerationSignalsIfNeeded(resolvedOwnerPublicKey: ownerPublicKey)
     guard case .sensing = phase, !queuedDetectionsWhileOwnerKeyUnavailable.isEmpty else { return }
     let eventCode = pendingEventCode ?? engine.currentJoinedEventCode() ?? "Unknown Event"
     let session = EventSession(
@@ -2525,9 +2525,8 @@ final class SensingCoordinator: ObservableObject {
         detectedDisplayId: detectedDisplayId,
         reporterRpid: reporterRpid,
         observedAt: observedAt,
-        for: session
+        for: currentEventSession ?? session
       )
-      rememberSighting(at: observedAt)
     case .eventFound(let session):
       observe(
         enin: enin,
@@ -2568,7 +2567,12 @@ final class SensingCoordinator: ObservableObject {
     reporterRpid: String?,
     observedAt: Date?
   ) {
-    guard !queuedDetectionsWhileOwnerKeyUnavailable.contains(where: { $0.enin == enin && $0.rpid == rpid }) else {
+    guard !queuedDetectionsWhileOwnerKeyUnavailable.contains(where: {
+      $0.enin == enin && $0.rpid == rpid
+        && $0.detectedDisplayId == detectedDisplayId
+        && $0.reporterRpid == reporterRpid
+        && $0.observedAt == observedAt
+    }) else {
       return
     }
     queuedDetectionsWhileOwnerKeyUnavailable.append(
@@ -2586,14 +2590,16 @@ final class SensingCoordinator: ObservableObject {
     guard !queuedDetectionsWhileOwnerKeyUnavailable.isEmpty else { return }
     let queued = queuedDetectionsWhileOwnerKeyUnavailable
     queuedDetectionsWhileOwnerKeyUnavailable.removeAll(keepingCapacity: false)
+    var latestSession = session
     for detection in queued {
+      latestSession = currentEventSession ?? latestSession
       processAdmittedDetection(
         enin: detection.enin,
         rpid: detection.rpid,
         detectedDisplayId: detection.detectedDisplayId,
         reporterRpid: detection.reporterRpid,
         observedAt: detection.observedAt,
-        for: session
+        for: latestSession
       )
     }
   }
@@ -3245,6 +3251,7 @@ final class SensingCoordinator: ObservableObject {
   func leaveEvent() {
     clearRecordingPeriod()
     pendingDetections.withLock { $0 = RadioInbox() }
+    queuedDetectionsWhileOwnerKeyUnavailable.removeAll(keepingCapacity: false)
     firstUploadNoticeDeferredForSession = false
     sensingNavigationRequestID = nil
     if joinedEventCode != nil { recordDiagnostic(.lifecycle(.left)) }
