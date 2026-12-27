@@ -1490,8 +1490,7 @@ final class SensingStopFlowTests: XCTestCase {
   }
 
   private func fixtureArtifacts(_ fixture: StopOutcomeUITestFixture) throws -> [String: Data] {
-    let urls = try FileManager.default.contentsOfDirectory(at: fixture.directory, includingPropertiesForKeys: nil)
-    return try Dictionary(uniqueKeysWithValues: urls.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+    try stopArtifacts(in: fixture.directory)
   }
 
   private func makeCoordinator(sensingCoordinator: SensingCoordinator? = nil,
@@ -1647,25 +1646,29 @@ private final class StopNoticeBoundaryFixture {
   }
 
   func effects() throws -> Effects {
-    // A stop can leave an attachment directory next to the Record. Compare
-    // every file, including the picture, across subsequent UI actions.
-    var files: [String: Data] = [:]
-    for path in try FileManager.default.subpathsOfDirectory(atPath: directory.path) {
-      let item = directory.appendingPathComponent(path)
-      if try item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
-        files[path + "/"] = Data()
-      } else {
-        files[path] = try Data(contentsOf: item)
-      }
-    }
     return Effects(
-      files: files,
+      files: try stopArtifacts(in: directory),
       cryptoCalls: crypto.calls, windowSignAttempts: windowSigner?.attempts ?? [],
       windowSignThrows: windowSigner?.throwsCount ?? 0,
       recordWrites: writes.count, submits: runtime.submits, captures: runtime.captures,
       acknowledgements: runtime.acknowledgedEvents, engineStops: engine.stopAutomaticOperationCallCount
     )
   }
+}
+
+private func stopArtifacts(in directory: URL) throws -> [String: Data] {
+  // A stop can leave an attachment directory next to the Record. Compare
+  // every file, including the picture, across subsequent UI actions.
+  var files: [String: Data] = [:]
+  for path in try FileManager.default.subpathsOfDirectory(atPath: directory.path) {
+    let item = directory.appendingPathComponent(path)
+    if try item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+      files[path + "/"] = Data()
+    } else {
+      files[path] = try Data(contentsOf: item)
+    }
+  }
+  return files
 }
 
 /// Selectively fails only the legacy WINDOW operation; all self-proof and key
