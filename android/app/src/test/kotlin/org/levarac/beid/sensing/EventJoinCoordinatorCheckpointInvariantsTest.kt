@@ -61,6 +61,7 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
                 repeat(3) { engine.emitDetection(enin = 7, rpid = "peer-$it", detectedDisplayId = "peer-$it") }
                 moves.set(0)
                 live.leaveEvent()
+                runCurrent()
             }
             assertEquals(1, moves.get(), "signature persistence must replace the proof-record file once")
             assertTrue(records.recordsFlow.value.single().hasSelfProof)
@@ -84,6 +85,7 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
         repeat(3) { engine.emitDetection(enin = 7, rpid = "old-$it", detectedDisplayId = "old-$it") }
         val oldId = records.records.single().id
         live.leaveEvent()
+        runCurrent()
 
         // A second Activity loads its collection before the first Activity's next writes.
         val recovery = coordinator(directory)
@@ -139,6 +141,7 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
             file.writeText(damaged)
             engine.emitDetection(enin = 9, rpid = "last", detectedDisplayId = "last")
             if (dispose) live.dispose() else live.leaveEvent()
+            runCurrent()
 
             val kept = SessionCheckpointStore.defaultDirectory(directory).listFiles().orEmpty()
                 .filter { it.name.startsWith("$proofId.json.corrupt-") }
@@ -194,6 +197,7 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
             file.writeText(unreadable)
             engine.emitDetection(enin = 9, rpid = "last", detectedDisplayId = "last")
             if (dispose) live.dispose() else live.leaveEvent()
+            runCurrent()
             assertEquals(unreadable, file.readText(), "unreadable recovery input must remain untouched")
             val signed = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).records.single()
             assertEquals(proofId, signed.proofId)
@@ -228,6 +232,7 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
             assertEquals(2, ids.size)
             first.leaveEvent()
             second.leaveEvent()
+            runCurrent()
             assertEquals(ids, SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).records.map { it.proofId }.toSet())
             val snapshots = SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(directory))
             assertEquals(ids, snapshots.records.map { it.proofId }.toSet())
@@ -255,6 +260,7 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
         val checkpoints = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
         val proofId = checkpoints.proofIds().single()
         live.leaveEvent()
+        runCurrent()
         live.dispose()
         assertEquals(3, SessionAggregateSnapshotStore(SessionAggregateSnapshotStore.defaultFile(directory))
             .snapshot(proofId)?.observationCount, "aggregate persistence must precede the suspended self-proof store")
@@ -301,6 +307,7 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
             live.checkpointSession()
             assertEquals(8L, checkpoints.load(proofId)?.eninEnd, "the live session must continue")
             live.leaveEvent() // No signature: ownership must still end after this attempt.
+            runCurrent()
             assertEquals(listOf(proofId), checkpoints.proofIds())
             otherActivity.drainPendingSubmissionsOnForeground()
             runCurrent()
@@ -378,6 +385,7 @@ class EventJoinCoordinatorCheckpointInvariantsTest {
             assertEquals(expected, stored)
 
             live.leaveEvent()
+            runCurrent()
             assertSignedOnce(directory, cryptography, expected.last())
             assertTrue(checkpoints.proofIds().isEmpty())
         } finally {

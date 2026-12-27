@@ -42,6 +42,7 @@ class EventJoinCoordinatorStaleCheckpointTest {
         val proofId = checkpoints.proofIds().single()
         engine.emitDetection(enin = 8, rpid = "four", detectedDisplayId = "four")
         first.leaveEvent()
+        runCurrent()
         first.dispose()
         assertEquals(1, failedWrites, "the final latest write must really fail")
         assertEquals(3, checkpoints.load(proofId)?.aggregate?.observationCount)
@@ -97,6 +98,7 @@ class EventJoinCoordinatorStaleCheckpointTest {
             val durable = checkpoints.load(proofId)!!
             engine.emitDetection(enin = 8, rpid = "peer-0", detectedDisplayId = "peer-0")
             live.leaveEvent()
+            runCurrent()
             assertEquals(1, failedWrites)
             val signed = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).records.single()
             assertEquals(7L, signed.eninStart)
@@ -119,6 +121,7 @@ class EventJoinCoordinatorStaleCheckpointTest {
             joinPromotedVectorEvent(live, engine, registry)
             repeat(3) { engine.emitDetection(enin = 7, rpid = "peer-$it", detectedDisplayId = "peer-$it") }
             live.leaveEvent()
+            runCurrent()
             assertEquals(7L, SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)).records.single().eninEnd)
         } finally {
             live.dispose()

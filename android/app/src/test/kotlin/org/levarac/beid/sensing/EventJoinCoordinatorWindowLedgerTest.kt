@@ -95,6 +95,7 @@ class EventJoinCoordinatorWindowLedgerTest {
         // vector was not signed over. Everything this test asserts happened
         // before that point.
         coordinator.leaveEvent()
+        runCurrent()
 
         val signingCalls = cryptography.calls.filterIsInstance<FakeSensingCryptography.Call.SignWindowReport>()
         assertEquals(1, signingCalls.size, "leaving after one detection must sign the first eligible window once")
@@ -242,6 +243,7 @@ class EventJoinCoordinatorWindowLedgerTest {
         selfProofRecordStore = SelfProofRecordStore(newTempRecordFile("self-proofs")),
         bindingRecordStore = BindingRecordStore(newTempRecordFile("binding-records")),
         ledgerFilesDir = directory,
+        checkpointDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
         windowObservationRuntimeOwner = owner,
     )
 

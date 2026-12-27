@@ -150,6 +150,7 @@ class EventJoinSubmissionConfigurationTest {
             firstRuntime.reportSending.reportWaits()
             assertFalse(firstRuntime.reportSending.choice.value.isAsking, "nothing asks during the session")
             first.leaveEvent()
+            runCurrent()
             firstRuntime.reportSending.reportWaits()
             assertTrue(firstRuntime.reportSending.choice.value.isAsking, "the session has ended")
             firstRuntime.reportSending.answer(allows = true)
@@ -214,6 +215,7 @@ class EventJoinSubmissionConfigurationTest {
         selfProofRecordStore = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)),
         bindingRecordStore = BindingRecordStore(BindingRecordStore.defaultFile(directory)),
         ledgerFilesDir = directory,
+        checkpointDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
         windowObservationRuntimeOwner = owner,
         nearbyRegistry = registry.nearby,
         joinRegistry = registry,
