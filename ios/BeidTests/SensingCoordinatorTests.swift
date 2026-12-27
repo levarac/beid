@@ -2391,7 +2391,8 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     XCTAssertEqual(fixture.coordinator.devicesVerified, 1)
     XCTAssertEqual(fixture.coordinator.detectedDisplayIDs, Set([displayId]))
     XCTAssertEqual(fixture.coordinator.unidentifiedRpidCount, 4)
-    XCTAssertEqual(fixture.coordinator.arrival.devices.map(\.id), [displayId])
+    // Recovery retains the real display ID in sensing. The opening only receives its local ordinal.
+    XCTAssertEqual(fixture.coordinator.arrival.devices.map(\.id), ["0"])
     XCTAssertEqual(fixture.runtime.captures.count, 2)
     guard fixture.runtime.captures.count == 2 else { return }
     XCTAssertEqual(fixture.runtime.captures[0].peerRpids, Set([firstRpid, secondRpid, thirdRpid, fifthRpid]))
