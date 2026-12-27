@@ -6,6 +6,24 @@ import XCTest
 
 @MainActor
 final class FirstRingsLifecycleTests: XCTestCase {
+  #if DEBUG && targetEnvironment(simulator)
+  func testDemoControlElapsedTimeStartsOnceOnFirstDetection() async throws {
+    let sensing = makeIsolatedSensingCoordinator(for: self)
+    sensing.useDemoEventMode = true
+    sensing.demoControlOwnsDemo = true
+    sensing.startSensing()
+    await sensing.waitForDemoSequenceToFinish()
+    defer { _ = sensing.stopSensing() }
+    XCTAssertNil(sensing.firstSightingAt)
+    XCTAssertTrue(sensing.demoControlHear("demo-device-1", rssi: -55))
+    let start = try XCTUnwrap(sensing.firstSightingAt)
+    sensing.demoControlAdvanceClock(by: 420)
+    XCTAssertTrue(sensing.demoControlHear("demo-device-1", rssi: -55))
+    XCTAssertEqual(sensing.firstSightingAt, start)
+    XCTAssertGreaterThanOrEqual(sensing.sensingPresentationNow(Date()).timeIntervalSince(start), 420)
+  }
+  #endif
+
   func testBackBeforeDoneAndBackgroundFinishWithoutACanvas() async throws {
     let app = try await recording()
     let sensing = app.sensingCoordinator

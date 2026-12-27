@@ -6770,12 +6770,16 @@ extension SensingCoordinator {
     case .sensing, .eventFound, .recording: break
     case .idle, .signalLost: return false
     }
+    // Use the presentation clock so a controlled demo can show elapsed
+    // time without changing the date stored on a Record.
+    let heardAt = sensingPresentationNow(Date())
+    if firstSightingAt == nil { firstSightingAt = heardAt }
     let changed = observeOneDemoDevice(displayId: id, rpid: id, enin: demoWindowEnin)
     applyPhaseDecision(
       coPresentDeviceCount: demoWindowRpids.count, distinctDeviceCountChanged: changed,
       for: event, startIdentityVerification: false
     )
-    handleSignalStrength(rssi: rssi, detectedDisplayId: id, at: sensingPresentationNow(Date()))
+    handleSignalStrength(rssi: rssi, detectedDisplayId: id, at: heardAt)
     return true
   }
 
