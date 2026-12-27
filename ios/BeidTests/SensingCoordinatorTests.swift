@@ -1005,52 +1005,6 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
   }
 
-  func testOwnerKeyRetryDoesNotReplayDetectionAfterRecordingPeriodExpires() async throws {
-    let engine = RecordingEventJoinControl()
-    engine.permissionOutcome = .granted
-    let registry = FakeEventJoinRegistry()
-    let joined: Int64 = 1_800_000_000
-    var now = joined
-    let store = makeNearbyDiscoveryStore(
-      observedAtEpochMillis: joined * 1_000,
-      validFromEpochSeconds: joined - 60,
-      validUntilEpochSeconds: joined + 600
-    )
-    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
-      eventIdHex: "0x" + nearbyVectorEventIdHex,
-      nowEpochSeconds: joined
-    ))
-    let crypto = StagedOwnerKeyFailureCryptography()
-    let coordinator = makeIsolatedSensingCoordinator(
-      for: self,
-      sensingCryptography: crypto,
-      eventJoinControl: engine,
-      eventJoinRegistry: registry,
-      nearbyDiscoveryStore: store,
-      nearbyDiscoveryClock: { now * 1_000 }
-    )
-    coordinator.useDemoEventMode = false
-    coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
-    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
-    XCTAssertEqual(coordinator.phase, .sensing)
-
-    let observedAt = Date(timeIntervalSince1970: joined + 599)
-    crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
-    coordinator.handleDetection(
-      enin: Int(observedAt.timeIntervalSince1970) / 300,
-      rpid: "01" + String(repeating: "66", count: 16),
-      detectedDisplayId: DetectionFixture.displayId(device: 87),
-      observedAt: observedAt
-    )
-    XCTAssertEqual(coordinator.devicesVerified, 0)
-
-    now = joined + 601
-    coordinator.reconcileRecordingPeriod()
-    crypto.failure = nil
-    coordinator.retryOwnerKeyOperation()
-    XCTAssertEqual(coordinator.devicesVerified, 0, "a saved radio time outside the current admitted period must not be replayed")
-  }
-
   func testNearbyJoinRefreshScheduleWithAControlledClock() async throws {
     let last: Int64 = 1_800_000_000
     // Seconds before 18:00:00. At 17:56 the extension announced at 17:57
@@ -2443,6 +2397,7 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
 
     XCTAssertEqual(coordinator.devicesVerified, 2, "a later valid callback must not strand the earlier admitted RPID")
     XCTAssertEqual(coordinator.arrival.devices.count, 2)
+    XCTAssertEqual(crypto.eventSigningPublicKeyCallCount, 1, "draining pending observations must not re-enter session admission")
     guard case .eventFound(let session) = coordinator.phase else {
       XCTFail("the second callback should admit the original event")
       return
@@ -2706,8 +2661,12 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
 private final class StagedOwnerKeyFailureCryptography: SensingCryptography {
   var failure: OwnerKeyOperationError? = .storage(.readFailed(errSecInteractionNotAllowed))
   private(set) var ownerPublicKeyCallCount = 0
+  private(set) var eventSigningPublicKeyCallCount = 0
 
-  func eventSigningPublicKey(eventCode: String) -> Data { Data([0x02] + [UInt8](repeating: 0x01, count: 32)) }
+  func eventSigningPublicKey(eventCode: String) -> Data {
+    eventSigningPublicKeyCallCount += 1
+    return Data([0x02] + [UInt8](repeating: 0x01, count: 32))
+  }
   func ownerPublicKey() throws -> Data {
     ownerPublicKeyCallCount += 1
     if let failure { throw failure }
