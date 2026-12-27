@@ -349,17 +349,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
   /// The opening ends on its own with the saved Record. Done returns to Now,
   /// where the same session is still sensing and can be stopped.
   func testOpeningEndsWithTheSavedRecordWhileSensingGoesOn() {
-    app.launchArguments = [
-      "-beid-ui-test", "-beid-threshold-override", "1",
-      "-beid-sensing-arrival", "-beid-sensing-finish-after", "20"
-    ]
-    app.launchBeid()
-    app.buttons["Continue"].assertHittable()
-    app.buttons["Continue"].tap()
-    app.buttons["bluetooth.permission.continue"].assertHittable()
-    app.buttons["bluetooth.permission.continue"].tap()
-    app.buttons["home.demo.join"].assertHittable()
-    app.buttons["home.demo.join"].tap()
+    joinOpeningFixture()
 
     arrivalTitle("Record created").assertExists()
     app.buttons["scan.stop-sensing"].assertHittable()
@@ -388,6 +378,48 @@ final class RecordingBindingSheetUITests: XCTestCase {
     app.staticTexts["ELAPSED"].assertExists()
     app.buttons["scan.stop-sensing"].assertHittable()
     XCTAssertFalse(app.staticTexts["scan.arrival.title"].exists)
+  }
+
+  func testFinishedOpeningPictureReturnsInDetailsAndOnNowAfterStop() {
+    joinOpeningFixture()
+    let done = app.buttons["scan.arrival.done"]
+    done.assertHittable()
+    done.tap()
+
+    let details = app.buttons["home.open-details"]
+    details.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+    details.tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    app.staticTexts["DEVICES HEARD"].assertExists()
+    app.staticTexts["ELAPSED"].assertExists()
+    XCTAssertFalse(app.staticTexts["HEARD IN THE LAST 5 MINUTES"].exists,
+                   "Reopening a finished session should replace the signal bands with its opening picture")
+    let picture = app.descendants(matching: .any)["firstRings.picture"]
+    picture.assertExists()
+    keepScreenshot("first-rings-reopened")
+
+    confirmStop()
+    app.staticTexts[SensingVisualOracle.savedCaption].assertExists()
+    app.buttons["Done"].assertHittable()
+    app.buttons["Done"].tap()
+    app.staticTexts["home.stopped.title"].assertExists()
+    app.buttons["home.saved.view-record"].assertExists()
+    app.scrollViews["home.now"].descendants(matching: .any)["firstRings.picture"].assertExists()
+    keepScreenshot("first-rings-stopped")
+  }
+
+  private func joinOpeningFixture() {
+    app.launchArguments = [
+      "-beid-ui-test", "-beid-threshold-override", "1",
+      "-beid-sensing-arrival", "-beid-sensing-finish-after", "20"
+    ]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.buttons["home.demo.join"].assertHittable()
+    app.buttons["home.demo.join"].tap()
   }
 
   /// The Record stays saved while Bluetooth is off, but nothing is sensed.
