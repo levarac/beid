@@ -1149,7 +1149,6 @@ final class SensingCoordinator: ObservableObject {
   /// normal reducer and persistence path exactly once.
   private var queuedDetectionsWhileOwnerKeyUnavailable:
     [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?)] = []
-  private let ownerKeyRetryDetectionCapacity = 512
   /// Signal-strength samples `handleSignalStrength` deferred while
   /// `isLedgerLoading` was `true`. A separate queue on purpose (beid#652):
   /// RSSI never joins the detection tuple above or reaches `handleDetection`.
@@ -1946,10 +1945,18 @@ final class SensingCoordinator: ObservableObject {
   }
 
   func retryOwnerKeyOperation() {
-    guard resolvedOwnerPublicKey() != nil else { return }
+    guard let ownerPublicKey = resolvedOwnerPublicKey() else { return }
     logOwnerKeyRegenerationSignalsIfNeeded()
     guard case .sensing = phase, !queuedDetectionsWhileOwnerKeyUnavailable.isEmpty else { return }
-    replayOwnerKeyRetryDetections()
+    let eventCode = pendingEventCode ?? engine.currentJoinedEventCode() ?? "Unknown Event"
+    let session = EventSession(
+      id: eventCode,
+      name: pendingEventName ?? eventCode,
+      venue: nil,
+      canonicalEventIdHex: pendingCanonicalEventIdHex
+    )
+    guard beginEventFoundSessionState(session, ownerPublicKey: ownerPublicKey) else { return }
+    replayOwnerKeyRetryDetections(for: session)
   }
 
   func acknowledgeOwnerKeyRestorationNotice() {
@@ -2511,8 +2518,8 @@ final class SensingCoordinator: ObservableObject {
         }
         return
       }
-      replayOwnerKeyRetryDetections()
-      observe(
+      replayOwnerKeyRetryDetections(for: session)
+      processAdmittedDetection(
         enin: enin,
         rpid: rpid,
         detectedDisplayId: detectedDisplayId,
@@ -2564,7 +2571,6 @@ final class SensingCoordinator: ObservableObject {
     guard !queuedDetectionsWhileOwnerKeyUnavailable.contains(where: { $0.enin == enin && $0.rpid == rpid }) else {
       return
     }
-    guard queuedDetectionsWhileOwnerKeyUnavailable.count < ownerKeyRetryDetectionCapacity else { return }
     queuedDetectionsWhileOwnerKeyUnavailable.append(
       (
         enin: enin,
@@ -2576,19 +2582,39 @@ final class SensingCoordinator: ObservableObject {
     )
   }
 
-  private func replayOwnerKeyRetryDetections() {
+  private func replayOwnerKeyRetryDetections(for session: EventSession) {
     guard !queuedDetectionsWhileOwnerKeyUnavailable.isEmpty else { return }
     let queued = queuedDetectionsWhileOwnerKeyUnavailable
     queuedDetectionsWhileOwnerKeyUnavailable.removeAll(keepingCapacity: false)
     for detection in queued {
-      handleDetection(
+      processAdmittedDetection(
         enin: detection.enin,
         rpid: detection.rpid,
         detectedDisplayId: detection.detectedDisplayId,
         reporterRpid: detection.reporterRpid,
-        observedAt: detection.observedAt
+        observedAt: detection.observedAt,
+        for: session
       )
     }
+  }
+
+  private func processAdmittedDetection(
+    enin: Int,
+    rpid: String,
+    detectedDisplayId: String?,
+    reporterRpid: String?,
+    observedAt: Date?,
+    for session: EventSession
+  ) {
+    observe(
+      enin: enin,
+      rpid: rpid,
+      detectedDisplayId: detectedDisplayId,
+      reporterRpid: reporterRpid,
+      observedAt: observedAt,
+      for: session
+    )
+    rememberSighting(at: observedAt)
   }
 
   private func rememberSighting(at timestamp: Date?) {
@@ -5127,7 +5153,7 @@ final class SensingCoordinator: ObservableObject {
   /// mode (`runDemoSequence`, beid#189, whose first synthesized device
   /// drives the same transition through the same shared reducer via
   /// `applyPhaseDecision`).
-  private func beginEventFoundSessionState(_ session: EventSession) -> Bool {
+  private func beginEventFoundSessionState(_ session: EventSession, ownerPublicKey: Data? = nil) -> Bool {
     let navigationRequestID = sensingNavigationRequestID
     guard prepareForSessionAdmission(retry: { [weak self] in
       self?.startSensing(eventCode: session.id, eventIdHex: session.canonicalEventIdHex,
@@ -5137,7 +5163,7 @@ final class SensingCoordinator: ObservableObject {
     resetSessionState(keepingNavigationRequest: true, keepingPeriod: true)
     guard let eventSigningKey = capturedPublicKey ?? resolvedEventSigningPublicKey(eventCode: session.id) else { return false }
     activeEventSigningPublicKey = eventSigningKey
-    guard let ownerKey = resolvedOwnerPublicKey() else {
+    guard let ownerKey = ownerPublicKey ?? resolvedOwnerPublicKey() else {
       // The reset above clears pending admission metadata. Retain the exact
       // admitted event so a later owner-key retry replays against this session.
       pendingEventCode = session.id
