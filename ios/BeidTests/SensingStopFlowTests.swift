@@ -1647,9 +1647,19 @@ private final class StopNoticeBoundaryFixture {
   }
 
   func effects() throws -> Effects {
-    let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+    // A stop can leave an attachment directory next to the Record. Compare
+    // every file, including the picture, across subsequent UI actions.
+    var files: [String: Data] = [:]
+    for path in try FileManager.default.subpathsOfDirectory(atPath: directory.path) {
+      let item = directory.appendingPathComponent(path)
+      if try item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+        files[path + "/"] = Data()
+      } else {
+        files[path] = try Data(contentsOf: item)
+      }
+    }
     return Effects(
-      files: try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, try Data(contentsOf: $0)) }),
+      files: files,
       cryptoCalls: crypto.calls, windowSignAttempts: windowSigner?.attempts ?? [],
       windowSignThrows: windowSigner?.throwsCount ?? 0,
       recordWrites: writes.count, submits: runtime.submits, captures: runtime.captures,
