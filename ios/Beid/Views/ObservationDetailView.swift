@@ -20,7 +20,7 @@ struct ObservationDetailWindow: Identifiable, Equatable {
 /// session; per-window peer counts use the rotating window-scoped peer key.
 struct ObservationDetailPresentation {
   let deviceCount: Int
-  var deviceCountLabel: LocalizedStringResource { "DEVICES HEARD" }
+  var deviceCountLabel: LocalizedStringResource { SensingMetric.devicesHeard(deviceCount).label }
   let windowCount: Int
   let windows: [ObservationDetailWindow]
 
