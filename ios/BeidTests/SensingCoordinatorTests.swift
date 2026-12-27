@@ -2312,187 +2312,268 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
   }
 
   func testRetryOwnerKeyOperationReplaysFirstAdmittedDetectionExactlyOnce() async throws {
-    let directory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("owner-key-detection-replay-test-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let crypto = StagedOwnerKeyFailureCryptography()
-    let coordinator = SensingCoordinator(
-      loadingFromDirectory: directory,
-      sensingCryptography: crypto,
-      ownerKeyRestorationAcknowledgementDefaults: UserDefaults(suiteName: UUID().uuidString)!
-    )
-
-    await coordinator.waitForLedgerLoadToFinish()
-    crypto.failure = nil
-    coordinator.startSensing(eventCode: "REPLAY-KEY-FAILURE")
-    crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
-
-    let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
-    let rpid = "01" + String(repeating: "ab", count: 16)
-    let displayId = DetectionFixture.displayId(device: 81)
-    coordinator.handleDetection(
-      enin: Int(observedAt.timeIntervalSince1970) / 300,
-      rpid: rpid,
-      detectedDisplayId: displayId,
-      observedAt: observedAt
-    )
-
-    guard case .sensing = coordinator.phase else {
-      XCTFail("failed owner-key resolution must leave the admitted session pending")
-      return
-    }
-    XCTAssertEqual(coordinator.devicesVerified, 0)
-
-    crypto.failure = nil
-    coordinator.retryOwnerKeyOperation()
-    XCTAssertEqual(coordinator.devicesVerified, 1, "retry must replay the original admitted RPID")
-    guard case .eventFound = coordinator.phase else {
-      XCTFail("replayed detection must complete the session transition")
-      return
-    }
-
-    // A duplicate callback after the retry must remain idempotent.
-    coordinator.handleDetection(
-      enin: Int(observedAt.timeIntervalSince1970) / 300,
-      rpid: rpid,
-      detectedDisplayId: displayId,
-      observedAt: observedAt
-    )
-    XCTAssertEqual(coordinator.devicesVerified, 1)
-    XCTAssertEqual(coordinator.arrival.devices.count, 1)
-  }
-
-  func testSecondDetectionAfterTemporaryOwnerKeyFailurePreservesBothObservations() async throws {
-    let directory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("owner-key-second-detection-test-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let crypto = StagedOwnerKeyFailureCryptography()
-    let coordinator = SensingCoordinator(
-      loadingFromDirectory: directory,
-      sensingCryptography: crypto,
-      ownerKeyRestorationAcknowledgementDefaults: UserDefaults(suiteName: UUID().uuidString)!
-    )
-    await coordinator.waitForLedgerLoadToFinish()
-    crypto.failure = nil
-    coordinator.startSensing(eventCode: "SECOND-CALLBACK")
-
-    let firstTime = Date(timeIntervalSince1970: 1_800_000_000)
-    let secondTime = firstTime.addingTimeInterval(300)
-    crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
-    coordinator.handleDetection(
-      enin: Int(firstTime.timeIntervalSince1970) / 300,
-      rpid: "01" + String(repeating: "11", count: 16),
-      detectedDisplayId: DetectionFixture.displayId(device: 82),
-      observedAt: firstTime
-    )
-    crypto.failure = nil
-    coordinator.handleDetection(
-      enin: Int(secondTime.timeIntervalSince1970) / 300,
-      rpid: "01" + String(repeating: "22", count: 16),
-      detectedDisplayId: DetectionFixture.displayId(device: 83),
-      observedAt: secondTime
-    )
-
-    XCTAssertEqual(coordinator.devicesVerified, 2, "a later valid callback must not strand the earlier admitted RPID")
-    XCTAssertEqual(coordinator.arrival.devices.count, 2)
-    XCTAssertEqual(crypto.eventSigningPublicKeyCallCount, 1, "draining pending observations must not re-enter session admission")
-    guard case .eventFound(let session) = coordinator.phase else {
-      XCTFail("the second callback should admit the original event")
-      return
-    }
-    XCTAssertEqual(session.id, "SECOND-CALLBACK")
-
-    // An explicit retry after the session transition must not replay either
-    // callback a second time.
-    coordinator.retryOwnerKeyOperation()
-    XCTAssertEqual(coordinator.devicesVerified, 2)
-    XCTAssertEqual(coordinator.arrival.devices.count, 2)
-  }
-
-  func testOwnerKeyFailureQueueDoesNotCrossStopAndRestartToAnotherEvent() async throws {
-    let directory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("owner-key-restart-test-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let crypto = StagedOwnerKeyFailureCryptography()
-    let coordinator = SensingCoordinator(
-      loadingFromDirectory: directory,
-      sensingCryptography: crypto,
-      ownerKeyRestorationAcknowledgementDefaults: UserDefaults(suiteName: UUID().uuidString)!
-    )
-    await coordinator.waitForLedgerLoadToFinish()
-    crypto.failure = nil
-    coordinator.startSensing(eventCode: "OLD-EVENT")
-    crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
-    coordinator.handleDetection(
-      enin: 6_000_000,
-      rpid: "01" + String(repeating: "33", count: 16),
-      detectedDisplayId: DetectionFixture.displayId(device: 84),
-      observedAt: Date(timeIntervalSince1970: 1_800_000_000)
-    )
-    XCTAssertEqual(coordinator.devicesVerified, 0)
-
-    crypto.failure = nil
-    coordinator.startSensing(eventCode: "NEW-EVENT")
-    coordinator.handleDetection(
-      enin: 6_000_001,
-      rpid: "01" + String(repeating: "44", count: 16),
-      detectedDisplayId: DetectionFixture.displayId(device: 85),
-      observedAt: Date(timeIntervalSince1970: 1_800_000_300)
-    )
-
-    XCTAssertEqual(coordinator.devicesVerified, 1, "the old event's pending detection must be discarded on restart")
-    XCTAssertEqual(coordinator.arrival.devices.count, 1)
-    guard case .eventFound(let session) = coordinator.phase else {
-      XCTFail("the restarted event should be admitted by its own detection")
-      return
-    }
-    XCTAssertEqual(session.id, "NEW-EVENT", "a key recovery must never revive another event's context")
-  }
-
-  func testRepeatedOwnerKeyFailuresAndDuplicateCallbacksReplayOneObservation() async throws {
-    let directory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("owner-key-repeated-failure-test-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let crypto = StagedOwnerKeyFailureCryptography()
-    let coordinator = SensingCoordinator(
-      loadingFromDirectory: directory,
-      sensingCryptography: crypto,
-      ownerKeyRestorationAcknowledgementDefaults: UserDefaults(suiteName: UUID().uuidString)!
-    )
-    await coordinator.waitForLedgerLoadToFinish()
-    crypto.failure = nil
-    coordinator.startSensing(eventCode: "REPEATED-KEY-FAILURE")
-
-    let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
-    let detection = (
-      enin: Int(observedAt.timeIntervalSince1970) / 300,
-      rpid: "01" + String(repeating: "55", count: 16),
-      displayId: DetectionFixture.displayId(device: 86),
-      observedAt: observedAt
-    )
-    crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
-    for _ in 0..<64 {
-      coordinator.handleDetection(
-        enin: detection.enin, rpid: detection.rpid,
-        detectedDisplayId: detection.displayId, observedAt: detection.observedAt
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    let observedAt = fixture.joinedAt.addingTimeInterval(1)
+    let enin = Int(observedAt.timeIntervalSince1970) / 300
+    let rpids = (96...98).map { DetectionFixture.rotatingRpid(device: $0, enin: enin) }
+    fixture.crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    for (index, rpid) in rpids.enumerated() {
+      fixture.coordinator.receiveRadioDetection(
+        enin: enin, rpid: rpid, detectedDisplayId: DetectionFixture.displayId(device: 96 + index),
+        reporterRpid: nil, rssi: -60, observedAt: observedAt.addingTimeInterval(Double(index))
       )
     }
-    XCTAssertEqual(coordinator.devicesVerified, 0)
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 0)
 
-    // A failed explicit retry must leave the pending observation available.
-    coordinator.retryOwnerKeyOperation()
-    XCTAssertEqual(coordinator.devicesVerified, 0)
-    crypto.failure = nil
-    coordinator.retryOwnerKeyOperation()
+    fixture.crypto.failure = nil
+    let readsBeforeRetry = fixture.crypto.ownerPublicKeyCallCount
+    fixture.coordinator.retryOwnerKeyOperation()
+    XCTAssertEqual(fixture.crypto.ownerPublicKeyCallCount, readsBeforeRetry + 1, "retry and notice processing must reuse one successful key read")
+    fixture.coordinator.checkpointOpenWindowForBackgrounding()
 
-    XCTAssertEqual(coordinator.devicesVerified, 1)
-    XCTAssertEqual(coordinator.arrival.devices.count, 1)
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 3)
+    XCTAssertEqual(fixture.runtime.captures.count, 1)
+    XCTAssertEqual(fixture.runtime.captures.first?.peerRpids, Set(rpids))
+    XCTAssertEqual(fixture.runtime.captures.first?.enin, enin)
   }
 
+  func testAdmittedRadioCallbacksCaptureEarlierRpidAndLaterReporterAndDisplayID() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    let firstTime = fixture.joinedAt.addingTimeInterval(1)
+    let secondTime = fixture.joinedAt.addingTimeInterval(301)
+    let firstEnin = Int(firstTime.timeIntervalSince1970) / 300
+    let secondEnin = Int(secondTime.timeIntervalSince1970) / 300
+    let firstRpid = DetectionFixture.rotatingRpid(device: 91, enin: firstEnin)
+    let secondRpid = DetectionFixture.rotatingRpid(device: 92, enin: secondEnin)
+    let thirdRpid = DetectionFixture.rotatingRpid(device: 95, enin: secondEnin)
+    let fourthRpid = DetectionFixture.rotatingRpid(device: 93, enin: secondEnin)
+    let displayId = DetectionFixture.displayId(device: 93)
+    let reporterRpid = DetectionFixture.rotatingRpid(device: 96, enin: secondEnin)
+
+    fixture.crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    fixture.coordinator.receiveRadioDetection(
+      enin: firstEnin, rpid: firstRpid, detectedDisplayId: nil, reporterRpid: nil,
+      rssi: -60, observedAt: firstTime
+    )
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 0)
+
+    fixture.crypto.failure = nil
+    fixture.coordinator.receiveRadioDetection(
+      enin: secondEnin, rpid: secondRpid, detectedDisplayId: nil, reporterRpid: nil,
+      rssi: -61, observedAt: secondTime
+    )
+    fixture.coordinator.receiveRadioDetection(
+      enin: secondEnin, rpid: thirdRpid, detectedDisplayId: nil, reporterRpid: nil,
+      rssi: -61, observedAt: secondTime
+    )
+    fixture.coordinator.receiveRadioDetection(
+      enin: secondEnin, rpid: fourthRpid, detectedDisplayId: displayId, reporterRpid: reporterRpid,
+      rssi: -62, observedAt: secondTime
+    )
+    fixture.coordinator.checkpointOpenWindowForBackgrounding()
+
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 4)
+    XCTAssertEqual(fixture.coordinator.arrival.devices.map(\.id), [displayId])
+    XCTAssertEqual(fixture.runtime.captures.count, 2)
+    XCTAssertEqual(fixture.runtime.captures[0].peerRpids, Set([firstRpid]))
+    XCTAssertNil(fixture.runtime.captures[0].reporterRpid)
+    XCTAssertEqual(fixture.runtime.captures[0].enin, firstEnin)
+    XCTAssertEqual(fixture.runtime.captures[1].peerRpids, Set([secondRpid, thirdRpid, fourthRpid]))
+    XCTAssertEqual(fixture.runtime.captures[1].reporterRpid, reporterRpid)
+    XCTAssertEqual(fixture.runtime.captures[1].enin, secondEnin)
+    XCTAssertEqual(fixture.crypto.eventSigningPublicKeyCallCount, 1)
+    XCTAssertEqual(fixture.identitySource.resolveCallCount, 1)
+    XCTAssertEqual(fixture.identitySource.cancelCallCount, 0, "replayed inputs must use the latest checking session")
+    let activeSession: EventSession?
+    switch fixture.coordinator.phase {
+    case .eventFound(let session), .recording(let session, _): activeSession = session
+    case .idle, .sensing, .signalLost: activeSession = nil
+    }
+    XCTAssertEqual(activeSession?.id, "R2-RADIO")
+    XCTAssertEqual(activeSession?.identityVerification, .checking)
+  }
+
+  func testLeaveThenOwnerKeyRetryDoesNotRecreateSessionFromQueuedRadioDetection() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    let observedAt = fixture.joinedAt.addingTimeInterval(1)
+    let enin = Int(observedAt.timeIntervalSince1970) / 300
+    fixture.crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    fixture.coordinator.receiveRadioDetection(
+      enin: enin, rpid: DetectionFixture.rotatingRpid(device: 94, enin: enin),
+      detectedDisplayId: DetectionFixture.displayId(device: 94), reporterRpid: nil,
+      rssi: -60, observedAt: observedAt
+    )
+    fixture.coordinator.leaveEvent()
+
+    fixture.crypto.failure = nil
+    fixture.coordinator.retryOwnerKeyOperation()
+
+    XCTAssertEqual(fixture.coordinator.phase, .idle)
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 0)
+    XCTAssertTrue(fixture.runtime.captures.isEmpty)
+    XCTAssertEqual(fixture.engine.leaveJoinedEventCallCount, 1)
+  }
+
+  private func makeJoinedOwnerKeyReplayFixture() async throws -> OwnerKeyReplayFixture {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("owner-key-radio-replay-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let crypto = StagedOwnerKeyFailureCryptography()
+    crypto.failure = nil
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    let joined = Date(timeIntervalSince1970: 1_800_000_000)
+    let eventIdHex = "0x" + String(repeating: "a1", count: 32)
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: eventIdHex,
+      nowEpochSeconds: Int64(joined.timeIntervalSince1970)
+    ))
+    let runtime = OwnerKeyReplayCaptureRuntime()
+    let identitySource = OwnerKeyReplayIdentitySource()
+    let coordinator = SensingCoordinator(
+      windowReportStore: WindowReportStore(fileURL: directory.appendingPathComponent("reports.json")),
+      selfProofStore: SelfProofStore(fileURL: directory.appendingPathComponent("proofs.json")),
+      selfProofCheckpointStore: SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")),
+      bindingRecordStore: BindingRecordStore(fileURL: directory.appendingPathComponent("bindings.json")),
+      sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: directory.appendingPathComponent("aggregates.json")),
+      unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
+      sensingCryptography: crypto,
+      reportSubmissionRuntime: runtime,
+      eventIdentityVerificationSource: identitySource,
+      eventJoinControl: engine,
+      eventJoinRegistry: registry,
+      nearbyDiscoveryClock: { Int64(joined.timeIntervalSince1970 * 1_000) }
+    )
+    coordinator.useDemoEventMode = false
+    await coordinator.waitForLedgerLoadToFinish()
+    XCTAssertTrue(coordinator.joinEvent("R2-RADIO", canonicalEventIdHex: eventIdHex))
+    coordinator.startSensing()
+    let joinedSuccessfully = try await SubmissionTestWait.until(timeout: 2) { engine.didJoin }
+    XCTAssertTrue(joinedSuccessfully)
+    return OwnerKeyReplayFixture(
+      coordinator: coordinator, crypto: crypto, engine: engine, runtime: runtime,
+      identitySource: identitySource, joinedAt: joined
+    )
+  }
+
+  private struct OwnerKeyReplayFixture {
+    let coordinator: SensingCoordinator
+    let crypto: StagedOwnerKeyFailureCryptography
+    let engine: RecordingEventJoinControl
+    let runtime: OwnerKeyReplayCaptureRuntime
+    let identitySource: OwnerKeyReplayIdentitySource
+    let joinedAt: Date
+  }
+
+  func testAdmittedRadioCallbacksCaptureEarlierRpidAndLaterReporterAndDisplayID() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    let firstTime = fixture.joinedAt.addingTimeInterval(1)
+    let secondTime = fixture.joinedAt.addingTimeInterval(2)
+    let firstRpid = DetectionFixture.rotatingRpid(device: 91, enin: Int(firstTime.timeIntervalSince1970) / 300)
+    let secondRpid = DetectionFixture.rotatingRpid(device: 92, enin: Int(secondTime.timeIntervalSince1970) / 300)
+    let displayId = DetectionFixture.displayId(device: 91)
+    let reporterRpid = DetectionFixture.rotatingRpid(device: 93, enin: Int(secondTime.timeIntervalSince1970) / 300)
+
+    fixture.crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    fixture.coordinator.receiveRadioDetection(
+      enin: Int(firstTime.timeIntervalSince1970) / 300,
+      rpid: firstRpid, detectedDisplayId: nil, reporterRpid: nil,
+      rssi: -60, observedAt: firstTime
+    )
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 0)
+
+    fixture.crypto.failure = nil
+    fixture.coordinator.receiveRadioDetection(
+      enin: Int(secondTime.timeIntervalSince1970) / 300,
+      rpid: secondRpid, detectedDisplayId: nil, reporterRpid: nil,
+      rssi: -61, observedAt: secondTime
+    )
+    fixture.coordinator.receiveRadioDetection(
+      enin: Int(secondTime.timeIntervalSince1970) / 300,
+      rpid: firstRpid, detectedDisplayId: displayId, reporterRpid: reporterRpid,
+      rssi: -62, observedAt: secondTime
+    )
+    fixture.coordinator.checkpointOpenWindowForBackgrounding()
+
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 2)
+    XCTAssertEqual(fixture.coordinator.arrival.devices.map(\.id), [displayId])
+    XCTAssertEqual(fixture.runtime.captures.count, 1)
+    XCTAssertEqual(fixture.runtime.captures.first?.peerRpids, Set([firstRpid, secondRpid]))
+    XCTAssertEqual(fixture.runtime.captures.first?.reporterRpid, reporterRpid)
+    XCTAssertEqual(fixture.runtime.captures.first?.enin, Int(secondTime.timeIntervalSince1970) / 300)
+    XCTAssertEqual(fixture.crypto.eventSigningPublicKeyCallCount, 1)
+    let activeSession: EventSession?
+    switch fixture.coordinator.phase {
+    case .eventFound(let session), .recording(let session, _): activeSession = session
+    case .idle, .sensing, .signalLost: activeSession = nil
+    }
+    XCTAssertEqual(activeSession?.id, "R2-RADIO")
+    XCTAssertEqual(activeSession?.identityVerification, .unavailable, "replay must preserve latest session verification state")
+  }
+
+  func testLeaveThenOwnerKeyRetryDoesNotRecreateSessionFromQueuedRadioDetection() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    let observedAt = fixture.joinedAt.addingTimeInterval(1)
+    fixture.crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    fixture.coordinator.receiveRadioDetection(
+      enin: Int(observedAt.timeIntervalSince1970) / 300,
+      rpid: DetectionFixture.rotatingRpid(device: 94, enin: Int(observedAt.timeIntervalSince1970) / 300),
+      detectedDisplayId: DetectionFixture.displayId(device: 94), reporterRpid: nil,
+      rssi: -60, observedAt: observedAt
+    )
+    fixture.coordinator.leaveEvent()
+
+    fixture.crypto.failure = nil
+    fixture.coordinator.retryOwnerKeyOperation()
+
+    XCTAssertEqual(fixture.coordinator.phase, .idle)
+    XCTAssertEqual(fixture.coordinator.devicesVerified, 0)
+    XCTAssertTrue(fixture.runtime.captures.isEmpty)
+    XCTAssertEqual(fixture.engine.leaveJoinedEventCallCount, 1)
+  }
+
+  private func makeJoinedOwnerKeyReplayFixture() async throws -> OwnerKeyReplayFixture {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("owner-key-radio-replay-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let crypto = StagedOwnerKeyFailureCryptography()
+    crypto.failure = nil
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    let joined = Date(timeIntervalSince1970: 1_800_000_000)
+    let eventIdHex = "0x" + String(repeating: "a1", count: 32)
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: eventIdHex,
+      nowEpochSeconds: Int64(joined.timeIntervalSince1970)
+    ))
+    let runtime = OwnerKeyReplayCaptureRuntime()
+    let coordinator = SensingCoordinator(
+      windowReportStore: WindowReportStore(fileURL: directory.appendingPathComponent("reports.json")),
+      selfProofStore: SelfProofStore(fileURL: directory.appendingPathComponent("proofs.json")),
+      selfProofCheckpointStore: SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")),
+      bindingRecordStore: BindingRecordStore(fileURL: directory.appendingPathComponent("bindings.json")),
+      sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: directory.appendingPathComponent("aggregates.json")),
+      unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
+      sensingCryptography: crypto,
+      reportSubmissionRuntime: runtime,
+      eventJoinControl: engine,
+      eventJoinRegistry: registry,
+      nearbyDiscoveryClock: { Int64(joined.timeIntervalSince1970 * 1_000) }
+    )
+    coordinator.useDemoEventMode = false
+    await coordinator.waitForLedgerLoadToFinish()
+    XCTAssertTrue(coordinator.joinEvent("R2-RADIO", canonicalEventIdHex: eventIdHex))
+    coordinator.startSensing()
+    let joinedSuccessfully = try await SubmissionTestWait.until(timeout: 2) { engine.didJoin }
+    XCTAssertTrue(joinedSuccessfully)
+    return OwnerKeyReplayFixture(
+      coordinator: coordinator, crypto: crypto, engine: engine, runtime: runtime, joinedAt: joined
+    )
+  }
 
   func testSignalAExplainsThatThePreviousProofIdentityWasLost() {
     let notice = OwnerKeyRestorationNotice.classify(
@@ -2712,6 +2793,54 @@ private final class DiscoveryIsolationReportRuntimeSpy: WindowReportSubmissionRu
   }
 
   func excludedWindowCount(forEventCode _: String) -> Int { 0 }
+}
+
+@MainActor
+private final class OwnerKeyReplayCaptureRuntime: WindowReportSubmissionRuntimeProtocol {
+  struct Capture {
+    let enin: Int
+    let peerRpids: Set<String>
+    let reporterRpid: String?
+  }
+
+  private(set) var captures: [Capture] = []
+
+  func captureAndQueueWindow(
+    id: UUID,
+    eventCode: String,
+    eventIdHex: String?,
+    enin: Int,
+    peerRpids: Set<String>,
+    reporterRpid: String?,
+    participantCommitment: Data?,
+    eventSigningPublicKey: Data?
+  ) {
+    captures.append(Capture(enin: enin, peerRpids: peerRpids, reporterRpid: reporterRpid))
+  }
+
+  func submissionState(forEventCode eventCode: String) -> ReportSubmissionState? { nil }
+  func excludedWindowCount(forEventCode _: String) -> Int { 0 }
+}
+
+@MainActor
+private final class OwnerKeyReplayIdentitySource: EventIdentityVerificationSource {
+  private(set) var resolveCallCount = 0
+  private(set) var cancelCallCount = 0
+
+  func resolve(
+    eventIdHex: String,
+    completion: @escaping (EventIdentityVerificationResolution) -> Void
+  ) -> any EventIdentityVerificationRequest {
+    resolveCallCount += 1
+    return OwnerKeyReplayIdentityRequest { [weak self] in self?.cancelCallCount += 1 }
+  }
+}
+
+@MainActor
+private final class OwnerKeyReplayIdentityRequest: EventIdentityVerificationRequest {
+  private let onCancel: () -> Void
+  init(onCancel: @escaping () -> Void) { self.onCancel = onCancel }
+  func cancel() { onCancel() }
 }
 
 private extension Data {
