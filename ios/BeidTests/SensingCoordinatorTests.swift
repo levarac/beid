@@ -2535,8 +2535,22 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     }
   }
 
+  func testSavedBindingRequiresTheSameOwnerWhenStartupHadNoReadableKey() async throws {
+    for matches in [true, false] {
+      let fixture = try await makeJoinedOwnerKeyReplayFixture(knownOwner: false, savedOwnerMatches: matches)
+      queueFirstPeer(fixture)
+      fixture.coordinator.retryOwnerKeyOperation()
+      fixture.coordinator.checkpointOpenWindowForBackgrounding()
+      XCTAssertEqual(fixture.coordinator.devicesVerified, matches ? 1 : 0)
+      XCTAssertEqual(fixture.runtime.captures.count, matches ? 1 : 0)
+      if !matches {
+        XCTAssertEqual(fixture.coordinator.ownerKeyRestorationNotice, .savedRecordsUsePreviousIdentity)
+      }
+    }
+  }
+
   private func makeJoinedOwnerKeyReplayFixture(
-    knownOwner: Bool = true, readableHistory: Bool = true
+    knownOwner: Bool = true, readableHistory: Bool = true, savedOwnerMatches: Bool? = nil
   ) async throws -> OwnerKeyReplayFixture {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("owner-key-radio-replay-test-\(UUID().uuidString)", isDirectory: true)
@@ -2556,11 +2570,16 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     let runtime = OwnerKeyReplayCaptureRuntime()
     let clock = OSAllocatedUnfairLock(initialState: Int64(joined.timeIntervalSince1970 * 1_000))
     let identitySource = OwnerKeyReplayIdentitySource()
+    let bindings = BindingRecordStore(fileURL: directory.appendingPathComponent("bindings.json"))
+    if let savedOwnerMatches {
+      let savedKey = savedOwnerMatches ? crypto.owner : Data(repeating: 0x09, count: 33)
+      bindings.add(makeBindingRecord(ownerPublicKey: savedKey))
+    }
     let coordinator = SensingCoordinator(
       windowReportStore: WindowReportStore(fileURL: directory.appendingPathComponent("reports.json")),
       selfProofStore: SelfProofStore(fileURL: directory.appendingPathComponent("proofs.json")),
       selfProofCheckpointStore: SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")),
-      bindingRecordStore: BindingRecordStore(fileURL: directory.appendingPathComponent("bindings.json")),
+      bindingRecordStore: bindings,
       sessionAggregateSnapshotStore: SessionAggregateSnapshotStore(fileURL: directory.appendingPathComponent("aggregates.json")),
       unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
       sensingCryptography: crypto,
