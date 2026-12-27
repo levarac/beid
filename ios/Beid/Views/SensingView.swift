@@ -728,10 +728,10 @@ struct SensingSessionSurface: View {
       // panel insets, measured event header and its gap before fitting the cover.
       let chrome = 3 * DS.Space.m + (panelHeaderHeight ?? 0) + panelSpacing
       FirstMomentsStack(height: viewportHeight - chrome, maximumSide: panelSize.radarField) {
-        FirstRingsView(picture: picture, palette: .sensing)
-        firstMomentsCaption
         factsPane(at: now, panelSize: panelSize)
           .frame(width: contentWidth, alignment: .leading)
+        FirstMomentsCaption(palette: .sensing)
+        FirstRingsView(picture: picture, palette: .sensing)
       }
       .frame(width: contentWidth)
     } else {
@@ -776,22 +776,14 @@ struct SensingSessionSurface: View {
     if let picture = sensing.firstRingsPicture {
       let side = min(field, width)
       VStack(spacing: DS.Space.s) {
+        FirstMomentsCaption(palette: .sensing)
         FirstRingsView(picture: picture, palette: .sensing)
           .frame(width: side, height: side)
-        firstMomentsCaption
       }
       .frame(maxWidth: .infinity)
     } else {
       liveRadar(at: now, width: width, field: field)
     }
-  }
-
-  private var firstMomentsCaption: some View {
-    Text("record.opening.title", comment: "The drawing of the first moments of sensing.")
-      .beidTextStyle(DS.Font.Library.labelMono11)
-      .foregroundStyle(DS.Color.textSecondaryOnInk)
-      .multilineTextAlignment(.center)
-      .fixedSize(horizontal: false, vertical: true)
   }
 
   private func liveRadar(at now: Date, width: CGFloat, field: CGFloat) -> some View {
@@ -968,40 +960,39 @@ struct SensingSessionSurface: View {
 
 }
 
-/// Leave the live readings at their natural size. When even a compact
-/// picture cannot fit above them, put the picture below in the same scroll.
+/// Keep the readings first at every height. Short viewports scroll to the
+/// drawing when it would otherwise shrink below a Record thumbnail.
 private struct FirstMomentsStack: Layout {
   let height: CGFloat
   let maximumSide: CGFloat
 
-  private func measure(_ width: CGFloat, _ views: Subviews) -> (side: CGFloat, caption: CGFloat, facts: CGFloat, fits: Bool) {
+  private func measure(_ width: CGFloat, _ views: Subviews) -> (facts: CGFloat, caption: CGFloat, side: CGFloat) {
     let column = ProposedViewSize(width: width, height: nil)
+    let facts = views[0].sizeThatFits(column).height
     let caption = views[1].sizeThatFits(column).height
-    let facts = views[2].sizeThatFits(column).height
-    let room = height - caption - facts - 2 * DS.Space.s
+    let room = height - facts - caption - 2 * DS.Space.s
     let full = min(maximumSide, width)
-    let fits = room >= min(full, DS.Size.recordsGridSigil)
-    return (fits ? min(room, full) : full, caption, facts, fits)
+    let side = room >= min(full, DS.Size.recordsGridSigil) ? min(room, full) : full
+    return (facts, caption, side)
   }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let width = proposal.width ?? maximumSide
     let space = measure(width, subviews)
-    return CGSize(width: width, height: space.side + space.caption + space.facts + 2 * DS.Space.s)
+    return CGSize(width: width, height: space.facts + space.caption + space.side + 2 * DS.Space.s)
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
     let space = measure(bounds.width, subviews)
-    let top = bounds.minY + (space.fits ? 0 : space.facts + DS.Space.s)
-    let caption = top + space.side + DS.Space.s
-    let facts = space.fits ? caption + space.caption + DS.Space.s : bounds.minY
+    let caption = bounds.minY + space.facts + DS.Space.s
+    let top = caption + space.caption + DS.Space.s
     let column = ProposedViewSize(width: bounds.width, height: nil)
-    subviews[0].place(
+    subviews[0].place(at: bounds.origin, proposal: column)
+    subviews[1].place(at: CGPoint(x: bounds.midX, y: caption), anchor: .top, proposal: column)
+    subviews[2].place(
       at: CGPoint(x: bounds.midX, y: top), anchor: .top,
       proposal: ProposedViewSize(width: space.side, height: space.side)
     )
-    subviews[1].place(at: CGPoint(x: bounds.midX, y: caption), anchor: .top, proposal: column)
-    subviews[2].place(at: CGPoint(x: bounds.minX, y: facts), proposal: column)
   }
 }
 

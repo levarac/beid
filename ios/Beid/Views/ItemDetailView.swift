@@ -146,17 +146,12 @@ private struct RecordDetailArtwork: View {
   let proof: Proof
   let summary: String
   let input: BeidSharedKit.sigil.SigilInput?
-  @State private var fitsColumns = false
 
   var body: some View {
     if let picture = proofStore.firstRings(for: proof.id) {
-      BeidAdaptiveContent(regularMaxWidth: DS.Layout.collectionContentMaxWidth) {
-        opening(picture, wide: horizontalSizeClass == .regular && fitsColumns && !dynamicTypeSize.isAccessibilitySize)
+      BeidAdaptiveContent {
+        opening(picture)
           .frame(maxWidth: .infinity)
-          // Measure the detail pane itself. The Records sidebar can stay open.
-          .onGeometryChange(for: Bool.self) { geometry in
-            geometry.size.width >= DS.Size.radarField + DS.Space.xl + DS.Layout.regularGridCardMinimumWidth
-          } action: { fitsColumns = $0 }
           .padding(.horizontal, DS.Space.pageMargin)
           .padding(.top, DS.Space.l)
       }
@@ -175,52 +170,45 @@ private struct RecordDetailArtwork: View {
     }
   }
 
-  private func opening(_ picture: FirstRingsPicture, wide: Bool) -> some View {
-    let layout = wide
-      ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.xl))
-      : AnyLayout(VStackLayout(spacing: DS.Space.l))
-    let placement: RecordSigilPlacement = wide ? .proofDetail : .recordsGrid
-    return layout {
+  private func opening(_ picture: FirstRingsPicture) -> some View {
+    VStack(spacing: DS.Space.l) {
       VStack(spacing: DS.Space.m) {
-        Text("record.opening.title", comment: "The drawing of the first moments of sensing.")
-          .beidTextStyle(DS.Font.Library.labelMono11)
+        FirstMomentsCaption()
+        FirstRingsView(picture: picture)
+          .aspectRatio(1, contentMode: .fit)
+          .frame(maxWidth: horizontalSizeClass == .regular ? DS.Size.radarField : DS.Size.liveSessionRadarField)
+      }
+      VStack(spacing: DS.Space.xs) {
+        Text(verbatim: proof.eventName)
+          .beidTextStyle(DS.Font.Library.title19)
           .foregroundStyle(DS.Color.textPrimary)
-          .multilineTextAlignment(.center)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityAddTraits(.isHeader)
-        RecordCover(picture: picture, side: wide ? DS.Size.radarField : DS.Size.liveSessionRadarField)
+        Text(verbatim: summary)
+          .beidTextStyle(DS.Font.Library.body15)
+          .foregroundStyle(DS.Color.textSecondary)
       }
-      VStack(alignment: wide ? .leading : .center, spacing: DS.Space.l) {
-        VStack(alignment: wide ? .leading : .center, spacing: DS.Space.xs) {
-          Text(verbatim: proof.eventName)
-            .beidTextStyle(DS.Font.Library.title19)
-            .foregroundStyle(DS.Color.textPrimary)
-          Text(verbatim: summary)
-            .beidTextStyle(DS.Font.Library.body15)
-            .foregroundStyle(DS.Color.textSecondary)
-        }
-        .multilineTextAlignment(wide ? .leading : .center)
-        .fixedSize(horizontal: false, vertical: true)
-        if let minutes = RecordSigilSlot.minutesPerRing(input: input, placement: placement) {
-          history(placement: placement, minutes: minutes, wide: wide)
-            .padding(.top, DS.Space.l)
-            .overlay(alignment: .top) {
-              Rectangle().fill(DS.Color.strokeHairline).frame(height: DS.Size.hairline)
-            }
-        }
+      .multilineTextAlignment(.center)
+      .fixedSize(horizontal: false, vertical: true)
+
+      // Use the same small disc for History on both devices. Its legend must
+      // describe the layout at the actual drawing size.
+      if let minutes = RecordSigilSlot.minutesPerRing(input: input, placement: .recordsGrid) {
+        history(minutes: minutes)
+          .padding(.top, DS.Space.l)
+          .overlay(alignment: .top) {
+            Rectangle().fill(DS.Color.strokeHairline).frame(height: DS.Size.hairline)
+          }
       }
-      .frame(maxWidth: .infinity, alignment: wide ? .leading : .center)
     }
   }
 
   @ViewBuilder
-  private func history(placement: RecordSigilPlacement, minutes: Int, wide: Bool) -> some View {
+  private func history(minutes: Int) -> some View {
     let title = Text("record.opening.history", comment: "The pattern for the five-minute intervals in this Record.")
-      .beidTextStyle(wide ? DS.Font.Library.labelMono11 : DS.Font.Library.title17)
+      .beidTextStyle(DS.Font.Library.title17)
       .foregroundStyle(DS.Color.textPrimary)
       .accessibilityAddTraits(.isHeader)
-    let disc = RecordSigilSlot(input: input, placement: placement, isDeviceRecord: true)
-    if wide || dynamicTypeSize.isAccessibilitySize {
+    let disc = RecordSigilSlot(input: input, placement: .recordsGrid, isDeviceRecord: true)
+    if dynamicTypeSize.isAccessibilitySize {
       VStack(alignment: .leading, spacing: DS.Space.m) {
         title
         disc

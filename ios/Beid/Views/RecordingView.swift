@@ -21,7 +21,14 @@ struct RecordingView: View {
     self.onRetryVerification = onRetryVerification
   }
 
-  var body: some View {
+  @ViewBuilder var body: some View {
+    // A navigation dismissal can outlive the recording even without a phase animation.
+    if case .recording = sensing.phase {
+      recording
+    }
+  }
+
+  private var recording: some View {
     SensingSessionSurface(
       sensing: sensing,
       event: event,
@@ -61,7 +68,7 @@ struct RecordingView: View {
 
 #Preview("Recording") {
   let coordinator = AppCoordinator()
-  return RecordingView(sensing: coordinator.sensingCoordinator, event: .demoSample)
+  return SensingSessionSurface(sensing: coordinator.sensingCoordinator, event: .demoSample, presentation: .steady)
     .environmentObject(coordinator)
 }
 
@@ -139,9 +146,12 @@ struct SensingSealedView: View {
               layout {
                 Group {
                   if let picture = snapshot.firstRingsPicture {
-                    FirstRingsView(picture: picture, palette: .sensing)
-                      .aspectRatio(1, contentMode: .fit)
-                      .frame(maxWidth: DS.Size.sensingSealedSigil)
+                    VStack(spacing: DS.Space.s) {
+                      FirstMomentsCaption(palette: .sensing)
+                      FirstRingsView(picture: picture, palette: .sensing)
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: DS.Size.sensingSealedSigil)
+                    }
                   } else {
                     RecordSigilSlot(input: sigilInput, placement: .sensingSealed, isDeviceRecord: true)
                   }

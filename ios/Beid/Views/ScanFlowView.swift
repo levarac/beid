@@ -59,7 +59,7 @@ struct ScanFlowView: View {
       .onAppear {
         if showsFirstTimeHint == nil { showsFirstTimeHint = !hasShownFirstTimeHint }
       }
-      .animation(reduceMotion ? nil : DS.Motion.screenTransition, value: sensing.phase)
+      .animation(phaseAnimation, value: sensing.phase)
       .navigationTitle(statusTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar(.hidden, for: .tabBar)
@@ -124,6 +124,13 @@ struct ScanFlowView: View {
     guard coordinator.sealedSnapshot == nil, coordinator.stopOutcome == nil,
           coordinator.stopConfirmSnapshot == nil else { return false }
     return showsArrival && sensing.arrival.isFinished
+  }
+
+  /// Stop clears the live counters synchronously. Do not keep the outgoing
+  /// live view mounted for a crossfade while it observes the reset values.
+  private var phaseAnimation: Animation? {
+    if case .idle = sensing.phase { return nil }
+    return reduceMotion ? nil : DS.Motion.screenTransition
   }
 
   /// Keep sensing returns to Now without stopping the session.

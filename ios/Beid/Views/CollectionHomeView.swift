@@ -749,10 +749,13 @@ private struct NowHomeView: View {
   }
 
   private func stoppedPicture(_ picture: FirstRingsPicture) -> some View {
-    FirstRingsView(picture: picture)
-      .aspectRatio(1, contentMode: .fit)
-      .frame(maxWidth: DS.Size.liveSessionRadarField)
-      .frame(maxWidth: .infinity)
+    VStack(spacing: DS.Space.s) {
+      FirstMomentsCaption()
+      FirstRingsView(picture: picture)
+        .aspectRatio(1, contentMode: .fit)
+        .frame(maxWidth: DS.Size.liveSessionRadarField)
+    }
+    .frame(maxWidth: .infinity)
   }
 
   private func savedSummary(_ snapshot: SensingSealedSnapshot) -> some View {

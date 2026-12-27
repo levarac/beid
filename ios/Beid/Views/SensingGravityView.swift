@@ -62,6 +62,21 @@ struct SensingGravityView: View {
   }
 }
 
+/// The same small section heading on the live, saved, Now and Record pages.
+struct FirstMomentsCaption: View {
+  var palette: SensingGravityPalette = .record
+
+  var body: some View {
+    Text("record.opening.title", comment: "The drawing of the first moments of sensing.")
+      .beidTextStyle(DS.Font.Library.labelMono11)
+      .foregroundStyle(palette.mark)
+      .multilineTextAlignment(.center)
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityAddTraits(.isHeader)
+      .accessibilityIdentifier("firstRings.caption")
+  }
+}
+
 /// The opening and every later view draw the same stored coordinates.
 struct FirstRingsView: View {
   let picture: FirstRingsPicture
