@@ -73,7 +73,7 @@ struct FirstRingsView: View {
     }
     .accessibilityElement(children: .ignore)
     .accessibilityAddTraits(.isImage)
-    .accessibilityLabel("Record saved")
+    .accessibilityLabel(Text("record.opening.title"))
     .accessibilityIdentifier("firstRings.picture")
   }
 }

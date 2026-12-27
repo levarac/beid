@@ -1,6 +1,30 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "record.opening.title": {
+      "comment": "The drawing of the first moments of sensing.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First moments"
+          }
+        }
+      }
+    },
+    "record.opening.history": {
+      "comment": "The pattern for the five-minute intervals in this Record.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History"
+          }
+        }
+      }
+    },
     "sensing.arrival.looking.title": {
       "comment": "Heading on the Sensing screen after joining an event, before any other device has been heard.",
       "extractionState": "manual",

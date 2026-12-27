@@ -787,7 +787,7 @@ struct SensingSessionSurface: View {
   }
 
   private var firstMomentsCaption: some View {
-    Text("First moments")
+    Text("record.opening.title", comment: "The drawing of the first moments of sensing.")
       .beidTextStyle(DS.Font.Library.labelMono11)
       .foregroundStyle(DS.Color.textSecondaryOnInk)
       .multilineTextAlignment(.center)
@@ -810,7 +810,7 @@ struct SensingSessionSurface: View {
         .clipped()
     }
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Record saved")
+    .accessibilityLabel(Text("record.opening.title"))
     .accessibilityAddTraits(.isImage)
     .accessibilityIdentifier("firstRings.picture")
   }

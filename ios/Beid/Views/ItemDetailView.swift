@@ -113,28 +113,24 @@ struct SavedRecordArtwork: View {
 
   var body: some View {
     if let picture = proofStore.firstRings(for: proofID) {
-      if placement == .proofDetail {
-        VStack(spacing: DS.Space.l) {
-          cover(picture)
-          // The existing minutes-per-ring caption belongs to this history.
-          if input != nil { history }
-        }
-      } else if let rowSummary {
-        cover(picture).accessibilityLabel(Text(verbatim: rowSummary))
+      let artwork = RecordCover(picture: picture, side: placement.size)
+      if let rowSummary {
+        artwork.accessibilityLabel(Text(verbatim: rowSummary))
       } else {
         // The parent button already describes this Record.
-        cover(picture).accessibilityHidden(true)
+        artwork.accessibilityHidden(true)
       }
     } else {
-      history
+      RecordSigilSlot(input: input, placement: placement, isDeviceRecord: true)
     }
   }
+}
 
-  private var history: some View {
-    RecordSigilSlot(input: input, placement: placement, isDeviceRecord: true)
-  }
+private struct RecordCover: View {
+  let picture: FirstRingsPicture
+  let side: CGFloat
 
-  private func cover(_ picture: FirstRingsPicture) -> some View {
+  var body: some View {
     // Scale the marks together with the rings. Drawing directly at row size
     // would let the minimum center mark cover the innermost ring.
     // The field uses a 196-point reference radius. Leave ten points beyond
@@ -144,10 +140,124 @@ struct SavedRecordArtwork: View {
     let crop = fieldSide * CGFloat(outerRadius) + 20
     return FirstRingsView(picture: picture)
       .frame(width: fieldSide, height: fieldSide)
-      .scaleEffect(placement.size / crop)
-      .frame(width: placement.size, height: placement.size)
+      .scaleEffect(side / crop)
+      .frame(width: side, height: side)
       .clipped()
       .contentShape(Rectangle())
+  }
+}
+
+/// Only the history describes the full session. Its legend follows the same
+/// layout as its disc, including the grouping of longer recordings.
+private struct RecordDetailArtwork: View {
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @ObservedObject var proofStore: ProofStore
+  let proof: Proof
+  let summary: String
+  let input: BeidSharedKit.sigil.SigilInput?
+  @State private var fitsColumns = false
+
+  var body: some View {
+    if let picture = proofStore.firstRings(for: proof.id) {
+      BeidAdaptiveContent(regularMaxWidth: DS.Layout.collectionContentMaxWidth) {
+        opening(picture, wide: horizontalSizeClass == .regular && fitsColumns && !dynamicTypeSize.isAccessibilitySize)
+          .frame(maxWidth: .infinity)
+          // Measure the detail pane itself. The Records sidebar can stay open.
+          .onGeometryChange(for: Bool.self) { geometry in
+            geometry.size.width >= DS.Size.radarField + DS.Space.xl + DS.Layout.regularGridCardMinimumWidth
+          } action: { fitsColumns = $0 }
+          .padding(.horizontal, DS.Space.pageMargin)
+          .padding(.top, DS.Space.l)
+      }
+    } else {
+      BeidAdaptiveContent {
+        VStack(spacing: DS.Space.m) {
+          RecordSigilSlot(input: input, placement: .proofDetail, isDeviceRecord: true)
+          if let minutes = RecordSigilSlot.minutesPerRing(input: input, placement: .proofDetail) {
+            legend(minutes).multilineTextAlignment(.center)
+          }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, DS.Space.pageMargin)
+        .padding(.top, DS.Space.l + DS.Space.xs)
+      }
+    }
+  }
+
+  private func opening(_ picture: FirstRingsPicture, wide: Bool) -> some View {
+    let layout = wide
+      ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.xl))
+      : AnyLayout(VStackLayout(spacing: DS.Space.l))
+    let placement: RecordSigilPlacement = wide ? .proofDetail : .recordsGrid
+    return layout {
+      VStack(spacing: DS.Space.m) {
+        Text("record.opening.title", comment: "The drawing of the first moments of sensing.")
+          .beidTextStyle(DS.Font.Library.labelMono11)
+          .foregroundStyle(DS.Color.textPrimary)
+          .multilineTextAlignment(.center)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityAddTraits(.isHeader)
+        RecordCover(picture: picture, side: wide ? DS.Size.radarField : DS.Size.liveSessionRadarField)
+      }
+      VStack(alignment: wide ? .leading : .center, spacing: DS.Space.l) {
+        VStack(alignment: wide ? .leading : .center, spacing: DS.Space.xs) {
+          Text(verbatim: proof.eventName)
+            .beidTextStyle(DS.Font.Library.title19)
+            .foregroundStyle(DS.Color.textPrimary)
+          Text(verbatim: summary)
+            .beidTextStyle(DS.Font.Library.body15)
+            .foregroundStyle(DS.Color.textSecondary)
+        }
+        .multilineTextAlignment(wide ? .leading : .center)
+        .fixedSize(horizontal: false, vertical: true)
+        if let minutes = RecordSigilSlot.minutesPerRing(input: input, placement: placement) {
+          history(placement: placement, minutes: minutes, wide: wide)
+            .padding(.top, DS.Space.l)
+            .overlay(alignment: .top) {
+              Rectangle().fill(DS.Color.strokeHairline).frame(height: DS.Size.hairline)
+            }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: wide ? .leading : .center)
+    }
+  }
+
+  @ViewBuilder
+  private func history(placement: RecordSigilPlacement, minutes: Int, wide: Bool) -> some View {
+    let title = Text("record.opening.history", comment: "The pattern for the five-minute intervals in this Record.")
+      .beidTextStyle(wide ? DS.Font.Library.labelMono11 : DS.Font.Library.title17)
+      .foregroundStyle(DS.Color.textPrimary)
+      .accessibilityAddTraits(.isHeader)
+    let disc = RecordSigilSlot(input: input, placement: placement, isDeviceRecord: true)
+    if wide || dynamicTypeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: DS.Space.m) {
+        title
+        disc
+        legend(minutes)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    } else {
+      HStack(spacing: DS.Space.m) {
+        disc
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+          title
+          legend(minutes)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+  }
+
+  private func legend(_ minutes: Int) -> some View {
+    Text(String(
+      localized: "record.sigil.minutesPerRing",
+      defaultValue: "Each ring covers \(minutes) minutes of sensing."
+    ))
+    .beidTextStyle(DS.Font.Library.body13)
+    .foregroundStyle(DS.Color.textSecondary)
+    .fixedSize(horizontal: false, vertical: true)
+    .accessibilityIdentifier("record.sigil.minutes-per-ring")
   }
 }
 
@@ -186,124 +296,109 @@ struct ItemDetailView: View {
     let presentation = presentation
     let sigilInput = coordinator.sensingCoordinator.sigilInput(forProofId: proof.id)
     ScrollView {
-      BeidAdaptiveContent {
-        VStack(alignment: .leading, spacing: 0) {
-          SavedRecordArtwork(
-            proofStore: coordinator.proofStore, proofID: proof.id, input: sigilInput, placement: .proofDetail
-          )
-          .frame(maxWidth: .infinity)
-          .padding(.top, DS.Space.l + DS.Space.xs)
-
-          if let minutes = RecordSigilSlot.minutesPerRing(input: sigilInput, placement: .proofDetail) {
-            Text(String(
-              localized: "record.sigil.minutesPerRing",
-              defaultValue: "Each ring covers \(minutes) minutes of sensing."
-            ))
-            .beidTextStyle(DS.Font.Library.body13)
-            .foregroundStyle(DS.Color.textSecondary)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
-            .padding(.top, DS.Space.m)
-            .accessibilityIdentifier("record.sigil.minutes-per-ring")
-          }
-
-          if let reason = presentation.incompleteReason {
-            VStack(alignment: .leading, spacing: DS.Space.s) {
-              Text(verbatim: presentation.status)
-                .beidTextStyle(DS.Font.Library.title15)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("record.incomplete.title")
-              Text(verbatim: reason)
-                .beidTextStyle(DS.Font.Library.body13)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("record.incomplete.reason")
+      VStack(spacing: 0) {
+        RecordDetailArtwork(
+          proofStore: coordinator.proofStore, proof: proof, summary: presentation.withValue, input: sigilInput
+        )
+        BeidAdaptiveContent {
+          VStack(alignment: .leading, spacing: 0) {
+            if let reason = presentation.incompleteReason {
+              VStack(alignment: .leading, spacing: DS.Space.s) {
+                Text(verbatim: presentation.status)
+                  .beidTextStyle(DS.Font.Library.title15)
+                  .accessibilityAddTraits(.isHeader)
+                  .accessibilityIdentifier("record.incomplete.title")
+                Text(verbatim: reason)
+                  .beidTextStyle(DS.Font.Library.body13)
+                  .fixedSize(horizontal: false, vertical: true)
+                  .accessibilityIdentifier("record.incomplete.reason")
+              }
+              .foregroundStyle(DS.Color.textPrimary)
+              .padding(.vertical, DS.Space.m)
             }
-            .foregroundStyle(DS.Color.textPrimary)
-            .padding(.vertical, DS.Space.m)
-          }
 
-          VStack(spacing: 0) {
-            DisclosureGroup {
-              Text(verbatim: proof.eventName)
-                .beidTextStyle(DS.Font.Library.body15)
-                .foregroundStyle(DS.Color.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, DS.Space.s)
-            } label: {
-              Text("Event name")
-                .beidTextStyle(DS.Font.Library.title15)
-                .foregroundStyle(DS.Color.textPrimary)
-            }
-            .accessibilityIdentifier("record.event-name.disclosure")
-            .tint(DS.Color.textPrimary)
-            .padding(.vertical, DS.Space.m)
-            keyValueRow(
-              String(localized: "RECORD ID"),
-              value: RecordIDDisplay.abbreviated(proof.id),
-              valueStyle: DS.Font.Library.labelMono13Value,
-              accessibilityValue: String(
-                localized: "proofDetail.recordID.accessibility",
-                defaultValue: "Record ID \(proof.id.uuidString)",
-                comment: "VoiceOver reads the complete Proof UUID even though the visible record ID is abbreviated."
+            VStack(spacing: 0) {
+              DisclosureGroup {
+                Text(verbatim: proof.eventName)
+                  .beidTextStyle(DS.Font.Library.body15)
+                  .foregroundStyle(DS.Color.textPrimary)
+                  .fixedSize(horizontal: false, vertical: true)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.top, DS.Space.s)
+              } label: {
+                Text("Event name")
+                  .beidTextStyle(DS.Font.Library.title15)
+                  .foregroundStyle(DS.Color.textPrimary)
+              }
+              .accessibilityIdentifier("record.event-name.disclosure")
+              .tint(DS.Color.textPrimary)
+              .padding(.vertical, DS.Space.m)
+              keyValueRow(
+                String(localized: "RECORD ID"),
+                value: RecordIDDisplay.abbreviated(proof.id),
+                valueStyle: DS.Font.Library.labelMono13Value,
+                accessibilityValue: String(
+                  localized: "proofDetail.recordID.accessibility",
+                  defaultValue: "Record ID \(proof.id.uuidString)",
+                  comment: "VoiceOver reads the complete Proof UUID even though the visible record ID is abbreviated."
+                )
               )
-            )
-            keyValueRow(String(localized: "DATE"), value: proof.date.formatted(date: .abbreviated, time: .omitted))
-            keyValueRow(String(localized: "METHOD"), value: presentation.method)
-            keyValueRow(String(localized: "SIGNATURE"), value: presentation.signature)
-            keyValueRow(String(localized: "WITH"), value: presentation.withValue)
-            NavigationLink { WhatWeSendView().onAppear(perform: onPersonUsesRecord) } label: {
-              BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
+              keyValueRow(String(localized: "DATE"), value: proof.date.formatted(date: .abbreviated, time: .omitted))
+              keyValueRow(String(localized: "METHOD"), value: presentation.method)
+              keyValueRow(String(localized: "SIGNATURE"), value: presentation.signature)
+              keyValueRow(String(localized: "WITH"), value: presentation.withValue)
+              NavigationLink { WhatWeSendView().onAppear(perform: onPersonUsesRecord) } label: {
+                BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
+              }
+              .buttonStyle(.plain)
+              .accessibilityIdentifier("record.detail.what-we-send")
+              .padding(.vertical, DS.Space.m)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("record.detail.what-we-send")
-            .padding(.vertical, DS.Space.m)
-          }
-          .padding(.top, DS.Space.l)
-
-          LinkedReportsSection(
-            heading: String(
-              localized: "proofDetail.fromReports",
-              defaultValue: "FROM REPORTS",
-              comment: "Section listing the stored reports whose observation window was closed in this Proof's recording session. No count is shown."
-            ),
-            identifierPrefix: "proof-detail.report",
-            proof: proof,
-            submissionStore: coordinator.reportSubmissionStore,
-            proofStore: coordinator.proofStore,
-            linkStore: coordinator.reportProofLinkStore,
-            sensing: coordinator.sensingCoordinator
-          )
-
-          #if DEBUG
-          if coordinator.isStoppedReport899UITestFixture {
-            Button("Stop report fixture") {
-              coordinator.stopReport899FixtureForUITesting()
-            }
-            .accessibilityIdentifier("stopped-report.fixture.stop")
-          }
-          #endif
-
-          RecordEvidenceLadder(
-            proof: proof, hasSelfProof: presentation.isSealedOnDevice,
-            sensing: coordinator.sensingCoordinator,
-            submissionStore: coordinator.reportSubmissionStore,
-            proofStore: coordinator.proofStore, linkStore: coordinator.reportProofLinkStore
-          )
-          .padding(.top, DS.Space.m)
-
-          RecordSessionRoutes(
-            proof: proof,
-            proofStore: coordinator.proofStore,
-            submissionStore: coordinator.reportSubmissionStore,
-            linkStore: coordinator.reportProofLinkStore,
-            sensing: coordinator.sensingCoordinator
-          )
             .padding(.top, DS.Space.l)
-            .padding(.bottom, DS.Space.l)
+
+            LinkedReportsSection(
+              heading: String(
+                localized: "proofDetail.fromReports",
+                defaultValue: "FROM REPORTS",
+                comment: "Section listing the stored reports whose observation window was closed in this Proof's recording session. No count is shown."
+              ),
+              identifierPrefix: "proof-detail.report",
+              proof: proof,
+              submissionStore: coordinator.reportSubmissionStore,
+              proofStore: coordinator.proofStore,
+              linkStore: coordinator.reportProofLinkStore,
+              sensing: coordinator.sensingCoordinator
+            )
+
+            #if DEBUG
+            if coordinator.isStoppedReport899UITestFixture {
+              Button("Stop report fixture") {
+                coordinator.stopReport899FixtureForUITesting()
+              }
+              .accessibilityIdentifier("stopped-report.fixture.stop")
+            }
+            #endif
+
+            RecordEvidenceLadder(
+              proof: proof, hasSelfProof: presentation.isSealedOnDevice,
+              sensing: coordinator.sensingCoordinator,
+              submissionStore: coordinator.reportSubmissionStore,
+              proofStore: coordinator.proofStore, linkStore: coordinator.reportProofLinkStore
+            )
+            .padding(.top, DS.Space.m)
+
+            RecordSessionRoutes(
+              proof: proof,
+              proofStore: coordinator.proofStore,
+              submissionStore: coordinator.reportSubmissionStore,
+              linkStore: coordinator.reportProofLinkStore,
+              sensing: coordinator.sensingCoordinator
+            )
+              .padding(.top, DS.Space.l)
+              .padding(.bottom, DS.Space.l)
+          }
+          .padding(.horizontal, DS.Space.pageMargin)
         }
-        .padding(.horizontal, DS.Space.pageMargin)
       }
     }
     .accessibilityIdentifier("proof.detail.content")
