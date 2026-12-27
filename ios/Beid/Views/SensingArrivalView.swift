@@ -39,7 +39,6 @@ struct SensingArrivalView: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ObservedObject var sensing: SensingCoordinator
   var onRetryVerification: () -> Void = {}
-  @State private var field = SensingGravityFieldModel()
 
   private var event: EventSession? {
     switch sensing.phase {
@@ -73,7 +72,7 @@ struct SensingArrivalView: View {
   private func page(stage: SensingArrival.Stage, available: CGSize) -> some View {
     let saved = stage == .finished
     // Switch ink at the midpoint instead of fading the drawing into its own
-    // background. A single Canvas and field model span the entire reveal.
+    // background. Both renderers use the same geometry during the reveal.
     let palette: SensingGravityPalette = saved && saveProgress >= 0.5 ? .record : .sensing
     return ScrollView {
       BeidAdaptiveContent {
@@ -90,7 +89,11 @@ struct SensingArrivalView: View {
               message(stage: stage, palette: .sensing)
             }
           }
-          SensingGravityView(sensing: sensing, field: field, palette: palette, isStill: reduceMotion)
+          if saved, let picture = sensing.firstRingsPicture {
+            FirstRingsView(picture: picture, palette: palette)
+          } else {
+            SensingGravityView(sensing: sensing, palette: palette, isStill: reduceMotion)
+          }
           if let event, EventIdentityVerificationPresentation.forStatus(event.identityVerification) != nil {
             BeidPanel {
               EventIdentityVerificationRow(status: event.identityVerification, onRetry: onRetryVerification)

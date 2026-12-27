@@ -79,10 +79,11 @@ struct SensingSealedSnapshot {
   var isDemo = false
   var demoBarsFirstSightingAt: Date? = nil
   var periodEnded = false
+  var firstRingsPicture: FirstRingsPicture? = nil
 }
 
 /// Frame 06. Routing and the DONE action belong to #655's closure flow.
-/// The Sigil is the record's stored presence (beid#653), or the neutral ring
+/// Without an opening picture, use the record's stored Sigil or the neutral ring
 /// when there is none (screenshot tours pass none). Neither path fabricates
 /// nodes or strands from aggregate counts.
 ///
@@ -136,8 +137,16 @@ struct SensingSealedView: View {
                 ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
                 : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.l))
               layout {
-                RecordSigilSlot(input: sigilInput, placement: .sensingSealed, isDeviceRecord: true)
-                  .frame(maxWidth: sideBySide ? nil : .infinity)
+                Group {
+                  if let picture = snapshot.firstRingsPicture {
+                    FirstRingsView(picture: picture, palette: .sensing)
+                      .aspectRatio(1, contentMode: .fit)
+                      .frame(maxWidth: DS.Size.sensingSealedSigil)
+                  } else {
+                    RecordSigilSlot(input: sigilInput, placement: .sensingSealed, isDeviceRecord: true)
+                  }
+                }
+                .frame(maxWidth: sideBySide ? nil : .infinity)
                 facts
                   .frame(maxWidth: .infinity, alignment: .leading)
               }

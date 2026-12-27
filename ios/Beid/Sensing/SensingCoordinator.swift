@@ -5,6 +5,7 @@ import Barnard
 import BarnardCore
 import BeidSharedKit
 import Foundation
+import UIKit
 import os
 
 struct WindowReportRedeliveryBuffer {
@@ -467,6 +468,10 @@ final class SensingCoordinator: ObservableObject {
   /// How the Sensing screen presents the first minute of this session.
   @Published private(set) var arrival = SensingArrival()
   private var arrivalFinish: Task<Void, Never>?
+  private(set) var arrivalField = SensingGravityFieldModel()
+  @Published private(set) var firstRingsPicture: FirstRingsPicture?
+  private var firstRingsSaved = false
+  private var drawingAliases: [String: String] = [:]
 
   /// The opening replaces the live details until the person presses Done.
   var showsArrival: Bool {
@@ -488,8 +493,37 @@ final class SensingCoordinator: ObservableObject {
   /// that failed at first may have succeeded since.
   func finishArrivalIfDue(at now: Date? = nil) {
     var updated = arrival
-    updated.finishIfDue(at: now ?? sensingPresentationNow(Date()), recordIsStored: currentRecordIsStored)
-    if updated != arrival { arrival = updated }
+    let instant = now ?? sensingPresentationNow(Date())
+    updated.finishIfDue(at: instant, recordIsStored: currentRecordIsStored)
+    guard updated != arrival else { return }
+    arrival = updated
+    drawingAliases.removeAll()
+    firstRingsPicture = freezeFirstRings(at: instant)
+  }
+
+  /// The same field a mounted canvas advances. Stop also reaches here when
+  /// there was never a frame, or the continuous-clock task has not run yet.
+  private func freezeFirstRings(at now: Date) -> FirstRingsPicture? {
+    guard let activeProofId, let proofStore, currentRecordIsStored,
+          let start = arrival.joinedAt, let finish = arrival.finishDate else { return nil }
+    var picture = firstRingsPicture
+    if picture == nil {
+      let still = arrivalField.lastIsStill ?? UIAccessibility.isReduceMotionEnabled
+      var field = arrivalField.field(for: arrival, at: now, recordIsStored: true, isStill: still)
+      if !arrival.isFinished, now < finish {
+        field.settleForStop(
+          at: now.timeIntervalSince(start), finish: finish.timeIntervalSince(start),
+          heard: arrival.devices, isStill: still
+        )
+      }
+      picture = FirstRingsPicture(field: field)
+    }
+    // Keep the frozen value available for the sealed screen even if the
+    // optional attachment failed. Stop can retry that write once.
+    if let picture, !firstRingsSaved {
+      firstRingsSaved = proofStore.saveFirstRings(picture, for: activeProofId)
+    }
+    return picture
   }
 
   private func scheduleArrivalFinish() {
@@ -508,6 +542,10 @@ final class SensingCoordinator: ObservableObject {
   private func endArrival() {
     arrivalFinish?.cancel()
     arrivalFinish = nil
+    drawingAliases.removeAll()
+    arrivalField = SensingGravityFieldModel()
+    firstRingsPicture = nil
+    firstRingsSaved = false
     arrival = SensingArrival()
   }
 
@@ -3070,9 +3108,16 @@ final class SensingCoordinator: ObservableObject {
     // Reordered callbacks must not make a recently heard device expire early.
     if let previous = detectedLastHeardAt[id], previous >= timestamp { return }
     detectedLastHeardAt[id] = timestamp
-    var updated = arrival
-    updated.hear(id, at: timestamp)
-    if updated != arrival { arrival = updated }
+    // Only this opening knows which device goes with each drawing seed.
+    // Neither a peer ID nor a stable angle belongs in the local picture.
+    if arrival.joinedAt != nil, !arrival.isFinished,
+       drawingAliases[id] != nil || drawingAliases.count < SensingArrival.deviceLimit {
+      let alias = drawingAliases[id] ?? UUID().uuidString
+      drawingAliases[id] = alias
+      var updated = arrival
+      updated.hear(alias, at: timestamp)
+      if updated != arrival { arrival = updated }
+    }
     if let diagnosticRpid, !useDemoEventMode {
       diagnostics?.recordLastDetection(displayID: id, rpid: diagnosticRpid, timestamp: timestamp, reason: reason)
     }
@@ -3821,6 +3866,7 @@ final class SensingCoordinator: ObservableObject {
   struct StopResult {
     var selfProof: SelfProofRecord? = nil
     var hasExplainingAlert = false
+    var firstRingsPicture: FirstRingsPicture?
   }
 
   func stopSensingWithResult() -> StopResult {
@@ -3885,6 +3931,7 @@ final class SensingCoordinator: ObservableObject {
     #if DEBUG
     if AdaptiveLayoutUITestFixture.isEnabled() { adaptiveContinuityMetrics.stops += 1 }
     #endif
+    let stoppedAt = sensingPresentationNow(Date())
     var result = finalizeSelfProofIfNeeded()
     persistSessionAggregateSnapshotIfNeeded()
     persistSigilPresenceIfNeeded()
@@ -3905,6 +3952,7 @@ final class SensingCoordinator: ObservableObject {
       // path still keeps the existing engine join in place.
       engine.leaveJoinedEvent()
     }
+    result.firstRingsPicture = freezeFirstRings(at: stoppedAt)
     resetSessionState()
     // The final submission check still belongs to the session being stopped.
     reportSubmissionRuntime?.submitPending()
@@ -5618,6 +5666,7 @@ final class SensingCoordinator: ObservableObject {
   /// (so the next detection starts a genuinely new window), but signs and
   /// persists nothing.
   func checkpointOpenWindowForBackgrounding() {
+    defer { finishArrivalIfDue() }
     redeliverPendingWindowReports()
     guard let enin = currentWindowEnin, let eventCode = currentSessionEventCode else {
       reportSubmissionRuntime?.submitPending()

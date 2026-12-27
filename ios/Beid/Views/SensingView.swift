@@ -724,11 +724,15 @@ struct SensingSessionSurface: View {
       ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
       : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.m))
     let paneWidth = sideBySide ? (contentWidth - DS.Space.l) / 2 : contentWidth
+    let pictureBelowFacts = !sideBySide && sensing.firstRingsPicture != nil
+    let artwork = radarPane(at: now, width: paneWidth, field: panelSize.radarField)
+      .frame(width: paneWidth)
     return layout {
-      radarPane(at: now, width: paneWidth, field: panelSize.radarField)
-        .frame(width: paneWidth)
+      // Keep live readings above the saved picture in a short or narrow window.
+      if !pictureBelowFacts { artwork }
       factsPane(at: now, panelSize: panelSize)
         .frame(width: paneWidth, alignment: .leading)
+      if pictureBelowFacts { artwork }
     }
   }
 
@@ -756,7 +760,18 @@ struct SensingSessionSurface: View {
     .arrangementViewStyle(.split.axes(.horizontal))
   }
 
-  private func radarPane(at now: Date, width: CGFloat, field: CGFloat) -> some View {
+  @ViewBuilder private func radarPane(at now: Date, width: CGFloat, field: CGFloat) -> some View {
+    if let picture = sensing.firstRingsPicture {
+      let side = min(field, width)
+      FirstRingsView(picture: picture, palette: .sensing)
+        .frame(width: side, height: side)
+        .frame(maxWidth: .infinity)
+    } else {
+      liveRadar(at: now, width: width, field: field)
+    }
+  }
+
+  private func liveRadar(at now: Date, width: CGFloat, field: CGFloat) -> some View {
     VStack(spacing: DS.Space.m) {
       let peers = sensing.radarPeers(at: now)
       let visible = Set(peers.map(\.id))

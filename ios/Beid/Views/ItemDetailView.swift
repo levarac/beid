@@ -102,6 +102,55 @@ struct ProofDetailPresentation {
   }
 }
 
+/// Use the same session as the link or detail. A different session of the
+/// same event can have a picture even when this one has none.
+struct SavedRecordArtwork: View {
+  @ObservedObject var proofStore: ProofStore
+  let proofID: UUID
+  let input: BeidSharedKit.sigil.SigilInput?
+  let placement: RecordSigilPlacement
+  var rowSummary: String? = nil
+
+  var body: some View {
+    if let picture = proofStore.firstRings(for: proofID) {
+      if placement == .proofDetail {
+        VStack(spacing: DS.Space.l) {
+          cover(picture)
+          // The existing minutes-per-ring caption belongs to this history.
+          if input != nil { history }
+        }
+      } else if let rowSummary {
+        cover(picture).accessibilityLabel(Text(verbatim: rowSummary))
+      } else {
+        // The parent button already describes this Record.
+        cover(picture).accessibilityHidden(true)
+      }
+    } else {
+      history
+    }
+  }
+
+  private var history: some View {
+    RecordSigilSlot(input: input, placement: placement, isDeviceRecord: true)
+  }
+
+  private func cover(_ picture: FirstRingsPicture) -> some View {
+    // Scale the marks together with the rings. Drawing directly at row size
+    // would let the minimum center mark cover the innermost ring.
+    // The field uses a 196-point reference radius. Leave ten points beyond
+    // the outer ring on either side for the dots and their outlines.
+    let fieldSide: CGFloat = 392
+    let outerRadius = SensingGravityField.radius(ofRing: picture.rings.count - 1)
+    let crop = fieldSide * CGFloat(outerRadius) + 20
+    return FirstRingsView(picture: picture)
+      .frame(width: fieldSide, height: fieldSide)
+      .scaleEffect(placement.size / crop)
+      .frame(width: placement.size, height: placement.size)
+      .clipped()
+      .contentShape(Rectangle())
+  }
+}
+
 /// Flat 2b frame 09, backed by the selected Proof's own durable data.
 /// The native NavigationStack owns the back button and interactive pop.
 struct ItemDetailView: View {
@@ -139,10 +188,8 @@ struct ItemDetailView: View {
     ScrollView {
       BeidAdaptiveContent {
         VStack(alignment: .leading, spacing: 0) {
-          RecordSigilSlot(
-            input: sigilInput,
-            placement: .proofDetail,
-            isDeviceRecord: true
+          SavedRecordArtwork(
+            proofStore: coordinator.proofStore, proofID: proof.id, input: sigilInput, placement: .proofDetail
           )
           .frame(maxWidth: .infinity)
           .padding(.top, DS.Space.l + DS.Space.xs)

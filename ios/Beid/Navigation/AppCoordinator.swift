@@ -1761,7 +1761,8 @@ final class AppCoordinator: ObservableObject {
       sealedAt: sealedAt,
       isDemo: isDemo,
       demoBarsFirstSightingAt: demoBarsFirstSightingAt,
-      periodEnded: periodEnded
+      periodEnded: periodEnded,
+      firstRingsPicture: stopResult.firstRingsPicture
     )
   }
 

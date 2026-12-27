@@ -384,28 +384,77 @@ final class RecordingBindingSheetUITests: XCTestCase {
     joinOpeningFixture()
     let done = app.buttons["scan.arrival.done"]
     done.assertHittable()
+    let picture = app.descendants(matching: .any)["firstRings.picture"]
+    let finishedPicture = picture.waitForExistence(timeout: 5)
+    keepScreenshot("first-rings-finished")
     done.tap()
 
+    let now = app.scrollViews["home.now"]
     let details = app.buttons["home.open-details"]
-    details.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+    details.scrollToHittable(in: app, within: now)
     details.tap()
     app.buttons["scan.stop-sensing"].assertHittable()
     app.staticTexts["DEVICES HEARD"].assertExists()
     app.staticTexts["ELAPSED"].assertExists()
     XCTAssertFalse(app.staticTexts["HEARD IN THE LAST 5 MINUTES"].exists,
                    "Reopening a finished session should replace the signal bands with its opening picture")
-    let picture = app.descendants(matching: .any)["firstRings.picture"]
+    XCTAssertTrue(finishedPicture, "The saved opening must show its picture before Done")
     picture.assertExists()
-    keepScreenshot("first-rings-reopened")
+    let size = app.windows.firstMatch.frame.size
+    if UIDevice.current.userInterfaceIdiom == .phone, size.width <= 375, size.height <= 667, size.width < size.height {
+      SensingVisualOracle.assertInitialMetrics(
+        in: app, test: self, name: "first-rings-reopened", includeStatusAndBars: true
+      )
+    } else {
+      keepScreenshot("first-rings-reopened")
+    }
+
+    // In a short stack the picture follows the live readings. Only scroll
+    // after the initial viewport has been checked and captured.
+    let session = app.scrollViews["scan.sensing-session"]
+    if UIDevice.current.userInterfaceIdiom == .phone,
+       !app.visibleScrollFrame(for: session.frame).contains(picture.frame) {
+      picture.scrollToHittable(in: app, within: session)
+      keepScreenshot("first-rings-reopened-picture")
+    }
 
     confirmStop()
-    app.staticTexts[SensingVisualOracle.savedCaption].assertExists()
-    app.buttons["Done"].assertHittable()
-    app.buttons["Done"].tap()
-    app.staticTexts["home.stopped.title"].assertExists()
-    app.buttons["home.saved.view-record"].assertExists()
-    app.scrollViews["home.now"].descendants(matching: .any)["firstRings.picture"].assertExists()
+    let stopped = app.staticTexts["home.stopped.title"]
+    let sealed = app.staticTexts[SensingVisualOracle.savedCaption].assertExistsOrTransition(
+      to: stopped, from: app.buttons["scan.stop-sensing"],
+      failureContext: "Expected a sealed Record or a return to Now with an unsigned Record"
+    )
+    if sealed {
+      app.buttons["Done"].assertHittable()
+      picture.assertExists()
+      keepScreenshot("first-rings-sealed")
+      app.buttons["Done"].tap()
+    }
+    stopped.assertExists()
+    now.descendants(matching: .any)["firstRings.picture"].assertExists()
     keepScreenshot("first-rings-stopped")
+    checkSavedOpeningRecord(sealed: sealed)
+  }
+
+  private func checkSavedOpeningRecord(sealed: Bool) {
+    let viewRecord = app.buttons["home.saved.view-record"]
+    viewRecord.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+    viewRecord.tap()
+    let detail = app.scrollViews["proof.detail.content"]
+    detail.assertExists()
+    detail.descendants(matching: .any)["firstRings.picture"].assertExists()
+    if !sealed {
+      detail.staticTexts.matching(identifier: "NOT AVAILABLE").firstMatch.assertExists()
+    }
+    let record = detail.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Record ID ")).firstMatch
+    record.assertExists()
+    let id = String(record.label.dropFirst("Record ID ".count))
+    keepScreenshot("first-rings-detail")
+    app.popRecordsDetail(leaving: detail)
+    app.tabButton("Records").tap()
+    app.scrollViews["records.grid"].assertExists()
+    app.buttons["records.record." + id].assertHittable()
+    keepScreenshot("first-rings-records")
   }
 
   private func joinOpeningFixture() {
@@ -515,6 +564,7 @@ enum SensingVisualOracle {
   static func assertInitialMetrics(
     in app: XCUIApplication, test: XCTestCase, name: String,
     expected: (heard: String, elapsed: String)? = nil, screenshot: XCUIScreenshot? = nil,
+    includeStatusAndBars: Bool = false,
     file: StaticString = #filePath, line: UInt = #line
   ) {
     // Capture before querying/touching the metrics; no scroll-to-hittable or element screenshot.
@@ -553,6 +603,20 @@ enum SensingVisualOracle {
       }
       resolved += [value.frame, labelFrame]
     }
+    if includeStatusAndBars {
+      let session = app.scrollViews["scan.sensing-session"]
+      let status = session.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Sensing")).firstMatch
+      // The six slots and their time labels form one accessibility element.
+      let bars = session.descendants(matching: .any)["sensing.window-bars"]
+      for (name, element) in [("status", status), ("window bars", bars)] {
+        guard element.exists, usable(element.frame) else {
+          setupErrors.append("Missing or empty \(name)")
+          continue
+        }
+        frames[name] = rect(element.frame)
+        resolved.append(element.frame)
+      }
+    }
     if !usable(window) || window.width >= window.height || scrolls.count != 1 || !usable(viewport) {
       setupErrors.append("Expected one nonempty portrait window/scroll viewport")
     }
@@ -564,7 +628,7 @@ enum SensingVisualOracle {
         .filter(\.exists).map { ["label": $0.label, "frame": rect($0.frame)] },
       "raster_review": "PARENT_REVIEW_REQUIRED; no automatic text recognition"
     ], named: "\(name)-initial-frames", to: test)
-    guard setupErrors.isEmpty, resolved.count == 4 else {
+    guard setupErrors.isEmpty, resolved.count == (includeStatusAndBars ? 6 : 4) else {
       XCTFail("SETUP_FAILURE: \(setupErrors.joined(separator: "; "))", file: file, line: line)
       return
     }

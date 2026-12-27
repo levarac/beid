@@ -103,6 +103,17 @@ struct SensingGravityField {
     if let settlesAt, time + Self.step > settlesAt { drifters = [] }
   }
 
+  /// Settle a copy at Stop without waiting or opening a future ring. Stop
+  /// can arrive before the first animation step of the current ring.
+  mutating func settleForStop(
+    at elapsed: TimeInterval, finish: TimeInterval, heard: [SensingArrival.Device], isStill: Bool
+  ) {
+    let ringStart = Double(SensingArrival.ring(at: max(0, elapsed))) * Self.ringDuration
+    let cutoff = max(elapsed, ringStart + Self.step)
+    let end = min(finish, cutoff + Self.settleDuration)
+    advance(to: end, heard: heard, settlesAt: end, isStill: isStill)
+  }
+
   /// 1 while everything moves, easing to 0 over the last three seconds.
   static func calm(at time: TimeInterval, settlesAt: TimeInterval) -> Double {
     let progress = min(1, max(0, (time - (settlesAt - settleDuration)) / settleDuration))
