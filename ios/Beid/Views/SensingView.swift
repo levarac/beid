@@ -645,7 +645,8 @@ struct SensingSessionSurface: View {
               VStack(alignment: .leading, spacing: DS.Space.m) {
                 livePanel {
                   laidOutPanes(
-                    at: now, contentWidth: contentWidth, sideBySide: arrangement != .stacked, panelSize: panelSize
+                    at: now, contentWidth: contentWidth, viewportHeight: geometry.size.height,
+                    sideBySide: arrangement != .stacked, panelSize: panelSize
                   )
                 }
                 supportingColumn(at: now)
@@ -676,12 +677,14 @@ struct SensingSessionSurface: View {
     return presentation == .signalLost ? "Signal lost" : "Sensing"
   }
 
+  private var panelSpacing: CGFloat { sensing.firstRingsPicture == nil ? DS.Space.m : DS.Space.s }
+
   private func livePanel<Content: View>(@ViewBuilder panes: () -> Content) -> some View {
     BeidLiveSessionPanel {
-      VStack(alignment: .leading, spacing: DS.Space.m) {
+      VStack(alignment: .leading, spacing: panelSpacing) {
         // Both arrangements give the header the same width, so this height
         // is valid for choosing between them without feeding back.
-        VStack(alignment: .leading, spacing: DS.Space.m) {
+        VStack(alignment: .leading, spacing: panelSpacing) {
           HStack(spacing: DS.Space.s) {
             Circle()
               .fill(statusDot)
@@ -717,22 +720,31 @@ struct SensingSessionSurface: View {
     .accessibilityIdentifier("scan.live-panel")
   }
 
-  private func laidOutPanes(
-    at now: Date, contentWidth: CGFloat, sideBySide: Bool, panelSize: SensingPanelSize
+  @ViewBuilder private func laidOutPanes(
+    at now: Date, contentWidth: CGFloat, viewportHeight: CGFloat, sideBySide: Bool, panelSize: SensingPanelSize
   ) -> some View {
-    let layout = sideBySide
-      ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
-      : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.m))
-    let paneWidth = sideBySide ? (contentWidth - DS.Space.l) / 2 : contentWidth
-    let pictureBelowFacts = !sideBySide && sensing.firstRingsPicture != nil
-    let artwork = radarPane(at: now, width: paneWidth, field: panelSize.radarField)
-      .frame(width: paneWidth)
-    return layout {
-      // Keep live readings above the saved picture in a short or narrow window.
-      if !pictureBelowFacts { artwork }
-      factsPane(at: now, panelSize: panelSize)
-        .frame(width: paneWidth, alignment: .leading)
-      if pictureBelowFacts { artwork }
+    if !sideBySide, let picture = sensing.firstRingsPicture {
+      // The viewport already excludes Stop. Reserve the top page margin,
+      // panel insets, measured event header and its gap before fitting the cover.
+      let chrome = 3 * DS.Space.m + (panelHeaderHeight ?? 0) + panelSpacing
+      FirstMomentsStack(height: viewportHeight - chrome, maximumSide: panelSize.radarField) {
+        firstMomentsPicture(picture)
+        firstMomentsCaption
+        factsPane(at: now, panelSize: panelSize)
+          .frame(width: contentWidth, alignment: .leading)
+      }
+      .frame(width: contentWidth)
+    } else {
+      let layout = sideBySide
+        ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
+        : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.m))
+      let paneWidth = sideBySide ? (contentWidth - DS.Space.l) / 2 : contentWidth
+      layout {
+        radarPane(at: now, width: paneWidth, field: panelSize.radarField)
+          .frame(width: paneWidth)
+        factsPane(at: now, panelSize: panelSize)
+          .frame(width: paneWidth, alignment: .leading)
+      }
     }
   }
 
@@ -763,12 +775,44 @@ struct SensingSessionSurface: View {
   @ViewBuilder private func radarPane(at now: Date, width: CGFloat, field: CGFloat) -> some View {
     if let picture = sensing.firstRingsPicture {
       let side = min(field, width)
-      FirstRingsView(picture: picture, palette: .sensing)
-        .frame(width: side, height: side)
-        .frame(maxWidth: .infinity)
+      VStack(spacing: DS.Space.s) {
+        firstMomentsPicture(picture)
+          .frame(width: side, height: side)
+        firstMomentsCaption
+      }
+      .frame(maxWidth: .infinity)
     } else {
       liveRadar(at: now, width: width, field: field)
     }
+  }
+
+  private var firstMomentsCaption: some View {
+    Text("First moments")
+      .beidTextStyle(DS.Font.Library.labelMono11)
+      .foregroundStyle(DS.Color.textSecondaryOnInk)
+      .multilineTextAlignment(.center)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private func firstMomentsPicture(_ picture: FirstRingsPicture) -> some View {
+    // Fit the outermost mark, including a dot still outside the last ring.
+    // Scale the center and the dots with the field even on a short display.
+    let outer = SensingGravityField.radius(ofRing: picture.rings.count - 1)
+    let extent = picture.dots.reduce(outer) { max($0, hypot($1.position.x, $1.position.y)) }
+    let field = DS.Size.sensingGravityFieldMax
+    let diameter = field * CGFloat(extent) + DS.Space.l
+    return GeometryReader { geometry in
+      let side = min(geometry.size.width, geometry.size.height)
+      FirstRingsView(picture: picture, palette: .sensing)
+        .frame(width: field, height: field)
+        .scaleEffect(side / diameter)
+        .frame(width: side, height: side)
+        .clipped()
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Record saved")
+    .accessibilityAddTraits(.isImage)
+    .accessibilityIdentifier("firstRings.picture")
   }
 
   private func liveRadar(at now: Date, width: CGFloat, field: CGFloat) -> some View {
@@ -799,7 +843,7 @@ struct SensingSessionSurface: View {
 
   private func factsPane(at now: Date, panelSize: SensingPanelSize) -> some View {
     let labels = SensingPanelLabels.resolve(isRegularWidth: horizontalSizeClass == .regular)
-    return VStack(alignment: .leading, spacing: DS.Space.m) {
+    return VStack(alignment: .leading, spacing: panelSpacing) {
       if presentation == .waiting && pause == nil {
         Text("LOOKING FOR PEERS · STAY NEARBY")
           .beidTextStyle(labels.caption)
@@ -943,6 +987,43 @@ struct SensingSessionSurface: View {
     }
   }
 
+}
+
+/// Leave the live readings at their natural size. When even a compact
+/// picture cannot fit above them, put the picture below in the same scroll.
+private struct FirstMomentsStack: Layout {
+  let height: CGFloat
+  let maximumSide: CGFloat
+
+  private func measure(_ width: CGFloat, _ views: Subviews) -> (side: CGFloat, caption: CGFloat, facts: CGFloat, fits: Bool) {
+    let column = ProposedViewSize(width: width, height: nil)
+    let caption = views[1].sizeThatFits(column).height
+    let facts = views[2].sizeThatFits(column).height
+    let room = height - caption - facts - 2 * DS.Space.s
+    let full = min(maximumSide, width)
+    let fits = room >= min(full, DS.Size.recordsGridSigil)
+    return (fits ? min(room, full) : full, caption, facts, fits)
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? maximumSide
+    let space = measure(width, subviews)
+    return CGSize(width: width, height: space.side + space.caption + space.facts + 2 * DS.Space.s)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let space = measure(bounds.width, subviews)
+    let top = bounds.minY + (space.fits ? 0 : space.facts + DS.Space.s)
+    let caption = top + space.side + DS.Space.s
+    let facts = space.fits ? caption + space.caption + DS.Space.s : bounds.minY
+    let column = ProposedViewSize(width: bounds.width, height: nil)
+    subviews[0].place(
+      at: CGPoint(x: bounds.midX, y: top), anchor: .top,
+      proposal: ProposedViewSize(width: space.side, height: space.side)
+    )
+    subviews[1].place(at: CGPoint(x: bounds.midX, y: caption), anchor: .top, proposal: column)
+    subviews[2].place(at: CGPoint(x: bounds.minX, y: facts), proposal: column)
+  }
 }
 
 /// How large the live Sensing panel, its radar and its two numbers are. They
