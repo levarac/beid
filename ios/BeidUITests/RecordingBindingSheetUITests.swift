@@ -461,6 +461,9 @@ final class RecordingBindingSheetUITests: XCTestCase {
     now.descendants(matching: .any)["firstRings.picture"].assertExists()
     assertFirstMomentsCaption(above: picture)
     keepScreenshot("first-rings-stopped")
+    if sealed, UIDevice.current.userInterfaceIdiom == .phone, size.width < size.height, size.height >= 812 {
+      assertSavedActionsAboveTabBar()
+    }
     checkSavedOpeningRecord(sealed: sealed)
   }
 
@@ -472,6 +475,19 @@ final class RecordingBindingSheetUITests: XCTestCase {
     XCTAssertGreaterThan(caption.frame.height, 0)
     XCTAssertLessThanOrEqual(caption.frame.maxY, picture.frame.minY)
     return caption
+  }
+
+  /// Check the resting frame before scrollToHittable can move the controls.
+  private func assertSavedActionsAboveTabBar() {
+    let bar = app.tabBars.firstMatch
+    bar.assertExists()
+    XCTAssertGreaterThan(bar.frame.height, 0)
+    for id in ["home.saved.view-record", "home.look-for-events"] {
+      let action = app.buttons[id]
+      action.assertExists()
+      XCTAssertGreaterThan(action.frame.height, 0)
+      XCTAssertLessThanOrEqual(action.frame.maxY, bar.frame.minY, "\(id) must clear the tab bar before scrolling")
+    }
   }
 
   private func checkSavedOpeningRecord(sealed: Bool) {
