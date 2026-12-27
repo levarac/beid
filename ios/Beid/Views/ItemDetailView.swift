@@ -131,18 +131,8 @@ private struct RecordCover: View {
   let side: CGFloat
 
   var body: some View {
-    // Scale the marks together with the rings. Drawing directly at row size
-    // would let the minimum center mark cover the innermost ring.
-    // The field uses a 196-point reference radius. Leave ten points beyond
-    // the outer ring on either side for the dots and their outlines.
-    let fieldSide: CGFloat = 392
-    let outerRadius = SensingGravityField.radius(ofRing: picture.rings.count - 1)
-    let crop = fieldSide * CGFloat(outerRadius) + 20
-    return FirstRingsView(picture: picture)
-      .frame(width: fieldSide, height: fieldSide)
-      .scaleEffect(side / crop)
+    FirstRingsView(picture: picture)
       .frame(width: side, height: side)
-      .clipped()
       .contentShape(Rectangle())
   }
 }

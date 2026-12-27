@@ -66,10 +66,17 @@ struct SensingGravityView: View {
 struct FirstRingsView: View {
   let picture: FirstRingsPicture
   var palette: SensingGravityPalette = .record
+  var fitsCover = true
 
   var body: some View {
     Canvas { context, size in
-      Drawing(palette: palette, recordIsStored: true, isStill: true, size: size).draw(picture, in: context)
+      // Fit the drawing inside its real canvas. Scaling a larger view would
+      // give VoiceOver a focus frame that extends outside the live panel.
+      let outer = CGFloat(SensingGravityField.radius(ofRing: picture.rings.count - 1))
+      Drawing(
+        palette: palette, recordIsStored: true, isStill: true, size: size,
+        coverExtent: fitsCover ? outer + 10.0 / 196 : nil
+      ).draw(picture, in: context)
     }
     .accessibilityElement(children: .ignore)
     .accessibilityAddTraits(.isImage)
@@ -84,9 +91,11 @@ private struct Drawing {
   let isStill: Bool
   let size: CGSize
 
-  private var radius: CGFloat { min(size.width, size.height) / 2 }
+  var coverExtent: CGFloat? = nil
+
+  private var radius: CGFloat { min(size.width, size.height) / 2 / (coverExtent ?? 1) }
   /// Marks were drawn for a field with a radius of 196 points.
-  private var unit: CGFloat { max(0.8, radius / 196) }
+  private var unit: CGFloat { coverExtent == nil ? max(0.8, radius / 196) : radius / 196 }
 
   func draw(_ picture: FirstRingsPicture, in context: GraphicsContext) {
     for (index, ring) in picture.rings.enumerated() {

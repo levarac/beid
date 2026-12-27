@@ -728,7 +728,7 @@ struct SensingSessionSurface: View {
       // panel insets, measured event header and its gap before fitting the cover.
       let chrome = 3 * DS.Space.m + (panelHeaderHeight ?? 0) + panelSpacing
       FirstMomentsStack(height: viewportHeight - chrome, maximumSide: panelSize.radarField) {
-        firstMomentsPicture(picture)
+        FirstRingsView(picture: picture, palette: .sensing)
         firstMomentsCaption
         factsPane(at: now, panelSize: panelSize)
           .frame(width: contentWidth, alignment: .leading)
@@ -776,7 +776,7 @@ struct SensingSessionSurface: View {
     if let picture = sensing.firstRingsPicture {
       let side = min(field, width)
       VStack(spacing: DS.Space.s) {
-        firstMomentsPicture(picture)
+        FirstRingsView(picture: picture, palette: .sensing)
           .frame(width: side, height: side)
         firstMomentsCaption
       }
@@ -792,27 +792,6 @@ struct SensingSessionSurface: View {
       .foregroundStyle(DS.Color.textSecondaryOnInk)
       .multilineTextAlignment(.center)
       .fixedSize(horizontal: false, vertical: true)
-  }
-
-  private func firstMomentsPicture(_ picture: FirstRingsPicture) -> some View {
-    // Fit the outermost mark, including a dot still outside the last ring.
-    // Scale the center and the dots with the field even on a short display.
-    let outer = SensingGravityField.radius(ofRing: picture.rings.count - 1)
-    let extent = picture.dots.reduce(outer) { max($0, hypot($1.position.x, $1.position.y)) }
-    let field = DS.Size.sensingGravityFieldMax
-    let diameter = field * CGFloat(extent) + DS.Space.l
-    return GeometryReader { geometry in
-      let side = min(geometry.size.width, geometry.size.height)
-      FirstRingsView(picture: picture, palette: .sensing)
-        .frame(width: field, height: field)
-        .scaleEffect(side / diameter)
-        .frame(width: side, height: side)
-        .clipped()
-    }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text("record.opening.title"))
-    .accessibilityAddTraits(.isImage)
-    .accessibilityIdentifier("firstRings.picture")
   }
 
   private func liveRadar(at now: Date, width: CGFloat, field: CGFloat) -> some View {

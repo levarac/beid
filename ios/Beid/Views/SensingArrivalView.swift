@@ -90,7 +90,7 @@ struct SensingArrivalView: View {
             }
           }
           if saved, let picture = sensing.firstRingsPicture {
-            FirstRingsView(picture: picture, palette: palette)
+            FirstRingsView(picture: picture, palette: palette, fitsCover: false)
           } else {
             SensingGravityView(sensing: sensing, palette: palette, isStill: reduceMotion)
           }
