@@ -1005,6 +1005,52 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertEqual(engine.stopAutomaticOperationCallCount, 1)
   }
 
+  func testOwnerKeyRetryDoesNotReplayDetectionAfterRecordingPeriodExpires() async throws {
+    let engine = RecordingEventJoinControl()
+    engine.permissionOutcome = .granted
+    let registry = FakeEventJoinRegistry()
+    let joined: Int64 = 1_800_000_000
+    var now = joined
+    let store = makeNearbyDiscoveryStore(
+      observedAtEpochMillis: joined * 1_000,
+      validFromEpochSeconds: joined - 60,
+      validUntilEpochSeconds: joined + 600
+    )
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(
+      eventIdHex: "0x" + nearbyVectorEventIdHex,
+      nowEpochSeconds: joined
+    ))
+    let crypto = StagedOwnerKeyFailureCryptography()
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self,
+      sensingCryptography: crypto,
+      eventJoinControl: engine,
+      eventJoinRegistry: registry,
+      nearbyDiscoveryStore: store,
+      nearbyDiscoveryClock: { now * 1_000 }
+    )
+    coordinator.useDemoEventMode = false
+    coordinator.joinNearbyEvent(eventCodeHashHex: nearbyVectorHashHex)
+    try await waitForNearbyJoinToSettle(coordinator, engine: engine)
+    XCTAssertEqual(coordinator.phase, .sensing)
+
+    let observedAt = Date(timeIntervalSince1970: joined + 599)
+    crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    coordinator.handleDetection(
+      enin: Int(observedAt.timeIntervalSince1970) / 300,
+      rpid: "01" + String(repeating: "66", count: 16),
+      detectedDisplayId: DetectionFixture.displayId(device: 87),
+      observedAt: observedAt
+    )
+    XCTAssertEqual(coordinator.devicesVerified, 0)
+
+    now = joined + 601
+    coordinator.reconcileRecordingPeriod()
+    crypto.failure = nil
+    coordinator.retryOwnerKeyOperation()
+    XCTAssertEqual(coordinator.devicesVerified, 0, "a saved radio time outside the current admitted period must not be replayed")
+  }
+
   func testNearbyJoinRefreshScheduleWithAControlledClock() async throws {
     let last: Int64 = 1_800_000_000
     // Seconds before 18:00:00. At 17:56 the extension announced at 17:57
@@ -2491,6 +2537,7 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     XCTAssertEqual(coordinator.devicesVerified, 1)
     XCTAssertEqual(coordinator.arrival.devices.count, 1)
   }
+
 
   func testSignalAExplainsThatThePreviousProofIdentityWasLost() {
     let notice = OwnerKeyRestorationNotice.classify(
