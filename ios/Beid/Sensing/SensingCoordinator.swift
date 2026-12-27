@@ -1149,6 +1149,7 @@ final class SensingCoordinator: ObservableObject {
   /// normal reducer and persistence path exactly once.
   private var queuedDetectionsWhileOwnerKeyUnavailable:
     [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?)] = []
+  private let ownerKeyRetryDetectionCapacity = 512
   /// Signal-strength samples `handleSignalStrength` deferred while
   /// `isLedgerLoading` was `true`. A separate queue on purpose (beid#652):
   /// RSSI never joins the detection tuple above or reaches `handleDetection`.
@@ -1948,17 +1949,7 @@ final class SensingCoordinator: ObservableObject {
     guard resolvedOwnerPublicKey() != nil else { return }
     logOwnerKeyRegenerationSignalsIfNeeded()
     guard case .sensing = phase, !queuedDetectionsWhileOwnerKeyUnavailable.isEmpty else { return }
-    let queued = queuedDetectionsWhileOwnerKeyUnavailable
-    queuedDetectionsWhileOwnerKeyUnavailable.removeAll(keepingCapacity: false)
-    for detection in queued {
-      handleDetection(
-        enin: detection.enin,
-        rpid: detection.rpid,
-        detectedDisplayId: detection.detectedDisplayId,
-        reporterRpid: detection.reporterRpid,
-        observedAt: detection.observedAt
-      )
-    }
+    replayOwnerKeyRetryDetections()
   }
 
   func acknowledgeOwnerKeyRestorationNotice() {
@@ -2510,18 +2501,17 @@ final class SensingCoordinator: ObservableObject {
       )
       guard beginEventFoundSessionState(session) else {
         if ownerKeyOperationFailure != nil {
-          queuedDetectionsWhileOwnerKeyUnavailable.append(
-            (
-              enin: enin,
-              rpid: rpid,
-              detectedDisplayId: detectedDisplayId,
-              reporterRpid: reporterRpid,
-              observedAt: observedAt
-            )
+          enqueueOwnerKeyRetryDetection(
+            enin: enin,
+            rpid: rpid,
+            detectedDisplayId: detectedDisplayId,
+            reporterRpid: reporterRpid,
+            observedAt: observedAt
           )
         }
         return
       }
+      replayOwnerKeyRetryDetections()
       observe(
         enin: enin,
         rpid: rpid,
@@ -2561,6 +2551,43 @@ final class SensingCoordinator: ObservableObject {
       // (`BeidSharedKit.sensing.applyScanDetection` would also report these
       // two phases as "ignored") is not duplicated here.
       break
+    }
+  }
+
+  private func enqueueOwnerKeyRetryDetection(
+    enin: Int,
+    rpid: String,
+    detectedDisplayId: String?,
+    reporterRpid: String?,
+    observedAt: Date?
+  ) {
+    guard !queuedDetectionsWhileOwnerKeyUnavailable.contains(where: { $0.enin == enin && $0.rpid == rpid }) else {
+      return
+    }
+    guard queuedDetectionsWhileOwnerKeyUnavailable.count < ownerKeyRetryDetectionCapacity else { return }
+    queuedDetectionsWhileOwnerKeyUnavailable.append(
+      (
+        enin: enin,
+        rpid: rpid,
+        detectedDisplayId: detectedDisplayId,
+        reporterRpid: reporterRpid,
+        observedAt: observedAt
+      )
+    )
+  }
+
+  private func replayOwnerKeyRetryDetections() {
+    guard !queuedDetectionsWhileOwnerKeyUnavailable.isEmpty else { return }
+    let queued = queuedDetectionsWhileOwnerKeyUnavailable
+    queuedDetectionsWhileOwnerKeyUnavailable.removeAll(keepingCapacity: false)
+    for detection in queued {
+      handleDetection(
+        enin: detection.enin,
+        rpid: detection.rpid,
+        detectedDisplayId: detection.detectedDisplayId,
+        reporterRpid: detection.reporterRpid,
+        observedAt: detection.observedAt
+      )
     }
   }
 
