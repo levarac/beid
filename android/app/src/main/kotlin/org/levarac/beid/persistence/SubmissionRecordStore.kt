@@ -61,11 +61,22 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
     }
 
     /** Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance. */
-    fun recordAcceptance(windowId: String, acceptanceReceiptHex: String): Boolean =
-        store.updateRecord(
-            predicate = { it.windowId == windowId },
-            transform = { it.copy(acceptanceReceiptHex = acceptanceReceiptHex) },
-        )
+    fun recordAcceptance(
+        windowId: String,
+        acceptanceReceiptHex: String,
+        sentAtEpochMilliseconds: Long?,
+    ): Boolean = store.updateRecord(
+        predicate = { it.windowId == windowId },
+        transform = { record ->
+            // A crash after this write but before ledger acknowledgement can cause
+            // a lookup to return the same receipt. Keep its original send time.
+            record.copy(
+                acceptanceReceiptHex = acceptanceReceiptHex,
+                sentAtEpochMilliseconds = sentAtEpochMilliseconds
+                    ?: record.sentAtEpochMilliseconds.takeIf { record.acceptanceReceiptHex == acceptanceReceiptHex },
+            )
+        },
+    )
 
     /** Binds the exact ledger observation reference to the existing window record. */
     fun recordObservationDigest(windowId: String, observationDigestHex: String): Boolean =
@@ -131,6 +142,7 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             put("acceptanceReceiptHex", record.acceptanceReceiptHex)
             put("terminalErrorCode", record.terminalErrorCode)
             put("observationDigestHex", record.observationDigestHex)
+            record.sentAtEpochMilliseconds?.let { put("sentAtEpochMilliseconds", it) }
         }
 
         private fun fromJson(json: JsonObject): SubmissionRecord = SubmissionRecord(
@@ -146,6 +158,7 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             acceptanceReceiptHex = json.stringOrNull("acceptanceReceiptHex"),
             terminalErrorCode = json.stringOrNull("terminalErrorCode"),
             observationDigestHex = json.stringOrNull("observationDigestHex"),
+            sentAtEpochMilliseconds = json.longOrNull("sentAtEpochMilliseconds"),
         )
 
         private fun JsonObject.stringOrNull(key: String): String? =

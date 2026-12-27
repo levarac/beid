@@ -73,6 +73,8 @@ internal class StubOperatorServer(
     /** Answers a POST with this status and stores nothing. */
     @Volatile var refusesWithStatus: Int? = null
 
+    @Volatile var postReceiptStatus = 201
+
     /** Runs before a question for a receipt is answered. */
     @Volatile var beforeLookupAnswer: () -> Unit = {}
 
@@ -148,7 +150,7 @@ internal class StubOperatorServer(
             writeResponse(output, 503, ByteArray(0))
             return
         }
-        writeResponse(output, 201, receiptBytes)
+        writeResponse(output, postReceiptStatus, receiptBytes)
     }
 
     private fun handleGet(request: ParsedHttpRequest, output: OutputStream) {

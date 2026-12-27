@@ -3,7 +3,8 @@ package org.levarac.parallax.submission
 /*
  * When the send time of a stored Observation is known, and when a screen may
  * show it. Moved from iOS `ReportSubmissionRuntime.swift` and
- * `ReportDetailView.swift`. Only iOS calls these rules today.
+ * `ReportDetailView.swift`. Both apps use the storage rule. Only iOS uses
+ * the display rule.
  *
  * The host reads its own clock just before each POST and stores the time in its
  * own record. The time is not an input here, because converting it could change

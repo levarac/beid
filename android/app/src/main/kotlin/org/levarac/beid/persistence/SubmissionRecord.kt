@@ -53,6 +53,8 @@ internal data class SubmissionRecord(
     val acceptanceReceiptHex: String? = null,
     val terminalErrorCode: String? = null,
     val observationDigestHex: String? = null,
+    /** Device time at the start of the POST that delivered this observation, if known. */
+    val sentAtEpochMilliseconds: Long? = null,
 ) {
     init {
         require((submissionEndpoint == null) == (unresolvedReason != null)) {
