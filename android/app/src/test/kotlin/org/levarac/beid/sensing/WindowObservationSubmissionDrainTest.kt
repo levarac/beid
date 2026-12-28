@@ -1059,6 +1059,51 @@ class WindowObservationSubmissionDrainTest {
         }
     }
 
+    /** The process ends after the receipt and its time are stored, and before the ledger is. */
+    @Test
+    fun aLookupAfterARestartKeepsTheStoredTimeOfThePost() {
+        val directory = Files.createTempDirectory("drain-send-time-restart").toFile()
+        val filesAtTheCrash = Files.createTempDirectory("drain-send-time-restart-crash").toFile()
+        val copied = CountDownLatch(1)
+        val server = newStubOperatorServer()
+        val endpoint = server.start()
+        try {
+            val configuration = resolvedConfiguration(endpoint)
+            val (firstAccumulator, firstDrain) = buildSystem(
+                directory, vectorCryptography(), configuration,
+                submissionRecordWrites = object : StoreWriteSerialization {
+                    override fun <T> serialized(action: () -> T): T = action().also {
+                        val record = submissionRecordStore(directory).recordFor(WINDOW_ID)
+                        if (record?.acceptanceReceiptHex != null && copied.count > 0) {
+                            directory.copyRecursively(filesAtTheCrash, overwrite = true)
+                            copied.countDown()
+                        }
+                    }
+                },
+            )
+            closeOneWindow(firstAccumulator)
+            firstDrain.drain()
+            waitUntil { copied.count == 0L }
+            val beforeTheRestart = acceptedRecord(filesAtTheCrash)
+            assertEquals(1_800_000_000_000L, beforeTheRestart.sentAtEpochMilliseconds)
+            assertTrue("\tin_flight\t" in ledgerFile(filesAtTheCrash).readText())
+
+            val (secondAccumulator, secondDrain) = buildSystem(
+                filesAtTheCrash, vectorCryptography(), configuration,
+                nowEpochMilliseconds = { 1_800_000_042_000L },
+            )
+            secondAccumulator.recoverAfterRelaunch()
+            secondDrain.resumeAfterRestore()
+            waitUntil { "\tacknowledged\t" in ledgerFile(filesAtTheCrash).readText() }
+
+            assertEquals(beforeTheRestart, acceptedRecord(filesAtTheCrash))
+            assertEquals(1, server.getCount)
+            assertEquals(1, server.postCount, "the lookup must prevent a second POST")
+        } finally {
+            server.stop()
+        }
+    }
+
     @Test
     fun aFailedPostKeepsNoTimeAndALater201KeepsItsOwn() {
         val directory = Files.createTempDirectory("drain-send-time-after-failure").toFile()

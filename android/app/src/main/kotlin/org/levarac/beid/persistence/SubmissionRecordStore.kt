@@ -67,7 +67,8 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
 
     /**
      * Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance.
-     * The send time, `null` when it is not known, is part of the same write.
+     * The send time is part of the same write. `null`, when it is not known, keeps a time that is
+     * already stored: a lookup after a restart can find the receipt of a POST whose time is known.
      */
     fun recordAcceptance(windowId: String, acceptanceReceiptHex: String, sentAtEpochMilliseconds: Long?): Boolean =
         store.updateRecord(
@@ -75,7 +76,7 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             transform = {
                 it.copy(
                     acceptanceReceiptHex = acceptanceReceiptHex,
-                    sentAtEpochMilliseconds = sentAtEpochMilliseconds,
+                    sentAtEpochMilliseconds = sentAtEpochMilliseconds ?: it.sentAtEpochMilliseconds,
                 )
             },
         )
