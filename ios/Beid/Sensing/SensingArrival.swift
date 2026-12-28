@@ -23,7 +23,12 @@ struct SensingArrival: Equatable {
 
   /// A device as the opening draws it. Times are seconds since joining.
   struct Device: Equatable {
+    /// A local ordinal assigned by the coordinator.
     let id: String
+    /// Pick geometry once on first hearing. Replaying this opening needs
+    /// neither an identifier from the radio nor a seed for another drawing.
+    let initialAngle = Double.random(in: 0..<(2 * Double.pi))
+    let restingRadius = Double.random(in: 0.755..<0.795)
     let firstHeard: TimeInterval
     /// One entry for every ring during which it was heard.
     fileprivate(set) var visits: [Int: Visit]
@@ -82,7 +87,7 @@ struct SensingArrival: Equatable {
   private(set) var recordCreatedAt: Date?
   /// Latched, so a clock that moves back cannot reopen the opening.
   private(set) var isFinished = false
-  /// The person pressed Done. The screen shows the live details from then on.
+  /// The person pressed Keep sensing. The screen shows the live details from then on.
   private(set) var isAcknowledged = false
 
   mutating func join(at now: Date) {

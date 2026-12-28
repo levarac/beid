@@ -14,12 +14,56 @@ final class FlatScreenshotTourD: XCTestCase {
 
   func testAccountAtBothSizes() {
     for largest in [false, true] {
-      openAccount(extraArguments: largest
+      openAccount(extraArguments: ["-beid-diagnostics-receiver-fixture"] + (largest
         ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        : [])
+        : []))
       app.navigationBars["Account"].staticTexts["Account"].assertExists()
       app.staticTexts["account.version.value"].assertExists()
+      let diagnostics = app.buttons["diagnostics.details"]
+      let accountList = app.collectionViews.firstMatch
+      for _ in 0..<10 where !diagnostics.isHittable { accountList.swipeUp() }
+      diagnostics.assertHittable()
+      XCTAssertTrue(diagnostics.label.contains("Share diagnostics"))
+      XCTAssertTrue(diagnostics.label.contains("Off"))
       attachScreenshot(largest ? "account-AX5" : "account-standard")
+      app.terminate()
+    }
+  }
+
+  func testAccountDiagnosticsDisclosureAndSwitchAtBothSizes() {
+    for largest in [false, true] {
+      openAccount(extraArguments: ["-beid-diagnostics-receiver-fixture"] + (largest
+        ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        : []))
+      let details = app.buttons["diagnostics.details"]
+      let accountList = app.collectionViews.firstMatch
+      for _ in 0..<10 where !details.isHittable { accountList.swipeUp() }
+      details.assertHittable()
+      details.tap()
+
+      let diagnosticsList = app.collectionViews.firstMatch
+      app.navigationBars["Share diagnostics"].assertExists()
+      let disclosure = app.staticTexts["account.diagnostics.disclosure"]
+      // At AX5 the first paragraph alone can fill the sheet.
+      for _ in 0..<3 where !disclosure.exists { diagnosticsList.swipeUp(velocity: .slow) }
+      disclosure.assertExists()
+      XCTAssertEqual(
+        disclosure.label,
+        "When you turn sharing on or reopen beid, it asks Levarac for the current UTC hour’s key. It asks again each hour and may retry every 30 seconds while open. Reports pause without a key. Everyone sharing that hour gets the same key. Levarac can use it to match temporary names to Bluetooth IDs in event observations, even for nearby devices with sharing off. Levarac schedules key deletion 24 hours after the hour ends. Cloudflare backups may allow recovery for 30 more days."
+      )
+      attachScreenshot(largest ? "account-diagnostics-AX5" : "account-diagnostics-standard")
+
+      // The list creates the switch row as it approaches the viewport.
+      let toggle = app.switches["account.diagnostics.toggle"]
+      // At AX5 ten full swipes on a phone still leave two paragraphs to read.
+      let swipeLimit = largest ? 32 : 10
+      for _ in 0..<swipeLimit where !toggle.exists || !toggle.isHittable {
+        diagnosticsList.swipeUp(velocity: .fast)
+      }
+      toggle.assertHittable()
+      XCTAssertEqual(toggle.label, "Share diagnostics")
+      XCTAssertEqual(toggle.value as? String, "0")
+      attachScreenshot(largest ? "account-diagnostics-toggle-AX5" : "account-diagnostics-toggle-standard")
       app.terminate()
     }
   }

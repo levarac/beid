@@ -52,6 +52,43 @@ final class EventMembershipUITests: XCTestCase {
     assertStopAction(afterTapping: stop)
   }
 
+  /// A code join, unlike the simulator control, puts Stop below the waiting page.
+  func testWaitingOpeningFitsAboveStopAtLargestTextSize() {
+    launchManualCodeHome(with: [
+      "-beid-now-standby-fixture", "-firstUploadNotice.continued.v1_1", "YES",
+      "-beid-sensing-arrival", "-beid-demo-scenario", "zeroPeersForever",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+    ])
+    openHomeCodeEntry()
+    app.textFields["Event code"].typeText("ETHTOKYO2026\n")
+    let stop = app.buttons["scan.stop-sensing"]
+    stop.assertHittable()
+    let body = app.staticTexts["scan.arrival.body"]
+    body.assertExists()
+    let screenshot = XCUIScreen.main.screenshot()
+    let shot = XCTAttachment(screenshot: screenshot)
+    shot.name = "opening-waiting-largest-text"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    // The Canvas is hidden from VoiceOver. Check the actual center mark in
+    // the gap between the last line and the fixed button before scrolling.
+    let window = app.windows.firstMatch.frame
+    let gap = stop.frame.minY - body.frame.maxY
+    if window.width < window.height && gap >= 120 {
+      SensingVisualOracle.assertOpeningMark(
+        screenshot, window: window, below: body.frame.maxY, above: stop.frame.minY
+      )
+      let bottom = body.frame.maxY
+      app.scrollViews["scan.arrival"].swipeUp()
+      XCTAssertEqual(body.frame.maxY, bottom, accuracy: 2)
+    } else {
+      body.scrollToHittable(in: app)
+    }
+    XCTAssertLessThanOrEqual(body.frame.maxY, stop.frame.minY)
+    stop.assertHittable()
+  }
+
   private func assertStopAction(afterTapping stop: XCUIElement) {
     // Stop while waiting returns to Now. If the demo has detected a peer,
     // the same tap opens the confirmation instead. Cancel preserves sensing.

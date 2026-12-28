@@ -561,13 +561,18 @@ final class NowNavigationUITests: XCTestCase {
     // The tile intentionally replaces its children's labels with the event action.
     attachAccessibilitySnapshot(tile, name: "Records grid tile")
     XCTAssertEqual(tile.label, "Record for ETHGlobal Tokyo")
-    let value = tile.value as? String
-    XCTAssertNotNil(value?.range(
+    assertSavedArtworkSummary(on: tile)
+    assertNoNumericMutualLabel(in: app.scrollViews["records.grid"])
+  }
+
+  private func assertSavedArtworkSummary(on tile: XCUIElement) {
+    let value = tile.value as? String ?? ""
+    XCTAssertNotNil(value.range(
       of: #"Devices heard: \d+\. Intervals: \d+\. Mutual check not available yet\."#, options: .regularExpression
     ), "The tile should expose its rendered artwork summary as its value")
-    XCTAssertEqual(value?.components(separatedBy: "Devices heard:").count, 2,
+    XCTAssertEqual(value.components(separatedBy: "Devices heard:").count, 2,
                    "The tile should expose the artwork summary exactly once")
-    assertNoNumericMutualLabel(in: app.scrollViews["records.grid"])
+    XCTAssertNil(value.range(of: #"(?i)\d+\s+mutual"#, options: .regularExpression))
   }
 
   func testRecordsByEventArtworkAnnouncesUnavailableMutuality() {
@@ -583,16 +588,18 @@ final class NowNavigationUITests: XCTestCase {
     assertNoNumericMutualLabel(in: app.scrollViews["records.events"])
   }
 
-  func testSealedRecordArtworkAnnouncesUnavailableMutuality() {
+  func testSealedRecordArtworkAnnouncesFirstMoments() {
     launchSealedDemoRecord()
-    let artwork = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label CONTAINS[c] %@", "mutual")
-    ).firstMatch
-    artwork.assertExists()
-    XCTAssertTrue(artwork.label.hasPrefix("Devices heard:"))
-    XCTAssertTrue(artwork.label.contains("Intervals:"))
-    XCTAssertTrue(artwork.label.contains("Mutual check not available yet."))
-    assertNoNumericMutualLabel(in: app)
+    let sealed = app.scrollViews["scan.sealed"]
+    let picture = sealed.descendants(matching: .any)["firstRings.picture"].firstMatch
+    XCTAssertEqual(picture.label, "First moments")
+    let intervals = sealed.descendants(matching: .any)["sensing.window-bars"].firstMatch
+    intervals.assertExists()
+    XCTAssertTrue(intervals.label.hasPrefix("Devices heard in each five-minute interval, oldest first:"))
+    sealed.staticTexts.matching(
+      NSPredicate(format: "label IN %@", ["DEVICE HEARD", "DEVICES HEARD"])
+    ).firstMatch.assertExists()
+    assertNoNumericMutualLabel(in: sealed)
   }
 
   private func openSavedDemoRecords() {
@@ -619,11 +626,8 @@ final class NowNavigationUITests: XCTestCase {
     app.alerts.buttons["Stop sensing"].assertHittable()
     app.alerts.buttons["Stop sensing"].tap()
     app.buttons["Done"].assertHittable()
-    // A persisted artwork is required: a neutral ring would make the
-    // absence of numeric narration a vacuous pass at the later grid/row.
-    app.descendants(matching: .any).matching(
-      NSPredicate(format: "label CONTAINS[c] %@", "mutual")
-    ).firstMatch.assertExists()
+    let sealed = app.scrollViews["scan.sealed"]
+    sealed.descendants(matching: .any)["firstRings.picture"].firstMatch.assertExists()
   }
 
   /// One predicate query (one accessibility snapshot). Reading `.label` from
@@ -1072,6 +1076,8 @@ final class NowNavigationUITests: XCTestCase {
     guard let restoredTile = restoredTiles.first else { return }
     XCTAssertEqual(restoredTile.identifier, savedRecordID)
     restoredTile.assertHittable()
+    assertSavedArtworkSummary(on: restoredTile)
+    assertNoNumericMutualLabel(in: grid)
   }
 
   private func launchHome(_ arguments: [String]) {
