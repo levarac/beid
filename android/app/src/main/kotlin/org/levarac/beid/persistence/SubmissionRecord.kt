@@ -45,6 +45,11 @@ package org.levarac.beid.persistence
  * known: before the acceptance, after an acceptance that
  * [org.levarac.parallax.submission.submissionEstablishesSendTime] does not
  * count as the delivery, and in records of earlier app versions.
+ *
+ * [openedByAskingBuild] says that the build which opened the window asks for the
+ * permission to send (beid#951). Earlier builds promised to keep observations
+ * on the phone and wrote no such value, so `false` holds the window until the
+ * person agrees to that separately. Only the opening of a window sets it.
  */
 internal data class SubmissionRecord(
     val windowId: String,
@@ -60,6 +65,7 @@ internal data class SubmissionRecord(
     val terminalErrorCode: String? = null,
     val observationDigestHex: String? = null,
     val sentAtEpochMilliseconds: Long? = null,
+    val openedByAskingBuild: Boolean = false,
 ) {
     init {
         require((submissionEndpoint == null) == (unresolvedReason != null)) {

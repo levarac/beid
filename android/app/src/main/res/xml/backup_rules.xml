@@ -15,4 +15,6 @@
     <exclude domain="file" path="session-checkpoints-v1" />
     <!-- Each phone asks for its own permission to send (beid#951). -->
     <exclude domain="file" path="report-sending-allowed-v1" />
+    <exclude domain="file" path="report-sending-allowed-v2" />
+    <exclude domain="file" path="earlier-observations-allowed-v1" />
 </full-backup-content>

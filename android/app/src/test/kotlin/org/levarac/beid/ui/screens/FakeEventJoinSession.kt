@@ -9,6 +9,7 @@ import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.BluetoothPermissionState
 import org.levarac.beid.sensing.NearbyEventCard
 import org.levarac.beid.sensing.ScanStopResult
+import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.sensing.SensingRadarPeerSignal
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
 
@@ -20,7 +21,11 @@ internal class FakeEventJoinSession(
     initialBluetoothPermissionState: BluetoothPermissionState = BluetoothPermissionState.Granted,
     override val currentProofId: UUID? = null,
     initialScanStopResult: ScanStopResult? = null,
+    override val reportSending: ReportSending? = null,
 ) : EventJoinSession {
+    /** Every join the session was asked for, in order. */
+    val joins = mutableListOf<String>()
+
     private val mutableState = MutableStateFlow(initial)
     override val state: StateFlow<EventJoinUiState> = mutableState.asStateFlow()
     private val mutableNearbyEventCards = MutableStateFlow(nearbyEventCards)
@@ -84,10 +89,12 @@ internal class FakeEventJoinSession(
 
     override fun joinEvent(code: String) {
         joinedCode = code
+        joins += code
     }
 
     override fun joinNearbyEvent(eventCodeHashHex: String) {
         joinedNearbyEventCodeHashHex = eventCodeHashHex
+        joins += eventCodeHashHex
     }
 
     override fun openAppSettings() {

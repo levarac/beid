@@ -193,6 +193,210 @@
         }
       }
     },
+    "send_observations_allow" : {
+      "comment" : "Button in the notice: gives the permission.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow sending"
+          }
+        }
+      }
+    },
+    "send_observations_deletion" : {
+      "comment" : "Third paragraph of the notice: sent observations are not deleted. \"Record\" is the saved result of one event in the app.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent observations stay available: deleting a Record or the app doesn’t remove them, and Levarac doesn’t delete them on a schedule."
+          }
+        }
+      }
+    },
+    "send_observations_details_counts" : {
+      "comment" : "Details page: what the public observations show, and that they do not show attendance.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device counts and observed relationships are public even at small events. These records show what nearby devices observed about one another. They do not establish that a person attended."
+          }
+        }
+      }
+    },
+    "send_observations_details_on_device" : {
+      "comment" : "Details page: how long Records stay on the device.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Records stay on your device until you delete the local data or delete the app. Backups may retain a copy, depending on your settings."
+          }
+        }
+      }
+    },
+    "send_observations_details_publication" : {
+      "comment" : "Details page: when and how sent observations become public, and what others can work out from them.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Publication can be delayed. The operator keeps sent observations. The raw, signed observations become downloadable once published through the operator's public verification API. Without a timely entry on the public ledger, you may still be able to download the observations, but the service cannot verify them or show verified totals. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event."
+          }
+        }
+      }
+    },
+    "send_observations_details_requests" : {
+      "comment" : "Details page: contact for access or deletion requests.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For access or deletion requests, contact hi@levarac.org."
+          }
+        }
+      }
+    },
+    "send_observations_details_retention" : {
+      "comment" : "Details page: what deleting on the device does not delete, and how long operators keep sent observations.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleting a Record on your device or deleting the app does not delete observations you already sent. For events that use the Levarac observation operator, there is currently no automatic deletion period. Other operators set their own retention and may also keep observations indefinitely. We cannot guarantee removal of sent records, third-party copies, or records on public chains."
+          }
+        }
+      }
+    },
+    "send_observations_details_title" : {
+      "comment" : "Title of the details page of the notice.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sending observations"
+          }
+        }
+      }
+    },
+    "send_observations_details_withdrawal" : {
+      "comment" : "Details page: how long the permission lasts and how to end it. \"Send observations\" is the label of send_observations_switch.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This permission applies across events. beid can send each event's observations to its operator without asking again on this device. To stop new uploads, turn off Send observations in Account. An upload already in progress may still arrive."
+          }
+        }
+      }
+    },
+    "send_observations_join_either_way" : {
+      "comment" : "Shown under the title of the notice only when it opens from a join. \"Either way\" means with or without the permission.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can join either way."
+          }
+        }
+      }
+    },
+    "send_observations_learn_more" : {
+      "comment" : "Link in the notice that opens the page titled send_observations_details_title.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Learn more"
+          }
+        }
+      }
+    },
+    "send_observations_not_now" : {
+      "comment" : "Button in the notice: leaves observations on this device; a join continues.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not now"
+          }
+        }
+      }
+    },
+    "send_observations_not_now_effect" : {
+      "comment" : "Last paragraph of the notice. The quoted words are the label of send_observations_not_now.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Not now” keeps observations on this device. beid will ask again later. Observations sent after an event ends may not be accepted."
+          }
+        }
+      }
+    },
+    "send_observations_public" : {
+      "comment" : "Second paragraph of the notice: who can see sent observations, and what they do not show.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observations you send are public. Once published, anyone can download them and see device counts and connections, even at small events. They record what devices observed, not that a person attended."
+          }
+        }
+      }
+    },
+    "send_observations_scope" : {
+      "comment" : "First paragraph of the notice: what is sent, to whom, why, and for which events. \"Observations\" are signed records of nearby devices.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With your permission, beid sends saved and future Bluetooth observations to each event’s operator so others can check which devices detected each other. This applies to all events on this device."
+          }
+        }
+      }
+    },
+    "send_observations_switch" : {
+      "comment" : "Account switch for sending observations. The same words are in send_observations_details_withdrawal.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send observations"
+          }
+        }
+      }
+    },
+    "send_observations_title" : {
+      "comment" : "Title of the notice that asks for permission to send observations.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send observations?"
+          }
+        }
+      }
+    },
     "sigil_record_accessibility_summary" : {
       "comment" : "Screen reader summary in place of the mark on a device record. The first number counts devices detected and the second counts observed time windows. Mutual confirmation is unavailable, never a measured zero.",
       "extractionState" : "manual",

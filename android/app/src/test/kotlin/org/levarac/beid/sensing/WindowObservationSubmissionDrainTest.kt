@@ -471,32 +471,7 @@ class WindowObservationSubmissionDrainTest {
         val server = newStubOperatorServer()
         val endpoint = server.start()
         try {
-            // Simulate the crash: ledger open row + draft are durable, no
-            // SubmissionRecord was ever written for this window.
-            val ledgerStore = UnsentWindowLedgerStore(ledgerFile(directory))
-            val created = requireNotNull(createUnsentWindowLedger(LEDGER_INSTANCE_ID).ledger)
-            val opened = openUnsentWindow(created, WINDOW_ID)
-            ledgerStore.persist(opened)
-            confirmUnsentWindowLedgerPersistence(opened.ledger, opened.persistenceRevision)
-
-            val draftStore = WindowObservationDraftStore(directory.resolve("draft.snapshot"))
-            var draft = requireNotNull(
-                createWindowObservationDraft(
-                    windowId = WINDOW_ID,
-                    enin = ENIN,
-                    eventCode = EVENT_CODE,
-                    eventIdHex = EVENT_ID_HEX,
-                    eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
-                    participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
-                    reporterRpidHex = REPORTER_RPID,
-                    eventSigningPublicKeyHex = EVENT_SIGNING_PUBLIC_KEY_HEX,
-                ).draft,
-            )
-            listOf(RPID_ONE, RPID_TWO).forEach { rpid ->
-                draft = requireNotNull(addWindowObservationDraftRpid(draft, rpid).draft)
-            }
-            draftStore.persist(draft)
-            assertNull(submissionRecordStore(directory).recordFor(WINDOW_ID), "precondition: the crash left no record at all")
+            leaveDraftWithoutRecord(directory)
 
             // "Restart": fresh accumulator + drain over the same files.
             // Nothing on the disk names the period of the draft's definition,
@@ -511,6 +486,7 @@ class WindowObservationSubmissionDrainTest {
                     askedTimes += observedAt
                     completion(resolvedConfiguration(endpoint), null)
                 },
+                sending = allowedReportSending().also { it.allowEarlierObservations() },
             )
             accumulator.recoverAfterRelaunch()
             drain.resumeAfterRestore()
@@ -550,66 +526,7 @@ class WindowObservationSubmissionDrainTest {
         val server = newStubOperatorServer()
         val endpoint = server.start()
         try {
-            val sourceDirectory = Files.createTempDirectory("drain-crash-after-artifact-source").toFile()
-            val sourceAccumulator = WindowObservationAccumulator(
-                context = {
-                    WindowObservationContext(
-                        eventCode = EVENT_CODE,
-                        eventIdHex = EVENT_ID_HEX,
-                        eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
-                        definitionPeriod = DEFINITION_PERIOD,
-                        participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
-                    )
-                },
-                cryptography = vectorCryptography(),
-                ledgerStore = UnsentWindowLedgerStore(sourceDirectory.resolve("ledger.snapshot")),
-                draftStore = WindowObservationDraftStore(sourceDirectory.resolve("draft.snapshot")),
-                observationDirectory = sourceDirectory.resolve("observations"),
-                nowEpochSeconds = { FINALIZED_AT },
-                newWindowId = { UUID.fromString(WINDOW_ID) },
-                ledgerInstanceId = { LEDGER_INSTANCE_ID },
-            )
-            sourceAccumulator.observe(ENIN, RPID_ONE, REPORTER_RPID, recording = true)
-            sourceAccumulator.observe(ENIN, RPID_TWO, REPORTER_RPID, recording = true)
-            check(sourceAccumulator.close())
-            val sourceArtifact = requireNotNull(sourceDirectory.resolve("observations").listFiles()?.singleOrNull())
-
-            // Ledger row for WINDOW_ID is still OPEN: relaunch A's crash was
-            // inside `restoreDurableDraftEvidence`, before
-            // `reconcileDurableArtifactsAfterRelaunch` — the function that
-            // would close it — ever ran.
-            val ledgerStore = UnsentWindowLedgerStore(ledgerFile(directory))
-            val created = requireNotNull(createUnsentWindowLedger(LEDGER_INSTANCE_ID).ledger)
-            val opened = openUnsentWindow(created, WINDOW_ID)
-            ledgerStore.persist(opened)
-            confirmUnsentWindowLedgerPersistence(opened.ledger, opened.persistenceRevision)
-
-            // The draft is still present — relaunch A died before
-            // `draftStore.clear()`.
-            val draftStore = WindowObservationDraftStore(directory.resolve("draft.snapshot"))
-            var draft = requireNotNull(
-                createWindowObservationDraft(
-                    windowId = WINDOW_ID,
-                    enin = ENIN,
-                    eventCode = EVENT_CODE,
-                    eventIdHex = EVENT_ID_HEX,
-                    eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
-                    participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
-                    reporterRpidHex = REPORTER_RPID,
-                    eventSigningPublicKeyHex = EVENT_SIGNING_PUBLIC_KEY_HEX,
-                ).draft,
-            )
-            listOf(RPID_ONE, RPID_TWO).forEach { rpid ->
-                draft = requireNotNull(addWindowObservationDraftRpid(draft, rpid).draft)
-            }
-            draftStore.persist(draft)
-
-            // The artifact IS durable — relaunch A's `persistObservation`
-            // already succeeded.
-            val observationDirectory = directory.resolve("observations").also { it.mkdirs() }
-            sourceArtifact.copyTo(observationDirectory.resolve(sourceArtifact.name))
-
-            assertNull(submissionRecordStore(directory).recordFor(WINDOW_ID), "precondition: the crash left no record at all")
+            leaveArtifactAndDraftWithoutRecord(directory)
 
             // "Relaunch B": fresh accumulator + drain over the same files.
             val resolver = FakeConfigurationResolver(resolvedConfiguration(endpoint))
@@ -619,6 +536,7 @@ class WindowObservationSubmissionDrainTest {
                 cryptography = secondProcessCryptography,
                 submissionConfiguration = null,
                 configurationResolver = resolver,
+                sending = allowedReportSending().also { it.allowEarlierObservations() },
             )
             accumulator.recoverAfterRelaunch()
             drain.resumeAfterRestore()
@@ -639,6 +557,152 @@ class WindowObservationSubmissionDrainTest {
             server.stop()
         }
     }
+
+    private fun leaveDraftWithoutRecord(directory: File) {
+        // Simulate the crash: ledger open row + draft are durable, no
+        // SubmissionRecord was ever written for this window.
+        val ledgerStore = UnsentWindowLedgerStore(ledgerFile(directory))
+        val created = requireNotNull(createUnsentWindowLedger(LEDGER_INSTANCE_ID).ledger)
+        val opened = openUnsentWindow(created, WINDOW_ID)
+        ledgerStore.persist(opened)
+        confirmUnsentWindowLedgerPersistence(opened.ledger, opened.persistenceRevision)
+
+        val draftStore = WindowObservationDraftStore(directory.resolve("draft.snapshot"))
+        var draft = requireNotNull(
+            createWindowObservationDraft(
+                windowId = WINDOW_ID,
+                enin = ENIN,
+                eventCode = EVENT_CODE,
+                eventIdHex = EVENT_ID_HEX,
+                eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
+                participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
+                reporterRpidHex = REPORTER_RPID,
+                eventSigningPublicKeyHex = EVENT_SIGNING_PUBLIC_KEY_HEX,
+            ).draft,
+        )
+        listOf(RPID_ONE, RPID_TWO).forEach { rpid ->
+            draft = requireNotNull(addWindowObservationDraftRpid(draft, rpid).draft)
+        }
+        draftStore.persist(draft)
+        assertNull(submissionRecordStore(directory).recordFor(WINDOW_ID), "precondition: the crash left no record at all")
+    }
+
+    private fun leaveArtifactAndDraftWithoutRecord(directory: File) {
+        val sourceDirectory = Files.createTempDirectory("drain-crash-after-artifact-source").toFile()
+        val sourceAccumulator = WindowObservationAccumulator(
+            context = {
+                WindowObservationContext(
+                    eventCode = EVENT_CODE,
+                    eventIdHex = EVENT_ID_HEX,
+                    eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
+                    definitionPeriod = DEFINITION_PERIOD,
+                    participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
+                )
+            },
+            cryptography = vectorCryptography(),
+            ledgerStore = UnsentWindowLedgerStore(sourceDirectory.resolve("ledger.snapshot")),
+            draftStore = WindowObservationDraftStore(sourceDirectory.resolve("draft.snapshot")),
+            observationDirectory = sourceDirectory.resolve("observations"),
+            nowEpochSeconds = { FINALIZED_AT },
+            newWindowId = { UUID.fromString(WINDOW_ID) },
+            ledgerInstanceId = { LEDGER_INSTANCE_ID },
+        )
+        sourceAccumulator.observe(ENIN, RPID_ONE, REPORTER_RPID, recording = true)
+        sourceAccumulator.observe(ENIN, RPID_TWO, REPORTER_RPID, recording = true)
+        check(sourceAccumulator.close())
+        val sourceArtifact = requireNotNull(sourceDirectory.resolve("observations").listFiles()?.singleOrNull())
+
+        // Ledger row for WINDOW_ID is still OPEN: relaunch A's crash was
+        // inside `restoreDurableDraftEvidence`, before
+        // `reconcileDurableArtifactsAfterRelaunch` — the function that
+        // would close it — ever ran.
+        val ledgerStore = UnsentWindowLedgerStore(ledgerFile(directory))
+        val created = requireNotNull(createUnsentWindowLedger(LEDGER_INSTANCE_ID).ledger)
+        val opened = openUnsentWindow(created, WINDOW_ID)
+        ledgerStore.persist(opened)
+        confirmUnsentWindowLedgerPersistence(opened.ledger, opened.persistenceRevision)
+
+        // The draft is still present — relaunch A died before
+        // `draftStore.clear()`.
+        val draftStore = WindowObservationDraftStore(directory.resolve("draft.snapshot"))
+        var draft = requireNotNull(
+            createWindowObservationDraft(
+                windowId = WINDOW_ID,
+                enin = ENIN,
+                eventCode = EVENT_CODE,
+                eventIdHex = EVENT_ID_HEX,
+                eventDefinitionDigestHex = DEFINITION_DIGEST_HEX,
+                participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
+                reporterRpidHex = REPORTER_RPID,
+                eventSigningPublicKeyHex = EVENT_SIGNING_PUBLIC_KEY_HEX,
+            ).draft,
+        )
+        listOf(RPID_ONE, RPID_TWO).forEach { rpid ->
+            draft = requireNotNull(addWindowObservationDraftRpid(draft, rpid).draft)
+        }
+        draftStore.persist(draft)
+
+        // The artifact IS durable — relaunch A's `persistObservation`
+        // already succeeded.
+        val observationDirectory = directory.resolve("observations").also { it.mkdirs() }
+        sourceArtifact.copyTo(observationDirectory.resolve(sourceArtifact.name))
+
+        assertNull(submissionRecordStore(directory).recordFor(WINDOW_ID), "precondition: the crash left no record at all")
+    }
+
+    /** beid#951: nothing shows which build opened such a window, so the ordinary permission is not enough for it. */
+    @Test
+    fun aDraftThatACrashLeftWithoutARecordIsHeldAndTheNextWindowIsSent() =
+        isHeldAndTheNextWindowIsSent(::leaveDraftWithoutRecord)
+
+    @Test
+    fun anArtifactThatACrashLeftWithoutARecordIsHeldAndTheNextWindowIsSent() =
+        isHeldAndTheNextWindowIsSent(::leaveArtifactAndDraftWithoutRecord)
+
+    private fun isHeldAndTheNextWindowIsSent(leaveWindowWithoutRecord: (File) -> Unit) {
+        val directory = Files.createTempDirectory("drain-crash-held").toFile()
+        val server = newStubOperatorServer()
+        val endpoint = server.start()
+        try {
+            leaveWindowWithoutRecord(directory)
+            val resolver = FakeConfigurationResolver(resolvedConfiguration(endpoint))
+            val (accumulator, drain) = buildSystem(
+                directory = directory,
+                cryptography = object : FakeSensingCryptography(
+                    eventSigningPublicKeyResult = EVENT_SIGNING_PUBLIC_KEY_HEX.hexToByteArray(),
+                ) {
+                    override fun signWindowReport(eventCode: String, bytes: ByteArray): SensingRecoverableSignature {
+                        val (r, s) = TestSecp256k1.sign(MessageDigest.getInstance("SHA-256").digest(bytes), 1)
+                        return SensingRecoverableSignature(r, s, 0)
+                    }
+                },
+                submissionConfiguration = resolvedConfiguration(endpoint),
+                configurationResolver = resolver,
+                definitionSource = WindowDefinitionRequests.DefinitionSource { _, _, completion ->
+                    completion(resolvedConfiguration(endpoint), null)
+                },
+                windowId = NEXT_WINDOW_ID,
+            )
+            accumulator.recoverAfterRelaunch()
+            drain.resumeAfterRestore()
+            val held = observationFile(directory, WINDOW_ID).readBytes()
+
+            closeOneWindow(accumulator)
+            drain.drain()
+
+            acceptedRecord(directory, NEXT_WINDOW_ID)
+            assertEquals(1, server.postCount)
+            assertContentEquals(observationFile(directory, NEXT_WINDOW_ID).readBytes(), server.postBodies.single())
+            assertEquals(0, server.getCount)
+            assertEquals(0, resolver.callCount, "nobody is asked where to send the held window")
+            assertContentEquals(held, observationFile(directory, WINDOW_ID).readBytes())
+        } finally {
+            server.stop()
+        }
+    }
+
+    private fun observationFile(directory: File, windowId: String): File =
+        directory.resolve("observations").listFiles().orEmpty().single { it.name.startsWith(windowId) }
 
     @Test
     fun missingSubmissionRecordDoesNotSilentlyBecomeAPermanentHold() {
@@ -806,6 +870,7 @@ class WindowObservationSubmissionDrainTest {
                     submissionRecordStore = submissionRecordStore(directory),
                     newWindowId = { UUID.fromString(HELD_WINDOW_ID) },
                     ledgerInstanceId = { LEDGER_INSTANCE_ID },
+                    asksBeforeSending = true,
                 ),
             )
 
@@ -1051,9 +1116,9 @@ class WindowObservationSubmissionDrainTest {
         }
     }
 
-    private fun acceptedRecord(directory: File): SubmissionRecord {
-        waitUntil { submissionRecordStore(directory).recordFor(WINDOW_ID)?.acceptanceReceiptHex != null }
-        return requireNotNull(submissionRecordStore(directory).recordFor(WINDOW_ID))
+    private fun acceptedRecord(directory: File, windowId: String = WINDOW_ID): SubmissionRecord {
+        waitUntil { submissionRecordStore(directory).recordFor(windowId)?.acceptanceReceiptHex != null }
+        return requireNotNull(submissionRecordStore(directory).recordFor(windowId))
     }
 
     private fun unresolvedRecord(windowId: String) = SubmissionRecord(
@@ -1142,6 +1207,8 @@ class WindowObservationSubmissionDrainTest {
         nowEpochMilliseconds: () -> Long = { NOW_EPOCH_MILLIS },
         definitionSource: WindowDefinitionRequests.DefinitionSource? = null,
         submissionRecordWrites: StoreWriteSerialization = DirectStoreWrites,
+        sending: ReportSending = allowedReportSending(),
+        windowId: String = WINDOW_ID,
     ): Pair<WindowObservationAccumulator, WindowObservationSubmissionDrain> {
         val context = WindowObservationContext(
             eventCode = EVENT_CODE,
@@ -1161,9 +1228,11 @@ class WindowObservationSubmissionDrainTest {
             observationDirectory = directory.resolve("observations"),
             nowEpochSeconds = { FINALIZED_AT },
             submissionRecordStore = submissionRecordStore,
-            newWindowId = { UUID.fromString(WINDOW_ID) },
+            newWindowId = { UUID.fromString(windowId) },
             ledgerInstanceId = { LEDGER_INSTANCE_ID },
             onSubmissionEmitted = { submission, origin -> drain.receiveEmittedSubmission(submission, origin) },
+            asksBeforeSending = true,
+            mayStartEarlierWindows = { sending.isEarlierAllowed },
         )
         val definitionRequests = definitionSource?.let {
             WindowDefinitionRequests(accumulator, it, executor = Executor { task -> task.run() }, onSigned = { drain.drain() })
@@ -1178,7 +1247,7 @@ class WindowObservationSubmissionDrainTest {
             receiptPersistenceGate = receiptPersistenceGate,
             configurationResolver = configurationResolver,
             retryScheduler = retryScheduler,
-            sending = allowedReportSending(),
+            sending = sending,
         )
         return accumulator to drain
     }
@@ -1252,6 +1321,7 @@ class WindowObservationSubmissionDrainTest {
         val PARTICIPANT_COMMITMENT_HEX = "ab".repeat(32)
         const val LEDGER_INSTANCE_ID = "000102030405060708090a0b0c0d0e0f"
         const val WINDOW_ID = "00112233-4455-6677-8899-aabbccddeeff"
+        const val NEXT_WINDOW_ID = "11112233-4455-6677-8899-aabbccddeeff"
         const val HELD_WINDOW_ID = "ffeeddcc-bbaa-9988-7766-554433221100"
         val HELD_OBSERVATION_DIGEST_HEX = "44".repeat(32)
         val HELD_EVENT_ID_HEX = "33".repeat(32)

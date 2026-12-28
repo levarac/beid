@@ -70,6 +70,8 @@ data class EventJoinScreenState(
     val scanStopResult: ScanStopResult? = null,
     /** Whether the stop screen for [scanStopResult] is still up. Always changes in one step with it. */
     val stopScreenPresented: Boolean = false,
+    /** A join waits for the answer to "Send observations?" (beid#951). */
+    val asksToSendBeforeJoin: Boolean = false,
 )
 
 /**
@@ -87,6 +89,9 @@ class EventJoinViewModel(
     private val metricsDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private var stopMetricsJob: Job? = null
+
+    /** The join that waits for the answer. It is kept here so that it survives a rotation. */
+    private var joinAfterAnswer: Join? = null
     private val _uiState = MutableStateFlow(
         EventJoinScreenState(
             sessionState = session.state.value,
@@ -202,8 +207,7 @@ class EventJoinViewModel(
             _uiState.update { it.copy(fieldError = EventJoinFieldError.EmptyCode) }
             return
         }
-        _uiState.update { it.copy(fieldError = null) }
-        session.joinEvent(normalized)
+        askThenJoin(Join.WithCode(normalized))
     }
 
     fun openAppSettings() = session.openAppSettings()
@@ -219,11 +223,54 @@ class EventJoinViewModel(
         _uiState.value.nearbyEventCards
             .firstOrNull { it.eventCodeHashHex == eventCodeHashHex }
             ?: return
-        _uiState.update { it.copy(selectedNearbyEventHashHex = eventCodeHashHex) }
-        // Re-read the preflight at the moment of joining: shared re-measures an
-        // expired cache and catches a clock changed since the screen opened.
-        clockPreflight?.let { preflight -> viewModelScope.launch { preflight.check() } }
-        session.joinNearbyEvent(eventCodeHashHex)
+        askThenJoin(Join.Nearby(eventCodeHashHex))
+    }
+
+    /**
+     * iOS `JoinObservationChoice.ask`: joins at once when there is nothing to
+     * ask. Otherwise the join waits for [answerBeforeJoin], and another Join
+     * tap does nothing until then.
+     */
+    private fun askThenJoin(join: Join) {
+        if (joinAfterAnswer != null) return
+        val sending = session.reportSending
+        if (sending == null || !sending.isEnabled || sending.isAllowed) {
+            perform(join)
+            return
+        }
+        joinAfterAnswer = join
+        _uiState.update { it.copy(asksToSendBeforeJoin = true) }
+    }
+
+    /**
+     * Joining does not depend on the answer. The session is called also when
+     * the card has gone meanwhile: it checks the candidate again and explains a
+     * refusal, and only its end lifts a "no" given here.
+     */
+    fun answerBeforeJoin(allows: Boolean) {
+        val join = joinAfterAnswer ?: return
+        joinAfterAnswer = null
+        _uiState.update { it.copy(asksToSendBeforeJoin = false) }
+        session.reportSending?.answerAtJoin(allows)
+        perform(join)
+    }
+
+    /** The only place that starts a join from the app's screens. */
+    private fun perform(join: Join) {
+        when (join) {
+            is Join.WithCode -> {
+                _uiState.update { it.copy(fieldError = null) }
+                session.joinEvent(join.normalizedCode)
+            }
+
+            is Join.Nearby -> {
+                _uiState.update { it.copy(selectedNearbyEventHashHex = join.eventCodeHashHex) }
+                // Re-read the preflight at the moment of joining: shared re-measures an
+                // expired cache and catches a clock changed since the screen opened.
+                clockPreflight?.let { preflight -> viewModelScope.launch { preflight.check() } }
+                session.joinNearbyEvent(join.eventCodeHashHex)
+            }
+        }
     }
 
     /** The notice's "Check again": always measures, even with a valid cache. */
@@ -309,6 +356,11 @@ class EventJoinViewModel(
     fun markRecordingCeremonyShown() {
         session.markRecordingCeremonyShown()
         _uiState.update { it.copy(recordingCeremonyShown = true) }
+    }
+
+    private sealed interface Join {
+        data class WithCode(val normalizedCode: String) : Join
+        data class Nearby(val eventCodeHashHex: String) : Join
     }
 
     class Factory(

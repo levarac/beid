@@ -859,6 +859,7 @@ class WindowDefinitionTest {
             onWindowClosed = { start() },
             reportProofLinkStore = null,
             windowCloseScheduler = if (closesByTimer) WindowCloseScheduler(closingTimers::plan) else null,
+            asksBeforeSending = true,
         )
         private val requests: WindowDefinitionRequests = WindowDefinitionRequests(
             accumulator = accumulator,

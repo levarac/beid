@@ -279,6 +279,7 @@ class WindowCloseTimerTest {
             onWindowClosed = onWindowClosed,
             reportProofLinkStore = null,
             windowCloseScheduler = time,
+            asksBeforeSending = true,
         )
     }
 

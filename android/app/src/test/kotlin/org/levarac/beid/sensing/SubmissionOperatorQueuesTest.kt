@@ -635,6 +635,206 @@ class SubmissionOperatorQueuesTest {
         assertNull(submissionOperatorOrigin("not an endpoint"))
     }
 
+    /** beid#951. All three windows have one operator, so the new one would otherwise wait behind the earlier ones. */
+    @Test
+    fun earlierWindowsStayUntilTheSeparateYesAndHoldNothingBack() {
+        serverA.unavailable = true
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        earlier.closeWindow(contextA)
+        val phone = relaunchedAfterAnEarlierBuild(earlier)
+        assertEquals(emptyList(), time.pending, "a held report sets no timer")
+        assertTrue(phone.sending.holdsEarlierObservations.value)
+
+        serverA.unavailable = false
+        phone.closeWindow(contextA)
+        waitUntil { accepted(THIRD) && inFlightCount() == 0 }
+        time.moveTo(START + BACKOFF)
+        phone.drain.start()
+        assertEquals(listOf(observation(FIRST), observation(THIRD)), serverA.sent())
+        assertEquals(0, serverA.getCount)
+
+        val stored = listOf(FIRST, SECOND).map(::observation)
+        phone.sending.allowEarlierObservations()
+
+        waitUntil { accepted(FIRST) && accepted(SECOND) && inFlightCount() == 0 }
+        assertEquals(stored, serverA.sent().drop(2), "in closing order, with the bytes stored before")
+        assertEquals(1, serverA.getCount, "the one sent before asks for its receipt first")
+        waitUntil { !phone.sending.holdsEarlierObservations.value }
+    }
+
+    @Test
+    fun aRestartContactsNobodyForEarlierReportsInFlightOrWaiting() {
+        serverA.unavailable = true
+        serverB.unavailable = true
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        earlier.closeWindow(contextB)
+        waitUntil { serverB.postCount == 1 && time.planned == 2 }
+        serverA.unavailable = false
+        serverB.unavailable = false
+        val phone = relaunchedAfterAnEarlierBuild(earlier) { inFlightAgain(FIRST) }
+
+        assertEquals(0, inFlightCount(), "it must not block the queue")
+        assertEquals(listOf("1", "1"), reportRows().map { it[3] }, "the attempts stay counted")
+        assertEquals(emptyList(), time.pending)
+        phone.closeWindow(contextA)
+        waitUntil { accepted(THIRD) && inFlightCount() == 0 }
+        assertEquals(listOf(2, 0, 1, 0), contacts())
+
+        time.moveTo(START + BACKOFF)
+        phone.sending.allowEarlierObservations()
+        waitUntil { accepted(FIRST) && accepted(SECOND) && inFlightCount() == 0 }
+        assertEquals(listOf(3, 1, 2, 1), contacts(), "each asks for its receipt before it is sent again")
+    }
+
+    @Test
+    fun anEarlierReportInFlightContactsNobodyWhenTheQueueCannotBeWritten() {
+        serverA.unavailable = true
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        serverA.unavailable = false
+        val phone = relaunchedAfterAnEarlierBuild(earlier) {
+            inFlightAgain(FIRST)
+            ledgerWrites.failing = true
+        }
+        assertEquals(listOf(START + BACKOFF), time.pending, "only the write is tried again")
+
+        ledgerWrites.failing = false
+        time.moveTo(START + BACKOFF)
+
+        assertEquals(0, inFlightCount())
+        assertEquals(emptyList(), time.pending)
+        phone.closeWindow(contextB)
+        waitUntil { accepted(SECOND) }
+        assertEquals(listOf(1, 0, 1, 0), contacts())
+    }
+
+    @Test
+    fun anEarlierWindowAsksNeitherThePersonNorTheRegistry() {
+        ReportSending(permissionFile, enabled = true).withdraw()
+        val earlier = Phone()
+        earlier.closeWindow(contextA.copy(submissionConfiguration = null))
+        var questions = 0
+        val resolver = SubmissionConfigurationResolver { _, _, completion ->
+            questions++
+            completion(resolved(contextA))
+        }
+        val phone = relaunchedAfterAnEarlierBuild(earlier, resolver)
+        assertFalse(phone.sending.choice.value.isAsking)
+        assertTrue(phone.sending.holdsEarlierObservations.value)
+
+        phone.closeWindow(contextB)
+        assertTrue(phone.sending.choice.value.isAsking, "a new window does ask")
+        phone.sending.answer(allows = true)
+        waitUntil { accepted(SECOND) && inFlightCount() == 0 }
+        assertEquals(0, questions)
+        assertEquals(listOf(0, 0, 1, 0), contacts())
+
+        phone.sending.allowEarlierObservations()
+        waitUntil { accepted(FIRST) }
+        assertEquals(1, questions)
+        assertEquals(listOf(1, 0, 1, 0), contacts())
+    }
+
+    /** The app of the earlier build ended while it asked the registry, so the report is in flight without an operator. */
+    @Test
+    fun aRestartDoesNotAskTheRegistryForAnEarlierReportInFlight() {
+        val earlier = Phone(resolver = SubmissionConfigurationResolver { _, _, _ -> })
+        earlier.closeWindow(contextA.copy(submissionConfiguration = null))
+        assertEquals(1, inFlightCount())
+        var questions = 0
+        val phone = relaunchedAfterAnEarlierBuild(
+            earlier,
+            SubmissionConfigurationResolver { _, _, completion ->
+                questions++
+                completion(resolved(contextA))
+            },
+        )
+        assertEquals(0, questions)
+        assertEquals(0, inFlightCount(), "it must not block the queue")
+        assertTrue(phone.sending.holdsEarlierObservations.value)
+
+        phone.closeWindow(contextB)
+        waitUntil { accepted(SECOND) && inFlightCount() == 0 }
+        assertEquals(0, questions)
+        assertEquals(listOf(0, 0, 1, 0), contacts())
+
+        phone.sending.allowEarlierObservations()
+        waitUntil { accepted(FIRST) }
+        assertEquals(1, questions)
+        assertEquals(listOf(1, 1, 1, 0), contacts(), "it asks for its receipt before it is sent")
+    }
+
+    @Test
+    fun afterAWithdrawalANewYesHoldsEarlierWindowsAgain() {
+        serverA.unavailable = true
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        val phone = relaunchedAfterAnEarlierBuild(earlier)
+        time.moveTo(START + BACKOFF)
+        phone.sending.allowEarlierObservations()
+        waitUntil { serverA.getCount == 1 && time.pending == listOf(START + 2 * BACKOFF) }
+
+        phone.sending.withdraw()
+        assertTrue(phone.sending.holdsEarlierObservations.value)
+        phone.sending.answer(allows = true)
+        serverA.unavailable = false
+        time.moveTo(START + 2 * BACKOFF)
+        phone.drain.start()
+
+        assertEquals(emptyList(), time.pending)
+        assertEquals(0, inFlightCount())
+        assertEquals(listOf(1, 1, 0, 0), contacts())
+    }
+
+    /** The hold looks only at who opened the window. A finished record with an unfinished queue row stays as before. */
+    @Test
+    fun aWindowOfThisBuildWhoseAcceptanceMissedTheQueueIsNotHeld() {
+        val phone = Phone(beforeReceiptIsSaved = { ledgerWrites.failing = true })
+        phone.closeWindow(contextA)
+        waitUntil { accepted(FIRST) && time.pending == listOf(START + BACKOFF) }
+        phone.drain.close()
+        assertEquals(1, inFlightCount())
+        ledgerWrites.failing = false
+
+        val relaunched = Phone()
+        relaunched.accumulator.recoverAfterRelaunch()
+        relaunched.drain.resumeAfterRestore()
+
+        waitUntil { serverA.getCount == 1 && inFlightCount() == 0 }
+        assertEquals(listOf("acknowledged"), reportRows().map { it[4] })
+        assertFalse(relaunched.sending.holdsEarlierObservations.value)
+        assertEquals(listOf(1, 1, 0, 0), contacts())
+    }
+
+    /** Both permissions end during the lookup, and only the ordinary one comes back before its answer. */
+    @Test
+    fun noPostFollowsALookupDuringWhichTheSeparateYesEnded() {
+        serverA.unavailable = true
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { serverA.postCount == 1 && time.planned == 1 }
+        val phone = relaunchedAfterAnEarlierBuild(earlier)
+        serverA.unavailable = false
+        serverA.beforeLookupAnswer = {
+            phone.sending.withdraw()
+            phone.sending.answer(allows = true)
+        }
+        time.moveTo(START + BACKOFF)
+
+        phone.sending.allowEarlierObservations()
+
+        waitUntil { serverA.getCount == 1 && inFlightCount() == 0 }
+        assertTrue(phone.sending.choice.value.isAllowed)
+        assertEquals(listOf(1, 1, 0, 0), contacts())
+        assertEquals(emptyList(), time.pending)
+    }
+
     /** One process: new objects over the same files. */
     private inner class Phone(
         beforeReceiptIsSaved: () -> Unit = {},
@@ -655,6 +855,8 @@ class SubmissionOperatorQueuesTest {
             onSubmissionEmitted = { submission, origin -> receive(submission, origin) },
             onWindowClosed = { startDrain() },
             reportProofLinkStore = null,
+            asksBeforeSending = true,
+            mayStartEarlierWindows = { mayStartEarlierWindows() },
         )
         val sending = ReportSending(permissionFile, enabled = true).also { it.follow(session) }
         val drain: WindowObservationSubmissionDrain = WindowObservationSubmissionDrain(
@@ -681,6 +883,8 @@ class SubmissionOperatorQueuesTest {
             origin: SubmissionEmissionOrigin,
         ) = drain.receiveEmittedSubmission(submission, origin)
 
+        private fun mayStartEarlierWindows(): Boolean = sending.isEarlierAllowed
+
         private fun startDrain() {
             beforeDrain()
             drain.drain()
@@ -691,6 +895,26 @@ class SubmissionOperatorQueuesTest {
             joined = context
             accumulator.observe(ENIN, PEER, REPORTER, recording = true)
             check(accumulator.close())
+        }
+    }
+
+    /**
+     * The process of [earlier] ends, and all its windows become those of a
+     * build that never asked: their records have no mark of the opening build.
+     */
+    private fun relaunchedAfterAnEarlierBuild(
+        earlier: Phone,
+        resolver: SubmissionConfigurationResolver? = null,
+        beforeLaunch: () -> Unit = {},
+    ): Phone {
+        earlier.drain.close()
+        val records = submissionRecordFile.readText()
+        check("\"openedByAskingBuild\":true" in records)
+        submissionRecordFile.writeText(records.replace(",\"openedByAskingBuild\":true", ""))
+        beforeLaunch()
+        return Phone(resolver = resolver).also {
+            it.accumulator.recoverAfterRelaunch()
+            it.drain.resumeAfterRestore()
         }
     }
 
@@ -729,10 +953,11 @@ class SubmissionOperatorQueuesTest {
     private fun contacts(): List<Int> = listOf(serverA.postCount, serverA.getCount, serverB.postCount, serverB.getCount)
 
     /** The state in which a process ends between the choice of a report and its result. */
-    private fun inFlightAgain() {
+    private fun inFlightAgain(windowId: String = FIRST) {
+        val windowHex = windowId.encodeToByteArray().toLowercaseHex()
         val lines = ledgerFile.readLines().map { line ->
             val fields = line.split('\t').toMutableList()
-            if (fields.first() == "report") {
+            if (fields.first() == "report" && fields.last() == windowHex) {
                 check(fields[4] == "retryable_failed")
                 fields[4] = "in_flight"
                 fields[5] = "-"

@@ -255,4 +255,29 @@
     <string name="venue_eyebrow">Organizer tools</string>
     <!-- Supporting sentence under the "Venue broadcast" title, explaining what the screen is for. Copied from iOS VenueSignedServingView on main; draft PR #824's version asks the user to scan a QR code, which Android cannot do yet. -->
     <string name="venue_subtitle">Load the signed pack the organiser gave you. Once it checks out, this phone broadcasts it.</string>
+
+    <!-- Observations saved by an earlier version of the app (beid#951, beid#1229). Android only. -->
+    <!-- Added to the first paragraph of the notice "Send observations?" when this device holds such observations. -->
+    <string name="send_earlier_observations_exception">Observations saved by an earlier version of beid stay on this device unless you choose to send them in Account.</string>
+    <!-- Joins two sentences into one paragraph: send_observations_scope, then send_earlier_observations_exception. -->
+    <string name="send_earlier_observations_scope_and_exception">%1$s %2$s</string>
+    <!-- Account row that opens the question send_earlier_observations_title. -->
+    <string name="send_earlier_observations_row">Send earlier observations</string>
+    <string name="send_earlier_observations_title">Send earlier observations?</string>
+    <!-- The quoted words are the label of send_observations_allow. -->
+    <string name="send_earlier_observations_what">This device holds observations saved by an earlier version of beid. They were to stay on this device, so “Allow sending” does not include them.</string>
+    <string name="send_earlier_observations_effect">If you send them, they go to the operator of each event and become public, like other observations you send. beid cannot take them back.</string>
+    <string name="send_earlier_observations_acceptance">The events may be over, so an operator may not accept them.</string>
+    <!-- Button: agrees to send them. -->
+    <string name="send_earlier_observations_agree">Send earlier observations</string>
+    <!-- Button: changes nothing. -->
+    <string name="send_earlier_observations_keep">Keep on this device</string>
+
+    <!-- Dialog after Send observations was turned off in Account and the phone could not store it (beid#951). Android only. -->
+    <string name="send_withdrawal_failed_title">beid could not save this change</string>
+    <string name="send_withdrawal_failed_message">Sending is off now, but it may be on again when you reopen beid.</string>
+    <!-- Button: tries to store the change again. -->
+    <string name="send_withdrawal_failed_try_again">Try again</string>
+    <!-- Button: closes the dialog and leaves everything as it is. -->
+    <string name="send_withdrawal_failed_close">Close</string>
 </resources>

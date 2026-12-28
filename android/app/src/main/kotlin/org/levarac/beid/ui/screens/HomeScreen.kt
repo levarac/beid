@@ -106,6 +106,11 @@ fun HomeRoute(
     showSimulateSignalLost: Boolean = BuildConfig.DEBUG,
     /** beid#722: stored Sigil rows for the Records tab; `null` draws every record's ring. */
     sigilPresenceStore: SigilPresenceStore? = null,
+    /**
+     * The question about reports that already wait, if the host has one to ask.
+     * The question before a join takes its place, so that there is never more than one.
+     */
+    waitingQuestion: @Composable () -> Unit = {},
 ) {
     val viewModel: EventJoinViewModel = viewModel(factory = EventJoinViewModel.Factory(session, clockPreflight))
     val standbyViewModel: HomeStandbyViewModel =
@@ -180,6 +185,7 @@ fun HomeRoute(
             )
         },
     )
+    if (uiState.asksToSendBeforeJoin) SendBeforeJoinDialog(session, viewModel) else waitingQuestion()
 }
 
 /**

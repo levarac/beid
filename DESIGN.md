@@ -2354,16 +2354,28 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   Records, choose By event and open an event with a saved code to rejoin.
   Neither route needs a duplicate Account row (beid#1102).
 
-  On iOS, **Send observations?** follows a participant's Join action before
-  sensing starts unless this installation already has permission. Both
+  In both apps, **Send observations?** follows a participant's Join action
+  before sensing starts unless this installation already has permission. Both
   **Not now** and dismissal continue the join and leave observations local.
   Keep the send-time prompt for pending data. Name the recipient, the scope
   across events, what becomes public and when, and the limits on deletion.
   Place Learn more and Privacy Policy in the first view. Pin the actions at
   standard sizes. At accessibility sizes keep them in the scrolling content.
-  Allow sending never opts anyone into diagnostics. Keep Send observations
-  as one Account switch. Turning it off stops new sends and receipt checks.
-  A transfer already in flight may arrive. Ask again before enabling it.
+  Keep Send observations as one Account switch. Turning it off stops new
+  sends and receipt checks. A transfer already in flight may arrive. Ask
+  again before enabling it.
+
+  Only Android can hold observations that an earlier version saved under the
+  promise to keep them on the device. **Allow sending** does not include them,
+  and the notice says so when there are any. On a small screen this sentence
+  can push the two links below the first view (beid#1241). While sending is
+  on, the Account row **Send earlier observations** opens a separate question.
+  **Keep on this device** and dismissal change nothing. Only Android shows a
+  dialog when it cannot store that sending was turned off: sending may be on
+  again after a restart. **Try again** repeats the change, and **Close**
+  leaves it.
+
+  On iOS, **Allow sending** never opts anyone into diagnostics.
   The separate Share diagnostics row shows its state and opens the same
   disclosure and switch from the join prompt and Account. Hide new opt-ins
   until the receiver is available. Preserve the ability to turn sharing off.

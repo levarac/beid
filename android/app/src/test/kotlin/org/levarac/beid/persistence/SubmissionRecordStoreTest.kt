@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 
-/** The send time of an accepted report (beid#1138). */
+/** The send time of an accepted report (beid#1138) and the build that opened a window (beid#951). */
 class SubmissionRecordStoreTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -76,6 +76,34 @@ class SubmissionRecordStoreTest {
 
         assertEquals(waitingRecord, store.recordFor("window-1"))
         assertEquals(waitingRecord, SubmissionRecordStore(file).recordFor("window-1"))
+    }
+
+    @Test
+    fun theMarkOfTheOpeningBuildSurvivesReopening() {
+        SubmissionRecordStore(file).add(waitingRecord.copy(openedByAskingBuild = true))
+        assertTrue("\"openedByAskingBuild\":true" in file.readText())
+        assertEquals(waitingRecord.copy(openedByAskingBuild = true), SubmissionRecordStore(file).recordFor("window-1"))
+
+        // As an earlier build wrote it.
+        file.writeText(file.readText().replace(",\"openedByAskingBuild\":true", ""))
+        assertEquals(false, SubmissionRecordStore(file).recordFor("window-1")?.openedByAskingBuild)
+    }
+
+    /** Signing may replace what the opening wrote, but not which build opened the window. */
+    @Test
+    fun replacingARecordKeepsTheMarkOfTheOpeningBuild() {
+        val replacement = waitingRecord.copy(eventDefinitionDigestHex = "33")
+        for (opened in listOf(false, true)) {
+            file.delete()
+            val store = SubmissionRecordStore(file)
+            store.add(waitingRecord.copy(openedByAskingBuild = opened))
+            assertTrue(store.replaceBeforeSigning(replacement.copy(openedByAskingBuild = !opened)))
+            assertEquals(replacement.copy(openedByAskingBuild = opened), SubmissionRecordStore(file).recordFor("window-1"))
+        }
+        file.delete()
+        val store = SubmissionRecordStore(file)
+        assertTrue(store.replaceBeforeSigning(replacement.copy(openedByAskingBuild = true)))
+        assertEquals(replacement, store.recordFor("window-1"), "without a record nothing shows who opened it")
     }
 
     private val waitingRecord = SubmissionRecord(
