@@ -27,8 +27,7 @@ import org.levarac.beid.ui.theme.BeidTheme
 /**
  * Glyph + title + optional subtitle, centered — ports iOS's `BeidHeroHeader`
  * (`ios/Beid/DesignSystem.swift`), the header of the state screens
- * (Bluetooth denied through [BeidStateScreen]; the scan flow's found,
- * recording and signal-lost states).
+ * (Bluetooth denied through [BeidStateScreen]).
  *
  * `icon` is nullable (beid#338 illustration correction) — a caller passing
  * `contentSlot` (e.g. [WelcomeMarkGlyph]) needs no

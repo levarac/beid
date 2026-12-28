@@ -10,12 +10,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
+import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.sensing.ScanSessionMetrics
@@ -47,6 +49,18 @@ sealed class EventJoinFieldError {
 /** Identity held by 05e while the live session continues sensing. */
 data class ScanStopConfirmation(val proofId: UUID, val event: ScanEventSession)
 
+/**
+ * What the live Sensing panel shows of the running session besides its phase and
+ * its radar. [evaluateMetrics] replays every observation of the session, so only
+ * the panel calls it, off the main thread and at most once per second.
+ */
+data class LiveSession(
+    val record: LiveRecordStatus = LiveRecordStatus(),
+    val evaluateMetrics: () -> ScanSessionMetrics = noMetrics,
+)
+
+private val noMetrics = { ScanSessionMetrics() }
+
 /** Everything [org.levarac.beid.ui.screens.EventJoinScreen] needs to render, combined into one flow. */
 data class EventJoinScreenState(
     val eventCode: String = "",
@@ -66,6 +80,7 @@ data class EventJoinScreenState(
     val clockPreflight: ClockPreflightState? = null,
     val stopConfirmation: ScanStopConfirmation? = null,
     val scanSessionMetrics: ScanSessionMetrics = ScanSessionMetrics(),
+    val liveSession: LiveSession = LiveSession(),
     /** See [EventJoinSession.scanStopResult]. */
     val scanStopResult: ScanStopResult? = null,
     /** Whether the stop screen for [scanStopResult] is still up. Always changes in one step with it. */
@@ -96,6 +111,7 @@ class EventJoinViewModel(
         EventJoinScreenState(
             sessionState = session.state.value,
             recordingCeremonyShown = session.recordingCeremonyShown,
+            liveSession = LiveSession(session.liveRecordStatus.value, session.scanSessionMetrics.value),
             // An older result is known, but its stop screen has had its turn.
             scanStopResult = session.scanStopResult.value,
         ),
@@ -133,6 +149,11 @@ class EventJoinViewModel(
                     stopMetricsJob?.cancel()
                     stopMetricsJob = null
                 }
+            }
+        }
+        viewModelScope.launch {
+            combine(session.liveRecordStatus, session.scanSessionMetrics, ::LiveSession).collect { live ->
+                _uiState.update { it.copy(liveSession = live) }
             }
         }
         viewModelScope.launch {

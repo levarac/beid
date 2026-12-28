@@ -20,6 +20,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -118,10 +119,12 @@ fun NowContent(
         )
         return
     }
+    // Its own scroll state for a session, so that the panel and Now each start at their top.
+    val scrollState = key(state.sessionState is EventJoinUiState.Sensing) { rememberScrollState() }
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = BeidSpacing.pageMargin)
             .padding(top = BeidSpacing.s, bottom = BeidSpacing.l)
             .testTag(NowScreenTestTags.ROOT),
@@ -134,8 +137,7 @@ fun NowContent(
             }
             ScanFlowScreen(
                 phase = sessionState.phase,
-                showEntranceCeremony = showEntranceCeremony,
-                onCeremonyFinished = onCeremonyFinished,
+                liveSession = state.liveSession,
                 showSimulateSignalLost = showSimulateSignalLost,
                 onSimulateSignalLost = onSimulateSignalLost,
                 onResumeSensing = onResumeSensing,

@@ -1202,7 +1202,7 @@ class EventJoinCoordinator internal constructor(
         val detected = accounting.distinctDeviceCount
         _scanSessionMetrics.value = {
             val aggregate = aggregateSnapshot()
-            ScanSessionMetrics(since, aggregate.mutualDeviceCount, detected, aggregate.windowCount)
+            ScanSessionMetrics(since, aggregate.mutualDeviceCount, detected, aggregate.windowCount, aggregate)
         }
 
         val session = when (val phase = scanPhase) {

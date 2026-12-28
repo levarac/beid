@@ -72,7 +72,7 @@ import org.levarac.beid.ui.theme.BeidTheme
 object EventJoinScreenTestTags {
     const val SUBMIT_BUTTON = "event_join_submit_button"
     const val FIELD_ERROR = "event_join_field_error"
-    const val PHASE_STATUS_PILL = "event_join_phase_status_pill"
+    const val PHASE_STATUS = "event_join_phase_status"
     const val PEERS_VERIFIED_ROW = "event_join_peers_verified_row"
     const val RESUME_BUTTON = "event_join_resume_button"
     const val SIMULATE_SIGNAL_LOST_BUTTON = "event_join_simulate_signal_lost_button"
@@ -181,12 +181,8 @@ fun EventJoinScreen(
  * above stays visible in every state. Account does not own session
  * finalization; the confirmed Close/Stop action stays in the sensing chrome.
  *
- * [showEntranceCeremony]/[onCeremonyFinished] default to "skip the
- * ceremony" — read-only scenario/demo playback has no coordinator-backed
- * [EventJoinSession.recordingCeremonyShown] to seed from, and a scripted
- * frame sequence flashing a 2-second ceremony mid-demo would fight the
- * scenario's own frame-advance timing, so demo playback always renders
- * [RecordingScreen]'s steady state directly.
+ * [showEntranceCeremony]/[onCeremonyFinished] have no effect: the live panel
+ * has no entrance ceremony.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

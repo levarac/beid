@@ -248,16 +248,12 @@ class SigilWiringTest {
         assertNoPeerIdShown(peers.map { it.displayId })
     }
 
-    /**
-     * iOS: min(radarField, width - pageMargin). At 320dp the Now column is
-     * 272dp wide (two 24dp margins), the screen less one margin is 296dp, and
-     * the radar overflows the column by half a margin each side, as on iOS.
-     */
+    /** On a screen 320dp wide the panel's content is exactly 240dp: two margins of 24dp, two paddings of 16dp. */
     @Test
-    fun theRadarFitsTheScreenWidthLessOneMargin() {
+    fun theCompactRadarFitsTheNarrowestPhone() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.EventFound(event)))
         launch(session)
-        node(SensingRadar.TEST_TAG).assertWidthIsEqualTo(296.dp)
+        node(SensingRadar.TEST_TAG).assertWidthIsEqualTo(240.dp)
     }
 
     @Test
@@ -324,11 +320,9 @@ class SigilWiringTest {
     }
 
     @Test
-    fun noRadarBeforeAnEventIsFoundOrOutsideASession() {
-        val sensing = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing))
-        sensing.emitRadarPeers(peers)
-        launch(sensing)
-        node(SensingRadar.TEST_TAG).assertDoesNotExist()
+    fun theRadarIsAlreadyThereWhileWaitingForTheFirstDevice() {
+        launch(FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing)))
+        assertEquals("0 devices heard in the last 5 minutes", node(SensingRadar.TEST_TAG).description())
     }
 
     @Test

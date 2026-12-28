@@ -198,6 +198,10 @@ class EventJoinCoordinatorRegistryGateTest {
         val metrics = coordinator.scanSessionMetrics.value()
         assertEquals(2, metrics.detectedDeviceCount)
         assertEquals(java.time.Instant.ofEpochMilli(64_800_999L), metrics.firstSightingAt)
+        val window = metrics.aggregate!!.windowAt(0)!!
+        assertEquals(1, metrics.aggregate!!.windowCount)
+        assertEquals(1L, window.windowIndex)
+        assertEquals(2, window.peerCount)
     }
 
     /** The typed code routes the lookup; only the verified canonical ID reaches Barnard. */

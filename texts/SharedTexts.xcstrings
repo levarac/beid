@@ -169,6 +169,138 @@
         }
       }
     },
+    "scan_panel_can_stop" : {
+      "comment" : "Below the live sensing panel once the Record of this session is stored. Stopping is fine; more devices heard are added.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can stop or keep sensing."
+          }
+        }
+      }
+    },
+    "scan_panel_devices_heard" : {
+      "comment" : "Label below the number of nearby devices that this device has heard in this session. Not a mutual count.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DEVICES HEARD"
+          }
+        }
+      }
+    },
+    "scan_panel_elapsed" : {
+      "comment" : "Label below the time since the first device was heard.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ELAPSED"
+          }
+        }
+      }
+    },
+    "scan_panel_keep_open" : {
+      "comment" : "Instruction below the live sensing panel while sensing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep the app open nearby to help devices observe each other and keep signed records."
+          }
+        }
+      }
+    },
+    "scan_panel_record_created" : {
+      "comment" : "In the live sensing panel, once the Record of this session is stored on the device. It never changes with the number of devices.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RECORD CREATED · ANYTHING MORE ADDS TO IT"
+          }
+        }
+      }
+    },
+    "scan_panel_sensing" : {
+      "comment" : "State at the top of the live sensing panel, beside a green dot: this device is sensing now.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sensing"
+          }
+        }
+      }
+    },
+    "scan_panel_signal_lost" : {
+      "comment" : "State at the top of the live sensing panel, beside an amber dot: the connection to the event is lost.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signal lost"
+          }
+        }
+      }
+    },
+    "scan_panel_signal_lost_message" : {
+      "comment" : "Below the live sensing panel when the connection to the event is lost. The placeholder is the name of the event, or its code when it has no name. The last words refer to the button Try again.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "beid lost the connection to %@. Move closer, then try again."
+          }
+        }
+      }
+    },
+    "scan_panel_since" : {
+      "comment" : "Line under the event name while sensing. The placeholder is the clock time at which the first device was heard.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Since %@"
+          }
+        }
+      }
+    },
+    "scan_panel_try_again" : {
+      "comment" : "Button after a lost signal: goes on with the same session. It does not start a new one.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try again"
+          }
+        }
+      }
+    },
+    "scan_panel_waiting" : {
+      "comment" : "State caption after joining an event while no other phone has been heard yet.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LOOKING FOR PEERS · STAY NEARBY"
+          }
+        }
+      }
+    },
     "scan_sensing_heading" : {
       "comment" : "Heading after the participant has joined an event and before the app has heard another device there.",
       "extractionState" : "manual",
@@ -393,6 +525,42 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Send observations?"
+          }
+        }
+      }
+    },
+    "sensing_window_bars_accessibility_live" : {
+      "comment" : "Screen reader summary of the bar chart for the last five-minute intervals, while sensing. The placeholder is a list of numbers, one for each interval, oldest first.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devices heard in each five-minute interval, oldest first: %@. The last number is the current interval."
+          }
+        }
+      }
+    },
+    "sensing_window_bars_accessibility_start" : {
+      "comment" : "Added to the screen reader summary of the bar chart for the last five-minute intervals. The placeholder is the clock time shown below the oldest bar.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The chart starts at %@."
+          }
+        }
+      }
+    },
+    "sensing_window_bars_now" : {
+      "comment" : "Below the newest bar of the chart while sensing: this bar is the current five-minute interval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NOW"
           }
         }
       }
