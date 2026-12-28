@@ -38,7 +38,6 @@ import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.flow.first
 import org.levarac.beid.BuildConfig
 import org.levarac.beid.R
-import org.levarac.beid.navigation.isAtRest
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.ScanStopResult
@@ -72,6 +71,7 @@ fun SensingDetailsRoute(
     viewModel: EventJoinViewModel,
     session: EventJoinSession,
     onClose: () -> Unit,
+    onOpenEventCodeEntry: () -> Unit,
     showSimulateSignalLost: Boolean = BuildConfig.DEBUG,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -102,12 +102,11 @@ fun SensingDetailsRoute(
     BackHandler(enabled = uiState.stopScreenPresented, onBack = finishStopScreen)
 
     val sessionState = uiState.sessionState
-    val refused = sessionState.isAtRest() && sessionState != EventJoinUiState.Idle
     SensingDetailsPage(
         title = when {
             stopScreen is ScanStopResult.Sealed -> stringResource(R.string.sensing_saved_title)
             stopScreen is ScanStopResult.NoRecordSaved -> stringResource(R.string.sensing_not_saved_title)
-            refused -> stringResource(R.string.sensing_details_cannot_join_title)
+            sessionState.isRefusedJoin() -> stringResource(R.string.sensing_details_cannot_join_title)
             else -> stringResource(R.string.sensing_details_title)
         },
         onBack = if (uiState.stopScreenPresented) finishStopScreen else onClose,
@@ -124,6 +123,7 @@ fun SensingDetailsRoute(
             is ScanStopResult.Stopped, null -> SensingDetailsContent(
                 state = uiState,
                 onOpenSettings = viewModel::openAppSettings,
+                onOpenEventCodeEntry = onOpenEventCodeEntry,
                 onSimulateSignalLost = viewModel::simulateSignalLost,
                 onResumeSensing = viewModel::resumeSensing,
                 showSimulateSignalLost = showSimulateSignalLost,
@@ -198,6 +198,7 @@ internal fun SensingDetailsContent(
     onSimulateSignalLost: () -> Unit,
     onResumeSensing: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenEventCodeEntry: () -> Unit = {},
     showSimulateSignalLost: Boolean = false,
     onKeepSensing: () -> Unit = {},
     onConfirmStopSensing: () -> Unit = {},
@@ -207,6 +208,10 @@ internal fun SensingDetailsContent(
     radarPeerLastHeardAtMillis: (String) -> Long? = { null },
 ) {
     state.stopConfirmation?.let { StopSensingQuestion(it, onStop = onConfirmStopSensing, onCancel = onKeepSensing) }
+    if (state.sessionState.isRefusedJoin()) {
+        CantJoinScreen(state.sessionState, state.refusedEventName, onOpenSettings, onOpenEventCodeEntry, modifier)
+        return
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -216,9 +221,7 @@ internal fun SensingDetailsContent(
         verticalArrangement = Arrangement.spacedBy(BeidSpacing.l),
     ) {
         val sessionState = state.sessionState
-        if (sessionState.isAtRest()) {
-            EventJoinRefusal(sessionState, onOpenSettings)
-        } else if (sessionState !is EventJoinUiState.Sensing) {
+        if (sessionState !is EventJoinUiState.Sensing) {
             JoinInProgressScreen(sessionState)
         } else {
             ScanFlowScreen(
@@ -234,10 +237,10 @@ internal fun SensingDetailsContent(
     }
 }
 
-/** Why the last join was refused, with Open Settings for a denied permission. Nothing in any other state. */
+/** Now's short form of [CantJoinScreen]: the message, with Open Settings for a missing permission. Nothing in any other state. */
 @Composable
 internal fun EventJoinRefusal(sessionState: EventJoinUiState, onOpenSettings: () -> Unit) {
-    if (sessionState == EventJoinUiState.Idle || !sessionState.isAtRest()) return
+    if (!sessionState.isRefusedJoin()) return
     val reason = eventJoinStatusText(sessionState) ?: return
     Text(
         text = reason,
@@ -248,13 +251,14 @@ internal fun EventJoinRefusal(sessionState: EventJoinUiState, onOpenSettings: ()
             liveRegion = LiveRegionMode.Polite
         },
     )
-    if (sessionState == EventJoinUiState.PermissionDenied) {
-        BeidPrimaryButton(
-            text = stringResource(R.string.event_join_open_settings),
-            containerColor = BeidTheme.colors.actionPrimary,
-            contentColor = BeidTheme.colors.labelOnActionPrimary,
-            onClick = onOpenSettings,
-            modifier = Modifier.testTag(EventJoinScreenTestTags.SUBMIT_BUTTON),
-        )
-    }
+    if (sessionState == EventJoinUiState.PermissionDenied) OpenSettingsButton(onOpenSettings)
 }
+
+@Composable
+internal fun OpenSettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) = BeidPrimaryButton(
+    text = stringResource(R.string.event_join_open_settings),
+    containerColor = BeidTheme.colors.actionPrimary,
+    contentColor = BeidTheme.colors.labelOnActionPrimary,
+    onClick = onClick,
+    modifier = modifier.testTag(EventJoinScreenTestTags.SUBMIT_BUTTON),
+)

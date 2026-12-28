@@ -234,7 +234,9 @@ private const val STACKED_METRICS_FONT_SCALE = 1.5f
 internal fun NowStateMetricGroup(metrics: NowStateMetrics, style: NowStateCardStyle) {
     val shown = listOfNotNull(
         metrics.recentDevices?.let { Triple("recent", it.toString(), R.string.now_state_metric_recent) },
-        metrics.totalDevices?.let { Triple("total", it.toString(), R.string.now_state_metric_total) },
+        metrics.totalDevices?.let {
+            Triple("total", it.toString(), if (it == 1) R.string.now_state_metric_total_one else R.string.now_state_metric_total)
+        },
         Triple("elapsed", formatElapsed(metrics.elapsedSeconds), R.string.now_state_metric_elapsed),
     )
     val alwaysStacks = LocalDensity.current.fontScale >= STACKED_METRICS_FONT_SCALE

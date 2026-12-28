@@ -97,7 +97,6 @@
     <!-- Card body line: the lookup succeeded and answered that this event is unknown to the registry. The app keeps checking in case it is registered while the beacon is still nearby. -->
     <string name="event_join_verification_not_registered">This event is not registered. Still checking.</string>
 
-    <string name="event_join_peers_verified_label">Devices heard</string>
     <!-- Debug builds only (beid#651): manual trigger that pauses recording as if the event signal were lost. -->
     <string name="event_join_simulate_signal_lost">Simulate signal lost</string>
 
@@ -155,7 +154,10 @@
 
     <!-- Record detail screen (beid#122), reached by tapping a Records row. Own per-row vocabulary — never reuses records_signature_status_* (the list's derived-pill vocabulary) and never claims "Verified" (beid#144 is unowned; beid#240). -->
     <!-- Metric row label paired with a device count. "Devices", not people: distinct nearby devices heard during the event, each counted once however long it stayed. Does not imply mutual/reciprocal confirmation. -->
-    <string name="record_detail_devices_sensed_label">Devices heard</string>
+    <plurals name="record_devices_heard_label">
+        <item quantity="one">Device heard</item>
+        <item quantity="other">Devices heard</item>
+    </plurals>
     <!-- Independent row label: whether an owner-key self-proof has been recorded for this proof (device-signed, presence-based — see ProofRecord.hasSelfProof). Not a claim of third-party verification. -->
     <string name="record_detail_self_proof_label">Device signature</string>
     <!-- Independent row label: whether two devices have confirmed they mutually sensed each other for this proof. Always shows record_detail_not_yet_available — on-device mutual/reciprocal confirmation is structurally unmeasurable today, not merely uncaptured (beid#222). -->

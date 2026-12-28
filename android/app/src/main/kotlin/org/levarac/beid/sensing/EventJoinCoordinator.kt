@@ -1190,12 +1190,7 @@ class EventJoinCoordinator internal constructor(
         normalizedDisplayIdOrNull(detectedDisplayId)?.let { radarLastHeard.remember(it, observedAtMillis) }
         publishRadarPeers()
         val aggregateSnapshot = aggregationRuntime.snapshotAggregate()
-        val since = firstSightingAt
-        val detected = accounting.distinctDeviceCount
-        _scanSessionMetrics.value = {
-            val aggregate = aggregateSnapshot()
-            ScanSessionMetrics(since, detected, aggregate.windowCount, aggregate)
-        }
+        _scanSessionMetrics.value = { ScanSessionMetrics(aggregateSnapshot()) }
 
         val session = when (val phase = scanPhase) {
             is ScanPhase.EventFound -> phase.session

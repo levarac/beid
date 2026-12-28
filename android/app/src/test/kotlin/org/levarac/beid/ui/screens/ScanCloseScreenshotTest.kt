@@ -2,6 +2,7 @@ package org.levarac.beid.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.view.View.MeasureSpec
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.ComposeView
@@ -45,6 +46,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 
+/** The platform's `config_prefDialogWidth` on a phone in portrait. */
+private const val DIALOG_PREFERRED_WIDTH_DP = 320
+
 /** Opt-in review renders of the end of a session, with the same contract as [RecordsHomeScreenshotTest]. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "en-rUS-w360dp-h800dp-xhdpi")
@@ -73,7 +77,7 @@ class ScanCloseScreenshotTest {
         listOf(2, 5, 9, 12, 7, 3).forEachIndexed { offset, count ->
             repeat(count) { addAggregationObservation(input, start.epochSecond / 300 + offset, "peer-$it", null, false) }
         }
-        return ScanSessionMetrics(start, 12, 6, aggregateObservationsForSession(input, windowsPerBand = 1))
+        return ScanSessionMetrics(aggregate = aggregateObservationsForSession(input, windowsPerBand = 1))
     }
 
     private fun sigil() = createSigilInput(6).also { input ->
@@ -109,7 +113,7 @@ class ScanCloseScreenshotTest {
             view.setContent {
                 val density = LocalDensity.current.density
                 CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) {
-                    BeidAppTheme { SensingDetailsRoute(model, session, onClose = {}) }
+                    BeidAppTheme { SensingDetailsRoute(model, session, onClose = {}, onOpenEventCodeEntry = {}) }
                 }
             }
         }
@@ -128,6 +132,13 @@ class ScanCloseScreenshotTest {
                 view.draw(canvas)
                 if (dialog) {
                     val window = checkNotNull(ShadowDialog.getLatestDialog().window).decorView
+                    // Android first offers a dialog its preferred width; Robolectric gives it the whole screen.
+                    val preferred = (DIALOG_PREFERRED_WIDTH_DP * view.resources.displayMetrics.density).toInt()
+                    window.measure(
+                        MeasureSpec.makeMeasureSpec(minOf(preferred, view.width), MeasureSpec.AT_MOST),
+                        MeasureSpec.makeMeasureSpec(view.height, MeasureSpec.AT_MOST),
+                    )
+                    window.layout(0, 0, window.measuredWidth, window.measuredHeight)
                     canvas.drawColor(0x99000000.toInt())
                     canvas.translate((view.width - window.width) / 2f, (view.height - window.height) / 2f)
                     window.draw(canvas)

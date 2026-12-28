@@ -80,10 +80,7 @@ enum class NearbyEventCardVerification {
 }
 
 data class ScanSessionMetrics(
-    val firstSightingAt: Instant? = null,
-    val detectedDeviceCount: Int = 0,
-    val windowCount: Int = 0,
-    /** What the counts come from, for the window bars. `null` before the first evaluation. */
+    /** The windows of the session, for the window bars. `null` before the first evaluation. */
     val aggregate: SessionAggregate? = null,
 )
 
@@ -191,7 +188,7 @@ interface EventJoinSession {
     /**
      * beid#722: the in-progress record's Sigil, or `null` before a Proof
      * exists or when shared cannot build one. Main thread only. Its window
-     * count is [ScanSessionMetrics.windowCount] of the same session.
+     * count is that of [ScanSessionMetrics.aggregate] of the same session.
      */
     fun liveSigilInput(): SigilInput? = null
 

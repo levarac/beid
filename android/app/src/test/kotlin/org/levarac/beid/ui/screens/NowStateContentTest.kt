@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -324,6 +325,18 @@ class NowStateContentTest {
         )
         tap("Sensing details")
         assertEquals(listOf("details"), actions)
+    }
+
+    /** iOS `SensingMetric.devicesHeard(_:total:)`: singular for exactly one. */
+    @Test
+    fun onlyASingleDeviceIsCountedInTheSingular() {
+        var total by mutableStateOf(0)
+        show { SampleLive(NowStateKind.RECORDING, {}, metrics = NowStateMetrics(recentDevices = 1, totalDevices = total, elapsedSeconds = 0)) }
+        for ((count, label) in listOf(0 to "TOTAL DEVICES HEARD", 1 to "TOTAL DEVICE HEARD", 2 to "TOTAL DEVICES HEARD")) {
+            total = count
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithText(label).assertExists()
+        }
     }
 
     @Test

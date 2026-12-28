@@ -147,7 +147,7 @@ class RecordSavedScreenTest {
     @Test fun aSingleDetectionLastsNoTime() {
         show(first = "2026-12-23T09:41:10Z", last = "2026-12-23T09:41:10Z", devices = 1)
         assertEquals("Record saved · 9:41 AM – 9:41 AM", allTexts()[1])
-        assertEquals(listOf("1", "DEVICES HEARD", "0:00", "ELAPSED"), allTexts().subList(2, 6))
+        assertEquals(listOf("1", "DEVICE HEARD", "0:00", "ELAPSED"), allTexts().subList(2, 6))
     }
 
     @Test fun unknownTimesAreLeftOut() {
@@ -159,6 +159,11 @@ class RecordSavedScreenTest {
             spokenBars(),
         )
         assertEquals(listOf("9:25 AM", "END"), barLabels())
+    }
+
+    @Test fun aSingleDeviceAloneIsCountedInTheSingular() {
+        show(first = null, last = null, devices = 1)
+        assertEquals(listOf("1", "DEVICE HEARD"), allTexts().subList(2, 4))
     }
 
     @Test fun theNewestBarIsLabelledWithTheLastDetection() {
