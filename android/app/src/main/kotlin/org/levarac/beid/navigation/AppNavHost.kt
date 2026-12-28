@@ -39,7 +39,6 @@ import org.levarac.beid.sensing.HomeBluetoothStatus
 import org.levarac.beid.sensing.LocalHomeBluetoothStatus
 import org.levarac.beid.sensing.bluetoothRouteFor
 import org.levarac.beid.sensing.EventJoinSession
-import org.levarac.beid.sensing.WalletConnectorState
 import org.levarac.beid.ui.screens.AboutSensingRoute
 import org.levarac.beid.ui.screens.AccountRoute
 import org.levarac.beid.ui.screens.BluetoothDeniedScreen
@@ -77,9 +76,6 @@ fun AppNavHost(
     proofRecordStore: ProofRecordStore,
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore? = null,
     sigilPresenceStore: SigilPresenceStore? = null,
-    // Unread since Account dropped its wallet reference (owner decision
-    // 2026-12-23, iOS d1ef71a9); kept because MainActivity passes it.
-    walletState: WalletConnectorState = WalletConnectorState.Idle,
     /** Home's clock check, created when Home is shown. Tests pass one that needs no network. */
     clockPreflight: @Composable () -> ClockPreflightController = { rememberOperatorClockPreflight() },
 ) {

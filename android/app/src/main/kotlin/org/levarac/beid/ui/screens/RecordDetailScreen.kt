@@ -51,7 +51,6 @@ import org.levarac.beid.ui.theme.BeidTheme
  */
 object RecordDetailScreenTestTags {
     const val SELF_PROOF_VALUE = "record_detail_self_proof_value"
-    const val BINDING_VALUE = "record_detail_binding_value"
     const val MUTUAL_CONFIRMATION_VALUE = "record_detail_mutual_confirmation_value"
     const val TIME_BAND_BUILDUP_VALUE = "record_detail_time_band_buildup_value"
     const val SIGIL = "record_detail_sigil"
@@ -65,26 +64,27 @@ object RecordDetailScreenTestTags {
  * multi-screen-to-one-screen collapse this codebase already applies for
  * `EventJoinScreen` (see AGENTS.md's current-state paragraph).
  *
- * Renders five **independent** rows/sections — never merged into one derived
+ * Renders four **independent** rows/sections — never merged into one derived
  * badge or score (iOS's own `TransparencyView` sets this precedent: five
  * independent rows with no composite, because a composite would imply a
  * confidence its missing parts don't justify):
  * 1. Devices heard — real data, [ProofRecord.peersVerified].
  * 2. Self-proof — real data, [ProofRecord.hasSelfProof] presence.
- * 3. Owner-key binding — real data, [ProofRecord.hasBinding] presence.
- * 4. Mutual confirmation — unconditionally "Not yet available": parity with
+ * 3. Mutual confirmation — unconditionally "Not yet available": parity with
  *    iOS's `ParticipationSummaryView.mutualCountUnavailableText`, which is
  *    also unconditional (verified against `ParticipationSummaryView.swift`'s
  *    `headlineRow` — on-device mutual/reciprocal confirmation is
  *    structurally unmeasurable, not merely uncaptured; beid#222 rejected a
  *    measured-looking zero here as misinformation).
- * 5. Time-band buildup — unconditionally "Not yet available" today: Android
+ * 4. Time-band buildup — unconditionally "Not yet available" today: Android
  *    has no aggregation producer (see the render call site below for why,
  *    and beid#327, its tracked owner).
  *
+ * A stored wallet binding ([ProofRecord.hasBinding]) is not shown, as on iOS.
+ *
  * Never displays "Verified" anywhere (beid#144 is unowned; beid#240 already
  * had to remove an unbacked "Verified" claim from this product twice) — rows
- * 2-5 use only "Recorded"/"Not yet available", presence-based, matching
+ * 2-4 use only "Recorded"/"Not yet available", presence-based, matching
  * #121's `RecordsScreen` vocabulary decision (never a ported
  * `ProofSignatureState`).
  */
@@ -142,11 +142,6 @@ fun RecordDetailScreen(
                     label = stringResource(R.string.record_detail_self_proof_label),
                     isAvailable = record.hasSelfProof,
                     valueModifier = Modifier.testTag(RecordDetailScreenTestTags.SELF_PROOF_VALUE),
-                )
-                AvailabilityRow(
-                    label = stringResource(R.string.record_detail_binding_label),
-                    isAvailable = record.hasBinding,
-                    valueModifier = Modifier.testTag(RecordDetailScreenTestTags.BINDING_VALUE),
                 )
                 AvailabilityRow(
                     label = stringResource(R.string.record_detail_mutual_confirmation_label),

@@ -23,16 +23,12 @@ import org.levarac.beid.scenario.AndroidScenarioSurface
 import org.levarac.beid.scenario.playback
 import org.levarac.beid.scenario.selectAndroidDataSource
 import org.levarac.beid.sensing.EventJoinCoordinator
-import org.levarac.beid.sensing.MetaMaskWalletConnector
-import org.levarac.beid.sensing.WalletBindingFlow
-import org.levarac.beid.sensing.EventBindingState
 import org.levarac.beid.sensing.ProofRecordingBridge
 import org.levarac.beid.sensing.EventJoinSessionViewModel
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.ui.screens.EventJoinContent
 import org.levarac.beid.ui.screens.RecordsScreen
 import org.levarac.beid.ui.theme.BeidAppTheme
-import org.levarac.beid.ui.wallet.WalletBindingFailureDialog
 import org.levarac.parallax.registry.RegistryClient
 
 /**
@@ -85,7 +81,6 @@ open class MainActivity : ComponentActivity() {
     }
 
     private var registryClient: RegistryClient? = null
-    private var walletBindingFlow: WalletBindingFlow? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,33 +102,18 @@ open class MainActivity : ComponentActivity() {
         val coordinator = sessionOwner.coordinator
         coordinator.attachActivity(this)
         eventJoinCoordinator = coordinator
-        val walletConnector = MetaMaskWalletConnector(this)
-        walletBindingFlow = WalletBindingFlow(coordinator, walletConnector)
 
         val proofRecordStore = sessionOwner.proofRecordStore
 
         setContent {
             BeidAppTheme {
                 KeepScreenOnWhileSensing(coordinator.state)
-                val walletState by walletConnector.state.collectAsState()
-                val bindingState by coordinator.bindingStateFlow.collectAsState()
                 AppNavHost(
                     session = coordinator,
                     proofRecordStore = proofRecordStore,
                     sessionAggregateSnapshotStore = coordinator.sessionAggregateSnapshotStore,
                     sigilPresenceStore = coordinator.sigilPresenceStore,
-                    walletState = walletState,
                 )
-                (bindingState as? EventBindingState.Failed)?.let { failed ->
-                    WalletBindingFailureDialog(
-                        failure = failed.failure,
-                        onRetry = {
-                            coordinator.declineBinding()
-                            walletBindingFlow?.start()
-                        },
-                        onClose = coordinator::declineBinding,
-                    )
-                }
             }
         }
     }
@@ -189,9 +169,6 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        walletBindingFlow?.detach()
-        walletBindingFlow = null
-        eventJoinCoordinator?.onBindingAttemptInvalidated = null
         eventJoinCoordinator?.detachActivity()
         registryClient?.close()
         // ComponentActivity retains the ViewModelStore for a configuration change;

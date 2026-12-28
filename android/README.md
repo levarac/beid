@@ -184,12 +184,15 @@ bridge. Configuration changes retain that owner, proof identity and running radi
 `onCleared` disposes the coordinator on a real finish. Explicit leave still ends the
 recording, and process death still uses durable checkpoint recovery (beid#742).
 The owner is constructed with the Application, never an Activity. Each new
-`MainActivity` attaches itself as Barnard's permission host and constructs its own
-wallet binding flow and Compose subscriptions. Destruction cancels that wallet flow,
-removes its coordinator callback and clears Barnard's Activity reference without
-stopping sensing. `onRequestPermissionsResult` on the new Activity is forwarded to
-the same retained engine. The permission UI callback is rebound by the new Compose
-root; a result arriving before that attachment is delivered once it reattaches.
+`MainActivity` attaches itself as Barnard's permission host and sets up its own
+Compose subscriptions. Destruction clears Barnard's Activity reference without
+stopping sensing. Nothing in the app creates the wallet connector or its binding flow
+(`sensing/WalletConnector.kt`). That code is kept for 2.0, but it cannot open the
+MetaMask app until the MetaMask SDK's entries, which `AndroidManifest.xml` removes, are
+back in the manifest. `onRequestPermissionsResult` on the new Activity is
+forwarded to the same retained engine. The permission UI callback is rebound by the
+new Compose root; a result arriving before that attachment is delivered once it
+reattaches.
 This is an Android lifecycle fix; iOS is intentionally
 untouched. It does not provide a foreground service or background recording guarantee.
 

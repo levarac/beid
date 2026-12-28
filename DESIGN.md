@@ -1818,9 +1818,10 @@ and deliberately omitted empty sections are not empty-state layouts.
   and carries **no string** — the caller supplies `label` via
   `stringResource`. This keeps English wording out of the Kotlin
   enum. See §15 for the current rule. `Neutral`/`Sealed` are
-  Android-only tones added for `RecordsScreen`'s three-state signature
-  pill (beid#121) — Android added tones iOS's `State` enum doesn't have,
-  not the reverse.]**
+  Android-only tones that iOS's `State` enum doesn't have.
+  `RecordsScreen`'s two-state signature pill (beid#121) uses `Neutral`
+  and `Active`; `TodaySummaryScreen` uses `Sealed` for reports the
+  operator has received.]**
 - Required tokens: `DS.Space.m` (horizontal padding), `DS.Space.s`
   (vertical padding and the dot-label gap), `DS.Size.statusDot`,
   `DS.Radius.pill` (via `beidSurface`), `DS.Font.supporting`,
@@ -1991,7 +1992,7 @@ and deliberately omitted empty sections are not empty-state layouts.
 > "Verified" status. `RecordDetailScreen.kt`'s
 > own kdoc cites beid#222 rejecting "a measured-looking zero" and beid#240
 > having already forced the removal of an unbacked "Verified" claim twice,
-> and states its five rows use only "Recorded"/"Not yet available" instead.
+> and states its four rows use only "Recorded"/"Not yet available" instead.
 > Do not add an unconditional status to Android. `DS.Artwork.proofCardGradient`/
 > `DS.Size.itemDetailArtwork` also have no Android counterpart (§5, §17).
 
@@ -2488,7 +2489,9 @@ decision. Each line names its tracking issue, or says none.
 - The wallet set (the explainer, Account states 10b, 10d and 10e, multiple
   wallets, the binding sheet during recording, the "Bound to wallet" label):
   out until 2.0 by maintainer decision; Account has no wallet rows
-  (`ios/Beid/Views/AccountSheetView.swift:7`). Tracking issues: beid#63,
+  (`ios/Beid/Views/AccountSheetView.swift:7`). Android keeps its wallet
+  connector code, but it cannot open the MetaMask app until the MetaMask SDK's
+  manifest entries return, planned for 2.0. Tracking issues: beid#63,
   beid#197 and dispatch#34 (all milestone v2.0).
 - The unmet screen (N4) and the keep-open screens (05f, 04-3b): the app
   stays on the Now sensing panel until Stop. Only the opening ends on its own
@@ -3207,7 +3210,7 @@ lives in `docs/localization-process.md`.
   "seal", "verify". A record is **collected** or **sealed**, never "minted",
   "dropped", or "claimed". **[Platform-neutral; Android's actual strings
   already comply, e.g. `event_join_button` = "Join event",
-  `records_signature_status_bound`/`records_signature_status_self_proof`
+  `records_signature_status_self_proof`
   (verified `strings.xml`) — no "minted"/"dropped"/"claimed" found.]**
 - FORBIDDEN in user-facing copy: "prove", "proof of presence", "automatically",
   "no codes", "no taps", "NFT", "token", "on-chain", "gas", "mint",
