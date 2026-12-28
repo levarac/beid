@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import kotlin.test.Test
@@ -12,6 +13,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.levarac.beid.persistence.DirectStoreWrites
+import org.levarac.beid.persistence.StoreWriteSerialization
 import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
@@ -876,6 +879,183 @@ class WindowObservationSubmissionDrainTest {
         }
     }
 
+    /** beid#1138: the clock moves on during the registry lookup before the POST, and again until the answer. */
+    @Test
+    fun aFirstPostAnsweredWith201KeepsTheTimeReadJustBeforeIt() {
+        val directory = Files.createTempDirectory("drain-send-time-first").toFile()
+        val server = newStubOperatorServer()
+        val endpoint = server.start()
+        try {
+            val resolver = FakeConfigurationResolver(resolvedConfiguration(endpoint))
+            val (accumulator, drain) = buildSystem(
+                directory = directory,
+                cryptography = vectorCryptography(),
+                submissionConfiguration = null,
+                configurationResolver = resolver,
+                nowEpochMilliseconds = {
+                    when {
+                        server.postCount > 0 -> 1_800_000_009_003L
+                        resolver.callCount > 0 -> 1_800_000_005_002L
+                        else -> 1_800_000_000_001L
+                    }
+                },
+            )
+            closeOneWindow(accumulator)
+            drain.drain()
+
+            assertEquals(1_800_000_005_002L, acceptedRecord(directory).sentAtEpochMilliseconds)
+            assertEquals(0, server.getCount)
+            assertEquals(1, server.postCount)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun aResendAfterReceiptNotFoundKeepsItsOwnTimeAndNotTheTimeOfTheLookup() {
+        val directory = Files.createTempDirectory("drain-send-time-resend").toFile()
+        val server = newStubOperatorServer()
+        val endpoint = server.start()
+        try {
+            val configuration = resolvedConfiguration(endpoint)
+            val (firstAccumulator, _) = buildSystem(directory, vectorCryptography(), configuration)
+            closeOneWindow(firstAccumulator)
+            // The process ends with the report in flight and nothing sent.
+            requireNotNull(firstAccumulator.beginNextSubmissionAttempt(NOW_EPOCH_MILLIS))
+
+            val (secondAccumulator, secondDrain) = buildSystem(
+                directory, vectorCryptography(), configuration,
+                nowEpochMilliseconds = {
+                    when {
+                        server.postCount > 0 -> 1_800_000_009_003L
+                        server.getCount > 0 -> 1_800_000_005_002L
+                        else -> 1_800_000_000_001L
+                    }
+                },
+            )
+            secondAccumulator.recoverAfterRelaunch()
+            secondDrain.resumeAfterRestore()
+
+            assertEquals(1_800_000_005_002L, acceptedRecord(directory).sentAtEpochMilliseconds)
+            assertEquals(1, server.getCount)
+            assertEquals(1, server.postCount)
+        } finally {
+            server.stop()
+        }
+    }
+
+    /** With 200 the operator already had the report, so this POST is not its delivery. */
+    @Test
+    fun aPostAnsweredWith200KeepsTheReceiptWithoutATime() {
+        val directory = Files.createTempDirectory("drain-send-time-200").toFile()
+        val server = newStubOperatorServer().apply { acceptsWithStatus = 200 }
+        val endpoint = server.start()
+        try {
+            val (accumulator, drain) = buildSystem(directory, vectorCryptography(), resolvedConfiguration(endpoint))
+            closeOneWindow(accumulator)
+            drain.drain()
+
+            assertNull(acceptedRecord(directory).sentAtEpochMilliseconds)
+            assertEquals(0, server.getCount)
+            assertEquals(1, server.postCount)
+        } finally {
+            server.stop()
+        }
+    }
+
+    /** The first POST arrives, but its answer is lost. The later lookup finds the receipt. */
+    @Test
+    fun aReceiptFoundByALookupIsKeptWithoutATime() {
+        val directory = Files.createTempDirectory("drain-send-time-lookup").toFile()
+        val server = newStubOperatorServer().apply {
+            unavailable = true
+            storesWhileUnavailable = true
+        }
+        val endpoint = server.start()
+        try {
+            var now = 1_800_000_000_000L
+            val (accumulator, drain) = buildSystem(
+                directory, vectorCryptography(), resolvedConfiguration(endpoint),
+                nowEpochMilliseconds = { now },
+            )
+            closeOneWindow(accumulator)
+            drain.drain()
+            waitUntil { ledgerFile(directory).readText().contains("\tretryable_failed\t1800000030000\t") }
+
+            server.unavailable = false
+            now = 1_800_000_030_000L
+            drain.drain()
+
+            assertNull(acceptedRecord(directory).sentAtEpochMilliseconds)
+            assertEquals(1, server.getCount)
+            assertEquals(1, server.postCount)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun aFailedPostKeepsNoTimeAndALater201KeepsItsOwn() {
+        val directory = Files.createTempDirectory("drain-send-time-after-failure").toFile()
+        val server = newStubOperatorServer().apply { unavailable = true }
+        val endpoint = server.start()
+        try {
+            var now = 1_800_000_000_000L
+            val (accumulator, drain) = buildSystem(
+                directory, vectorCryptography(), resolvedConfiguration(endpoint),
+                nowEpochMilliseconds = { now },
+            )
+            closeOneWindow(accumulator)
+            drain.drain()
+            waitUntil { ledgerFile(directory).readText().contains("\tretryable_failed\t1800000030000\t") }
+            val failed = requireNotNull(submissionRecordStore(directory).recordFor(WINDOW_ID))
+            assertNull(failed.acceptanceReceiptHex)
+            assertNull(failed.sentAtEpochMilliseconds)
+
+            server.unavailable = false
+            now = 1_800_000_042_000L
+            drain.drain()
+
+            assertEquals(1_800_000_042_000L, acceptedRecord(directory).sentAtEpochMilliseconds)
+            assertEquals(2, server.postCount)
+        } finally {
+            server.stop()
+        }
+    }
+
+    /** Looks at the file after each write: a crash between two writes would leave one value without the other. */
+    @Test
+    fun theReceiptAndItsTimeReachTheFileInOneWrite() {
+        val directory = Files.createTempDirectory("drain-send-time-one-write").toFile()
+        val server = newStubOperatorServer()
+        val endpoint = server.start()
+        try {
+            val states = CopyOnWriteArrayList<Pair<Boolean, Long?>>()
+            val (accumulator, drain) = buildSystem(
+                directory, vectorCryptography(), resolvedConfiguration(endpoint),
+                submissionRecordWrites = object : StoreWriteSerialization {
+                    override fun <T> serialized(action: () -> T): T = action().also {
+                        val record = submissionRecordStore(directory).recordFor(WINDOW_ID)
+                        states += (record?.acceptanceReceiptHex != null) to record?.sentAtEpochMilliseconds
+                    }
+                },
+            )
+            closeOneWindow(accumulator)
+            drain.drain()
+            acceptedRecord(directory)
+            waitUntil { states.any { (hasReceipt, _) -> hasReceipt } }
+
+            assertEquals(listOf(false to null, true to 1_800_000_000_000L), states.distinct())
+        } finally {
+            server.stop()
+        }
+    }
+
+    private fun acceptedRecord(directory: File): SubmissionRecord {
+        waitUntil { submissionRecordStore(directory).recordFor(WINDOW_ID)?.acceptanceReceiptHex != null }
+        return requireNotNull(submissionRecordStore(directory).recordFor(WINDOW_ID))
+    }
+
     private fun unresolvedRecord(windowId: String) = SubmissionRecord(
         windowId = windowId,
         eventIdHex = HELD_EVENT_ID_HEX,
@@ -961,6 +1141,7 @@ class WindowObservationSubmissionDrainTest {
         retryScheduler: WindowObservationSubmissionDrain.RetryScheduler? = null,
         nowEpochMilliseconds: () -> Long = { NOW_EPOCH_MILLIS },
         definitionSource: WindowDefinitionRequests.DefinitionSource? = null,
+        submissionRecordWrites: StoreWriteSerialization = DirectStoreWrites,
     ): Pair<WindowObservationAccumulator, WindowObservationSubmissionDrain> {
         val context = WindowObservationContext(
             eventCode = EVENT_CODE,
@@ -970,7 +1151,7 @@ class WindowObservationSubmissionDrainTest {
             participantCommitmentHex = PARTICIPANT_COMMITMENT_HEX,
             submissionConfiguration = submissionConfiguration,
         )
-        val submissionRecordStore = submissionRecordStore(directory)
+        val submissionRecordStore = submissionRecordStore(directory).apply { serialization = submissionRecordWrites }
         lateinit var drain: WindowObservationSubmissionDrain
         val accumulator = WindowObservationAccumulator(
             context = { context },

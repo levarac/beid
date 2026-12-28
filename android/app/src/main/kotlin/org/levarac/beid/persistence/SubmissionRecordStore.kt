@@ -60,11 +60,19 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
         return recordFor(record.windowId) == record
     }
 
-    /** Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance. */
-    fun recordAcceptance(windowId: String, acceptanceReceiptHex: String): Boolean =
+    /**
+     * Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance.
+     * The send time, `null` when it is not known, is part of the same write.
+     */
+    fun recordAcceptance(windowId: String, acceptanceReceiptHex: String, sentAtEpochMilliseconds: Long?): Boolean =
         store.updateRecord(
             predicate = { it.windowId == windowId },
-            transform = { it.copy(acceptanceReceiptHex = acceptanceReceiptHex) },
+            transform = {
+                it.copy(
+                    acceptanceReceiptHex = acceptanceReceiptHex,
+                    sentAtEpochMilliseconds = sentAtEpochMilliseconds,
+                )
+            },
         )
 
     /** Binds the exact ledger observation reference to the existing window record. */
@@ -131,6 +139,7 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             put("acceptanceReceiptHex", record.acceptanceReceiptHex)
             put("terminalErrorCode", record.terminalErrorCode)
             put("observationDigestHex", record.observationDigestHex)
+            put("sentAtEpochMilliseconds", record.sentAtEpochMilliseconds)
         }
 
         private fun fromJson(json: JsonObject): SubmissionRecord = SubmissionRecord(
@@ -146,6 +155,7 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             acceptanceReceiptHex = json.stringOrNull("acceptanceReceiptHex"),
             terminalErrorCode = json.stringOrNull("terminalErrorCode"),
             observationDigestHex = json.stringOrNull("observationDigestHex"),
+            sentAtEpochMilliseconds = json.longOrNull("sentAtEpochMilliseconds"),
         )
 
         private fun JsonObject.stringOrNull(key: String): String? =

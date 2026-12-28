@@ -39,6 +39,12 @@ package org.levarac.beid.persistence
  * `recordUnsentWindowSubmissionAcceptance` is ever called, per beid#525's
  * crash-safety requirement: the receipt must be durable before the ledger is
  * told about it, never after.
+ *
+ * [sentAtEpochMilliseconds] is the time of the phone just before the POST that
+ * delivered the observation (beid#1138). It is null while that time is not
+ * known: before the acceptance, after an acceptance that
+ * [org.levarac.parallax.submission.submissionEstablishesSendTime] does not
+ * count as the delivery, and in records of earlier app versions.
  */
 internal data class SubmissionRecord(
     val windowId: String,
@@ -53,6 +59,7 @@ internal data class SubmissionRecord(
     val acceptanceReceiptHex: String? = null,
     val terminalErrorCode: String? = null,
     val observationDigestHex: String? = null,
+    val sentAtEpochMilliseconds: Long? = null,
 ) {
     init {
         require((submissionEndpoint == null) == (unresolvedReason != null)) {
