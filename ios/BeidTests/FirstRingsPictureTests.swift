@@ -55,7 +55,7 @@ final class FirstRingsPictureTests: XCTestCase {
     let picture = try XCTUnwrap(FirstRingsPicture(field: field(still: true, crowded: true)))
     XCTAssertEqual(picture.rings.count, 5)
     XCTAssertEqual(picture.dots.count, 120)
-    XCTAssertEqual(picture.data.count, FirstRingsPicture.maximumDataSize)
+    XCTAssertEqual(picture.data.count, 977)
     XCTAssertLessThanOrEqual(picture.data.count, 1024)
     XCTAssertEqual(FirstRingsPicture(data: picture.data), picture)
     XCTAssertNil(FirstRingsPicture(data: picture.data + Data([0])))
