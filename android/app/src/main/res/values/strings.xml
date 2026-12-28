@@ -124,9 +124,7 @@
     <!-- Debug builds only (beid#651): manual trigger that pauses recording as if the event signal were lost. -->
     <string name="event_join_simulate_signal_lost">Simulate signal lost</string>
 
-    <!-- Scan flow (beid#336): Sensing/Event Found/Recording/Signal Lost full-screen bodies shown inside EventJoinScreen once a session reaches EventJoinUiState.Sensing — mirrors iOS's ScanFlowView (screens 05-07/06d). -->
-    <string name="scan_sensing_message">Keep beid open while it listens for the event signal.</string>
-    <string name="scan_sensing_heading">Looking for a nearby event</string>
+    <!-- Scan flow (beid#336): Sensing/Event Found/Recording/Signal Lost full-screen bodies shown inside EventJoinScreen once a session reaches EventJoinUiState.Sensing — mirrors iOS's ScanFlowView (screens 05-07/06d). The scan_sensing_* texts are in shared_texts.xml. -->
     <string name="scan_close">Close</string>
     <string name="scan_stop_heading">Stop sensing?</string>
     <string name="scan_stop_message">Stop sensing to seal and keep what you\'ve recorded on this phone. You can sense this event again later.</string>

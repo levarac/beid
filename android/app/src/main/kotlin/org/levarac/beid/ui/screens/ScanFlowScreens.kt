@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.levarac.beid.R
+import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.RadarPeerLiveness
 import org.levarac.beid.sensing.ScanPhase
@@ -108,10 +109,38 @@ fun ScanFlowScreen(
 }
 
 /**
- * Screen 05: Sensing — the joined-but-no-event-yet phase. No radar here: on
- * iOS the radar belongs to `SensingSessionSurface`, which only EventFound and
- * Recording use; this phase's iOS screen is the pre-join `SensingView`. The
- * radar itself is [SessionRadar] below (beid#722).
+ * A join on its way: the permission is being asked for, or the registry is being
+ * read. No event is joined yet, so there is no status pill. Draws nothing for
+ * any other [state].
+ */
+@Composable
+fun JoinInProgressScreen(state: EventJoinUiState) {
+    val headingText = when (state) {
+        EventJoinUiState.RequestingPermission -> R.string.event_join_status_requesting_permission
+        EventJoinUiState.VerifyingRegistry -> R.string.event_join_status_verifying_registry
+        else -> return
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(BeidSpacing.l),
+    ) {
+        Text(
+            text = stringResource(headingText),
+            style = MaterialTheme.typography.headlineSmall,
+            color = BeidTheme.colors.textPrimary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        CircularProgressIndicator(color = BeidTheme.colors.actionPrimary)
+    }
+}
+
+/**
+ * Screen 05: Sensing — an event is joined and no other device has been heard
+ * yet. iOS shows the `.waiting` presentation of `SensingSessionSurface` here,
+ * not its pre-join screen. No radar on Android in this phase: there is no peer
+ * to draw. [SessionRadar] below belongs to EventFound and Recording (beid#722).
  */
 @Composable
 fun SensingScreen() {

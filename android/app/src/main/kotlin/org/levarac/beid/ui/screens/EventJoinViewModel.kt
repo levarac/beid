@@ -19,6 +19,7 @@ import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.sensing.ScanSessionMetrics
+import org.levarac.beid.sensing.ScanStopResult
 import org.levarac.beid.shared.clock.ClockPreflightState
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
@@ -65,6 +66,10 @@ data class EventJoinScreenState(
     val clockPreflight: ClockPreflightState? = null,
     val stopConfirmation: ScanStopConfirmation? = null,
     val scanSessionMetrics: ScanSessionMetrics = ScanSessionMetrics(),
+    /** See [EventJoinSession.scanStopResult]. */
+    val scanStopResult: ScanStopResult? = null,
+    /** Whether the stop screen for [scanStopResult] is still up. Always changes in one step with it. */
+    val stopScreenPresented: Boolean = false,
 )
 
 /**
@@ -86,6 +91,8 @@ class EventJoinViewModel(
         EventJoinScreenState(
             sessionState = session.state.value,
             recordingCeremonyShown = session.recordingCeremonyShown,
+            // An older result is known, but its stop screen has had its turn.
+            scanStopResult = session.scanStopResult.value,
         ),
     )
     val uiState: StateFlow<EventJoinScreenState> = _uiState.asStateFlow()
@@ -120,6 +127,17 @@ class EventJoinViewModel(
                 if (_uiState.value.stopConfirmation == null) {
                     stopMetricsJob?.cancel()
                     stopMetricsJob = null
+                }
+            }
+        }
+        viewModelScope.launch {
+            session.scanStopResult.collect { result ->
+                _uiState.update {
+                    if (it.scanStopResult == result) {
+                        it
+                    } else {
+                        it.copy(scanStopResult = result, stopScreenPresented = result.presentsStopScreen())
+                    }
                 }
             }
         }
@@ -259,6 +277,20 @@ class EventJoinViewModel(
             recordedEvent(session.state.value) != snapshot.event
         ) return
         session.leaveEvent()
+    }
+
+    fun clearScanStopResult() = session.clearScanStopResult()
+
+    /** Done on the stop screen: it goes away, and what it told stays available to Now. */
+    fun finishStopScreen() {
+        session.finishStopScreen()
+        val result = session.scanStopResult.value
+        _uiState.update { it.copy(scanStopResult = result, stopScreenPresented = false) }
+    }
+
+    private fun ScanStopResult?.presentsStopScreen(): Boolean = when (this) {
+        is ScanStopResult.Sealed, is ScanStopResult.NoRecordSaved -> true
+        is ScanStopResult.Stopped, null -> false
     }
 
     private fun clearStopConfirmation() {
