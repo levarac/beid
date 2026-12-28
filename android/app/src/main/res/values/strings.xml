@@ -84,7 +84,6 @@
     <string name="event_join_status_idle">Enter the event code shared by the organizer.</string>
     <string name="event_join_status_requesting_permission">Requesting Bluetooth permission…</string>
     <string name="event_join_status_verifying_registry">Checking the event registration…</string>
-    <string name="event_join_status_sensing">Sensing for nearby peers…</string>
     <string name="event_join_status_permission_denied">beid needs Bluetooth permission to sense nearby peers. Open Settings to grant it.</string>
     <!-- beid#464 device-clock preflight. The other clock_preflight_* texts are in shared_texts.xml. -->
     <string name="clock_preflight_over_body">beid can\'t trust event times while the clock is wrong. Turn on automatic date and time in Settings, then check again.</string>
@@ -110,21 +109,11 @@
     <!-- Card body line: the lookup succeeded and answered that this event is unknown to the registry. The app keeps checking in case it is registered while the beacon is still nearby. -->
     <string name="event_join_verification_not_registered">This event is not registered. Still checking.</string>
 
-    <!-- State that the screen reader announces while a recording runs. -->
-    <string name="event_join_status_recording">Sensing</string>
-    <!-- "Signal lost" here is our own manual/simulated trigger, not a real Bluetooth radio outage. -->
-    <string name="event_join_status_signal_lost">Signal lost — recording paused</string>
     <string name="event_join_peers_verified_label">Devices heard</string>
-    <!-- Status pill dot label — sensing is actively running. -->
-    <string name="event_join_status_pill_active">Sensing nearby devices</string>
-    <!-- Status pill dot label — sensing is paused (signal lost; mirrors iOS's BeidStatusPill.State.sensingPaused). -->
-    <string name="event_join_status_pill_paused">Sensing paused</string>
-    <!-- Verb: resumes a paused recording session in place, does not restart it. -->
-    <string name="event_join_resume_sensing">Resume</string>
     <!-- Debug builds only (beid#651): manual trigger that pauses recording as if the event signal were lost. -->
     <string name="event_join_simulate_signal_lost">Simulate signal lost</string>
 
-    <!-- Scan flow (beid#336): Sensing/Event Found/Recording/Signal Lost full-screen bodies shown inside EventJoinScreen once a session reaches EventJoinUiState.Sensing — mirrors iOS's ScanFlowView (screens 05-07/06d). The scan_sensing_* texts are in shared_texts.xml. -->
+    <!-- Close and the question before a session stops. The texts of the live Sensing panel are in shared_texts.xml. -->
     <string name="scan_close">Close</string>
     <string name="scan_stop_heading">Stop sensing?</string>
     <string name="scan_stop_message">Stop sensing to seal and keep what you\'ve recorded on this phone. You can sense this event again later.</string>
@@ -135,18 +124,6 @@
     <string name="scan_stop_confirm">Stop sensing</string>
     <string name="scan_stop_keep_sensing">Keep sensing</string>
     <string name="scan_stop_since">since %1$s</string>
-    <string name="scan_event_found_title">Event Found</string>
-    <string name="scan_event_found_message">Keep beid open and stay nearby.</string>
-    <string name="scan_event_found_status">Checking event details</string>
-    <!-- One-time header shown when recording starts. -->
-    <string name="scan_recording_ceremony_title">Recording started</string>
-    <string name="scan_recording_ceremony_subtitle">Stop sensing when you are done.</string>
-    <string name="scan_recording_heading">Recording observations</string>
-    <string name="scan_recording_supporting">Stay nearby. Keep the app open.</string>
-    <string name="scan_signal_lost_title">Signal Lost</string>
-    <!-- %1$s is the event name or, when unavailable, the event code. -->
-    <string name="scan_signal_lost_message">beid lost the signal for %1$s. Move closer, then tap Resume.</string>
-    <string name="scan_signal_lost_supporting">Resume continues this session.</string>
 
 
     <!-- Bluetooth status badge text: the phone's Bluetooth radio is powered on. Not "in use" or "connected to a device" — just radio power state. -->

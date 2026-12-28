@@ -7,6 +7,7 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -251,14 +252,32 @@ class CollectionHomeTest {
         assertEquals("sample-event", session.joinedCode)
         compose.runOnIdle { session.emit(EventJoinUiState.Sensing(ScanPhase.Sensing)) }
         home()
-        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).assertIsDisplayed()
+        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.scan_close)).assertIsDisplayed()
     }
+
+    /** Enough cards that Now itself can scroll: a kept offset would show. */
+    @Test fun nowStartsAtItsTopAfterASessionThatWasScrolledDown() {
+        val cards = (1..6).map { card.copy(eventCodeHashHex = "%016x".format(it)) }
+        val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing), nearbyEventCards = cards)
+        launch(session)
+        compose.onNodeWithText(context.getString(R.string.scan_sensing_message)).performScrollTo()
+        assertTrue(nowScroll().value() > 100f, "the panel is scrolled down: ${nowScroll().value()}")
+
+        compose.runOnIdle { session.emit(EventJoinUiState.Idle) }
+        compose.waitForIdle()
+
+        assertTrue(nowScroll().maxValue() > 100f, "Now can scroll: ${nowScroll().maxValue()}")
+        assertEquals(0f, nowScroll().value())
+    }
+
+    private fun nowScroll() = compose.onNodeWithTag(NowScreenTestTags.ROOT).fetchSemanticsNode()
+        .config[SemanticsProperties.VerticalScrollAxisRange]
 
     @Test fun anActiveSessionKeepsItsScreensOnNowAndCloseReturnsToDiscovery() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing))
         launch(session)
-        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).assertIsDisplayed()
+        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS).assertIsDisplayed()
         compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertDoesNotExist()
         assertEquals(0, session.nearbyEventDiscoveryStartCalls)
         compose.onNodeWithText(context.getString(R.string.scan_close)).performClick()
@@ -314,9 +333,9 @@ class CollectionHomeTest {
         launch(session)
         radioOff()
         compose.onNodeWithTag(NowScreenTestTags.BLUETOOTH_OFF).assertIsDisplayed()
-        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS).performScrollTo().assertIsDisplayed()
         val blockY = compose.onNodeWithTag(NowScreenTestTags.BLUETOOTH_OFF).fetchSemanticsNode().positionInRoot.y
-        val pillY = compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).fetchSemanticsNode().positionInRoot.y
+        val pillY = compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS).fetchSemanticsNode().positionInRoot.y
         assertTrue(blockY < pillY, "The block sits above the session: $blockY vs $pillY")
         assertEquals(0, session.leaveEventCallCount, "the radio never ends a joined session")
         assertEquals(0, session.nearbyEventDiscoveryStopCalls)

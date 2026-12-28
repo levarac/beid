@@ -83,7 +83,7 @@ weight iOS is — that weighting is exactly the open decision above.
 > typography choices are Android's own, by decision (DECISIONS.md,
 > 2026-11-18): line heights take the spec value on every API level, and
 > sizes are plain `sp`, without emulating Apple's text-style curves (§6).
-> Still missing on Android: the Sigil and radar; the Flat 2b screens
+> Still missing on Android: some Flat 2b screens
 > (missing screens and Flat 2b layouts); the Flat 2b components
 > (`Button/Primary`, `Row/List`, `Row/KeyValue`, `Label/Section`,
 > `Block/Empty`); the `DS.Size`/`DS.Layout`/`DS.Onboarding`/`DS.Motion`
@@ -451,11 +451,9 @@ document enforces nothing.
     reach the sensing-time drawing (§10's sensing-graph entry, #634) and
     nothing else. FORBIDDEN: signal strength — or any value derived from
     it — in records, in signature input, or in the submission payload.
-    **[Android counterpart: none exists. Android is out of scope for
-    beid#652 because the receiving branch does not exist there yet — there
-    is no Android sensing graph for signal strength to be drawn in. Named,
-    not left silent: whenever that branch is built, this constraint is what
-    it has to satisfy.]**
+    **[Android counterpart: the same constraint. Android's radar
+    (`SensingRadar`) takes its ring from the shared `radarRing`, and signal
+    strength goes nowhere else.]**
     *Backed by `ios/BeidTests/SignalStrengthNeverRecordedTests.swift`
     (beid#652), which goes red if signal strength reaches persistence,
     signature input or the submission payload. The test is the primary
@@ -542,9 +540,9 @@ Voice registers by moment:
   no blame, always a way forward.
 
 **[Android note: the voice-register *principle* for each moment is
-platform-neutral. Structurally, Android currently renders Sensing/
-EventFound/Recording/SignalLost inside one screen
-(`EventJoinScreen`'s `ScanPhaseDetail`, verified `EventJoinScreen.kt`)
+platform-neutral. Structurally, Android renders Sensing/
+EventFound/Recording/SignalLost in one live panel on Now
+(`ScanFlowScreen`, `ScanFlowScreens.kt`)
 rather than one view per moment, so "which screen this register applies
 to" does not map view-for-view to iOS — see §11.]**
 
@@ -666,7 +664,7 @@ are named by role (§4), so one variable may back several tokens (#628).
 | `line-dashed` | `#C9C9CF` | Empty-state frame | Dashed 1 pt empty-block frame | Text | `strokeEmptyState` |
 | `tile` | `#F2F2F4` | Gray tile | Timeline track, gray tiles, the open row in Records (§11) | Text | `surfaceTile` |
 | `chart-muted` | `#D9D9DE` | Chart "detected" | "Detected" bars in charts | Text | `chartDetected` |
-| `on-ink/sub` | `#8E8E96` | Secondary text on `ink` | Secondary text on black, past window bars with detections (iOS) | Text on `bg` | `textSecondaryOnInk` |
+| `on-ink/sub` | `#8E8E96` | Secondary text on `ink` | Secondary text on black, past window bars with detections | Text on `bg` | `textSecondaryOnInk` |
 | `on-ink/line` | `#2A2A31` | Hairline on `ink` | Dividers, graph rings, empty or future window bars on black | Text | `strokeHairlineOnInk` |
 | `on-ink/idle` | `#5C5C66` | Idle node on `ink` | Detected-only nodes on black | Text | `graphNodeIdle` |
 | `semantic/red` | `#FF453A` | Destructive / off | Disconnect wallet; Bluetooth OFF dot and symbol; iOS code-entry and Venue broadcast problems | Any other meaning; text on `bg` | `statusOff` |
@@ -1744,8 +1742,8 @@ and deliberately omitted empty sections are not empty-state layouts.
 ### Component: ScanFlowView (phase container)
 
 > **Platform scope:** iOS-only as written — no Android counterpart
-> container exists. Android's phase rendering (`EventJoinScreen`'s
-> `ScanPhaseDetail`, verified) is a `when` branch inside one screen.
+> container exists. Android's `ScanFlowScreen` draws all four phases in one
+> live panel inside Now's scrolling column.
 > iOS pushes a container that switches between phase views. For Android,
 > see §11's Android note on the scan flow for the verified current shape.
 > This is a structural difference, not a missing name.
@@ -1768,8 +1766,7 @@ and deliberately omitted empty sections are not empty-state layouts.
 > **Platform scope:** iOS-only as written — no Android counterpart exists
 > (§9's motion section already establishes Android has zero animation code
 > today; there is also no `SensingView`-equivalent screen for a pulse to
-> live in, §11). Android is out of scope for #652 on the same grounds:
-> there is no Android sensing graph for signal strength to be drawn in.
+> live in, §11). Android's radar is part of its live panel and does not pulse.
 
 - Purpose: The Encounter Field ambient indicator while scanning.
 - Required tokens: `DS.Color.actionPrimary` (the screen tint the rings
@@ -1801,7 +1798,8 @@ and deliberately omitted empty sections are not empty-state layouts.
 > **Platform scope:** iOS-specific mechanism — Android counterpart named,
 > with a deliberately different API shape (not just a port). Android's
 > `BeidStatusPill` (`ui/designsystem/BeidStatusPill.kt`) is real and in
-> production use (`EventJoinScreen`, `RecordsScreen`).
+> production use (`RecordsScreen`, `TodaySummaryScreen`). The live panel
+> shows its state in a line with a dot, as on iOS, and uses no pill.
 
 - Purpose: A dot and label for a paused state. `SensingSessionSurface`
   shows Sensing or Signal lost in a line with a green or amber dot,
@@ -2276,7 +2274,7 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   observations and signed records remain intact. The window bars show the
   last six wall-clock windows (`ClockPreflightController.barnardEngineEninSeconds`,
   300 s), oldest on the left, with windows that had no detection kept as
-  thin 4 pt slots instead of being skipped. On iOS, the first device heard
+  thin 4 pt slots instead of being skipped. The first device heard
   in a window raises its bar to 16 pt. Each additional device adds 2 pt
   up to 40 pt. Past windows with detections use `on-ink/sub`, and empty
   past windows use `on-ink/line`. Only the rightmost window is white.
@@ -2286,6 +2284,18 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   place left and the oldest drops off. The left label is the start time of
   the oldest visible window. The saved chart ends at the last observed
   window. Its label shows the last detection time or "END" if unknown.
+
+  The rules above for the radar and the live window bars hold for both apps.
+  Shared code chooses a node's ring (`radarRing`) and the counts, heights and
+  tones of the bars (`sessionWindowBars`). Android's live panel
+  (`ScanFlowScreens.kt`) leaves out what it has no data or no use for: the
+  venue, which its session does not carry; the identity check row, because it
+  has no such state to retry; the large iPad panel (#1199); the opening, which
+  is iOS only; and the first-time wording of the "How sensing works" link. On
+  Android a number of the panel stays on one line at every width: a wide one
+  takes room from the other, and they stack when both do not fit. The lines
+  about a stored Record appear there without the fade that iOS uses.
+
   Frame 06 is the only completion screen. Its Done button returns to Now.
   The 1.1 screen specification's frame 07, a sealed screen with WHAT WAS
   SENT and View collection, is not shipped: the sealed screen has neither
@@ -2410,15 +2420,13 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   spinner without copy or invent a denominator. **[Android counterpart: no
   activity-indicator/spinner exists on Android today; the closest current
   analogue is `BeidMetricRow`'s cumulative peers-verified count in
-  `ScanPhaseDetail` and `RecordsScreen`'s rows (verified) — a real count,
+  `RecordsScreen`'s rows and DEVICES HEARD in the live panel — a real count,
   never an invented denominator, consistent with the rule.]**
 - Errors: recovery screens state what happened, why, and one action —
   the `SignalLostView` formula. **[Android counterpart: `EventJoinScreen`'s
   field-error row ("⚠" + `error.message()`, verified) states what
-  happened; the SignalLost branch's "Resume" button is the one action.
-  Android has no screen dedicated to this formula the way `SignalLostView`
-  is dedicated to it — it is one branch of `ScanPhaseDetail`, per the
-  scan-flow bullet above.]**
+  happened. When the signal is lost, the text below the live panel and
+  "Try again" follow the formula.]**
 
 **Planned surfaces (Figma MTG comments, 2026-07 — not yet designed).**
 Organizer-side comments on the Minimal v4 board name surfaces that do not
@@ -2981,16 +2989,14 @@ Acceptance criteria for every component and screen, not post-hoc QA:
   > to solid `surfaceRaised`."
 - MUST: State never by color alone. **[Platform-neutral principle,
   already followed on Android: `BeidStatusPill`'s label text names the
-  state independent of the dot color (§10), and `ScanPhaseDetail`'s
+  state independent of the dot color (§10), and `RecordDetailScreen`'s
   `BeidMetricRow` "Devices heard" figure is a real `peersVerified` count,
-  never an invented denominator (verified `EventJoinScreen.kt`,
-  `RecordDetailScreen.kt`).]**
+  never an invented denominator.]**
 - SHOULD: The sensing session posts meaningful VoiceOver announcements on
   phase changes (event found, recording, signal lost, resumed). **[Android
-  counterpart: TalkBack announcements on phase changes, e.g. via
-  `Modifier.semantics { liveRegion = LiveRegionMode.Polite }` or an
-  equivalent explicit announcement — not currently implemented on Android
-  (no `liveRegion`/announcement call found in `ui/screens/`).]**
+  counterpart: in the live panel the state line and the event name are
+  polite live regions, so TalkBack speaks them when they change. The step
+  from event found to recording changes neither and is not spoken.]**
 
 ## 14. Dark Mode and High Contrast
 
@@ -3460,7 +3466,7 @@ to.]**
 | `color.surface.tile` | `DS.Color.surfaceTile` | `tile` `#F2F2F4` | Gray tiles, timeline track, the open row in Records |
 | `color.text.primary` | `DS.Color.textPrimary` | `ink` `#0B0B0F` | Primary text and marks on the page ground |
 | `color.text.secondary` | `DS.Color.textSecondary` | `sub` `#6E6E78` | Secondary text, section labels on the page ground |
-| `color.text.secondary.onInk` | `DS.Color.textSecondaryOnInk` | `on-ink/sub` `#8E8E96` | Secondary text and past window bars with detections (iOS) on `ink` |
+| `color.text.secondary.onInk` | `DS.Color.textSecondaryOnInk` | `on-ink/sub` `#8E8E96` | Secondary text and past window bars with detections on `ink` |
 | `color.stroke.hairline` | `DS.Color.strokeHairline` | `line` `#ECECF1` | 1pt row and list dividers on the page ground |
 | `color.stroke.hairline.onInk` | `DS.Color.strokeHairlineOnInk` | `on-ink/line` `#2A2A31` | Dividers, graph rings, empty or future window bars on `ink` |
 | `color.stroke.emptyState` | `DS.Color.strokeEmptyState` | `line-dashed` `#C9C9CF` | Dashed 1pt `Block/Empty` frame |

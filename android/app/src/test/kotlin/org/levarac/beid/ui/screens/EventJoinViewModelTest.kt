@@ -22,6 +22,7 @@ import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.ScanEventSession
+import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.ScanSessionMetrics
 import org.levarac.beid.sensing.ScanStopResult
 import org.levarac.beid.sensing.NearbyEventCard
@@ -67,6 +68,31 @@ class EventJoinViewModelTest {
         testDispatcher.scheduler.advanceUntilIdle()
         assertEquals(2, reads)
         assertEquals(0, fake.leaveEventCallCount)
+    }
+
+    /** The panel evaluates, not the view model: a detection only replaces the evaluator in the state. */
+    @Test
+    fun theLiveSessionFollowsTheRecordAndItsEvaluatorWithoutEvaluating() = runTest {
+        var reads = 0
+        val first = { reads++; ScanSessionMetrics(windowCount = 1) }
+        val second = { reads++; ScanSessionMetrics(windowCount = 2) }
+        val metrics = MutableStateFlow<() -> ScanSessionMetrics>(first)
+        val record = MutableStateFlow(LiveRecordStatus())
+        val fake = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing))
+        val session = object : EventJoinSession by fake {
+            override val scanSessionMetrics = metrics
+            override val liveRecordStatus = record
+        }
+        val model = EventJoinViewModel(session, metricsDispatcher = testDispatcher)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(LiveSession(LiveRecordStatus(), first), model.uiState.value.liveSession)
+
+        val heard = LiveRecordStatus(java.time.Instant.ofEpochSecond(1_000), recordIsStored = true)
+        metrics.value = second
+        record.value = heard
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(LiveSession(heard, second), model.uiState.value.liveSession)
+        assertEquals(0, reads)
     }
 
     @BeforeTest

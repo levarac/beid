@@ -164,9 +164,9 @@ then calls `engine.joinAndStart(context)`; an arbitrary event code is not
 passed directly to the radio.
 
 `EventJoinScreen` renders `ScanFlowScreen` for the active session. That
-router includes Sensing, Event Found, Recording, and Signal Lost bodies;
-these are embedded in the participation screen rather than separate
-navigation destinations. Recording has a one-time entrance display. Signal
+draws Sensing, Event Found, Recording, and Signal Lost in one live panel,
+embedded in the participation screen rather than in separate
+navigation destinations. Signal
 Lost is reached only through a Debug-only simulation control: real signal-loss
 detection is not built, so release builds never enter that state, and nothing
 here establishes radio loss detection or recovery evidence.

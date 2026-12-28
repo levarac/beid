@@ -69,12 +69,6 @@ object SendObservationsTestTags {
     const val EARLIER_ROW = "send_observations_earlier_row"
 }
 
-/**
- * From this font scale on, the buttons scroll with the text. It stands for iOS's
- * `isAccessibilitySize` and has the value that the Records grid uses for it.
- */
-private const val AccessibilityFontScale = 1.65f
-
 /** iOS `FirstUploadNoticeView`'s reading width. */
 private val ReadingWidth: Dp = 600.dp
 
@@ -211,6 +205,7 @@ internal fun QuestionPage(
     reasons: @Composable () -> Unit,
 ) {
     val answers: @Composable (Modifier) -> Unit = { Answers(accept, decline, onAccept, onDecline, it) }
+    // At accessibility text sizes the buttons scroll with the text.
     val buttonsScroll = LocalDensity.current.fontScale >= AccessibilityFontScale
     val pinnedButtons: @Composable () -> Unit = {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

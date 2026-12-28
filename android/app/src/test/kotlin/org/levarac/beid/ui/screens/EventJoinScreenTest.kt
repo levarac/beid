@@ -107,7 +107,7 @@ class EventJoinScreenTest {
             }
         }
 
-        // The Recording radar (beid#722) sits above the metric row; scroll Now to it.
+        // The radar sits above the numbers; scroll Now to them.
         composeTestRule.onNodeWithText("40").performScrollTo().assertIsDisplayed()
     }
 
@@ -445,13 +445,13 @@ class EventJoinScreenTest {
         }
 
         val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_sensing_message)).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertDoesNotExist()
+        composeTestRule.onNodeWithText(context.getString(R.string.scan_sensing_message)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SIMULATE_SIGNAL_LOST_BUTTON).assertDoesNotExist()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.RESUME_BUTTON).assertDoesNotExist()
     }
 
     @Test
-    fun eventFoundPhaseRendersItsOwnTitleAndMessage() {
+    fun eventFoundPhaseRendersTheEventAndItsInstruction() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.EventFound(session1)))
         val viewModel = EventJoinViewModel(session)
 
@@ -461,17 +461,15 @@ class EventJoinScreenTest {
             }
         }
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_event_found_title)).assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_event_found_message)).assertIsDisplayed()
+        composeTestRule.onNodeWithText("ABC123").assertIsDisplayed()
+        composeTestRule.onNodeWithText(
+            "Keep the app open nearby to help devices observe each other and keep signed records.",
+        ).performScrollTo().assertIsDisplayed()
     }
 
     @Test
     fun recordingPhaseRendersPeersVerifiedAndASimulateSignalLostControl() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(session1, peersVerified = 2)))
-        // This test covers the Recording steady state; the entrance ceremony itself
-        // (shown/skipped, dwell timing) is covered by ScanFlowScreensTest.
-        session.markRecordingCeremonyShown()
         val viewModel = EventJoinViewModel(session)
 
         composeTestRule.setContent {
@@ -480,9 +478,7 @@ class EventJoinScreenTest {
             }
         }
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_recording_ceremony_title)).assertDoesNotExist()
-        // The Recording radar (beid#722) sits above the metric row; scroll Now to it.
+        // The radar sits above the numbers; scroll Now to them.
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("2").assertIsDisplayed()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).assertIsDisplayed()
@@ -495,7 +491,7 @@ class EventJoinScreenTest {
     }
 
     // Pins only that the flag threads EventJoinScreen -> EventJoinContent ->
-    // ScanFlowScreen -> RecordingScreen; unit tests run the debug variant, so
+    // ScanFlowScreen; unit tests run the debug variant, so
     // release behavior (BuildConfig.DEBUG = false) is not proven here (beid#651).
     @Test
     fun recordingPhaseOmitsSimulateSignalLostControlWhenDisabled() {
@@ -545,9 +541,8 @@ class EventJoinScreenTest {
             }
         }
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_signal_lost_title)).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertIsDisplayed()
+        composeTestRule.onNodeWithText("SIGNAL LOST").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).performScrollTo().assertIsDisplayed()
 
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.RESUME_BUTTON)
             .performScrollTo()

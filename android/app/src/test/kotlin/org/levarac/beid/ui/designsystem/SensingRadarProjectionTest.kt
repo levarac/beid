@@ -8,7 +8,6 @@ import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,6 +49,7 @@ class SensingRadarProjectionTest {
     @Test
     fun fieldTokensMatchTheMeasuredFigmaValues() {
         assertEquals(362.dp, BeidSize.radarField)
+        assertEquals(240.dp, BeidSize.liveSessionRadarField)
         assertEquals(48.dp, BeidSize.radarCoreSeparation)
         assertEquals(38.dp, BeidSize.radarCore)
         assertEquals(8.dp, BeidSize.radarCenterDot)
@@ -102,47 +102,18 @@ class SensingRadarProjectionTest {
         assertEquals(166.52, half[2], 0.001)
     }
 
+    /** Half the ring diameters 133.22, 233.12 and 333.04; no signal lies between two rings. */
     @Test
-    fun recordedWindowMarkGrowsFromInnerToOuterRing() {
-        val windowIndex = 42L
-        val start = windowIndex.toDouble() * 300
-        fun diameter(offset: Double): Double? = SensingRadarProjection.recordedWindowMarkDiameter(
-            observedWindowIndex = windowIndex,
-            secondsSince1970 = start + offset,
-            windowDuration = 300.0,
-            size = size,
+    fun everySignalLandsExactlyOnOneOfTheThreeRings() {
+        val radii = mapOf(
+            -20.0 to 66.61, -40.0 to 66.61, -59.99 to 66.61,
+            -60.0 to 116.56, -70.0 to 116.56, -79.99 to 116.56,
+            -80.0 to 166.52, -100.0 to 166.52, -120.0 to 166.52, null to 166.52,
         )
-
-        val rings = SensingRadarProjection.ringDiameters(size)
-        assertEquals(rings.first(), diameter(0.0)!!, 1e-9)
-        assertEquals((rings[0] + rings[2]) / 2, diameter(150.0)!!, 1e-9)
-        assertEquals(rings.last(), diameter(300.0)!!, 1e-9)
-        assertNull(diameter(-1.0))
-        assertNull("An unobserved next window must not be drawn", diameter(301.0))
-        assertNull(
-            SensingRadarProjection.recordedWindowMarkDiameter(
-                observedWindowIndex = null, secondsSince1970 = start, windowDuration = 300.0, size = size,
-            ),
-        )
-    }
-
-    /** A non-positive window duration draws nothing (iOS guard `windowDuration > 0`). */
-    @Test
-    fun recordedWindowMarkNeedsAPositiveDuration() {
-        assertNull(SensingRadarProjection.recordedWindowMarkDiameter(0L, 0.0, 0.0, size))
-        assertNull(SensingRadarProjection.recordedWindowMarkDiameter(0L, 0.0, -300.0, size))
-    }
-
-    /** inner = 48 / 2 + 14 = 38; outer = 362 / 2 - 12 = 169; -40 and -100 dBm are the anchors. */
-    @Test
-    fun radiusLiteralsAtTheFigmaField() {
-        assertEquals(169.0, SensingRadarProjection.radius(null, size), 1e-9)
-        assertEquals(38.0, SensingRadarProjection.radius(-40.0, size), 1e-9)
-        assertEquals(38.0, SensingRadarProjection.radius(-20.0, size), 1e-9)
-        assertEquals(103.5, SensingRadarProjection.radius(-70.0, size), 1e-9)
-        assertEquals(169.0, SensingRadarProjection.radius(-120.0, size), 1e-9)
-        assertEquals(19.0, SensingRadarProjection.radius(-40.0, size / 2), 1e-9)
-        assertEquals(84.5, SensingRadarProjection.radius(null, size / 2), 1e-9)
+        for ((signal, radius) in radii) {
+            assertEquals("$signal dBm", radius, SensingRadarProjection.radius(signal, size), 0.001)
+            assertEquals("$signal dBm, half field", radius / 2, SensingRadarProjection.radius(signal, size / 2), 0.001)
+        }
     }
 
     @Test
@@ -162,11 +133,11 @@ class SensingRadarProjectionTest {
         val node = SensingRadarProjection.project(listOf(SensingRadarPeer("peer-a", null)), size).nodes.single()
         val radians = 71 * Math.PI / 180
         assertEquals("peer-a", node.peerId)
-        assertEquals(169.0, node.radius, 1e-9)
-        assertEquals(181 + sin(radians) * 169, node.x, 1e-9)
-        assertEquals(181 - cos(radians) * 169, node.y, 1e-9)
-        assertEquals(340.79, node.x, 0.01)
-        assertEquals(125.98, node.y, 0.01)
+        assertEquals(166.52, node.radius, 0.001)
+        assertEquals(181 + sin(radians) * 166.52, node.x, 0.001)
+        assertEquals(181 - cos(radians) * 166.52, node.y, 0.001)
+        assertEquals(338.45, node.x, 0.01)
+        assertEquals(126.79, node.y, 0.01)
     }
 
     @Test

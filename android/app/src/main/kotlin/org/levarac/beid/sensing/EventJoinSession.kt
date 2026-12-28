@@ -1,10 +1,11 @@
 package org.levarac.beid.sensing
 
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.levarac.beid.shared.aggregation.SessionAggregate
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
 import org.levarac.beid.shared.sigil.SigilInput
 
@@ -81,6 +82,8 @@ data class ScanSessionMetrics(
     val mutualDeviceCount: Int = 0,
     val detectedDeviceCount: Int = 0,
     val windowCount: Int = 0,
+    /** What the counts come from, for the window bars. `null` before the first evaluation. */
+    val aggregate: SessionAggregate? = null,
 )
 
 /**
