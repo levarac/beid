@@ -45,8 +45,9 @@ import org.levarac.beid.ui.theme.BeidTheme
  * numbers are spoken. This draws them, with the start time of the oldest window
  * below the first bar and [invoke]'s `newestLabel` below the last one.
  * `spokenCounts` is the sentence that takes the spoken numbers as its only
- * argument. TalkBack reads one summary for the whole row, or skips the row when
- * there is nothing to speak.
+ * argument. A saved Record passes `endTime`, the time of its last detection, to
+ * have it spoken too. TalkBack reads one summary for the whole row, or skips the
+ * row when there is nothing to speak.
  */
 object SensingWindowBars {
     /** iOS `accessibilityIdentifier("sensing.window-bars")`. */
@@ -61,6 +62,7 @@ object SensingWindowBars {
         newestLabel: String,
         @StringRes spokenCounts: Int,
         modifier: Modifier = Modifier,
+        endTime: String? = null,
     ) {
         val locale = LocalConfiguration.current.locales[0]
         val startTime = bars.oldestWindowStart?.let { start ->
@@ -75,6 +77,7 @@ object SensingWindowBars {
             listOfNotNull(
                 stringResource(spokenCounts, counts.joinToString(", ") { numbers.format(it) }),
                 startTime?.let { stringResource(R.string.sensing_window_bars_accessibility_start, it) },
+                endTime?.let { stringResource(R.string.sensing_window_bars_accessibility_end, it) },
             ).joinToString(" ")
         }
         val colors = BeidTheme.colors

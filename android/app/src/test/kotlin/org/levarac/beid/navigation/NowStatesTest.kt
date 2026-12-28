@@ -49,6 +49,7 @@ import org.levarac.beid.ui.screens.NowStateTestTags
 import org.levarac.beid.ui.screens.RecordDetailScreenTestTags
 import org.levarac.beid.ui.screens.SensingDetailsTestTags
 import org.levarac.beid.ui.screens.nowHeadline
+import org.levarac.beid.ui.screens.sealedStop
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -272,9 +273,9 @@ class NowStatesTest {
         launch(signalLost).assertHeadline(NowStateKind.SIGNAL_LOST)
     }
 
-    @Test fun anActiveSessionHasNoCloseOnHome() {
+    @Test fun anActiveSessionHasNoStopOnHome() {
         val app = launch(recording)
-        compose.onNodeWithText(app.context.getString(R.string.scan_close)).assertDoesNotExist()
+        compose.onNodeWithText("Stop sensing").assertDoesNotExist()
         compose.onNodeWithContentDescription(app.context.getString(R.string.home_account_title)).assertIsDisplayed()
     }
 
@@ -351,14 +352,22 @@ class NowStatesTest {
         compose.onNodeWithTag(RecordDetailScreenTestTags.SELF_PROOF_VALUE).assertExists()
     }
 
+    /** Home opens "Record saved" for a result that comes while it is on top. Now shows the rest after it. */
+    private fun leaveRecordSaved() {
+        compose.onNodeWithTag("scan.sealed.done").assertIsDisplayed().performClick()
+        compose.onNodeWithTag(SensingDetailsTestTags.ROOT).assertDoesNotExist()
+    }
+
     @Test fun savedNeedsTheSignedRecordToStillBeStored() {
         val app = launch()
-        compose.runOnIdle { app.fake.emitScanStopResult(ScanStopResult.Sealed(UUID.randomUUID(), name)) }
+        compose.runOnIdle { app.fake.emitScanStopResult(sealedStop(UUID.randomUUID(), name)) }
+        leaveRecordSaved()
         app.assertHeadline(NowStateKind.STOPPED)
         app.viewRecordLink().assertDoesNotExist()
 
         app.storeRecord()
-        compose.runOnIdle { app.fake.emitScanStopResult(ScanStopResult.Sealed(app.recordId, name)) }
+        compose.runOnIdle { app.fake.emitScanStopResult(sealedStop(app.recordId, name)) }
+        leaveRecordSaved()
         app.assertHeadline(NowStateKind.SAVED)
         compose.onNodeWithText(name).assertExists()
         compose.onNodeWithText(app.context.getString(R.string.now_state_view_record)).performScrollTo().performClick()
@@ -368,7 +377,8 @@ class NowStatesTest {
     @Test fun savedNamesTheEventAsItsStoredRecordDoes() {
         val app = launch()
         app.storeRecord(eventName = "Stored name")
-        compose.runOnIdle { app.fake.stopWith(ScanStopResult.Sealed(app.recordId, eventName = null)) }
+        compose.runOnIdle { app.fake.stopWith(sealedStop(app.recordId, eventName = null)) }
+        leaveRecordSaved()
         app.assertHeadline(NowStateKind.SAVED)
         compose.onNodeWithText("Stored name").assertExists()
     }
@@ -376,7 +386,8 @@ class NowStatesTest {
     @Test fun savedShowsTheCodeOfAnEventWithoutAName() {
         val app = launch()
         app.storeRecord(eventName = null)
-        compose.runOnIdle { app.fake.stopWith(ScanStopResult.Sealed(app.recordId, eventName = null)) }
+        compose.runOnIdle { app.fake.stopWith(sealedStop(app.recordId, eventName = null)) }
+        leaveRecordSaved()
         app.assertHeadline(NowStateKind.SAVED)
         compose.onNodeWithText("nearby-gathering").assertExists()
     }

@@ -141,6 +141,43 @@ class SensingWindowBarsTest {
         )
     }
 
+    /** A saved Record has no current window: its bars end at the last one with a detection. */
+    @Test
+    fun aSavedRecordNamesTheEndInsteadOfNow() {
+        captureSaved(newestLabel = "8:24 AM", endTime = "8:24 AM")
+        assertEquals(listOf("7:55 AM", "8:24 AM"), shown())
+        assertEquals(
+            "Devices heard in each five-minute interval, oldest first: 4, 0, 1. " +
+                "The last number is the last interval of the session. " +
+                "The chart starts at 7:55 AM. The chart ends at 8:24 AM.",
+            spoken(),
+        )
+    }
+
+    @Test
+    fun anUnknownEndIsNotSpoken() {
+        captureSaved(newestLabel = "END", endTime = null)
+        assertEquals(listOf("7:55 AM", "END"), shown())
+        assertEquals(
+            "Devices heard in each five-minute interval, oldest first: 4, 0, 1. " +
+                "The last number is the last interval of the session. The chart starts at 7:55 AM.",
+            spoken(),
+        )
+    }
+
+    private fun captureSaved(newestLabel: String, endTime: String?) = compose.captureNode(tag) {
+        BeidAppTheme {
+            Box(Modifier.testTag(tag).width(330.dp).background(BeidTheme.colors.textPrimary)) {
+                SensingWindowBars(
+                    bars = sessionWindowBars(session(98L to 4, 100L to 1), null, 300),
+                    newestLabel = newestLabel,
+                    spokenCounts = R.string.sensing_window_bars_accessibility_saved,
+                    endTime = endTime,
+                )
+            }
+        }
+    }
+
     @Test
     fun withoutAWindowOfTheSessionNothingIsSpoken() {
         capture(null, 100)

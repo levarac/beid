@@ -81,11 +81,24 @@ enum class NearbyEventCardVerification {
 
 data class ScanSessionMetrics(
     val firstSightingAt: Instant? = null,
-    val mutualDeviceCount: Int = 0,
     val detectedDeviceCount: Int = 0,
     val windowCount: Int = 0,
     /** What the counts come from, for the window bars. `null` before the first evaluation. */
     val aggregate: SessionAggregate? = null,
+)
+
+/**
+ * What "Record saved" shows of the session that a Stop ended. The live values are
+ * gone when the result arrives, so it carries its own.
+ */
+data class SealedSession(
+    val eventCode: String,
+    val detectedDeviceCount: Int,
+    /** By the time on the radio, unlike [LiveRecordStatus.firstSightingAt], which is when the first one arrived. */
+    val firstDetectionAt: Instant?,
+    val lastDetectionAt: Instant?,
+    /** Replays the whole session, so never on the main thread. */
+    val evaluateMetrics: () -> ScanSessionMetrics,
 )
 
 /**
@@ -100,7 +113,11 @@ sealed interface ScanStopResult {
     val eventName: String?
 
     /** The Record is stored and signed. */
-    data class Sealed(override val recordId: UUID, override val eventName: String?) : ScanStopResult
+    data class Sealed(
+        override val recordId: UUID,
+        override val eventName: String?,
+        val session: SealedSession,
+    ) : ScanStopResult
 
     /** An ordinary Stop. [recordId] is set only if a Record is stored. */
     data class Stopped(override val recordId: UUID?, override val eventName: String?) : ScanStopResult
@@ -142,10 +159,9 @@ interface EventJoinSession {
     /** The permission to send observations (beid#951); `null` in a session that sends nothing. */
     val reportSending: ReportSending? get() = null
 
-    /** Live identity and stored presence are re-read when confirming a scan close. */
+    /** The Record of the live session. Read again when a Stop is confirmed. */
     val currentProofId: UUID? get() = null
-    fun hasStoredProof(proofId: UUID): Boolean = false
-    /** O(1) snapshots; shared aggregation is evaluated only while 05e is visible. */
+    /** O(1) snapshots. The live panel evaluates them, and only while it is on screen. */
     val scanSessionMetrics: StateFlow<() -> ScanSessionMetrics> get() = emptyScanSessionMetrics
 
     /** Updated on every detection without evaluating the aggregate; empty outside a session. */
@@ -304,24 +320,4 @@ interface EventJoinSession {
      * reflects "no active session" afterward.
      */
     fun leaveEvent()
-
-    /**
-     * Whether this session's Recording-phase entrance ceremony
-     * ("Recording started") has already been shown — mirrors iOS's
-     * `SensingCoordinator.recordingCeremonyShown`
-     * (`ios/Beid/Sensing/SensingCoordinator.swift`). `false` for a fresh
-     * session; set once via [markRecordingCeremonyShown] and never reset by
-     * [resumeSensing] — a signal-lost → resume cycle must not replay the
-     * ceremony, only a genuinely new session (a fresh [joinEvent]/
-     * [joinNearbyEvent]) resets it.
-     */
-    val recordingCeremonyShown: Boolean
-
-    /**
-     * Marks [recordingCeremonyShown] `true` — called once the UI signals
-     * the entrance ceremony has been shown for this session's Recording
-     * phase, mirroring iOS's `RecordingView.onAppear` calling
-     * `sensing.markRecordingCeremonyShown()`.
-     */
-    fun markRecordingCeremonyShown()
 }

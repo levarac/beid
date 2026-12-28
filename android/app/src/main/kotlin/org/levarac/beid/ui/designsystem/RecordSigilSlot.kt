@@ -120,12 +120,14 @@ object RecordSigilSlot {
         placement: RecordSigilPlacement,
         modifier: Modifier = Modifier,
         isDeviceRecord: Boolean = false,
+        /** Smaller than the placement's own size only where the window is too narrow for it. */
+        size: Dp = placement.size,
     ) {
         when (val artwork = artwork(input)) {
-            Artwork.NeutralRing -> NeutralRing(placement, modifier)
+            Artwork.NeutralRing -> NeutralRing(placement, size, modifier)
             is Artwork.Sigil -> BeidSigil(
                 input = artwork.input,
-                size = placement.size,
+                size = size,
                 ground = placement.sigilGround,
                 modifier = modifier,
                 page = placement.page.sigilPage,
@@ -136,11 +138,11 @@ object RecordSigilSlot {
 
     /** iOS `Circle().strokeBorder(_, lineWidth: hairline)`: the stroke stays inside the frame. */
     @Composable
-    private fun NeutralRing(placement: RecordSigilPlacement, modifier: Modifier) {
+    private fun NeutralRing(placement: RecordSigilPlacement, ringSize: Dp, modifier: Modifier) {
         val color = placement.page.ringColor(BeidTheme.colors)
         Canvas(
             modifier
-                .size(placement.size)
+                .size(ringSize)
                 .clearAndSetSemantics { hideFromAccessibility() },
         ) {
             val width = BeidSize.hairline.toPx()

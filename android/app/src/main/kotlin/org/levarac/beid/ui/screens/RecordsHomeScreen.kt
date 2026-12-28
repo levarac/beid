@@ -375,7 +375,7 @@ private val MinHitTarget: Dp = BeidSpacing.xxl
  * wrapped one fills the width, leading-aligned, as in SwiftUI.
  */
 @Composable
-private fun EmptyBlock(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun EmptyBlock(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val stroke = BeidTheme.colors.strokeEmptyState
     Box(
         modifier = modifier

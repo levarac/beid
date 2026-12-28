@@ -18,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -166,7 +165,7 @@ fun EventJoinScreen(
  * [SensingDetailsRoute]). This renderer has no navigation, so it draws Now's
  * body until [EventJoinUiState.Sensing] and the details body from then on. The
  * account entry stays visible in every state. Account does not own session
- * finalization; the confirmed Close/Stop action stays in the sensing chrome.
+ * finalization; the Stop button stays below the sensing content.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -209,17 +208,10 @@ fun EventJoinContent(
                             contentDescription = stringResource(R.string.event_join_account_action),
                         )
                     }
-                    if (state.sessionState is EventJoinUiState.Sensing) {
-                        TextButton(onClick = onCloseScan) {
-                            Text(
-                                text = stringResource(R.string.scan_close),
-                                color = BeidTheme.colors.textPrimary,
-                            )
-                        }
-                    }
                 },
             )
         },
+        bottomBar = { if (state.sessionState is EventJoinUiState.Sensing) StopSensingBar(onCloseScan) },
     ) { innerPadding ->
         // The bodies Home and Sensing details draw, without their bars. A
         // read-only scenario has no navigation, so a sensing state shows the scan

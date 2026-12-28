@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -125,10 +126,13 @@ fun HomeRoute(
     val currentOnOpenSensingDetails by rememberUpdatedState(onOpenSensingDetails)
     LaunchedEffect(viewModel) { viewModel.joinStarted.collect { currentOnOpenSensingDetails() } }
 
-    // A stop screen belongs to Sensing details. When that page was left before
-    // the result came, nobody else would finish it.
-    LaunchedEffect(viewModel, uiState.stopScreenPresented) {
-        if (uiState.stopScreenPresented) viewModel.finishStopScreen()
+    // A stop screen belongs to Sensing details. When that page was left before the
+    // result came, Home opens it again. Home is also composed while another page
+    // slides over it or away, but RESUMED only when it is on top, so it never
+    // pushes a second page.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, lifecycleOwner, uiState.stopScreenPresented) {
+        if (uiState.stopScreenPresented) lifecycleOwner.lifecycle.withResumed { currentOnOpenSensingDetails() }
     }
 
     val liveRecord by session.liveRecordStatus.collectAsState()
@@ -144,7 +148,6 @@ fun HomeRoute(
     // radio change closes or reopens it as soon as the flow emits.
     LaunchedEffect(standbyViewModel, isRadioOff) { isRadioOff.collect { standbyViewModel.onBluetoothOffChanged(it) } }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, standbyViewModel) {
         val lifecycle = lifecycleOwner.lifecycle
         val observer = LifecycleEventObserver { _, _ ->

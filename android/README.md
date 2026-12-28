@@ -170,6 +170,11 @@ Lost is reached only through a Debug-only simulation control: real signal-loss
 detection is not built, so release builds never enter that state, and nothing
 here establishes radio loss detection or recovery evidence.
 
+The `Stop sensing` button stays below the content of that page. It asks first,
+except while nothing has been heard yet. A Stop then shows "Record saved" or
+"Record not saved" on the same page, or closes it when no Record was due. If
+the page was left before the result came, Now opens it again.
+
 `ProofRecordingBridge` writes the collected records used by Records and
 record detail. Separately, `WindowObservationAccumulator` opens and closes
 rows in the native `UnsentWindowLedgerStore`, and

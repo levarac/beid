@@ -270,61 +270,6 @@ class EventJoinCoordinatorHooksTest {
         assertTrue(coordinator.state.value is EventJoinUiState.Sensing, "reaching here without an exception is the assertion")
     }
 
-    @Test
-    fun recordingCeremonyShownDefaultsFalseAndFlipsTrueOnceMarked() = runTest {
-        val engine = FakeEventJoinEngine()
-        val registry = FakeNearbyEventRegistry()
-        val coordinator = coordinator(engine, FakeSensingCryptography(), nearbyRegistry = registry)
-
-        assertFalse(coordinator.recordingCeremonyShown, "a fresh coordinator has never shown the ceremony")
-        joinPromotedVectorEvent(coordinator, engine, registry)
-        confirmRecording(engine)
-        assertFalse(coordinator.recordingCeremonyShown, "confirming Recording alone must not mark the ceremony shown — only the UI does, via markRecordingCeremonyShown")
-
-        coordinator.markRecordingCeremonyShown()
-
-        assertTrue(coordinator.recordingCeremonyShown)
-    }
-
-    @Test
-    fun recordingCeremonyShownSurvivesASignalLostResumeCycleUnchanged() = runTest {
-        val engine = FakeEventJoinEngine()
-        val registry = FakeNearbyEventRegistry()
-        val coordinator = coordinator(engine, FakeSensingCryptography(), nearbyRegistry = registry)
-
-        joinPromotedVectorEvent(coordinator, engine, registry)
-        confirmRecording(engine)
-        coordinator.markRecordingCeremonyShown()
-
-        coordinator.simulateSignalLost()
-        coordinator.resumeSensing()
-
-        assertTrue(
-            coordinator.recordingCeremonyShown,
-            "resumeSensing (SIGNAL_LOST -> RECORDING in place) must never replay the entrance ceremony",
-        )
-    }
-
-    @Test
-    fun recordingCeremonyShownResetsOnAFreshSessionAfterLeavingTheEvent() = runTest {
-        val engine = FakeEventJoinEngine()
-        val registry = FakeNearbyEventRegistry()
-        val coordinator = coordinator(engine, FakeSensingCryptography(), nearbyRegistry = registry)
-
-        joinPromotedVectorEvent(coordinator, engine, registry)
-        confirmRecording(engine)
-        coordinator.markRecordingCeremonyShown()
-        assertTrue(coordinator.recordingCeremonyShown)
-
-        coordinator.leaveEvent()
-        joinPromotedVectorEvent(coordinator, engine, registry)
-
-        assertFalse(
-            coordinator.recordingCeremonyShown,
-            "a genuinely new session (a fresh joinEvent after leaving) must show the ceremony again",
-        )
-    }
-
     private fun confirmRecording(engine: FakeEventJoinEngine) {
         engine.emitDetection(enin = 1, rpid = "aa", detectedDisplayId = "device-1")
         engine.emitDetection(enin = 2, rpid = "bb", detectedDisplayId = "device-2")

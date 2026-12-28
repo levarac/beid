@@ -74,7 +74,7 @@ import org.levarac.beid.ui.theme.BeidTheme
  * (`ios/Beid/Views/SensingView.swift`).
  *
  * It is part of the scrolling column of Sensing details ([SensingDetailsContent]);
- * the page's bar with Back and Close stays visible above it. Its children are
+ * the page's bar with Back stays visible above it and the Stop button below it. Its children are
  * measured with unbounded height, so nothing here may call `fillMaxSize`.
  *
  * One tick per second reads [LocalSessionRadarClock] once. The radar, the
@@ -381,11 +381,16 @@ private fun SessionRadar(
  * as an elapsed time of some hours on a narrow phone, keeps its size on one line
  * and takes the room from the other, which is iOS's rule for its large panel.
  * They stack when both do not fit, and at the large text sizes at which iOS
- * stacks them.
+ * stacks them. Without [elapsedSeconds] the devices stand alone.
  */
 @Composable
-private fun PanelMetrics(devicesHeard: Int, elapsedSeconds: Long) {
+internal fun PanelMetrics(devicesHeard: Int, elapsedSeconds: Long?) {
     val devices = devicesHeard.toString()
+    if (elapsedSeconds == null) {
+        val tag = Modifier.testTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW)
+        PanelMetric(devices, R.string.scan_panel_devices_heard, tag.fillMaxWidth())
+        return
+    }
     val elapsed = formatSessionElapsed(elapsedSeconds)
     val devicesTag = Modifier.testTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW)
     val elapsedTag = Modifier.testTag(ScanPanelTestTags.ELAPSED)

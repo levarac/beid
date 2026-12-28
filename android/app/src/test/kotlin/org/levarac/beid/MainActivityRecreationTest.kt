@@ -114,7 +114,6 @@ class MainActivityRecreationTest {
             joinPromotedVectorEvent(coordinator, engine, registry)
             assertTrue("a session keeps the screen on", keepsScreenOn(oldActivity))
             repeat(3) { engine.emitDetection(enin = 7, rpid = "0$it", detectedDisplayId = "device-$it") }
-            coordinator.markRecordingCeremonyShown()
             coordinator.beginBinding("0x14791697260e4c9a71f18484c9f997b308e59325", chainId = 1)
             coordinator.completeBinding("0x14791697260e4c9a71f18484c9f997b308e59325", "0x" + "0a".repeat(65))
             val bindingState = coordinator.bindingState
@@ -137,7 +136,6 @@ class MainActivityRecreationTest {
             assertTrue(engine.engineState.isAdvertising)
             assertEquals(1, engine.joinEventCalls)
             assertEquals(1, engine.startAutoCalls)
-            assertTrue(coordinator.recordingCeremonyShown)
             assertEquals(bindingState, coordinator.bindingState)
             assertEquals(proofId, records.records.single().id)
             assertTrue(selfProofs.records.isEmpty())

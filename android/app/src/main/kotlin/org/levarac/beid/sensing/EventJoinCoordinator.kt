@@ -426,7 +426,7 @@ class EventJoinCoordinator internal constructor(
     private var firstSightingAt: java.time.Instant? = null
 
     override val currentProofId: UUID? get() = activeProofId
-    override fun hasStoredProof(proofId: UUID): Boolean = proofRecordStore?.recordForId(proofId) != null
+    private fun hasStoredProof(proofId: UUID): Boolean = proofRecordStore?.recordForId(proofId) != null
     private val _scanSessionMetrics = MutableStateFlow<() -> ScanSessionMetrics>({ ScanSessionMetrics() })
     override val scanSessionMetrics: StateFlow<() -> ScanSessionMetrics> = _scanSessionMetrics.asStateFlow()
 
@@ -542,14 +542,6 @@ class EventJoinCoordinator internal constructor(
      *   result onto Android's main looper before the flow reaches this method.
      */
     var onProofSignatureStateChanged: ((proofId: UUID, hasSelfProof: Boolean, hasBinding: Boolean) -> Unit)? = null
-
-    /** See [EventJoinSession.recordingCeremonyShown]. Reset in [resetSessionState], never by [resumeSensing]. */
-    override var recordingCeremonyShown: Boolean = false
-        private set
-
-    override fun markRecordingCeremonyShown() {
-        recordingCeremonyShown = true
-    }
 
     init {
         engine.onEvent = ::handleBarnardEvent
@@ -1202,7 +1194,7 @@ class EventJoinCoordinator internal constructor(
         val detected = accounting.distinctDeviceCount
         _scanSessionMetrics.value = {
             val aggregate = aggregateSnapshot()
-            ScanSessionMetrics(since, aggregate.mutualDeviceCount, detected, aggregate.windowCount, aggregate)
+            ScanSessionMetrics(since, detected, aggregate.windowCount, aggregate)
         }
 
         val session = when (val phase = scanPhase) {
@@ -1340,6 +1332,14 @@ class EventJoinCoordinator internal constructor(
         clearAdmission()
         val stateAtStop = _state.value
         val attemptedRecordId = activeProofId
+        // The reset below clears all of this, and the result comes after it.
+        val endedSession = SealedSession(
+            eventCode = scanEventSession.eventCode,
+            detectedDeviceCount = accounting.distinctDeviceCount,
+            firstDetectionAt = detectionSpan?.first?.let(::instantOfSeconds),
+            lastDetectionAt = detectionSpan?.last?.let(::instantOfSeconds),
+            evaluateMetrics = _scanSessionMetrics.value,
+        )
         onBindingAttemptInvalidated?.invoke()
         // A verification still in flight belongs to the session being left.
         // Dropping its owner is what stops its answer from joining an event
@@ -1367,7 +1367,7 @@ class EventJoinCoordinator internal constructor(
         // Before the state, so that whoever sees Idle also sees what the Stop left.
         if (stopRequested) when (stateAtStop) {
             is EventJoinUiState.Sensing ->
-                _scanStopResult.value = scanStopResultFor(attemptedRecordId, scanEventSession.eventName)
+                _scanStopResult.value = scanStopResultFor(attemptedRecordId, scanEventSession.eventName, endedSession)
             // No event is joined yet; `scanEventSession` still holds the one before.
             EventJoinUiState.RequestingPermission, EventJoinUiState.VerifyingRegistry ->
                 _scanStopResult.value = ScanStopResult.Stopped(recordId = null, eventName = null)
@@ -1378,12 +1378,14 @@ class EventJoinCoordinator internal constructor(
         endSession(EventJoinUiState.Idle)
     }
 
+    private fun instantOfSeconds(seconds: Double): Instant = Instant.ofEpochMilli(Math.round(seconds * 1000))
+
     /**
      * Reads both stores after finalizing. The return value of
      * [finalizeSelfProofIfNeeded] would not do: it is `null` when the self-proof
      * was stored but a later save step failed.
      */
-    private fun scanStopResultFor(attemptedRecordId: UUID?, eventName: String?): ScanStopResult {
+    private fun scanStopResultFor(attemptedRecordId: UUID?, eventName: String?, endedSession: SealedSession): ScanStopResult {
         val storedRecordId = attemptedRecordId?.takeIf(::hasStoredProof)
         val outcome = stopOutcome(
             attemptedRecordId = attemptedRecordId?.toString(),
@@ -1392,7 +1394,7 @@ class EventJoinCoordinator internal constructor(
             hasExplainingAlert = false,
         )
         return when (outcome) {
-            StopOutcome.SEALED -> ScanStopResult.Sealed(checkNotNull(storedRecordId), eventName)
+            StopOutcome.SEALED -> ScanStopResult.Sealed(checkNotNull(storedRecordId), eventName, endedSession)
             StopOutcome.NO_RECORD_SAVED -> ScanStopResult.NoRecordSaved(eventName)
             StopOutcome.STOPPED -> ScanStopResult.Stopped(storedRecordId, eventName)
         }
@@ -1697,7 +1699,6 @@ class EventJoinCoordinator internal constructor(
         activeProofId = null
         bindingState = EventBindingState.None
         pendingBindingMessage = null
-        recordingCeremonyShown = false
     }
 
     // MARK: - Wallet connect+binding (mirrors iOS's `SensingCoordinator`

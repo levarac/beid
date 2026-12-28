@@ -201,7 +201,6 @@ class AppNavHostTest {
             ScanPhase.Recording(ScanEventSession("ABC123"), peersVerified = 3),
         )
         val session = FakeEventJoinSession(initial = recording, currentProofId = proofId)
-        session.markRecordingCeremonyShown()
 
         composeTestRule.setContent {
             BeidAppTheme { AppNavHost(session, proofRecordStore(), clockPreflight = { rememberUnansweredClockPreflight() }) }
@@ -216,23 +215,18 @@ class AppNavHostTest {
 
         composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeTestRule.onNodeWithText(context.getString(R.string.now_state_open_details)).performScrollTo().performClick()
-        val close = composeTestRule.onNodeWithText(context.getString(R.string.scan_close))
-        val confirmation = composeTestRule.onNodeWithText(context.getString(R.string.scan_stop_heading))
-        close.assertIsDisplayed().performClick()
-        confirmation.performScrollTo().assertIsDisplayed()
+        composeTestRule.tapStop()
+        composeTestRule.stopQuestion().assertIsDisplayed()
         assertEquals(0, session.leaveEventCallCount)
 
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_stop_keep_sensing))
-            .performScrollTo().performClick()
-        confirmation.assertDoesNotExist()
-        close.assertIsDisplayed()
+        composeTestRule.onNodeWithText("Cancel").performClick()
+        composeTestRule.stopQuestion().assertDoesNotExist()
         assertEquals(recording, session.state.value)
         assertEquals(0, session.leaveEventCallCount)
 
-        close.performClick()
-        confirmation.performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_stop_confirm))
-            .performScrollTo().performClick()
+        composeTestRule.tapStop()
+        composeTestRule.stopQuestion().assertIsDisplayed()
+        composeTestRule.confirmStop()
 
         assertEquals(1, session.leaveEventCallCount)
     }

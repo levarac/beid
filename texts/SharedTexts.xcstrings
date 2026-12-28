@@ -817,6 +817,18 @@
         }
       }
     },
+    "record_explainer" : {
+      "comment" : "One sentence that explains what a Record is, shown where people first meet one.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Record lets you revisit what this device observed during a sensing session at an event."
+          }
+        }
+      }
+    },
     "records_home_empty" : {
       "comment" : "Explanation on the Records screen when there are no saved records yet.",
       "extractionState" : "manual",
@@ -1237,6 +1249,174 @@
         }
       }
     },
+    "sensing_not_saved_action" : {
+      "comment" : "Button that closes the page after Stop when no Record was saved. Now is the name of a tab.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to Now"
+          }
+        }
+      }
+    },
+    "sensing_not_saved_message" : {
+      "comment" : "Text of the page after Stop when a Record was due but could not be saved. Now is the name of a tab.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Record could not be saved for this session. Return to Now to join again."
+          }
+        }
+      }
+    },
+    "sensing_not_saved_title" : {
+      "comment" : "Title of the page after Stop when a Record was due but could not be saved.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record not saved"
+          }
+        }
+      }
+    },
+    "sensing_saved_can_close" : {
+      "comment" : "Short heading in small capitals on the page \"Record saved\". The session is over.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DONE · YOU CAN CLOSE THE APP"
+          }
+        }
+      }
+    },
+    "sensing_saved_done" : {
+      "comment" : "Button that closes the page \"Record saved\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
+          }
+        }
+      }
+    },
+    "sensing_saved_on_device" : {
+      "comment" : "Text on the page \"Record saved\". Records is the name of a tab.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your record is saved on this device. You'll find it in Records."
+          }
+        }
+      }
+    },
+    "sensing_saved_range" : {
+      "comment" : "Line below the event name after the Record is saved. The placeholder is the time range from the first to the last device heard.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record saved · %@"
+          }
+        }
+      }
+    },
+    "sensing_saved_title" : {
+      "comment" : "Title of the page after Stop when the Record is saved. It also stands below the event name when the times are unknown.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record saved"
+          }
+        }
+      }
+    },
+    "sensing_stop_action" : {
+      "comment" : "Button that ends the sensing session. It stands below the page and also in the question that follows.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop sensing"
+          }
+        }
+      }
+    },
+    "sensing_stop_cancel" : {
+      "comment" : "Button that closes the question \"Stop sensing?\". The session goes on.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "sensing_stop_message_no_record" : {
+      "comment" : "Text of the question \"Stop sensing?\" before any Record exists.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This ends your sensing session at this event. No Record has been created yet."
+          }
+        }
+      }
+    },
+    "sensing_stop_message_record" : {
+      "comment" : "Text of the question \"Stop sensing?\" when a Record already exists. A Record is the item kept in the Records tab.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This ends your sensing session at this event. Any saved Record stays in Records on this device."
+          }
+        }
+      }
+    },
+    "sensing_stop_title" : {
+      "comment" : "Title of the question that is asked after a tap on Stop sensing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop sensing?"
+          }
+        }
+      }
+    },
+    "sensing_window_bars_accessibility_end" : {
+      "comment" : "Screen reader summary of the bar chart: the clock time shown below the newest bar of a saved Record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The chart ends at %@."
+          }
+        }
+      }
+    },
     "sensing_window_bars_accessibility_live" : {
       "comment" : "Screen reader summary of the bar chart for the last five-minute intervals, while sensing. The placeholder is a list of numbers, one for each interval, oldest first.",
       "extractionState" : "manual",
@@ -1249,6 +1429,18 @@
         }
       }
     },
+    "sensing_window_bars_accessibility_saved" : {
+      "comment" : "Screen reader summary of the bar chart for the last five-minute intervals of a saved Record. The placeholder is a list of numbers, one for each interval, oldest first.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devices heard in each five-minute interval, oldest first: %@. The last number is the last interval of the session."
+          }
+        }
+      }
+    },
     "sensing_window_bars_accessibility_start" : {
       "comment" : "Added to the screen reader summary of the bar chart for the last five-minute intervals. The placeholder is the clock time shown below the oldest bar.",
       "extractionState" : "manual",
@@ -1257,6 +1449,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The chart starts at %@."
+          }
+        }
+      }
+    },
+    "sensing_window_bars_end" : {
+      "comment" : "Below the newest bar of the chart of a saved Record when the time of the last device heard is unknown.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "END"
           }
         }
       }

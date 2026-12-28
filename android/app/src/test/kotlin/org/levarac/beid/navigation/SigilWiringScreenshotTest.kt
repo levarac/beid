@@ -204,7 +204,6 @@ class SigilWiringScreenshotTest {
 
     @Test fun detailsRecording() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(event, peersVerified = 5)))
-        session.markRecordingCeremonyShown()
         session.emitRadarPeers(radarPeers)
         launch(session)
         compose.onNodeWithTag(SensingDetailsTestTags.ROOT).assertIsDisplayed()
