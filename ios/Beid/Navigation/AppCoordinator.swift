@@ -194,6 +194,9 @@ final class AppCoordinator: ObservableObject {
       if !accountSheetPresented, accountSheetUntilDismissed { accountSheetUntilDismissed = false }
     }
   }
+  /// Diagnostics wait for this. The Bluetooth recovery screens have no way to
+  /// reach the switch, so a saved choice must not send from behind them.
+  var canTurnOffDiagnostics: Bool { screen == .home }
   @Published var welcomeAboutSensingPresented = false {
     didSet { if welcomeAboutSensingPresented { welcomeAboutSensingUntilDismissed = true } }
   }
@@ -1719,7 +1722,7 @@ final class AppCoordinator: ObservableObject {
     if let expectedID = snapshot.proofID, sensingCoordinator.currentProofID != expectedID { return }
     if !periodEnded, !sensingCoordinator.stopRadioForConfirmedStop() { return }
     let proofID = sensingCoordinator.currentProofID
-    sensingCoordinator.recordDiagnostic(.lifecycle(.stopConfirmed))
+    if !periodEnded { sensingCoordinator.recordDiagnostic(.lifecycle(.stopConfirmed)) }
     let aggregate = sensingCoordinator.sessionAggregate
     let detectedDeviceCount = sensingCoordinator.devicesVerified
     let span = sensingCoordinator.detectionSpan

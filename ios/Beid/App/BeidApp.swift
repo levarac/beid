@@ -75,9 +75,12 @@ struct BeidApp: App {
       .onChange(of: scenePhase, initial: true) { _, phase in
         if phase == .active {
           coordinator.sensingCoordinator.reconcileRecordingPeriod()
-          diagnostics.setForeground(true)
+          diagnostics.setForeground(coordinator.canTurnOffDiagnostics)
         }
         if phase == .background { diagnostics.setForeground(false) }
+      }
+      .onChange(of: coordinator.canTurnOffDiagnostics) { _, canTurnOff in
+        if scenePhase == .active { diagnostics.setForeground(canTurnOff) }
       }
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
         coordinator.sensingCoordinator.reconcileRecordingPeriod()
