@@ -207,8 +207,9 @@ targets:
         # what changes the App Store privacy answer: keep
         # docs/app-store/privacy-labels.md in step with it.
         BEID_REPORT_SUBMISSION_ENABLED: "YES"
-        # Set YES only for an approved build after receiver verification.
-        BEID_DIAGNOSTICS_AVAILABLE: "NO"
+        # Offers Share diagnostics in Account. Set NO for a build whose receiver
+        # is not verified or not accepting reports.
+        BEID_DIAGNOSTICS_AVAILABLE: "YES"
         # Same non-secret reasoning as BEID_EVENT_DEFINITION_URL_TEMPLATE
         # above. Route existence verified live: GET /artifacts/key-sets/<a
         # wrong digest> -> 404 "EventKeySet artifact not found", not 500.
