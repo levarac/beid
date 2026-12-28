@@ -667,7 +667,7 @@ are named by role (§4), so one variable may back several tokens (#628).
 | `on-ink/sub` | `#8E8E96` | Secondary text on `ink` | Secondary text on black, past window bars with detections | Text on `bg` | `textSecondaryOnInk` |
 | `on-ink/line` | `#2A2A31` | Hairline on `ink` | Dividers, graph rings, empty or future window bars on black | Text | `strokeHairlineOnInk` |
 | `on-ink/idle` | `#5C5C66` | Idle node on `ink` | Detected-only nodes on black | Text | `graphNodeIdle` |
-| `semantic/red` | `#FF453A` | Destructive / off | Disconnect wallet; Bluetooth OFF dot and symbol; iOS code-entry and Venue broadcast problems | Any other meaning; text on `bg` | `statusOff` |
+| `semantic/red` | `#FF453A` | Destructive / off | Disconnect wallet; Bluetooth OFF dot and symbol; iOS code-entry problems; Venue broadcast problems | Any other meaning; text on `bg` | `statusOff` |
 | `semantic/amber` | `#FF9F0A` | Verifying / pending | Report VERIFYING dot; iOS clock warnings, unsent records and unsaved pack | Any other meaning; text on `bg` | `statusPending` |
 | `semantic/green` | `#30D158` | Active / on | Bluetooth ACTIVE dot | Any other meaning; text on `bg` | `statusOn` |
 
@@ -695,7 +695,8 @@ and where their uses went:
   refused event code and the problems that Venue broadcast reports (link,
   camera, saved pack, refresh, Bluetooth) use `statusOff` dots, and the rule
   below the refused code or link takes the same color, as does the small
-  cross on the Bluetooth off illustration. An unsaved pack and, on
+  cross on the Bluetooth off illustration. Venue broadcast on Android uses the
+  same dots, but its link field keeps its border color. An unsaved pack and, on
   Now, records waiting to be sent, a clock out of sync and an unavailable
   clock check use `statusPending` dots, as does Signal lost on Sensing. Other refusals and failures outside the listed
   states use `textPrimary`.
@@ -2681,6 +2682,79 @@ first. A swipe or a tap elsewhere closes nothing. VoiceOver meets the event
 name first and does not announce the remaining time by itself. Technical
 details, Scan, Paste and Check for pack update stay in the sheet.
 
+**Venue broadcast on Android.** The screen has the order, the words and the dot
+colors of the iOS sheet: a loaded pack and what happened to it come before Scan
+and Paste, and one main action stays below the scrolling content. From a font
+scale of 1.65, where the accessibility text sizes of iOS begin, labels stand
+above their values. It differs from iOS where the platform or the behavior of
+the Android app requires it:
+
+- Scan QR code is always a row and never the filled main action, because Android
+  has no scanner yet (#603). When a new link is the next step, the paste field is
+  open and there is no main action. Texts that ask for a new link name only
+  Paste, and a tap on Scan says that this build cannot scan.
+- The title is a `title17` heading that scrolls with the content, because the
+  screen has no top bar.
+- "No pack yet." and "Saved pack unreadable" have no dashed frame, because
+  `BeidEmptyState` is for iOS only (§10).
+- Every Start checks the pack again and then asks for the Bluetooth permission.
+  Meanwhile the screen says "Starting broadcast" and offers Stop broadcasting,
+  and no other link can be used, because it would silently end the Start. A
+  refused permission has its own message, because the person can change it.
+- Before the saved pack has been read from storage, the screen says that it is
+  looking for one. The file is read off the main thread, so for a moment it is
+  unknown whether there is a pack.
+- A failed download has one message for all causes, because the download reports
+  none.
+- Source names only the host that the pack file came from. The link itself can
+  come from anywhere.
+- A problem whose title is also the state label is said once.
+- There is no full-screen view for wide windows.
+
+*Pending pack.* A new pack that is loaded during a broadcast does not replace the
+one on the air. The screen names its event with "New pack checked. It is not
+broadcasting yet." and offers Use new pack above Stop broadcasting, because only
+the person may decide which event the device announces. Stop leaves the new pack
+loaded. If the broadcast ends for good while the new pack waits, Use new pack
+stands without Stop, because nothing is left to stop. A new link that brings no
+pack says "New pack not loaded" at the link field. It must not use a title such as
+"Lease ended", which would read like a problem of the running broadcast.
+
+*No Check for pack update (#817).* A link pins the digest of its pack, so the same
+link never brings another pack. A newer pack needs a new link.
+
+*Start.* "Ready to broadcast" is only for a pack that passed its last check, has
+not been on the air since and whose permit still runs. After Stop or a failed
+radio the screen says "Not broadcasting" or "Radio stopped" and offers Start, not
+a check as on iOS: the pack stays loaded, and Start checks it anyway. A pack that
+came from storage is started from there without a download, because its link could
+not bring another one and the server of the pack may be out of reach. After a
+refused Start the screen offers to check the saved pack instead. It reads Check
+again if the last check of that pack did not finish or its event has not started
+yet, because then time alone can change the answer.
+
+*Interruption.* The broadcast stops when the permit ends and when the screen is
+hidden, because Android can hold the app back in the background and with it the
+timer that ends the broadcast. The app then checks the pack again and continues by
+itself. The screen says why the last check did not pass and when the next one
+runs. It blames the event record only if that could not be reached: Android also
+repeats a check that failed for another reason. The reason stays in place during
+a repeated check, so TalkBack does not announce it every 30 seconds. The remaining
+time is not announced either.
+
+*What is saved (#1245).* A pack that passed its check replaces the saved one, also
+before its event starts. A refused pack never does, so that one bad link cannot
+cost the person a good pack. A pack whose check did not finish is saved only if
+there is no other. During a broadcast, also an interrupted one, only a pack that
+becomes the pending one is saved. It then replaces the saved copy of the pack on
+the air, which stays in memory until the broadcast ends.
+
+*Radio.* A start can still fail after Barnard has accepted it. Android then keeps
+the callback of that start and refuses every later one that uses it, and Barnard
+leaves its GATT server open (levarac/barnard#255). The app gives the radio a new
+engine after such a failure, so that Start works again without leaving the
+screen.
+
 **Sheets and state screens (#894).** Account, the event-code sheet
 from Now and Welcome's About sensing sheet use
 `presentationSizing(.form)`. Compact
@@ -3478,7 +3552,7 @@ to.]**
 | `color.label.onActionInverse` | `DS.Color.labelOnActionInverse` | `ink` `#0B0B0F` | Label on an `actionInverse` fill |
 | `color.status.on` | `DS.Color.statusOn` | `semantic/green` `#30D158` | Active / on — dot on `bg`; text only on `ink` |
 | `color.status.pending` | `DS.Color.statusPending` | `semantic/amber` `#FF9F0A` | Verifying / pending; iOS clock warnings, unsent records and unsaved pack; dot on `bg`; text only on `ink` |
-| `color.status.off` | `DS.Color.statusOff` | `semantic/red` `#FF453A` | Destructive / off; iOS code-entry and Venue broadcast problems; dot on `bg`; text only on `ink` |
+| `color.status.off` | `DS.Color.statusOff` | `semantic/red` `#FF453A` | Destructive / off; iOS code-entry problems; Venue broadcast problems; dot on `bg`; text only on `ink` |
 | `space.m` | `DS.Space.m` | 16 pt | Default gap |
 | `space.page.margin` | `DS.Space.pageMargin` | 24 pt | Full-width content and bottom CTAs (was 32) |
 | `space.emptyBlock.vertical` | `DS.Space.emptyBlockVertical` | 40 pt | `Block/Empty` vertical padding |

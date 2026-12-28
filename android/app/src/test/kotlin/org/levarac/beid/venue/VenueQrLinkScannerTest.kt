@@ -1,9 +1,8 @@
 package org.levarac.beid.venue
 
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
@@ -35,7 +34,7 @@ class VenueQrLinkScannerTest {
         val scanner = FakeQrScanner(VenueQrScanResult.Link(link))
         compose.setContent { BeidAppTheme { VenueScreen(controller, scanner) } }
         compose.onNodeWithTag("venue-scan").performClick()
-        compose.onNodeWithText("The pack could not be downloaded. Try again.").assertIsDisplayed()
+        compose.onNodeWithTag("venue-message").assertContentDescriptionEquals("Pack unavailable. The pack could not be fetched.")
         kotlin.test.assertEquals(1, scanner.calls)
         kotlin.test.assertEquals(listOf(org.levarac.parallax.venue.decodeVenueHandoffLink(link)!!.bundleUrl), fetched)
         kotlin.test.assertEquals(0, radio.starts)
@@ -45,7 +44,9 @@ class VenueQrLinkScannerTest {
         val controller = VenueController(SharedVenuePackImporter(null, VenueBundleAcquirer { error("must not fetch") }), VenueTestRadio(), scope)
         compose.setContent { BeidAppTheme { VenueScreen(controller, FakeQrScanner(VenueQrScanResult.Link("broken"))) } }
         compose.onNodeWithTag("venue-scan").performClick()
-        compose.onNodeWithText("That is not a venue link. Paste the whole link, including everything after the #.").assertIsDisplayed()
+        compose.onNodeWithTag("venue-link-message").assertContentDescriptionEquals(
+            "Not a venue link. That is not a venue link. Paste the whole link, including everything after the #.",
+        )
     }
 
     @Test fun cancellingScannerDoesNotImportOrTouchTheRadio() {

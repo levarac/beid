@@ -182,45 +182,151 @@
     <string name="event_join_owner_key_unavailable">Your identity key could not be opened. Your existing identity has been preserved. Try joining again after unlocking this device. If this continues, keep the app and its data and contact support.</string>
     <string name="account_support_unavailable">Sharing is unavailable. Try again later.</string>
 
-    <!-- Venue pack and link input (Android side of beid#597). -->
-    <string name="venue_current_pack">Current pack</string>
-    <string name="venue_no_pack">No pack yet. Paste the link the organiser gave you, or scan its QR code.</string>
-    <string name="venue_link_label">Link</string>
-    <string name="venue_scanning">Reading QR code…</string>
+    <!-- Venue broadcast: a device of the organizer broadcasts an event. "Pack" is the signed file with the event's details that the device downloads, checks and saves. The wording is that of iOS, and DESIGN.md section 11 lists where Android differs. Words that both apps already share are in shared_texts.xml. -->
+    <string name="venue_intro">Check the event in a saved or new pack before starting this device\'s broadcast.</string>
+    <!-- Controls for a new link. -->
+    <string name="venue_scan_unavailable_title">Scanning unavailable</string>
     <string name="venue_scan_unavailable">QR scanning is not available in this build. Paste the link instead.</string>
+    <string name="venue_show_link">Or paste a link</string>
+    <string name="venue_link_label">Link</string>
+    <string name="venue_link_prompt">Paste the link</string>
+    <!-- Verb: puts the text from the clipboard into the link field. -->
+    <string name="venue_paste">Paste</string>
+    <!-- Spoken by TalkBack in place of "Paste". -->
+    <string name="venue_paste_spoken">Paste venue link</string>
+    <!-- The main action below the content. Stop can also stand below one of the others. -->
+    <string name="venue_check_saved">Check saved pack</string>
+    <string name="venue_check_again">Check again</string>
+    <!-- Android only: puts a checked pack on the air in place of the one that is broadcasting. -->
+    <string name="venue_use_new_pack">Use new pack</string>
     <string name="venue_start">Start broadcasting</string>
-    <string name="venue_refresh">Refresh pack</string>
     <string name="venue_stop">Stop broadcasting</string>
-    <string name="venue_ready">Ready to broadcast</string>
-    <string name="venue_requested_until">Requested until %1$s</string>
-    <string name="venue_radio_unconfirmed">Reception is unconfirmed.</string>
-    <string name="venue_valid">Valid %1$s – %2$s</string>
-    <string name="venue_pending_pack">New pack checked. Refresh to use it.</string>
-    <string name="venue_link_event">Link event: %1$s</string>
-    <string name="venue_getting">Getting pack</string>
-    <string name="venue_checking">Checking pack</string>
-    <string name="venue_waiting_bluetooth">Waiting for Bluetooth permission.</string>
-    <string name="venue_checked">Pack checked. Start broadcasting when ready.</string>
-    <string name="venue_address_unsupported">The pack must use a secure HTTPS address.</string>
-    <string name="venue_fetch_failed">The pack could not be downloaded. Try again.</string>
+    <!-- Short state labels, shown in small capitals. -->
+    <string name="venue_status_unchecked">Unchecked pack</string>
+    <string name="venue_status_idle">Not broadcasting</string>
+    <string name="venue_status_getting">Getting pack</string>
+    <string name="venue_status_checking">Checking pack</string>
+    <string name="venue_status_ready">Ready to broadcast</string>
+    <!-- Start was pressed. The Bluetooth permission may be open, or the pack is being checked again. -->
+    <string name="venue_status_starting">Starting broadcast</string>
+    <string name="venue_status_radio_stopped">Radio stopped</string>
+    <!-- The saved pack. -->
+    <!-- Shown for a moment while the app looks for a pack saved earlier. It must not say that there is none. -->
+    <string name="venue_reading_saved">Looking for a saved pack…</string>
+    <string name="venue_no_pack_title">No pack yet.</string>
+    <string name="venue_no_pack">Paste the link the organizer gave you.</string>
+    <string name="venue_saved_unreadable_title">Saved pack unreadable</string>
+    <string name="venue_saved_unreadable">Paste a new link.</string>
+    <string name="venue_saved_unchecked">Saved on this device. Check the pack to continue.</string>
+    <string name="venue_unsaved_unchecked">This pack is held only in memory. Check the pack to continue.</string>
+    <string name="venue_not_saved_title">Not saved</string>
+    <string name="venue_not_saved">This pack could not be saved. It stays on this device only until the app closes.</string>
+    <!-- Label before where the pack came from. -->
+    <string name="venue_source_label">Source</string>
+    <!-- %1$s is the host that the pack file was downloaded from, such as "packs.example.org". It must not suggest that the link came from there too. -->
+    <string name="venue_source">Pack file from %1$s</string>
+    <!-- Label before the time at which the pack was saved. -->
+    <string name="venue_saved_at_label">Saved</string>
+    <!-- The current permit can end before the loaded pack\'s schedule does. -->
+    <string name="venue_permit_end_label">Current broadcast permit ends</string>
+    <string name="venue_time_left_label">Time remaining</string>
+    <!-- Until the current permit ends, not until the whole pack schedule does. %1$s is a duration such as "2 hr, 14 min". -->
+    <string name="venue_time_left">%1$s left</string>
+    <!-- Bluetooth row. The short text is shown; TalkBack reads the sentence instead. The system does not confirm a broadcast, so none of them may say that it is on air. -->
+    <string name="venue_bluetooth_label">Bluetooth</string>
+    <string name="venue_bluetooth_stopped">Stopped</string>
+    <string name="venue_bluetooth_stopped_spoken">Bluetooth stopped.</string>
+    <string name="venue_bluetooth_waiting">Waiting for Bluetooth</string>
+    <string name="venue_bluetooth_waiting_spoken">Waiting for Bluetooth.</string>
+    <string name="venue_requested_spoken">Asked to broadcast. Reception is unconfirmed.</string>
+    <string name="venue_bluetooth_failed">Bluetooth failed</string>
+    <string name="venue_bluetooth_failed_spoken">Bluetooth failed.</string>
+    <string name="venue_unconfirmed">Reception is unconfirmed.</string>
+    <string name="venue_interruption_warning">Leaving this screen or locking this device interrupts broadcasting. Keeping the screen awake uses more battery. Connect to power for long events.</string>
+    <!-- Android only: shown below the name of an event whose pack was loaded while another one is broadcasting. -->
+    <string name="venue_pending">New pack checked. It is not broadcasting yet.</string>
+    <!-- Android only: title when a new link brought no pack. The loaded pack, which may be broadcasting, is not affected. A sentence with the reason follows. -->
+    <string name="venue_new_pack_refused_title">New pack not loaded</string>
+    <!-- Label before the shortened ID of the event that a link names, before its pack has arrived. -->
+    <string name="venue_link_event_label">Link event</string>
+    <!-- Technical details. -->
+    <string name="venue_event_id_label">Event ID</string>
+    <!-- Verb, shown after the shortened event ID. -->
+    <string name="venue_copy">Copy</string>
+    <!-- Spoken by TalkBack in place of the shortened event ID and "Copy". -->
+    <string name="venue_copy_event_id_spoken">Copy event ID</string>
+    <string name="venue_registrar_label">Registrar</string>
+    <string name="venue_digest_label">Pack digest</string>
+    <string name="venue_delivery_label">Delivery</string>
+    <!-- The event announcement is sent directly by this venue device. -->
+    <string name="venue_delivery_direct">Direct · hop 0</string>
+    <!-- %1$d is how many relays the checked announcement has passed through. -->
+    <string name="venue_delivery_relayed">Relayed · hop %1$d</string>
+    <string name="venue_schedule_end_label">Pack schedule ends</string>
+    <string name="venue_battery_label">Battery</string>
+    <!-- The system has not told the app the battery level. -->
+    <string name="venue_battery_unknown">Not yet available</string>
+    <string name="venue_pack_note">A saved pack is checked again every time it is loaded. The link carries the event\'s details itself. Use one the event\'s organizer gave you.</string>
+    <!-- What TalkBack reads for a row: %1$s is its label, %2$s its value. -->
+    <string name="venue_row_spoken">%1$s: %2$s</string>
+    <!-- What TalkBack reads for a problem: %1$s is its title, %2$s a sentence that explains it. -->
+    <string name="venue_outcome_spoken">%1$s. %2$s</string>
+    <!-- Links that cannot be used. -->
+    <string name="venue_link_unreadable_title">Not a venue link</string>
+    <string name="venue_address_missing_title">Link names no source</string>
+    <string name="venue_address_unsupported_title">Source not supported</string>
+    <string name="venue_address_unsupported">This link points somewhere this app cannot fetch from.</string>
+    <!-- Packs that did not arrive or were not accepted. -->
+    <string name="venue_fetch_failed_title">Pack unavailable</string>
+    <string name="venue_fetch_failed">The pack could not be fetched.</string>
+    <string name="venue_not_checked_title">Could not check pack</string>
+    <string name="venue_rejected_title">Pack rejected</string>
     <string name="venue_link_pack_mismatch">The link and the pack do not agree. Ask the organizer for a current link.</string>
+    <!-- Android only: the check failed and gave no reason. -->
     <string name="venue_verification_failed">The pack could not be verified.</string>
+    <string name="venue_import_malformed">This pack could not be read.</string>
+    <string name="venue_import_deployment">This pack is for a network this app does not support.</string>
+    <string name="venue_import_registry_unavailable">The event record could not be reached, so the pack was not checked.</string>
+    <string name="venue_import_registry_mismatch">This pack came from a different event record than the one this app is set up for.</string>
+    <string name="venue_import_unregistered">This event isn\'t in the event registration list.</string>
+    <string name="venue_import_rejected">This pack\'s signature or event details did not check out.</string>
+    <string name="venue_import_gated">This event needs an entry code. Broadcasting those is not supported yet.</string>
+    <!-- Accepted packs that may not be broadcast now. -->
+    <string name="venue_blocked_title">Cannot broadcast</string>
+    <string name="venue_expired_title">Lease ended</string>
+    <string name="venue_no_envelope_title">No valid announcements</string>
+    <string name="venue_envelope_rejected_title">Announcement rejected</string>
+    <string name="venue_clock_unavailable">This device needs a working clock to check when it can broadcast.</string>
     <string name="venue_not_started">This event has not started yet.</string>
-    <string name="venue_expired">This pack’s current period has ended. Refresh it.</string>
-    <string name="venue_no_current_period">This pack covers no part of right now.</string>
-    <string name="venue_period_rejected">This announcement\'s signature or event details did not check out. Ask the organizer for a current link.</string>
-    <string name="venue_event_updated">This event has been updated. Ask the organizer for a current link.</string>
-    <string name="venue_clock_unavailable">This device’s clock is unavailable, so broadcasting cannot be scheduled.</string>
-    <string name="venue_record_unavailable">The event record could not be reached, so permission to broadcast could not be checked.</string>
-    <string name="venue_cannot_broadcast">This pack cannot broadcast now. Ask the organiser for a current link.</string>
+    <!-- When a checked venue pack first becomes valid to broadcast. %1$s is a weekday, date and time. -->
+    <string name="venue_starts_at">Broadcasting can start at %1$s.</string>
+    <string name="venue_expired">The pack has expired. Paste a current link.</string>
+    <string name="venue_no_envelope">This pack has no announcement valid now. Paste a current link.</string>
+    <string name="venue_envelope_rejected">This announcement\'s signature or event details did not check out. Ask the organizer for a current link.</string>
+    <string name="venue_stale_definition">This event has been updated. Ask the organizer for a current link.</string>
+    <string name="venue_registry_unavailable">The event record could not be reached, so it is unknown whether this may broadcast.</string>
+    <!-- Android only: this version does not know the reason. -->
+    <string name="venue_cannot_broadcast">This pack cannot broadcast now. Ask the organizer for a current link.</string>
+    <!-- The same answers when they have ended a broadcast. -->
+    <string name="venue_expired_ended">The lease ended. Broadcasting stopped. Load a current pack.</string>
+    <string name="venue_no_envelope_ended">No valid announcements remain. Broadcasting stopped. Load a current pack.</string>
+    <string name="venue_envelope_rejected_ended">This announcement\'s signature or event details did not check out. Broadcasting stopped.</string>
+    <!-- A broadcast that stopped and that the app tries to continue by itself. -->
+    <string name="venue_interrupted_title">Broadcast interrupted</string>
+    <string name="venue_interrupted_registry">The event record could not be reached. Broadcasting stopped. beid checks again every 30 seconds and continues when a check passes. Keep this screen open.</string>
+    <!-- Android only: for any other reason. %1$s is a whole sentence that names it, such as "The pack could not be verified." -->
+    <string name="venue_interrupted_reason">%1$s Broadcasting stopped. beid checks again every 30 seconds and continues when a check passes. Keep this screen open.</string>
+    <!-- Android only: no reason is known yet. -->
+    <string name="venue_interrupted">Broadcasting stopped. beid checks again every 30 seconds and continues when a check passes. Keep this screen open.</string>
+    <!-- A started broadcast waits for the time from which its pack is valid again. %1$s is a weekday, date and time. -->
+    <string name="venue_interrupted_until">Broadcasting stopped. It continues by itself at %1$s. Keep this screen open.</string>
+    <!-- Why the radio is not broadcasting. -->
+    <string name="venue_start_failed_title">Could not start broadcasting</string>
+    <string name="venue_container_rejected">The radio refused this pack and nothing is going out.</string>
+    <string name="venue_bluetooth_unavailable">Bluetooth is unavailable for this device.</string>
+    <string name="venue_advertise_failed">Broadcasting could not start.</string>
+    <!-- Android only: the runtime permission for Bluetooth was refused. -->
     <string name="venue_bluetooth_permission">Bluetooth permission is needed to broadcast.</string>
-    <string name="venue_radio_failed">Broadcasting could not start.</string>
-    <string name="venue_stopped">Broadcast stopped.</string>
-    <!-- Small uppercase caption above the "Venue broadcast" title, naming the area of the app this screen belongs to. iOS VenueSignedServingView's eyebrow without its "· iOS only" suffix, which would be false on Android. -->
-    <string name="venue_eyebrow">Organizer tools</string>
-    <!-- Supporting sentence under the "Venue broadcast" title, explaining what the screen is for. Copied from iOS VenueSignedServingView on main; draft PR #824's version asks the user to scan a QR code, which Android cannot do yet. -->
-    <string name="venue_subtitle">Load the signed pack the organiser gave you. Once it checks out, this phone broadcasts it.</string>
-
     <!-- Observations saved by an earlier version of the app (beid#951, beid#1229). Android only. -->
     <!-- Added to the first paragraph of the notice "Send observations?" when this device holds such observations. -->
     <string name="send_earlier_observations_exception">Observations saved by an earlier version of beid stay on this device unless you choose to send them in Account.</string>
