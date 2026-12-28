@@ -233,6 +233,28 @@ class SendObservationsQuestionTest {
         }
     }
 
+    @Test fun afterAYesThatCannotBeStoredNotNowStillAnswers() = declinesAfterAYesThatCannotBeStored { answer("Not now") }
+
+    @Test fun afterAYesThatCannotBeStoredBackStillAnswers() = declinesAfterAYesThatCannotBeStored(::backInTheQuestion)
+
+    private fun declinesAfterAYesThatCannotBeStored(decline: () -> Unit) {
+        launch()
+        aReportWaits()
+        // Only now: ReportSending takes a file that is there at its start for the permission.
+        val permission = File(folder.root, "report-sending-allowed-v2")
+        check(permission.mkdir())
+        permission.resolve("keep").writeText("block atomic replacement")
+
+        answer("Allow sending")
+        assertAsks(joining = false)
+        assertFalse(sending.choice.value.isAllowed)
+
+        decline()
+        assertAsksNothing()
+        assertFalse(sending.choice.value.isAsking)
+        assertFalse(sending.choice.value.isAllowed)
+    }
+
     @Test fun nothingAsksWhileTheAppIsNotInFront() {
         launch()
         aReportWaits()
