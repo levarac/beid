@@ -45,6 +45,19 @@ class SubmissionRecordStoreTest {
         )
     }
 
+    /** A lookup after a restart finds the same receipt again, but not when the report was sent. */
+    @Test
+    fun aLaterAcceptanceWithoutASendTimeKeepsTheStoredOne() {
+        val store = SubmissionRecordStore(file)
+        store.add(waitingRecord)
+        assertTrue(store.recordAcceptance("window-1", "c0ffee", sentAtEpochMilliseconds = 1_800_000_000_123L))
+        assertTrue(store.recordAcceptance("window-1", "c0ffee", sentAtEpochMilliseconds = null))
+
+        val accepted = waitingRecord.copy(acceptanceReceiptHex = "c0ffee", sentAtEpochMilliseconds = 1_800_000_000_123L)
+        assertEquals(accepted, store.recordFor("window-1"))
+        assertEquals(accepted, SubmissionRecordStore(file).recordFor("window-1"))
+    }
+
     /** A file as an app version before beid#1138 wrote it. */
     @Test
     fun anEarlierFileWithoutTheFieldLoadsWithAllItsOtherValues() {

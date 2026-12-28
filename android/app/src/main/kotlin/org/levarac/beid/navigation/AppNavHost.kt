@@ -9,7 +9,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -348,6 +351,9 @@ private fun mayAskAboutWaitingReports(route: String?): Boolean = when (route) {
  * "Send observations?" for reports that already wait (beid#951). It is hidden
  * while a join runs or a session senses. Hiding it answers nothing, so it
  * returns afterwards.
+ *
+ * A yes that cannot be stored leaves the question open. One presentation takes
+ * only one answer, so each answer starts a new one.
  */
 @Composable
 private fun WaitingReportsQuestion(session: EventJoinSession) {
@@ -355,6 +361,7 @@ private fun WaitingReportsQuestion(session: EventJoinSession) {
     val context = LocalContext.current
     val isAsking = sending.choice.collectAsState().value.isAsking
     val holdsEarlierObservations by sending.holdsEarlierObservations.collectAsState()
+    var presentation by remember { mutableIntStateOf(0) }
     val isBusy = when (session.state.collectAsState().value) {
         EventJoinUiState.RequestingPermission,
         EventJoinUiState.VerifyingRegistry,
@@ -364,13 +371,21 @@ private fun WaitingReportsQuestion(session: EventJoinSession) {
         else -> false
     }
     if (!isAsking || isBusy) return
-    SendObservationsDialog(
-        joining = false,
-        onAllow = { sending.answer(allows = true) },
-        onNotNow = { sending.answer(allows = false) },
-        onOpenPrivacyPolicy = { openPrivacyPolicy(context) },
-        holdsEarlierObservations = holdsEarlierObservations,
-    )
+    key(presentation) {
+        SendObservationsDialog(
+            joining = false,
+            onAllow = {
+                sending.answer(allows = true)
+                presentation++
+            },
+            onNotNow = {
+                sending.answer(allows = false)
+                presentation++
+            },
+            onOpenPrivacyPolicy = { openPrivacyPolicy(context) },
+            holdsEarlierObservations = holdsEarlierObservations,
+        )
+    }
 }
 
 private fun bluetoothRouteScreenOf(route: String?): BluetoothRouteScreen? = when (route) {
