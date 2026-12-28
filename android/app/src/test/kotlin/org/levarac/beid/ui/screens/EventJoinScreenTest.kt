@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -35,6 +36,7 @@ import org.levarac.beid.R
 import org.levarac.beid.scenario.AndroidDemoScenario
 import org.levarac.beid.scenario.snapshot
 import org.levarac.beid.persistence.ProofRecordStore
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.NearbyEventCard
@@ -754,6 +756,40 @@ class EventJoinScreenTest {
         composeTestRule
             .onNodeWithText(context.getString(R.string.event_join_error_network_required))
             .assertIsDisplayed()
+    }
+
+    private fun showCodeEntry(sessionState: EventJoinUiState, onOpenBluetoothSettings: () -> Unit = {}) =
+        composeTestRule.setContent {
+            BeidAppTheme {
+                ManualEventCodeContent(
+                    state = EventJoinScreenState(eventCode = "sample-event", sessionState = sessionState),
+                    onEventCodeChanged = {},
+                    onSubmit = {},
+                    onOpenBluetoothSettings = onOpenBluetoothSettings,
+                )
+            }
+        }
+
+    @Test
+    fun theCodeEntrySaysThatBluetoothIsOffAndOpensItsSettings() {
+        var opened = 0
+        showCodeEntry(EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)) { opened++ }
+
+        composeTestRule.onNodeWithText("Turn on Bluetooth, then join again.").performScrollTo().assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.FIELD_ERROR).assertDoesNotExist()
+        composeTestRule.onNodeWithText("Open Settings").performScrollTo().performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun theCodeEntrySaysThatThePhoneCannotTakePartWithoutSettings() {
+        showCodeEntry(EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.NOT_SUPPORTED))
+
+        composeTestRule
+            .onNodeWithText("beid needs a phone that can send Bluetooth signals to nearby devices, and this one can't.")
+            .performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Open Settings").assertDoesNotExist()
     }
 
     /**

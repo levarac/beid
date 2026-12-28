@@ -9,8 +9,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -25,6 +27,7 @@ import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.OwnerKeyStorageFailure
 import org.levarac.beid.shared.event.EventJoinFailureReason
@@ -43,6 +46,7 @@ class CantJoinScreenTest {
     private val network = EventJoinUiState.JoinFailed(EventJoinFailureReason.NETWORK_REQUIRED)
     private var state by mutableStateOf(EventJoinScreenState(sessionState = network))
     private var openedSettings = 0
+    private var openedBluetoothSettings = 0
 
     private fun show(shown: EventJoinUiState, eventName: String? = null, fontScale: Float = 1f) {
         state = EventJoinScreenState(sessionState = shown, refusedEventName = eventName)
@@ -52,6 +56,7 @@ class CantJoinScreenTest {
                     SensingDetailsContent(
                         state = state,
                         onOpenSettings = { openedSettings++ },
+                        onOpenBluetoothSettings = { openedBluetoothSettings++ },
                         onSimulateSignalLost = {},
                         onResumeSensing = {},
                     )
@@ -123,6 +128,33 @@ class CantJoinScreenTest {
         codeEntry().assertDoesNotExist()
         compose.onNodeWithText("Open Settings").performClick()
         assertEquals(1, openedSettings)
+        assertEquals(0, openedBluetoothSettings)
+    }
+
+    @Test fun bluetoothThatIsOffOffersTheBluetoothSettingsAndNoCode() {
+        show(EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF), eventName = "Community meetup")
+        assertEquals(
+            listOf(
+                "Community meetup", "WHY", "Bluetooth is off", "Turn on Bluetooth, then join again.", "Open Settings",
+            ),
+            allTexts(),
+        )
+        codeEntry().assertDoesNotExist()
+        compose.onNodeWithText("Open Settings").performClick()
+        assertEquals(1, openedBluetoothSettings)
+        assertEquals(0, openedSettings)
+    }
+
+    @Test fun aPhoneThatCannotTakePartOffersNothingToPress() {
+        show(EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.NOT_SUPPORTED))
+        assertEquals(
+            listOf(
+                "Can't join", "WHY", "This phone can't join events",
+                "beid needs a phone that can send Bluetooth signals to nearby devices, and this one can't.",
+            ),
+            allTexts(),
+        )
+        compose.onAllNodes(hasClickAction()).assertCountEquals(0)
     }
 
     @Test fun talkBackAnnouncesTheTitleAndTheMessageTogether() {

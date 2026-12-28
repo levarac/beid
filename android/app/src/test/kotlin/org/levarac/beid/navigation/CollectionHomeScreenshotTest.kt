@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
@@ -37,6 +39,7 @@ import org.levarac.beid.R
 import org.levarac.beid.onboarding.OnboardingPreferences
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.NearbyEventCard
@@ -407,20 +410,22 @@ class CollectionHomeScreenshotTest {
         launch(fontScale, session)
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.nearbyEventJoin(nearby.eventCodeHashHex))
             .performScrollTo().performClick()
-        val refusal = if (name == "permission") {
-            EventJoinUiState.PermissionDenied
-        } else {
-            EventJoinUiState.JoinFailed(EventJoinFailureReason.NETWORK_REQUIRED)
+        val refusal = when (name) {
+            "permission" -> EventJoinUiState.PermissionDenied
+            "bluetooth-off" -> bluetoothOff
+            "phone" -> EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.NOT_SUPPORTED)
+            else -> EventJoinUiState.JoinFailed(EventJoinFailureReason.NETWORK_REQUIRED)
         }
         composeTestRule.runOnIdle { session.emit(refusal) }
         val picture = "cant-join-$name-${(fontScale * 100).toInt()}pct"
         capture(picture)
-        if (fontScale > 1f && name != "permission") {
+        if (fontScale > 1f && refusal is EventJoinUiState.JoinFailed) {
             composeTestRule.onNodeWithContentDescription("Enter event code instead").performScrollTo()
             capture("$picture-end")
         }
     }
 
+    private val bluetoothOff = EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)
     private val longName = "International community workshop and evening reception"
 
     @Config(qualifiers = "+w360dp-h800dp")
@@ -440,6 +445,38 @@ class CollectionHomeScreenshotTest {
 
     @Config(qualifiers = "+w360dp-h800dp")
     @Test fun cantJoinWithoutPermissionAtTwiceTheTextSize() = captureRefusedNearbyJoin("permission", null, 2f)
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun cantJoinWithBluetoothOff() = captureRefusedNearbyJoin("bluetooth-off", "Community meetup", 1f)
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun cantJoinWithBluetoothOffAtTwiceTheTextSize() = captureRefusedNearbyJoin("bluetooth-off", "Community meetup", 2f)
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun cantJoinWithAPhoneThatCannotTakePart() = captureRefusedNearbyJoin("phone", "Community meetup", 1f)
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun cantJoinWithAPhoneThatCannotTakePartAtTwiceTheTextSize() = captureRefusedNearbyJoin("phone", "Community meetup", 2f)
+
+    private fun captureCodeEntryWithBluetoothOff(fontScale: Float) {
+        val session = FakeEventJoinSession()
+        launch(fontScale, session)
+        composeTestRule.onNodeWithTag(NowScreenTestTags.ENTER_CODE).performScrollTo().performClick()
+        composeTestRule.onNode(hasSetTextAction()).performTextInput("sample-event")
+        composeTestRule.runOnIdle { session.emit(bluetoothOff) }
+        val picture = "code-entry-bluetooth-off-${(fontScale * 100).toInt()}pct"
+        capture(picture)
+        if (fontScale > 1f) {
+            composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).performScrollTo()
+            capture("$picture-end")
+        }
+    }
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun codeEntryWithBluetoothOff() = captureCodeEntryWithBluetoothOff(1f)
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun codeEntryWithBluetoothOffAtTwiceTheTextSize() = captureCodeEntryWithBluetoothOff(2f)
 
     @Test fun detailsJoiningThenRefused() {
         val session = FakeEventJoinSession(EventJoinUiState.VerifyingRegistry)

@@ -8,11 +8,14 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import kotlin.test.assertEquals
@@ -39,6 +42,7 @@ import org.levarac.beid.sensing.FakeEventJoinEngine
 import org.levarac.beid.sensing.FakeSensingCryptography
 import org.levarac.beid.ui.screens.AccountScreenTestTags
 import org.levarac.beid.ui.screens.BluetoothOffScreenTestTags
+import org.levarac.beid.ui.screens.EventJoinScreenTestTags
 import org.levarac.beid.ui.screens.HomeScreenTestTags
 import org.levarac.beid.ui.screens.NowScreenTestTags
 import org.levarac.beid.ui.screens.NowStateTestTags
@@ -96,6 +100,7 @@ class HomeBluetoothRadioTest {
 
     private fun radio(on: Boolean) {
         adapter.setEnabled(on)
+        engine.isBluetoothOn = on
         context.sendBroadcast(
             Intent(BluetoothAdapter.ACTION_STATE_CHANGED)
                 .putExtra(BluetoothAdapter.EXTRA_STATE, if (on) BluetoothAdapter.STATE_ON else BluetoothAdapter.STATE_OFF),
@@ -174,6 +179,31 @@ class HomeBluetoothRadioTest {
             .assertContentDescriptionEquals(context.getString(R.string.now_open_settings_accessibility))
             .performClick()
 
+        assertBluetoothSettingsOpened()
+    }
+
+    /** The whole way, with the real coordinator: Bluetooth goes off while the entry is open. */
+    @Test fun aCodeJoinedWithBluetoothOffSaysWhyUntilBluetoothReturns() {
+        compose.onNodeWithTag(NowScreenTestTags.ENTER_CODE).performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("sample-event")
+        radio(on = false)
+        engine.permissionResult = FakeEventJoinEngine.CANNOT_ADVERTISE
+        compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).performScrollTo().performClick()
+
+        compose.onNodeWithText("Turn on Bluetooth, then join again.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Open Settings").performScrollTo().performClick()
+        assertBluetoothSettingsOpened()
+
+        radio(on = true)
+        compose.onNodeWithText("Turn on Bluetooth, then join again.").assertDoesNotExist()
+        compose.onNodeWithText("sample-event").assertIsDisplayed()
+        val scansBefore = engine.startScanCalls
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag(NowStateTestTags.STATUS).assertIsDisplayed()
+        assertEquals(scansBefore + 1, engine.startScanCalls, "Now starts standby discovery once")
+    }
+
+    private fun assertBluetoothSettingsOpened() {
         val started = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
             ?: shadowOf(compose.activity).nextStartedActivity
         assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, started?.action)

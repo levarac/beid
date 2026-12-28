@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import org.levarac.beid.R
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.ui.designsystem.BeidTextControl
@@ -29,18 +30,25 @@ import org.levarac.beid.ui.theme.BeidTheme
  * Why a join was refused (iOS `SensingCantJoinView`). The heading is
  * [eventName], the verified name of the event, or "Can't join" without one;
  * a code is never shown. The code entry stands at the bottom of the page, or
- * below the text where that is longer. A missing permission offers Settings
- * instead, because another code would not help.
+ * below the text where that is longer. It is missing where another code would
+ * not help: a missing permission and Bluetooth that is off offer their Settings
+ * instead, and a phone that cannot take part has nothing to press.
  */
 @Composable
 internal fun CantJoinScreen(
     sessionState: EventJoinUiState,
     eventName: String?,
     onOpenSettings: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
     onOpenEventCodeEntry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val title = sessionState.refusalTitle() ?: return
+    val openSettings = when (sessionState) {
+        EventJoinUiState.PermissionDenied -> onOpenSettings
+        EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF) -> onOpenBluetoothSettings
+        else -> null
+    }
     val colors = BeidTheme.colors
     BoxWithConstraints(modifier.fillMaxSize()) {
         Column(
@@ -74,11 +82,9 @@ internal fun CantJoinScreen(
                     NowStyledText(stringResource(title), BeidFont.Library.title19, colors.textPrimary)
                     NowStyledText(eventJoinStatusText(sessionState).orEmpty(), BeidFont.Library.body15, colors.textSecondary)
                 }
-                if (sessionState == EventJoinUiState.PermissionDenied) {
-                    OpenSettingsButton(onOpenSettings, Modifier.padding(top = BeidSpacing.l))
-                }
+                if (openSettings != null) OpenSettingsButton(openSettings, Modifier.padding(top = BeidSpacing.l))
             }
-            if (sessionState != EventJoinUiState.PermissionDenied) {
+            if (sessionState is EventJoinUiState.JoinFailed || sessionState is EventJoinUiState.OwnerKeyUnavailable) {
                 BeidTextControl(
                     text = stringResource(R.string.sensing_details_cannot_join_enter_code),
                     onClick = onOpenEventCodeEntry,
@@ -99,6 +105,10 @@ private fun EventJoinUiState.refusalTitle(): Int? = when (this) {
     is EventJoinUiState.Sensing,
     -> null
     EventJoinUiState.PermissionDenied -> R.string.bluetooth_denied_title
+    is EventJoinUiState.BluetoothUnavailable -> when (reason) {
+        BluetoothUnavailableReason.TURNED_OFF -> R.string.bluetooth_off_title
+        BluetoothUnavailableReason.NOT_SUPPORTED -> R.string.event_join_phone_unsuitable_title
+    }
     is EventJoinUiState.OwnerKeyUnavailable -> R.string.sensing_details_cannot_join_key_title
     is EventJoinUiState.JoinFailed -> when (reason) {
         EventJoinFailureReason.NETWORK_REQUIRED -> R.string.sensing_details_cannot_join_network_title

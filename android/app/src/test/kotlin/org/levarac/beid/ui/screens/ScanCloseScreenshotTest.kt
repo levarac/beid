@@ -113,7 +113,7 @@ class ScanCloseScreenshotTest {
             view.setContent {
                 val density = LocalDensity.current.density
                 CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) {
-                    BeidAppTheme { SensingDetailsRoute(model, session, onClose = {}, onOpenEventCodeEntry = {}) }
+                    BeidAppTheme { SensingDetailsRoute(model, session, onClose = {}, onOpenEventCodeEntry = {}, onOpenBluetoothSettings = {}) }
                 }
             }
         }

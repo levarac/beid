@@ -18,12 +18,12 @@ import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.persistence.SessionAggregateSnapshotStore
 
-private fun fakeStatus(canScan: Boolean, canAdvertise: Boolean): BarnardPermissionStatus =
+private fun fakeStatus(canScan: Boolean, canAdvertise: Boolean, missing: List<String> = emptyList()): BarnardPermissionStatus =
     BarnardPermissionStatus(
         platform = "android",
         permissions = emptyMap(),
         requiredPermissions = emptyList(),
-        missingPermissions = emptyList(),
+        missingPermissions = missing,
         requestablePermissions = emptyList(),
         blockedPermissions = emptyList(),
         canScan = canScan,
@@ -299,18 +299,41 @@ class EventJoinCoordinatorHooksTest {
 }
 
 class EventJoinCoordinatorTest {
-    @Test
-    fun grantedWithoutScanCapabilityMapsToPermissionDenied() {
-        val result = BarnardPermissionResult.Granted(fakeStatus(canScan = false, canAdvertise = true))
+    /** The three ways a phone falls short of a full scan and advertise. */
+    private val incapable = listOf(false to true, true to false, false to false)
 
-        assertEquals(EventJoinUiState.PermissionDenied, mapPermissionResultToState(result))
+    @Test
+    fun aMissingPermissionIsDeniedWhetherBluetoothIsOnOrOff() {
+        for ((canScan, canAdvertise) in incapable) for (isBluetoothOn in listOf(true, false)) {
+            val status = fakeStatus(canScan, canAdvertise, missing = listOf("android.permission.BLUETOOTH_ADVERTISE"))
+            assertEquals(
+                EventJoinUiState.PermissionDenied,
+                mapPermissionResultToState(BarnardPermissionResult.Granted(status), isBluetoothOn),
+                "scan $canScan, advertise $canAdvertise, Bluetooth on $isBluetoothOn",
+            )
+        }
     }
 
     @Test
-    fun grantedWithoutAdvertiseCapabilityMapsToPermissionDenied() {
-        val result = BarnardPermissionResult.Granted(fakeStatus(canScan = true, canAdvertise = false))
+    fun withoutAMissingPermissionBluetoothThatIsOffIsTheReason() {
+        for ((canScan, canAdvertise) in incapable) {
+            assertEquals(
+                EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF),
+                mapPermissionResultToState(BarnardPermissionResult.Granted(fakeStatus(canScan, canAdvertise)), isBluetoothOn = false),
+                "scan $canScan, advertise $canAdvertise",
+            )
+        }
+    }
 
-        assertEquals(EventJoinUiState.PermissionDenied, mapPermissionResultToState(result))
+    @Test
+    fun withThePermissionsAndBluetoothOnThePhoneCannotTakePart() {
+        for ((canScan, canAdvertise) in incapable) {
+            assertEquals(
+                EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.NOT_SUPPORTED),
+                mapPermissionResultToState(BarnardPermissionResult.Granted(fakeStatus(canScan, canAdvertise)), isBluetoothOn = true),
+                "scan $canScan, advertise $canAdvertise",
+            )
+        }
     }
 
     @Test
@@ -320,7 +343,7 @@ class EventJoinCoordinatorTest {
 
         assertEquals(
             EventJoinUiState.JoinFailed(EventJoinFailureReason.UNKNOWN),
-            mapPermissionResultToState(BarnardPermissionResult.Failed(error)),
+            mapPermissionResultToState(BarnardPermissionResult.Failed(error), isBluetoothOn = false),
         )
     }
 
@@ -335,7 +358,7 @@ class EventJoinCoordinatorTest {
 
         assertEquals(
             EventJoinUiState.JoinFailed(EventJoinFailureReason.UNKNOWN),
-            mapPermissionResultToState(BarnardPermissionResult.Failed(error)),
+            mapPermissionResultToState(BarnardPermissionResult.Failed(error), isBluetoothOn = false),
         )
     }
 }
