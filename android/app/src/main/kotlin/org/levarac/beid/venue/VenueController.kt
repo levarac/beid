@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.levarac.parallax.venue.VenuePackSaveRule
+import org.levarac.parallax.venue.venuePackSaveRule
 import org.levarac.parallax.venue.venueRecheckWaitSeconds
 
 /** The last answer in short. The words on the screen come from the state beside it, which says more. */
@@ -159,7 +161,7 @@ internal class VenueController(
                 }
             }
             if (mutableState.value.isInterrupted) planNextCheck()
-            fetched?.let { save(input, it, result, keepsPack) }
+            fetched?.let { save(input, it, result, broadcastWasStarted = keepsPack) }
         }
     }
 
@@ -509,19 +511,23 @@ internal class VenueController(
     }
 
     /**
-     * Keeps [bundle] on this device if [result] allows it. During a broadcast, also an interrupted one,
-     * only a pack that became the pending one may replace the saved copy of the pack on the air.
+     * Keeps [bundle] on this device if shared's rule allows it for [result].
      *
      * Once begun it is completed, also after Stop, a newer link or the end of the screen.
      */
-    private suspend fun save(link: String, bundle: VenueFetchedBundle, result: VenueImportOutcome, isOnAir: Boolean) {
-        val rule = if (isOnAir && result !is VenueImportOutcome.Ready) VenueSaveRule.NEVER else result.saveRule()
-        if (rule == VenueSaveRule.NEVER) return
+    private suspend fun save(
+        link: String,
+        bundle: VenueFetchedBundle,
+        result: VenueImportOutcome,
+        broadcastWasStarted: Boolean,
+    ) {
+        val rule = result.saveRule(broadcastWasStarted)
+        if (rule == null || rule == VenuePackSaveRule.NEVER) return
         val record = VenuePublicArtifactRecord(bundle.bytes, link, bundle.host, clock.nowMillis())
         withContext(NonCancellable) {
             withContext(fileWork) {
                 // One step in the file's queue: nothing is known about the file before it has been read.
-                if (rule == VenueSaveRule.ALWAYS) store?.store(record) else store?.storeIfNone(record)
+                if (rule == VenuePackSaveRule.ALWAYS) store?.store(record) else store?.storeIfNone(record)
                 store?.let(::SavedPackView)
             }?.let(::show)
         }
@@ -544,41 +550,27 @@ internal class VenueController(
     private class PackSource(val link: String, val savedBundle: ByteArray? = null)
 }
 
-/** What happens to a fetched pack after its check. */
-internal enum class VenueSaveRule { ALWAYS, IF_NONE_IS_SAVED, NEVER }
-
 /**
- * A pack that passed its check replaces the saved one, also when its event has not started yet. A refused
- * one never does, so one bad link cannot cost the operator a good pack. A check that did not finish says
- * nothing about the pack, so it is kept only where it replaces nothing.
+ * What shared says about saving the pack behind this answer, or null when nothing was downloaded, so
+ * that there is no pack. This only names the answer: which codes refuse a pack is decided in shared.
  */
-internal fun VenueImportOutcome.saveRule(): VenueSaveRule = when (this) {
-    is VenueImportOutcome.Ready -> VenueSaveRule.ALWAYS
-    is VenueImportOutcome.NotReady -> when (reason) {
-        "notStarted" -> VenueSaveRule.ALWAYS
-        // Shared gives noCurrentEnvelope only from the last complete ENIN on, when no time is left.
-        "expired", "noCurrentEnvelope", "envelopeRejected", "staleDefinition" -> VenueSaveRule.NEVER
-        // clockUnavailable, registryUnavailable and what this version does not know.
-        else -> VenueSaveRule.IF_NONE_IS_SAVED
+internal fun VenueImportOutcome.saveRule(broadcastWasStarted: Boolean): VenuePackSaveRule? {
+    val code = when (this) {
+        is VenueImportOutcome.Ready -> null
+        is VenueImportOutcome.NotReady -> reason
+        is VenueImportOutcome.VerificationFailed -> failure?.sharedCode
+        VenueImportOutcome.LinkPackMismatch -> VenueImportFailure.HANDOFF_MISMATCH.sharedCode
+        VenueImportOutcome.LinkUnreadable,
+        VenueImportOutcome.BundleAddressMissing,
+        VenueImportOutcome.BundleAddressUnsupported,
+        VenueImportOutcome.FetchFailed,
+        -> return null
     }
-    is VenueImportOutcome.VerificationFailed -> when (failure) {
-        VenueImportFailure.REGISTRY_UNAVAILABLE, null -> VenueSaveRule.IF_NONE_IS_SAVED
-        VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS,
-        VenueImportFailure.HANDOFF_MISMATCH,
-        VenueImportFailure.UNSUPPORTED_DEPLOYMENT,
-        VenueImportFailure.REGISTRY_SOURCE_MISMATCH,
-        VenueImportFailure.ANCHORED_RECORD_MISSING,
-        VenueImportFailure.DEFINITION_REJECTED,
-        VenueImportFailure.GATED_EVENT_UNSUPPORTED,
-        -> VenueSaveRule.NEVER
-    }
-    VenueImportOutcome.LinkPackMismatch,
-    // Nothing was downloaded.
-    VenueImportOutcome.LinkUnreadable,
-    VenueImportOutcome.BundleAddressMissing,
-    VenueImportOutcome.BundleAddressUnsupported,
-    VenueImportOutcome.FetchFailed,
-    -> VenueSaveRule.NEVER
+    return venuePackSaveRule(
+        canBroadcastNow = this is VenueImportOutcome.Ready,
+        code = code,
+        broadcastWasStarted = broadcastWasStarted,
+    )
 }
 
 /**

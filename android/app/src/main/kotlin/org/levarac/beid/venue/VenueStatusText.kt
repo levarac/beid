@@ -13,6 +13,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import org.levarac.beid.R
+import org.levarac.parallax.venue.VenuePackSaveRule
 
 /** What stands below the content, above Stop if there is something to [stop][canStop]. */
 internal enum class VenueMainAction {
@@ -51,7 +52,10 @@ internal val VenueUiState.canStop: Boolean get() = isStarting || isOnAir
 
 /** The last check of the saved pack did not finish, or its event has not started yet. */
 private val VenueUiState.canCheckSavedPackAgain: Boolean
-    get() = refusalOfSavedPack != null && refusalOfSavedPack?.outcome?.saveRule() != VenueSaveRule.NEVER
+    get() {
+        val rule = refusalOfSavedPack?.outcome?.saveRule(broadcastWasStarted = false)
+        return rule != null && rule != VenuePackSaveRule.NEVER
+    }
 
 /** A link that brought no pack was not a check of the saved one, also if both have the same link. */
 internal val VenueUiState.refusalOfSavedPack: VenueRefusal?
@@ -156,7 +160,11 @@ private fun VenueImportOutcome.title(): Int = when (this) {
     VenueImportOutcome.FetchFailed -> R.string.venue_fetch_failed_title
     VenueImportOutcome.LinkPackMismatch -> R.string.venue_rejected_title
     is VenueImportOutcome.VerificationFailed ->
-        if (saveRule() == VenueSaveRule.NEVER) R.string.venue_rejected_title else R.string.venue_not_checked_title
+        if (saveRule(broadcastWasStarted = false) == VenuePackSaveRule.NEVER) {
+            R.string.venue_rejected_title
+        } else {
+            R.string.venue_not_checked_title
+        }
     is VenueImportOutcome.NotReady -> when (reason) {
         "expired" -> R.string.venue_expired_title
         "noCurrentEnvelope" -> R.string.venue_no_envelope_title

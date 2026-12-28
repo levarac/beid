@@ -60,9 +60,12 @@ internal sealed interface VenueImportOutcome {
     data class NotReady(val reason: String, val recheckAtUnixSeconds: Long? = null) : VenueImportOutcome
 }
 
-/** Why a pack was not verified. [sharedCode] is the code that shared's identity check gives. */
-internal enum class VenueImportFailure(val sharedCode: String? = null) {
-    MALFORMED_OR_OUT_OF_BOUNDS,
+/**
+ * Why a pack was not verified. [sharedCode] is what shared calls it: the code that its identity check
+ * gives, or for the two that this app finds out itself, the one that `venuePackSaveRule` names.
+ */
+internal enum class VenueImportFailure(val sharedCode: String) {
+    MALFORMED_OR_OUT_OF_BOUNDS("malformed_or_out_of_bounds"),
     HANDOFF_MISMATCH("handoff_mismatch"),
     UNSUPPORTED_DEPLOYMENT("deployment_mismatch"),
     REGISTRY_UNAVAILABLE("registry_unavailable"),
@@ -71,12 +74,11 @@ internal enum class VenueImportFailure(val sharedCode: String? = null) {
     DEFINITION_REJECTED("invalid_definition"),
 
     /** The event asks for a code to enter. This app does not broadcast such events. */
-    GATED_EVENT_UNSUPPORTED,
+    GATED_EVENT_UNSUPPORTED("gated_event_unsupported"),
     ;
 
     companion object {
-        fun ofSharedCode(code: String?): VenueImportFailure? =
-            entries.firstOrNull { it.sharedCode != null && it.sharedCode == code }
+        fun ofSharedCode(code: String?): VenueImportFailure? = entries.firstOrNull { it.sharedCode == code }
     }
 }
 

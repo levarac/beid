@@ -223,6 +223,7 @@ class VenueMainActionTest {
             NotReady("expired") to "Check saved pack",
             NotReady("staleDefinition") to "Check saved pack",
             VerificationFailed(VenueImportFailure.DEFINITION_REJECTED) to "Check saved pack",
+            VenueImportOutcome.LinkUnreadable to "Check saved pack",
         )
         for ((answer, label) in labels) {
             venue.importer.answer = answer

@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
+import org.levarac.parallax.venue.VenuePackSaveRule
 
 /** What the controller saves, and what it does with a saved pack. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -166,10 +167,10 @@ class VenueSavedPackTest {
         }
     }
 
-    /** Every reason is written out, so that a new one has to be put into a group here too. */
+    /** The answers of shared, through the adapter. Every reason is written out, so a new one has to be put here too. */
     @Test fun everyAnswerOfTheCheckHasItsSaveRule() {
-        val refused = VenueSaveRule.NEVER
-        val unfinished = VenueSaveRule.IF_NONE_IS_SAVED
+        val refused = VenuePackSaveRule.NEVER
+        val unfinished = VenuePackSaveRule.IF_NONE_IS_SAVED
         val failures = mapOf(
             VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS to refused,
             VenueImportFailure.HANDOFF_MISMATCH to refused,
@@ -182,12 +183,12 @@ class VenueSavedPackTest {
         )
         assertEquals(VenueImportFailure.entries.toSet(), failures.keys)
         for ((failure, rule) in failures) {
-            assertEquals(rule, VenueImportOutcome.VerificationFailed(failure).saveRule(), "$failure")
+            assertEquals(rule, VenueImportOutcome.VerificationFailed(failure).saveRule(broadcastWasStarted = false), "$failure")
         }
-        assertEquals(unfinished, VenueImportOutcome.VerificationFailed(null).saveRule(), "an unknown code")
+        assertEquals(unfinished, VenueImportOutcome.VerificationFailed(null).saveRule(broadcastWasStarted = false), "an unknown code")
 
         val reasons = mapOf(
-            "notStarted" to VenueSaveRule.ALWAYS,
+            "notStarted" to VenuePackSaveRule.ALWAYS,
             "expired" to refused,
             "noCurrentEnvelope" to refused,
             "envelopeRejected" to refused,
@@ -196,10 +197,20 @@ class VenueSavedPackTest {
             "registryUnavailable" to unfinished,
             "somethingNew" to unfinished,
         )
-        for ((reason, rule) in reasons) assertEquals(rule, VenueImportOutcome.NotReady(reason).saveRule(), reason)
+        for ((reason, rule) in reasons) assertEquals(rule, VenueImportOutcome.NotReady(reason).saveRule(broadcastWasStarted = false), reason)
 
-        assertEquals(VenueSaveRule.ALWAYS, VenueImportOutcome.Ready(venueTestPack()).saveRule())
-        assertEquals(refused, VenueImportOutcome.LinkPackMismatch.saveRule())
+        assertEquals(VenuePackSaveRule.ALWAYS, VenueImportOutcome.Ready(venueTestPack()).saveRule(broadcastWasStarted = false))
+        assertEquals(refused, VenueImportOutcome.LinkPackMismatch.saveRule(broadcastWasStarted = false))
+        for (outcome in NOTHING_DOWNLOADED) assertNull(outcome.saveRule(broadcastWasStarted = false), "$outcome")
+    }
+
+    @Test fun duringABroadcastTheAdapterAllowsOnlyAPackThatCanBeBroadcast() {
+        assertEquals(VenuePackSaveRule.ALWAYS, VenueImportOutcome.Ready(venueTestPack()).saveRule(broadcastWasStarted = true))
+        val others = VenueImportFailure.entries.map { VenueImportOutcome.VerificationFailed(it) } +
+            listOf("notStarted", "expired", "registryUnavailable", "somethingNew").map { VenueImportOutcome.NotReady(it) } +
+            VenueImportOutcome.VerificationFailed(null) + VenueImportOutcome.LinkPackMismatch
+        for (outcome in others) assertEquals(VenuePackSaveRule.NEVER, outcome.saveRule(broadcastWasStarted = true), "$outcome")
+        for (outcome in NOTHING_DOWNLOADED) assertNull(outcome.saveRule(broadcastWasStarted = true), "$outcome")
     }
 
     private fun assertFirstIsSaved(controller: VenueController) {
@@ -678,5 +689,9 @@ class VenueSavedPackTest {
         const val FIRST = "https://venue.example/#first"
         const val SECOND = "https://venue.example/#second"
         const val SAVED = "https://venue.example/#saved"
+        val NOTHING_DOWNLOADED = listOf(
+            VenueImportOutcome.LinkUnreadable, VenueImportOutcome.BundleAddressMissing,
+            VenueImportOutcome.BundleAddressUnsupported, VenueImportOutcome.FetchFailed,
+        )
     }
 }
