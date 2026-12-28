@@ -1,6 +1,6 @@
 [
   {
     "language": "en-US",
-    "text": "This build sends your signed attendance observations to the event's server while you take part, as Android already does. Join the test event from the nearby card, keep the app in front and the screen unlocked for about ten minutes next to the other test phones, and check that Recording starts and the record grows. Tell us if the app says it could not send, or if anything looks different from the last build."
+    "text": "For this test, join an event or a practice event with a second device sensing nearby. The rings grow for about 30 seconds and then become First moments. Check that the same picture stays while sensing, after Stop, in Records and after you close and reopen the app. History below it adds a bar every five minutes. After updating, check that your earlier Records are still there. The app now also sends devices detected just after joining, while it was still preparing this device's key, if Send observations is on."
   }
 ]
