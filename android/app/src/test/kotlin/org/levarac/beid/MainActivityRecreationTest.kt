@@ -22,6 +22,7 @@ import org.junit.runner.RunWith
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.sensing.BluetoothPermissionState
+import org.levarac.beid.sensing.CachedWalletHint
 import org.levarac.beid.sensing.EventJoinCoordinator
 import org.levarac.beid.sensing.EventJoinEngine
 import org.levarac.beid.sensing.EventJoinUiState
@@ -33,9 +34,11 @@ import org.levarac.beid.sensing.MetaMaskSdkTransport
 import org.levarac.beid.sensing.NearbyEventPromotionFixture
 import org.levarac.beid.sensing.ProcessSessionCheckpointRuntimeOwner
 import org.levarac.beid.sensing.ScanPhase
+import org.levarac.beid.sensing.WalletHintStore
 import org.levarac.beid.sensing.joinPromotedVectorEvent
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
@@ -59,6 +62,25 @@ class MainActivityRecreationTest {
             .getDeclaredField("ProcessWindowObservationRuntimeOwner").apply { isAccessible = true }.get(null)
         ReflectionHelpers.setField(holder, "activeRuntime", null)
         ReflectionHelpers.setField(holder, "activeFilesPath", null)
+        ShadowRecreationWalletTransport.constructorCalls = 0
+    }
+
+    @Test
+    fun startingAndRecreatingBuildsNoWalletTransportAndKeepsTheStoredHint() {
+        val application = RuntimeEnvironment.getApplication()
+        WalletHintStore(application).save(CachedWalletHint("0x14791697260e4c9a71f18484c9f997b308e59325", 1L))
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            controller.recreate()
+            assertEquals("start and recreation", 0, ShadowRecreationWalletTransport.constructorCalls)
+        } finally {
+            controller.get().finish()
+            controller.pause().stop().destroy()
+        }
+        assertEquals(
+            CachedWalletHint("0x14791697260e4c9a71f18484c9f997b308e59325", 1L),
+            WalletHintStore(application).load(),
+        )
     }
 
     @Test
@@ -163,14 +185,12 @@ class MainActivityRecreationTest {
             val adapter = field<Any>(coordinator, "engine")
             val sdk = field<Any>(adapter, "engine")
             assertSame(oldActivity, field<Activity?>(sdk, "activity"))
-            val oldWalletFlow = field<Any>(oldActivity, "walletBindingFlow")
             // The SDK may still owe a permission result when the host rotates.
             coordinator.requestBluetoothPermission { oldActivity.finish() }
             controller.recreate()
             val recreated = controller.get()
             assertSame(coordinator, recreated.eventJoinCoordinator)
             assertSame(recreated, field<Activity?>(sdk, "activity"))
-            assertNotSame(oldWalletFlow, field<Any>(recreated, "walletBindingFlow"))
             assertNoActivityReference(coordinator, oldActivity)
             // Permission results arriving on the new host still go to the retained SDK.
             val permissionResults = mutableListOf<BluetoothPermissionState>()
@@ -223,9 +243,15 @@ class MainActivityRecreationTest {
     private fun <T> field(instance: Any, name: String): T = ReflectionHelpers.getField(instance, name)
 }
 
-/** Wallet transport construction needs a device Keystore; no wallet operation is performed here. */
+/** Counts constructions instead of running them: the real one needs a device Keystore. */
 @Implements(MetaMaskSdkTransport::class, isInAndroidSdk = false)
 class ShadowRecreationWalletTransport {
     @Implementation
-    fun __constructor__(context: Context, communicationClientModule: CommunicationClientModuleInterface) = Unit
+    fun __constructor__(context: Context, communicationClientModule: CommunicationClientModuleInterface) {
+        constructorCalls += 1
+    }
+
+    companion object {
+        var constructorCalls = 0
+    }
 }

@@ -172,12 +172,10 @@
     <!-- Empty state, shown when this device has never recorded a proof. -->
     <string name="records_empty_title">No records yet</string>
     <string name="records_empty_message">Your records will appear here.</string>
-    <!-- Signature status pill — no self-proof or binding evidence recorded yet for this proof. -->
+    <!-- Signature status pill — no self-proof recorded yet for this proof. -->
     <string name="records_signature_status_not_signed">Not yet signed</string>
-    <!-- Signature status pill — an owner-key self-proof has been recorded, but no wallet binding yet. -->
+    <!-- Signature status pill — an owner-key self-proof has been recorded for this proof. -->
     <string name="records_signature_status_self_proof">Signed on this device</string>
-    <!-- Signature status pill — a wallet binding has been recorded for this proof, the strongest of the three states. -->
-    <string name="records_signature_status_bound">Bound</string>
 
     <!-- Entry from Records into a separate day-scoped summary surface (beid#342). -->
     <string name="records_today_button">Today</string>
@@ -210,8 +208,6 @@
     <string name="record_detail_devices_sensed_label">Devices heard</string>
     <!-- Independent row label: whether an owner-key self-proof has been recorded for this proof (device-signed, presence-based — see ProofRecord.hasSelfProof). Not a claim of third-party verification. -->
     <string name="record_detail_self_proof_label">Device signature</string>
-    <!-- Independent row label: whether a wallet owner-key binding has been recorded for this proof (presence-based — see ProofRecord.hasBinding). Not a claim of third-party verification. -->
-    <string name="record_detail_binding_label">Owner-key binding</string>
     <!-- Independent row label: whether two devices have confirmed they mutually sensed each other for this proof. Always shows record_detail_not_yet_available — on-device mutual/reciprocal confirmation is structurally unmeasurable today, not merely uncaptured (beid#222). -->
     <string name="record_detail_mutual_confirmation_label">Mutual confirmation</string>
     <!-- Independent row label: the time-band buildup of devices sensed across this session. Always shows record_detail_not_yet_available — Android has no aggregation producer yet (beid#327). -->

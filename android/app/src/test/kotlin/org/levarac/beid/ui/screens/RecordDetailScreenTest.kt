@@ -75,7 +75,7 @@ class RecordDetailScreenTest {
     }
 
     @Test
-    fun selfProofAndBindingRowsShowNotYetAvailableWhenAbsent() {
+    fun selfProofRowShowsNotYetAvailableWhenAbsent() {
         val record = record(hasSelfProof = false, hasBinding = false)
 
         composeTestRule.setContent {
@@ -83,8 +83,6 @@ class RecordDetailScreenTest {
         }
 
         composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.SELF_PROOF_VALUE)
-            .assertTextEquals(notYetAvailableText)
-        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.BINDING_VALUE)
             .assertTextEquals(notYetAvailableText)
     }
 
@@ -97,18 +95,19 @@ class RecordDetailScreenTest {
         }
 
         composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.SELF_PROOF_VALUE).assertTextEquals(recordedText)
-        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.BINDING_VALUE).assertTextEquals(notYetAvailableText)
     }
 
     @Test
-    fun bindingRowShowsRecordedOnceABindingExists() {
-        val record = record(hasSelfProof = true, hasBinding = true)
+    fun aStoredBindingIsNotShownAndDoesNotCountAsADeviceSignature() {
+        val record = record(hasSelfProof = false, hasBinding = true)
 
         composeTestRule.setContent {
             BeidAppTheme { RecordDetailScreen(record = record) }
         }
 
-        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.BINDING_VALUE).assertTextEquals(recordedText)
+        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.SELF_PROOF_VALUE)
+            .assertTextEquals(notYetAvailableText)
+        composeTestRule.onNodeWithText("binding", substring = true, ignoreCase = true).assertDoesNotExist()
     }
 
     /**
@@ -154,7 +153,7 @@ class RecordDetailScreenTest {
 
     @Test
     @Config(sdk = [34], qualifiers = "w320dp-h240dp")
-    fun allFiveRowsRemainReachableByScrollingAtLargeFontInAShortWindow() {
+    fun allFourRowsRemainReachableByScrollingAtLargeFontInAShortWindow() {
         composeTestRule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(
@@ -167,7 +166,6 @@ class RecordDetailScreenTest {
         listOf(
             R.string.record_detail_devices_sensed_label,
             R.string.record_detail_self_proof_label,
-            R.string.record_detail_binding_label,
             R.string.record_detail_mutual_confirmation_label,
             R.string.record_detail_time_band_buildup_label,
         ).forEach { labelRes ->

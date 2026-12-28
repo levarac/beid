@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Barnard BLE scan + advertise permissions (API 31+ runtime-prompted;
@@ -11,6 +12,14 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
+
+    <!-- The MetaMask SDK adds these two packages and the activity below to our
+         manifest. beid does not use the wallet connector now. Restore all three
+         for 2.0, when it returns: delete the entries that remove them. -->
+    <queries>
+        <package android:name="io.metamask" tools:node="remove" />
+        <package android:name="io.metamask.qa" tools:node="remove" />
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -36,5 +45,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- From the MetaMask SDK: see the comment at queries. -->
+        <activity
+            android:name="io.metamask.androidsdk.MainActivity"
+            tools:node="remove" />
     </application>
 </manifest>

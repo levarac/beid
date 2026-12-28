@@ -300,7 +300,7 @@ class AppNavHostTest {
 
         // The detail's Sigil slot (beid#722) leads the screen; scroll to the rows.
         composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.SELF_PROOF_VALUE).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.BINDING_VALUE).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.MUTUAL_CONFIRMATION_VALUE).performScrollTo().assertIsDisplayed()
     }
 
     @Test
