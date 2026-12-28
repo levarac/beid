@@ -6,123 +6,217 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
-import kotlinx.coroutines.awaitCancellation
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performSemanticsAction
 import java.io.File
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.levarac.beid.ui.theme.BeidAppTheme
+import org.levarac.beid.venue.VenueImportOutcome.NotReady
+import org.levarac.beid.venue.VenueImportOutcome.VerificationFailed
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Opt-in PNG output; always draws the real Compose screen without devices or network. */
+/**
+ * Draws every state at the normal and at the largest font size, without devices or network. Writes a PNG
+ * of each only if beid.venue.screenshotDir is set. [capture] also checks what stands below the content.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h1000dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class VenueScreenScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    @After fun close() { scope.cancel() }
+    private val venue by lazy { VenueScreenHarness(compose) }
+    private val radio get() = venue.radio
+    private val importer get() = venue.importer
+    @After fun close() = venue.close()
 
-    @Test fun empty() = capture("empty")
-    @Test fun ready() = capture("ready", VenueImportOutcome.Ready(venueTestPack()))
-    @Test fun broadcasting() = capture("broadcast-requested", VenueImportOutcome.Ready(venueTestPack()), start = true)
-    @Test fun mismatch() = capture("link-pack-mismatch", VenueImportOutcome.LinkPackMismatch)
-    @Test fun blocked() = capture("not-started", VenueImportOutcome.NotReady("notStarted"))
-    @Test fun stopped() = capture("stopped", VenueImportOutcome.Ready(venueTestPack()), start = true, stop = true)
-    @Test fun unreadable() = capture("invalid-link", VenueImportOutcome.LinkUnreadable)
+    private val start = "venue-start"
+    private val check = "venue-check-saved"
+    private val progress = "venue-progress"
+    private val stop = "venue-stop"
+    private val useNew = "venue-use-new-pack"
 
-    @Test fun getting() = capture("getting", waitStage = VenueImportStage.GETTING)
-    @Test fun checking() = capture("checking", waitStage = VenueImportStage.CHECKING)
-    @Test fun qrUnavailable() = capture("qr-unavailable", scan = true)
-    @Test fun addressMissing() = capture("missing-pack-address", VenueImportOutcome.BundleAddressMissing)
-    @Test fun addressUnsupported() = capture("insecure-pack-address", VenueImportOutcome.BundleAddressUnsupported)
-    @Test fun pendingPack() = capture("pending-pack", VenueImportOutcome.Ready(venueTestPack()), start = true, replace = true)
-    @Test fun stoppedPendingPack() = capture("stopped-pending-pack", VenueImportOutcome.Ready(venueTestPack()), start = true, replace = true, stop = true)
-    @Test fun failedRefreshPendingPack() = capture("failed-refresh-pending-pack", VenueImportOutcome.Ready(venueTestPack()), start = true, replace = true, failRefresh = true)
-    @Test fun permissionPending() = capture("bluetooth-permission-pending", VenueImportOutcome.Ready(venueTestPack()), start = true, waitPermission = true)
+    @Test fun readingTheFile() {
+        venue.show(fileWork = VenueSavedPackTest.HeldFileWork())
+        capture("reading-saved-pack")
+    }
+    @Test fun empty() { venue.show(); capture("empty") }
+    @Test fun saved() { venue.show(saved = true); capture("saved-unchecked", check) }
+    @Test fun savedFieldOpen() { venue.show(saved = true).click("venue-show-link"); capture("saved-field-open", check) }
+    @Test fun savedUnreadable() { venue.damageTheFile(); venue.show(); capture("saved-unreadable") }
+    @Test fun qrUnavailable() { venue.show().click("venue-scan"); capture("scan-unavailable") }
 
-    private fun capture(
-        name: String, outcome: VenueImportOutcome? = null, start: Boolean = false, stop: Boolean = false,
-        waitStage: VenueImportStage? = null, scan: Boolean = false, replace: Boolean = false, waitPermission: Boolean = false,
-        failRefresh: Boolean = false,
-    ) {
-        var result = outcome
-        val importer = object : VenuePackImporter {
-            override suspend fun import(link: String): VenueImportOutcome = requireNotNull(result)
-            override suspend fun import(link: String, onProgress: (VenueImportProgress) -> Unit): VenueImportOutcome {
-                if (waitStage != null) {
-                    onProgress(VenueImportProgress(venueTestPack().eventIdHex, waitStage))
-                    awaitCancellation()
-                }
-                return import(link).also { imported ->
-                    if (imported is VenueImportOutcome.Ready) {
-                        onProgress(VenueImportProgress(imported.pack.eventIdHex, VenueImportStage.CHECKING))
-                    }
-                }
-            }
-        }
-        val radio = VenueTestRadio().apply { deferPermission = waitPermission }
-        val controller = VenueController(importer, radio, scope, clock = venueTestClock(), expiry = VenueTestExpiry())
-        compose.setContent { BeidAppTheme { VenueScreen(controller) } }
-        compose.runOnIdle { if (outcome != null || waitStage != null) controller.useLink("https://venue.example/#test") }
+    @Test fun getting() { importer.hold = VenueImportStage.GETTING; venue.show().load(); capture("getting", progress) }
+    @Test fun checking() { importer.hold = VenueImportStage.CHECKING; venue.show().load(); capture("checking", progress) }
+    @Test fun ready() { venue.show().load(); capture("ready", start) }
+    @Test fun notSaved() {
+        assertTrue(venue.folder.setWritable(false))
+        venue.show().load()
+        capture("not-saved", start)
+    }
+    @Test fun loadedLinkRefused() {
+        venue.show().load().load(NEXT_LINK, NotReady("expired"))
+        capture("ready-new-link-refused", start)
+    }
+
+    @Test fun starting() {
+        venue.show().load()
+        importer.hold = VenueImportStage.CHECKING
+        venue.on { start() }
+        capture("starting", progress, stop)
+    }
+    @Test fun permissionPending() {
+        radio.deferPermission = true
+        venue.show().broadcast()
+        capture("starting-permission-open", progress, stop)
+    }
+    @Test fun startRefused() {
+        venue.show().load()
+        importer.answer = VenueScreenHarness.unreachable
+        venue.on { start() }
+        capture("start-refused", check)
+    }
+    @Test fun broadcasting() { venue.show().broadcast(); capture("broadcasting", stop) }
+    @Test fun broadcastingGettingALink() {
+        venue.show().broadcast()
+        importer.hold = VenueImportStage.GETTING
+        venue.on { useLink(NEXT_LINK) }
+        capture("broadcasting-getting-a-link", stop)
+    }
+    @Test fun broadcastingLinkRefused() {
+        venue.show().broadcast().load(NEXT_LINK, NotReady("expired"))
+        capture("broadcasting-new-link-refused", stop)
+    }
+    @Test fun broadcastingLinkUnreadable() {
+        venue.show().broadcast().load(NEXT_LINK, VenueImportOutcome.LinkUnreadable)
+        capture("broadcasting-new-link-unreadable", stop)
+    }
+    @Test fun pending() { venue.show().broadcastWithPending(); capture("broadcasting-pending-pack", useNew, stop) }
+    @Test fun stopped() { venue.show().broadcast().on { stop() }; capture("stopped", start) }
+    @Test fun stoppedPending() { venue.show().broadcastWithPending().on { stop() }; capture("stopped-pending-pack", start) }
+
+    @Test fun interruptedChecking() {
+        venue.show().broadcast()
+        importer.hold = VenueImportStage.CHECKING
+        venue.interrupt()
+        capture("interrupted-first-check", progress, stop)
+    }
+    @Test fun interrupted() = captureInterrupted("record-unreachable", VenueScreenHarness.unreachable)
+    @Test fun interruptedOther() =
+        captureInterrupted("other-reason", VerificationFailed(VenueImportFailure.ANCHORED_RECORD_MISSING))
+    @Test fun interruptedEarly() = captureInterrupted("not-started", NotReady("notStarted", 1_790_295_000))
+    @Test fun interruptedPending() {
+        venue.show().broadcastWithPending().interrupt()
+        capture("interrupted-pending-pack", useNew, stop)
+    }
+
+    @Test fun endedPending() {
+        venue.show().broadcastWithPending().interrupt(NotReady("expired"))
+        capture("broadcast-ended-pending-pack", useNew)
+    }
+    @Test fun endedExpired() = captureEnded("expired", NotReady("expired"))
+    @Test fun endedNoAnnouncement() = captureEnded("no-announcement", NotReady("noCurrentEnvelope"))
+    @Test fun endedRejected() = captureEnded("announcement-rejected", NotReady("envelopeRejected"))
+    @Test fun endedUpdated() = captureEnded("event-updated", NotReady("staleDefinition"))
+
+    @Test fun radioEnded() {
+        venue.show().broadcast().on { radio.onEnded!!(VenueRadioFailure.BLUETOOTH_UNAVAILABLE) }
+        capture("radio-ended-broadcast", start)
+    }
+    @Test fun containerRejected() = captureFailedStart("container-rejected", VenueRadioFailure.CONTAINER_REJECTED)
+    @Test fun advertiseFailed() = captureFailedStart("advertise-failed", VenueRadioFailure.ADVERTISE_FAILED)
+    @Test fun permissionDenied() {
+        radio.deferPermission = true
+        venue.show().broadcast().on { radio.permission!!(false) }
+        capture("start-failed-permission-denied", start)
+    }
+
+    @Test fun blockedNotStarted() = captureRefused("not-started", NotReady("notStarted", 1_790_294_500), check)
+    @Test fun blockedExpired() = captureRefused("expired", NotReady("expired"))
+    @Test fun blockedNoAnnouncement() = captureRefused("no-announcement", NotReady("noCurrentEnvelope"))
+    @Test fun blockedRejected() = captureRefused("announcement-rejected", NotReady("envelopeRejected"))
+    @Test fun blockedUpdated() = captureRefused("event-updated", NotReady("staleDefinition"))
+    @Test fun blockedClock() = captureRefused("clock-unavailable", NotReady("clockUnavailable"), check)
+    @Test fun rejectedMismatch() = captureRefused("link-pack-mismatch", VenueImportOutcome.LinkPackMismatch)
+    @Test fun recordUnreachable() = captureRefused("record-unreachable", VenueScreenHarness.unreachable, check)
+    @Test fun rejectedMalformed() = captureRefused("malformed", VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS)
+    @Test fun rejectedNetwork() = captureRefused("other-network", VenueImportFailure.UNSUPPORTED_DEPLOYMENT)
+    @Test fun rejectedSource() = captureRefused("other-record", VenueImportFailure.REGISTRY_SOURCE_MISMATCH)
+    @Test fun rejectedUnregistered() = captureRefused("unregistered", VenueImportFailure.ANCHORED_RECORD_MISSING)
+    @Test fun rejectedDefinition() = captureRefused("definition-rejected", VenueImportFailure.DEFINITION_REJECTED)
+    @Test fun rejectedGated() = captureRefused("gated", VenueImportFailure.GATED_EVENT_UNSUPPORTED)
+    @Test fun downloadFailed() = captureRefused("download-failed", VenueImportOutcome.FetchFailed)
+    @Test fun downloadFailedWithASavedPack() {
+        venue.show(saved = true).load(answer = VenueImportOutcome.FetchFailed)
+        capture("refused-download-failed-with-saved-pack", check)
+    }
+    @Test fun linkUnreadable() = captureRefused("link-unreadable", VenueImportOutcome.LinkUnreadable)
+    @Test fun addressMissing() = captureRefused("link-without-address", VenueImportOutcome.BundleAddressMissing)
+    @Test fun addressUnsupported() = captureRefused("link-address-unsupported", VenueImportOutcome.BundleAddressUnsupported)
+
+    private fun captureInterrupted(name: String, answer: VenueImportOutcome) {
+        venue.show().broadcast().interrupt(answer)
+        capture("interrupted-$name", "venue-check-again", stop)
+    }
+
+    private fun captureEnded(name: String, answer: VenueImportOutcome) {
+        venue.show().broadcast().interrupt(answer)
+        capture("broadcast-ended-$name", check)
+    }
+
+    private fun captureFailedStart(name: String, failure: VenueRadioFailure) {
+        radio.startResult = false
+        radio.startFailure = failure
+        venue.show().broadcast()
+        capture("start-failed-$name", start)
+    }
+
+    private fun captureRefused(name: String, failure: VenueImportFailure) = captureRefused(name, VerificationFailed(failure))
+
+    private fun captureRefused(name: String, answer: VenueImportOutcome, vararg footer: String) {
+        venue.show().load(answer = answer)
+        capture("refused-$name", *footer)
+    }
+
+    private fun capture(name: String, vararg footer: String) {
+        assertEquals(footer.toList(), venue.footer(), name)
+        draw(name)
+        compose.runOnIdle { venue.fontScale = 2f }
+        draw("$name-large")
+        scrollToTheEnd()
+        draw("$name-large-end")
+    }
+
+    private fun scrollToTheEnd() {
+        // The first one is the content. A link field can scroll too.
+        val content = compose.onAllNodes(hasScrollAction()).onFirst()
+        content.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
         compose.waitForIdle()
-        compose.runOnIdle { if (start) controller.start() }
-        compose.waitForIdle()
-        if (scan) compose.onNodeWithTag("venue-scan").performClick()
-        compose.runOnIdle {
-            if (replace) {
-                result = VenueImportOutcome.Ready(venueTestPack().copy(displayName = "Next Event", eventIdHex = "04".repeat(32)))
-                if (!stop && !failRefresh) controller.useLink("https://venue.example/#next")
-            }
+        val range = content.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertEquals(range.maxValue(), range.value())
+    }
+
+    private fun draw(name: String) = compose.runOnIdle {
+        val view = requireNotNull(findComposeView(compose.activity.window.decorView))
+        assertTrue(view.width > 0 && view.height > 0)
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        assertTrue(bitmap.getPixel(0, 0) != 0, "The screen must be painted")
+        System.getProperty("beid.venue.screenshotDir")?.let { directory ->
+            val file = File(directory, "venue-$name.png")
+            file.parentFile?.mkdirs()
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
-        if ((stop || failRefresh) && replace) {
-            compose.onNodeWithTag("venue-link").performTextInput("https://venue.example/#next")
-            compose.onNodeWithTag("venue-use-link").performClick()
-        }
-        compose.waitForIdle()
-        compose.runOnIdle { if (stop) controller.stop() }
-        if (failRefresh) {
-            radio.startResult = false
-            compose.onNodeWithTag("venue-start").performClick()
-        }
-        compose.waitForIdle()
-        if ((stop || failRefresh) && replace) {
-            compose.onNodeWithText("Next Event").assertIsDisplayed()
-            compose.onNodeWithText("Example Event").assertDoesNotExist()
-            compose.onNodeWithText("New pack checked. Refresh to use it.").assertDoesNotExist()
-            compose.onNodeWithText("Ready to broadcast").assertIsDisplayed()
-            compose.onNodeWithText(if (failRefresh) "Broadcasting could not start." else "Broadcast stopped.").assertIsDisplayed()
-            compose.onNodeWithText("Link event: 0404040404040404…").assertIsDisplayed()
-            compose.onNodeWithTag("venue-link").assertTextContains("https://venue.example/#next")
-            compose.onNodeWithText("Start broadcasting").assertIsDisplayed()
-        }
-        compose.runOnIdle {
-            val view = requireNotNull(findComposeView(compose.activity.window.decorView))
-            kotlin.test.assertTrue(view.width > 0 && view.height > 0)
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            view.draw(Canvas(bitmap))
-            kotlin.test.assertTrue(bitmap.getPixel(0, 0) != 0, "The screen must be painted")
-            System.getProperty("beid.venue.screenshotDir")?.let { directory ->
-                val file = File(directory, "venue-$name.png")
-                file.parentFile?.mkdirs()
-                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            }
-            bitmap.recycle()
-        }
+        bitmap.recycle()
     }
 
     private fun findComposeView(view: View): ComposeView? {
