@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -23,7 +22,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -62,7 +60,7 @@ fun SensingStopConfirmScreen(
                     name,
                     style = MaterialTheme.typography.displayMedium,
                     color = BeidTheme.colors.labelOnActionPrimary,
-                    modifier = Modifier.widthIn(max = 220.dp).semantics { heading() },
+                    modifier = Modifier.semantics { heading() },
                 )
             }
             metrics.firstSightingAt?.let { instant ->
