@@ -207,7 +207,6 @@ class AppNavHostTest {
             BeidAppTheme { AppNavHost(session, proofRecordStore(), clockPreflight = { rememberUnansweredClockPreflight() }) }
         }
 
-        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertExists()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).performClick()
 
         // Account is open: its first row, the Bluetooth row, is on screen.
@@ -216,6 +215,7 @@ class AppNavHostTest {
         assertEquals(0, session.leaveEventCallCount)
 
         composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_open_details)).performScrollTo().performClick()
         val close = composeTestRule.onNodeWithText(context.getString(R.string.scan_close))
         val confirmation = composeTestRule.onNodeWithText(context.getString(R.string.scan_stop_heading))
         close.assertIsDisplayed().performClick()

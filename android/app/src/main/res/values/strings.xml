@@ -53,18 +53,7 @@
          The Records tab label reuses records_title from shared_texts.xml. -->
     <string name="home_now_title">Now</string>
     <string name="home_account_title">Account</string>
-    <string name="now_listening">LISTENING FOR EVENTS NEARBY</string>
     <string name="now_do_this_now">DO THIS NOW</string>
-    <string name="now_standby_tile_title">Keep the app open and head to the venue.</string>
-    <string name="now_standby_tile_body">beid listens for nearby events over Bluetooth. Tap Join when your event appears.</string>
-    <string name="now_found_nearby">FOUND NEARBY</string>
-    <string name="now_name_announced_nearby">NAME ANNOUNCED NEARBY</string>
-    <string name="now_registration_checked">Event registration matched</string>
-    <string name="now_registration_checking">Checking event registration…</string>
-    <string name="now_join_action">Join</string>
-    <string name="now_also_nearby">ALSO NEARBY</string>
-    <string name="now_enter_event_code">Enter event code</string>
-    <string name="now_enter_event_code_accessibility">Enter event code</string>
     <!-- iOS CollectionHomeView "HOW SENSING WORKS →"; opens About sensing. Sentence case: Label/Mono 11 renders it uppercase, and it is also the spoken label. -->
     <string name="now_how_sensing_works">How sensing works</string>
     <string name="now_bluetooth_off_label">BLUETOOTH OFF · SENSING PAUSED</string>
@@ -103,7 +92,6 @@
     <string name="event_join_error_event_not_active">That event isn\'t open to join right now.</string>
     <!-- Join refusal: an answer arrived and could not be verified. Distinct from the network case on purpose: nothing here is fixed by finding a better connection. -->
     <string name="event_join_error_verification_failed">beid couldn\'t verify that event. Check the code with the event organizer.</string>
-    <string name="event_join_beacon_name_missing">This event didn\'t send a name</string>
     <!-- Card body line, shown under a card that failed verification at least once. Says the app keeps trying so the user does not restart the scan. -->
     <string name="event_join_verification_retrying">Could not verify this event yet. Still trying.</string>
     <!-- Card body line: the lookup succeeded and answered that this event is unknown to the registry. The app keeps checking in case it is registered while the beacon is still nearby. -->

@@ -7,7 +7,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.BluetoothPermissionState
+import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.NearbyEventCard
+import org.levarac.beid.sensing.ScanSessionMetrics
 import org.levarac.beid.sensing.ScanStopResult
 import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.sensing.SensingRadarPeerSignal
@@ -48,12 +50,36 @@ internal class FakeEventJoinSession(
         mutableScanStopResult.value = null
     }
 
+    var finishStopScreenCalls: Int = 0
+        private set
+
     override fun finishStopScreen() {
+        finishStopScreenCalls += 1
         resultAfterFinishing?.let { mutableScanStopResult.value = it }
     }
 
     fun emitScanStopResult(result: ScanStopResult?) {
         mutableScanStopResult.value = result
+    }
+
+    /** An explicit Stop in the coordinator's order: what it left behind, and then Idle. */
+    fun stopWith(result: ScanStopResult) {
+        emitScanStopResult(result)
+        emit(EventJoinUiState.Idle)
+    }
+
+    private val mutableLiveRecordStatus = MutableStateFlow(LiveRecordStatus())
+    override val liveRecordStatus: StateFlow<LiveRecordStatus> = mutableLiveRecordStatus.asStateFlow()
+
+    fun emitLiveRecordStatus(status: LiveRecordStatus) {
+        mutableLiveRecordStatus.value = status
+    }
+
+    private val mutableScanSessionMetrics = MutableStateFlow({ ScanSessionMetrics() })
+    override val scanSessionMetrics: StateFlow<() -> ScanSessionMetrics> = mutableScanSessionMetrics.asStateFlow()
+
+    fun emitScanSessionMetrics(evaluate: () -> ScanSessionMetrics) {
+        mutableScanSessionMetrics.value = evaluate
     }
 
     /** Settable so a test can change the runtime answer the next refresh reads. */
@@ -95,7 +121,11 @@ internal class FakeEventJoinSession(
     override fun joinNearbyEvent(eventCodeHashHex: String) {
         joinedNearbyEventCodeHashHex = eventCodeHashHex
         joins += eventCodeHashHex
+        stateOnNearbyJoin?.let(::emit)
     }
+
+    /** The state a nearby join puts the session in; null leaves it as it is, like a join the session ignores. */
+    var stateOnNearbyJoin: EventJoinUiState? = null
 
     override fun openAppSettings() {
         openedAppSettings = true

@@ -23,7 +23,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.levarac.beid.navigation.LocalOpenAboutSensing
-import org.levarac.beid.navigation.NowStandbyPresentation
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.ScanEventSession
@@ -40,7 +39,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Opt-in review PNGs of the live Sensing panel on Now, in every phase and at
+ * Opt-in review PNGs of the live panel on Sensing details, in every phase and at
  * font scales 1.0 and 2.0. The window is taller than a phone, so one picture
  * holds the whole panel and what is below it.
  *
@@ -92,15 +91,12 @@ class ScanFlowScreenshotTest {
                 ) {
                     BeidAppTheme {
                         Box(Modifier.fillMaxSize().background(BeidTheme.colors.surfaceCanvas)) {
-                            NowContent(
+                            SensingDetailsContent(
                                 state = EventJoinScreenState(
                                     sessionState = EventJoinUiState.Sensing(phase),
                                     liveSession = live,
                                 ),
-                                standby = NowStandbyPresentation(),
-                                bluetoothOff = false,
-                                onJoinNearbyEvent = {}, onOpenCodeEntry = {}, onFixBluetooth = {},
-                                onOpenBluetoothSettings = {}, onOpenSettings = {},
+                                onOpenSettings = {},
                                 onSimulateSignalLost = {}, onResumeSensing = {},
                                 radarPeers = if (phase == ScanPhase.Sensing) emptyList() else peers,
                                 radarPeerLastHeardAtMillis = { now.toEpochMilli() },

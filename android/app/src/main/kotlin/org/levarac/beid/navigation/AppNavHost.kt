@@ -11,6 +11,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
@@ -47,12 +48,14 @@ import org.levarac.beid.ui.screens.AccountRoute
 import org.levarac.beid.ui.screens.BluetoothDeniedScreen
 import org.levarac.beid.ui.screens.BluetoothOffScreen
 import org.levarac.beid.ui.screens.BluetoothPermissionScreen
+import org.levarac.beid.ui.screens.EventJoinViewModel
 import org.levarac.beid.ui.screens.HomeRoute
 import org.levarac.beid.ui.screens.ManualEventCodeRoute
 import org.levarac.beid.ui.screens.RecordDetailRoute
 import org.levarac.beid.ui.screens.RecordsByEventRoute
 import org.levarac.beid.ui.screens.RecordsRoute
 import org.levarac.beid.ui.screens.SendObservationsDialog
+import org.levarac.beid.ui.screens.SensingDetailsRoute
 import org.levarac.beid.ui.screens.TodaySummaryRoute
 import org.levarac.beid.ui.screens.WelcomeScreen
 import org.levarac.beid.ui.screens.openPrivacyPolicy
@@ -69,6 +72,7 @@ import org.levarac.beid.support.supportShareIntent
  * (`beginOnboarding()` → `requestBluetoothPermission()` →
  * `evaluateBluetoothState()`). [Screen.Home] is the Now / Records tab shell of
  * iOS #795; nearby discovery runs only while its Now tab is visible and active.
+ * A session's live scan flow is [Screen.SensingDetails], pushed over it.
  *
  * Start-destination resolution mirrors iOS's #194 restore fix
  * (`AppCoordinator.restoreAfterOnboarding()`): a user who already completed
@@ -81,13 +85,16 @@ fun AppNavHost(
     proofRecordStore: ProofRecordStore,
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore? = null,
     sigilPresenceStore: SigilPresenceStore? = null,
-    /** Home's clock check, created when Home is shown. Tests pass one that needs no network. */
+    /** The clock check of Home and Sensing details. Tests pass one that needs no network. */
     clockPreflight: @Composable () -> ClockPreflightController = { rememberOperatorClockPreflight() },
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val onboardingPreferences = remember { OnboardingPreferences(context) }
     val radioMonitor = remember { BluetoothRadioMonitor(context) }
+    // One controller for Home's EventJoinViewModel, whichever page creates it:
+    // a restored back stack can compose Sensing details before Home.
+    val homeClockPreflight = clockPreflight()
     val supportDiagnostics: SupportDiagnostics = viewModel()
     LaunchedEffect(session) {
         session.state.collect { supportDiagnostics.accept(it) }
@@ -169,6 +176,18 @@ fun AppNavHost(
         }
     }
 
+    val openSensingDetails: () -> Unit = {
+        navController.navigate(Screen.SensingDetails.route) {
+            popUpTo(Screen.Home.route)
+            launchSingleTop = true
+        }
+    }
+    // iOS `startSensingAfterSuccessfulJoin`: from either code entry, Now is what Back returns to.
+    val openSensingDetailsFromCodeEntry: () -> Unit = {
+        navController.getBackStackEntry(Screen.Home.route).savedStateHandle[HOME_TAB_KEY] = HomeTab.Now
+        openSensingDetails()
+    }
+
     CompositionLocalProvider(
         LocalHomeBluetoothStatus provides homeBluetoothStatus,
         LocalOpenAboutSensing provides openAboutSensing,
@@ -217,19 +236,40 @@ fun AppNavHost(
                 }
             }
 
-            composable(Screen.Home.route) {
+            composable(Screen.Home.route) { entry ->
+                val selectedTab by entry.savedStateHandle.getStateFlow(HOME_TAB_KEY, HomeTab.Now).collectAsState()
                 HomeRoute(
                     session,
                     proofRecordStore,
+                    selectedTab = selectedTab,
+                    onSelectTab = { entry.savedStateHandle[HOME_TAB_KEY] = it },
+                    onOpenSensingDetails = openSensingDetails,
                     onOpenAccount = { navController.navigate(Screen.Account.route) },
                     onOpenEventCodeEntry = { navController.navigate(Screen.HomeEventCode.route) },
                     onOpenRecord = { navController.navigate(Screen.RecordDetail.route(it)) },
                     onOpenToday = { navController.navigate(Screen.TodaySummary.route) },
                     onOpenByEvent = { navController.navigate(Screen.RecordsByEvent.route) },
-                    clockPreflight = clockPreflight(),
+                    clockPreflight = homeClockPreflight,
                     sigilPresenceStore = sigilPresenceStore,
                     // Home stays composed while it fades out, and then the next screen asks.
                     waitingQuestion = { if (currentRoute == Screen.Home.route) waitingQuestion() },
+                )
+            }
+
+            composable(Screen.SensingDetails.route) { entry ->
+                // Held rather than looked up again: a root switch destroys Home's
+                // entry while this page is still animating out.
+                val viewModel = remember(entry) {
+                    ViewModelProvider(
+                        navController.getBackStackEntry(Screen.Home.route),
+                        EventJoinViewModel.Factory(session, homeClockPreflight),
+                    )[EventJoinViewModel::class.java]
+                }
+                SensingDetailsRoute(
+                    viewModel = viewModel,
+                    session = session,
+                    // Named, so a second call after the page has gone pops nothing else.
+                    onClose = { navController.popBackStack(Screen.SensingDetails.route, inclusive = true) },
                 )
             }
 
@@ -260,14 +300,18 @@ fun AppNavHost(
             }
 
             composable(Screen.ManualEventCode.route) {
-                ManualEventCodeRoute(session, onBack = { navController.popBackStack() })
+                ManualEventCodeRoute(
+                    session,
+                    onBack = { navController.popBackStack() },
+                    onJoined = openSensingDetailsFromCodeEntry,
+                )
             }
 
             composable(Screen.HomeEventCode.route) {
                 ManualEventCodeRoute(
                     session,
                     onBack = { navController.popBackStack() },
-                    onJoined = { navController.popBackStack(Screen.Home.route, inclusive = false) },
+                    onJoined = openSensingDetailsFromCodeEntry,
                 )
             }
 
@@ -372,6 +416,9 @@ private fun WaitingReportsQuestion(session: EventJoinSession) {
         holdsEarlierObservations = holdsEarlierObservations,
     )
 }
+
+/** Home's selected tab, in its entry's saved state so that a code join can select Now. */
+private const val HOME_TAB_KEY = "home_tab"
 
 private fun bluetoothRouteScreenOf(route: String?): BluetoothRouteScreen? = when (route) {
     // About sensing is an explainer reachable before onboarding ends (from

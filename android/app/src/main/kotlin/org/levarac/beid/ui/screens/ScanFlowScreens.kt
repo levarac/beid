@@ -73,9 +73,9 @@ import org.levarac.beid.ui.theme.BeidTheme
  * the instruction and the controls below it. Ports iOS `SensingSessionSurface`
  * (`ios/Beid/Views/SensingView.swift`).
  *
- * It is a portion of Now's scrolling column, not a screen of its own as on iOS:
- * the Account entry and Close stay visible above it. Its children are measured
- * with unbounded height, so nothing here may call `fillMaxSize`.
+ * It is part of the scrolling column of Sensing details ([SensingDetailsContent]);
+ * the page's bar with Back and Close stays visible above it. Its children are
+ * measured with unbounded height, so nothing here may call `fillMaxSize`.
  *
  * One tick per second reads [LocalSessionRadarClock] once. The radar, the
  * elapsed time and the window bars use that one value, so they change together,

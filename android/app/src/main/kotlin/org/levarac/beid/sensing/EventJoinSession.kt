@@ -54,6 +54,8 @@ data class NearbyEventCard(
      * hint that anything had gone wrong.
      */
     val verification: NearbyEventCardVerification = NearbyEventCardVerification.CHECKING,
+    /** Shared `radioVerifiedEventName` of a joinable candidate; unlike [beaconDisplayName], signed and checked. */
+    val verifiedEventName: String? = null,
 )
 
 /**
