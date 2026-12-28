@@ -496,7 +496,6 @@ class EventJoinScreenTest {
     @Test
     fun recordingPhaseOmitsSimulateSignalLostControlWhenDisabled() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(session1, peersVerified = 2)))
-        session.markRecordingCeremonyShown()
         val viewModel = EventJoinViewModel(session)
 
         composeTestRule.setContent {
@@ -632,7 +631,6 @@ class EventJoinScreenTest {
             ),
         )
         session.joinNearbyEvent(firstEventId)
-        session.markRecordingCeremonyShown()
         val viewModel = EventJoinViewModel(session)
 
         composeTestRule.setContent { BeidAppTheme { EventJoinScreen(viewModel, onOpenAccount = {}, onOpenManualEventCode = {}) } }

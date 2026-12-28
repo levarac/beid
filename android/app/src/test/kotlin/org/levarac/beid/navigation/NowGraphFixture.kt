@@ -4,9 +4,14 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import androidx.activity.ComponentDialog
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.time.Duration
@@ -22,6 +27,7 @@ import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.sensing.ScanStopResult
 import org.levarac.beid.ui.screens.FakeEventJoinSession
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
 
 /**
@@ -38,7 +44,6 @@ internal class NowGraphFixture(
     val recordId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000042")
     val card = NearbyEventCard("Nearby gathering", eventIdHex = "ab".repeat(16), eventCodeHashHex = "cd".repeat(8))
     val fake = FakeEventJoinSession(initial, currentProofId = recordId, reportSending = reportSending)
-        .apply { markRecordingCeremonyShown() }
     val store = ProofRecordStore(File(folder, "now-graph-records.json"))
 
     /** Set false for a session that ignores a Join tap, as when the event is already gone. */
@@ -47,7 +52,12 @@ internal class NowGraphFixture(
     /** What the next Stop leaves behind. */
     var stopResult: ScanStopResult = ScanStopResult.Stopped(recordId = null, eventName = "Nearby gathering")
 
+    /** The Record of the running session. A test can start without one and create it later. */
+    var currentRecordId: UUID? = recordId
+
     val session = object : EventJoinSession by fake {
+        override val currentProofId: UUID? get() = currentRecordId
+
         override fun joinNearbyEvent(eventCodeHashHex: String) {
             if (!acceptsJoins) return
             fake.joinNearbyEvent(eventCodeHashHex)
@@ -91,3 +101,13 @@ internal fun ComposeTestRule.idleFor(seconds: Long) {
 }
 
 internal fun ComposeTestRule.onHeading(text: String) = onNode(hasText(text) and isHeading())
+
+/** System Back while a dialog is open. Its window gets the key, not the activity's. */
+internal fun ComposeTestRule.backInTheDialog() = runOnIdle {
+    (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+}
+
+/** The Stop button of the page, and Stop sensing in the question that follows. */
+internal fun ComposeTestRule.tapStop() = onNodeWithTag("scan.stop-sensing").assertIsDisplayed().performClick()
+internal fun ComposeTestRule.confirmStop() = onNodeWithTag("scan.stop-confirm.stop").performClick()
+internal fun ComposeTestRule.stopQuestion() = onNodeWithText("Stop sensing?")

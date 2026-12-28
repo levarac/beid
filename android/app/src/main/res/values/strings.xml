@@ -101,19 +101,6 @@
     <!-- Debug builds only (beid#651): manual trigger that pauses recording as if the event signal were lost. -->
     <string name="event_join_simulate_signal_lost">Simulate signal lost</string>
 
-    <!-- Close and the question before a session stops. The texts of the live Sensing panel are in shared_texts.xml. -->
-    <string name="scan_close">Close</string>
-    <string name="scan_stop_heading">Stop sensing?</string>
-    <string name="scan_stop_message">Stop sensing to seal and keep what you\'ve recorded on this phone. You can sense this event again later.</string>
-    <string name="scan_stop_so_far">SO FAR</string>
-    <string name="scan_stop_mutual">MUTUAL</string>
-    <string name="scan_stop_detected">DETECTED</string>
-    <string name="scan_stop_windows">WINDOWS</string>
-    <string name="scan_stop_confirm">Stop sensing</string>
-    <string name="scan_stop_keep_sensing">Keep sensing</string>
-    <string name="scan_stop_since">since %1$s</string>
-
-
     <!-- Bluetooth status badge text: the phone's Bluetooth radio is powered on. Not "in use" or "connected to a device" — just radio power state. -->
     <string name="account_bluetooth_status_on">Active</string>
     <!-- Bluetooth status badge text: the phone's Bluetooth radio is powered off. -->

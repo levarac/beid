@@ -6,7 +6,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
@@ -45,36 +44,6 @@ class EventJoinViewModelTest {
     @get:Rule val folder = TemporaryFolder()
     private val testDispatcher = StandardTestDispatcher()
 
-    @Test
-    fun metricsAreEvaluatedOnlyWhileStopConfirmationIsVisible() = runTest {
-        var reads = 0
-        val metrics = MutableStateFlow<() -> ScanSessionMetrics>({ reads++; ScanSessionMetrics(windowCount = 1) })
-        val fake = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(ScanEventSession("ABC123"), 3)))
-        val session = object : EventJoinSession by fake {
-            override val currentProofId = java.util.UUID.randomUUID()
-            override fun hasStoredProof(proofId: java.util.UUID) = proofId == currentProofId
-            override val scanSessionMetrics = metrics
-        }
-        val model = EventJoinViewModel(session, metricsDispatcher = testDispatcher)
-        testDispatcher.scheduler.advanceUntilIdle()
-        assertEquals(0, reads)
-        model.requestScanClose()
-        assertEquals(0, reads, "opening must return before evaluating the aggregate")
-        assertEquals(ScanSessionMetrics(), model.uiState.value.scanSessionMetrics)
-        testDispatcher.scheduler.advanceUntilIdle()
-        assertEquals(1, reads)
-        assertEquals(1, model.uiState.value.scanSessionMetrics.windowCount)
-        metrics.value = { reads++; ScanSessionMetrics(windowCount = 2) }
-        testDispatcher.scheduler.advanceUntilIdle()
-        assertEquals(2, reads)
-        assertEquals(2, model.uiState.value.scanSessionMetrics.windowCount)
-        model.keepSensing()
-        metrics.value = { reads++; ScanSessionMetrics(windowCount = 3) }
-        testDispatcher.scheduler.advanceUntilIdle()
-        assertEquals(2, reads)
-        assertEquals(0, fake.leaveEventCallCount)
-    }
-
     /** The panel evaluates, not the view model: a detection only replaces the evaluator in the state. */
     @Test
     fun theLiveSessionFollowsTheRecordAndItsEvaluatorWithoutEvaluating() = runTest {
@@ -88,7 +57,7 @@ class EventJoinViewModelTest {
             override val scanSessionMetrics = metrics
             override val liveRecordStatus = record
         }
-        val model = EventJoinViewModel(session, metricsDispatcher = testDispatcher)
+        val model = EventJoinViewModel(session)
         testDispatcher.scheduler.advanceUntilIdle()
         assertEquals(LiveSession(LiveRecordStatus(), first), model.uiState.value.liveSession)
 
@@ -212,19 +181,6 @@ class EventJoinViewModelTest {
         viewModel.resumeSensing()
 
         assertTrue(session.sensingResumed)
-    }
-
-    @Test
-    fun markingRecordingCeremonyShownUpdatesObservableUiState() {
-        val session = FakeEventJoinSession()
-        val viewModel = EventJoinViewModel(session)
-
-        assertFalse(viewModel.uiState.value.recordingCeremonyShown)
-
-        viewModel.markRecordingCeremonyShown()
-
-        assertTrue(session.recordingCeremonyShown)
-        assertTrue(viewModel.uiState.value.recordingCeremonyShown)
     }
 
     @Test
@@ -737,7 +693,7 @@ class EventJoinViewModelTest {
 
     private companion object {
         val RECORD_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000001")
-        val SEALED = ScanStopResult.Sealed(RECORD_ID, "Evening Gathering")
+        val SEALED = sealedStop(RECORD_ID, "Evening Gathering")
         const val JOINABLE_HASH = "1111111111111111"
         const val SERVER_DATE = "Wed, 16 Sep 2026 11:58:53 GMT"
         const val SERVER_MILLIS = 1_789_559_933_000L

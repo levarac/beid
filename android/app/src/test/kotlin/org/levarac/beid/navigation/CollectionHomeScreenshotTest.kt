@@ -59,6 +59,7 @@ import org.levarac.beid.ui.screens.RecordsHomeScreenTestTags
 import org.levarac.beid.ui.screens.RecordsScreenTestTags
 import org.levarac.beid.ui.screens.SensingDetailsTestTags
 import org.levarac.beid.ui.screens.WelcomeScreenTestTags
+import org.levarac.beid.ui.screens.sealedStop
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -255,7 +256,6 @@ class CollectionHomeScreenshotTest {
         val session = FakeEventJoinSession(
             EventJoinUiState.Sensing(ScanPhase.Recording(ScanEventSession("community-meetup"), peersVerified = 4)),
         )
-        session.markRecordingCeremonyShown()
         launch(session = session, bluetoothOff = true)
         composeTestRule.onNodeWithTag(NowScreenTestTags.BLUETOOTH_OFF).assertIsDisplayed()
         capture("now-bluetooth-off-sensing")
@@ -269,7 +269,6 @@ class CollectionHomeScreenshotTest {
         EventJoinUiState.Sensing(phase),
         currentProofId = UUID.fromString("00000000-0000-0000-0000-000000000009"),
     ).apply {
-        markRecordingCeremonyShown()
         emitLiveRecordStatus(LiveRecordStatus(firstSightingAt = Instant.now().minusSeconds(754), recordIsStored = isStored))
         emitRadarPeers(
             listOf(SensingRadarPeerSignal("d0000a01", null), SensingRadarPeerSignal("d0000a02", -48.0)),
@@ -347,7 +346,7 @@ class CollectionHomeScreenshotTest {
 
     @Test fun nowSaved() {
         val id = seedCollection().first().id
-        launch(session = stoppedSession(ScanStopResult.Sealed(id, event.eventName)))
+        launch(session = stoppedSession(sealedStop(id, event.eventName)))
         capture("now-saved")
     }
 
@@ -387,24 +386,6 @@ class CollectionHomeScreenshotTest {
     /** Taller than a phone, so that one picture holds the whole page. */
     @Config(qualifiers = "+h1500dp")
     @Test fun detailsInEveryPhaseAtTwiceTheTextSize() = captureDetailsPhases(fontScale = 2f, suffix = "-200pct")
-
-    private fun askToStop() {
-        openDetails()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_close)).performClick()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_stop_heading)).assertIsDisplayed()
-    }
-
-    @Test fun detailsStopConfirmation() {
-        launch(session = liveSession(live))
-        askToStop()
-        capture("details-stop-confirmation")
-    }
-
-    @Test fun detailsStopConfirmationAtTwiceTheTextSize() {
-        launch(fontScale = 2f, session = liveSession(live))
-        askToStop()
-        capture("details-stop-confirmation-200pct")
-    }
 
     @Test fun detailsJoiningAtTwiceTheTextSize() {
         launch(fontScale = 2f, session = FakeEventJoinSession(EventJoinUiState.VerifyingRegistry))

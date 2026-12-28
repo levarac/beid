@@ -4,9 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +13,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.levarac.beid.navigation.isAtRest
 import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinSession
@@ -26,10 +22,14 @@ import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.sensing.ScanSessionMetrics
 import org.levarac.beid.sensing.ScanStopResult
+import org.levarac.beid.sensing.kind
 import org.levarac.beid.shared.clock.ClockPreflightState
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
 import org.levarac.beid.shared.event.normalizedEventCodeOrNull
+import org.levarac.beid.shared.sensing.StopRequest
+import org.levarac.beid.shared.sensing.stopRequest
+import org.levarac.beid.shared.sensing.stopStillApplies
 
 /**
  * Field-level validation error shown inline under the event-code field,
@@ -50,8 +50,11 @@ sealed class EventJoinFieldError {
     data class JoinFailed(val reason: EventJoinFailureReason) : EventJoinFieldError()
 }
 
-/** Identity held by 05e while the live session continues sensing. */
-data class ScanStopConfirmation(val proofId: UUID, val event: ScanEventSession)
+/**
+ * The open question "Stop sensing?" and the session it was asked about, which goes on meanwhile.
+ * [hasRecord] is what was true when it was asked, so its text does not change while it is read.
+ */
+data class ScanStopConfirmation(val proofId: UUID?, val event: ScanEventSession, val hasRecord: Boolean)
 
 /**
  * What the live Sensing panel shows of the running session besides its phase and
@@ -81,15 +84,12 @@ data class EventJoinScreenState(
     val searchOutcome: NearbyEventSearchOutcome = NearbyEventSearchOutcome.SEARCHING,
     /** See [org.levarac.beid.sensing.EventJoinSession.nearbyEventsOmitted]. */
     val nearbyEventsOmitted: Boolean = false,
-    /** Observable presentation mirror of [EventJoinSession.recordingCeremonyShown]. */
-    val recordingCeremonyShown: Boolean = false,
     /**
      * beid#464's device-clock preflight. `null` until the first check has an
      * answer; the notice renders only the two states the participant must be told.
      */
     val clockPreflight: ClockPreflightState? = null,
     val stopConfirmation: ScanStopConfirmation? = null,
-    val scanSessionMetrics: ScanSessionMetrics = ScanSessionMetrics(),
     val liveSession: LiveSession = LiveSession(),
     /** See [EventJoinSession.scanStopResult]. */
     val scanStopResult: ScanStopResult? = null,
@@ -111,16 +111,12 @@ data class EventJoinScreenState(
 class EventJoinViewModel(
     private val session: EventJoinSession,
     private val clockPreflight: ClockPreflightController? = null,
-    private val metricsDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
-    private var stopMetricsJob: Job? = null
-
     /** The join that waits for the answer. It is kept here so that it survives a rotation. */
     private var joinAfterAnswer: Join? = null
     private val _uiState = MutableStateFlow(
         EventJoinScreenState(
             sessionState = session.state.value,
-            recordingCeremonyShown = session.recordingCeremonyShown,
             liveSession = LiveSession(session.liveRecordStatus.value, session.scanSessionMetrics.value),
             // An older result is known, but its stop screen has had its turn.
             scanStopResult = session.scanStopResult.value,
@@ -147,15 +143,10 @@ class EventJoinViewModel(
         viewModelScope.launch {
             session.state.collect { sessionState ->
                 _uiState.update {
-                    val confirmation = it.stopConfirmation?.takeIf { pending ->
-                        pending.proofId == session.currentProofId &&
-                            pending.event == recordedEvent(sessionState)
-                    }
                     it.copy(
                         sessionState = sessionState,
                         joiningEventName = it.joiningEventName.takeUnless { sessionState.isAtRest() },
-                        stopConfirmation = confirmation,
-                        scanSessionMetrics = if (confirmation == null) ScanSessionMetrics() else it.scanSessionMetrics,
+                        stopConfirmation = it.stopConfirmation?.takeIf { asked -> asked.stillApplies(sessionState) },
                         // A refusal is surfaced under the field, where the code
                         // that caused it is still on screen and still editable.
                         // Any other state clears it: leaving the error visible
@@ -164,10 +155,6 @@ class EventJoinViewModel(
                         fieldError = (sessionState as? EventJoinUiState.JoinFailed)
                             ?.let { failed -> EventJoinFieldError.JoinFailed(failed.reason) },
                     )
-                }
-                if (_uiState.value.stopConfirmation == null) {
-                    stopMetricsJob?.cancel()
-                    stopMetricsJob = null
                 }
             }
         }
@@ -329,36 +316,22 @@ class EventJoinViewModel(
 
     fun resumeSensing() = session.resumeSensing()
 
-    /** Scan Close mirrors iOS 05e and is the only participant UI route that ends a live session. */
+    /** The Stop button, the only way for a person to end a live session. Shared code decides whether it asks first. */
     fun requestScanClose() {
         if (_uiState.value.stopConfirmation != null) return
+        val phase = session.state.value.scanPhase()
         val proofId = session.currentProofId
-        val event = recordedEvent(session.state.value)
-        if (event == null || proofId == null || !session.hasStoredProof(proofId)) {
+        val request = stopRequest(phase.kind(), proofId?.toString())
+        val event = phase.eventSession()
+        if (request == StopRequest.STOP_NOW || event == null) {
             session.leaveEvent()
             return
         }
-        val confirmation = ScanStopConfirmation(proofId, event)
-        // Like iOS SensingStopConfirmView before its aggregate is known: show
-        // zero counts and omit "since" until the first metrics arrive. Opening
-        // the confirmation never waits for the full observation replay.
-        _uiState.update { it.copy(stopConfirmation = confirmation, scanSessionMetrics = ScanSessionMetrics()) }
-        stopMetricsJob = viewModelScope.launch {
-            // StateFlow conflates detections while withContext suspends this
-            // collector: only the in-flight replay and the latest snapshot
-            // can be evaluated, rather than a queue of full-history replays.
-            session.scanSessionMetrics.collect { evaluate ->
-                val metrics = withContext(metricsDispatcher) { evaluate() }
-                _uiState.update {
-                    if (it.stopConfirmation === confirmation &&
-                        session.currentProofId == confirmation.proofId &&
-                        recordedEvent(session.state.value) == confirmation.event
-                    ) it.copy(scanSessionMetrics = metrics) else it
-                }
-            }
-        }
+        val confirmation = ScanStopConfirmation(proofId, event, hasRecord = request == StopRequest.ASK_WITH_RECORD)
+        _uiState.update { it.copy(stopConfirmation = confirmation) }
     }
 
+    /** Cancel in the question. The session goes on unchanged. */
     fun keepSensing() {
         clearStopConfirmation()
     }
@@ -367,10 +340,7 @@ class EventJoinViewModel(
         val snapshot = _uiState.value.stopConfirmation ?: return
         // Consume before finalizing: even a callback retained by a second tap is harmless.
         clearStopConfirmation()
-        if (session.currentProofId != snapshot.proofId || !session.hasStoredProof(snapshot.proofId) ||
-            recordedEvent(session.state.value) != snapshot.event
-        ) return
-        session.leaveEvent()
+        if (snapshot.stillApplies(session.state.value)) session.leaveEvent()
     }
 
     fun clearScanStopResult() = session.clearScanStopResult()
@@ -388,21 +358,28 @@ class EventJoinViewModel(
     }
 
     private fun clearStopConfirmation() {
-        stopMetricsJob?.cancel()
-        stopMetricsJob = null
-        _uiState.update { it.copy(stopConfirmation = null, scanSessionMetrics = ScanSessionMetrics()) }
+        _uiState.update { it.copy(stopConfirmation = null) }
     }
 
-    private fun recordedEvent(state: EventJoinUiState): ScanEventSession? =
-        when (val phase = (state as? EventJoinUiState.Sensing)?.phase) {
-            is ScanPhase.Recording -> phase.session
-            is ScanPhase.SignalLost -> phase.session
-            else -> null
-        }
+    /** Reads the Record from the session at this moment: the state of the screen can be older. */
+    private fun ScanStopConfirmation.stillApplies(state: EventJoinUiState): Boolean {
+        val phase = state.scanPhase()
+        return stopStillApplies(
+            askedEventId = event.eventCode,
+            askedRecordId = proofId?.toString(),
+            currentPhase = phase.kind(),
+            currentEventId = phase.eventSession()?.eventCode,
+            currentRecordId = session.currentProofId?.toString(),
+        )
+    }
 
-    fun markRecordingCeremonyShown() {
-        session.markRecordingCeremonyShown()
-        _uiState.update { it.copy(recordingCeremonyShown = true) }
+    private fun EventJoinUiState.scanPhase(): ScanPhase = (this as? EventJoinUiState.Sensing)?.phase ?: ScanPhase.Idle
+
+    private fun ScanPhase.eventSession(): ScanEventSession? = when (this) {
+        ScanPhase.Idle, ScanPhase.Sensing -> null
+        is ScanPhase.EventFound -> session
+        is ScanPhase.Recording -> session
+        is ScanPhase.SignalLost -> session
     }
 
     private sealed interface Join {
