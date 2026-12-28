@@ -47,19 +47,18 @@ final class FirstUploadNoticeUITests: XCTestCase {
     let disclosure = app.staticTexts["account.diagnostics.disclosure"]
     disclosure.assertExists()
     XCTAssertTrue(disclosure.label.contains(
-      "match temporary names to Bluetooth IDs in event observations, even for nearby devices with sharing off."
+      "They also include nearby beid devices, even Android devices and devices with sharing off."
     ))
-    XCTAssertTrue(disclosure.label.contains("Cloudflare backups may allow recovery for 30 more days."))
     let toggle = app.switches["account.diagnostics.toggle"]
     let list = app.collectionViews.firstMatch
     for _ in 0..<10 where !toggle.exists || !toggle.isHittable { list.swipeUp() }
     toggle.assertHittable()
     app.staticTexts.containing(NSPredicate(
       format: "label CONTAINS %@",
-      "Beid retries uploads until the hour ends. It clears unsent reports then or when it next checks the sharing period."
+      "Levarac can match reports to event observations."
     )).firstMatch.assertExists()
     app.staticTexts.containing(NSPredicate(
-      format: "label CONTAINS %@", "Turning sharing off does not erase reports Levarac already received."
+      format: "label CONTAINS %@", "Levarac keeps reports it already received and schedules them for deletion 90 days after receipt."
     )).firstMatch.assertExists()
     XCTAssertEqual(toggle.value as? String, "0")
     toggle.switches.firstMatch.tap()

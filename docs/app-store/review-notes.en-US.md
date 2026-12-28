@@ -65,6 +65,11 @@
 > Organizer tools, scanning or pasting a venue link downloads the pack over HTTPS and exposes the
 > IP address to that host.
 >
+> Share diagnostics is optional and starts off. It is separate from sending signed observations.
+> Find it under Account, Share diagnostics. The same screen summarizes what is sent and how long it
+> is kept, and links to the privacy policy for details. Turning it off clears unsent reports on the
+> device. A report on its way may still arrive.
+>
 > ### Contact
 >
 > <CONTACT NAME>, <CONTACT EMAIL>, <CONTACT PHONE>. We can demonstrate two devices by video call.

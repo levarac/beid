@@ -49,7 +49,7 @@ final class FlatScreenshotTourD: XCTestCase {
       disclosure.assertExists()
       XCTAssertEqual(
         disclosure.label,
-        "When you turn sharing on or reopen beid, it asks Levarac for the current UTC hour’s key. It asks again each hour and may retry every 30 seconds while open. Reports pause without a key. Everyone sharing that hour gets the same key. Levarac can use it to match temporary names to Bluetooth IDs in event observations, even for nearby devices with sharing off. Levarac schedules key deletion 24 hours after the hour ends. Cloudflare backups may allow recovery for 30 more days."
+        "Reports include an ID that changes hourly, your device model and software versions, Bluetooth activity, and actions such as joining an event or tapping Stop. They also include nearby beid devices, even Android devices and devices with sharing off."
       )
       attachScreenshot(largest ? "account-diagnostics-AX5" : "account-diagnostics-standard")
 
