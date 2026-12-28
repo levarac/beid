@@ -3,6 +3,8 @@ package org.levarac.beid.ui.screens
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -192,7 +194,8 @@ class ScanCloseTest {
                 return@runTest
             }
 
-            compose.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertIsDisplayed()
+            compose.onNode(hasText("Sensing stopped") and isHeading()).assertIsDisplayed()
+            compose.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertDoesNotExist()
             assertEquals(1, leaveCalls)
             assertEquals(EventJoinUiState.Idle, coordinator.state.value)
             assertNull(engine.getCurrentEventCode())

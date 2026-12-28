@@ -1,5 +1,6 @@
 package org.levarac.beid.ui.screens
 
+import java.io.File
 import java.util.UUID
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -18,9 +19,12 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.EventJoinSession
+import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.ScanSessionMetrics
@@ -38,6 +42,7 @@ import org.levarac.beid.shared.event.NearbyEventSearchOutcome
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinViewModelTest {
+    @get:Rule val folder = TemporaryFolder()
     private val testDispatcher = StandardTestDispatcher()
 
     @Test
@@ -478,6 +483,105 @@ class EventJoinViewModelTest {
 
         assertEquals(1, source.fetches)
         assertEquals(ClockPreflightState.WITHIN_TOLERANCE, viewModel.uiState.value.clockPreflight)
+    }
+
+    @Test
+    fun joinStartedIsSentOnceAndOnlyForAJoinHandedToTheSession() = runTest {
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(joinableCard))
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.runCurrent()
+        var starts = 0
+        // runCurrent: advanceUntilIdle does not wait for work in backgroundScope.
+        fun collectStarts() = backgroundScope.launch(testDispatcher) {
+            viewModel.joinStarted.collect {
+                assertEquals(JOINABLE_HASH, session.joinedNearbyEventCodeHashHex, "sent after the session has the join")
+                starts++
+            }
+        }
+        val home = collectStarts()
+
+        viewModel.joinNearbyEvent("0000000000000000")
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(0, starts, "that candidate is gone")
+
+        viewModel.joinNearbyEvent(JOINABLE_HASH)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(1, starts)
+
+        // Home built again after Back or a configuration change.
+        home.cancel()
+        collectStarts()
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun joinStartedWaitsForTheAnswerWhateverItIs() = runTest {
+        for (allows in listOf(true, false)) {
+            val sending = ReportSending(File(folder.newFolder(), "report-sending-allowed-v2"), enabled = true)
+            val session = FakeEventJoinSession(nearbyEventCards = listOf(joinableCard), reportSending = sending)
+            val viewModel = EventJoinViewModel(session)
+            var starts = 0
+            backgroundScope.launch(testDispatcher) { viewModel.joinStarted.collect { starts++ } }
+            // The ViewModel has the nearby events only after its collectors ran.
+            testDispatcher.scheduler.runCurrent()
+
+            viewModel.joinNearbyEvent(JOINABLE_HASH)
+            testDispatcher.scheduler.runCurrent()
+            assertTrue(viewModel.uiState.value.asksToSendBeforeJoin)
+            assertEquals(0, starts, "the question is still open")
+
+            viewModel.answerBeforeJoin(allows)
+            testDispatcher.scheduler.runCurrent()
+            assertEquals(1, starts, "answer: $allows")
+        }
+    }
+
+    private val namedCard get() = joinableCard.copy(beaconDisplayName = "Announced name", verifiedEventName = "Verified name")
+
+    @Test
+    fun aNearbyJoinHoldsTheVerifiedNameUntilItEnds() = runTest {
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(namedCard))
+        session.stateOnNearbyJoin = EventJoinUiState.RequestingPermission
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+        fun name(state: EventJoinUiState? = null): String? {
+            state?.let(session::emit)
+            testDispatcher.scheduler.advanceUntilIdle()
+            return viewModel.uiState.value.joiningEventName
+        }
+
+        viewModel.joinNearbyEvent(JOINABLE_HASH)
+        assertEquals("Verified name", name())
+        assertEquals("Verified name", name(EventJoinUiState.VerifyingRegistry))
+        session.emitNearbyEventCards(emptyList())
+        assertEquals("Verified name", name(), "the card may go while the join runs")
+        assertNull(name(EventJoinUiState.JoinFailed(EventJoinFailureReason.NETWORK_REQUIRED)))
+        assertNull(name(EventJoinUiState.VerifyingRegistry), "the next join, by code")
+    }
+
+    @Test
+    fun aNearbyJoinWithoutAVerifiedNameHasNone() = runTest {
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(namedCard.copy(verifiedEventName = null)))
+        session.stateOnNearbyJoin = EventJoinUiState.RequestingPermission
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.joinNearbyEvent(JOINABLE_HASH)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertNull(viewModel.uiState.value.joiningEventName)
+    }
+
+    @Test
+    fun aJoinTheSessionIgnoresLeavesNoNameForTheNextOne() = runTest {
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(namedCard))
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.joinNearbyEvent(JOINABLE_HASH)
+        session.emit(EventJoinUiState.VerifyingRegistry)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertNull(viewModel.uiState.value.joiningEventName)
     }
 
     @Test

@@ -133,9 +133,7 @@ class PushedScreenInsetsTest {
             HomeContent(
                 selectedTab = HomeTab.Now,
                 onSelectTab = {},
-                isSensing = false,
                 onOpenAccount = {},
-                onCloseScan = {},
                 nowContent = { modifier ->
                     Box(modifier.fillMaxSize().testTag(SLOT)) {
                         Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).size(1.dp).testTag(NESTED))

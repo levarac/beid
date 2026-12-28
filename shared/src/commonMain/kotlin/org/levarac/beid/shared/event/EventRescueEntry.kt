@@ -24,7 +24,8 @@ public enum class NearbyEventSearchOutcome {
  * [NearbyEventSearchOutcome.RESCUE_ENTRY_OFFERED].
  *
  * This does not time the code entry that Home shows. On both apps that entry
- * follows [homeStandbyOffersCodeEntry], after 30 seconds. As checked on
+ * follows [homeStandbyCodeEntryStyle]: small at first, and the main button
+ * after 30 seconds. As checked on
  * 2026-12-23, only Android computes the 20-second outcome
  * (`EventJoinCoordinator`, republished as `EventJoinViewModel`'s
  * `searchOutcome`), no Android screen reads it, and iOS does not call it.

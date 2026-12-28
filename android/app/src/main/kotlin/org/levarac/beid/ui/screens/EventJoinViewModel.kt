@@ -7,13 +7,17 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.levarac.beid.navigation.isAtRest
 import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
@@ -68,6 +72,12 @@ data class EventJoinScreenState(
     val sessionState: EventJoinUiState = EventJoinUiState.Idle,
     val nearbyEventCards: List<org.levarac.beid.sensing.NearbyEventCard> = emptyList(),
     val selectedNearbyEventHashHex: String? = null,
+    /**
+     * The verified name of the nearby event whose join is running (iOS
+     * `nowEventRegistration`). Null for a join by code, for an event without a
+     * verified name, and at rest.
+     */
+    val joiningEventName: String? = null,
     val searchOutcome: NearbyEventSearchOutcome = NearbyEventSearchOutcome.SEARCHING,
     /** See [org.levarac.beid.sensing.EventJoinSession.nearbyEventsOmitted]. */
     val nearbyEventsOmitted: Boolean = false,
@@ -118,6 +128,15 @@ class EventJoinViewModel(
     )
     val uiState: StateFlow<EventJoinScreenState> = _uiState.asStateFlow()
 
+    private val _joinStarted = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * One value for each nearby join handed to the session, taken by the first
+     * collector: Home opens Sensing details on it. A tap whose candidate is
+     * gone sends nothing, and a Home built again finds nothing left to open.
+     */
+    val joinStarted: Flow<Unit> = _joinStarted.receiveAsFlow()
+
     init {
         clockPreflight?.let { preflight ->
             viewModelScope.launch {
@@ -134,6 +153,7 @@ class EventJoinViewModel(
                     }
                     it.copy(
                         sessionState = sessionState,
+                        joiningEventName = it.joiningEventName.takeUnless { sessionState.isAtRest() },
                         stopConfirmation = confirmation,
                         scanSessionMetrics = if (confirmation == null) ScanSessionMetrics() else it.scanSessionMetrics,
                         // A refusal is surfaced under the field, where the code
@@ -241,10 +261,10 @@ class EventJoinViewModel(
      * there and in `shared/`, never by what this list happened to show.
      */
     fun joinNearbyEvent(eventCodeHashHex: String) {
-        _uiState.value.nearbyEventCards
+        val card = _uiState.value.nearbyEventCards
             .firstOrNull { it.eventCodeHashHex == eventCodeHashHex }
             ?: return
-        askThenJoin(Join.Nearby(eventCodeHashHex))
+        askThenJoin(Join.Nearby(eventCodeHashHex, card.verifiedEventName))
     }
 
     /**
@@ -289,7 +309,13 @@ class EventJoinViewModel(
                 // Re-read the preflight at the moment of joining: shared re-measures an
                 // expired cache and catches a clock changed since the screen opened.
                 clockPreflight?.let { preflight -> viewModelScope.launch { preflight.check() } }
+                val wasAtRest = session.state.value.isAtRest()
                 session.joinNearbyEvent(join.eventCodeHashHex)
+                // The session may ignore or refuse the join at once; its name must not wait for the next one.
+                if (wasAtRest && !session.state.value.isAtRest()) {
+                    _uiState.update { it.copy(joiningEventName = join.verifiedEventName) }
+                }
+                _joinStarted.trySend(Unit)
             }
         }
     }
@@ -381,7 +407,7 @@ class EventJoinViewModel(
 
     private sealed interface Join {
         data class WithCode(val normalizedCode: String) : Join
-        data class Nearby(val eventCodeHashHex: String) : Join
+        data class Nearby(val eventCodeHashHex: String, val verifiedEventName: String?) : Join
     }
 
     class Factory(

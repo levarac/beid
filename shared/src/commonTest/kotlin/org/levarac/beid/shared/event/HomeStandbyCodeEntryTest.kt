@@ -2,8 +2,6 @@ package org.levarac.beid.shared.event
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /** Expected values are literals, so a changed production constant turns these red. */
 class HomeStandbyCodeEntryTest {
@@ -35,31 +33,24 @@ class HomeStandbyCodeEntryTest {
         fun style(listening: Boolean, seconds: Double) =
             homeStandbyCodeEntryStyle(listening, seconds).name
 
-        for (seconds in listOf(0.0, 29.0, 29.999, 29.999999999999996, 30.0, 31.0)) {
-            assertEquals("HIDDEN", style(false, seconds))
-            assertEquals(if (seconds < 30.0) "COMPACT" else "PRIMARY", style(true, seconds), "at $seconds s")
-        }
-    }
-
-    @Test
-    fun codeEntryIsOfferedFromExactlyThirtySeconds() {
-        assertFalse(homeStandbyOffersCodeEntry(isListening = true, elapsedSeconds = 0.0))
-        // The earlier 20-second rescue timing must not reach Home.
-        assertFalse(homeStandbyOffersCodeEntry(isListening = true, elapsedSeconds = 20.0))
-        assertFalse(homeStandbyOffersCodeEntry(isListening = true, elapsedSeconds = 29.0))
-        // Android's last millisecond before the boundary.
-        assertFalse(homeStandbyOffersCodeEntry(isListening = true, elapsedSeconds = 29.999))
-        // The largest Double below 30.
-        assertFalse(homeStandbyOffersCodeEntry(isListening = true, elapsedSeconds = 29.999999999999996))
-        assertTrue(homeStandbyOffersCodeEntry(isListening = true, elapsedSeconds = 30.0))
-        assertTrue(homeStandbyOffersCodeEntry(isListening = true, elapsedSeconds = 30.000000000000004))
-        assertTrue(homeStandbyOffersCodeEntry(isListening = true, elapsedSeconds = 86_400.0))
-    }
-
-    @Test
-    fun codeEntryIsNeverOfferedWithoutAListeningInterval() {
-        for (elapsedSeconds in listOf(0.0, 29.0, 30.0, 300.0)) {
-            assertFalse(homeStandbyOffersCodeEntry(isListening = false, elapsedSeconds = elapsedSeconds))
+        val whileListening = listOf(
+            0.0 to "COMPACT",
+            // The earlier 20-second rescue timing must not reach Home.
+            20.0 to "COMPACT",
+            29.0 to "COMPACT",
+            // Android's last millisecond before the boundary.
+            29.999 to "COMPACT",
+            // The largest Double below 30.
+            29.999999999999996 to "COMPACT",
+            30.0 to "PRIMARY",
+            30.000000000000004 to "PRIMARY",
+            31.0 to "PRIMARY",
+            300.0 to "PRIMARY",
+            86_400.0 to "PRIMARY",
+        )
+        for ((seconds, expected) in whileListening) {
+            assertEquals(expected, style(true, seconds), "at $seconds s")
+            assertEquals("HIDDEN", style(false, seconds), "without an interval, at $seconds s")
         }
     }
 }

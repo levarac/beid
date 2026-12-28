@@ -18,8 +18,9 @@ import org.levarac.beid.shared.event.HomeStandbyCodeEntryStyle
 data class NowStandbyPresentation(
     /** Now is the enabled, empty-discovery surface and its wait is running. */
     val listening: Boolean = false,
-    /** Whole seconds of the uninterrupted wait, for the listening strip's `m:ss`. */
+    /** Whole seconds of the uninterrupted wait, for the listening card's `m:ss`. */
     val elapsedSeconds: Long = 0L,
+    /** How event-code entry looks: hidden, a small control, or from 30 seconds the main button (iOS `home.enter-code`). */
     val codeEntryStyle: HomeStandbyCodeEntryStyle = HomeStandbyCodeEntryStyle.HIDDEN,
 )
 
@@ -36,7 +37,11 @@ data class NowStandbyPresentation(
  *   `!accountSheetPresented && !homeEventCodeSheetPresented` (Account and
  *   event-code entry are routes pushed over Home on Android);
  * - Bluetooth is not off ([onBluetoothOffChanged]);
- * - the session is at rest: not sensing and no join in flight.
+ * - the session is at rest: not sensing and no join in flight;
+ * - no Stop is holding discovery: the session has no
+ *   [EventJoinSession.scanStopResult] (iOS `homeDiscoveryHeldAfterStop`).
+ *   [refresh] reads the current value, so a Home resumed after a Stop never
+ *   opens the gate first and closes it afterwards.
  *
  * Leaving any of them closes the gate and discards the 30-second wait. Closing
  * the gate stops discovery only while the session is at rest, as iOS does
@@ -54,7 +59,7 @@ data class NowStandbyPresentation(
  *
  * The 30-second wait counts only joinable candidates, cards whose JOIN Now
  * enables (`eventIdHex != null`), as iOS release/1.1.0 does: a card shown with
- * JOIN disabled leaves nothing to tap, so it does not hold back the entry.
+ * JOIN disabled leaves nothing to tap, so it does not hold back the button.
  *
  * This gate is the one owner of whether standby discovery should run. The
  * session only decides whether it can: a start requested while the radio is
@@ -91,6 +96,7 @@ class HomeStandbyViewModel(
     init {
         viewModelScope.launch { session.state.collect { refresh() } }
         viewModelScope.launch { session.nearbyEventCards.collect { refresh() } }
+        viewModelScope.launch { session.scanStopResult.collect { refresh() } }
     }
 
     fun onTabSelected(tab: HomeTab) {
@@ -111,7 +117,8 @@ class HomeStandbyViewModel(
     private fun refresh() {
         val sessionState = session.state.value
         val atRest = sessionState.isAtRest()
-        val isEnabled = selectedTab == HomeTab.Now && rootResumed && !bluetoothOff && atRest
+        val isEnabled = selectedTab == HomeTab.Now && rootResumed && !bluetoothOff && atRest &&
+            session.scanStopResult.value == null
         if (sessionState is EventJoinUiState.Sensing) stopOwed = false
         if (isEnabled && !discoveryActive) {
             discoveryActive = true
@@ -147,8 +154,8 @@ class HomeStandbyViewModel(
     }
 
     /**
-     * Republishes on every whole second of the wait, so the strip's timer
-     * advances and the entry gains emphasis exactly at 30 s rather than up to one
+     * Republishes on every whole second of the wait, so the card's timer
+     * advances and the entry becomes the main button exactly at 30 s rather than up to one
      * tick late.
      */
     private fun startTicking() {
@@ -184,8 +191,7 @@ class HomeStandbyViewModel(
         private val uptimeMillis: () -> Long = SystemClock::uptimeMillis,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            HomeStandbyViewModel(session, uptimeMillis) as T
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = HomeStandbyViewModel(session, uptimeMillis) as T
     }
 
     private companion object {

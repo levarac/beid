@@ -541,8 +541,8 @@ Voice registers by moment:
 
 **[Android note: the voice-register *principle* for each moment is
 platform-neutral. Structurally, Android renders Sensing/
-EventFound/Recording/SignalLost in one live panel on Now
-(`ScanFlowScreen`, `ScanFlowScreens.kt`)
+EventFound/Recording/SignalLost in one live panel on the Sensing details
+page (`ScanFlowScreen`, `ScanFlowScreens.kt`)
 rather than one view per moment, so "which screen this register applies
 to" does not map view-for-view to iOS — see §11.]**
 
@@ -1741,9 +1741,9 @@ and deliberately omitted empty sections are not empty-state layouts.
 
 ### Component: ScanFlowView (phase container)
 
-> **Platform scope:** iOS-only as written — no Android counterpart
-> container exists. Android's `ScanFlowScreen` draws all four phases in one
-> live panel inside Now's scrolling column.
+> **Platform scope:** iOS-only as written. Android's counterpart is the
+> Sensing details page (`SensingDetailsRoute`), opened from Now, where
+> `ScanFlowScreen` draws all four phases in one live panel.
 > iOS pushes a container that switches between phase views. For Android,
 > see §11's Android note on the scan flow for the verified current shape.
 > This is a structural difference, not a missing name.
@@ -1765,8 +1765,8 @@ and deliberately omitted empty sections are not empty-state layouts.
 
 > **Platform scope:** iOS-only as written — no Android counterpart exists
 > (§9's motion section already establishes Android has zero animation code
-> today; there is also no `SensingView`-equivalent screen for a pulse to
-> live in, §11). Android's radar is part of its live panel and does not pulse.
+> today). Android's radar is part of the live panel on Sensing details and
+> does not pulse.
 
 - Purpose: The Encounter Field ambient indicator while scanning.
 - Required tokens: `DS.Color.actionPrimary` (the screen tint the rings
@@ -3755,6 +3755,20 @@ text or none on Now. The texts wrap
 (`fixedSize` vertically), and the Now card and Sensing details stay
 reachable by scrolling at the largest Dynamic Type sizes.
 
+Android follows this exception, except for these differences:
+
+- Bluetooth off keeps ink text beside a small red dot (§5), with FIX and OPEN
+  SETTINGS, instead of the red card.
+- The card outline is drawn 1 dp further in than on iOS.
+- The live metrics stack from 150% text size, and below that whenever they do
+  not fit in one row.
+- "What we send" has no Android screen yet, so no state links to it.
+- "Sensing continues" waits for beid#975.
+- Android has no opening of a session (§11), so the Record row stays "RECORD
+  CREATED" and Now has no "Stop sensing" control (beid#1312).
+- Android has no signal that an event's period has ended, so no card says "This
+  event is no longer available."
+
 The state headline is separate from the navigation title. Sensing keeps the
 name inside its card so all states use a consistent state headline. Signal
 loss is a resumable native phase (`resumeSensing()`), but only demo code
@@ -3763,7 +3777,7 @@ exist, so a Release build never enters it
 (`ios/Beid/Sensing/SensingCoordinator.swift:3310` and `:5795`; demo mode is
 hard-wired off in Release, `:1439-1442`). Unlike the Figma examples, it
 shows no mutual count, threshold, fabricated fraction, progress bar, or
-sealed-phone instruction. On iOS the code action is available from the start
+sealed-phone instruction. The code action is available from the start
 of the listening interval and becomes prominent at 30 seconds.
 Existing event selection, additional candidate ordering, Record navigation,
 and post-stop discovery hold remain in place. A missing or unsigned Record

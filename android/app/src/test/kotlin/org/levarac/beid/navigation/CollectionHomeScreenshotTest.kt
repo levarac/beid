@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -36,17 +37,27 @@ import org.levarac.beid.onboarding.OnboardingPreferences
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.sensing.EventJoinUiState
+import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.NearbyEventCard
 import org.levarac.beid.sensing.NearbyEventCardVerification
 import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.ScanPhase
+import org.levarac.beid.sensing.ScanSessionMetrics
+import org.levarac.beid.sensing.ScanStopResult
+import org.levarac.beid.sensing.SensingRadarPeerSignal
+import org.levarac.beid.shared.aggregation.addAggregationObservation
+import org.levarac.beid.shared.aggregation.aggregateObservationsForSession
+import org.levarac.beid.shared.aggregation.createAggregationObservationInput
+import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.ui.screens.AccountScreenTestTags
 import org.levarac.beid.ui.screens.EventJoinScreenTestTags
 import org.levarac.beid.ui.screens.FakeEventJoinSession
 import org.levarac.beid.ui.screens.HomeScreenTestTags
 import org.levarac.beid.ui.screens.NowScreenTestTags
+import org.levarac.beid.ui.screens.NowStateTestTags
 import org.levarac.beid.ui.screens.RecordsHomeScreenTestTags
 import org.levarac.beid.ui.screens.RecordsScreenTestTags
+import org.levarac.beid.ui.screens.SensingDetailsTestTags
 import org.levarac.beid.ui.screens.WelcomeScreenTestTags
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
@@ -151,7 +162,9 @@ class CollectionHomeScreenshotTest {
             composeTestRule.activity.setContentView(screenshotView)
             screenshotView.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                    BeidAppTheme { AppNavHost(session, store, clockPreflight = { rememberUnansweredClockPreflight() }) }
+                    BeidAppTheme {
+                        AppNavHost(session, store, clockPreflight = { rememberUnansweredClockPreflight() })
+                    }
                 }
             }
         }
@@ -197,7 +210,7 @@ class CollectionHomeScreenshotTest {
     @Test fun nowListening() {
         launch(session = FakeEventJoinSession())
         idleFor(12)
-        composeTestRule.onNodeWithTag(NowScreenTestTags.LISTENING).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(NowStateTestTags.STATUS).assertIsDisplayed()
         capture("now-listening")
     }
 
@@ -205,13 +218,14 @@ class CollectionHomeScreenshotTest {
         launch(session = FakeEventJoinSession(nearbyEventCards = listOf(nearby) + alsoNearby))
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.nearbyEventJoin(nearby.eventCodeHashHex))
             .performScrollTo()
-        composeTestRule.onNodeWithTag(NowScreenTestTags.ALSO_NEARBY).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_also_nearby)).performScrollTo().assertIsDisplayed()
         capture("now-join-also-nearby")
     }
 
     @Test fun nowCodeEntryOffered() {
         launch(session = FakeEventJoinSession())
         idleFor(31)
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_headline_not_found_yet)).assertIsDisplayed()
         composeTestRule.onNodeWithTag(NowScreenTestTags.ENTER_CODE).performScrollTo().assertIsDisplayed()
         capture("now-code-entry-offered")
     }
@@ -245,6 +259,175 @@ class CollectionHomeScreenshotTest {
         launch(session = session, bluetoothOff = true)
         composeTestRule.onNodeWithTag(NowScreenTestTags.BLUETOOTH_OFF).assertIsDisplayed()
         capture("now-bluetooth-off-sensing")
+    }
+
+    private val event = ScanEventSession("community-meetup", eventName = "Community meetup")
+    private val live = ScanPhase.Recording(event, peersVerified = 12)
+
+    /** Two devices heard now, and the first device 12 minutes and 34 seconds ago. */
+    private fun liveSession(phase: ScanPhase, isStored: Boolean = true) = FakeEventJoinSession(
+        EventJoinUiState.Sensing(phase),
+        currentProofId = UUID.fromString("00000000-0000-0000-0000-000000000009"),
+    ).apply {
+        markRecordingCeremonyShown()
+        emitLiveRecordStatus(LiveRecordStatus(firstSightingAt = Instant.now().minusSeconds(754), recordIsStored = isStored))
+        emitRadarPeers(
+            listOf(SensingRadarPeerSignal("d0000a01", null), SensingRadarPeerSignal("d0000a02", -48.0)),
+            heardAtMillis = System.currentTimeMillis(),
+        )
+        emitScanSessionMetrics(::threeWindows)
+    }
+
+    /** What the panel replays: 3, 12 and 2 devices in the last three windows of five minutes. */
+    private fun threeWindows(): ScanSessionMetrics {
+        val input = createAggregationObservationInput()
+        val current = Instant.now().epochSecond / 300
+        for ((ago, count) in listOf(2L to 3, 1L to 12, 0L to 2)) {
+            repeat(count) { addAggregationObservation(input, current - ago, "peer-$it", null, false) }
+        }
+        return ScanSessionMetrics(aggregate = aggregateObservationsForSession(input, windowsPerBand = 1))
+    }
+
+    private fun stoppedSession(result: ScanStopResult) = FakeEventJoinSession(initialScanStopResult = result)
+
+    private fun openDetails() =
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_open_details)).performScrollTo().performClick()
+
+    @Test fun nowJoining() {
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(nearby.copy(verifiedEventName = "Community meetup")))
+        session.stateOnNearbyJoin = EventJoinUiState.VerifyingRegistry
+        launch(session = session)
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.nearbyEventJoin(nearby.eventCodeHashHex))
+            .performScrollTo().performClick()
+        composeTestRule.onNodeWithTag(SensingDetailsTestTags.BACK).performClick()
+        composeTestRule.onNodeWithTag(HomeScreenTestTags.ROOT).assertIsDisplayed()
+        capture("now-joining")
+    }
+
+    @Test fun nowJoiningByCode() {
+        launch(session = FakeEventJoinSession(EventJoinUiState.VerifyingRegistry))
+        capture("now-joining-by-code")
+    }
+
+    @Test fun nowEventFound() {
+        launch(session = liveSession(ScanPhase.EventFound(event)))
+        capture("now-event-found")
+    }
+
+    @Test fun nowRecording() {
+        launch(session = liveSession(live, isStored = false))
+        capture("now-recording")
+    }
+
+    @Test fun nowRecordCreated() {
+        launch(session = liveSession(live))
+        capture("now-record-created")
+    }
+
+    @Test fun nowRecordCreatedLargeFont() {
+        launch(fontScale = 1.5f, session = liveSession(live))
+        capture("now-record-created-large-font")
+    }
+
+    @Test fun nowSignalLost() {
+        launch(session = liveSession(ScanPhase.SignalLost(event, peersVerified = 12)))
+        capture("now-signal-lost")
+    }
+
+    @Test fun nowStopped() {
+        launch(session = stoppedSession(ScanStopResult.Stopped(null, event.eventName)))
+        capture("now-stopped")
+    }
+
+    @Test fun nowStoppedWithRecord() {
+        val id = seedCollection().first().id
+        launch(session = stoppedSession(ScanStopResult.Stopped(id, event.eventName)))
+        capture("now-stopped-with-record")
+    }
+
+    @Test fun nowSaved() {
+        val id = seedCollection().first().id
+        launch(session = stoppedSession(ScanStopResult.Sealed(id, event.eventName)))
+        capture("now-saved")
+    }
+
+    @Test fun nowRefusedJoin() {
+        launch(session = FakeEventJoinSession(EventJoinUiState.JoinFailed(EventJoinFailureReason.NETWORK_REQUIRED)))
+        capture("now-refused-join")
+    }
+
+    /** The four phases of one session on the page. The panel replays it off the main thread, so each picture waits for its bars. */
+    private fun captureDetailsPhases(fontScale: Float, suffix: String) {
+        val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing))
+        launch(fontScale, session)
+        openDetails()
+        composeTestRule.onNodeWithTag(SensingDetailsTestTags.ROOT).assertIsDisplayed()
+        capture("details-waiting$suffix")
+
+        val source = liveSession(live)
+        composeTestRule.runOnIdle {
+            session.emitLiveRecordStatus(source.liveRecordStatus.value)
+            session.emitScanSessionMetrics(::threeWindows)
+            session.emitRadarPeers(source.radarPeers.value, heardAtMillis = System.currentTimeMillis())
+            session.emit(EventJoinUiState.Sensing(ScanPhase.EventFound(event)))
+        }
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodes(hasContentDescription("Devices heard in each five-minute interval", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        capture("details-event-found$suffix")
+        composeTestRule.runOnIdle { session.emit(EventJoinUiState.Sensing(live)) }
+        capture("details-recording$suffix")
+        composeTestRule.runOnIdle { session.emit(EventJoinUiState.Sensing(ScanPhase.SignalLost(event, peersVerified = 12))) }
+        capture("details-signal-lost$suffix")
+    }
+
+    @Test fun detailsInEveryPhase() = captureDetailsPhases(fontScale = 1f, suffix = "")
+
+    /** Taller than a phone, so that one picture holds the whole page. */
+    @Config(qualifiers = "+h1500dp")
+    @Test fun detailsInEveryPhaseAtTwiceTheTextSize() = captureDetailsPhases(fontScale = 2f, suffix = "-200pct")
+
+    private fun askToStop() {
+        openDetails()
+        composeTestRule.onNodeWithText(context.getString(R.string.scan_close)).performClick()
+        composeTestRule.onNodeWithText(context.getString(R.string.scan_stop_heading)).assertIsDisplayed()
+    }
+
+    @Test fun detailsStopConfirmation() {
+        launch(session = liveSession(live))
+        askToStop()
+        capture("details-stop-confirmation")
+    }
+
+    @Test fun detailsStopConfirmationAtTwiceTheTextSize() {
+        launch(fontScale = 2f, session = liveSession(live))
+        askToStop()
+        capture("details-stop-confirmation-200pct")
+    }
+
+    @Test fun detailsJoiningAtTwiceTheTextSize() {
+        launch(fontScale = 2f, session = FakeEventJoinSession(EventJoinUiState.VerifyingRegistry))
+        openDetails()
+        capture("details-joining-200pct")
+    }
+
+    /** An event without a name shows its code; the full one is 64 characters long. */
+    @Test fun nowEventWithoutANameAtTwiceTheTextSize() {
+        launch(fontScale = 2f, session = liveSession(ScanPhase.EventFound(ScanEventSession("0123456789abcdef".repeat(4)))))
+        capture("now-event-found-code-200pct")
+    }
+
+    @Test fun detailsJoiningThenRefused() {
+        val session = FakeEventJoinSession(EventJoinUiState.VerifyingRegistry)
+        launch(session = session)
+        openDetails()
+        composeTestRule.onNodeWithTag(SensingDetailsTestTags.ROOT).assertIsDisplayed()
+        capture("details-joining")
+        composeTestRule.runOnIdle { session.emit(EventJoinUiState.JoinFailed(EventJoinFailureReason.NETWORK_REQUIRED)) }
+        capture("details-refused")
+        composeTestRule.runOnIdle { session.emit(EventJoinUiState.PermissionDenied) }
+        capture("details-permission-denied")
     }
 
     @Test fun recordsTab() {

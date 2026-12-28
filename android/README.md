@@ -163,10 +163,9 @@ operator lookup and verified event definition. It checks the owner key,
 then calls `engine.joinAndStart(context)`; an arbitrary event code is not
 passed directly to the radio.
 
-`EventJoinScreen` renders `ScanFlowScreen` for the active session. That
-draws Sensing, Event Found, Recording, and Signal Lost in one live panel,
-embedded in the participation screen rather than in separate
-navigation destinations. Signal
+During a session, Now shows a card about it. The card opens Sensing details
+(`SensingDetailsRoute`), a page of its own, where `ScanFlowScreen` draws
+Sensing, Event Found, Recording, and Signal Lost in one live panel. Signal
 Lost is reached only through a Debug-only simulation control: real signal-loss
 detection is not built, so release builds never enter that state, and nothing
 here establishes radio loss detection or recovery evidence.

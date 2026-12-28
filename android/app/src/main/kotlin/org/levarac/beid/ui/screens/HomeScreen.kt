@@ -17,7 +17,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -25,10 +24,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -49,7 +46,6 @@ import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SigilPresenceStore
 import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinSession
-import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.LocalHomeBluetoothStatus
 import org.levarac.beid.sensing.OperatorDateHeaderSource
 import org.levarac.beid.sensing.operatorOriginOrNull
@@ -75,13 +71,15 @@ internal fun rememberOperatorClockPreflight(): ClockPreflightController = rememb
  * Home after iOS #795 (`CollectionHomeView`): two tabs, Now and Records, with
  * Account in the top bar on both.
  *
- * Owns the one [EventJoinViewModel] the Now body renders and the
+ * Owns the one [EventJoinViewModel] that Now and the Sensing details page
+ * pushed over it share ([SensingDetailsRoute]), and the
  * [HomeStandbyViewModel] that decides when nearby discovery runs. Both are
  * scoped to the Home back-stack entry, whose lifecycle is RESUMED only while
  * Home is the top destination of a resumed Activity — that one signal is the
- * gate's "visible and active" input, so pushing Account, event-code entry or a
- * record over Home, or backgrounding the app, stops discovery and resets the
- * 30-second wait.
+ * gate's "visible and active" input, so pushing Sensing details, Account,
+ * event-code entry or a record over Home, or backgrounding the app, stops discovery and resets the
+ * 30-second wait. After a Stop the gate stays closed until the session's stop
+ * result is cleared.
  *
  * Bluetooth comes from [LocalHomeBluetoothStatus], which `AppNavHost`
  * provides from its live `BluetoothStateMonitor`. Its `isRadioOff` flow feeds
@@ -95,20 +93,23 @@ internal fun rememberOperatorClockPreflight(): ClockPreflightController = rememb
 fun HomeRoute(
     session: EventJoinSession,
     proofRecordStore: ProofRecordStore,
+    selectedTab: HomeTab,
+    onSelectTab: (HomeTab) -> Unit,
     onOpenAccount: () -> Unit,
+    onOpenSensingDetails: () -> Unit,
     onOpenEventCodeEntry: () -> Unit,
     onOpenRecord: (UUID) -> Unit,
     onOpenToday: () -> Unit,
     onOpenByEvent: () -> Unit,
-    /** beid#464. Injectable so tests can pass a fake date source; production uses the default. */
-    clockPreflight: ClockPreflightController = rememberOperatorClockPreflight(),
+    /** beid#464. Sensing details builds the same ViewModel, so the caller owns this. */
+    clockPreflight: ClockPreflightController,
     standbyUptimeMillis: () -> Long = SystemClock::uptimeMillis,
-    showSimulateSignalLost: Boolean = BuildConfig.DEBUG,
     /** beid#722: stored Sigil rows for the Records tab; `null` draws every record's ring. */
     sigilPresenceStore: SigilPresenceStore? = null,
     /**
      * The question about reports that already wait, if the host has one to ask.
-     * The question before a join takes its place, so that there is never more than one.
+     * The question before a join takes its place, so that there is never more than one,
+     * and it waits until a stop screen is done.
      */
     waitingQuestion: @Composable () -> Unit = {},
 ) {
@@ -116,13 +117,24 @@ fun HomeRoute(
     val standbyViewModel: HomeStandbyViewModel =
         viewModel(factory = HomeStandbyViewModel.Factory(session, standbyUptimeMillis))
     val uiState by viewModel.uiState.collectAsState()
-    // A new list on every detection or signal republish, so Now's radar redraws with it.
     val radarPeers by session.radarPeers.collectAsState()
-    // Read live on the radar's own tick: RSSI samples move it without a republish.
+    // Read live on Now's own tick: RSSI samples move it without a republish.
     val radarPeerLastHeardAtMillis: (String) -> Long? = remember(session) { session::radarPeerLastHeardAtMillis }
     val standby by standbyViewModel.presentation.collectAsState()
 
-    var selectedTab by rememberSaveable { mutableStateOf(HomeTab.Now) }
+    val currentOnOpenSensingDetails by rememberUpdatedState(onOpenSensingDetails)
+    LaunchedEffect(viewModel) { viewModel.joinStarted.collect { currentOnOpenSensingDetails() } }
+
+    // A stop screen belongs to Sensing details. When that page was left before
+    // the result came, nobody else would finish it.
+    LaunchedEffect(viewModel, uiState.stopScreenPresented) {
+        if (uiState.stopScreenPresented) viewModel.finishStopScreen()
+    }
+
+    val liveRecord by session.liveRecordStatus.collectAsState()
+    val records by proofRecordStore.recordsFlow.collectAsState()
+    val stopRecord = uiState.scanStopResult?.recordId?.let { id -> records.firstOrNull { it.id == id } }
+
     LaunchedEffect(selectedTab) { standbyViewModel.onTabSelected(selectedTab) }
 
     val bluetoothStatus = LocalHomeBluetoothStatus.current
@@ -147,10 +159,8 @@ fun HomeRoute(
 
     HomeContent(
         selectedTab = selectedTab,
-        onSelectTab = { selectedTab = it },
-        isSensing = uiState.sessionState is EventJoinUiState.Sensing,
+        onSelectTab = onSelectTab,
         onOpenAccount = onOpenAccount,
-        onCloseScan = viewModel::requestScanClose,
         nowContent = { contentModifier ->
             NowContent(
                 state = uiState,
@@ -158,17 +168,15 @@ fun HomeRoute(
                 bluetoothOff = bluetoothOff,
                 onJoinNearbyEvent = viewModel::joinNearbyEvent,
                 onOpenCodeEntry = onOpenEventCodeEntry,
+                onOpenDetails = onOpenSensingDetails,
                 onFixBluetooth = { bluetoothStatus?.onFix?.invoke() },
                 onOpenBluetoothSettings = { bluetoothStatus?.onOpenSettings?.invoke() },
                 onOpenSettings = viewModel::openAppSettings,
-                onSimulateSignalLost = viewModel::simulateSignalLost,
-                onResumeSensing = viewModel::resumeSensing,
                 onRetryClockPreflight = viewModel::retryClockPreflight,
-                showEntranceCeremony = !uiState.recordingCeremonyShown,
-                onCeremonyFinished = viewModel::markRecordingCeremonyShown,
-                showSimulateSignalLost = showSimulateSignalLost,
-                onKeepSensing = viewModel::keepSensing,
-                onConfirmStopSensing = viewModel::confirmStopSensing,
+                liveRecord = liveRecord,
+                stopRecord = stopRecord,
+                onViewRecord = onOpenRecord,
+                onLookForEvents = viewModel::clearScanStopResult,
                 radarPeers = radarPeers,
                 radarPeerLastHeardAtMillis = radarPeerLastHeardAtMillis,
                 modifier = contentModifier,
@@ -185,12 +193,16 @@ fun HomeRoute(
             )
         },
     )
-    if (uiState.asksToSendBeforeJoin) SendBeforeJoinDialog(session, viewModel) else waitingQuestion()
+    if (uiState.asksToSendBeforeJoin) {
+        SendBeforeJoinDialog(session, viewModel)
+    } else if (!uiState.stopScreenPresented) {
+        waitingQuestion()
+    }
 }
 
 /**
- * The stateless shell: an OS-standard top bar holding Account (and Close while
- * a session is sensing on Now), and the Material 3 navigation bar standing in
+ * The stateless shell: an OS-standard top bar holding Account, and the
+ * Material 3 navigation bar standing in
  * for iOS's `TabView` (DESIGN.md, 1.1 screen specification: the Now / Records
  * tab bar is an OS-standard control with system symbols and titles). Colors
  * come from [BeidTheme] roles; the tab labels keep the system font.
@@ -200,9 +212,7 @@ fun HomeRoute(
 fun HomeContent(
     selectedTab: HomeTab,
     onSelectTab: (HomeTab) -> Unit,
-    isSensing: Boolean,
     onOpenAccount: () -> Unit,
-    onCloseScan: () -> Unit,
     nowContent: @Composable (Modifier) -> Unit,
     recordsContent: @Composable (Modifier) -> Unit,
 ) {
@@ -218,11 +228,6 @@ fun HomeContent(
                     actionIconContentColor = colors.textPrimary,
                 ),
                 actions = {
-                    if (selectedTab == HomeTab.Now && isSensing) {
-                        TextButton(onClick = onCloseScan) {
-                            Text(text = stringResource(R.string.scan_close), color = colors.textPrimary)
-                        }
-                    }
                     IconButton(
                         onClick = onOpenAccount,
                         modifier = Modifier.testTag(EventJoinScreenTestTags.ACCOUNT_ENTRY),

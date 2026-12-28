@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
@@ -21,6 +22,7 @@ import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.levarac.beid.R
 import org.levarac.beid.onboarding.OnboardingPreferences
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
@@ -32,9 +34,9 @@ import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.sensing.SensingRadarPeerSignal
 import org.levarac.beid.ui.screens.FakeEventJoinSession
 import org.levarac.beid.ui.screens.HomeScreenTestTags
-import org.levarac.beid.ui.screens.NowScreenTestTags
 import org.levarac.beid.ui.screens.RecordsHomeScreenTestTags
 import org.levarac.beid.ui.screens.RecordsScreenTestTags
+import org.levarac.beid.ui.screens.SensingDetailsTestTags
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -122,6 +124,10 @@ class SigilWiringScreenshotTest {
             }
         }
         compose.onNodeWithTag(HomeScreenTestTags.ROOT).assertIsDisplayed()
+        // A session's radar is on Sensing details.
+        if (session.state.value is EventJoinUiState.Sensing) {
+            compose.onNodeWithText(context.getString(R.string.now_state_open_details)).performScrollTo().performClick()
+        }
     }
 
     private fun capture(name: String) {
@@ -188,20 +194,20 @@ class SigilWiringScreenshotTest {
         capture("sigil-record-detail-no-stored-sigil")
     }
 
-    @Test fun nowEventFound() {
+    @Test fun detailsEventFound() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.EventFound(event)))
         session.emitRadarPeers(radarPeers)
         launch(session)
-        compose.onNodeWithTag(NowScreenTestTags.ROOT).assertIsDisplayed()
-        capture("sigil-now-event-found")
+        compose.onNodeWithTag(SensingDetailsTestTags.ROOT).assertIsDisplayed()
+        capture("sigil-details-event-found")
     }
 
-    @Test fun nowRecording() {
+    @Test fun detailsRecording() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(event, peersVerified = 5)))
         session.markRecordingCeremonyShown()
         session.emitRadarPeers(radarPeers)
         launch(session)
-        compose.onNodeWithTag(NowScreenTestTags.ROOT).assertIsDisplayed()
-        capture("sigil-now-recording")
+        compose.onNodeWithTag(SensingDetailsTestTags.ROOT).assertIsDisplayed()
+        capture("sigil-details-recording")
     }
 }

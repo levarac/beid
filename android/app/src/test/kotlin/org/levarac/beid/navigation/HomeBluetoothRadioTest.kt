@@ -41,6 +41,7 @@ import org.levarac.beid.ui.screens.AccountScreenTestTags
 import org.levarac.beid.ui.screens.BluetoothOffScreenTestTags
 import org.levarac.beid.ui.screens.HomeScreenTestTags
 import org.levarac.beid.ui.screens.NowScreenTestTags
+import org.levarac.beid.ui.screens.NowStateTestTags
 import org.levarac.beid.ui.screens.RecordsHomeScreenTestTags
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
@@ -111,7 +112,7 @@ class HomeBluetoothRadioTest {
         radio(on = false)
 
         bluetoothOffBlock().performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertDoesNotExist()
+        compose.onNodeWithTag(NowStateTestTags.STATUS).assertDoesNotExist()
         assertEquals(1, engine.stopScanCalls, "radio off stops the standby scan once")
         assertFalse(engine.engineState.isScanning)
         assertEquals(1, engine.startScanCalls, "nothing restarts while the radio is off")
@@ -119,7 +120,7 @@ class HomeBluetoothRadioTest {
         radio(on = true)
 
         bluetoothOffBlock().assertDoesNotExist()
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertIsDisplayed()
+        compose.onNodeWithTag(NowStateTestTags.STATUS).assertIsDisplayed()
         assertEquals(2, engine.startScanCalls, "radio on resumes the standby scan exactly once")
         assertEquals(1, engine.stopScanCalls)
         assertTrue(engine.engineState.isScanning)
@@ -136,7 +137,7 @@ class HomeBluetoothRadioTest {
         assertFalse(engine.engineState.isScanning)
 
         compose.onNodeWithTag(HomeScreenTestTags.NOW_TAB).performClick()
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertIsDisplayed()
+        compose.onNodeWithTag(NowStateTestTags.STATUS).assertIsDisplayed()
         assertEquals(2, engine.startScanCalls, "returning to Now starts it once")
         assertTrue(engine.engineState.isScanning)
     }
@@ -153,7 +154,7 @@ class HomeBluetoothRadioTest {
         assertFalse(engine.engineState.isScanning)
 
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertIsDisplayed()
+        compose.onNodeWithTag(NowStateTestTags.STATUS).assertIsDisplayed()
         assertEquals(2, engine.startScanCalls, "returning to Now starts it once")
     }
 

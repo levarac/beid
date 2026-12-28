@@ -59,6 +59,14 @@ owner | shared_symbol | licensing_test | platform_callers | status
 | 現行 `WindowReport` payload | 移植しない | コメント上も wire layout が未確定。既存 Swift を oracle にしない |
 | wallet binding / owner-key ceremony | shared 対象外 | Barnard と native wallet adapter が所有する |
 
+### Now 画面の移行台帳
+
+| family | class | current_ios | current_android | ruling_or_invariant | owner | shared_symbol | licensing_test | platform_callers | status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Now の状態 | iOS は A / SWAP、Android は B / CONVERGE | `CollectionHomeView.swift` の分岐（`d1ef71a9`） | `NowScreen.kt` | iOS の表示と優先順位を正とする | Now presentation | `nowstate.resolveNowState` | `NowStateTest` | Android `NowScreen.kt`（iOS `NowHomeView` は未接続） | Android は接続済み。iOS の採用は後続 PR |
+
+時計の読み取りと単位変換、文言、色、記号は native に残します。
+
 既存の GitHub Issue #60 と #91 は report ledger の要件入力です。古い payload をそのまま移す根拠にはしません。
 
 Issue #91 の correctness fix は KMP 導入を待ちません。sub-slice 1 の PR #99 と sub-slice 2 の PR #103 は native track で着地済みです。残る native slice も先に進め、その shipped session-end semantics を後の A / SWAP oracle と licensing test に使います。

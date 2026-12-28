@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.levarac.beid.R
 import org.levarac.beid.onboarding.OnboardingPreferences
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
@@ -56,8 +58,8 @@ import org.robolectric.annotation.Config
  * beid#722 wiring, end to end through the production [AppNavHost]: a stored
  * Sigil row reaches every Android record site whose iOS counterpart draws
  * one (release/1.1.0),
- * a record without one keeps the hidden neutral ring, and Now's EventFound /
- * Recording content draws the session's radar peers and redraws on a new
+ * a record without one keeps the hidden neutral ring, and the live panel on
+ * Sensing details draws the session's radar peers and redraws on a new
  * detection. No live Sigil is drawn anywhere (the iOS drafts read
  * `liveSigilInput` nowhere).
  */
@@ -115,6 +117,10 @@ class SigilWiringTest {
             }
         }
         compose.onNodeWithTag(HomeScreenTestTags.ROOT).assertIsDisplayed()
+        // A session's radar is on Sensing details.
+        if (session.state.value is EventJoinUiState.Sensing) {
+            compose.onNodeWithText(context.getString(R.string.now_state_open_details)).performScrollTo().performClick()
+        }
     }
 
     private fun node(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true)
