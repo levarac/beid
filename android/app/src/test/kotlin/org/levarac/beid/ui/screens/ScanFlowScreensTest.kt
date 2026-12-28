@@ -44,6 +44,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.levarac.beid.navigation.LocalOpenAboutSensing
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.ScanEventSession
@@ -621,6 +622,7 @@ class ScanFlowScreensTest {
         for (other in listOf(
             EventJoinUiState.Idle,
             EventJoinUiState.PermissionDenied,
+            EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF),
             EventJoinUiState.Sensing(ScanPhase.Sensing),
         )) {
             state = other

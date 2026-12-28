@@ -74,6 +74,10 @@
     <string name="event_join_status_requesting_permission">Requesting Bluetooth permission…</string>
     <string name="event_join_status_verifying_registry">Checking the event registration…</string>
     <string name="event_join_status_permission_denied">beid needs Bluetooth permission to sense nearby peers. Open Settings to grant it.</string>
+    <!-- bluetooth_off_title in shared_texts.xml is the title of the first one. -->
+    <string name="event_join_status_bluetooth_off">Turn on Bluetooth, then join again.</string>
+    <string name="event_join_phone_unsuitable_title">This phone can\'t join events</string>
+    <string name="event_join_status_phone_unsuitable">beid needs a phone that can send Bluetooth signals to nearby devices, and this one can\'t.</string>
     <!-- beid#464 device-clock preflight. The other clock_preflight_* texts are in shared_texts.xml. -->
     <string name="clock_preflight_over_body">beid can\'t trust event times while the clock is wrong. Turn on automatic date and time in Settings, then check again.</string>
     <string name="event_join_open_settings">Open Settings</string>

@@ -5,8 +5,10 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.levarac.barnard.BarnardPermissionResult
 import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
+import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -222,6 +224,116 @@ class EventJoinCoordinatorRadioPauseTest {
         assertEquals(0, engine.startScanCalls)
         assertFalse(engine.engineState.isScanning)
     }
+
+    // region A join refused because of the radio
+
+    private val turnedOff = EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)
+    private val notSupported = EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.NOT_SUPPORTED)
+
+    private val bothJoins = listOf<Pair<String, EventJoinCoordinator.() -> Unit>>(
+        "by code" to { joinEvent("any-event") },
+        "nearby" to { joinNearbyEvent("cd".repeat(8)) },
+    )
+
+    /** The host has not reported the change yet, so only a fresh read can tell. */
+    @Test
+    fun aRadioThatGoesOffDuringThePermissionRequestIsTheReason() = runTest {
+        for ((name, join) in bothJoins) {
+            val engine = FakeEventJoinEngine(permissionResult = null)
+            val coordinator = coordinator(engine)
+            coordinator.onBluetoothRadioChanged(isOn = true)
+            coordinator.join()
+            assertEquals(EventJoinUiState.RequestingPermission, coordinator.state.value, name)
+
+            engine.isBluetoothOn = false
+            engine.completePermissionRequest(FakeEventJoinEngine.CANNOT_ADVERTISE)
+
+            assertEquals<EventJoinUiState>(turnedOff, coordinator.state.value, name)
+            assertEquals(0, engine.joinEventCalls, name)
+        }
+    }
+
+    /** The host still says "off" here. Bluetooth is on again, so it is not the reason. */
+    @Test
+    fun aPhoneThatCannotAdvertiseIsTheReasonWhileBluetoothIsOn() = runTest {
+        for ((name, join) in bothJoins) {
+            val coordinator = coordinator(FakeEventJoinEngine(FakeEventJoinEngine.CANNOT_ADVERTISE))
+            coordinator.onBluetoothRadioChanged(isOn = false)
+            coordinator.join()
+            assertEquals<EventJoinUiState>(notSupported, coordinator.state.value, name)
+        }
+    }
+
+    @Test
+    fun theRadioComingBackWithdrawsTheRefusalAlsoWhenNobodyReportedItOff() = runTest {
+        for (reportedOff in listOf(true, false)) {
+            val engine = FakeEventJoinEngine(FakeEventJoinEngine.CANNOT_ADVERTISE).apply { isBluetoothOn = false }
+            val coordinator = coordinator(engine)
+            coordinator.joinEvent("any-event")
+            if (reportedOff) coordinator.onBluetoothRadioChanged(isOn = false)
+            assertEquals<EventJoinUiState>(turnedOff, coordinator.state.value, "reported off: $reportedOff")
+
+            coordinator.onBluetoothRadioChanged(isOn = true)
+
+            assertEquals(EventJoinUiState.Idle, coordinator.state.value, "reported off: $reportedOff")
+            assertEquals(0, engine.startScanCalls, "only the Now gate starts standby discovery")
+        }
+    }
+
+    /** The gate's request is kept while the radio is off, and runs once when it is back. */
+    @Test
+    fun aRequestedStandbyStartsOnceWhenTheRadioWithdrawsTheRefusal() = runTest {
+        val engine = FakeEventJoinEngine(FakeEventJoinEngine.CANNOT_ADVERTISE).apply { isBluetoothOn = false }
+        val coordinator = coordinator(engine)
+        coordinator.onBluetoothRadioChanged(isOn = false)
+        coordinator.joinEvent("any-event")
+        coordinator.startNearbyEventDiscovery()
+        assertEquals(0, engine.startScanCalls)
+
+        coordinator.onBluetoothRadioChanged(isOn = true)
+
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        assertEquals(1, engine.startScanCalls)
+    }
+
+    @Test
+    fun theRadioComingBackKeepsEveryOtherRefusal() = runTest {
+        val denied = FakeEventJoinEngine.CANNOT_ADVERTISE.status.copy(missingPermissions = listOf("android.permission.BLUETOOTH_SCAN"))
+        val cases = listOf(
+            EventJoinUiState.PermissionDenied to BarnardPermissionResult.Granted(denied),
+            notSupported to FakeEventJoinEngine.CANNOT_ADVERTISE,
+            // This test has no registry to verify an event with.
+            EventJoinUiState.JoinFailed(EventJoinFailureReason.VERIFICATION_FAILED) to FakeEventJoinEngine.GRANTED,
+        )
+        for ((expected, result) in cases) {
+            val coordinator = coordinator(FakeEventJoinEngine(result))
+            coordinator.joinEvent("any-event")
+            runCurrent()
+            assertEquals(expected, coordinator.state.value)
+            coordinator.onBluetoothRadioChanged(isOn = false)
+            coordinator.onBluetoothRadioChanged(isOn = true)
+            assertEquals(expected, coordinator.state.value)
+        }
+    }
+
+    /** `aJoinedSession…` above covers the reported drop. Here the coordinator hears only "on". */
+    @Test
+    fun theRadioReportedOnTwiceLeavesARunningSessionAlone() = runTest {
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val coordinator = coordinator(engine, registry)
+        coordinator.startNearbyEventDiscovery()
+        joinPromotedVectorEvent(coordinator, engine, registry)
+        val before = coordinator.state.value
+        assertIs<EventJoinUiState.Sensing>(before)
+
+        coordinator.onBluetoothRadioChanged(isOn = true)
+
+        assertEquals(before, coordinator.state.value)
+        assertTrue(engine.engineState.isAdvertising)
+    }
+
+    // endregion
 
     private fun TestScope.coordinator(
         engine: FakeEventJoinEngine,

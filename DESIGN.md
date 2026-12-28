@@ -2214,7 +2214,15 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   iOS's limit of 220 points breaks long words on Android; there are no event
   identity rows and no storage states; and a join refused with
   `PermissionDenied` shows "beid needs Bluetooth" with `Open Settings` and
-  no code entry. Now repeats only the message.]**
+  no code entry. Now repeats only the message.
+
+  Two more reasons exist only on Android, and neither offers the code entry.
+  "Bluetooth is off" has `Open Settings`, which opens the Bluetooth settings;
+  it goes away when Bluetooth returns, and Now leaves it to its own block for
+  Bluetooth that is off. "This phone can't join events" is for a phone that
+  has the permissions and Bluetooth on but cannot send Bluetooth signals; it
+  has no button. The code entry shows the messages of these two reasons as
+  well. iOS ends such a join without a message.]**
 
   **Opening (iOS).** From the admitted join until Done, this screen shows the opening
   (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It

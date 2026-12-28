@@ -1,5 +1,7 @@
 package org.levarac.beid.navigation
 
+import android.app.Application
+import android.provider.Settings
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -29,6 +31,7 @@ import java.io.File
 import java.time.Instant
 import java.util.TimeZone
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
@@ -36,6 +39,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.levarac.beid.R
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.LiveRecordStatus
@@ -56,6 +60,7 @@ import org.levarac.beid.ui.screens.sealedStop
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
@@ -180,7 +185,7 @@ class SensingDetailsRouteTest {
             compose.runOnIdle { app.fake.emit(state) }
             compose.onHeading("Sensing").assertIsDisplayed()
         }
-        for (state in listOf(refused, EventJoinUiState.PermissionDenied)) {
+        for (state in listOf(refused, EventJoinUiState.PermissionDenied, bluetoothOff, cannotTakePart)) {
             compose.runOnIdle { app.fake.emit(state) }
             compose.onNode(hasText("Can't join") and isHeading() and !hasAnyAncestor(hasScrollAction())).assertIsDisplayed()
             compose.onHeading("Sensing").assertDoesNotExist()
@@ -499,6 +504,58 @@ class SensingDetailsRouteTest {
         backArrow()
         compose.onNodeWithText(app.text(R.string.event_join_status_permission_denied)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).performScrollTo().assertIsDisplayed()
+    }
+
+    private val bluetoothOff = EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)
+    private val cannotTakePart = EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.NOT_SUPPORTED)
+
+    @Test fun bluetoothThatIsOffIsExplainedOnDetailsAndOnlyByItsOwnBlockOnNow() {
+        val app = fixture().launch()
+        app.joinFromCard()
+        compose.runOnIdle { app.fake.emit(bluetoothOff) }
+        app.radioOff()
+        assertRefused("Can't join", "Bluetooth is off")
+        compose.onNodeWithText("Open Settings").performClick()
+        val started = shadowOf(app.context.applicationContext as Application).nextStartedActivity
+            ?: shadowOf(compose.activity).nextStartedActivity
+        assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, started?.action)
+        assertFalse(app.fake.openedAppSettings)
+
+        backArrow()
+        compose.onNodeWithTag(NowScreenTestTags.BLUETOOTH_OFF).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Turn on Bluetooth, then join again.").assertDoesNotExist()
+        compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertDoesNotExist()
+    }
+
+    @Test fun aPhoneThatCannotTakePartIsToldSoOnDetailsAndOnNow() {
+        val app = fixture().launch()
+        app.joinFromCard()
+        compose.runOnIdle { app.fake.emit(cannotTakePart) }
+        assertRefused("Can't join", "This phone can't join events")
+
+        backArrow()
+        compose.onNodeWithText("beid needs a phone that can send Bluetooth signals to nearby devices, and this one can't.")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertDoesNotExist()
+    }
+
+    /** The page below the entry has nothing left to say, so Back must end on Now. */
+    @Test fun bluetoothComingBackKeepsTheCodeEntryAndItsCodeAndBackLeadsToNow() {
+        val app = fixture().launch()
+        app.joinNamedEventAndRefuse()
+        openCodeEntry()
+        compose.onNode(hasSetTextAction()).performTextInput("sample-event")
+        compose.runOnIdle { app.fake.emit(bluetoothOff) }
+        compose.onNodeWithText("Turn on Bluetooth, then join again.").performScrollTo().assertIsDisplayed()
+
+        compose.runOnIdle { app.fake.emit(EventJoinUiState.Idle) }
+        compose.onNodeWithText("Turn on Bluetooth, then join again.").assertDoesNotExist()
+        compose.onNodeWithText("sample-event").assertIsDisplayed()
+
+        systemBack()
+        compose.waitForIdle()
+        details().assertDoesNotExist()
+        now().assertIsDisplayed()
     }
 
     // endregion

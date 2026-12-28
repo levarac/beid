@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.flow.first
 import org.levarac.beid.BuildConfig
 import org.levarac.beid.R
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.ScanStopResult
@@ -72,6 +73,7 @@ fun SensingDetailsRoute(
     session: EventJoinSession,
     onClose: () -> Unit,
     onOpenEventCodeEntry: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
     showSimulateSignalLost: Boolean = BuildConfig.DEBUG,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -124,6 +126,7 @@ fun SensingDetailsRoute(
                 state = uiState,
                 onOpenSettings = viewModel::openAppSettings,
                 onOpenEventCodeEntry = onOpenEventCodeEntry,
+                onOpenBluetoothSettings = onOpenBluetoothSettings,
                 onSimulateSignalLost = viewModel::simulateSignalLost,
                 onResumeSensing = viewModel::resumeSensing,
                 showSimulateSignalLost = showSimulateSignalLost,
@@ -199,6 +202,7 @@ internal fun SensingDetailsContent(
     onResumeSensing: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenEventCodeEntry: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {},
     showSimulateSignalLost: Boolean = false,
     onKeepSensing: () -> Unit = {},
     onConfirmStopSensing: () -> Unit = {},
@@ -209,7 +213,14 @@ internal fun SensingDetailsContent(
 ) {
     state.stopConfirmation?.let { StopSensingQuestion(it, onStop = onConfirmStopSensing, onCancel = onKeepSensing) }
     if (state.sessionState.isRefusedJoin()) {
-        CantJoinScreen(state.sessionState, state.refusedEventName, onOpenSettings, onOpenEventCodeEntry, modifier)
+        CantJoinScreen(
+            sessionState = state.sessionState,
+            eventName = state.refusedEventName,
+            onOpenSettings = onOpenSettings,
+            onOpenBluetoothSettings = onOpenBluetoothSettings,
+            onOpenEventCodeEntry = onOpenEventCodeEntry,
+            modifier = modifier,
+        )
         return
     }
     Column(
@@ -237,10 +248,15 @@ internal fun SensingDetailsContent(
     }
 }
 
-/** Now's short form of [CantJoinScreen]: the message, with Open Settings for a missing permission. Nothing in any other state. */
+/**
+ * Now's short form of [CantJoinScreen]: the message, with Open Settings for a
+ * missing permission. Nothing in any other state, and nothing for Bluetooth
+ * that is off, because Now has its own block for that.
+ */
 @Composable
 internal fun EventJoinRefusal(sessionState: EventJoinUiState, onOpenSettings: () -> Unit) {
     if (!sessionState.isRefusedJoin()) return
+    if (sessionState == EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)) return
     val reason = eventJoinStatusText(sessionState) ?: return
     Text(
         text = reason,

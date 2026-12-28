@@ -21,6 +21,7 @@ class SupportDiagnostics(private val clock: () -> Long = System::currentTimeMill
             EventJoinUiState.RequestingPermission -> SupportState.REQUESTING_PERMISSION to SupportFailure.NONE
             EventJoinUiState.VerifyingRegistry -> SupportState.VERIFYING_REGISTRY to SupportFailure.NONE
             EventJoinUiState.PermissionDenied -> SupportState.PERMISSION_DENIED to SupportFailure.PERMISSION_DENIED
+            is EventJoinUiState.BluetoothUnavailable -> SupportState.JOIN_FAILED to SupportFailure.UNKNOWN
             is EventJoinUiState.OwnerKeyUnavailable -> SupportState.OWNER_KEY_UNAVAILABLE to SupportFailure.OWNER_KEY_UNAVAILABLE
             is EventJoinUiState.JoinFailed -> SupportState.JOIN_FAILED to
                 supportFailureForReasonKey(eventJoinFailureReasonKey(state.reason))

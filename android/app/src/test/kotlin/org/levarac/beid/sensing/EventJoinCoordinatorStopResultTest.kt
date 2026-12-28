@@ -226,6 +226,15 @@ class EventJoinCoordinatorStopResultTest {
     }
 
     @Test
+    fun leavingAfterAJoinWithoutBluetoothSetsNoResult() = runTest {
+        val refused = coordinator(FakeEventJoinEngine(FakeEventJoinEngine.CANNOT_ADVERTISE).apply { isBluetoothOn = false })
+        refused.joinEvent("any-event")
+        assertEquals(BLUETOOTH_OFF, refused.state.value)
+        refused.leaveEvent()
+        assertNull(refused.scanStopResult.value)
+    }
+
+    @Test
     fun leavingWithoutAnOwnerKeySetsNoResult() = runTest {
         val engine = FakeEventJoinEngine()
         val withoutKey = joinedCoordinator(
@@ -523,9 +532,14 @@ class EventJoinCoordinatorStopResultTest {
         const val EVENT_NAME = "Barnard Relay Conformance Event 0123456789 abcdefghijklmno"
         /** The vector event is registered for less than another hour. */
         const val PAST_THE_PERIOD = 3_600_000L
+        val BLUETOOTH_OFF = EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)
         val FIRST_SIGHTING: Instant = Instant.parse("2027-01-15T08:00:00Z")
         val DENIED = BarnardPermissionResult.Granted(
-            FakeEventJoinEngine.GRANTED.status.copy(canScan = false, canAdvertise = false),
+            FakeEventJoinEngine.GRANTED.status.copy(
+                missingPermissions = listOf("android.permission.BLUETOOTH_SCAN"),
+                canScan = false,
+                canAdvertise = false,
+            ),
         )
     }
 }

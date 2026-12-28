@@ -87,6 +87,9 @@ sealed class EventJoinUiState {
     data object VerifyingRegistry : EventJoinUiState()
     data class Sensing(val phase: ScanPhase) : EventJoinUiState()
     data object PermissionDenied : EventJoinUiState()
+
+    /** Nothing was joined although no permission is missing: the phone cannot use Bluetooth as a join needs it. */
+    data class BluetoothUnavailable(val reason: BluetoothUnavailableReason) : EventJoinUiState()
     data class OwnerKeyUnavailable(val reason: OwnerKeyStorageFailure) : EventJoinUiState()
     /**
      * Nothing was joined, and [reason] says what a participant can do about it
@@ -95,6 +98,13 @@ sealed class EventJoinUiState {
      * the surface knows a join failed and does not yet know why.
      */
     data class JoinFailed(val reason: EventJoinFailureReason) : EventJoinUiState()
+}
+
+enum class BluetoothUnavailableReason {
+    TURNED_OFF,
+
+    /** The radio is on, but this phone cannot both scan and advertise. */
+    NOT_SUPPORTED,
 }
 
 /**
@@ -110,9 +120,17 @@ sealed class EventJoinUiState {
  * caller/lifecycle failure, never a permission denial, so it maps to
  * [EventJoinUiState.JoinFailed] rather than [EventJoinUiState.PermissionDenied]
  * (see issue #127).
+ *
+ * Barnard also reports a phone as unable to advertise while Bluetooth is off,
+ * so only a missing permission is a denial. [isBluetoothOn] must be read when
+ * the result arrives: an older "on" would call the phone itself unsuitable.
  */
-fun mapPermissionResultToState(result: BarnardPermissionResult): EventJoinUiState = when (result) {
-    is BarnardPermissionResult.Granted -> EventJoinUiState.PermissionDenied
+fun mapPermissionResultToState(result: BarnardPermissionResult, isBluetoothOn: Boolean): EventJoinUiState = when (result) {
+    is BarnardPermissionResult.Granted -> when {
+        result.status.missingPermissions.isNotEmpty() -> EventJoinUiState.PermissionDenied
+        !isBluetoothOn -> EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)
+        else -> EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.NOT_SUPPORTED)
+    }
     // UNKNOWN, not a guess: an SDK caller/lifecycle failure is neither a
     // network problem nor anything about the event, and the honest
     // classification for it is that none of the named reasons apply.
@@ -637,7 +655,7 @@ class EventJoinCoordinator internal constructor(
                 verifyThenJoin(eventCode = code)
             } else {
                 stopParticipantRelay()
-                endSession(mapPermissionResultToState(result))
+                endSession(mapPermissionResultToState(result, engine.isBluetoothOn))
             }
         }
     }
@@ -718,7 +736,7 @@ class EventJoinCoordinator internal constructor(
                 admission?.takeUnless { it.stopped }?.let { readCoverage(it, nowEpochMillis()) }
             } else {
                 stopParticipantRelay()
-                endSession(mapPermissionResultToState(result))
+                endSession(mapPermissionResultToState(result, engine.isBluetoothOn))
             }
         }
     }
@@ -1366,7 +1384,7 @@ class EventJoinCoordinator internal constructor(
             // No event is joined yet; `scanEventSession` still holds the one before.
             EventJoinUiState.RequestingPermission, EventJoinUiState.VerifyingRegistry ->
                 _scanStopResult.value = ScanStopResult.Stopped(recordId = null, eventName = null)
-            EventJoinUiState.Idle, EventJoinUiState.PermissionDenied,
+            EventJoinUiState.Idle, EventJoinUiState.PermissionDenied, is EventJoinUiState.BluetoothUnavailable,
             is EventJoinUiState.JoinFailed, is EventJoinUiState.OwnerKeyUnavailable,
             -> Unit
         }
@@ -1889,9 +1907,18 @@ class EventJoinCoordinator internal constructor(
      * EventFound / Recording / SignalLost, and its transport is Barnard's.
      * Stopping also withdraws the rescue countdown, so a dead radio is never
      * reported as "no joinable event nearby".
+     *
+     * A radio that is on also withdraws a refusal that says it is off. That
+     * comes before the comparison, because the join reads the radio itself and
+     * can find it off before the host reports it here. The refusal has already
+     * ended the session, so only the state changes.
      */
     override fun onBluetoothRadioChanged(isOn: Boolean) {
-        if (disposed || isOn == bluetoothRadioOn) return
+        if (disposed) return
+        if (isOn && _state.value == EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)) {
+            _state.value = EventJoinUiState.Idle
+        }
+        if (isOn == bluetoothRadioOn) return
         bluetoothRadioOn = isOn
         if (!isOn) {
             val standbyActive = discoveryOnlyScanOwned || nearbyDiscoveryStartedAtEpochMillis != null
