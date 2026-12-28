@@ -197,6 +197,33 @@ class EventJoinCoordinatorHooksTest {
         assertEquals(0, callCount, "device-3 was already counted — distinctDeviceCount does not move")
     }
 
+    /** Dwell time is not a second device: at the default threshold one peer is recorded once, as one. */
+    @Test
+    fun onePeerOverEightWindowsAtTheDefaultThresholdIsRecordedAsOneDevice() = runTest {
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val coordinator = coordinator(
+            engine,
+            FakeSensingCryptography(),
+            nearbyRegistry = registry,
+            eventConfirmThreshold = BeidConfig.eventConfirmThreshold,
+        )
+        val collected = mutableListOf<Int>()
+        val changed = mutableListOf<Int>()
+        coordinator.onProofCollected = { _, _, peersVerified -> collected += peersVerified }
+        coordinator.onPeersVerifiedChanged = { _, peersVerified -> changed += peersVerified }
+
+        joinPromotedVectorEvent(coordinator, engine, registry)
+        for (window in 1L..8L) {
+            engine.emitDetection(enin = window, rpid = "rpid-$window", detectedDisplayId = "device-1")
+        }
+
+        assertEquals(listOf(1), collected)
+        assertEquals(emptyList(), changed)
+        val phase = assertIs<EventJoinUiState.Sensing>(coordinator.state.value).phase
+        assertEquals(1, assertIs<ScanPhase.Recording>(phase).peersVerified)
+    }
+
     @Test
     fun neitherHookFiresBelowTheConfirmThreshold() = runTest {
         val engine = FakeEventJoinEngine()
@@ -311,6 +338,8 @@ class EventJoinCoordinatorHooksTest {
         bindingRecordStore: BindingRecordStore = BindingRecordStore(newTempRecordFile("binding-records")),
         nearbyRegistry: FakeNearbyEventRegistry = FakeNearbyEventRegistry(),
         snapshots: SessionAggregateSnapshotStore? = null,
+        // The hook scenarios confirm after three distinct detections.
+        eventConfirmThreshold: Int = 3,
     ): EventJoinCoordinator = EventJoinCoordinator(
         engine = engine,
         nearbyRegistry = nearbyRegistry,
@@ -320,8 +349,7 @@ class EventJoinCoordinatorHooksTest {
         selfProofRecordStore = selfProofRecordStore,
         bindingRecordStore = bindingRecordStore,
         sessionAggregateSnapshotStore = snapshots,
-        // The hook scenarios confirm after three distinct detections.
-        eventConfirmThreshold = 3,
+        eventConfirmThreshold = eventConfirmThreshold,
     )
 }
 

@@ -15,6 +15,8 @@
     <string name="records_home_empty">Saved records appear here after sensing.</string>
     <string name="records_home_record_accessibility">Record for %1$s</string>
     <string name="records_title">Records</string>
+    <string name="scan_sensing_heading">Listening for nearby devices…</string>
+    <string name="scan_sensing_message">Keep the app open. Sensing starts when beid hears another device at this event.</string>
     <string name="sigil_record_accessibility_summary">Devices heard: %1$d. Window %2$d. Mutual check not available yet.</string>
     <string name="venue_address_missing">This link names an event but does not say where to get its pack.</string>
     <string name="venue_link_unreadable">That is not a venue link. Paste the whole link, including everything after the #.</string>

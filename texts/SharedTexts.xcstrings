@@ -169,6 +169,30 @@
         }
       }
     },
+    "scan_sensing_heading" : {
+      "comment" : "Heading after the participant has joined an event and before the app has heard another device there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listening for nearby devices…"
+          }
+        }
+      }
+    },
+    "scan_sensing_message" : {
+      "comment" : "Text under scan_sensing_heading: what to do, and what happens next. beid is the name of the app and starts with a small letter.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep the app open. Sensing starts when beid hears another device at this event."
+          }
+        }
+      }
+    },
     "sigil_record_accessibility_summary" : {
       "comment" : "Screen reader summary in place of the mark on a device record. The first number counts devices detected and the second counts observed time windows. Mutual confirmation is unavailable, never a measured zero.",
       "extractionState" : "manual",

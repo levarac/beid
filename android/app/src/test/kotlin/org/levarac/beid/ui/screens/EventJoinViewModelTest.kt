@@ -1,5 +1,6 @@
 package org.levarac.beid.ui.screens
 
+import java.util.UUID
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -10,8 +11,11 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.levarac.beid.sensing.ClockPreflightController
@@ -19,6 +23,7 @@ import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.ScanSessionMetrics
+import org.levarac.beid.sensing.ScanStopResult
 import org.levarac.beid.sensing.NearbyEventCard
 import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.sensing.TrustedDateSource
@@ -500,6 +505,98 @@ class EventJoinViewModelTest {
         assertEquals(2, source.fetches)
     }
 
+    // MARK: - what a Stop left behind
+
+    @Test
+    fun aSealedRecordAndAMissingRecordPresentTheStopScreenAndAnOrdinaryStopDoesNot() = runTest {
+        val session = FakeEventJoinSession()
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertStop(viewModel, null, presented = false)
+
+        for ((result, presented) in listOf(
+            SEALED to true,
+            ScanStopResult.Stopped(RECORD_ID, "Evening Gathering") to false,
+            ScanStopResult.NoRecordSaved("Evening Gathering") to true,
+            ScanStopResult.Stopped(null, null) to false,
+        )) {
+            session.emitScanStopResult(result)
+            testDispatcher.scheduler.advanceUntilIdle()
+            assertStop(viewModel, result, presented)
+        }
+    }
+
+    @Test
+    fun theResultAndItsPresentationAlwaysChangeTogether() = runTest(testDispatcher) {
+        val session = FakeEventJoinSession()
+        val viewModel = EventJoinViewModel(session)
+        val seen = mutableListOf<Pair<ScanStopResult?, Boolean>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { seen += it.scanStopResult to it.stopScreenPresented }
+        }
+        runCurrent()
+
+        session.emitScanStopResult(SEALED)
+        runCurrent()
+        viewModel.clearScanStopResult()
+        runCurrent()
+
+        assertEquals(
+            listOf<Pair<ScanStopResult?, Boolean>>(null to false, SEALED to true, null to false),
+            seen.filterIndexed { index, state -> index == 0 || seen[index - 1] != state },
+        )
+    }
+
+    @Test
+    fun aNewViewModelMirrorsAnOldResultWithoutPresentingItAgain() = runTest {
+        val session = FakeEventJoinSession(initialScanStopResult = SEALED)
+
+        val viewModel = EventJoinViewModel(session)
+        assertStop(viewModel, SEALED, presented = false)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertStop(viewModel, SEALED, presented = false)
+
+        val next = ScanStopResult.NoRecordSaved("Next Event")
+        session.emitScanStopResult(next)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertStop(viewModel, next, presented = true)
+    }
+
+    @Test
+    fun finishingTheStopScreenHidesItAndKeepsTheResult() = runTest {
+        val session = FakeEventJoinSession()
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+        session.emitScanStopResult(SEALED)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertStop(viewModel, SEALED, presented = true)
+
+        viewModel.finishStopScreen()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertStop(viewModel, SEALED, presented = false)
+    }
+
+    @Test
+    fun finishingTheStopScreenOfARecordThatIsGoneShowsTheOrdinaryStop() = runTest {
+        val session = FakeEventJoinSession()
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+        session.emitScanStopResult(SEALED)
+        testDispatcher.scheduler.advanceUntilIdle()
+        session.resultAfterFinishing = ScanStopResult.Stopped(null, "Evening Gathering")
+
+        viewModel.finishStopScreen()
+        assertStop(viewModel, ScanStopResult.Stopped(null, "Evening Gathering"), presented = false)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertStop(viewModel, ScanStopResult.Stopped(null, "Evening Gathering"), presented = false)
+    }
+
+    private fun assertStop(viewModel: EventJoinViewModel, result: ScanStopResult?, presented: Boolean) {
+        assertEquals(result, viewModel.uiState.value.scanStopResult)
+        assertEquals(presented, viewModel.uiState.value.stopScreenPresented, "presented for $result")
+    }
+
     private val joinableCard = NearbyEventCard(
         beaconDisplayName = "Beacon name",
         eventIdHex = "0x0123456789abcdef",
@@ -509,6 +606,8 @@ class EventJoinViewModelTest {
     )
 
     private companion object {
+        val RECORD_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000001")
+        val SEALED = ScanStopResult.Sealed(RECORD_ID, "Evening Gathering")
         const val JOINABLE_HASH = "1111111111111111"
         const val SERVER_DATE = "Wed, 16 Sep 2026 11:58:53 GMT"
         const val SERVER_MILLIS = 1_789_559_933_000L

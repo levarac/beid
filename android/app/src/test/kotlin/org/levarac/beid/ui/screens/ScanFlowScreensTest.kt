@@ -1,6 +1,11 @@
 package org.levarac.beid.ui.screens
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,7 +19,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.levarac.beid.R
+import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.ScanEventSession
+import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.ui.designsystem.SensingRadar
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
@@ -46,7 +53,50 @@ class ScanFlowScreensTest {
 
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).assertIsDisplayed()
         composeTestRule.onNodeWithText("Sensing nearby devices").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Keep beid open while it listens for the event signal.").assertIsDisplayed()
+        composeTestRule
+            .onNodeWithText("Keep the app open. Sensing starts when beid hears another device at this event.")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun sensingScreenSaysThatItIsListeningBeforeAnyDeviceIsHeard() {
+        composeTestRule.setContent {
+            BeidAppTheme { SensingScreen() }
+        }
+
+        composeTestRule.onNodeWithText("Listening for nearby devices…").assertIsDisplayed()
+        composeTestRule
+            .onNodeWithText("Keep the app open. Sensing starts when beid hears another device at this event.")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun joinInProgressNamesTheStepItIsWaitingForAndNothingElse() {
+        var state by mutableStateOf<EventJoinUiState>(EventJoinUiState.RequestingPermission)
+        composeTestRule.setContent {
+            BeidAppTheme { JoinInProgressScreen(state) }
+        }
+        val anyText = SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)
+        val progress = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+
+        composeTestRule.onNodeWithText("Requesting Bluetooth permission…").assertIsDisplayed()
+        composeTestRule.onAllNodes(anyText).assertCountEquals(1)
+        composeTestRule.onNode(progress).assertIsDisplayed()
+
+        state = EventJoinUiState.VerifyingRegistry
+        composeTestRule.onNodeWithText("Checking the event registration…").assertIsDisplayed()
+        composeTestRule.onAllNodes(anyText).assertCountEquals(1)
+        composeTestRule.onNode(progress).assertIsDisplayed()
+
+        for (other in listOf(
+            EventJoinUiState.Idle,
+            EventJoinUiState.PermissionDenied,
+            EventJoinUiState.Sensing(ScanPhase.Sensing),
+        )) {
+            state = other
+            composeTestRule.onAllNodes(anyText).assertCountEquals(0)
+            composeTestRule.onAllNodes(progress).assertCountEquals(0)
+        }
     }
 
     @Test
