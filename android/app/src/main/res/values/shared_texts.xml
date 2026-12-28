@@ -47,6 +47,7 @@
     <string name="now_state_metric_elapsed">ELAPSED</string>
     <string name="now_state_metric_recent">LAST 5 MINUTES</string>
     <string name="now_state_metric_total">TOTAL DEVICES HEARD</string>
+    <string name="now_state_metric_total_one">TOTAL DEVICE HEARD</string>
     <string name="now_state_open_details">Sensing details</string>
     <string name="now_state_record_created">RECORD CREATED</string>
     <string name="now_state_record_created_accessibility">Record created. Devices heard from now on are added to it.</string>
@@ -74,10 +75,11 @@
     <string name="records_home_record_accessibility">Record for %1$s</string>
     <string name="records_title">Records</string>
     <string name="scan_panel_can_stop">You can stop or keep sensing.</string>
+    <string name="scan_panel_device_heard">DEVICE HEARD</string>
     <string name="scan_panel_devices_heard">DEVICES HEARD</string>
     <string name="scan_panel_elapsed">ELAPSED</string>
     <string name="scan_panel_keep_open">Keep the app open nearby to help devices observe each other and keep signed records.</string>
-    <string name="scan_panel_record_created">RECORD CREATED · ANYTHING MORE ADDS TO IT</string>
+    <string name="scan_panel_record_saved">RECORD SAVED</string>
     <string name="scan_panel_sensing">Sensing</string>
     <string name="scan_panel_signal_lost">Signal lost</string>
     <string name="scan_panel_signal_lost_message">beid lost the connection to %1$s. Move closer, then try again.</string>
@@ -103,7 +105,15 @@
     <string name="send_observations_scope">With your permission, beid sends saved and future Bluetooth observations to each event’s operator so others can check which devices detected each other. This applies to all events on this device.</string>
     <string name="send_observations_switch">Send observations</string>
     <string name="send_observations_title">Send observations?</string>
+    <string name="sensing_details_cannot_join_enter_code">Enter event code instead</string>
+    <string name="sensing_details_cannot_join_key_title">Recording unavailable</string>
+    <string name="sensing_details_cannot_join_mismatch_title">Code mismatch</string>
+    <string name="sensing_details_cannot_join_network_title">No network connection</string>
+    <string name="sensing_details_cannot_join_not_active_title">Event not open</string>
+    <string name="sensing_details_cannot_join_not_found_title">Code not registered</string>
     <string name="sensing_details_cannot_join_title">Can\'t join</string>
+    <string name="sensing_details_cannot_join_unverified_title">Couldn\'t verify this event</string>
+    <string name="sensing_details_cannot_join_why">Why</string>
     <string name="sensing_details_title">Sensing</string>
     <string name="sensing_not_saved_action">Back to Now</string>
     <string name="sensing_not_saved_message">Your Record could not be saved for this session. Return to Now to join again.</string>

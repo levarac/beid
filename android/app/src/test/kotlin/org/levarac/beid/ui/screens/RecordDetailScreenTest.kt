@@ -2,6 +2,9 @@ package org.levarac.beid.ui.screens
 
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -61,6 +64,17 @@ class RecordDetailScreenTest {
 
     private val recordedText get() = context.getString(R.string.record_detail_recorded)
     private val notYetAvailableText get() = context.getString(R.string.record_detail_not_yet_available)
+
+    @Test
+    fun onlyASingleDeviceIsCountedInTheSingular() {
+        var count by mutableStateOf(0)
+        composeTestRule.setContent { BeidAppTheme { RecordDetailScreen(record = record(peersVerified = count)) } }
+        for ((shown, label) in listOf(0 to "Devices heard", 1 to "Device heard", 2 to "Devices heard")) {
+            count = shown
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithText(label).assertExists()
+        }
+    }
 
     @Test
     fun rendersEventCodeAndDevicesSensedFromTheRecord() {
@@ -164,12 +178,12 @@ class RecordDetailScreenTest {
         }
 
         listOf(
-            R.string.record_detail_devices_sensed_label,
-            R.string.record_detail_self_proof_label,
-            R.string.record_detail_mutual_confirmation_label,
-            R.string.record_detail_time_band_buildup_label,
-        ).forEach { labelRes ->
-            composeTestRule.onNodeWithText(context.getString(labelRes))
+            "Devices heard",
+            context.getString(R.string.record_detail_self_proof_label),
+            context.getString(R.string.record_detail_mutual_confirmation_label),
+            context.getString(R.string.record_detail_time_band_buildup_label),
+        ).forEach { label ->
+            composeTestRule.onNodeWithText(label)
                 .performScrollTo()
                 .assertIsDisplayed()
         }

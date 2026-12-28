@@ -175,6 +175,10 @@ except while nothing has been heard yet. A Stop then shows "Record saved" or
 "Record not saved" on the same page, or closes it when no Record was due. If
 the page was left before the result came, Now opens it again.
 
+A refused join keeps that page open and says why (`CantJoinScreen`). "Enter
+event code instead" opens the code entry over it; a join from there replaces
+both pages with one Sensing details page.
+
 `ProofRecordingBridge` writes the collected records used by Records and
 record detail. Separately, `WindowObservationAccumulator` opens and closes
 rows in the native `UnsentWindowLedgerStore`, and

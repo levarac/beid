@@ -81,6 +81,11 @@ data class EventJoinScreenState(
      * verified name, and at rest.
      */
     val joiningEventName: String? = null,
+    /**
+     * The verified name of the nearby event whose join was refused, until the
+     * next join. Null whenever [joiningEventName] was, so a code is never named.
+     */
+    val refusedEventName: String? = null,
     val searchOutcome: NearbyEventSearchOutcome = NearbyEventSearchOutcome.SEARCHING,
     /** See [org.levarac.beid.sensing.EventJoinSession.nearbyEventsOmitted]. */
     val nearbyEventsOmitted: Boolean = false,
@@ -141,18 +146,22 @@ class EventJoinViewModel(
             viewModelScope.launch { preflight.check() }
         }
         viewModelScope.launch {
+            // The code entry opens with its own view model: a refusal from before is not about its code.
+            var earlierRefusal = session.state.value as? EventJoinUiState.JoinFailed
             session.state.collect { sessionState ->
+                if (sessionState != earlierRefusal) earlierRefusal = null
                 _uiState.update {
                     it.copy(
                         sessionState = sessionState,
                         joiningEventName = it.joiningEventName.takeUnless { sessionState.isAtRest() },
+                        refusedEventName = (it.joiningEventName ?: it.refusedEventName).takeIf { sessionState.isRefusedJoin() },
                         stopConfirmation = it.stopConfirmation?.takeIf { asked -> asked.stillApplies(sessionState) },
                         // A refusal is surfaced under the field, where the code
                         // that caused it is still on screen and still editable.
                         // Any other state clears it: leaving the error visible
                         // through the next attempt would attach last attempt's
                         // explanation to this attempt's code.
-                        fieldError = (sessionState as? EventJoinUiState.JoinFailed)
+                        fieldError = (sessionState as? EventJoinUiState.JoinFailed)?.takeIf { earlierRefusal == null }
                             ?.let { failed -> EventJoinFieldError.JoinFailed(failed.reason) },
                     )
                 }
@@ -299,8 +308,14 @@ class EventJoinViewModel(
                 val wasAtRest = session.state.value.isAtRest()
                 session.joinNearbyEvent(join.eventCodeHashHex)
                 // The session may ignore or refuse the join at once; its name must not wait for the next one.
-                if (wasAtRest && !session.state.value.isAtRest()) {
-                    _uiState.update { it.copy(joiningEventName = join.verifiedEventName) }
+                if (wasAtRest) {
+                    val state = session.state.value
+                    _uiState.update {
+                        it.copy(
+                            joiningEventName = join.verifiedEventName.takeUnless { state.isAtRest() },
+                            refusedEventName = join.verifiedEventName.takeIf { state.isRefusedJoin() },
+                        )
+                    }
                 }
                 _joinStarted.trySend(Unit)
             }

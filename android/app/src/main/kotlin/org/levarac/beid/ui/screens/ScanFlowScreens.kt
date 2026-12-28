@@ -122,7 +122,7 @@ fun ScanFlowScreen(
                     PanelCaption(R.string.scan_panel_waiting, Modifier.testTag(ScanPanelTestTags.WAITING_CAPTION))
                 }
                 if (recordCreated) {
-                    PanelCaption(R.string.scan_panel_record_created, Modifier.testTag(ScanPanelTestTags.RECORD_CREATED))
+                    PanelCaption(R.string.scan_panel_record_saved, Modifier.testTag(ScanPanelTestTags.RECORD_CREATED))
                 }
                 PanelMetrics(devicesHeard, elapsedSeconds(firstSightingAt, nowMillis))
                 SensingWindowBars(
@@ -386,9 +386,10 @@ private fun SessionRadar(
 @Composable
 internal fun PanelMetrics(devicesHeard: Int, elapsedSeconds: Long?) {
     val devices = devicesHeard.toString()
+    val devicesLabel = if (devicesHeard == 1) R.string.scan_panel_device_heard else R.string.scan_panel_devices_heard
     if (elapsedSeconds == null) {
         val tag = Modifier.testTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW)
-        PanelMetric(devices, R.string.scan_panel_devices_heard, tag.fillMaxWidth())
+        PanelMetric(devices, devicesLabel, tag.fillMaxWidth())
         return
     }
     val elapsed = formatSessionElapsed(elapsedSeconds)
@@ -402,12 +403,12 @@ internal fun PanelMetrics(devicesHeard: Int, elapsedSeconds: Long?) {
         }
         if (LocalDensity.current.fontScale >= AccessibilityFontScale || numbersWidth + BeidSpacing.s > maxWidth) {
             Column(verticalArrangement = Arrangement.spacedBy(BeidSpacing.l)) {
-                PanelMetric(devices, R.string.scan_panel_devices_heard, devicesTag.fillMaxWidth())
+                PanelMetric(devices, devicesLabel, devicesTag.fillMaxWidth())
                 PanelMetric(elapsed, R.string.scan_panel_elapsed, elapsedTag.fillMaxWidth())
             }
         } else {
             Row(Modifier.fillMaxWidth()) {
-                PanelMetric(devices, R.string.scan_panel_devices_heard, devicesTag.weight(1f))
+                PanelMetric(devices, devicesLabel, devicesTag.weight(1f))
                 PanelMetric(elapsed, R.string.scan_panel_elapsed, elapsedTag.widthIn(min = half))
             }
         }

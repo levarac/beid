@@ -36,6 +36,7 @@ import org.levarac.beid.ui.designsystem.BeidPanel
 import org.levarac.beid.ui.designsystem.BeidScreen
 import org.levarac.beid.ui.designsystem.RecordSigilPlacement
 import org.levarac.beid.ui.designsystem.RecordSigilSlot
+import org.levarac.beid.ui.pluralText
 import org.levarac.beid.ui.theme.BeidFont
 import org.levarac.beid.ui.theme.BeidSize
 import org.levarac.beid.ui.theme.BeidSpacing
@@ -131,7 +132,7 @@ fun RecordDetailScreen(
 
         BeidPanel {
             BeidMetricRow(
-                label = stringResource(R.string.record_detail_devices_sensed_label),
+                label = pluralText(R.plurals.record_devices_heard_label, record.peersVerified),
                 value = record.peersVerified.toString(),
             )
         }

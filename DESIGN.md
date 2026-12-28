@@ -2205,6 +2205,17 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   a screen, and the text “The event period has ended.” does not exist; and
   there is no opening.]**
 
+  **[Android counterpart of "Can't join" (`CantJoinScreen.kt`): the same
+  heading, "Why", titles and `Enter event code instead` as iOS's
+  `SensingCantJoinView`. The heading is the verified name of the nearby
+  event, or "Can't join" for a join by code and for an event without one;
+  the code is never shown. Back from the code entry returns to this page.
+  Differences from iOS: the heading takes the width of the page, because
+  iOS's limit of 220 points breaks long words on Android; there are no event
+  identity rows and no storage states; and a join refused with
+  `PermissionDenied` shows "beid needs Bluetooth" with `Open Settings` and
+  no code entry. Now repeats only the message.]**
+
   **Opening (iOS).** From the admitted join until Done, this screen shows the opening
   (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It
   has four stages in one view: "Looking for nearby devices"; "No devices
@@ -3095,7 +3106,8 @@ Acceptance criteria for every component and screen, not post-hoc QA:
 > iOS first. Since 2026-11-18 Android has one appearance too:
 > `BeidAppTheme` has no dark scheme and does not read
 > `isSystemInDarkTheme()`. The question before a Stop is a Material3
-> `AlertDialog` in that same appearance.
+> `AlertDialog` in that same appearance. Every alert has a `surfaceCanvas`
+> container, which `beidMaterialColorScheme` sets.
 
 **Flat 2b: single appearance (owner decision 2026-09-22, beid#627,
 [D-627](docs/decisions/issue-627-flat-2b.md); implementation #632).**
@@ -3849,8 +3861,10 @@ Android follows this exception, except for these differences:
   not fit in one row.
 - "What we send" has no Android screen yet, so no state links to it.
 - "Sensing continues" waits for beid#975.
-- Android has no opening of a session (§11), so the Record row stays "RECORD
-  CREATED" and Now has no "Stop sensing" control (beid#1312).
+- Android has no opening of a session (§11), so the Record row on Now stays
+  "RECORD CREATED" with "Anything more adds to it.", and Now has no "Stop
+  sensing" control. Sensing details already say "RECORD SAVED" for the same
+  Record, so the two pages use different words until beid#1312.
 - Android has no signal that an event's period has ended, so no card says "This
   event is no longer available."
 

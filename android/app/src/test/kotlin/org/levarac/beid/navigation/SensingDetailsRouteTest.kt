@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -140,7 +141,7 @@ class SensingDetailsRouteTest {
             compose.onNodeWithText("Since 9:32", substring = true).assertExists()
             compose.onNodeWithTag(ScanPanelTestTags.ELAPSED).assertTextEquals("2:05", "ELAPSED")
             compose.onNodeWithTag(ScanPanelTestTags.RECORD_CREATED)
-                .assertTextEquals("RECORD CREATED · ANYTHING MORE ADDS TO IT")
+                .assertTextEquals("RECORD SAVED")
 
             backArrow()
             compose.onNodeWithTag(NowStateTestTags.metric("elapsed")).assert(hasAnyDescendant(hasText("2:05")))
@@ -181,7 +182,7 @@ class SensingDetailsRouteTest {
         }
         for (state in listOf(refused, EventJoinUiState.PermissionDenied)) {
             compose.runOnIdle { app.fake.emit(state) }
-            compose.onHeading("Can't join").assertIsDisplayed()
+            compose.onNode(hasText("Can't join") and isHeading() and !hasAnyAncestor(hasScrollAction())).assertIsDisplayed()
             compose.onHeading("Sensing").assertDoesNotExist()
         }
     }
@@ -407,6 +408,83 @@ class SensingDetailsRouteTest {
         backArrow()
         now().assertIsDisplayed()
         compose.onNodeWithText(reason).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("No network connection").assertDoesNotExist()
+    }
+
+    private val headingOfTheContent = isHeading() and hasAnyAncestor(hasScrollAction()) and
+        hasAnyAncestor(hasTestTag(SensingDetailsTestTags.ROOT))
+    private fun assertRefused(heading: String, title: String) {
+        details().assertIsDisplayed()
+        compose.onNode(headingOfTheContent).assertTextEquals(heading)
+        compose.onNodeWithText(title).assertIsDisplayed()
+    }
+    private fun NowGraphFixture.joinNamedEventAndRefuse() {
+        compose.runOnIdle { fake.emitNearbyEventCards(listOf(card.copy(verifiedEventName = "Verified name"))) }
+        compose.onNodeWithTag(EventJoinScreenTestTags.nearbyEventJoin(card.eventCodeHashHex)).performScrollTo().performClick()
+        compose.runOnIdle { fake.emit(refused) }
+        assertRefused("Verified name", "No network connection")
+    }
+    private fun openCodeEntry() =
+        compose.onNodeWithContentDescription("Enter event code instead").performScrollTo().performClick()
+
+    @Test fun aRefusedEventWithoutAVerifiedNameIsNotNamed() {
+        val app = fixture().launch()
+        app.joinFromCard()
+        compose.runOnIdle { app.fake.emit(refused) }
+        assertRefused("Can't join", "No network connection")
+    }
+
+    @Test fun backFromTheCodeEntryReturnsToTheRefusal() {
+        val app = fixture().launch()
+        app.joinNamedEventAndRefuse()
+        for (back in listOf({ compose.onNodeWithTag(EventJoinScreenTestTags.MANUAL_BACK_BUTTON).performClick(); Unit }, { systemBack() })) {
+            openCodeEntry()
+            compose.onNode(hasSetTextAction()).assertIsDisplayed()
+            details().assertDoesNotExist()
+            back()
+            compose.waitForIdle()
+            assertRefused("Verified name", "No network connection")
+        }
+        backArrow()
+        now().assertIsDisplayed()
+    }
+
+    @Test fun theCodeEntryOpensWithoutTheReasonOfTheRefusedJoinAndShowsItsOwn() {
+        val app = fixture().launch()
+        app.joinNamedEventAndRefuse()
+        openCodeEntry()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.onNodeWithTag(EventJoinScreenTestTags.FIELD_ERROR).assertDoesNotExist()
+
+        compose.onNode(hasSetTextAction()).performTextInput("sample-event")
+        compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).performScrollTo().performClick()
+        compose.runOnIdle { app.fake.emit(EventJoinUiState.VerifyingRegistry) }
+        compose.runOnIdle { app.fake.emit(refused) }
+        compose.onNodeWithTag(EventJoinScreenTestTags.FIELD_ERROR).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(app.text(R.string.event_join_error_network_required)).assertExists()
+    }
+
+    /** `submitCode` goes back once from Sensing details and must then be on Now. */
+    @Test fun aCodeJoinedFromARefusalOpensDetailsOnceOverNow() {
+        val app = fixture().launch()
+        app.joinNamedEventAndRefuse()
+        openCodeEntry()
+        app.submitCode()
+        details().assertDoesNotExist()
+    }
+
+    /** The name belongs to the first event, and the refused code to another join. */
+    @Test fun aCodeRefusedAfterANamedEventIsNotShownUnderItsName() {
+        val app = fixture().launch()
+        app.joinNamedEventAndRefuse()
+        openCodeEntry()
+        compose.runOnIdle {
+            app.fake.emit(EventJoinUiState.VerifyingRegistry)
+            app.fake.emit(EventJoinUiState.JoinFailed(EventJoinFailureReason.EVENT_NOT_FOUND))
+        }
+        systemBack()
+        compose.waitForIdle()
+        assertRefused("Can't join", "Code not registered")
     }
 
     @Test fun aDeniedPermissionOffersSettingsOnDetailsAndOnNow() {

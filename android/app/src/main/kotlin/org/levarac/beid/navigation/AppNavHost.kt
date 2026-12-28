@@ -273,6 +273,7 @@ fun AppNavHost(
                     session = session,
                     // Named, so a second call after the page has gone pops nothing else.
                     onClose = { navController.popBackStack(Screen.SensingDetails.route, inclusive = true) },
+                    onOpenEventCodeEntry = { navController.navigate(Screen.HomeEventCode.route) },
                 )
             }
 

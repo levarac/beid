@@ -16,6 +16,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -398,6 +399,47 @@ class CollectionHomeScreenshotTest {
         launch(fontScale = 2f, session = liveSession(ScanPhase.EventFound(ScanEventSession("0123456789abcdef".repeat(4)))))
         capture("now-event-found-code-200pct")
     }
+
+    /** The heading is the event's verified name, or "Can't join" without one. */
+    private fun captureRefusedNearbyJoin(name: String, verifiedName: String?, fontScale: Float) {
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(nearby.copy(verifiedEventName = verifiedName)))
+        session.stateOnNearbyJoin = EventJoinUiState.VerifyingRegistry
+        launch(fontScale, session)
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.nearbyEventJoin(nearby.eventCodeHashHex))
+            .performScrollTo().performClick()
+        val refusal = if (name == "permission") {
+            EventJoinUiState.PermissionDenied
+        } else {
+            EventJoinUiState.JoinFailed(EventJoinFailureReason.NETWORK_REQUIRED)
+        }
+        composeTestRule.runOnIdle { session.emit(refusal) }
+        val picture = "cant-join-$name-${(fontScale * 100).toInt()}pct"
+        capture(picture)
+        if (fontScale > 1f && name != "permission") {
+            composeTestRule.onNodeWithContentDescription("Enter event code instead").performScrollTo()
+            capture("$picture-end")
+        }
+    }
+
+    private val longName = "International community workshop and evening reception"
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun cantJoinALongName() = captureRefusedNearbyJoin("long-name", longName, 1f)
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun cantJoinALongNameAtTwiceTheTextSize() = captureRefusedNearbyJoin("long-name", longName, 2f)
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun cantJoinWithoutAName() = captureRefusedNearbyJoin("no-name", null, 1f)
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun cantJoinWithoutANameAtTwiceTheTextSize() = captureRefusedNearbyJoin("no-name", null, 2f)
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun cantJoinWithoutPermission() = captureRefusedNearbyJoin("permission", null, 1f)
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun cantJoinWithoutPermissionAtTwiceTheTextSize() = captureRefusedNearbyJoin("permission", null, 2f)
 
     @Test fun detailsJoiningThenRefused() {
         val session = FakeEventJoinSession(EventJoinUiState.VerifyingRegistry)

@@ -553,6 +553,18 @@
         }
       }
     },
+    "now_state_metric_total_one" : {
+      "comment" : "Like now_state_metric_total, for a count of exactly 1.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOTAL DEVICE HEARD"
+          }
+        }
+      }
+    },
     "now_state_open_details" : {
       "comment" : "Button on the Now tab. Opens the page that shows the active session in detail.",
       "extractionState" : "manual",
@@ -877,6 +889,18 @@
         }
       }
     },
+    "scan_panel_device_heard" : {
+      "comment" : "Like scan_panel_devices_heard, for a count of exactly 1.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DEVICE HEARD"
+          }
+        }
+      }
+    },
     "scan_panel_devices_heard" : {
       "comment" : "Label below the number of nearby devices that this device has heard in this session. Not a mutual count.",
       "extractionState" : "manual",
@@ -913,14 +937,14 @@
         }
       }
     },
-    "scan_panel_record_created" : {
-      "comment" : "In the live sensing panel, once the Record of this session is stored on the device. It never changes with the number of devices.",
+    "scan_panel_record_saved" : {
+      "comment" : "In the live sensing panel, once the Record of this session is stored on the device. The session is still running. It never changes with the number of devices.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RECORD CREATED · ANYTHING MORE ADDS TO IT"
+            "value" : "RECORD SAVED"
           }
         }
       }
@@ -1225,6 +1249,78 @@
         }
       }
     },
+    "sensing_details_cannot_join_enter_code" : {
+      "comment" : "Text button at the bottom of the page of a refused join. Opens the page for typing an event code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter event code instead"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_key_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: this device cannot open its signing key, so it cannot record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recording unavailable"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_mismatch_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: the code does not belong to the event that was found.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code mismatch"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_network_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: the event could not be checked without a connection.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No network connection"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_not_active_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: the event is not open for joining now.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Event not open"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_not_found_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: no event is registered for the code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code not registered"
+          }
+        }
+      }
+    },
     "sensing_details_cannot_join_title" : {
       "comment" : "Title of the Sensing details page when the event could not be joined.",
       "extractionState" : "manual",
@@ -1233,6 +1329,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Can't join"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_unverified_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: the check of the event failed, or the reason is not known.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't verify this event"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_why" : {
+      "comment" : "On the page of a refused join, the small label above the reason.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Why"
           }
         }
       }

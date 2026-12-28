@@ -150,7 +150,7 @@ class ScanCloseTest {
             assertNull(real.coordinator.currentProofId)
             val model = EventJoinViewModel(real.coordinator)
             var closed = 0
-            compose.setContent { BeidAppTheme { SensingDetailsRoute(model, real.coordinator, onClose = { closed++ }) } }
+            compose.setContent { BeidAppTheme { SensingDetailsRoute(model, real.coordinator, onClose = { closed++ }, onOpenEventCodeEntry = {}) } }
 
             compose.tapStop()
             compose.onNodeWithText("This ends your sensing session at this event. No Record has been created yet.")
