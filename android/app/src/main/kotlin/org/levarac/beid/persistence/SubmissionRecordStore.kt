@@ -3,6 +3,7 @@ package org.levarac.beid.persistence
 import java.io.File
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -48,23 +49,35 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
     /**
      * Writes [record] in place of the one from the opening of its window, or
      * adds it. Only for a window that is not signed yet, whose definition can
-     * turn out to be another one than at the opening (beid#1150). `false`
-     * when this file cannot be read and therefore nothing is written.
+     * turn out to be another one than at the opening (beid#1150). Which build
+     * opened the window does not change with that. `false` when this file
+     * cannot be read and therefore nothing is written.
      */
     fun replaceBeforeSigning(record: SubmissionRecord): Boolean {
+        val updated = record.copy(
+            openedByAskingBuild = recordFor(record.windowId)?.openedByAskingBuild ?: false,
+        )
         val replaced = store.updateRecord(
             predicate = { it.windowId == record.windowId },
-            transform = { record },
+            transform = { updated },
         )
-        if (!replaced) store.addRecord(record)
-        return recordFor(record.windowId) == record
+        if (!replaced) store.addRecord(updated)
+        return recordFor(record.windowId) == updated
     }
 
-    /** Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance. */
-    fun recordAcceptance(windowId: String, acceptanceReceiptHex: String): Boolean =
+    /**
+     * Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance.
+     * The send time, `null` when it is not known, is part of the same write.
+     */
+    fun recordAcceptance(windowId: String, acceptanceReceiptHex: String, sentAtEpochMilliseconds: Long?): Boolean =
         store.updateRecord(
             predicate = { it.windowId == windowId },
-            transform = { it.copy(acceptanceReceiptHex = acceptanceReceiptHex) },
+            transform = {
+                it.copy(
+                    acceptanceReceiptHex = acceptanceReceiptHex,
+                    sentAtEpochMilliseconds = sentAtEpochMilliseconds,
+                )
+            },
         )
 
     /** Binds the exact ledger observation reference to the existing window record. */
@@ -131,6 +144,8 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             put("acceptanceReceiptHex", record.acceptanceReceiptHex)
             put("terminalErrorCode", record.terminalErrorCode)
             put("observationDigestHex", record.observationDigestHex)
+            put("sentAtEpochMilliseconds", record.sentAtEpochMilliseconds)
+            put("openedByAskingBuild", record.openedByAskingBuild)
         }
 
         private fun fromJson(json: JsonObject): SubmissionRecord = SubmissionRecord(
@@ -146,6 +161,8 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             acceptanceReceiptHex = json.stringOrNull("acceptanceReceiptHex"),
             terminalErrorCode = json.stringOrNull("terminalErrorCode"),
             observationDigestHex = json.stringOrNull("observationDigestHex"),
+            sentAtEpochMilliseconds = json.longOrNull("sentAtEpochMilliseconds"),
+            openedByAskingBuild = json["openedByAskingBuild"]?.jsonPrimitive?.boolean ?: false,
         )
 
         private fun JsonObject.stringOrNull(key: String): String? =

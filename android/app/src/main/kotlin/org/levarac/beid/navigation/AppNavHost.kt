@@ -12,6 +12,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -39,6 +41,7 @@ import org.levarac.beid.sensing.HomeBluetoothStatus
 import org.levarac.beid.sensing.LocalHomeBluetoothStatus
 import org.levarac.beid.sensing.bluetoothRouteFor
 import org.levarac.beid.sensing.EventJoinSession
+import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.ui.screens.AboutSensingRoute
 import org.levarac.beid.ui.screens.AccountRoute
 import org.levarac.beid.ui.screens.BluetoothDeniedScreen
@@ -49,8 +52,10 @@ import org.levarac.beid.ui.screens.ManualEventCodeRoute
 import org.levarac.beid.ui.screens.RecordDetailRoute
 import org.levarac.beid.ui.screens.RecordsByEventRoute
 import org.levarac.beid.ui.screens.RecordsRoute
+import org.levarac.beid.ui.screens.SendObservationsDialog
 import org.levarac.beid.ui.screens.TodaySummaryRoute
 import org.levarac.beid.ui.screens.WelcomeScreen
+import org.levarac.beid.ui.screens.openPrivacyPolicy
 import org.levarac.beid.ui.screens.rememberOperatorClockPreflight
 import org.levarac.beid.venue.VenueActivity
 import org.levarac.beid.R
@@ -157,6 +162,13 @@ fun AppNavHost(
 
     val openAboutSensing: () -> Unit = { navController.navigate(Screen.AboutSensing.route) }
 
+    val appLifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val waitingQuestion: @Composable () -> Unit = {
+        if (appLifecycleState == Lifecycle.State.RESUMED && mayAskAboutWaitingReports(currentRoute)) {
+            WaitingReportsQuestion(session)
+        }
+    }
+
     CompositionLocalProvider(
         LocalHomeBluetoothStatus provides homeBluetoothStatus,
         LocalOpenAboutSensing provides openAboutSensing,
@@ -216,6 +228,8 @@ fun AppNavHost(
                     onOpenByEvent = { navController.navigate(Screen.RecordsByEvent.route) },
                     clockPreflight = clockPreflight(),
                     sigilPresenceStore = sigilPresenceStore,
+                    // Home stays composed while it fades out, and then the next screen asks.
+                    waitingQuestion = { if (currentRoute == Screen.Home.route) waitingQuestion() },
                 )
             }
 
@@ -236,6 +250,7 @@ fun AppNavHost(
                             Toast.makeText(context, R.string.account_support_unavailable, Toast.LENGTH_LONG).show()
                         }
                     },
+                    reportSending = session.reportSending,
                 )
             }
 
@@ -308,6 +323,54 @@ fun AppNavHost(
             }
         }
     }
+    // Home shows it itself, because only Home knows whether it asks before a join.
+    if (currentRoute != Screen.Home.route) waitingQuestion()
+}
+
+/**
+ * The screens on which beid may ask about reports that already wait to be sent.
+ * iOS `FirstUploadNoticePresenter.canPresent` names the ones without it; a
+ * screen that is new here asks nothing until it is added.
+ */
+private fun mayAskAboutWaitingReports(route: String?): Boolean = when (route) {
+    Screen.Home.route,
+    Screen.Records.route,
+    Screen.RecordsByEvent.route,
+    Screen.EventRecords.route,
+    Screen.RecordDetail.route,
+    Screen.TodaySummary.route,
+    -> true
+
+    else -> false
+}
+
+/**
+ * "Send observations?" for reports that already wait (beid#951). It is hidden
+ * while a join runs or a session senses. Hiding it answers nothing, so it
+ * returns afterwards.
+ */
+@Composable
+private fun WaitingReportsQuestion(session: EventJoinSession) {
+    val sending = session.reportSending ?: return
+    val context = LocalContext.current
+    val isAsking = sending.choice.collectAsState().value.isAsking
+    val holdsEarlierObservations by sending.holdsEarlierObservations.collectAsState()
+    val isBusy = when (session.state.collectAsState().value) {
+        EventJoinUiState.RequestingPermission,
+        EventJoinUiState.VerifyingRegistry,
+        is EventJoinUiState.Sensing,
+        -> true
+
+        else -> false
+    }
+    if (!isAsking || isBusy) return
+    SendObservationsDialog(
+        joining = false,
+        onAllow = { sending.answer(allows = true) },
+        onNotNow = { sending.answer(allows = false) },
+        onOpenPrivacyPolicy = { openPrivacyPolicy(context) },
+        holdsEarlierObservations = holdsEarlierObservations,
+    )
 }
 
 private fun bluetoothRouteScreenOf(route: String?): BluetoothRouteScreen? = when (route) {

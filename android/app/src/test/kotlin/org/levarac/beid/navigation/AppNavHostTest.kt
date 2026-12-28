@@ -378,8 +378,8 @@ class AppNavHostTest {
     }
 
     // The route feeds the sending line from session.reportSending. The fake
-    // session, like a coordinator without a sender, has none, so the line is
-    // the one today's main shows (#1230). Reached from Welcome, not Home.
+    // session, like a coordinator without a sender, has none.
+    // Reached from Welcome, not Home.
     @Test
     fun aboutSensingWithoutASenderReadsSendingIsOffInThisVersion() {
         OnboardingPreferences(context).hasCompletedOnboarding = false

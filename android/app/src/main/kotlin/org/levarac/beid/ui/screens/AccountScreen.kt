@@ -1,7 +1,6 @@
 package org.levarac.beid.ui.screens
 
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +33,7 @@ import androidx.compose.ui.semantics.role
 import org.levarac.beid.ui.AppVersion
 import org.levarac.beid.R
 import org.levarac.beid.sensing.BluetoothRadioMonitor
+import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.ui.designsystem.BeidSecondaryButton
 import org.levarac.beid.ui.theme.BeidFont
 import org.levarac.beid.ui.theme.BeidSize
@@ -74,6 +74,7 @@ fun AccountScreen(
     onOpenPrivacyPolicy: () -> Unit = {},
     onOpenAboutSensing: () -> Unit = {},
     onOpenBluetoothSettings: () -> Unit = {},
+    observationSending: @Composable () -> Unit = {},
 ) {
     Scaffold(containerColor = BeidTheme.colors.surfaceCanvas) { innerPadding ->
         // innerPadding = system bars ∪ display cutout (all sides): the list's
@@ -130,8 +131,9 @@ fun AccountScreen(
 
                 // Row order (owner decision of 2026-12-23: follow iOS AccountSheetView at
                 // d1ef71a9): the Bluetooth row and its notes above, then About sensing,
-                // Privacy Policy, Share support information with its description, and
-                // Venue broadcast alone and last, where iOS puts Organizer tools.
+                // Privacy Policy, the rows for sending observations, Share support
+                // information with its description, and Venue broadcast alone and last,
+                // where iOS puts Organizer tools.
                 BeidSecondaryButton(
                     text = stringResource(R.string.account_about_sensing),
                     contentColor = BeidTheme.colors.textPrimary,
@@ -147,6 +149,8 @@ fun AccountScreen(
                     onClick = onOpenPrivacyPolicy,
                     modifier = Modifier.testTag(AccountScreenTestTags.PRIVACY_POLICY_BUTTON),
                 )
+
+                observationSending()
 
                 BeidSecondaryButton(
                     text = stringResource(R.string.account_support_share),
@@ -282,6 +286,8 @@ private fun VersionFooter() {
  * `AccountBluetoothRow` observes `BluetoothMonitor`. Without it (a caller
  * outside the nav graph) the radio is read once per screen entry through
  * [BluetoothRadioMonitor].
+ *
+ * Without [reportSending] there are no rows for sending observations.
  */
 @Composable
 fun AccountRoute(
@@ -290,6 +296,7 @@ fun AccountRoute(
     onOpenAboutSensing: () -> Unit = {},
     isBluetoothOn: Boolean? = null,
     onOpenBluetoothSettings: (() -> Unit)? = null,
+    reportSending: ReportSending? = null,
 ) {
     val context = LocalContext.current
     val bluetoothMonitor = remember { BluetoothRadioMonitor(context) }
@@ -302,8 +309,7 @@ fun AccountRoute(
         },
         onOpenVenue = onOpenVenue,
         onShareSupport = onShareSupport,
-        onOpenPrivacyPolicy = {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://levarac.org/privacy")))
-        },
+        onOpenPrivacyPolicy = { openPrivacyPolicy(context) },
+        observationSending = { if (reportSending != null) AccountObservationSending(reportSending) },
     )
 }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.first
 import org.levarac.beid.BuildConfig
@@ -416,6 +418,21 @@ fun ManualEventCodeRoute(
         }
     }
     ManualEventCodeScreen(viewModel, onBack)
+    if (viewModel.uiState.collectAsState().value.asksToSendBeforeJoin) SendBeforeJoinDialog(session, viewModel)
+}
+
+/** "Send observations?" for the join that [viewModel] keeps until the answer. */
+@Composable
+internal fun SendBeforeJoinDialog(session: EventJoinSession, viewModel: EventJoinViewModel) {
+    val context = LocalContext.current
+    SendObservationsDialog(
+        joining = true,
+        onAllow = { viewModel.answerBeforeJoin(allows = true) },
+        onNotNow = { viewModel.answerBeforeJoin(allows = false) },
+        onOpenPrivacyPolicy = { openPrivacyPolicy(context) },
+        holdsEarlierObservations =
+            session.reportSending?.holdsEarlierObservations?.collectAsStateWithLifecycle()?.value == true,
+    )
 }
 
 /**

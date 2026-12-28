@@ -200,6 +200,7 @@ class WindowSigningKeyContinuityTest {
             newWindowId = { UUID.fromString(ids.removeFirst()) },
             ledgerInstanceId = { "000102030405060708090a0b0c0d0e0f" },
             reportProofLinkStore = null,
+            asksBeforeSending = true,
         )
     }
 

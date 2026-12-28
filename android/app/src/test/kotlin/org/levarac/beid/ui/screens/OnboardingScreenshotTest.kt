@@ -88,7 +88,7 @@ class OnboardingScreenshotTest {
     }
 
     @Test fun aboutSensing() {
-        // Today's main cannot send (#1230), so the render shows that line.
+        // The line of a build that cannot send.
         render { AboutSensingScreen(sendingState = AboutSensingSendingState.Unavailable) }
         capture("about-sensing")
     }
