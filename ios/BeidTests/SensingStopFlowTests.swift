@@ -311,6 +311,40 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
   }
 
+  func testOnlyAConfirmedStopIsReportedAsConfirmed() async throws {
+    let trial = try XCTUnwrap(DiagnosticsTrial(
+      runID: "11111111-1111-4111-8111-111111111111", keyHex: String(repeating: "ab", count: 32)
+    ))
+    for periodEnds in [true, false] {
+      let fixture = try await registeredFixture()
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let queue = DiagnosticsQueue(directory: directory)
+      let diagnostics = DiagnosticsController(queue: queue, enroll: {
+        let now = DiagnosticsTimestamp.now()
+        return DiagnosticsEnrollment(
+          trial: trial, started: now.wall - 60_000, ended: now.wall + 60_000, uploadUntil: now.wall + 120_000,
+          sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
+        )
+      }) { _ in 202 }
+      try await diagnostics.enable()
+      fixture.sensing.diagnostics = diagnostics
+      fixture.detect(at: fixture.clock.last - 3_840, device: 0)
+      fixture.app.requestScanClose()
+      if periodEnds {
+        fixture.clock.millis = (fixture.clock.last + 1) * 1_000
+        fixture.sensing.reconcileRecordingPeriod()
+      } else {
+        fixture.app.confirmStopSensing()
+      }
+      XCTAssertEqual(try XCTUnwrap(fixture.app.sealedSnapshot).periodEnded, periodEnds)
+      let report = String(decoding: try XCTUnwrap(queue.nextBatch()).body, as: UTF8.self)
+      XCTAssertTrue(report.contains("stop_requested"))
+      XCTAssertEqual(report.contains("stop_confirmed"), !periodEnds)
+      try diagnostics.revoke()
+    }
+  }
+
   func testManualStopDrainsQueuedSamplesAndOnlyTheSavedRangeUsesTheEarliestTimestamp() async throws {
     let fixture = try await registeredFixture()
     let start = fixture.clock.last - 86_400

@@ -38,7 +38,8 @@
 >    yet") and, with no other beid device nearby, stays there, the expected result described above.
 >    It will still not produce a record without a nearby peer.
 >
-> While a public practice event is running, that screen also has a button that joins it like step 4.
+> While a public practice event is running, "Enter event code" also has a button that joins it without
+> a code.
 >
 > Event code: **<CODE>** (valid through <DATE>; contact us if it has lapsed)
 >
