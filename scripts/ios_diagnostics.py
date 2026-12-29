@@ -47,12 +47,13 @@ def digest(value):
     return hashlib.sha256(value.encode("ascii")).hexdigest()
 
 
-def reviewed_digest(root, sha):
-    # Cloud has no PyYAML dependency. Accept only the single quoted assignment
-    # in the repository's block style. The project tests check parsed YAML too.
+def reviewed_settings(root, sha):
+    # Accept one quoted assignment per setting in the project's block style.
+    # The project tests check parsed YAML too.
     spec = git(root, "show", f"{sha}:ios/project.yml")
     path = []
     markers = []
+    modes = []
     for line in spec.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -60,7 +61,14 @@ def reviewed_digest(root, sha):
         while path and path[-1][0] >= indent:
             path.pop()
         key, _, value = line.strip().partition(":")
-        if key == "BEID_DIAGNOSTICS_WRITE_TOKEN":
+        if key == "BEID_DIAGNOSTICS_AVAILABLE":
+            if [name for _, name in path] != ["targets", "Beid", "settings", "base"]:
+                raise Invalid("misplaced diagnostics availability")
+            match = re.fullmatch(r'"(YES|NO)"', value.strip())
+            if not match:
+                raise Invalid("expected reviewed diagnostics availability YES or NO")
+            modes.append(match[1])
+        elif key == "BEID_DIAGNOSTICS_WRITE_TOKEN":
             if [name for _, name in path] != ["targets", "Beid", "settings", "configs", "Release"]:
                 raise Invalid("misplaced diagnostics write marker")
             match = re.fullmatch(r'"([0-9a-f]{64})"', value.strip())
@@ -71,7 +79,9 @@ def reviewed_digest(root, sha):
             path.append((indent, key))
     if len(markers) != 1:
         raise Invalid("missing or ambiguous reviewed marker")
-    return digest(markers[0])
+    if len(modes) != 1:
+        raise Invalid("missing or ambiguous diagnostics availability")
+    return modes[0], digest(markers[0])
 
 
 def verify(root, sha, apps):
@@ -85,16 +95,20 @@ def verify(root, sha, apps):
     if len(matches) != 1:
         raise Invalid("expected exactly one processed Beid app")
     info = matches[0]
+    expected_mode, expected_digest = reviewed_settings(root, sha)
+    if info.get("BeidDiagnosticsAvailable") != expected_mode:
+        raise Invalid(f"expected BeidDiagnosticsAvailable={expected_mode}")
     if info.get("BeidDiagnosticsOrigin") != "https://diagnostics.levarac.org":
         raise Invalid("wrong diagnostics origin")
     marker = digest(info.get("BeidDiagnosticsWriteToken"))
-    if marker != reviewed_digest(root, sha):
+    if marker != expected_digest:
         raise Invalid("write marker differs from the reviewed commit")
     if info.get("BeidDiagnosticsSourceSHA") != sha:
         raise Invalid("wrong diagnostics source commit")
     build = info.get("CFBundleVersion")
     if not isinstance(build, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", build) or len(build) > 64:
         raise Invalid("invalid processed build number")
+    print(f"Verified expected BeidDiagnosticsAvailable={expected_mode}")
     print(f"sha256={marker} build={build} source={sha}")
 
 

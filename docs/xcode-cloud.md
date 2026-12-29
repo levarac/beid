@@ -195,8 +195,11 @@ its value to `BEID_DIAGNOSTICS_SOURCE_SHA`. Other branches clear the include.
 Remove a leftover generated include before building Release locally.
 
 Before generating notes, the archive hook checks the processed app under
-`CI_ARCHIVE_PATH/Products/Applications`. It requires the exact origin, the
-reviewed marker digest, the checkout SHA and the actual bundle build number.
+`CI_ARCHIVE_PATH/Products/Applications`. Both the archive and export checks
+require `BeidDiagnosticsAvailable` to match the string in
+`targets.Beid.settings.base.BEID_DIAGNOSTICS_AVAILABLE` in the cut commit.
+Use `"YES"` to offer sharing or `"NO"` to omit it. Both modes require the exact
+origin, the reviewed marker digest, the checkout SHA and the actual bundle build number.
 For a re-signed export, unpack the IPA into an empty directory and run this
 from the repository root at the exact cut commit (see
 [Apple's environment reference](https://developer.apple.com/documentation/xcode/environment-variable-reference)).

@@ -617,27 +617,31 @@ final class DiagnosticsQueueTests: XCTestCase {
 
   @MainActor
   func testAPassedResumeTimeGivesWayToTheReasonOfTheFailedCheck() async throws {
-    let queue = DiagnosticsQueue(directory: directory)
-    let start = DiagnosticsTimestamp.now()
+    let start = DiagnosticsTimestamp(wall: 1_800_000_000_000, monotonic: 1_000)
+    var now = start
+    let queue = DiagnosticsQueue(directory: directory, clock: { now })
+    let (ticks, advance) = AsyncStream<Void>.makeStream()
+    defer { advance.finish() }
     var attempts = 0
     let controller = DiagnosticsController(queue: queue, enroll: {
       attempts += 1
       guard attempts < 3 else { throw URLError(.notConnectedToInternet) }
-      return DiagnosticsEnrollment(
-        trial: try self.trial(), started: start.wall - 60_000, ended: start.wall + 2_000,
-        uploadUntil: start.wall + 120_000, sample: .init(sampledAt: start, offset: 0, uncertainty: 0)
-      )
-    }, verificationRetryDelay: .milliseconds(10)) { _ in 202 }
+      return try self.activeTrial(at: start)
+    }, sleepBeforeVerification: { delay in
+      if attempts == 2 { XCTAssertEqual(delay, .seconds(60)) }
+      for await _ in ticks { return }
+    }) { _ in 202 }
     controller.setForeground(true)
     try await controller.enable()
     try controller.revoke()
     try await controller.enable()
-    XCTAssertNotNil(controller.resumeTime)
+    XCTAssertEqual(controller.resumeTime, Date(timeIntervalSince1970: 1_800_000_060))
+    XCTAssertEqual(controller.stopReason, .expired)
 
-    let deadline = ContinuousClock.now + .seconds(10)
-    while controller.stopReason != .unavailable, ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(50))
-    }
+    now = .init(wall: start.wall + 60_000, monotonic: start.monotonic + 60_000)
+    advance.yield(())
+    await controller.waitForCurrentVerification()
+    XCTAssertEqual(attempts, 3)
     XCTAssertEqual(controller.stopReason, .unavailable)
     XCTAssertNil(controller.resumeTime)
     try controller.revoke()
