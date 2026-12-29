@@ -1,0 +1,112 @@
+{
+  "screen": "EventCodeEntryView, home mode unless the case says otherwise",
+  "fixtures": {
+    "running event": "{\"version\": 1, \"events\": [{\"code\": \"SAMPLE-ONE\", \"startsAt\": 1000, \"endsAt\": 2000}]}",
+    "clock": "Seconds since 1970. With several values, each reading takes the next one and the last one stays.",
+    "injected failure": "The production lookup never returns joinFailed for a code that is not empty. The DEBUG fixture at the end of EventCodeEntryView.swift completes the held lookup with that error. These cases check how the screen shows a failure, not that the app can produce one."
+  },
+  "cases": [
+    {
+      "id": "C01", "name": "fresh screen", "source": "production",
+      "given": "no running event",
+      "do": [],
+      "expect": ["field is enabled and shows \"Paste event code\"", "\"Codes are case-insensitive\" is shown", "eventCode.pending does not exist", "eventCode.suggestion.join does not exist"],
+      "ios": ["EventMembershipUITests/testNothingIsSuggestedWithoutARunningEvent"]
+    },
+    {
+      "id": "C02", "name": "empty code", "source": "production",
+      "given": "no running event",
+      "do": ["type three spaces", "submit from the keyboard"],
+      "expect": ["\"Event code required\" is shown", "\"Enter an event code to continue. Ask the event organizer for it.\" is shown", "eventCode.pending does not exist", "field, eventCode.paste and eventCode.join are enabled", "lookups started: 0"],
+      "ios": ["EventMembershipUITests/testEmptyCodeValidationDoesNotStartPendingLookup"],
+      "ios_gap": "No UI test checks the heading \"Event code required\"."
+    },
+    {
+      "id": "C03", "name": "pending lookup locks the form", "source": "production",
+      "given": "sending is already allowed, lookup is held",
+      "do": ["type ETHTOKYO2026", "tap eventCode.join twice", "submit again through the handler"],
+      "expect": ["eventCode.pending reads \"Looking up event code…\"", "field, eventCode.paste and eventCode.join are disabled", "field reads \"ETHTOKYO2026\"", "lookups started: 1"],
+      "ios": ["EventMembershipUITests/testCodeLookupPendingLocksInputAndDuplicateButtonSubmits"]
+    },
+    {
+      "id": "C04", "name": "failure is shown and the form unlocks", "source": "injected failure",
+      "given": "sending is already allowed, lookup is held",
+      "do": ["type FIRST-CODE", "submit from the keyboard", "complete the lookup with joinFailed"],
+      "expect": ["eventCode.pending does not exist", "\"COULD NOT JOIN EVENT\" is shown", "\"beid couldn't join that event. Check the code and try again.\" is shown", "field, eventCode.paste and eventCode.join are enabled"],
+      "ios": ["EventMembershipUITests/testCodeLookupKeyboardSubmitFailureRestoresEditingAndRetry", "EventMembershipUITests/testHomeCodeSheetKeepsFieldAndJoinVisibleAtLargestTextSize"]
+    },
+    {
+      "id": "C05", "name": "typing clears the error", "source": "injected failure",
+      "given": "the state at the end of C04",
+      "do": ["type -RETRY without submitting"],
+      "expect": ["\"COULD NOT JOIN EVENT\" does not exist", "\"Codes are case-insensitive\" is shown", "field reads \"FIRST-CODE-RETRY\""],
+      "ios": [],
+      "ios_gap": "testCodeLookupKeyboardSubmitFailureRestoresEditingAndRetry looks only after a second submit, which clears the error by another path."
+    },
+    {
+      "id": "C06", "name": "an abandoned lookup changes nothing", "source": "injected failure",
+      "given": "lookup is held",
+      "do": ["type ABANDONED and submit", "close the screen", "open it again", "type CURRENT and submit", "complete the first lookup with joinFailed"],
+      "expect": ["eventCode.pending is shown", "field reads \"CURRENT\"", "\"COULD NOT JOIN EVENT\" does not exist"],
+      "ios": ["EventMembershipUITests/testAbandonedCodeLookupCannotUnlockOrWriteErrorsIntoANewAttempt"]
+    },
+    {
+      "id": "C07", "name": "success", "source": "production",
+      "given": "lookup is held",
+      "do": ["type ETHTOKYO2026 and submit", "complete the lookup without an error"],
+      "expect": ["the coordinator joined once with ETHTOKYO2026", "in scanFlow mode the screen dismissed itself"],
+      "ios": ["EventMembershipUITests/testCodeLookupSuccessUsesTheExistingHomeRouteOnce", "EventMembershipUITests/testCodeLookupSuccessUsesTheExistingScanFlowRouteOnce"]
+    },
+    {
+      "id": "C08", "name": "sending question comes before the lookup", "source": "production",
+      "given": "sending is not decided",
+      "do": ["type ETHTOKYO2026 and submit"],
+      "expect": ["the question \"Send observations?\" is presented", "lookups started: 0", "after \"Not now\": lookups started: 1"],
+      "ios": ["EventMembershipUITests/testHomeCodeJoinDismissesCodeEntryAndShowsSensing", "EventMembershipUITests/testSuggestedEventAsksTheSendingQuestionBeforeItJoins"]
+    },
+    {
+      "id": "C09", "name": "suggested event joins once", "source": "production",
+      "given": "running event, clock 1500, sending is already allowed, lookup is held",
+      "do": ["tap eventCode.suggestion.join twice"],
+      "expect": ["field reads \"sample-one\"", "eventCode.suggestion.join is disabled", "eventCode.pending is shown", "lookups started: 1"],
+      "ios": ["EventMembershipUITests/testSuggestedEventJoinsOnlyAfterItsTapAndOnlyOnce"]
+    },
+    {
+      "id": "C10", "name": "nothing is suggested when no event runs", "source": "production",
+      "given": "running event with clock 2000, an empty list, an HTML page",
+      "do": [],
+      "expect": ["eventCode.suggestion.join does not exist in any of the three"],
+      "ios": ["EventMembershipUITests/testNothingIsSuggestedWithoutARunningEvent", "EventCodeJoinTests/testNothingIsOfferedForAnExpiredEmptyOrMalformedList"]
+    },
+    {
+      "id": "C11", "name": "suggested event ends while it is on screen", "source": "production",
+      "given": "running event, clock 1999 then 2000",
+      "do": ["type TYPED-", "tap eventCode.suggestion.join"],
+      "expect": ["eventCode.suggestion.join does not exist", "eventCode.pending does not exist", "field reads \"TYPED-\"", "lookups started: 0"],
+      "ios": ["EventMembershipUITests/testSuggestedEventThatEndedOnScreenDoesNotJoinAndKeepsTheTypedText", "EventCodeJoinTests/testAnEventThatEndedOnScreenGivesNoCodeAndIsNoLongerOffered"]
+    },
+    {
+      "id": "C12", "name": "which modes read the list", "source": "production",
+      "given": "running event, clock 1500",
+      "do": ["open the screen in each mode"],
+      "expect": ["reads in onboarding: 0", "reads in accountSheet: 0", "reads in home: 1", "reads in scanFlow: 1"],
+      "ios": ["EventCodeJoinTests/testOnlyNowAndSensingReadTheList", "EventMembershipUITests/testScanCodeEntryJoinsASuggestedEvent"]
+    },
+    {
+      "id": "C13", "name": "focus waits for the list", "source": "production",
+      "given": "the list is held",
+      "do": ["open the screen", "A: deliver a running event", "B: end the wait instead", "C: submit a code first, then end the wait"],
+      "expect": ["before any answer the field is not focused", "A: the field is not focused", "B: the field is focused", "C: the field is not focused"],
+      "ios": ["EventMembershipUITests/testSuggestedEventThatArrivesAfterTheWaitKeepsTheKeyboardOpen", "EventMembershipUITests/testKeyboardStaysClosedWhenTheWaitWouldEndDuringTheSendingQuestion", "EventMembershipUITests/testKeyboardOpensByItselfWithoutARunningEvent", "EventMembershipUITests/testSuggestedEventIsVisibleWithoutScrollingWhenTheScreenOpens"],
+      "limit": "Linux can check focus. Whether a keyboard covers a button is iOS only."
+    },
+    {
+      "id": "C14", "name": "largest text size", "source": "production, and injected failure for the last line",
+      "given": "running event, clock 1500, accessibility size AX5, width 375",
+      "do": ["open the screen", "complete a lookup with joinFailed"],
+      "expect": ["the explanation ends with \"Tap this button on each one.\" and is not truncated", "the explanation ends above eventCode.suggestion.join", "eventCode.join is inside the window", "the field is at least 52 points high", "\"COULD NOT JOIN EVENT\" can be reached by scrolling"],
+      "ios": ["EventMembershipUITests/testSuggestedEventAndJoinCanBeReachedAtLargestTextSize", "EventMembershipUITests/testHomeCodeSheetKeepsFieldAndJoinVisibleAtLargestTextSize"],
+      "limit": "Text metrics differ between SwiftUI and any replacement, so a pass on Linux is not evidence for the iOS layout."
+    }
+  ]
+}

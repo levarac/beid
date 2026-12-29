@@ -1,0 +1,8 @@
+build:
+  contents:
+    - block: 'dependencies'
+      export: false
+      contents:
+        - 'testImplementation(libs.androidx.compose.ui.test)'
+        - 'testImplementation(libs.androidx.compose.ui.test.junit4)'
+        - 'testImplementation(libs.androidx.compose.ui.test.manifest)'

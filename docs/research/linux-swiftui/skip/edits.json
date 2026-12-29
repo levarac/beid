@@ -1,0 +1,155 @@
+{
+  "files": [
+    {
+      "path": "Views/EventCodeEntryView.swift",
+      "edits": [
+        {
+          "why": "SkipUI has no contentShape",
+          "old": "            .contentShape(Rectangle())\n",
+          "new": ""
+        },
+        {
+          "why": "Skip cannot infer the type in Kotlin",
+          "old": "errorMessage == nil ? nil : .joinFailed)",
+          "new": "errorMessage == nil ? nil : EventCodeJoinError.joinFailed)"
+        },
+        {
+          "why": "Skip cannot infer the type in Kotlin",
+          "old": "@ScaledMetric(relativeTo: .largeTitle)",
+          "new": "@ScaledMetric(relativeTo: Font.TextStyle.largeTitle)"
+        },
+        {
+          "why": "ObjectIdentifier cannot be made outside SkipLib",
+          "old": "        .id(ObjectIdentifier(submission))\n",
+          "new": "        .id(submission)\n"
+        },
+        {
+          "why": "Kotlin cannot choose between the two submit functions",
+          "old": "        .onSubmit(submit)\n",
+          "new": "        .onSubmit { submit() }\n"
+        },
+        {
+          "why": "Skip writes invalid Kotlin for a literal that becomes an optional LocalizedStringKey",
+          "old": "      return \"Enter an event code to continue. Ask the event organizer for it.\"\n",
+          "new": "      return LocalizedStringKey(\"Enter an event code to continue. Ask the event organizer for it.\")\n"
+        },
+        {
+          "why": "Skip writes invalid Kotlin for a literal that becomes an optional LocalizedStringKey",
+          "old": "      return \"beid couldn't join that event. Check the code and try again.\"\n",
+          "new": "      return LocalizedStringKey(\"beid couldn't join that event. Check the code and try again.\")\n"
+        },
+        {
+          "why": "Skip does not turn a literal into a LocalizedStringResource",
+          "old": "BeidPrimaryButton(\"Join event\", action: action)",
+          "new": "BeidPrimaryButton(LocalizedStringResource(\"Join event\"), action: action)"
+        },
+        {
+          "why": "Kotlin does not turn an integer into a CGFloat",
+          "old": "usesSheetTitle ? 0 : Layout.subtitleTop",
+          "new": "usesSheetTitle ? 0.0 : Layout.subtitleTop"
+        }
+      ]
+    },
+    {
+      "path": "Models/EventCodeJoinError.swift"
+    },
+    {
+      "path": "DesignSystem/Tokens.swift",
+      "edits": [
+        {
+          "why": "SkipUI has no lineHeight",
+          "old": "      styled.lineHeight(.exact(points: scaledSize))\n",
+          "new": "      styled\n"
+        },
+        {
+          "why": "SkipUI has no monospacedDigit",
+          "old": "        return usesMonospacedDigits ? scaling.monospacedDigit() : scaling\n",
+          "new": "        return scaling\n"
+        },
+        {
+          "why": "Skip has no UIFont, so extra line spacing is not known",
+          "old": "        guard\n          let lineHeight,\n          let face = UIFont(name: postScriptName, size: pointSize)\n        else { return 0 }\n        return max(0, lineHeight * pointSize - face.lineHeight)\n",
+          "new": "        return 0.0\n"
+        },
+        {
+          "why": "Kotlin looks for Weight in DS.Font",
+          "old": "SwiftUI.Font.system(size: 28, weight: .medium)",
+          "new": "SwiftUI.Font.system(size: 28)"
+        },
+        {
+          "why": "Skip has no magnitude",
+          "old": "Double(seed.magnitude % 360)",
+          "new": "Double(abs(seed) % 360)"
+        },
+        {
+          "why": "Skip has no truncatingRemainder",
+          "old": "(hue + 0.12).truncatingRemainder(dividingBy: 1)",
+          "new": "hue + 0.12 >= 1.0 ? hue - 0.88 : hue + 0.12"
+        },
+        {
+          "why": "Skip makes the function public, and Kotlin does not let it take an internal type",
+          "old": "  func beidTextStyle(",
+          "new": "  // SKIP DECLARE: internal fun View.beidTextStyle(style: DS.Font.Style): View\n  func beidTextStyle("
+        },
+        {
+          "why": "SkipUI has no system background colors",
+          "old": "SwiftUI.Color(uiColor: .systemGroupedBackground)",
+          "new": "SwiftUI.Color.clear"
+        }
+      ],
+      "rules": [
+        {
+          "why": "Xcode generates a symbol for each color in the asset catalog. Skip finds the color by name.",
+          "pattern": "SwiftUI\\.Color\\(\\.(\\w+)\\)",
+          "new": "SwiftUI.Color(\"\\1\", bundle: .module)",
+          "count": 17
+        }
+      ]
+    },
+    {
+      "path": "DesignSystem.swift",
+      "declarations": [
+        "enum BeidDesign {",
+        "struct BeidPrimaryButton: View {",
+        "struct BeidSecondaryButton: View {"
+      ],
+      "edits": [
+        {
+          "why": "SkipUI has no contentShape",
+          "old": "      .contentShape(Capsule())\n",
+          "new": ""
+        },
+        {
+          "why": "SkipUI has no buttonBorderShape",
+          "old": "      .buttonBorderShape(.roundedRectangle(radius: DS.Radius.control))\n",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "path": "DesignSystem/BeidAdaptiveContent.swift",
+      "declarations": [
+        "struct BeidAdaptiveContent<Content: View>: View {"
+      ],
+      "edits": []
+    },
+    {
+      "path": "Navigation/RootView.swift",
+      "declarations": [
+        "final class JoinObservationChoice: ObservableObject {",
+        "extension View {"
+      ],
+      "edits": [
+        {
+          "why": "Skip makes the function public, and Kotlin does not let it take an internal type",
+          "old": "  func observationChoice(",
+          "new": "  // SKIP DECLARE: internal fun View.observationChoice(choice: JoinObservationChoice, sensing: SensingCoordinator): View\n  func observationChoice("
+        }
+      ]
+    }
+  ],
+  "shared": [
+    "EventCode.kt",
+    "SuggestedEvents.kt"
+  ]
+}

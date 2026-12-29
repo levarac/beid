@@ -1,0 +1,30 @@
+{
+  "measured": "2026-12-29",
+  "machine": "container, 4 cores, 15 GB, no network",
+  "note": "Two halves ran at the same time, so there are two unmutated runs at each end.",
+  "base": "3137556ea47c996a82bb83074a28b63a8878ca1f",
+  "runs": [
+    {"id": "unmutated-first", "exit": 0, "seconds": 81.4, "tests": "22 tests, 0 failed", "failed": []},
+    {"id": "unmutated-first", "exit": 0, "seconds": 81.9, "tests": "22 tests, 0 failed", "failed": []},
+    {"id": "M01", "exit": 1, "seconds": 98.4, "tests": "22 tests, 1 failed", "failed": ["c12_scanFlowReadsOnce"]},
+    {"id": "M02", "exit": 1, "seconds": 98.5, "tests": "22 tests, 5 failed", "failed": ["c01_freshScreen", "c10_nothingAfterTheEventEnded", "c10_nothingFromAnEmptyList", "c10_nothingFromAnHtmlPage", "c11_aSuggestedEventThatEndsOnScreen"]},
+    {"id": "M03", "exit": 1, "seconds": 98.8, "tests": "22 tests, 1 failed", "failed": ["c09_aSuggestedEventJoinsOnce"]},
+    {"id": "M04", "exit": 1, "seconds": 97.8, "tests": "22 tests, 1 failed", "failed": ["c11_aSuggestedEventThatEndsOnScreen"]},
+    {"id": "M05", "exit": 1, "seconds": 99.6, "tests": "22 tests, 1 failed", "failed": ["c09_aSuggestedEventJoinsOnce"]},
+    {"id": "M06", "exit": 1, "seconds": 105.8, "tests": "22 tests, 1 failed", "failed": ["c13a_aRunningEventLeavesTheKeyboardClosed"]},
+    {"id": "M07", "exit": 1, "seconds": 109.9, "tests": "22 tests, 1 failed", "failed": ["c13c_aJoinEndsTheWait"]},
+    {"id": "M08", "exit": 1, "seconds": 106.1, "tests": "22 tests, 2 failed", "failed": ["c08_theSendingQuestionComesBeforeTheLookup", "c13c_aJoinEndsTheWait"]},
+    {"id": "M09", "exit": 1, "seconds": 117.2, "tests": "22 tests, 1 failed", "failed": ["c03_pendingLookupLocksTheForm"]},
+    {"id": "M10", "exit": 1, "seconds": 98.7, "tests": "22 tests, 2 failed", "failed": ["c02_emptyCode", "c04_failureIsShownAndTheFormUnlocks"]},
+    {"id": "M11", "exit": 1, "seconds": 98.8, "tests": "22 tests, 1 failed", "failed": ["c05_typingClearsTheError"]},
+    {"id": "M12", "exit": 1, "seconds": 99.3, "tests": "22 tests, 2 failed", "failed": ["c04_failureIsShownAndTheFormUnlocks", "c05_typingClearsTheError"]},
+    {"id": "M13", "exit": 0, "seconds": 98.6, "tests": "22 tests, 0 failed", "failed": []},
+    {"id": "M14", "exit": 1, "seconds": 98.3, "tests": "22 tests, 1 failed", "failed": ["c07_successClosesTheScanRoute"]},
+    {"id": "M15", "exit": 1, "seconds": 107.3, "tests": "22 tests, 1 failed", "failed": ["c14_largestTextSize"]},
+    {"id": "M16", "exit": 1, "seconds": 108.1, "tests": "22 tests, 1 failed", "failed": ["c14_largestTextSize"]},
+    {"id": "M17", "exit": 1, "seconds": 106.6, "tests": "22 tests, 1 failed", "failed": ["c14_largestTextSize"]},
+    {"id": "M18", "exit": 0, "seconds": 114.6, "tests": "22 tests, 0 failed", "failed": []},
+    {"id": "unmutated-last", "exit": 0, "seconds": 101.7, "tests": "22 tests, 0 failed", "failed": []},
+    {"id": "unmutated-last", "exit": 0, "seconds": 101.8, "tests": "22 tests, 0 failed", "failed": []}
+  ]
+}

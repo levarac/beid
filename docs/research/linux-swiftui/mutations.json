@@ -1,0 +1,114 @@
+{
+  "file": "ios/Beid/Views/EventCodeEntryView.swift",
+  "note": "\"from\" names the commit whose change the mutation undoes or breaks. \"history\" means that the line is older than the history that was available, so no pull request is claimed. \"cases\" is a prediction from reading the code, not a result.",
+  "mutations": [
+    {
+      "id": "M01", "kind": "button condition", "from": "bfd71d4", "cases": ["C12"],
+      "what": "The scan route no longer offers the suggested event",
+      "old": "    mode == .home || mode == .scanFlow\n  }\n\n  private var usesSheetTitle",
+      "new": "    mode == .home\n  }\n\n  private var usesSheetTitle"
+    },
+    {
+      "id": "M02", "kind": "button condition", "from": "bfd71d4", "cases": ["C10"],
+      "what": "The suggestion shows even when no event is running",
+      "old": "    isOffered = runningEventCode() != nil\n",
+      "new": "    isOffered = true\n"
+    },
+    {
+      "id": "M03", "kind": "button condition", "from": "bfd71d4", "cases": ["C09"],
+      "what": "The suggested-event button stays enabled during a lookup",
+      "old": "        .tint(DS.Color.actionPrimary)\n        .disabled(isSubmitting)\n",
+      "new": "        .tint(DS.Color.actionPrimary)\n"
+    },
+    {
+      "id": "M04", "kind": "state after an action", "from": "bfd71d4", "cases": ["C11"],
+      "what": "The button stays after its event has ended",
+      "old": "    isOffered = code != nil\n",
+      "new": ""
+    },
+    {
+      "id": "M05", "kind": "state after an action", "from": "bfd71d4", "cases": ["C09"],
+      "what": "The field does not show the suggested code",
+      "old": "    code = suggestedCode\n",
+      "new": ""
+    },
+    {
+      "id": "M06", "kind": "focus", "from": "3cef4eb", "cases": ["C13"],
+      "what": "The keyboard opens over a running event",
+      "old": "    decideKeyboard(show: !isOffered)\n",
+      "new": "    decideKeyboard(show: true)\n"
+    },
+    {
+      "id": "M07", "kind": "focus", "from": "3cef4eb", "cases": ["C13"],
+      "what": "A join does not cancel the wait for the keyboard",
+      "old": "    suggestion.leaveKeyboardClosed()\n    codeFieldFocused = false\n",
+      "new": "    codeFieldFocused = false\n"
+    },
+    {
+      "id": "M08", "kind": "state after an action", "from": "15754f6", "cases": ["C08"],
+      "what": "The lookup starts without the sending question",
+      "old": "    sendingChoice.ask(coordinator.sensingCoordinator) { submitValidated(submittedCode) }\n",
+      "new": "    submitValidated(submittedCode)\n"
+    },
+    {
+      "id": "M09", "kind": "button condition", "from": "history", "cases": ["C03"],
+      "what": "Join event stays enabled during a lookup",
+      "old": "              .disabled(isSubmitting)\n              .accessibilityIdentifier(\"eventCode.join\")\n",
+      "new": "              .accessibilityIdentifier(\"eventCode.join\")\n"
+    },
+    {
+      "id": "M10", "kind": "error display", "from": "history", "cases": ["C02", "C04"],
+      "what": "The two error headings are swapped",
+      "old": "          if errorKind == .emptyCode {\n",
+      "new": "          if errorKind != .emptyCode {\n"
+    },
+    {
+      "id": "M11", "kind": "error display", "from": "history", "cases": ["C05"],
+      "what": "The error stays while the person types a new code",
+      "old": "        .onChange(of: code) { _, _ in\n          errorMessage = nil\n          errorKind = nil\n        }\n",
+      "new": "        .onChange(of: code) { _, _ in\n          errorKind = nil\n        }\n"
+    },
+    {
+      "id": "M12", "kind": "state after an action", "from": "history", "cases": ["C04"],
+      "what": "The form stays locked after a failure",
+      "old": "    submission.isSubmitting = false\n    submission.task = nil\n    guard case",
+      "new": "    submission.task = nil\n    guard case"
+    },
+    {
+      "id": "M13", "kind": "state after an action", "from": "history", "cases": ["C06"],
+      "what": "An abandoned lookup still writes its result",
+      "old": "      guard !Task.isCancelled else { return }\n      finishSubmission(outcome)\n",
+      "new": "      finishSubmission(outcome)\n"
+    },
+    {
+      "id": "M14", "kind": "state after an action", "from": "history", "cases": ["C07"],
+      "what": "The scan route keeps code entry open after a join",
+      "old": "    } else if mode == .scanFlow {\n      dismiss()\n    }\n",
+      "new": "    }\n"
+    },
+    {
+      "id": "M15", "kind": "large text", "from": "bfd71d4", "cases": ["C14"],
+      "what": "The explanation is cut to one line",
+      "old": "        .fixedSize(horizontal: false, vertical: true)\n        .accessibilityIdentifier(\"eventCode.suggestion.explanation\")\n",
+      "new": "        .lineLimit(1)\n        .accessibilityIdentifier(\"eventCode.suggestion.explanation\")\n"
+    },
+    {
+      "id": "M16", "kind": "large text", "from": "history", "cases": ["C14"],
+      "what": "The field no longer grows with the text",
+      "old": "        .frame(minHeight: fieldMinHeight)\n",
+      "new": "        .frame(height: 52)\n"
+    },
+    {
+      "id": "M17", "kind": "narrow width", "from": "history", "cases": ["C14"],
+      "what": "The form has a fixed width that is wider than a narrow phone",
+      "old": "            .frame(maxWidth: .infinity, alignment: .leading)\n            .padding(.top, contentTopInset)\n",
+      "new": "            .frame(width: 480, alignment: .leading)\n            .padding(.top, contentTopInset)\n"
+    },
+    {
+      "id": "M18", "kind": "contrast", "from": "f0251db", "cases": [],
+      "what": "The example text in the field goes back to the system's light color",
+      "old": "        prompt: Text(\"eventCode.input.placeholder\").foregroundStyle(DS.Color.textSecondary)\n",
+      "new": "        prompt: Text(\"eventCode.input.placeholder\")\n"
+    }
+  ]
+}
