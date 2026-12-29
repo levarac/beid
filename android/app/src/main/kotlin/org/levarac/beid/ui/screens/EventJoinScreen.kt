@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -43,11 +44,13 @@ import kotlinx.coroutines.flow.first
 import org.levarac.beid.BuildConfig
 import org.levarac.beid.R
 import org.levarac.beid.navigation.NowStandbyPresentation
+import org.levarac.beid.navigation.isAtRest
 import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.NearbyEventCard
 import org.levarac.beid.shared.event.EventJoinFailureReason
+import org.levarac.beid.shared.event.SuggestedEvents
 import org.levarac.beid.ui.designsystem.BeidPrimaryButton
 import org.levarac.beid.ui.designsystem.BeidSecondaryButton
 import org.levarac.beid.ui.designsystem.BeidTextField
@@ -266,6 +269,7 @@ fun ManualEventCodeScreen(
         onEventCodeChanged = viewModel::onEventCodeChanged,
         onPasteEventCode = { viewModel.onEventCodePasted(clipboard.getText()?.text) },
         onSubmit = viewModel::submit,
+        onJoinPracticeEvent = viewModel::joinPracticeEvent,
         onBack = onBack,
         onOpenBluetoothSettings = onOpenBluetoothSettings,
     )
@@ -278,10 +282,7 @@ fun ManualEventCodeScreen(
  * as a function of [state], and [ManualEventCodeScreen] is only the
  * collector above it.
  *
- * This screen is reached from Account, not from Event Join — since beid#350
- * the Event Join surface offers nearby-event cards rather than a code field,
- * and beid#363 removed the second copy of that field the scenario path used
- * to draw.
+ * Now and the refusal screen both open this form.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -290,6 +291,7 @@ fun ManualEventCodeContent(
     onEventCodeChanged: (String) -> Unit,
     onPasteEventCode: () -> Unit = {},
     onSubmit: () -> Unit,
+    onJoinPracticeEvent: () -> Unit = {},
     onBack: () -> Unit = {},
     onOpenBluetoothSettings: () -> Unit = {},
 ) {
@@ -316,6 +318,8 @@ fun ManualEventCodeContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
                 .padding(horizontal = BeidSpacing.pageMargin)
                 .padding(top = BeidSpacing.l, bottom = BeidSpacing.l)
                 .verticalScroll(rememberScrollState()),
@@ -384,8 +388,24 @@ fun ManualEventCodeContent(
                 onClick = onPasteEventCode,
                 modifier = Modifier.testTag(EventJoinScreenTestTags.PASTE_BUTTON),
             )
+            val canJoin = !state.asksToSendBeforeJoin && state.sessionState.isAtRest()
+            if (state.offersPracticeEvent) {
+                Text(
+                    stringResource(R.string.event_code_suggestion_explanation),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = BeidTheme.colors.textSecondary,
+                )
+                BeidSecondaryButton(
+                    text = stringResource(R.string.event_code_suggestion_join),
+                    contentColor = BeidTheme.colors.textPrimary,
+                    borderColor = BeidTheme.colors.textSecondary,
+                    enabled = canJoin,
+                    onClick = onJoinPracticeEvent,
+                )
+            }
             BeidPrimaryButton(
                 text = stringResource(R.string.event_join_button),
+                enabled = canJoin,
                 containerColor = BeidTheme.colors.actionPrimary,
                 contentColor = BeidTheme.colors.labelOnActionPrimary,
                 onClick = onSubmit,
@@ -408,9 +428,12 @@ fun ManualEventCodeRoute(
     session: EventJoinSession,
     onBack: () -> Unit = {},
     onJoined: () -> Unit = {},
+    loadSuggestedEvents: (suspend () -> SuggestedEvents)? = null,
     onOpenBluetoothSettings: () -> Unit = {},
 ) {
-    val viewModel: EventJoinViewModel = viewModel(factory = EventJoinViewModel.Factory(session))
+    val viewModel: EventJoinViewModel = viewModel(
+        factory = EventJoinViewModel.Factory(session, loadSuggestedEvents = loadSuggestedEvents),
+    )
     val currentOnJoined by rememberUpdatedState(onJoined)
     LaunchedEffect(session) {
         if (session.state.value !is EventJoinUiState.Sensing) {

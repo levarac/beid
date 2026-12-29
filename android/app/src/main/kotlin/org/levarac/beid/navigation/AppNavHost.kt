@@ -46,6 +46,7 @@ import org.levarac.beid.sensing.LocalHomeBluetoothStatus
 import org.levarac.beid.sensing.bluetoothRouteFor
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
+import org.levarac.beid.shared.event.SuggestedEvents
 import org.levarac.beid.ui.screens.AboutSensingRoute
 import org.levarac.beid.ui.screens.AccountRoute
 import org.levarac.beid.ui.screens.BluetoothDeniedScreen
@@ -88,6 +89,8 @@ fun AppNavHost(
     proofRecordStore: ProofRecordStore,
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore? = null,
     sigilPresenceStore: SigilPresenceStore? = null,
+    /** Only the real app supplies a network reader. Tests can supply a fixture or omit it. */
+    loadSuggestedEvents: (suspend () -> SuggestedEvents)? = null,
     /** The clock check of Home and Sensing details. Tests pass one that needs no network. */
     clockPreflight: @Composable () -> ClockPreflightController = { rememberOperatorClockPreflight() },
 ) {
@@ -309,6 +312,7 @@ fun AppNavHost(
                     session,
                     onBack = { navController.popBackStack() },
                     onJoined = openSensingDetailsFromCodeEntry,
+                    loadSuggestedEvents = loadSuggestedEvents,
                     onOpenBluetoothSettings = openBluetoothSettings,
                 )
             }
@@ -318,6 +322,7 @@ fun AppNavHost(
                     session,
                     onBack = { navController.popBackStack() },
                     onJoined = openSensingDetailsFromCodeEntry,
+                    loadSuggestedEvents = loadSuggestedEvents,
                     onOpenBluetoothSettings = openBluetoothSettings,
                 )
             }

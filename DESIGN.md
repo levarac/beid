@@ -2472,9 +2472,10 @@ recover sensing that fails after the join. Agents MUST NOT
 improvise these surfaces. Design them against this contract. The event-code
 rescue path uses the Recovery register in §3.
 
-**Suggested event on the code entry screen (iOS, beid#1258).** While a
-published public event is running, `EventCodeEntryView` shows one short
-explanation and one secondary button below the field and its note or error.
+**Suggested event on the code entry screen (iOS and Android).** While a
+published public event is running, `EventCodeEntryView` on iOS and
+`ManualEventCodeScreen` on Android show a short explanation and a secondary
+button, “Join a practice event”, below the field and its note or error.
 The explanation says that two or more devices are needed and that the button
 is tapped on each one. The explanation and the button stand below the field
 so that the field does not move when they appear while someone types, and
@@ -2485,29 +2486,22 @@ Without a running event, a network or a readable list, the screen shows
 nothing: no placeholder, progress or error. The screen reads the list once
 each time it opens from Now or from the Sensing screen, and never during
 onboarding. `SuggestedEvents` in `shared/` decides which event is suggested.
-On these two routes the keyboard waits up to one second for the list. It
+
+On iOS the keyboard waits up to one second for the list. It
 opens by itself if no event is running or if the wait ends first, and stays
 closed if a running event arrives in time, because it would cover the button
 on a small iPhone. A tap on the field opens it at once. An event that
 arrives later does not close it.
-Android does not show this yet.
 
-> **Platform scope — #23, verified facts only (see the decision doc for
-> the full treatment):** Android already has its own manual event-code
-> screen, `ManualEventCodeScreen`/`ManualEventCodeRoute`
-> (`ui/screens/EventJoinScreen.kt`), reached only from `AccountScreen`'s
-> "Enter event code" button (`account_manual_event_code_button`,
-> `Screen.ManualEventCode` route) — **not** from onboarding, and **not**
-> from the scan-flow/recovery path this paragraph reserves. It is
-> currently the closest Android analogue to iOS's `EventCodeEntryView`
-> role (a manual-entry fallback reached outside the main sensing flow),
-> and it sits at a similar naming/role distance from this paragraph's
-> reserved rescue-path surface that `EventCodeEntryView` itself does on
-> iOS — which is exactly what #23 warns must not be assumed reusable
-> without checking fit. This document does not conclude what the eventual
-> Android rescue-path screen should reuse or avoid, or which platform's
-> shape any future convergence follows; see
-> `docs/decisions/issue-339-design-md-android-scope.md`.
+On Android, Now and “Enter event code instead” after a refused join open
+the same form. The keyboard opens on demand. The explanation and button
+follow “Paste code” and scroll with “Join event” at large text sizes.
+A late answer leaves the field and its contents in place. Rotating the
+phone keeps the same read. Leaving the form cancels a pending read.
+
+> **Platform scope — #23:** Neither platform uses this form to recover
+> sensing after a join. Any future rescue path needs its own design review.
+> See `docs/decisions/issue-339-design-md-android-scope.md`.
 
 **Screen-specification items not in 1.1.** The 1.1 screen specification
 draws the items below and the 1.1 app does not build them (maintainer
