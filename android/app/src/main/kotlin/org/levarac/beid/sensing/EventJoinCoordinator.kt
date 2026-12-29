@@ -188,7 +188,7 @@ class EventJoinCoordinator internal constructor(
     private val openingClock: () -> Long = { System.nanoTime() / 1_000_000 },
     openingStill: () -> Boolean = { false },
     firstRingsStore: FirstRingsStore? = ledgerFilesDir?.let(::FirstRingsStore),
-    pictureDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    pictureDispatcher: CoroutineDispatcher = checkpointDispatcher,
 ) : EventJoinSession {
     override val opening = SensingOpening(coroutineScope, openingClock, firstRingsStore, openingStill, pictureDispatcher)
 
