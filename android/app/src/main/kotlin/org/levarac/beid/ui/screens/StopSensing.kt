@@ -42,25 +42,25 @@ internal object StopSensingTestTags {
  * and keeps clear of the system bars itself.
  */
 @Composable
-internal fun StopSensingBar(onStop: () -> Unit) {
+internal fun StopSensingBar(onStop: () -> Unit, dark: Boolean = false, onKeep: (() -> Unit)? = null) {
     Box(
         Modifier
             .fillMaxWidth()
-            .background(BeidTheme.colors.surfaceCanvas)
+            .background(if (dark) BeidTheme.colors.actionPrimary else BeidTheme.colors.surfaceCanvas)
             .windowInsetsPadding(
                 ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
             ),
         contentAlignment = Alignment.Center,
     ) {
         BeidPrimaryButton(
-            text = stringResource(R.string.sensing_stop_action),
-            containerColor = BeidTheme.colors.actionPrimary,
-            contentColor = BeidTheme.colors.labelOnActionPrimary,
-            onClick = onStop,
+            text = stringResource(if (onKeep == null) R.string.sensing_stop_action else R.string.sensing_arrival_done),
+            containerColor = if (dark) BeidTheme.colors.actionInverse else BeidTheme.colors.actionPrimary,
+            contentColor = if (dark) BeidTheme.colors.labelOnActionInverse else BeidTheme.colors.labelOnActionPrimary,
+            onClick = onKeep ?: onStop,
             modifier = Modifier
                 .widthIn(max = STATE_CONTENT_MAX_WIDTH)
                 .padding(horizontal = BeidSpacing.pageMargin, vertical = BeidSpacing.s)
-                .testTag(StopSensingTestTags.BUTTON),
+                .testTag(if (onKeep == null) StopSensingTestTags.BUTTON else "scan.arrival.done"),
         )
     }
 }

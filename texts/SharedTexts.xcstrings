@@ -133,6 +133,30 @@
         }
       }
     },
+    "home_record_saved_accessibility" : {
+      "comment" : "Spoken saved status while sensing continues.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record saved. Still sensing. Keep beid open to keep adding nearby devices."
+          }
+        }
+      }
+    },
+    "home_record_saved_body" : {
+      "comment" : "Now after the opening, while Bluetooth is on.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Still sensing. Keep beid open to keep adding nearby devices."
+          }
+        }
+      }
+    },
     "now_state_also_nearby" : {
       "comment" : "Label in capitals on the Now tab above every nearby event after the first.",
       "extractionState" : "manual",
@@ -841,6 +865,30 @@
         }
       }
     },
+    "record_opening_history" : {
+      "comment" : "The Record's pattern of signing windows, separate from First moments.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History"
+          }
+        }
+      }
+    },
+    "record_opening_title" : {
+      "comment" : "Caption and accessible name of the local picture from the beginning of a session.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First moments"
+          }
+        }
+      }
+    },
     "records_home_empty" : {
       "comment" : "Explanation on the Records screen when there are no saved records yet.",
       "extractionState" : "manual",
@@ -1245,6 +1293,90 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Send observations?"
+          }
+        }
+      }
+    },
+    "sensing_arrival_created_body" : {
+      "comment" : "Sensing continues after a Record is created.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adding devices nearby."
+          }
+        }
+      }
+    },
+    "sensing_arrival_created_title" : {
+      "comment" : "The first Record write succeeded.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record created"
+          }
+        }
+      }
+    },
+    "sensing_arrival_done" : {
+      "comment" : "Return to Now without stopping sensing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep sensing"
+          }
+        }
+      }
+    },
+    "sensing_arrival_finished_body" : {
+      "comment" : "The opening has finished but sensing continues.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You don't need to watch the screen. Keep beid open to keep adding nearby devices."
+          }
+        }
+      }
+    },
+    "sensing_arrival_looking_title" : {
+      "comment" : "Opening before a nearby device is heard.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Looking for nearby devices"
+          }
+        }
+      }
+    },
+    "sensing_arrival_nobody_body" : {
+      "comment" : "Why the opening is still waiting.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You need another device nearby that has joined this event. Sensing continues."
+          }
+        }
+      }
+    },
+    "sensing_arrival_nobody_title" : {
+      "comment" : "Opening after a minute without a Record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No devices nearby yet"
           }
         }
       }

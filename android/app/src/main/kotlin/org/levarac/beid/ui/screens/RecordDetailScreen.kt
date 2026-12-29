@@ -22,10 +22,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.util.UUID
 import org.levarac.beid.R
+import org.levarac.beid.sensing.SensingOpening
+import org.levarac.beid.shared.sensing.ArrivalFrame
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SessionAggregateSnapshotStore
@@ -95,10 +99,11 @@ fun RecordDetailScreen(
     aggregate: org.levarac.beid.shared.aggregation.SessionAggregate? = null,
     /** beid#722: the record's stored Sigil input; `null` keeps the neutral ring. Read-only. */
     sigilInput: SigilInput? = null,
+    picture: ArrivalFrame? = null,
 ) {
     BeidScreen(modifier = Modifier.verticalScroll(rememberScrollState())) {
-        // iOS ItemDetailView (integration/ios-1.1.1): `.proofDetail`, a device record, centred above the title.
-        RecordSigilSlot(
+        if (picture != null) FirstMoments(picture)
+        else RecordSigilSlot(
             input = sigilInput,
             placement = RecordSigilPlacement.ProofDetail,
             modifier = Modifier
@@ -130,6 +135,16 @@ fun RecordDetailScreen(
             )
         }
 
+        if (picture != null && sigilInput != null) {
+            Text(stringResource(R.string.record_opening_history), Modifier.semantics { heading() },
+                style = BeidFont.Library.title17.textStyle, color = BeidTheme.colors.textPrimary)
+            RecordSigilSlot(
+                input = sigilInput,
+                placement = RecordSigilPlacement.RecordsGrid,
+                modifier = Modifier.align(Alignment.CenterHorizontally).testTag(RecordDetailScreenTestTags.SIGIL),
+                isDeviceRecord = true,
+            )
+        }
         BeidPanel {
             BeidMetricRow(
                 label = pluralText(R.plurals.record_devices_heard_label, record.peersVerified),
@@ -238,6 +253,7 @@ fun RecordDetailRoute(
     recordId: UUID,
     onRecordNotFound: () -> Unit,
     sigilPresenceStore: SigilPresenceStore? = null,
+    opening: SensingOpening? = null,
 ) {
     val viewModel: RecordDetailViewModel = viewModel(
         factory = RecordDetailViewModel.Factory(proofRecordStore, recordId, sessionAggregateSnapshotStore),
@@ -248,6 +264,7 @@ fun RecordDetailRoute(
     if (currentRecord != null) {
         RecordDetailScreen(
             record = currentRecord,
+            picture = firstMomentsFor(opening, currentRecord.id),
             aggregate = aggregate,
             sigilInput = sigilPresenceStore?.sigilInput(recordId),
         )

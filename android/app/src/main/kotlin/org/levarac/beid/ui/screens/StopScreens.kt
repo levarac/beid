@@ -34,6 +34,7 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.withContext
 import org.levarac.beid.R
+import org.levarac.beid.shared.sensing.ArrivalFrame
 import org.levarac.beid.sensing.BARNARD_ENGINE_ENIN_SECONDS
 import org.levarac.beid.sensing.ScanStopResult
 import org.levarac.beid.sensing.SealedSession
@@ -62,7 +63,7 @@ import org.levarac.beid.ui.theme.BeidTheme
  * Record's stored Sigil; `null` draws the neutral ring.
  */
 @Composable
-internal fun RecordSavedScreen(result: ScanStopResult.Sealed, sigilInput: SigilInput?, modifier: Modifier = Modifier) {
+internal fun RecordSavedScreen(result: ScanStopResult.Sealed, sigilInput: SigilInput?, modifier: Modifier = Modifier, picture: ArrivalFrame? = null) {
     val session = result.session
     val colors = BeidTheme.colors
     val locale = LocalConfiguration.current.locales[0]
@@ -96,7 +97,8 @@ internal fun RecordSavedScreen(result: ScanStopResult.Sealed, sigilInput: SigilI
                 color = colors.textSecondaryOnInk,
                 modifier = Modifier.padding(top = BeidSpacing.s),
             )
-            BoxWithConstraints(
+            if (picture != null) FirstMoments(picture, onInk = true)
+            else BoxWithConstraints(
                 Modifier.fillMaxWidth().padding(top = BeidSpacing.xl, bottom = BeidSpacing.l),
                 contentAlignment = Alignment.Center,
             ) {

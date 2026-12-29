@@ -41,6 +41,7 @@ import org.levarac.beid.shared.sensing.RecordingPeriod
 import org.levarac.beid.shared.sensing.DetectionSpan
 import org.levarac.beid.persistence.BindingRecord
 import org.levarac.beid.persistence.BindingRecordStore
+import org.levarac.beid.persistence.FirstRingsStore
 import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SelfProofRecord
@@ -184,10 +185,18 @@ class EventJoinCoordinator internal constructor(
     /** Read by MainActivity to hand the Records screens the same store (beid#722 wiring). */
     internal val sigilPresenceStore: SigilPresenceStore? = null,
     private val sigilPresenceTokenSource: SigilPresenceTokenSource = SecureRandomSigilPresenceTokenSource(),
+    private val openingClock: () -> Long = { System.nanoTime() / 1_000_000 },
+    openingStill: () -> Boolean = { false },
+    firstRingsStore: FirstRingsStore? = ledgerFilesDir?.let(::FirstRingsStore),
+    pictureDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : EventJoinSession {
+    override val opening = SensingOpening(coroutineScope, openingClock, firstRingsStore, openingStill, pictureDispatcher)
+
     constructor(context: Context) : this(
         engine = BarnardEventJoinEngine(context),
         nowEpochMillis = System::currentTimeMillis,
+        openingClock = android.os.SystemClock::elapsedRealtime,
+        openingStill = { !android.animation.ValueAnimator.areAnimatorsEnabled() },
         coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         registryClient = RegistryDependencies.createClient(),
         sensingCryptography = BarnardSensingCryptography(context.applicationContext),
@@ -941,6 +950,7 @@ class EventJoinCoordinator internal constructor(
             context.eventIdHex, context.definitionValidFromEpochSeconds, context.definitionValidUntilEpochSeconds,
         ).extending(context.eventIdHex, context.definitionValidFromEpochSeconds,
             recordingUntil ?: context.definitionValidUntilEpochSeconds)
+        val admittedAt = openingClock()
         admission = Admission(period, nowEpochMillis())
         windowObservationRuntime?.beginEvent(context.joinCode)
         engine.joinAndStart(context)
@@ -961,6 +971,7 @@ class EventJoinCoordinator internal constructor(
         startParticipantRelay()
         republishRelayGateState(joinedEventIdHex = context.eventIdHex)
         startSensing(
+            admittedAt,
             ScanEventSession(
                 eventCode = context.joinCode,
                 eventName = context.eventName,
@@ -1009,6 +1020,7 @@ class EventJoinCoordinator internal constructor(
     }
 
     internal fun reconcileRecordingPeriod(onResume: Boolean = true) {
+        if (onResume) opening.refresh()
         val owner = admission ?: return
         owner.wake?.cancel()
         val now = nowEpochMillis()
@@ -1057,8 +1069,9 @@ class EventJoinCoordinator internal constructor(
         synchronized(owner) { owner.stopped = true }
     }
 
-    private fun startSensing(session: ScanEventSession) {
+    private fun startSensing(admittedAt: Long, session: ScanEventSession) {
         resetSessionState()
+        opening.join(admittedAt)
         scanEventSession = session
         scanPhase = applyStartSensing()
         _state.value = EventJoinUiState.Sensing(scanPhase)
@@ -1186,6 +1199,7 @@ class EventJoinCoordinator internal constructor(
         // already does.
         if (_state.value !is EventJoinUiState.Sensing) return
 
+        val heardAt = openingClock()
         val second = observedAtMillis / 1000.0
         val previousSpan = detectionSpan
         val span = previousSpan?.including(second) ?: DetectionSpan(second, second)
@@ -1205,7 +1219,10 @@ class EventJoinCoordinator internal constructor(
         sigilPresence.topUpTokens()
         // Display-only liveness (iOS recordDeviceIdentity -> rememberDetectedDevice):
         // a sibling of the counting above, read by nothing that records.
-        normalizedDisplayIdOrNull(detectedDisplayId)?.let { radarLastHeard.remember(it, observedAtMillis) }
+        normalizedDisplayIdOrNull(detectedDisplayId)?.let {
+            radarLastHeard.remember(it, observedAtMillis)
+            opening.hear(it, heardAt)
+        }
         publishRadarPeers()
         val aggregateSnapshot = aggregationRuntime.snapshotAggregate()
         _scanSessionMetrics.value = { ScanSessionMetrics(aggregateSnapshot()) }
@@ -1233,6 +1250,7 @@ class EventJoinCoordinator internal constructor(
             firstSightingAt = firstSightingAt,
             recordIsStored = activeProofId?.let(::hasStoredProof) ?: false,
         )
+        activeProofId?.let { opening.record(it, _liveRecordStatus.value.recordIsStored) }
         // The proof identity and range can change even when the aggregate is full.
         val checkpointChanged = observationAccepted || previousProofId != activeProofId ||
             previousSpan == null || previousSpan.first != span.first || previousSpan.last != span.last ||
@@ -1360,6 +1378,7 @@ class EventJoinCoordinator internal constructor(
         joinVerificationOwner = null
         windowAccumulator?.close()
         finalizeSelfProofIfNeeded()
+        attemptedRecordId?.takeIf(::hasStoredProof)?.let(opening::stop)
         engine.leaveEvent()
         stopParticipantRelay()
         discoveryOnlyScanOwned = false
@@ -1667,7 +1686,10 @@ class EventJoinCoordinator internal constructor(
         // iOS order: after the phase gate and normalization, before usability,
         // so an unusable sample still counts as heard. Detected peers only;
         // not republished (see [radarLastHeard]).
-        if (nodeId in accounting.detectedDisplayIds) radarLastHeard.remember(nodeId, timestampMillis)
+        if (nodeId in accounting.detectedDisplayIds) {
+            radarLastHeard.remember(nodeId, timestampMillis)
+            opening.hear(nodeId, openingClock())
+        }
         if (rssi >= BeidConfig.nodeSignalUsableUpperBoundDbm) return
 
         val sample = rssi.toDouble()
@@ -1694,6 +1716,7 @@ class EventJoinCoordinator internal constructor(
     }
 
     private fun resetSessionState() {
+        opening.reset()
         firstSightingAt = null
         detectionSpan = null
         _scanSessionMetrics.value = { ScanSessionMetrics() }
@@ -2054,7 +2077,10 @@ class EventJoinCoordinator internal constructor(
         bluetoothPermissionResultHandler = null
         undeliveredBluetoothPermissionResult = null
         joinVerificationOwner = null
-        if (!pendingExpiry) finalizeSelfProofIfNeeded()
+        if (!pendingExpiry) {
+            finalizeSelfProofIfNeeded()
+            activeProofId?.takeIf(::hasStoredProof)?.let(opening::stop)
+        }
         sessionCheckpointWriter?.close()
         stopParticipantRelay()
         discoveryOnlyScanOwned = false

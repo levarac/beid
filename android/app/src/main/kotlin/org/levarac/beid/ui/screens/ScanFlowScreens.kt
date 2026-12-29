@@ -46,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.levarac.beid.R
+import org.levarac.beid.shared.sensing.ArrivalFrame
 import org.levarac.beid.navigation.LocalOpenAboutSensing
 import org.levarac.beid.sensing.BARNARD_ENGINE_ENIN_SECONDS
 import org.levarac.beid.sensing.EventJoinUiState
@@ -88,6 +89,7 @@ import org.levarac.beid.ui.theme.BeidTheme
 fun ScanFlowScreen(
     phase: ScanPhase,
     liveSession: LiveSession,
+    picture: ArrivalFrame? = null,
     showSimulateSignalLost: Boolean = false,
     onSimulateSignalLost: () -> Unit,
     onResumeSensing: () -> Unit,
@@ -117,7 +119,8 @@ fun ScanFlowScreen(
         BeidLiveSessionPanel(Modifier.testTag(ScanPanelTestTags.PANEL)) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BeidSpacing.m)) {
                 PanelHeader(isSignalLost = phase is ScanPhase.SignalLost, event, firstSightingAt)
-                SessionRadar(radarPeers, radarPeerLastHeardAtMillis, nowMillis, aggregate?.windowCount ?: 0)
+                if (picture != null) FirstMoments(picture, onInk = true)
+                else SessionRadar(radarPeers, radarPeerLastHeardAtMillis, nowMillis, aggregate?.windowCount ?: 0)
                 if (event == null) {
                     PanelCaption(R.string.scan_panel_waiting, Modifier.testTag(ScanPanelTestTags.WAITING_CAPTION))
                 }
