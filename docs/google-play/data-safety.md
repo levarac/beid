@@ -1,36 +1,24 @@
 # Google Play Data safety — Ken 承認用の回答案
 
-**1.1.0 の回答はオーナー承認済み（2026-12-29）。Play Console への入力はこれから。** 対象は Android `org.levarac.beid`。
-下の「[1.1.0 で入力する回答](#110-で入力する回答)」が入力する値で、それ以外の節は判断の経緯と根拠である。
+**The answers for 1.1.0 are approved; see [Answers for Android 1.1.0](#answers-for-android-110). The other sections record how they were reached.** 対象は Android `org.levarac.beid`。
 [Issue #689（送信 ON とストア申告の整合）](https://github.com/thegreeting/beid/issues/689) の準備資料。
 iOS の回答をそのまま転記しない。beid の固定 snapshot は
 `45c39e698722883e930b36f45a3955929f601048`、確認日は 2026-09-26 UTC。
 upstream freshness・operator の配備状態・実機送信の限界は
 [App Privacy 案の調査対象](../app-store/privacy-labels.md#調査対象と限界) を参照。
 
-## 1.1.0 で入力する回答
+## Answers for Android 1.1.0
 
-Play Console には 2026-09-26 に入力済みの回答がある。オーナーは 2026-12-29 に、それを基にして観測の任意性だけを変えると決めた。
-下の表の「保留」より、この節と Console の値が優先する。
+Play Console already holds answers entered on 2026-09-26. The owner decided to keep them and change only whether the observation data is optional. This section and the Console values take precedence over the "保留" entries in the tables below.
 
-- 収集・共有するデータの種類（9/26 の入力のまま）: Personal info → User IDs、Location → Approximate location、
-  App activity → Other actions、Device or other IDs。Approximate location は Collected のみ、他の 3 種類は Collected + Shared。
-  ephemeral は No。目的は App functionality（User IDs、Other actions、Device or other IDs の収集目的には Fraud prevention, security, and compliance も付く）。
-- 4 種類とも **Optional（Users can choose whether this data is collected）** に変える（2026-12-29）。
-  同意画面が入った 1.1.0 は「Allow sending」の後だけ観測を送る（[送信の許可と Optional](#送信の許可と-optional)）。
-- 2.2 全データの転送暗号化は **Yes**（9/26 の入力のまま。オーナー判断 2026-12-29）。
-- データ削除を依頼する手段は **Yes**、URL は https://levarac.org/privacy#retention（9/26 の入力のまま）。
-  公開ポリシーは hi@levarac.org への削除依頼を案内している。アカウントは作れない。
-- Personal info → Other info、Financial info、Contacts、Diagnostics、In-app search history は申告しない。
-  wallet 関連は 1.1.0 では申告しない。1.1.0 は wallet の接続を作らず、画面にも出さない（#1309）。
-  MetaMask の activity と package queries も manifest から外した。SDK の依存とコードは 2.0 のために残るが、
-  起動されないので通信もしない。2.0 で wallet を戻すときに見直す。
-- privacy policy は https://levarac.org/privacy のまま提出する。本文は iOS を前提にした箇所がある
-  （送信の設定、Keychain、MetaMask）。Android 向けの追記は levarac.org 側で後で行う（オーナー判断 2026-12-29）。
+- Declared types, unchanged: Personal info → User IDs, Location → Approximate location, App activity → Other actions, and Device or other IDs. Approximate location is Collected only; the other three are Collected and Shared. None is processed ephemerally. The purpose is App functionality; collection of User IDs, Other actions and Device or other IDs also lists Fraud prevention, security, and compliance.
+- All four types become **Optional** ("Users can choose whether this data is collected"). Version 1.1.0 sends observations only after "Allow sending" ([Permission to send, and Optional](#permission-to-send-and-optional)).
+- Encryption in transit: **Yes**, unchanged.
+- Data deletion: **Yes**, unchanged, with https://levarac.org/privacy#retention. The public policy points deletion requests to hi@levarac.org. The app has no accounts.
+- Not declared: Personal info → Other info, Financial info, Contacts, Diagnostics, In-app search history, and wallet data. Version 1.1.0 neither creates the wallet connection nor shows it (#1309), and its manifest no longer contains the MetaMask activity or package queries. The SDK dependency and code stay for 2.0 but never start, so they send nothing. Revisit this when the wallet returns.
+- Privacy policy: https://levarac.org/privacy, unchanged for this submission. Parts of it describe iOS only (the sending setting, the Keychain, MetaMask); an Android addition follows on the levarac.org side.
 
-前提: 許可を求めずに観測を送る版が Google Play で配布中でないこと。2026-12-29 に Console で確かめた時点で、
-オープンテスト（1000000103、0.1.0）とクローズドテストは非アクティブ、内部テストは 1000000091（0.1.0）で、
-1.1.0 の内部テストへのアップロードで置き換わる。
+Condition: no version that sends observations without asking may be distributed on Google Play. On 2026-12-29 the Console showed open testing (1000000103, 0.1.0) and closed testing as inactive, and internal testing on 1000000091 (0.1.0), which the 1.1.0 upload replaces.
 
 ## 承認リスト — 値と根拠
 
@@ -41,7 +29,7 @@ Play Console には 2026-09-26 に入力済みの回答がある。オーナー�
 | --- | --- | --- |
 | 収集・共有の有無 | **Yes** | 「Allow sending」の後の観測の POST と保存（[B2](../app-store/privacy-labels.md#b2)、[B4](../app-store/privacy-labels.md#b4)、[O1](../app-store/privacy-labels.md#o1)） |
 | 観測の種類 | **Personal info → User IDs** と **App activity → Other actions** を選択する案 | 仮名の参加者鍵・commitment とイベント参加履歴／近接観測（[B3](../app-store/privacy-labels.md#b3)） |
-| 観測の扱い | **Collected + Shared / ephemeral: No / Optional / App functionality** | 「Allow sending」の後だけ送信し、Account で止められる（[送信の許可と Optional](#送信の許可と-optional)）。無期限保持・公開 bundle 経路。共有目的も App functionality（[B2](../app-store/privacy-labels.md#b2)、[O1](../app-store/privacy-labels.md#o1)、[O2](../app-store/privacy-labels.md#o2)） |
+| 観測の扱い | **Collected + Shared / ephemeral: No / Optional / App functionality** | 「Allow sending」の後だけ送信し、Account で止められる（[Permission to send, and Optional](#permission-to-send-and-optional)）。無期限保持・公開 bundle 経路。共有目的も App functionality（[B2](../app-store/privacy-labels.md#b2)、[O1](../app-store/privacy-labels.md#o1)、[O2](../app-store/privacy-labels.md#o2)） |
 | Location | **Approximate location を選択（Precise location は選択しない）** | オーナー判断（2026-09-27）。観測と同じ扱い（Collected + Shared / ephemeral: No / Optional / App functionality）で申告する（B3）。Optional はオーナー判断（2026-12-29） |
 | 全データの転送暗号化 | **Yes（9/26 の Console 入力のまま、オーナー判断（2026-12-29））**。観測 HTTPS は確認済み | SDK／wallet relay／BLE を含めた全経路の保証は未確認（[B4](../app-store/privacy-labels.md#b4)、[W1–W3](../app-store/privacy-labels.md#w1)） |
 | アカウント作成 | **My app does not allow users to create an account** を提案 | 下記 2a。wallet binding とサーバーアカウント作成を混同しない |
@@ -59,20 +47,14 @@ history として残す。詳細は下の「独立チェックの指摘」4. と
 配備差分、service-provider 例外、利用者が意図して行う共有の例外が適用できる証拠が揃った場合だけ、
 該当種類の Shared を再検討する。仮名を完全匿名として例外扱いしない。
 
-### 送信の許可と Optional
+### Permission to send, and Optional
 
-User IDs、Other actions、Approximate location を Required から Optional に変えた（オーナー判断（2026-12-29））。
-同意画面が入った版だけを対象とする。
+User IDs, Other actions, Approximate location and Device or other IDs are Optional rather than Required. This holds only for versions with the permission screen.
 
-- アプリは観測を送る前に「Allow sending」か「Not now」を選んでもらい、「Allow sending」の後だけ送信する。
-  許可は Account のスイッチで取り消せる。参加、記録、Records は許可が無くても使える。
-- Google の [Data safety 記入手順](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)
-  は、Optional を "includes the ability to opt into or opt out of data collection" と説明する。
-- 回答は Google Play で配布中の全版をまとめたものになる。同じページに "If any version of your app
-  requires the collection of certain data, you must declare its collection as required for the Data
-  safety section." とある。許可を求めずに観測を送る版が配布中なら、この案は使えない。
-- この許可が無くても行う通信は対象外である。イベントの検索、イベント定義の取得、chain の RPC、
-  時計の確認がこれに当たる。これらの通信で申告する種類が増えたら、任意性を別に判断する。
+- Before sending observations the app asks the person to choose "Allow sending" or "Not now", and sends only after "Allow sending". The switch in Account withdraws the permission. Joining, recording and Records work without it.
+- Google's [Data safety instructions](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en) describe Optional as "includes the ability to opt into or opt out of data collection".
+- The answers cover every version distributed on Google Play. The same page says "If any version of your app requires the collection of certain data, you must declare its collection as required for the Data safety section." Optional cannot be used while a version that sends observations without asking is distributed.
+- Traffic that happens without this permission is outside it: event lookup, fetching event definitions, chain RPC and the clock check. If that traffic ever adds a declared type, decide its optionality separately.
 
 ## 独立チェックの指摘（2026-09-26、承認前に反映すること）
 
