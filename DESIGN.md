@@ -626,13 +626,10 @@ Rules:
 >
 > **Flat 2b (2026-09-22; Android 2026-11-18):** the Flat 2b palette below
 > bound iOS first (owner: iOS first); Android has carried it since
-> 2026-11-18 (§0). Two Android uses the #628 list did not settle were
+> 2026-11-18 (§0). An Android use the #628 list did not settle was
 > decided on 2026-11-18 (DECISIONS.md): the dot of `BeidStatusPill`'s
 > Android-only `Neutral` tone is `textPrimary`, with the meaning carried
-> by its label; and the two Canvas illustrations ported from the iOS SVGs
-> (`EncounterFieldPulseGlyph`, `ProofSealMarkGlyph`) draw in
-> `actionPrimary` (ink), not the old teal and violet those SVGs still
-> carry, until the radar and screen work replaces them.
+> by its label.
 
 **Flat 2b palette (owner decision 2026-09-22, beid#627,
 [D-627](docs/decisions/issue-627-flat-2b.md)).** Principles (spec §2):
@@ -2193,6 +2190,40 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   The right edge of the saved chart marks the last detection. Do not infer
   precise times from historical window indices or signature timestamps.
 
+  **[Android counterpart: the same button, question, texts and two screens
+  (`StopSensing.kt`, `StopScreens.kt`, `SensingDetailsRoute`). `stopRequest`
+  in `shared/` decides whether a Stop asks first; iOS still decides in
+  Swift, by the same rule. The question is a Material3 `AlertDialog` over
+  the unchanged page; Back and a tap outside mean `Cancel`. "Record saved"
+  and "Record not saved" replace the content of the page. Done or "Back to
+  Now", the arrow and system Back all finish the screen and return to Now.
+  When a result arrives after the person left the page, Now opens the page
+  again to show it. Differences from iOS: "Record saved" is one column of at
+  most 600dp on every width, because the side-by-side iPad layout (#894) is
+  not ported; the Sigil takes the width of the panel where that is less than
+  300dp; a session that ends with the event's period closes the page without
+  a screen, and the text “The event period has ended.” does not exist; and
+  there is no opening.]**
+
+  **[Android counterpart of "Can't join" (`CantJoinScreen.kt`): the same
+  heading, "Why", titles and `Enter event code instead` as iOS's
+  `SensingCantJoinView`. The heading is the verified name of the nearby
+  event, or "Can't join" for a join by code and for an event without one;
+  the code is never shown. Back from the code entry returns to this page.
+  Differences from iOS: the heading takes the width of the page, because
+  iOS's limit of 220 points breaks long words on Android; there are no event
+  identity rows and no storage states; and a join refused with
+  `PermissionDenied` shows "beid needs Bluetooth" with `Open Settings` and
+  no code entry. Now repeats only the message.
+
+  Two more reasons exist only on Android, and neither offers the code entry.
+  "Bluetooth is off" has `Open Settings`, which opens the Bluetooth settings;
+  it goes away when Bluetooth returns, and Now leaves it to its own block for
+  Bluetooth that is off. "This phone can't join events" is for a phone that
+  has the permissions and Bluetooth on but cannot send Bluetooth signals; it
+  has no button. The code entry shows the messages of these two reasons as
+  well. iOS ends such a join without a message.]**
+
   **Opening (iOS).** From the admitted join until Done, this screen shows the opening
   (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It
   has four stages in one view: "Looking for nearby devices"; "No devices
@@ -3082,9 +3113,9 @@ Acceptance criteria for every component and screen, not post-hoc QA:
 > **Flat 2b (2026-09-22; Android 2026-11-18):** single appearance bound
 > iOS first. Since 2026-11-18 Android has one appearance too:
 > `BeidAppTheme` has no dark scheme and does not read
-> `isSystemInDarkTheme()`, and the sensing stop confirmation is no longer
-> wrapped in a forced-dark theme — it draws its `ink` ground with the role
-> tokens iOS's `SensingStopConfirmView` uses.
+> `isSystemInDarkTheme()`. The question before a Stop is a Material3
+> `AlertDialog` in that same appearance. Every alert has a `surfaceCanvas`
+> container, which `beidMaterialColorScheme` sets.
 
 **Flat 2b: single appearance (owner decision 2026-09-22, beid#627,
 [D-627](docs/decisions/issue-627-flat-2b.md); implementation #632).**
@@ -3838,8 +3869,10 @@ Android follows this exception, except for these differences:
   not fit in one row.
 - "What we send" has no Android screen yet, so no state links to it.
 - "Sensing continues" waits for beid#975.
-- Android has no opening of a session (§11), so the Record row stays "RECORD
-  CREATED" and Now has no "Stop sensing" control (beid#1312).
+- Android has no opening of a session (§11), so the Record row on Now stays
+  "RECORD CREATED" with "Anything more adds to it.", and Now has no "Stop
+  sensing" control. Sensing details already say "RECORD SAVED" for the same
+  Record, so the two pages use different words until beid#1312.
 - Android has no signal that an event's period has ended, so no card says "This
   event is no longer available."
 

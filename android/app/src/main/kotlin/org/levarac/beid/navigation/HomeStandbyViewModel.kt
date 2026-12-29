@@ -206,6 +206,7 @@ class HomeStandbyViewModel(
 internal fun EventJoinUiState.isAtRest(): Boolean = when (this) {
     EventJoinUiState.Idle,
     EventJoinUiState.PermissionDenied,
+    is EventJoinUiState.BluetoothUnavailable,
     is EventJoinUiState.OwnerKeyUnavailable,
     is EventJoinUiState.JoinFailed,
     -> true

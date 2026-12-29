@@ -2,6 +2,7 @@ package org.levarac.beid.sensing
 
 import java.io.File
 import java.time.Instant
+import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -50,7 +51,7 @@ class EventJoinCoordinatorStopResultTest {
 
         coordinator.leaveEvent()
 
-        assertEquals(ScanStopResult.Sealed(recordId, EVENT_NAME), coordinator.scanStopResult.value)
+        assertSealed(recordId, coordinator)
         assertEquals(EventJoinUiState.Idle, coordinator.state.value)
     }
 
@@ -92,7 +93,63 @@ class EventJoinCoordinatorStopResultTest {
         coordinator.leaveEvent()
 
         assertFalse(records.records.single().hasSelfProof, "the save after signing must have failed")
-        assertEquals(ScanStopResult.Sealed(recordId, EVENT_NAME), coordinator.scanStopResult.value)
+        assertSealed(recordId, coordinator)
+    }
+
+    // MARK: - what a sealed result carries
+
+    /** Closing the session clears its counts, windows and times, so the result needs its own. */
+    @Test
+    fun aSealedResultKeepsTheNumbersAndTheWindowsOfTheSessionThatEnded() = runTest {
+        val engine = FakeEventJoinEngine()
+        val coordinator = joinedCoordinator(engine)
+        val joinedCode = assertNotNull(engine.getCurrentEventCode())
+        engine.emitDetection(100, "peer-a", "device-1", timestampMs = 1_800_000_010_000)
+        engine.emitDetection(100, "peer-b", "device-2", timestampMs = 1_800_000_020_000)
+        engine.emitDetection(102, "peer-c", "device-1", timestampMs = 1_800_000_630_000)
+
+        coordinator.leaveEvent()
+
+        val session = assertIs<ScanStopResult.Sealed>(coordinator.scanStopResult.value).session
+        assertEquals(joinedCode, session.eventCode)
+        assertEquals(2, session.detectedDeviceCount)
+        val aggregate = assertNotNull(session.evaluateMetrics().aggregate)
+        assertEquals(2, aggregate.windowCount)
+        assertEquals(100L to 2, aggregate.windowAt(0)?.let { it.windowIndex to it.peerCount })
+        assertEquals(102L to 1, aggregate.windowAt(1)?.let { it.windowIndex to it.peerCount })
+        assertNull(coordinator.scanSessionMetrics.value().aggregate, "the live values are gone")
+    }
+
+    /** The range is by radio time. The live clock starts when the first detection is delivered. */
+    @Test
+    fun aSealedResultCarriesTheFirstAndTheLastDetectionWhateverTheirOrder() = runTest {
+        val engine = FakeEventJoinEngine()
+        val coordinator = joinedCoordinator(engine)
+        engine.emitDetection(1, "peer-a", "device-1", timestampMs = 1_800_000_500_000)
+        engine.emitDetection(1, "peer-b", "device-2", timestampMs = 1_800_000_000_250)
+        engine.emitDetection(1, "peer-c", "device-3", timestampMs = 1_800_000_100_000)
+
+        coordinator.leaveEvent()
+
+        val session = assertIs<ScanStopResult.Sealed>(coordinator.scanStopResult.value).session
+        assertEquals(Instant.parse("2027-01-15T08:00:00.250Z"), session.firstDetectionAt)
+        assertEquals(Instant.parse("2027-01-15T08:08:20Z"), session.lastDetectionAt)
+    }
+
+    @Test
+    fun aLaterSessionDoesNotChangeWhatAnEarlierResultCarries() = runTest {
+        val engine = FakeEventJoinEngine()
+        val coordinator = joinedCoordinator(engine)
+        engine.detect(1)
+        coordinator.leaveEvent()
+        val earlier = assertIs<ScanStopResult.Sealed>(coordinator.scanStopResult.value).session
+
+        joinPromotedVectorEvent(coordinator, engine, nearbyRegistry)
+        engine.detect(7)
+        engine.detect(8)
+
+        assertEquals(1, earlier.detectedDeviceCount)
+        assertEquals(1, earlier.evaluateMetrics().aggregate?.windowCount)
     }
 
     // MARK: - a Stop with no Record due
@@ -169,6 +226,15 @@ class EventJoinCoordinatorStopResultTest {
     }
 
     @Test
+    fun leavingAfterAJoinWithoutBluetoothSetsNoResult() = runTest {
+        val refused = coordinator(FakeEventJoinEngine(FakeEventJoinEngine.CANNOT_ADVERTISE).apply { isBluetoothOn = false })
+        refused.joinEvent("any-event")
+        assertEquals(BLUETOOTH_OFF, refused.state.value)
+        refused.leaveEvent()
+        assertNull(refused.scanStopResult.value)
+    }
+
+    @Test
     fun leavingWithoutAnOwnerKeySetsNoResult() = runTest {
         val engine = FakeEventJoinEngine()
         val withoutKey = joinedCoordinator(
@@ -211,7 +277,7 @@ class EventJoinCoordinatorStopResultTest {
         assertNull(coordinator.scanStopResult.value, "the session is still taking in queued detections")
         runCurrent()
 
-        assertEquals(ScanStopResult.Sealed(recordId, EVENT_NAME), coordinator.scanStopResult.value)
+        assertSealed(recordId, coordinator)
         assertEquals(listOf("result Sealed", "state Idle"), changes)
     }
 
@@ -229,7 +295,7 @@ class EventJoinCoordinatorStopResultTest {
         val recordId = assertNotNull(coordinator.currentProofId)
         runCurrent()
 
-        assertEquals(ScanStopResult.Sealed(recordId, EVENT_NAME), coordinator.scanStopResult.value)
+        assertSealed(recordId, coordinator)
         assertEquals(EventJoinUiState.Idle, coordinator.state.value)
     }
 
@@ -392,6 +458,12 @@ class EventJoinCoordinatorStopResultTest {
 
     // MARK: - helpers
 
+    private fun assertSealed(recordId: UUID, coordinator: EventJoinCoordinator) {
+        val sealed = assertIs<ScanStopResult.Sealed>(coordinator.scanStopResult.value)
+        assertEquals(recordId, sealed.recordId)
+        assertEquals(EVENT_NAME, sealed.eventName)
+    }
+
     /** Every later change of the two flows, in the order a collector on the main thread sees them. */
     private fun TestScope.recordChanges(coordinator: EventJoinCoordinator): List<String> {
         val changes = mutableListOf<String>()
@@ -460,9 +532,14 @@ class EventJoinCoordinatorStopResultTest {
         const val EVENT_NAME = "Barnard Relay Conformance Event 0123456789 abcdefghijklmno"
         /** The vector event is registered for less than another hour. */
         const val PAST_THE_PERIOD = 3_600_000L
+        val BLUETOOTH_OFF = EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)
         val FIRST_SIGHTING: Instant = Instant.parse("2027-01-15T08:00:00Z")
         val DENIED = BarnardPermissionResult.Granted(
-            FakeEventJoinEngine.GRANTED.status.copy(canScan = false, canAdvertise = false),
+            FakeEventJoinEngine.GRANTED.status.copy(
+                missingPermissions = listOf("android.permission.BLUETOOTH_SCAN"),
+                canScan = false,
+                canAdvertise = false,
+            ),
         )
     }
 }

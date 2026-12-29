@@ -74,7 +74,7 @@ import org.levarac.beid.ui.theme.BeidTheme
  * (`ios/Beid/Views/SensingView.swift`).
  *
  * It is part of the scrolling column of Sensing details ([SensingDetailsContent]);
- * the page's bar with Back and Close stays visible above it. Its children are
+ * the page's bar with Back stays visible above it and the Stop button below it. Its children are
  * measured with unbounded height, so nothing here may call `fillMaxSize`.
  *
  * One tick per second reads [LocalSessionRadarClock] once. The radar, the
@@ -122,7 +122,7 @@ fun ScanFlowScreen(
                     PanelCaption(R.string.scan_panel_waiting, Modifier.testTag(ScanPanelTestTags.WAITING_CAPTION))
                 }
                 if (recordCreated) {
-                    PanelCaption(R.string.scan_panel_record_created, Modifier.testTag(ScanPanelTestTags.RECORD_CREATED))
+                    PanelCaption(R.string.scan_panel_record_saved, Modifier.testTag(ScanPanelTestTags.RECORD_CREATED))
                 }
                 PanelMetrics(devicesHeard, elapsedSeconds(firstSightingAt, nowMillis))
                 SensingWindowBars(
@@ -381,11 +381,17 @@ private fun SessionRadar(
  * as an elapsed time of some hours on a narrow phone, keeps its size on one line
  * and takes the room from the other, which is iOS's rule for its large panel.
  * They stack when both do not fit, and at the large text sizes at which iOS
- * stacks them.
+ * stacks them. Without [elapsedSeconds] the devices stand alone.
  */
 @Composable
-private fun PanelMetrics(devicesHeard: Int, elapsedSeconds: Long) {
+internal fun PanelMetrics(devicesHeard: Int, elapsedSeconds: Long?) {
     val devices = devicesHeard.toString()
+    val devicesLabel = if (devicesHeard == 1) R.string.scan_panel_device_heard else R.string.scan_panel_devices_heard
+    if (elapsedSeconds == null) {
+        val tag = Modifier.testTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW)
+        PanelMetric(devices, devicesLabel, tag.fillMaxWidth())
+        return
+    }
     val elapsed = formatSessionElapsed(elapsedSeconds)
     val devicesTag = Modifier.testTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW)
     val elapsedTag = Modifier.testTag(ScanPanelTestTags.ELAPSED)
@@ -397,12 +403,12 @@ private fun PanelMetrics(devicesHeard: Int, elapsedSeconds: Long) {
         }
         if (LocalDensity.current.fontScale >= AccessibilityFontScale || numbersWidth + BeidSpacing.s > maxWidth) {
             Column(verticalArrangement = Arrangement.spacedBy(BeidSpacing.l)) {
-                PanelMetric(devices, R.string.scan_panel_devices_heard, devicesTag.fillMaxWidth())
+                PanelMetric(devices, devicesLabel, devicesTag.fillMaxWidth())
                 PanelMetric(elapsed, R.string.scan_panel_elapsed, elapsedTag.fillMaxWidth())
             }
         } else {
             Row(Modifier.fillMaxWidth()) {
-                PanelMetric(devices, R.string.scan_panel_devices_heard, devicesTag.weight(1f))
+                PanelMetric(devices, devicesLabel, devicesTag.weight(1f))
                 PanelMetric(elapsed, R.string.scan_panel_elapsed, elapsedTag.widthIn(min = half))
             }
         }

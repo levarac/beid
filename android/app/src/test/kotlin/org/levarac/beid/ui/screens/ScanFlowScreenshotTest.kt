@@ -77,7 +77,7 @@ class ScanFlowScreenshotTest {
     private fun live(since: String, stored: Boolean) =
         LiveSession(LiveRecordStatus(Instant.parse(since), recordIsStored = stored), metrics)
 
-    private fun capture(name: String, phase: ScanPhase, live: LiveSession, fontScale: Float) {
+    private fun capture(name: String, phase: ScanPhase, live: LiveSession, fontScale: Float, heard: List<SensingRadarPeerSignal> = peers) {
         lateinit var view: ComposeView
         compose.runOnUiThread {
             view = ComposeView(compose.activity)
@@ -98,7 +98,7 @@ class ScanFlowScreenshotTest {
                                 ),
                                 onOpenSettings = {},
                                 onSimulateSignalLost = {}, onResumeSensing = {},
-                                radarPeers = if (phase == ScanPhase.Sensing) emptyList() else peers,
+                                radarPeers = if (phase == ScanPhase.Sensing) emptyList() else heard,
                                 radarPeerLastHeardAtMillis = { now.toEpochMilli() },
                             )
                         }
@@ -150,6 +150,27 @@ class ScanFlowScreenshotTest {
     @Config(qualifiers = "+h1500dp")
     @Test fun aLongCodeAtLargeText() =
         capture("panel-long-code-2.0", ScanPhase.Recording(longCode, 14), live("2026-10-25T09:22:10Z", false), 2f)
+
+    private fun oneDevice(scale: Float) =
+        capture(
+            "panel-one-device-$scale",
+            ScanPhase.Recording(event, 1),
+            live("2026-10-25T10:07:30Z", true).copy(evaluateMetrics = oneDeviceMetrics),
+            scale,
+            heard = peers.takeLast(1),
+        )
+
+    private val oneDeviceMetrics: () -> ScanSessionMetrics = {
+        val input = createAggregationObservationInput()
+        for (ago in 5L downTo 0L) addAggregationObservation(input, now.epochSecond / 300 - ago, "peer-0", null, false)
+        ScanSessionMetrics(aggregate = aggregateObservationsForSession(input, windowsPerBand = 1))
+    }
+
+    @Config(qualifiers = "+w360dp-h800dp")
+    @Test fun aStoredRecordAndOneDevice() = oneDevice(1f)
+
+    @Config(qualifiers = "+w360dp-h1300dp")
+    @Test fun aStoredRecordAndOneDeviceAtLargeText() = oneDevice(2f)
 
     /** The narrowest phone, with twelve hours on the clock. */
     @Config(qualifiers = "+w320dp-h900dp")

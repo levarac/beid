@@ -67,6 +67,9 @@ internal interface EventJoinEngine {
 
     fun getState(): EventJoinEngineState
 
+    /** Whether the radio is on now, read from the system on every call. */
+    val isBluetoothOn: Boolean
+
     fun getCurrentEventCode(): String?
 
     fun openAppSettings()
@@ -87,6 +90,9 @@ internal interface EventJoinEngine {
 
 /** Radio lifetime is independent of its replaceable Activity permission host. */
 internal class BarnardEventJoinEngine(context: Context) : EventJoinEngine {
+    private val radio = BluetoothRadioMonitor(context.applicationContext)
+    override val isBluetoothOn: Boolean get() = radio.isOn
+
     private val engine = BarnardEngine(context.applicationContext).apply {
         // Preserve the direct Activity constructor used by the device-lab harness.
         if (context is Activity) setActivity(context)

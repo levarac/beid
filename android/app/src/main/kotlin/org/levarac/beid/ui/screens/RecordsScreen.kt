@@ -44,6 +44,7 @@ import org.levarac.beid.ui.designsystem.RecordSigilPlacement
 import org.levarac.beid.ui.designsystem.RecordSigilSlot
 import org.levarac.beid.ui.designsystem.BeidSecondaryButton
 import org.levarac.beid.ui.designsystem.BeidStatusPill
+import org.levarac.beid.ui.pluralText
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.levarac.beid.ui.theme.BeidSpacing
 import org.levarac.beid.ui.theme.BeidTheme
@@ -252,7 +253,7 @@ private fun RecordRowContent(record: RecordListItem) {
         color = BeidTheme.colors.textSecondary,
     )
     BeidMetricRow(
-        label = stringResource(R.string.event_join_peers_verified_label),
+        label = pluralText(R.plurals.record_devices_heard_label, record.peersVerified),
         value = record.peersVerified.toString(),
     )
     signatureStatusPill(record)

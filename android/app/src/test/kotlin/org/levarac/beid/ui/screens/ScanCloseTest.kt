@@ -3,6 +3,8 @@ package org.levarac.beid.ui.screens
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,11 +20,16 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.levarac.beid.navigation.backInTheDialog
+import org.levarac.beid.navigation.confirmStop
+import org.levarac.beid.navigation.stopQuestion
+import org.levarac.beid.navigation.tapStop
 import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.persistence.ProofRecordStore
@@ -41,6 +48,7 @@ import org.levarac.beid.sensing.joinPromotedVectorEvent
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -51,13 +59,14 @@ class ScanCloseTest {
 
     private val event = ScanEventSession(eventCode = "ABC123")
 
-    @Test fun closeFromIdlePhase() = closesToHome(ScanPhase.Idle)
-    @Test fun closeFromSensing() = closesToHome(ScanPhase.Sensing)
-    @Test fun closeFromEventFound() = closesToHome(ScanPhase.EventFound(event))
-    @Test fun closeFromRecording() = closesToHome(ScanPhase.Recording(event, 3))
-    @Test fun closeFromSignalLost() = closesToHome(ScanPhase.SignalLost(event, 3))
+    @Test fun closeFromIdlePhase() = closesToHome(ScanPhase.Idle, asksFirst = false)
+    @Test fun closeFromSensing() = closesToHome(ScanPhase.Sensing, asksFirst = false)
+    @Test fun closeFromEventFound() = closesToHome(ScanPhase.EventFound(event), asksFirst = true)
+    @Test fun closeFromRecording() = closesToHome(ScanPhase.Recording(event, 3), asksFirst = true)
+    @Test fun closeFromSignalLost() = closesToHome(ScanPhase.SignalLost(event, 3), asksFirst = true)
 
-    private fun closesToHome(phase: ScanPhase) {
+    /** The session has no Record. After a detection it asks all the same. */
+    private fun closesToHome(phase: ScanPhase, asksFirst: Boolean) {
         val fake = FakeEventJoinSession(EventJoinUiState.Sensing(phase))
         val session = object : EventJoinSession by fake {
             override fun leaveEvent() {
@@ -72,12 +81,19 @@ class ScanCloseTest {
                 EventJoinScreen(model, onOpenAccount = { accountOpens++ }, onOpenManualEventCode = {})
             }
         }
-        // Account remains reachable in every phase, independently of Close.
+        // Account remains reachable in every phase, independently of Stop.
         compose.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).assertIsDisplayed().performClick()
         assertEquals(1, accountOpens)
-        compose.onNodeWithText("Close").assertIsDisplayed().performClick()
-        compose.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertIsDisplayed()
         compose.onNodeWithText("Close").assertDoesNotExist()
+        compose.tapStop()
+        if (asksFirst) {
+            compose.stopQuestion().assertIsDisplayed()
+            assertEquals(0, fake.leaveEventCallCount)
+            compose.confirmStop()
+        }
+        compose.stopQuestion().assertDoesNotExist()
+        compose.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertIsDisplayed()
+        compose.onNodeWithTag("scan.stop-sensing").assertDoesNotExist()
         compose.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).assertIsDisplayed()
         assertEquals(1, fake.leaveEventCallCount)
         assertEquals(EventJoinUiState.Idle, model.uiState.value.sessionState)
@@ -93,34 +109,87 @@ class ScanCloseTest {
     @Test fun systemBackOnConfirmationKeepsSensingAfterSignalLoss() =
         closesRealSession(signalLost = true, keepSensing = true, dismissWithBack = true)
 
+    /** A coordinator that has joined the vector event and stores what it records. */
+    private inner class RealSession(scope: TestScope, devicesForARecord: Int = 1) {
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val proofFile = File(files.root, "self-proofs.json")
+        val proofs = SelfProofRecordStore(proofFile)
+        val records = ProofRecordStore(File(files.root, "proof-records.json"))
+        val collected = mutableListOf<UUID>()
+        val coordinator = EventJoinCoordinator(
+            engine = engine,
+            nearbyRegistry = registry,
+            nowEpochMillis = { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + scope.testScheduler.currentTime },
+            coroutineScope = scope.backgroundScope,
+            sensingCryptography = FakeSensingCryptography(),
+            selfProofRecordStore = proofs,
+            bindingRecordStore = BindingRecordStore(File(files.root, "bindings.json")),
+            eventConfirmThreshold = devicesForARecord,
+        )
+
+        init {
+            val bridge = coordinator.sharedProofRecordingBridge(ProofRecordingBridge(records))
+            coordinator.onProofCollected = { id, session, peers ->
+                collected += id
+                bridge.onProofCollected(id, session, peers)
+            }
+            scope.joinPromotedVectorEvent(coordinator, engine, registry)
+        }
+    }
+
+    /** On the real page with the real session: "Record saved" shows the numbers of the session that just ended. */
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "en-rUS-w411dp-h891dp")
+    @Test fun aRecordCreatedWhileTheQuestionIsOpenIsSavedAndShown() = runTest {
+        val real = RealSession(this, devicesForARecord = 3)
+        val start = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS
+        try {
+            real.engine.emitDetection(enin = 1, rpid = "aa", detectedDisplayId = "device-1", timestampMs = start)
+            real.engine.emitDetection(enin = 1, rpid = "bb", detectedDisplayId = "device-2", timestampMs = start + 60_000)
+            assertNull(real.coordinator.currentProofId)
+            val model = EventJoinViewModel(real.coordinator)
+            var closed = 0
+            compose.setContent { BeidAppTheme { SensingDetailsRoute(model, real.coordinator, onClose = { closed++ }, onOpenEventCodeEntry = {}, onOpenBluetoothSettings = {}) } }
+
+            compose.tapStop()
+            compose.onNodeWithText("This ends your sensing session at this event. No Record has been created yet.")
+                .assertIsDisplayed()
+            compose.runOnIdle {
+                real.engine.emitDetection(enin = 3, rpid = "cc", detectedDisplayId = "device-3", timestampMs = start + 125_000)
+            }
+            assertEquals(1, real.collected.size)
+            compose.stopQuestion().assertIsDisplayed()
+            compose.confirmStop()
+
+            assertEquals(EventJoinUiState.Idle, real.coordinator.state.value)
+            assertEquals(real.collected.single(), real.records.records.single().id)
+            assertEquals(0, closed)
+            compose.onNode(hasText("Record saved") and isHeading()).assertIsDisplayed()
+            compose.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).performScrollTo()
+                .assertTextEquals("3", "DEVICES HEARD")
+            compose.onNodeWithTag("scan.elapsed").assertTextEquals("2:05", "ELAPSED")
+            // The windows are read off the main thread.
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasContentDescription("oldest first: 2, 0, 1.", substring = true))
+                    .fetchSemanticsNodes().size == 1
+            }
+        } finally {
+            real.coordinator.dispose()
+        }
+    }
+
     private fun closesRealSession(
         signalLost: Boolean = false,
         keepSensing: Boolean = false,
         replaceSession: Boolean = false,
         dismissWithBack: Boolean = false,
     ) = runTest {
-        val engine = FakeEventJoinEngine()
-        val registry = FakeNearbyEventRegistry()
-        val proofFile = File(files.root, "self-proofs.json")
-        val proofs = SelfProofRecordStore(proofFile)
-        val coordinator = EventJoinCoordinator(
-            engine = engine,
-            nearbyRegistry = registry,
-            nowEpochMillis = { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + testScheduler.currentTime },
-            coroutineScope = backgroundScope,
-            sensingCryptography = FakeSensingCryptography(),
-            selfProofRecordStore = proofs,
-            bindingRecordStore = BindingRecordStore(File(files.root, "bindings.json")),
-        )
-        val collected = mutableListOf<UUID>()
-        val records = ProofRecordStore(File(files.root, "proof-records.json"))
-        val bridge = coordinator.sharedProofRecordingBridge(ProofRecordingBridge(records))
-        coordinator.onProofCollected = { id, session, peers ->
-            collected += id
-            bridge.onProofCollected(id, session, peers)
-        }
+        val real = RealSession(this)
+        val (engine, registry, coordinator) = Triple(real.engine, real.registry, real.coordinator)
+        val (proofFile, proofs, records) = Triple(real.proofFile, real.proofs, real.records)
+        val collected = real.collected
         try {
-            joinPromotedVectorEvent(coordinator, engine, registry)
             engine.emitDetection(enin = 1, rpid = "aa", detectedDisplayId = "device-1")
             engine.emitDetection(enin = 2, rpid = "bb", detectedDisplayId = "device-2")
             engine.emitDetection(enin = 3, rpid = "cc", detectedDisplayId = "device-3")
@@ -140,27 +209,23 @@ class ScanCloseTest {
                 BeidAppTheme { EventJoinScreen(model, onOpenAccount = {}, onOpenManualEventCode = {}) }
             }
 
-            compose.onNodeWithText("Close").assertIsDisplayed().performClick()
+            compose.tapStop()
 
-            compose.onNodeWithText("Stop sensing?").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Stop sensing to seal and keep what you've recorded on this phone. You can sense this event again later.")
-                .performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("SO FAR").performScrollTo().assertIsDisplayed()
-            listOf("MUTUAL", "DETECTED", "WINDOWS").forEach {
-                compose.onNodeWithText(it).performScrollTo().assertIsDisplayed()
-            }
+            compose.stopQuestion().assertIsDisplayed()
+            compose.onNodeWithText("This ends your sensing session at this event. Any saved Record stays in Records on this device.")
+                .assertIsDisplayed()
             assertEquals(0, leaveCalls)
             assertEquals(0, proofs.records.size)
             val liveState = coordinator.state.value
             val originalProof = collected.single()
             if (keepSensing) {
                 if (dismissWithBack) {
-                    // System Back on the confirmation means "Keep sensing", not leaving the activity.
-                    compose.runOnIdle { backDispatcher.onBackPressed() }
+                    // System Back on the question means "Cancel", not leaving the activity.
+                    compose.backInTheDialog()
                 } else {
-                    compose.onNodeWithText("Keep sensing").performScrollTo().assertIsDisplayed().performClick()
+                    compose.onNodeWithText("Cancel").assertIsDisplayed().performClick()
                 }
-                compose.onNodeWithText("Stop sensing?").assertDoesNotExist()
+                compose.stopQuestion().assertDoesNotExist()
                 assertEquals(liveState, coordinator.state.value)
                 assertEquals(originalProof, records.records.single().id)
                 assertEquals(0, leaveCalls)
@@ -172,7 +237,7 @@ class ScanCloseTest {
                 return@runTest
             }
             // Retain the old callback before any external session change removes its screen.
-            val confirm = compose.onNodeWithText("Stop sensing").performScrollTo().assertIsDisplayed()
+            val confirm = compose.onNodeWithTag("scan.stop-confirm.stop").assertIsDisplayed()
                 .fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
             if (replaceSession) {
                 coordinator.leaveEvent()
@@ -181,7 +246,7 @@ class ScanCloseTest {
                 engine.emitDetection(enin = 5, rpid = "ee", detectedDisplayId = "device-5")
                 engine.emitDetection(enin = 6, rpid = "ff", detectedDisplayId = "device-6")
                 assertEquals(2, collected.size)
-                compose.onNodeWithText("Stop sensing?").assertDoesNotExist()
+                compose.stopQuestion().assertDoesNotExist()
             }
             val beforeConfirm = coordinator.state.value
             // Invoke the same captured callback twice, including after its screen disappears.
@@ -189,7 +254,7 @@ class ScanCloseTest {
             if (replaceSession) {
                 assertEquals(0, leaveCalls)
                 assertEquals(beforeConfirm, coordinator.state.value)
-                compose.onNodeWithText("Stop sensing?").assertDoesNotExist()
+                compose.stopQuestion().assertDoesNotExist()
                 assertEquals(1, proofs.records.size)
                 return@runTest
             }
@@ -201,7 +266,6 @@ class ScanCloseTest {
             assertNull(engine.getCurrentEventCode())
             assertNull(engine.configuredRelayVerifier)
             assertEquals(EventBindingState.None, coordinator.bindingState)
-            assertFalse(coordinator.recordingCeremonyShown)
             assertEquals(collected.single(), SelfProofRecordStore(proofFile).records.single().proofId)
             // Close ends the session; like iOS reset(), it preserves automatic transport.
             assertEquals(0, engine.disposeCalls)

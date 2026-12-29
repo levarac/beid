@@ -18,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,6 +28,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import org.levarac.beid.BuildConfig
 import org.levarac.beid.R
 import org.levarac.beid.navigation.NowStandbyPresentation
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.NearbyEventCard
@@ -166,7 +168,7 @@ fun EventJoinScreen(
  * [SensingDetailsRoute]). This renderer has no navigation, so it draws Now's
  * body until [EventJoinUiState.Sensing] and the details body from then on. The
  * account entry stays visible in every state. Account does not own session
- * finalization; the confirmed Close/Stop action stays in the sensing chrome.
+ * finalization; the Stop button stays below the sensing content.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -209,17 +211,10 @@ fun EventJoinContent(
                             contentDescription = stringResource(R.string.event_join_account_action),
                         )
                     }
-                    if (state.sessionState is EventJoinUiState.Sensing) {
-                        TextButton(onClick = onCloseScan) {
-                            Text(
-                                text = stringResource(R.string.scan_close),
-                                color = BeidTheme.colors.textPrimary,
-                            )
-                        }
-                    }
                 },
             )
         },
+        bottomBar = { if (state.sessionState is EventJoinUiState.Sensing) StopSensingBar(onCloseScan) },
     ) { innerPadding ->
         // The bodies Home and Sensing details draw, without their bars. A
         // read-only scenario has no navigation, so a sensing state shows the scan
@@ -256,7 +251,11 @@ fun EventJoinContent(
 }
 
 @Composable
-fun ManualEventCodeScreen(viewModel: EventJoinViewModel, onBack: () -> Unit = {}) {
+fun ManualEventCodeScreen(
+    viewModel: EventJoinViewModel,
+    onBack: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {},
+) {
     val uiState by viewModel.uiState.collectAsState()
     // The clipboard is read here and nowhere below: `ManualEventCodeContent`
     // stays a function of its state, and the ViewModel receives a plain
@@ -268,6 +267,7 @@ fun ManualEventCodeScreen(viewModel: EventJoinViewModel, onBack: () -> Unit = {}
         onPasteEventCode = { viewModel.onEventCodePasted(clipboard.getText()?.text) },
         onSubmit = viewModel::submit,
         onBack = onBack,
+        onOpenBluetoothSettings = onOpenBluetoothSettings,
     )
 }
 
@@ -291,6 +291,7 @@ fun ManualEventCodeContent(
     onPasteEventCode: () -> Unit = {},
     onSubmit: () -> Unit,
     onBack: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {},
 ) {
     Scaffold(
         containerColor = BeidTheme.colors.surfaceCanvas,
@@ -351,10 +352,25 @@ fun ManualEventCodeContent(
                     Text(error.message(), color = BeidTheme.colors.textPrimary)
                 }
             }
-            if (state.sessionState is EventJoinUiState.OwnerKeyUnavailable) {
+            // These describe the phone and not the code, so they also stand here when the entry opens.
+            if (state.sessionState is EventJoinUiState.OwnerKeyUnavailable ||
+                state.sessionState is EventJoinUiState.BluetoothUnavailable
+            ) {
                 eventJoinStatusText(state.sessionState)?.let { status ->
-                    Text(status, color = BeidTheme.colors.textPrimary)
+                    Text(
+                        status,
+                        color = BeidTheme.colors.textPrimary,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
+            }
+            if (state.sessionState == EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)) {
+                BeidSecondaryButton(
+                    text = stringResource(R.string.event_join_open_settings),
+                    contentColor = BeidTheme.colors.textPrimary,
+                    borderColor = BeidTheme.colors.textSecondary,
+                    onClick = onOpenBluetoothSettings,
+                )
             }
             // beid#463. A canonical open code is 64 hex characters, which the
             // issue rules out hand-entering as a route that does not exist in
@@ -392,6 +408,7 @@ fun ManualEventCodeRoute(
     session: EventJoinSession,
     onBack: () -> Unit = {},
     onJoined: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {},
 ) {
     val viewModel: EventJoinViewModel = viewModel(factory = EventJoinViewModel.Factory(session))
     val currentOnJoined by rememberUpdatedState(onJoined)
@@ -401,7 +418,7 @@ fun ManualEventCodeRoute(
             currentOnJoined()
         }
     }
-    ManualEventCodeScreen(viewModel, onBack)
+    ManualEventCodeScreen(viewModel, onBack, onOpenBluetoothSettings)
     if (viewModel.uiState.collectAsState().value.asksToSendBeforeJoin) SendBeforeJoinDialog(session, viewModel)
 }
 
@@ -429,6 +446,12 @@ internal fun eventJoinStatusText(state: EventJoinUiState): String? = when (state
     is EventJoinUiState.Sensing -> null
     is EventJoinUiState.OwnerKeyUnavailable -> stringResource(R.string.event_join_owner_key_unavailable)
     is EventJoinUiState.PermissionDenied -> stringResource(R.string.event_join_status_permission_denied)
+    is EventJoinUiState.BluetoothUnavailable -> stringResource(
+        when (state.reason) {
+            BluetoothUnavailableReason.TURNED_OFF -> R.string.event_join_status_bluetooth_off
+            BluetoothUnavailableReason.NOT_SUPPORTED -> R.string.event_join_status_phone_unsuitable
+        },
+    )
     // Same copy as the field-level message, reached through the same shared
     // reason, so the status line and the inline error cannot say two different
     // things about one refusal.

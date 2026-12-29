@@ -265,7 +265,6 @@ class SigilWiringTest {
     @Test
     fun theRecordingRadarRedrawsAfterANewDetection() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(event, peersVerified = 2)))
-        session.markRecordingCeremonyShown()
         session.emitRadarPeers(peers.take(2))
         launch(session)
         compose.onNodeWithTag(SensingRadar.TEST_TAG).performScrollTo()
@@ -299,7 +298,6 @@ class SigilWiringTest {
         val heardAt = 1_764_000_000_000L
         val clock = longArrayOf(heardAt)
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(event, peersVerified = 2)))
-        session.markRecordingCeremonyShown()
         session.emitRadarPeers(peers.take(2), heardAtMillis = heardAt)
         launch(session, radarClock = { clock[0] })
         compose.onNodeWithTag(SensingRadar.TEST_TAG).performScrollTo()

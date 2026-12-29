@@ -1,16 +1,25 @@
 package org.levarac.beid.navigation
 
+import android.app.Application
+import android.provider.Settings
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -22,6 +31,7 @@ import java.io.File
 import java.time.Instant
 import java.util.TimeZone
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
@@ -29,6 +39,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.levarac.beid.R
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.LiveRecordStatus
@@ -45,10 +56,14 @@ import org.levarac.beid.ui.screens.NowScreenTestTags
 import org.levarac.beid.ui.screens.NowStateTestTags
 import org.levarac.beid.ui.screens.ScanPanelTestTags
 import org.levarac.beid.ui.screens.SensingDetailsTestTags
+import org.levarac.beid.ui.screens.sealedStop
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /** The pushed "Sensing details" page through the production graph: what opens it, what Back does, what closes it. */
 @RunWith(RobolectricTestRunner::class)
@@ -131,7 +146,7 @@ class SensingDetailsRouteTest {
             compose.onNodeWithText("Since 9:32", substring = true).assertExists()
             compose.onNodeWithTag(ScanPanelTestTags.ELAPSED).assertTextEquals("2:05", "ELAPSED")
             compose.onNodeWithTag(ScanPanelTestTags.RECORD_CREATED)
-                .assertTextEquals("RECORD CREATED · ANYTHING MORE ADDS TO IT")
+                .assertTextEquals("RECORD SAVED")
 
             backArrow()
             compose.onNodeWithTag(NowStateTestTags.metric("elapsed")).assert(hasAnyDescendant(hasText("2:05")))
@@ -170,21 +185,11 @@ class SensingDetailsRouteTest {
             compose.runOnIdle { app.fake.emit(state) }
             compose.onHeading("Sensing").assertIsDisplayed()
         }
-        for (state in listOf(refused, EventJoinUiState.PermissionDenied)) {
+        for (state in listOf(refused, EventJoinUiState.PermissionDenied, bluetoothOff, cannotTakePart)) {
             compose.runOnIdle { app.fake.emit(state) }
-            compose.onHeading("Can't join").assertIsDisplayed()
+            compose.onNode(hasText("Can't join") and isHeading() and !hasAnyAncestor(hasScrollAction())).assertIsDisplayed()
             compose.onHeading("Sensing").assertDoesNotExist()
         }
-    }
-
-    /** That page asks "Stop sensing?" itself. */
-    @Test fun theStopConfirmationHasNoPageTitle() {
-        val app = fixture(recording).launch()
-        app.openDetails()
-        compose.onHeading("Sensing").assertIsDisplayed()
-        compose.onNodeWithText(app.text(R.string.scan_close)).performClick()
-        compose.onNodeWithText(app.text(R.string.scan_stop_heading)).assertExists()
-        compose.onHeading("Sensing").assertDoesNotExist()
     }
 
     @Test fun aJoinTheSessionIgnoresReturnsToNow() {
@@ -268,17 +273,128 @@ class SensingDetailsRouteTest {
         assertEquals(recording, app.fake.state.value)
     }
 
-    @Test fun backOnTheStopConfirmationMeansKeepSensing() {
+    // endregion
+
+    // region The Stop button and its question
+
+    private fun stopButton() = compose.onNodeWithTag("scan.stop-sensing")
+
+    /** Every phase of a joined session, also the wait for the first device. */
+    @Test fun theStopButtonShowsInEveryPhaseOfASession() {
+        val app = fixture(EventJoinUiState.Sensing(ScanPhase.Sensing)).launch()
+        app.openDetails()
+        val phases = listOf(
+            ScanPhase.Sensing,
+            ScanPhase.EventFound(event),
+            ScanPhase.Recording(event, peersVerified = 3),
+            ScanPhase.SignalLost(event, peersVerified = 3),
+        )
+        for (phase in phases) {
+            compose.runOnIdle { app.fake.emit(EventJoinUiState.Sensing(phase)) }
+            stopButton().assertIsDisplayed().assertTextEquals("Stop sensing")
+            compose.onNodeWithText("Close").assertDoesNotExist()
+        }
+        compose.runOnIdle { app.fake.emit(refused) }
+        details().assertIsDisplayed()
+        stopButton().assertDoesNotExist()
+    }
+
+    /** A running join cannot be stopped, and leaving the page does not end it. */
+    @Test fun whileAJoinIsCheckedThereIsNoStopButtonAndTheArrowLeavesTheJoinRunning() {
+        val app = fixture().launch()
+        for (checking in listOf(EventJoinUiState.RequestingPermission, EventJoinUiState.VerifyingRegistry)) {
+            compose.runOnIdle { app.fake.emit(checking) }
+            app.openDetails()
+            details().assertIsDisplayed()
+            stopButton().assertDoesNotExist()
+
+            backArrow()
+            now().assertIsDisplayed()
+            assertEquals(checking, app.fake.state.value)
+            assertEquals(0, app.fake.leaveEventCallCount)
+        }
+    }
+
+    /** At twice the text size the page is longer than the window. The button stays below it all the same. */
+    @Config(qualifiers = "en-rUS-w360dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun theStopButtonStaysBelowTheScrollingContent() {
+        RuntimeEnvironment.setFontScale(2f)
+        val app = fixture(recording)
+        compose.activityRule.scenario.recreate()
+        app.launch()
+        app.openDetails()
+        stopButton().assertIsDisplayed()
+        compose.onNode(hasTestTag("scan.stop-sensing") and hasAnyAncestor(hasScrollAction())).assertDoesNotExist()
+        val content = compose.onNode(hasScrollAction()).fetchSemanticsNode()
+        assertTrue(content.config[SemanticsProperties.VerticalScrollAxisRange].maxValue() > 0f, "the content scrolls")
+        assertTrue(content.boundsInRoot.bottom <= stopButton().fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test fun beforeTheFirstDeviceAStopEndsTheSessionWithoutAQuestion() {
+        val app = fixture(EventJoinUiState.Sensing(ScanPhase.Sensing))
+        app.currentRecordId = null
+        app.stopResult = ScanStopResult.Stopped(recordId = null, eventName = null)
+        app.launch().openDetails()
+        compose.tapStop()
+        compose.stopQuestion().assertDoesNotExist()
+        assertEquals(1, app.fake.leaveEventCallCount)
+        details().assertDoesNotExist()
+        compose.onHeading("Sensing stopped").assertIsDisplayed()
+    }
+
+    private fun assertTheQuestionSays(message: String, hasRecord: Boolean) {
+        val app = fixture(recording)
+        if (!hasRecord) app.currentRecordId = null
+        app.launch().openDetails()
+        compose.tapStop()
+        compose.stopQuestion().assertIsDisplayed()
+        compose.onNodeWithText(message).assertIsDisplayed()
+        compose.onNodeWithTag("scan.stop-confirm.stop").assertIsDisplayed().assertTextEquals("Stop sensing")
+        compose.onNodeWithTag("scan.stop-confirm.cancel").assertIsDisplayed().assertTextEquals("Cancel")
+        // The page stays as it is below the question.
+        compose.onHeading("Sensing").assertExists()
+        compose.onHeading("Nearby gathering").assertExists()
+        stopButton().assertExists()
+        assertEquals(0, app.fake.leaveEventCallCount)
+    }
+
+    @Test fun theQuestionWithARecordLiesOverTheUnchangedPage() = assertTheQuestionSays(
+        "This ends your sensing session at this event. Any saved Record stays in Records on this device.",
+        hasRecord = true,
+    )
+
+    @Test fun theQuestionWithoutARecordLiesOverTheUnchangedPage() = assertTheQuestionSays(
+        "This ends your sensing session at this event. No Record has been created yet.",
+        hasRecord = false,
+    )
+
+    private fun tapOutsideTheDialog() = compose.runOnIdle {
+        val dialog = ShadowDialog.getLatestDialog()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val touch = MotionEvent.obtain(0, 0, action, -100f, -100f, 0)
+            dialog.onTouchEvent(touch)
+            touch.recycle()
+        }
+    }
+
+    @Test fun cancelBackAndATapOutsideKeepTheSession() {
         val app = fixture(recording).launch()
         app.openDetails()
-        listOf<() -> Unit>({ backArrow() }, { systemBack() }).forEach { back ->
-            compose.onNodeWithText(app.text(R.string.scan_close)).performClick()
-            compose.onNodeWithText(app.text(R.string.scan_stop_heading)).assertExists()
-            back()
-            compose.onNodeWithText(app.text(R.string.scan_stop_heading)).assertDoesNotExist()
+        val answers = mapOf<String, () -> Unit>(
+            "Cancel" to { compose.onNodeWithTag("scan.stop-confirm.cancel").performClick() },
+            "Back" to { compose.backInTheDialog() },
+            "outside" to { tapOutsideTheDialog() },
+        )
+        for ((_, answer) in answers) {
+            compose.tapStop()
+            compose.stopQuestion().assertIsDisplayed()
+            answer()
+            compose.stopQuestion().assertDoesNotExist()
             details().assertIsDisplayed()
         }
         assertEquals(0, app.fake.leaveEventCallCount)
+        assertEquals(recording, app.fake.state.value)
     }
 
     // endregion
@@ -297,6 +413,83 @@ class SensingDetailsRouteTest {
         backArrow()
         now().assertIsDisplayed()
         compose.onNodeWithText(reason).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("No network connection").assertDoesNotExist()
+    }
+
+    private val headingOfTheContent = isHeading() and hasAnyAncestor(hasScrollAction()) and
+        hasAnyAncestor(hasTestTag(SensingDetailsTestTags.ROOT))
+    private fun assertRefused(heading: String, title: String) {
+        details().assertIsDisplayed()
+        compose.onNode(headingOfTheContent).assertTextEquals(heading)
+        compose.onNodeWithText(title).assertIsDisplayed()
+    }
+    private fun NowGraphFixture.joinNamedEventAndRefuse() {
+        compose.runOnIdle { fake.emitNearbyEventCards(listOf(card.copy(verifiedEventName = "Verified name"))) }
+        compose.onNodeWithTag(EventJoinScreenTestTags.nearbyEventJoin(card.eventCodeHashHex)).performScrollTo().performClick()
+        compose.runOnIdle { fake.emit(refused) }
+        assertRefused("Verified name", "No network connection")
+    }
+    private fun openCodeEntry() =
+        compose.onNodeWithContentDescription("Enter event code instead").performScrollTo().performClick()
+
+    @Test fun aRefusedEventWithoutAVerifiedNameIsNotNamed() {
+        val app = fixture().launch()
+        app.joinFromCard()
+        compose.runOnIdle { app.fake.emit(refused) }
+        assertRefused("Can't join", "No network connection")
+    }
+
+    @Test fun backFromTheCodeEntryReturnsToTheRefusal() {
+        val app = fixture().launch()
+        app.joinNamedEventAndRefuse()
+        for (back in listOf({ compose.onNodeWithTag(EventJoinScreenTestTags.MANUAL_BACK_BUTTON).performClick(); Unit }, { systemBack() })) {
+            openCodeEntry()
+            compose.onNode(hasSetTextAction()).assertIsDisplayed()
+            details().assertDoesNotExist()
+            back()
+            compose.waitForIdle()
+            assertRefused("Verified name", "No network connection")
+        }
+        backArrow()
+        now().assertIsDisplayed()
+    }
+
+    @Test fun theCodeEntryOpensWithoutTheReasonOfTheRefusedJoinAndShowsItsOwn() {
+        val app = fixture().launch()
+        app.joinNamedEventAndRefuse()
+        openCodeEntry()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.onNodeWithTag(EventJoinScreenTestTags.FIELD_ERROR).assertDoesNotExist()
+
+        compose.onNode(hasSetTextAction()).performTextInput("sample-event")
+        compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).performScrollTo().performClick()
+        compose.runOnIdle { app.fake.emit(EventJoinUiState.VerifyingRegistry) }
+        compose.runOnIdle { app.fake.emit(refused) }
+        compose.onNodeWithTag(EventJoinScreenTestTags.FIELD_ERROR).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(app.text(R.string.event_join_error_network_required)).assertExists()
+    }
+
+    /** `submitCode` goes back once from Sensing details and must then be on Now. */
+    @Test fun aCodeJoinedFromARefusalOpensDetailsOnceOverNow() {
+        val app = fixture().launch()
+        app.joinNamedEventAndRefuse()
+        openCodeEntry()
+        app.submitCode()
+        details().assertDoesNotExist()
+    }
+
+    /** The name belongs to the first event, and the refused code to another join. */
+    @Test fun aCodeRefusedAfterANamedEventIsNotShownUnderItsName() {
+        val app = fixture().launch()
+        app.joinNamedEventAndRefuse()
+        openCodeEntry()
+        compose.runOnIdle {
+            app.fake.emit(EventJoinUiState.VerifyingRegistry)
+            app.fake.emit(EventJoinUiState.JoinFailed(EventJoinFailureReason.EVENT_NOT_FOUND))
+        }
+        systemBack()
+        compose.waitForIdle()
+        assertRefused("Can't join", "Code not registered")
     }
 
     @Test fun aDeniedPermissionOffersSettingsOnDetailsAndOnNow() {
@@ -313,40 +506,138 @@ class SensingDetailsRouteTest {
         compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).performScrollTo().assertIsDisplayed()
     }
 
+    private val bluetoothOff = EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)
+    private val cannotTakePart = EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.NOT_SUPPORTED)
+
+    @Test fun bluetoothThatIsOffIsExplainedOnDetailsAndOnlyByItsOwnBlockOnNow() {
+        val app = fixture().launch()
+        app.joinFromCard()
+        compose.runOnIdle { app.fake.emit(bluetoothOff) }
+        app.radioOff()
+        assertRefused("Can't join", "Bluetooth is off")
+        compose.onNodeWithText("Open Settings").performClick()
+        val started = shadowOf(app.context.applicationContext as Application).nextStartedActivity
+            ?: shadowOf(compose.activity).nextStartedActivity
+        assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, started?.action)
+        assertFalse(app.fake.openedAppSettings)
+
+        backArrow()
+        compose.onNodeWithTag(NowScreenTestTags.BLUETOOTH_OFF).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Turn on Bluetooth, then join again.").assertDoesNotExist()
+        compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertDoesNotExist()
+    }
+
+    @Test fun aPhoneThatCannotTakePartIsToldSoOnDetailsAndOnNow() {
+        val app = fixture().launch()
+        app.joinFromCard()
+        compose.runOnIdle { app.fake.emit(cannotTakePart) }
+        assertRefused("Can't join", "This phone can't join events")
+
+        backArrow()
+        compose.onNodeWithText("beid needs a phone that can send Bluetooth signals to nearby devices, and this one can't.")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertDoesNotExist()
+    }
+
+    /** The page below the entry has nothing left to say, so Back must end on Now. */
+    @Test fun bluetoothComingBackKeepsTheCodeEntryAndItsCodeAndBackLeadsToNow() {
+        val app = fixture().launch()
+        app.joinNamedEventAndRefuse()
+        openCodeEntry()
+        compose.onNode(hasSetTextAction()).performTextInput("sample-event")
+        compose.runOnIdle { app.fake.emit(bluetoothOff) }
+        compose.onNodeWithText("Turn on Bluetooth, then join again.").performScrollTo().assertIsDisplayed()
+
+        compose.runOnIdle { app.fake.emit(EventJoinUiState.Idle) }
+        compose.onNodeWithText("Turn on Bluetooth, then join again.").assertDoesNotExist()
+        compose.onNodeWithText("sample-event").assertIsDisplayed()
+
+        systemBack()
+        compose.waitForIdle()
+        details().assertDoesNotExist()
+        now().assertIsDisplayed()
+    }
+
     // endregion
 
     // region Closing
 
     private fun NowGraphFixture.stopFromDetails() {
         openDetails()
-        compose.onNodeWithText(text(R.string.scan_close)).performClick()
-        compose.onNodeWithText(text(R.string.scan_stop_confirm)).performScrollTo().performClick()
+        compose.tapStop()
+        compose.confirmStop()
         assertEquals(1, fake.leaveEventCallCount)
-        details().assertDoesNotExist()
+        compose.stopQuestion().assertDoesNotExist()
     }
 
     @Test fun anOrdinaryStopClosesDetails() {
         val app = fixture(recording).launch()
         app.stopFromDetails()
+        details().assertDoesNotExist()
         compose.onHeading("Sensing stopped").assertIsDisplayed()
     }
 
-    /** The two results with a stop screen. Until there is one, it counts as done when the page closes. */
-    @Test fun aStopThatSavedARecordClosesDetailsAndFinishesItsStopScreen() {
-        val app = fixture(recording).launch()
+    /** The screen stays until the person leaves it, and any way of leaving finishes it. */
+    private fun assertTheStopScreenStaysUntil(
+        result: (NowGraphFixture) -> ScanStopResult,
+        title: String,
+        nowHeadline: String,
+        leave: () -> Unit,
+    ) {
+        val app = fixture(recording)
         app.storeRecord()
-        app.stopResult = ScanStopResult.Sealed(app.recordId, "Nearby gathering")
-        app.stopFromDetails()
-        compose.onHeading("You're done.").assertIsDisplayed()
+        app.stopResult = result(app)
+        app.launch().stopFromDetails()
+        compose.idleFor(30)
+        details().assertIsDisplayed()
+        compose.onNode(hasText(title) and isHeading() and hasNoScrollingAncestor).assertIsDisplayed()
+        stopButton().assertDoesNotExist()
+        compose.onHeading("Sensing").assertDoesNotExist()
+        assertEquals(0, app.fake.finishStopScreenCalls)
+
+        leave()
+        details().assertDoesNotExist()
+        compose.onHeading(nowHeadline).assertIsDisplayed()
         assertTrue(app.fake.finishStopScreenCalls > 0)
     }
 
-    @Test fun aStopWhoseRecordWasNotSavedClosesDetailsAndFinishesItsStopScreen() {
-        val app = fixture(recording).launch()
-        app.stopResult = ScanStopResult.NoRecordSaved("Nearby gathering")
+    private val hasNoScrollingAncestor = !hasAnyAncestor(hasScrollAction())
+
+    private fun assertRecordSavedStaysUntil(leave: () -> Unit) = assertTheStopScreenStaysUntil(
+        { sealedStop(it.recordId, "Nearby gathering") }, "Record saved", "You're done.", leave,
+    )
+
+    private fun assertRecordNotSavedStaysUntil(leave: () -> Unit) = assertTheStopScreenStaysUntil(
+        { ScanStopResult.NoRecordSaved("Nearby gathering") }, "Record not saved", "Sensing stopped", leave,
+    )
+
+    @Test fun recordSavedStaysUntilDone() = assertRecordSavedStaysUntil { compose.onNodeWithText("Done").performClick() }
+    @Test fun recordSavedStaysUntilTheArrow() = assertRecordSavedStaysUntil { backArrow() }
+    @Test fun recordSavedStaysUntilSystemBack() = assertRecordSavedStaysUntil { systemBack() }
+
+    @Test fun recordNotSavedStaysUntilItsButton() = assertRecordNotSavedStaysUntil {
+        compose.onNodeWithText("Your Record could not be saved for this session. Return to Now to join again.")
+            .assertIsDisplayed()
+        compose.onNodeWithText("Done").assertDoesNotExist()
+        compose.onNodeWithText("Back to Now").performScrollTo().performClick()
+    }
+    @Test fun recordNotSavedStaysUntilTheArrow() = assertRecordNotSavedStaysUntil { backArrow() }
+    @Test fun recordNotSavedStaysUntilSystemBack() = assertRecordNotSavedStaysUntil { systemBack() }
+
+    /** Built again after its stop screen was finished, as after a rotation, the page has nothing left to show. */
+    @Test fun aFinishedStopScreenDoesNotComeBack() {
+        val app = fixture(recording)
+        app.storeRecord()
+        app.stopResult = sealedStop(app.recordId, "Nearby gathering")
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { app.App() }
         app.stopFromDetails()
-        compose.onHeading("Sensing stopped").assertIsDisplayed()
-        assertTrue(app.fake.finishStopScreenCalls > 0)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Done").assertIsDisplayed().performClick()
+        details().assertDoesNotExist()
+        restoration.emulateSavedInstanceStateRestore()
+        details().assertDoesNotExist()
+        compose.onHeading("You're done.").assertIsDisplayed()
     }
 
     @Test fun aStopWhileJoiningClosesDetails() {
@@ -371,10 +662,10 @@ class SensingDetailsRouteTest {
     @Test fun theEndOfThePeriodClosesDetailsAndItsStopConfirmation() {
         val app = fixture(recording).launch()
         app.openDetails()
-        compose.onNodeWithText(app.text(R.string.scan_close)).performClick()
-        compose.onNodeWithText(app.text(R.string.scan_stop_heading)).assertExists()
+        compose.tapStop()
+        compose.stopQuestion().assertExists()
         compose.runOnIdle { app.endPeriod() }
-        compose.onNodeWithText(app.text(R.string.scan_stop_heading)).assertDoesNotExist()
+        compose.stopQuestion().assertDoesNotExist()
         details().assertDoesNotExist()
         compose.onHeading("Listening.").assertIsDisplayed()
         assertEquals(0, app.fake.leaveEventCallCount)
@@ -469,8 +760,8 @@ class SensingDetailsRouteTest {
     @Test fun discoveryStaysOffAfterAStopUntilLookForEvents() {
         val app = fixture(recording).launch()
         app.openDetails()
-        compose.onNodeWithText(app.text(R.string.scan_close)).performClick()
-        compose.onNodeWithText(app.text(R.string.scan_stop_confirm)).performScrollTo().performClick()
+        compose.tapStop()
+        compose.confirmStop()
         now().assertIsDisplayed()
         assertEquals(0, app.fake.nearbyEventDiscoveryStartCalls, "returning to Now after a Stop starts nothing")
 

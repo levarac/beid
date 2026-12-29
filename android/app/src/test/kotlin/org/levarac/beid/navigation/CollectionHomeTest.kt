@@ -263,13 +263,13 @@ class CollectionHomeTest {
         assertEquals("sample-event", session.joinedCode)
         compose.runOnIdle { session.emit(EventJoinUiState.Sensing(ScanPhase.Sensing)) }
         compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.scan_close)).assertIsDisplayed()
+        compose.onNodeWithTag("scan.stop-sensing").assertIsDisplayed()
         back()
         home()
         compose.onHeading(context.getString(R.string.now_state_headline_joining)).assertIsDisplayed()
     }
 
-    @Test fun anActiveSessionReplacesDiscoveryOnNowUntilItIsClosedFromDetails() {
+    @Test fun anActiveSessionReplacesDiscoveryOnNowUntilItIsStoppedFromDetails() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing))
         launch(session)
         compose.onHeading(context.getString(R.string.now_state_headline_joining)).assertIsDisplayed()
@@ -277,7 +277,7 @@ class CollectionHomeTest {
         assertEquals(0, session.nearbyEventDiscoveryStartCalls)
         compose.onNodeWithText(context.getString(R.string.now_state_open_details)).performScrollTo().performClick()
         compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.scan_close)).performClick()
+        compose.tapStop()
         assertEquals(1, session.leaveEventCallCount)
         compose.runOnIdle { session.emit(EventJoinUiState.Idle) }
         // This session publishes no stop result, so the page closes and nothing holds discovery.

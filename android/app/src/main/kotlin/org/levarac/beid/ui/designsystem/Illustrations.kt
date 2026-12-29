@@ -10,26 +10,23 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import org.levarac.beid.ui.theme.BeidTheme
 
 /**
- * Custom illustrations reproducing three of iOS's four
+ * The welcome mark of iOS's
  * `ios/Beid/DesignSystem/Illustrations.xcassets` SVG assets, drawn with
- * [BeidTheme.colors] tokens. iOS #632 removed the dark SVG variants; the app
- * has a single appearance. The iOS SVGs still carry their pre-Flat 2b hex
- * colors, which no longer match a token — see each glyph's note. The fourth iOS asset, `encounter-field-empty`, is
- * intentionally NOT ported here — its only iOS call site is
- * `CollectionHomeView`'s empty state, which is beid#337 and was withdrawn
- * from this slice by the PM; porting it now would have no caller.
+ * [BeidTheme.colors] tokens. The iOS SVG still carries its pre-Flat 2b hex
+ * color, which no longer matches a token — see the glyph's note. The other
+ * iOS assets are not ported, because no Android screen would draw them.
  *
  * **Reproduction, not import.** A VectorDrawable port would have a
  * one-to-one, diffable correspondence to the iOS SVG file. This is instead
  * a from-scratch [Canvas] redraw of the same primitives: if the iOS SVG
  * changes, nothing here goes stale automatically — a human has to notice
  * and re-transcribe these constants by hand. This is a deliberate,
- * accepted cost (see the beid#338 PR description), chosen because every
- * source SVG here is only circle/line primitives (no bezier paths, so no
+ * accepted cost (see the beid#338 PR description), chosen because the
+ * source SVG is only circle/line primitives (no bezier paths, so no
  * arc-flag transcription risk), and redrawing with a theme token keeps
  * raw colors out of composables.
  *
- * All coordinates below are transcribed directly from each source SVG's
+ * All coordinates below are transcribed directly from the source SVG's
  * `viewBox="0 0 200 200"`. Each [Canvas] scales by `s = size.minDimension /
  * ViewBoxSize` and multiplies every transcribed coordinate/stroke-width by
  * `s`, so the drawing fills whatever box the caller's [Canvas] modifier
@@ -142,155 +139,5 @@ fun WelcomeMarkGlyph() {
         )
 
         drawCircle(color = color, radius = WelcomeMarkGeometry.PivotRadius * s, center = center)
-    }
-}
-
-/**
- * Ports iOS's `encounter-field-pulse` illustration
- * (`ios/Beid/DesignSystem/Illustrations.xcassets/encounter-field-pulse.imageset/encounter-field-pulse.svg`
- * — concentric sensing rings plus scattered presence dots. Drawn in
- * [BeidTheme.colors.actionPrimary] (ink), not the removed `signalActive`
- * teal `#18C7A7` the iOS SVG still uses, until the radar/screens step
- * replaces it (DECISIONS.md 2026-11-18, Android Flat 2b foundation).
- */
-private object EncounterFieldPulseGeometry {
-    const val Center = 100f
-    const val Ring1Radius = 28f
-    const val Ring1StrokeWidth = 2f
-    const val Ring1Alpha = 0.9f
-    const val Ring2Radius = 52f
-    const val Ring2StrokeWidth = 1.8f
-    const val Ring2Alpha = 0.55f
-    const val Ring3Radius = 78f
-    const val Ring3StrokeWidth = 1.5f
-    const val Ring3Alpha = 0.3f
-
-    val dot1Center = 128f to 70f
-    const val Dot1Radius = 3.5f
-    const val Dot1Alpha = 0.9f
-    val dot2Center = 55f to 128f
-    const val Dot2Radius = 2.5f
-    const val Dot2Alpha = 0.65f
-    val dot3Center = 156f to 128f
-    const val Dot3Radius = 3f
-    const val Dot3Alpha = 0.8f
-
-    const val CenterDotRadius = 6f
-}
-
-@Composable
-fun EncounterFieldPulseGlyph() {
-    val color = BeidTheme.colors.actionPrimary
-    Canvas(modifier = Modifier.fillMaxSize(0.68f)) {
-        val s = size.minDimension / ViewBoxSize
-        fun p(x: Float, y: Float) = Offset(x * s, y * s)
-        val center = p(EncounterFieldPulseGeometry.Center, EncounterFieldPulseGeometry.Center)
-
-        drawCircle(
-            color = color,
-            radius = EncounterFieldPulseGeometry.Ring1Radius * s,
-            center = center,
-            alpha = EncounterFieldPulseGeometry.Ring1Alpha,
-            style = Stroke(width = EncounterFieldPulseGeometry.Ring1StrokeWidth * s),
-        )
-        drawCircle(
-            color = color,
-            radius = EncounterFieldPulseGeometry.Ring2Radius * s,
-            center = center,
-            alpha = EncounterFieldPulseGeometry.Ring2Alpha,
-            style = Stroke(width = EncounterFieldPulseGeometry.Ring2StrokeWidth * s),
-        )
-        drawCircle(
-            color = color,
-            radius = EncounterFieldPulseGeometry.Ring3Radius * s,
-            center = center,
-            alpha = EncounterFieldPulseGeometry.Ring3Alpha,
-            style = Stroke(width = EncounterFieldPulseGeometry.Ring3StrokeWidth * s),
-        )
-
-        drawCircle(
-            color = color,
-            radius = EncounterFieldPulseGeometry.Dot1Radius * s,
-            center = p(EncounterFieldPulseGeometry.dot1Center.first, EncounterFieldPulseGeometry.dot1Center.second),
-            alpha = EncounterFieldPulseGeometry.Dot1Alpha,
-        )
-        drawCircle(
-            color = color,
-            radius = EncounterFieldPulseGeometry.Dot2Radius * s,
-            center = p(EncounterFieldPulseGeometry.dot2Center.first, EncounterFieldPulseGeometry.dot2Center.second),
-            alpha = EncounterFieldPulseGeometry.Dot2Alpha,
-        )
-        drawCircle(
-            color = color,
-            radius = EncounterFieldPulseGeometry.Dot3Radius * s,
-            center = p(EncounterFieldPulseGeometry.dot3Center.first, EncounterFieldPulseGeometry.dot3Center.second),
-            alpha = EncounterFieldPulseGeometry.Dot3Alpha,
-        )
-
-        drawCircle(color = color, radius = EncounterFieldPulseGeometry.CenterDotRadius * s, center = center)
-    }
-}
-
-/**
- * Ports iOS's `proof-seal-mark` illustration
- * (`ios/Beid/DesignSystem/Illustrations.xcassets/proof-seal-mark.imageset/proof-seal-mark.svg`
- * — a signet-ring rim plus a stamped bar mark. Drawn in
- * [BeidTheme.colors.actionPrimary] (ink), not the removed `proofSeal`
- * violet `#6E5AEF` the iOS SVG still uses, until the radar/screens step
- * replaces it (DECISIONS.md 2026-11-18, Android Flat 2b foundation).
- */
-private object ProofSealMarkGeometry {
-    const val Center = 100f
-    const val OuterRingRadius = 62f
-    const val OuterRingStrokeWidth = 7f
-    const val InnerRingRadius = 45f
-    const val InnerRingStrokeWidth = 3.5f
-
-    const val BarX = 94f
-    const val BarStartY = 78f
-    const val BarEndY = 122f
-    const val BarStrokeWidth = 10f
-
-    val impressionDotCenter = 115f to 116f
-    const val ImpressionDotRadius = 8f
-}
-
-@Composable
-fun ProofSealMarkGlyph() {
-    val color = BeidTheme.colors.actionPrimary
-    Canvas(modifier = Modifier.fillMaxSize(0.68f)) {
-        val s = size.minDimension / ViewBoxSize
-        fun p(x: Float, y: Float) = Offset(x * s, y * s)
-        val center = p(ProofSealMarkGeometry.Center, ProofSealMarkGeometry.Center)
-
-        drawCircle(
-            color = color,
-            radius = ProofSealMarkGeometry.OuterRingRadius * s,
-            center = center,
-            style = Stroke(width = ProofSealMarkGeometry.OuterRingStrokeWidth * s),
-        )
-        drawCircle(
-            color = color,
-            radius = ProofSealMarkGeometry.InnerRingRadius * s,
-            center = center,
-            style = Stroke(width = ProofSealMarkGeometry.InnerRingStrokeWidth * s),
-        )
-
-        drawLine(
-            color = color,
-            start = p(ProofSealMarkGeometry.BarX, ProofSealMarkGeometry.BarStartY),
-            end = p(ProofSealMarkGeometry.BarX, ProofSealMarkGeometry.BarEndY),
-            strokeWidth = ProofSealMarkGeometry.BarStrokeWidth * s,
-            cap = StrokeCap.Round,
-        )
-
-        drawCircle(
-            color = color,
-            radius = ProofSealMarkGeometry.ImpressionDotRadius * s,
-            center = p(
-                ProofSealMarkGeometry.impressionDotCenter.first,
-                ProofSealMarkGeometry.impressionDotCenter.second,
-            ),
-        )
     }
 }

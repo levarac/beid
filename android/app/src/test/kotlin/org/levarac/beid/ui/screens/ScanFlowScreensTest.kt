@@ -44,6 +44,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.levarac.beid.navigation.LocalOpenAboutSensing
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.ScanEventSession
@@ -93,7 +94,7 @@ class ScanFlowScreensTest {
     @After fun restoreZone() = TimeZone.setDefault(zone)
 
     /** An evaluator that counts its calls. Each of [counts] is a window's start and its devices. */
-    private fun metrics(vararg counts: Pair<String, Int>, since: Instant? = firstSighting): () -> ScanSessionMetrics {
+    private fun metrics(vararg counts: Pair<String, Int>): () -> ScanSessionMetrics {
         val input = createAggregationObservationInput()
         for ((start, count) in counts) {
             val window = Instant.parse(start).epochSecond / 300
@@ -102,7 +103,7 @@ class ScanFlowScreensTest {
         val aggregate: SessionAggregate = aggregateObservationsForSession(input, windowsPerBand = 1)
         return {
             evaluations++
-            ScanSessionMetrics(firstSightingAt = since, windowCount = aggregate.windowCount, aggregate = aggregate)
+            ScanSessionMetrics(aggregate = aggregate)
         }
     }
 
@@ -236,11 +237,28 @@ class ScanFlowScreensTest {
         composeTestRule.waitForIdle()
 
         assertEquals(
-            before.take(4) + "RECORD CREATED · ANYTHING MORE ADDS TO IT" + before.subList(4, 8) +
+            before.take(4) + "RECORD SAVED" + before.subList(4, 8) +
                 "You can stop or keep sensing." + before.last(),
             allTexts(),
         )
         node(ScanPanelTestTags.ABOUT).assertDoesNotExist()
+    }
+
+    /** iOS `SensingMetric.devicesHeard`: singular for exactly one. */
+    @Test
+    fun onlyASingleDeviceIsCountedInTheSingular() {
+        show(eventFound)
+        for ((count, label) in listOf(0 to "DEVICES HEARD", 1 to "DEVICE HEARD", 2 to "DEVICES HEARD")) {
+            phase = ScanPhase.Recording(event, peersVerified = count)
+            composeTestRule.waitForIdle()
+            assertEquals(listOf("$count", label), textsOf(EventJoinScreenTestTags.PEERS_VERIFIED_ROW))
+        }
+    }
+
+    @Test
+    fun aSingleDeviceIsCountedInTheSingularWhereTheNumbersStack() {
+        show(ScanPhase.Recording(event, peersVerified = 1), fontScale = 2f)
+        assertEquals(listOf("1", "DEVICE HEARD"), textsOf(EventJoinScreenTestTags.PEERS_VERIFIED_ROW))
     }
 
     @Test
@@ -249,7 +267,7 @@ class ScanFlowScreensTest {
         for (other in listOf(eventFound, signalLost, ScanPhase.Sensing)) {
             phase = other
             composeTestRule.waitForIdle()
-            assertAbsent("RECORD CREATED")
+            assertAbsent("RECORD SAVED")
             assertAbsent("You can stop")
         }
     }
@@ -462,8 +480,7 @@ class ScanFlowScreensTest {
     /** Now's card reads the same first detection, so both screens agree. */
     @Test
     fun sinceAndElapsedReadTheLiveRecordNotTheMetrics() {
-        val other = Instant.parse("2026-10-25T08:00:00Z")
-        show(recording, LiveSession(heardOnce, metrics("2026-10-25T09:30:00Z" to 3, since = other)))
+        show(recording, LiveSession(heardOnce, metrics("2026-10-25T08:00:00Z" to 3)))
         composeTestRule.onNodeWithText("9:32", substring = true).assertExists()
         assertAbsent("8:00")
         assertEquals(listOf("2:05", "ELAPSED"), textsOf(ScanPanelTestTags.ELAPSED))
@@ -605,6 +622,7 @@ class ScanFlowScreensTest {
         for (other in listOf(
             EventJoinUiState.Idle,
             EventJoinUiState.PermissionDenied,
+            EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF),
             EventJoinUiState.Sensing(ScanPhase.Sensing),
         )) {
             state = other

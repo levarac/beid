@@ -74,6 +74,10 @@
     <string name="event_join_status_requesting_permission">Requesting Bluetooth permission…</string>
     <string name="event_join_status_verifying_registry">Checking the event registration…</string>
     <string name="event_join_status_permission_denied">beid needs Bluetooth permission to sense nearby peers. Open Settings to grant it.</string>
+    <!-- bluetooth_off_title in shared_texts.xml is the title of the first one. -->
+    <string name="event_join_status_bluetooth_off">Turn on Bluetooth, then join again.</string>
+    <string name="event_join_phone_unsuitable_title">This phone can\'t join events</string>
+    <string name="event_join_status_phone_unsuitable">beid needs a phone that can send Bluetooth signals to nearby devices, and this one can\'t.</string>
     <!-- beid#464 device-clock preflight. The other clock_preflight_* texts are in shared_texts.xml. -->
     <string name="clock_preflight_over_body">beid can\'t trust event times while the clock is wrong. Turn on automatic date and time in Settings, then check again.</string>
     <string name="event_join_open_settings">Open Settings</string>
@@ -97,22 +101,8 @@
     <!-- Card body line: the lookup succeeded and answered that this event is unknown to the registry. The app keeps checking in case it is registered while the beacon is still nearby. -->
     <string name="event_join_verification_not_registered">This event is not registered. Still checking.</string>
 
-    <string name="event_join_peers_verified_label">Devices heard</string>
     <!-- Debug builds only (beid#651): manual trigger that pauses recording as if the event signal were lost. -->
     <string name="event_join_simulate_signal_lost">Simulate signal lost</string>
-
-    <!-- Close and the question before a session stops. The texts of the live Sensing panel are in shared_texts.xml. -->
-    <string name="scan_close">Close</string>
-    <string name="scan_stop_heading">Stop sensing?</string>
-    <string name="scan_stop_message">Stop sensing to seal and keep what you\'ve recorded on this phone. You can sense this event again later.</string>
-    <string name="scan_stop_so_far">SO FAR</string>
-    <string name="scan_stop_mutual">MUTUAL</string>
-    <string name="scan_stop_detected">DETECTED</string>
-    <string name="scan_stop_windows">WINDOWS</string>
-    <string name="scan_stop_confirm">Stop sensing</string>
-    <string name="scan_stop_keep_sensing">Keep sensing</string>
-    <string name="scan_stop_since">since %1$s</string>
-
 
     <!-- Bluetooth status badge text: the phone's Bluetooth radio is powered on. Not "in use" or "connected to a device" — just radio power state. -->
     <string name="account_bluetooth_status_on">Active</string>
@@ -168,7 +158,10 @@
 
     <!-- Record detail screen (beid#122), reached by tapping a Records row. Own per-row vocabulary — never reuses records_signature_status_* (the list's derived-pill vocabulary) and never claims "Verified" (beid#144 is unowned; beid#240). -->
     <!-- Metric row label paired with a device count. "Devices", not people: distinct nearby devices heard during the event, each counted once however long it stayed. Does not imply mutual/reciprocal confirmation. -->
-    <string name="record_detail_devices_sensed_label">Devices heard</string>
+    <plurals name="record_devices_heard_label">
+        <item quantity="one">Device heard</item>
+        <item quantity="other">Devices heard</item>
+    </plurals>
     <!-- Independent row label: whether an owner-key self-proof has been recorded for this proof (device-signed, presence-based — see ProofRecord.hasSelfProof). Not a claim of third-party verification. -->
     <string name="record_detail_self_proof_label">Device signature</string>
     <!-- Independent row label: whether two devices have confirmed they mutually sensed each other for this proof. Always shows record_detail_not_yet_available — on-device mutual/reciprocal confirmation is structurally unmeasurable today, not merely uncaptured (beid#222). -->

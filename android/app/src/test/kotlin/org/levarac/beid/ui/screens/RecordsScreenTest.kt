@@ -1,6 +1,9 @@
 package org.levarac.beid.ui.screens
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -48,6 +51,17 @@ class RecordsScreenTest {
         hasSelfProof = hasSelfProof,
         hasBinding = hasBinding,
     ).toRecordListItem()
+
+    @Test
+    fun onlyASingleDeviceIsCountedInTheSingular() {
+        var count by mutableStateOf(0)
+        composeTestRule.setContent { BeidAppTheme { RecordsScreen(records = listOf(record(peersVerified = count)), onOpenDetail = {}) } }
+        for ((shown, label) in listOf(0 to "Devices heard", 1 to "Device heard", 2 to "Devices heard")) {
+            count = shown
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithText(label).assertExists()
+        }
+    }
 
     @Test
     fun productionProofRecordsMapToTheReadOnlyPresentationType() {

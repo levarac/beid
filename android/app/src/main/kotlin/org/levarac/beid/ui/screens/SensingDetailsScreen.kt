@@ -23,8 +23,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -36,7 +38,7 @@ import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.flow.first
 import org.levarac.beid.BuildConfig
 import org.levarac.beid.R
-import org.levarac.beid.navigation.isAtRest
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.ScanStopResult
@@ -56,18 +58,22 @@ object SensingDetailsTestTags {
  * Now's "Sensing details").
  *
  * [viewModel] is Home's instance, so there is one stop confirmation. Leaving
- * the page never stops sensing; only the confirmed Close does.
+ * the page never stops sensing; only the Stop button does.
  *
- * The page closes itself once the session is [EventJoinUiState.Idle], whether a
- * Stop or the end of the event's period ended it (beid#1300), and also when the
- * page appears with nothing to show, as after a restored back stack. A refused
- * join is not Idle, so it keeps the page and its reason.
+ * After a Stop the page shows "Record saved" or "Record not saved" until the
+ * person leaves it with any of its controls. Without a stop screen the page
+ * closes itself once the session is [EventJoinUiState.Idle], whether a Stop or
+ * the end of the event's period ended it (beid#1300), and also when it appears
+ * with nothing to show, as after a restored back stack. A refused join is not
+ * Idle, so it keeps the page and its reason.
  */
 @Composable
 fun SensingDetailsRoute(
     viewModel: EventJoinViewModel,
     session: EventJoinSession,
     onClose: () -> Unit,
+    onOpenEventCodeEntry: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
     showSimulateSignalLost: Boolean = BuildConfig.DEBUG,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -77,51 +83,72 @@ fun SensingDetailsRoute(
 
     val currentOnClose by rememberUpdatedState(onClose)
     LaunchedEffect(session, viewModel) {
-        session.state.first { it == EventJoinUiState.Idle }
-        // Read from the session, which has the result before it is Idle. The ViewModel can hear of it later.
-        when (session.scanStopResult.value) {
-            // The place of the two stop screens. Until they exist, they are done at once.
-            is ScanStopResult.Sealed, is ScanStopResult.NoRecordSaved -> viewModel.finishStopScreen()
-            is ScanStopResult.Stopped, null -> Unit
+        viewModel.uiState.first {
+            // The session has the result before it is Idle. The ViewModel can hear of it later, and
+            // until then it does not know whether a stop screen is due.
+            it.sessionState == EventJoinUiState.Idle &&
+                it.scanStopResult == session.scanStopResult.value &&
+                !it.stopScreenPresented
         }
         currentOnClose()
     }
 
+    // The page fades out after its stop screen is finished, and must not show anything else meanwhile.
+    var finished by remember { mutableStateOf<ScanStopResult?>(null) }
+    val stopScreen = uiState.scanStopResult.takeIf { uiState.stopScreenPresented }
+        ?: finished.takeIf { uiState.sessionState == EventJoinUiState.Idle }
+    val finishStopScreen = {
+        finished = stopScreen
+        viewModel.finishStopScreen()
+    }
+    BackHandler(enabled = uiState.stopScreenPresented, onBack = finishStopScreen)
+
     val sessionState = uiState.sessionState
-    val refused = sessionState.isAtRest() && sessionState != EventJoinUiState.Idle
     SensingDetailsPage(
         title = when {
-            // The stop confirmation is titled by its own "Stop sensing?".
-            uiState.stopConfirmation != null -> null
-            refused -> stringResource(R.string.sensing_details_cannot_join_title)
+            stopScreen is ScanStopResult.Sealed -> stringResource(R.string.sensing_saved_title)
+            stopScreen is ScanStopResult.NoRecordSaved -> stringResource(R.string.sensing_not_saved_title)
+            sessionState.isRefusedJoin() -> stringResource(R.string.sensing_details_cannot_join_title)
             else -> stringResource(R.string.sensing_details_title)
         },
-        isSensing = sessionState is EventJoinUiState.Sensing,
-        onBack = { if (uiState.stopConfirmation != null) viewModel.keepSensing() else onClose() },
-        onCloseScan = viewModel::requestScanClose,
+        onBack = if (uiState.stopScreenPresented) finishStopScreen else onClose,
+        onStop = viewModel::requestScanClose.takeIf { stopScreen == null && sessionState is EventJoinUiState.Sensing },
+        onDone = finishStopScreen.takeIf { stopScreen is ScanStopResult.Sealed },
     ) { contentModifier ->
-        SensingDetailsContent(
-            state = uiState,
-            onOpenSettings = viewModel::openAppSettings,
-            onSimulateSignalLost = viewModel::simulateSignalLost,
-            onResumeSensing = viewModel::resumeSensing,
-            showSimulateSignalLost = showSimulateSignalLost,
-            onKeepSensing = viewModel::keepSensing,
-            onConfirmStopSensing = viewModel::confirmStopSensing,
-            radarPeers = radarPeers,
-            radarPeerLastHeardAtMillis = radarPeerLastHeardAtMillis,
-            modifier = contentModifier,
-        )
+        when (stopScreen) {
+            is ScanStopResult.Sealed -> RecordSavedScreen(
+                result = stopScreen,
+                sigilInput = remember(session, stopScreen.recordId) { session.sigilInput(stopScreen.recordId) },
+                modifier = contentModifier,
+            )
+            is ScanStopResult.NoRecordSaved -> RecordNotSavedScreen(onBackToNow = finishStopScreen, modifier = contentModifier)
+            is ScanStopResult.Stopped, null -> SensingDetailsContent(
+                state = uiState,
+                onOpenSettings = viewModel::openAppSettings,
+                onOpenEventCodeEntry = onOpenEventCodeEntry,
+                onOpenBluetoothSettings = onOpenBluetoothSettings,
+                onSimulateSignalLost = viewModel::simulateSignalLost,
+                onResumeSensing = viewModel::resumeSensing,
+                showSimulateSignalLost = showSimulateSignalLost,
+                onKeepSensing = viewModel::keepSensing,
+                onConfirmStopSensing = viewModel::confirmStopSensing,
+                radarPeers = radarPeers,
+                radarPeerLastHeardAtMillis = radarPeerLastHeardAtMillis,
+                modifier = contentModifier,
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SensingDetailsPage(
-    title: String?,
-    isSensing: Boolean,
+    title: String,
     onBack: () -> Unit,
-    onCloseScan: () -> Unit,
+    /** Null while there is no session to stop. */
+    onStop: (() -> Unit)?,
+    /** Null on every page but "Record saved". */
+    onDone: (() -> Unit)?,
     content: @Composable (Modifier) -> Unit,
 ) {
     val colors = BeidTheme.colors
@@ -130,7 +157,7 @@ private fun SensingDetailsPage(
         containerColor = colors.surfaceCanvas,
         topBar = {
             TopAppBar(
-                title = { if (title != null) Text(title, Modifier.semantics { heading() }) },
+                title = { Text(title, Modifier.semantics { heading() }) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = colors.surfaceCanvas,
                     navigationIconContentColor = colors.textPrimary,
@@ -145,22 +172,24 @@ private fun SensingDetailsPage(
                     }
                 },
                 actions = {
-                    if (isSensing) {
-                        TextButton(onClick = onCloseScan) {
-                            Text(text = stringResource(R.string.scan_close), color = colors.textPrimary)
+                    if (onDone != null) {
+                        TextButton(onClick = onDone, modifier = Modifier.testTag(StopSensingTestTags.SAVED_DONE)) {
+                            Text(text = stringResource(R.string.sensing_saved_done), color = colors.textPrimary)
                         }
                     }
                 },
             )
         },
+        bottomBar = { if (onStop != null) StopSensingBar(onStop) },
     ) { innerPadding ->
         content(Modifier.padding(innerPadding).consumeWindowInsets(innerPadding))
     }
 }
 
 /**
- * The page's body: the stop confirmation, a join on its way, the scan flow, or
- * why a join was refused. When Idle it is empty, because the page is closing.
+ * The page's body: a join on its way, the scan flow, or why a join was refused,
+ * and over it the question before a Stop. When Idle it is empty, because the
+ * page is closing.
  *
  * [EventJoinContent] draws the same body for the read-only scenarios and
  * previews, which have no navigation.
@@ -172,6 +201,8 @@ internal fun SensingDetailsContent(
     onSimulateSignalLost: () -> Unit,
     onResumeSensing: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenEventCodeEntry: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {},
     showSimulateSignalLost: Boolean = false,
     onKeepSensing: () -> Unit = {},
     onConfirmStopSensing: () -> Unit = {},
@@ -180,15 +211,14 @@ internal fun SensingDetailsContent(
     /** Display-only last-heard lookup for [radarPeers]; see `EventJoinSession.radarPeerLastHeardAtMillis`. */
     radarPeerLastHeardAtMillis: (String) -> Long? = { null },
 ) {
-    // System Back on the confirmation means "Keep sensing", not leaving the page.
-    BackHandler(enabled = state.stopConfirmation != null) { onKeepSensing() }
-    val confirmation = state.stopConfirmation
-    if (confirmation != null) {
-        SensingStopConfirmScreen(
-            event = confirmation.event,
-            metrics = state.scanSessionMetrics,
-            onStop = onConfirmStopSensing,
-            onKeepSensing = onKeepSensing,
+    state.stopConfirmation?.let { StopSensingQuestion(it, onStop = onConfirmStopSensing, onCancel = onKeepSensing) }
+    if (state.sessionState.isRefusedJoin()) {
+        CantJoinScreen(
+            sessionState = state.sessionState,
+            eventName = state.refusedEventName,
+            onOpenSettings = onOpenSettings,
+            onOpenBluetoothSettings = onOpenBluetoothSettings,
+            onOpenEventCodeEntry = onOpenEventCodeEntry,
             modifier = modifier,
         )
         return
@@ -202,9 +232,7 @@ internal fun SensingDetailsContent(
         verticalArrangement = Arrangement.spacedBy(BeidSpacing.l),
     ) {
         val sessionState = state.sessionState
-        if (sessionState.isAtRest()) {
-            EventJoinRefusal(sessionState, onOpenSettings)
-        } else if (sessionState !is EventJoinUiState.Sensing) {
+        if (sessionState !is EventJoinUiState.Sensing) {
             JoinInProgressScreen(sessionState)
         } else {
             ScanFlowScreen(
@@ -220,10 +248,15 @@ internal fun SensingDetailsContent(
     }
 }
 
-/** Why the last join was refused, with Open Settings for a denied permission. Nothing in any other state. */
+/**
+ * Now's short form of [CantJoinScreen]: the message, with Open Settings for a
+ * missing permission. Nothing in any other state, and nothing for Bluetooth
+ * that is off, because Now has its own block for that.
+ */
 @Composable
 internal fun EventJoinRefusal(sessionState: EventJoinUiState, onOpenSettings: () -> Unit) {
-    if (sessionState == EventJoinUiState.Idle || !sessionState.isAtRest()) return
+    if (!sessionState.isRefusedJoin()) return
+    if (sessionState == EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)) return
     val reason = eventJoinStatusText(sessionState) ?: return
     Text(
         text = reason,
@@ -234,13 +267,14 @@ internal fun EventJoinRefusal(sessionState: EventJoinUiState, onOpenSettings: ()
             liveRegion = LiveRegionMode.Polite
         },
     )
-    if (sessionState == EventJoinUiState.PermissionDenied) {
-        BeidPrimaryButton(
-            text = stringResource(R.string.event_join_open_settings),
-            containerColor = BeidTheme.colors.actionPrimary,
-            contentColor = BeidTheme.colors.labelOnActionPrimary,
-            onClick = onOpenSettings,
-            modifier = Modifier.testTag(EventJoinScreenTestTags.SUBMIT_BUTTON),
-        )
-    }
+    if (sessionState == EventJoinUiState.PermissionDenied) OpenSettingsButton(onOpenSettings)
 }
+
+@Composable
+internal fun OpenSettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) = BeidPrimaryButton(
+    text = stringResource(R.string.event_join_open_settings),
+    containerColor = BeidTheme.colors.actionPrimary,
+    contentColor = BeidTheme.colors.labelOnActionPrimary,
+    onClick = onClick,
+    modifier = modifier.testTag(EventJoinScreenTestTags.SUBMIT_BUTTON),
+)

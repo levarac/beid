@@ -1,5 +1,6 @@
 package org.levarac.beid.ui.screens
 
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,9 +12,23 @@ import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.NearbyEventCard
 import org.levarac.beid.sensing.ScanSessionMetrics
 import org.levarac.beid.sensing.ScanStopResult
+import org.levarac.beid.sensing.SealedSession
 import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.sensing.SensingRadarPeerSignal
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
+
+/** A sealed Stop of a session with three devices, heard from 09:41 to 10:20 UTC. It evaluates to no windows. */
+internal fun sealedStop(recordId: UUID, eventName: String?, eventCode: String = "ABC123") = ScanStopResult.Sealed(
+    recordId,
+    eventName,
+    SealedSession(
+        eventCode = eventCode,
+        detectedDeviceCount = 3,
+        firstDetectionAt = Instant.parse("2026-12-23T09:41:00Z"),
+        lastDetectionAt = Instant.parse("2026-12-23T10:20:00Z"),
+        evaluateMetrics = { ScanSessionMetrics() },
+    ),
+)
 
 /** Shared test double for [EventJoinSession] — no real `Activity`/`BarnardEngine` involved. */
 internal class FakeEventJoinSession(
@@ -110,8 +125,6 @@ internal class FakeEventJoinSession(
         private set
     var leaveEventCallCount: Int = 0
         private set
-    override var recordingCeremonyShown: Boolean = false
-        private set
 
     override fun joinEvent(code: String) {
         joinedCode = code
@@ -157,12 +170,6 @@ internal class FakeEventJoinSession(
 
     override fun leaveEvent() {
         leaveEventCallCount += 1
-    }
-
-    override fun hasStoredProof(proofId: UUID): Boolean = proofId == currentProofId
-
-    override fun markRecordingCeremonyShown() {
-        recordingCeremonyShown = true
     }
 
     fun emit(next: EventJoinUiState) {
