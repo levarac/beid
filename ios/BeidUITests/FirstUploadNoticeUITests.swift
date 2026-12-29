@@ -90,7 +90,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     XCTAssertEqual(app.buttons.matching(identifier: "diagnostics.details").count, 1)
     XCTAssertFalse(app.staticTexts["account.diagnostics.disclosure"].exists)
     row.switches.firstMatch.tap()
-    continueNotice(app)
+    continueNotice(app, receiver: receiver)
     row.assertHittable()
     XCTAssertEqual(row.value as? String, "1")
     row.switches.firstMatch.tap()
@@ -100,7 +100,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     app.buttons["firstUpload.fixture.recheck"].tap()
     requireNotice(app)
     await assertQuiet(receiver)
-    continueNotice(app)
+    continueNotice(app, receiver: receiver)
     assertAccepted(app)
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
   }
@@ -114,7 +114,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
 
     // About sensing stays open under Now while Account changes the choice.
     toggleSendingFromRecords(app)
-    continueNotice(app)
+    continueNotice(app, receiver: receiver)
     app.navigationBars["Account"].buttons["Close"].tap()
     app.tabButton("Now").tap()
     assertAboutSays("Sending is on.", in: app)
@@ -238,7 +238,6 @@ final class FirstUploadNoticeUITests: XCTestCase {
     assertAccepted(app)
     XCTAssertEqual(app.staticTexts["firstUpload.fixture.permissionAndQueue"].label, "allowed=true, queued=0")
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
-    XCTAssertEqual(receiver.gets, 0)
   }
 
   func testCloseKeepsThePreparedReportAndAllowsARepeatNotice() async throws {
@@ -250,7 +249,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     sendToBackgroundAndReturn(app)
     requireNotice(app)
     await assertQuiet(receiver)
-    continueNotice(app)
+    continueNotice(app, receiver: receiver)
     assertAccepted(app)
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
   }
@@ -266,10 +265,9 @@ final class FirstUploadNoticeUITests: XCTestCase {
     XCTAssertFalse(notice.exists)
     await assertDeferred(app, receiver: receiver)
     app.buttons["firstUpload.fixture.recheck"].tap()
-    continueNotice(app)
+    continueNotice(app, receiver: receiver)
     assertAccepted(app)
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
-    XCTAssertEqual(receiver.gets, 0)
   }
 
   func testPolicyLinkUsesTheApprovedURLWithoutReleasingTheQueue() async throws {
@@ -293,7 +291,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     app.buttons["firstUpload.fixture.recheck"].tap()
     requireNotice(app)
     await assertQuiet(receiver)
-    continueNotice(app)
+    continueNotice(app, receiver: receiver)
     assertAccepted(app)
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
   }
@@ -312,7 +310,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     app.launchBeid()
     requireNotice(app)
     await assertQuiet(receiver)
-    continueNotice(app)
+    continueNotice(app, receiver: receiver)
     assertAccepted(app)
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
 
@@ -324,7 +322,6 @@ final class FirstUploadNoticeUITests: XCTestCase {
     app.launchBeid()
     assertAccepted(app)
     XCTAssertFalse(app.buttons["firstUpload.continue"].exists)
-    // After consent a retry may look up a receipt. The two quiet checks above cover GETs before consent.
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation, next.observation])
   }
 
@@ -352,12 +349,11 @@ final class FirstUploadNoticeUITests: XCTestCase {
       app.buttons[modal.3].tap()
       requireNotice(app)
       await assertQuiet(receiver)
-      continueNotice(app)
+      continueNotice(app, receiver: receiver)
       let posted = await receiver.waitForPosts(1)
       XCTAssertTrue(posted, "No POST after dismissing \(modal.0)")
       assertAccepted(app)
       XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
-      XCTAssertEqual(receiver.gets, 0)
       app.terminate()
     }
   }
@@ -381,12 +377,11 @@ final class FirstUploadNoticeUITests: XCTestCase {
     recheck.assertHittable()
     recheck.tap()
     requireNotice(app)
-    continueNotice(app)
+    continueNotice(app, receiver: receiver)
     assertAccepted(app)
     openRecord(app)
     attach("first-upload-record-after")
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
-    XCTAssertEqual(receiver.gets, 0)
   }
 
   private func launch(mode: String = "automatic", largest: Bool = false) async throws -> (XCUIApplication, FirstUploadLoopbackReceiver) {
@@ -422,10 +417,11 @@ final class FirstUploadNoticeUITests: XCTestCase {
     return notice
   }
 
-  private func continueNotice(_ app: XCUIApplication) {
+  private func continueNotice(_ app: XCUIApplication, receiver: FirstUploadLoopbackReceiver) {
     requireNotice(app)
     let button = app.buttons["firstUpload.continue"]
     button.assertHittable()
+    assertNoTraffic(receiver)
     button.tap()
   }
 
@@ -457,6 +453,16 @@ final class FirstUploadNoticeUITests: XCTestCase {
 
   private func sendToBackgroundAndReturn(_ app: XCUIApplication) {
     XCUIDevice.shared.press(.home)
+    let background = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      switch app.state {
+      case .runningBackground, .runningBackgroundSuspended: return true
+      default: return false
+      }
+    }, object: nil)
+    guard XCTWaiter.wait(for: [background], timeout: UITestWait.timeout) == .completed else {
+      XCTFail("The app did not enter the background. Last state: \(app.state)")
+      return
+    }
     app.activate()
   }
 
@@ -464,6 +470,11 @@ final class FirstUploadNoticeUITests: XCTestCase {
     // The gate assertion is paired with a positive POST and verified receipt
     // in each case so a broken transport cannot make the silence pass alone.
     try? await Task.sleep(for: .milliseconds(300))
+    assertNoTraffic(receiver)
+  }
+
+  // A retry after consent may look up a receipt before sending the saved bytes.
+  private func assertNoTraffic(_ receiver: FirstUploadLoopbackReceiver) {
     XCTAssertTrue(receiver.posts.isEmpty)
     XCTAssertEqual(receiver.gets, 0)
   }
