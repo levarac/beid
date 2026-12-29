@@ -144,7 +144,7 @@ def read_structured(data, report):
     return json.loads(manifest), json.loads(summary), json.loads(tree)
 
 
-def inspect_results(manifest, summary, tree, report, times, log):
+def inspect_results(manifest, summary, tree, report, times, log, ios_version):
     require(manifest["sha"] == report["head"] and manifest["mode"] == "full"
             and manifest.get("ui_scope", "all") == "all", "manifest does not match the head and full UI inventory")
     ui = unique_tests(manifest["ui"], "BeidUITests")
@@ -160,7 +160,7 @@ def inspect_results(manifest, summary, tree, report, times, log):
     device = config["device"]
     prefix = f'ci-beid-{report["run_id"]}-{report["attempt"]}-tests-{report["shard"]}-'
     require(device["deviceName"].startswith(prefix) and device["deviceId"] and device["modelName"] == "iPhone 18 Pro"
-            and device["osVersion"] == "27.0" and device["platform"] == "iOS Simulator"
+            and device["osVersion"] == ios_version and device["platform"] == "iOS Simulator"
             and device["architecture"] == manifest["arch"] and tree["devices"] == [device]
             and tree["testPlanConfigurations"] == [config["testPlanConfiguration"]], "simulator identity mismatch")
     require(all(value in log for value in (report["head"], device["deviceId"], device["deviceName"])),
@@ -237,7 +237,7 @@ def failure_messages(cases, rows):
     return messages
 
 
-def classify(root):
+def classify(root, ios_version):
     report = {"disposition": "ordinary_failure", "original_verdict": "unknown", "report_only": True}
     try:
         job = json.loads((root / "job.json").read_bytes())
@@ -257,7 +257,7 @@ def classify(root):
                 metadata = json.loads((root / "bundle.json").read_bytes())
                 report["xcresult_artifact"] = verify_artifact(data, metadata, job, f"ios-xcresult-{suffix}", log)
                 verify_result_bundle(data)
-        inspect_results(manifest, summary, tree, report, times, log)
+        inspect_results(manifest, summary, tree, report, times, log, ios_version)
         report["disposition"] = "clean_shard" if clean else "comparison_candidate"
     except (OSError, ValueError, ExpatError, KeyError, IndexError, TypeError, AttributeError, EOFError,
             OverflowError, RuntimeError, zlib.error, tarfile.TarError, zipfile.BadZipFile) as exc:
@@ -270,4 +270,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
-    print(json.dumps(classify(parser.parse_args().evidence), ensure_ascii=True, indent=2))
+    parser.add_argument("--ios-version", choices=("27.2", "27.0"), default="27.2",
+                        help="simulator version of the saved run; 27.0 only for evidence from before the change to 27.2")
+    args = parser.parse_args()
+    print(json.dumps(classify(args.evidence, args.ios_version), ensure_ascii=True, indent=2))

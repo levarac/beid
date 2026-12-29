@@ -25,7 +25,7 @@ class ShardWorkflowTest(unittest.TestCase):
         for job in (build, tests):
             self.assertIn("runs-on: xcode-27", job)
             self.assertIn('= "Xcode 27.2"', job)
-        self.assertIn('item.get("name") == "iOS 27.0"', build)
+        self.assertIn('item.get("name") == "iOS 27.2"', build)
         workflow = workflow_data(text)
         self.assertEqual(workflow["env"]["IOS_UI_SHARDS"], "${{ inputs.ui_shards || '5' }}")
         sizes = workflow["on"]["workflow_dispatch"]["inputs"]["ui_shards"]

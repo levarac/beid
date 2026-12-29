@@ -12,6 +12,11 @@ import sys
 import uuid
 
 
+# The workflows check for this runtime by the same name before they build. On
+# hosted image 20261216.0451.1, simulators on iOS 27.0 hang or overload the Mac;
+# the image maintainers advise 27.2 (actions/runner-images#15374).
+CI_RUNTIME = "iOS 27.2"
+
 # Deliberate fallbacks for the pinned CI runtime, newest first. Do not silently
 # select an arbitrary model when runner images change their supported devices.
 PREFERRED_DEVICE_TYPES = (
@@ -72,7 +77,7 @@ def create_simulator(name: str, runtime_name: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--name", required=True, help="CI run/job name prefix")
-    parser.add_argument("--runtime", default="iOS 27.0")
+    parser.add_argument("--runtime", default=CI_RUNTIME)
     args = parser.parse_args()
     try:
         print(create_simulator(args.name, args.runtime))

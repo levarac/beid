@@ -71,6 +71,15 @@ class PublicPrWorkflowTests(unittest.TestCase):
             self.assertIn(f"DEVELOPER_DIR: /Applications/Xcode_{version}.app/Contents/Developer", text)
             self.assertNotIn("for app in /Applications/Xcode*.app", text)
 
+    def test_every_simulator_runtime_check_names_the_ci_runtime(self):
+        checked = {}
+        for path in WORKFLOWS.glob("*.yml"):
+            names = set(re.findall(r'item\.get\("name"\) == "([^"]+)"', path.read_text()))
+            if names:
+                checked[path.name] = names
+        # The unsigned Release build has no check: it compiles for devices only.
+        self.assertEqual(checked, {"pr-ci-ios-macos.yml": {"iOS 27.2"}, "ios-release-cache-seed.yml": {"iOS 27.2"}})
+
     def test_public_pr_workflows_have_no_secrets(self):
         for path in WORKFLOWS.glob("*.yml"):
             text = path.read_text()

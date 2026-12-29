@@ -10,7 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-27-2"
 IPHONE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
 PREFERRED_IPHONE = "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro"
 FALLBACK_IPHONE = "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro"
@@ -19,7 +19,7 @@ OWNED_UDID = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
 
 def runtime(**overrides):
     return {
-        "name": "iOS 27.0",
+        "name": "iOS 27.2",
         "identifier": RUNTIME,
         "isAvailable": True,
         "supportedDeviceTypes": [{"identifier": IPHONE, "name": "iPhone 17 Pro"}],
@@ -114,11 +114,11 @@ class CiSimulatorTests(unittest.TestCase):
         self.assertEqual(calls[-1][3:], [IPHONE, RUNTIME])
 
     def test_missing_or_unavailable_exact_runtime_fails_without_create(self):
-        for runtimes in ([], [runtime(isAvailable=False)], [runtime(name="iOS 26.4")]):
+        for runtimes in ([], [runtime(isAvailable=False)], [runtime(name="iOS 27.0")]):
             with self.subTest(runtimes=runtimes):
                 result, calls = self.create(runtimes)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("no available iOS 27.0 runtime", result.stderr)
+                self.assertIn("no available iOS 27.2 runtime", result.stderr)
                 self.assertEqual(result.stdout, "")
                 self.assertEqual(len(calls), 1)
 

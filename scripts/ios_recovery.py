@@ -129,7 +129,7 @@ def main():
     import os
     import subprocess
     import sys
-    from scripts.ci_simulator import create_simulator
+    from scripts.ci_simulator import CI_RUNTIME, create_simulator
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("retry",))
@@ -151,7 +151,7 @@ def main():
     with (folder / "test-retry-reserved.json").open("x") as output:
         json.dump(plan, output)
     first = os.environ["SIMULATOR_UDID"]
-    second = create_simulator(f"ci-beid-{run_id}-{lane}-retry", "iOS 27.0")
+    second = create_simulator(f"ci-beid-{run_id}-{lane}-retry", CI_RUNTIME)
     if uuid.UUID(first) == uuid.UUID(second):
         raise ValueError("fresh simulator has the original identifier")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:

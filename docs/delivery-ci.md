@@ -237,7 +237,7 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
     rather than a PR head. See [GitHub's event reference](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group).
 
     The `xcode-27` image uses `/Applications/Xcode_27.2.app` and
-    requires the iOS 27.0 runtime. `scripts/ci_simulator.py` creates a new
+    requires the iOS 27.2 runtime. `scripts/ci_simulator.py` creates a new
     simulator for each job and returns its UDID. The build job targets that
     UDID and defers boot until the build succeeds. It waits for boot to finish
     before enumerating tests. Cleanup targets only the owned device, even on
@@ -588,6 +588,8 @@ See [CI dependency pins](ci-dependency-pins.md) for provenance.
 Run `python3 -m scripts.ios_lifecycle_report saved-job-directory` to write a
 JSON report to stdout. The command covers shards from the entire UI suite
 (`ui_scope: all`), including older full manifests without the scope field.
+It expects a simulator on iOS 27.2. Add `--ios-version 27.0` for shards saved
+from older runs on iOS 27.0; the command then rejects evidence from iOS 27.2.
 
 Use a separate directory for each job. Save the Actions API job response as
 `job.json` and the timestamped job log as `job.log`. Save the API metadata for

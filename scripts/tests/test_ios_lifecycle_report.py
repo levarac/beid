@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 
@@ -24,7 +25,7 @@ DEVICE = {
     "deviceId": "AE7CAAD1-07EC-4C5C-95E1-A6C41174DA12",
     "deviceName": "ci-beid-10-2-tests-ui-1-fixture",
     "modelName": "iPhone 18 Pro",
-    "osVersion": "27.0",
+    "osVersion": "27.2",
     "platform": "iOS Simulator",
     "architecture": "arm64",
 }
@@ -128,8 +129,8 @@ class LifecycleReportTests(unittest.TestCase):
         (self.root / "job.json").write_text(json.dumps(self.job))
         (self.root / "job.log").write_text(log)
 
-    def report(self):
-        result = subprocess.run([sys.executable, "-m", "scripts.ios_lifecycle_report", str(self.root)],
+    def report(self, *arguments):
+        result = subprocess.run([sys.executable, "-m", "scripts.ios_lifecycle_report", str(self.root), *arguments],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
@@ -188,6 +189,19 @@ class LifecycleReportTests(unittest.TestCase):
         self.assertEqual(report["original_verdict"], "success")
         self.assertEqual(report["counts"], {"passed": 2, "failed": 0, "skipped": 1})
         self.assertNotIn("xcresult_artifact", report)
+
+    def test_evidence_must_match_the_expected_ios_version(self):
+        for version, arguments, expected in (
+            ("27.2", (), "comparison_candidate"), ("27.0", (), "ordinary_failure"),
+            ("27.0", ("--ios-version", "27.0"), "comparison_candidate"),
+            ("27.2", ("--ios-version", "27.0"), "ordinary_failure"), ("27.3", (), "ordinary_failure"),
+        ):
+            with self.subTest(version=version, arguments=arguments), mock.patch.dict(DEVICE, osVersion=version):
+                self.save([LAUNCH_TIMEOUT])
+                report = self.report(*arguments)
+                self.assertEqual(report["disposition"], expected)
+                if expected == "ordinary_failure":
+                    self.assertEqual(report["reason"], "simulator identity mismatch")
 
     def test_clean_shard_accepts_recorded_job_steps(self):
         # Only the step names and conclusions come from the saved job.

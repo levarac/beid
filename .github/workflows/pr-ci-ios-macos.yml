@@ -359,7 +359,7 @@ jobs:
           set -euo pipefail
           printf 'KMP_JAVA_HOME=%s\n' "$JAVA_HOME" >> "$GITHUB_ENV"
 
-      - name: Resolve Xcode and JDK with the iOS 27.0 runtime
+      - name: Resolve Xcode and JDK with the iOS 27.2 runtime
         id: toolchain
         shell: bash
         run: |
@@ -367,7 +367,7 @@ jobs:
           test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
           test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.2"
           xcrun simctl list runtimes --json \
-            | python3 -c 'import json, sys; runtimes = json.load(sys.stdin)["runtimes"]; raise SystemExit(0 if any(item.get("isAvailable") and item.get("name") == "iOS 27.0" for item in runtimes) else "iOS 27.0 runtime is unavailable")'
+            | python3 -c 'import json, sys; runtimes = json.load(sys.stdin)["runtimes"]; raise SystemExit(0 if any(item.get("isAvailable") and item.get("name") == "iOS 27.2" for item in runtimes) else "iOS 27.2 runtime is unavailable")'
 
           kmp_java_home="$(scripts/resolve_kmp_java_home.sh)"
           "$kmp_java_home/bin/java" -version
