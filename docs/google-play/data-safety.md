@@ -10,19 +10,27 @@ upstream freshness・operator の配備状態・実機送信の限界は
 
 ## 1.1.0 で入力する回答
 
-オーナーは 2026-12-29 に次を決めた。残っていた「保留」はこれで閉じる。
+Play Console には 2026-09-26 に入力済みの回答がある。オーナーは 2026-12-29 に、それを基にして観測の任意性だけを変えると決めた。
+下の表の「保留」より、この節と Console の値が優先する。
 
-- 観測（User IDs、Other actions、Approximate location）は **Collected + Shared / ephemeral: No / Optional / App functionality**。
+- 収集・共有するデータの種類（9/26 の入力のまま）: Personal info → User IDs、Location → Approximate location、
+  App activity → Other actions、Device or other IDs。Approximate location は Collected のみ、他の 3 種類は Collected + Shared。
+  ephemeral は No。目的は App functionality（User IDs、Other actions、Device or other IDs の収集目的には Fraud prevention, security, and compliance も付く）。
+- 4 種類とも **Optional（Users can choose whether this data is collected）** に変える（2026-12-29）。
   同意画面が入った 1.1.0 は「Allow sending」の後だけ観測を送る（[送信の許可と Optional](#送信の許可と-optional)）。
-- 2.2 全データの転送暗号化は **No**。アプリが始める通信は HTTPS だが、BLE 交換を含む全経路は保証していない。
-- データ削除を依頼する手段は **No**。削除 API も公開の窓口も無い。アカウントが無いので account deletion URL は N/A。
-- Personal info → Other info は **申告しない**。近接の関係は Other actions で申告する。
-- wallet 関連（wallet address、署名要求、Financial info）は **申告しない**。1.1.0 は wallet の接続を作らず、
-  画面にも出さない（#1309）。MetaMask の activity と package queries も manifest から外した。
-  SDK の依存とコードは 2.0 のために残るが、起動されないので通信もしない。2.0 で wallet を戻すときに見直す。
-- Android SDK 解析（App interactions、Device or other IDs）は申告しない（2026-09-27 の判断のまま）。
+- 2.2 全データの転送暗号化は **Yes**（9/26 の入力のまま。オーナー判断 2026-12-29）。
+- データ削除を依頼する手段は **Yes**、URL は https://levarac.org/privacy#retention（9/26 の入力のまま）。
+  公開ポリシーは hi@levarac.org への削除依頼を案内している。アカウントは作れない。
+- Personal info → Other info、Financial info、Contacts、Diagnostics、In-app search history は申告しない。
+  wallet 関連は 1.1.0 では申告しない。1.1.0 は wallet の接続を作らず、画面にも出さない（#1309）。
+  MetaMask の activity と package queries も manifest から外した。SDK の依存とコードは 2.0 のために残るが、
+  起動されないので通信もしない。2.0 で wallet を戻すときに見直す。
+- privacy policy は https://levarac.org/privacy のまま提出する。本文は iOS を前提にした箇所がある
+  （送信の設定、Keychain、MetaMask）。Android 向けの追記は levarac.org 側で後で行う（オーナー判断 2026-12-29）。
 
-前提: 許可を求めずに観測を送る版が Google Play のどのトラックにも配布中でないこと。入力の前に Play Console で確かめる。
+前提: 許可を求めずに観測を送る版が Google Play で配布中でないこと。2026-12-29 に Console で確かめた時点で、
+オープンテスト（1000000103、0.1.0）とクローズドテストは非アクティブ、内部テストは 1000000091（0.1.0）で、
+1.1.0 の内部テストへのアップロードで置き換わる。
 
 ## 承認リスト — 値と根拠
 
@@ -35,9 +43,9 @@ upstream freshness・operator の配備状態・実機送信の限界は
 | 観測の種類 | **Personal info → User IDs** と **App activity → Other actions** を選択する案 | 仮名の参加者鍵・commitment とイベント参加履歴／近接観測（[B3](../app-store/privacy-labels.md#b3)） |
 | 観測の扱い | **Collected + Shared / ephemeral: No / Optional / App functionality** | 「Allow sending」の後だけ送信し、Account で止められる（[送信の許可と Optional](#送信の許可と-optional)）。無期限保持・公開 bundle 経路。共有目的も App functionality（[B2](../app-store/privacy-labels.md#b2)、[O1](../app-store/privacy-labels.md#o1)、[O2](../app-store/privacy-labels.md#o2)） |
 | Location | **Approximate location を選択（Precise location は選択しない）** | オーナー判断（2026-09-27）。観測と同じ扱い（Collected + Shared / ephemeral: No / Optional / App functionality）で申告する（B3）。Optional はオーナー判断（2026-12-29） |
-| 全データの転送暗号化 | **No（オーナー判断（2026-12-29））**。観測 HTTPS は確認済み | SDK／wallet relay／BLE を含めた全経路の保証は未確認（[B4](../app-store/privacy-labels.md#b4)、[W1–W3](../app-store/privacy-labels.md#w1)） |
+| 全データの転送暗号化 | **Yes（9/26 の Console 入力のまま、オーナー判断（2026-12-29））**。観測 HTTPS は確認済み | SDK／wallet relay／BLE を含めた全経路の保証は未確認（[B4](../app-store/privacy-labels.md#b4)、[W1–W3](../app-store/privacy-labels.md#w1)） |
 | アカウント作成 | **My app does not allow users to create an account** を提案 | 下記 2a。wallet binding とサーバーアカウント作成を混同しない |
-| データ削除の依頼手段／URL | **No（オーナー判断（2026-12-29））** | 公開窓口・手動運用は未確認。コードに削除 API は無く、無期限保持（[O1](../app-store/privacy-labels.md#o1)、[O3](../app-store/privacy-labels.md#o3)） |
+| データ削除の依頼手段／URL | **Yes、https://levarac.org/privacy#retention（9/26 の Console 入力のまま）** | 公開窓口・手動運用は未確認。コードに削除 API は無く、無期限保持（[O1](../app-store/privacy-labels.md#o1)、[O3](../app-store/privacy-labels.md#o3)） |
 | ウォレット情報・ログ由来の追加申告 | **申告しない（オーナー判断（2026-12-29））**。1.1.0 は wallet を起動も表示もしない（#1309） | 署名要求に wallet address／owner key が入り、IP 処理もある（[W3](../app-store/privacy-labels.md#w3)、O3） |
 | フォームの最終値／順序 | **現行 Console の readback 待ち** | 以下は公式公開資料に沿った順序。接続可能なブラウザが無く、live form は未確認 |
 
@@ -143,8 +151,8 @@ privacy policy の URL は **https://levarac.org/privacy**（アプリ内の 2 �
 | 順 | 質問 | 回答候補 | 根拠・未確認事項 |
 | --- | --- | --- | --- |
 | 2.1 | 対象の利用者データを収集または共有するか | **Yes** | [B2–B4](../app-store/privacy-labels.md#b2)、[O1–O2](../app-store/privacy-labels.md#o1)、[W2](../app-store/privacy-labels.md#w2) |
-| 2.2 | 収集する全利用者データを転送中に暗号化するか | **No（オーナー判断（2026-12-29））** | 観測は HTTPS、SDK analytics の URL も HTTPS。ただし署名は暗号化ではない。wallet relay、BLE 交換、SDK の全通信は未確認（B4、W2–W3） |
-| 2.3 | 利用者がデータ削除を依頼する方法があるか | **No（オーナー判断（2026-12-29））** | operator の保持は indefinite、store interface に削除操作なし。サポート窓口や手動対応の有無は別途確認する（O1、[O3](../app-store/privacy-labels.md#o3)） |
+| 2.2 | 収集する全利用者データを転送中に暗号化するか | **Yes（9/26 の Console 入力のまま、オーナー判断（2026-12-29））** | 観測は HTTPS、SDK analytics の URL も HTTPS。ただし署名は暗号化ではない。wallet relay、BLE 交換、SDK の全通信は未確認（B4、W2–W3） |
+| 2.3 | 利用者がデータ削除を依頼する方法があるか | **Yes、https://levarac.org/privacy#retention（9/26 の Console 入力のまま）** | operator の保持は indefinite、store interface に削除操作なし。サポート窓口や手動対応の有無は別途確認する（O1、[O3](../app-store/privacy-labels.md#o3)） |
 
 2.3 を No とするにも owner の確認が要る。端末内のデータ削除や uninstall は、
 operator・SDK・公開済みコピーを削除する証拠にはならない。短期の自動削除も申告しない。
@@ -158,7 +166,7 @@ operator・SDK・公開済みコピーを削除する証拠にはならない。
 | アプリで利用できる account creation の方法 | **My app does not allow users to create an account** | [Screen.kt:12–45](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/navigation/Screen.kt#L12-L45) の参加・記録フローと [AccountScreen.kt:55–74](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/ui/screens/AccountScreen.kt#L55-L74)。wallet binding は [W3](../app-store/privacy-labels.md#w3) の署名であり、beid のサーバーアカウント作成経路ではない |
 | 外部で作った account に login できるか（表示される場合） | **No**（オーナー判断（2026-12-29）。1.1.0 は wallet を出さない） | [WalletHintStore.kt:5–10](https://github.com/thegreeting/beid/blob/45c39e698722883e930b36f45a3955929f601048/android/app/src/main/kotlin/org/levarac/beid/sensing/WalletHintStore.kt#L5-L10) は表示用キャッシュ。W3 は鍵の binding であり、beid backend のログインではない |
 | account deletion URL（該当分岐が表示される場合） | **N/A を提案**。account ありと判断されるなら **保留（オーナー判断で後日決定、2026-09-27）** に戻す | 上の account 判定に従う。存在しない URL を作らない |
-| account を削除せずデータだけ削除できるか／その URL | **No（オーナー判断（2026-12-29））**。削除 API も公開の窓口も無い | O1、O3。窓口、処理範囲、保持例外、公開済みデータの扱いを owner が確認 |
+| account を削除せずデータだけ削除できるか／その URL | **Yes、https://levarac.org/privacy#retention**。公開ポリシーは hi@levarac.org への依頼を案内する。削除 API は無い | O1、O3。窓口、処理範囲、保持例外、公開済みデータの扱いを owner が確認 |
 
 guest-first だけでは全フローに account が無い証拠にならないため、wallet の意味も含めて承認する。
 独立セキュリティ審査や Families の badge が表示された場合も、証明・対象設定を未取得なので
@@ -239,7 +247,7 @@ IP rate limit の security 目的等は、IP の保存・申告種類を確定�
 - 収集あり。観測の仮名識別子・参加行動と Approximate location を含む。Android SDK 解析は
   オーナー判断（2026-09-27）で申告しない。
 - 公開 bundle のため、共有なしとはしない。
-- 全転送暗号化・削除手段はどちらも No（2026-12-29 のオーナー判断）。HTTPS の観測経路だけで Yes としない。
+- 全転送暗号化と削除手段はどちらも Yes（9/26 の Console 入力のまま、2026-12-29 のオーナー判断）。
 - wallet は 1.1.0 では申告しない（#1309）。現行フォームの全分岐は Play Console で入力するときに照合する。
 
 ## OS 差と引き渡し
