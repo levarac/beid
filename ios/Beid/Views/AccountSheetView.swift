@@ -188,6 +188,9 @@ private struct ShareDiagnosticsSection: View {
     Section {
       disclosure
 
+      Link(.SharedTexts.accountPrivacyPolicyButton, destination: URL(string: "https://levarac.org/privacy")!)
+        .accessibilityIdentifier("account.diagnostics.privacy-policy")
+
       Toggle(isOn: Binding(
         get: { diagnostics.isOptedIn },
         set: setSharing
@@ -209,13 +212,11 @@ private struct ShareDiagnosticsSection: View {
 
   private var disclosure: some View {
     Group {
-      Text("Sharing is optional and starts off. Levarac compares reports from devices with sharing on to understand what those devices observed over Bluetooth.")
-      Text("When you turn sharing on or reopen beid, it asks Levarac for the current UTC hour’s key. It asks again each hour and may retry every 30 seconds while open. Reports pause without a key. Everyone sharing that hour gets the same key. Levarac can use it to match temporary names to Bluetooth IDs in event observations, even for nearby devices with sharing off. Levarac schedules key deletion 24 hours after the hour ends. Cloudflare backups may allow recovery for 30 more days.")
+      Text("Sharing is optional and starts off. Reports help Levarac find and fix sensing problems.")
+      Text("Reports include an ID that changes hourly, your device model and software versions, Bluetooth activity, and actions such as joining an event or tapping Stop. They also include nearby beid devices, even Android devices and devices with sharing off.")
         .accessibilityIdentifier("account.diagnostics.disclosure")
-      Text("Reports include this hour’s diagnostic ID and temporary names for this device’s Bluetooth ID and nearby devices’ Bluetooth IDs. They include validity times only for this device’s names. Nearby devices are included even when their owners have sharing off. Beid reports when you join or leave an event, start or stop scanning or broadcasting, or tap Stop. It records nearby-device appearances and disappearances, signal strength, Bluetooth read results, and relay, recording and radar activity.")
-      Text("Reports also include the device model, system version, app build and, when available, source version, device-clock offset and uncertainty, whether beid is in the foreground or background, and counts of missed events. While diagnostics are active, beid asks the observation operator for the time every few minutes, even outside events and sometimes during background Bluetooth activity. The observation operator receives your request IP address. Cloudflare uses it for rate limiting; it is not included in stored reports.")
-      Text("Sharing stays on across events and restarts until you turn it off. Your diagnostic ID and temporary names change hourly. Reports from different events in the same hour can show that they came from the same device. Published observations from one event may let Levarac connect reports across hours. Beid retries uploads until the hour ends. It clears unsent reports then or when it next checks the sharing period.")
-      Text("Turning sharing off clears pending reports and your diagnostic ID from this device. A report on its way may still arrive. Turning sharing off does not erase reports Levarac already received. If you shared this hour, you can resume next hour. Beid keeps a record of the hours you shared on this device for at least a day. It checks for expired entries when a later sharing period starts. Levarac schedules reports for deletion 90 days after first receipt. Deletion can take longer.")
+      Text("Levarac can match reports to event observations. It may also be able to tell that reports from different events came from the same device.")
+      Text("Sharing stays on across events and restarts until you turn it off. Turning it off clears unsent reports from this device. A report on its way may still arrive. Levarac keeps reports it already received and schedules them for deletion 90 days after receipt. Deletion can take longer.")
     }
     .foregroundStyle(DS.Color.textSecondary)
   }
