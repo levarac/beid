@@ -38,7 +38,8 @@
 >    yet") and, with no other beid device nearby, stays there, the expected result described above.
 >    It will still not produce a record without a nearby peer.
 >
-> While a public practice event is running, that screen also has a button that joins it like step 4.
+> While a public practice event is running, "Enter event code" also has a button that joins it without
+> a code.
 >
 > Event code: **<CODE>** (valid through <DATE>; contact us if it has lapsed)
 >
@@ -64,6 +65,11 @@
 > levarac.pages.dev, which receives the IP address but no code, observation or identifier. In
 > Organizer tools, scanning or pasting a venue link downloads the pack over HTTPS and exposes the
 > IP address to that host.
+>
+> Share diagnostics is optional and starts off. It is separate from sending signed observations.
+> Find it under Account, Share diagnostics. The same screen summarizes what is sent and how long it
+> is kept, and links to the privacy policy for details. Turning it off clears unsent reports on the
+> device. A report on its way may still arrive.
 >
 > ### Contact
 >

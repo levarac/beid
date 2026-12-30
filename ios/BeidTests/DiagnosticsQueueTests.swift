@@ -615,6 +615,34 @@ final class DiagnosticsQueueTests: XCTestCase {
     try controller.revoke()
   }
 
+  @MainActor
+  func testAPassedResumeTimeGivesWayToTheReasonOfTheFailedCheck() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    let start = DiagnosticsTimestamp.now()
+    var attempts = 0
+    let controller = DiagnosticsController(queue: queue, enroll: {
+      attempts += 1
+      guard attempts < 3 else { throw URLError(.notConnectedToInternet) }
+      return DiagnosticsEnrollment(
+        trial: try self.trial(), started: start.wall - 60_000, ended: start.wall + 2_000,
+        uploadUntil: start.wall + 120_000, sample: .init(sampledAt: start, offset: 0, uncertainty: 0)
+      )
+    }, verificationRetryDelay: .milliseconds(10)) { _ in 202 }
+    controller.setForeground(true)
+    try await controller.enable()
+    try controller.revoke()
+    try await controller.enable()
+    XCTAssertNotNil(controller.resumeTime)
+
+    let deadline = ContinuousClock.now + .seconds(10)
+    while controller.stopReason != .unavailable, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTAssertEqual(controller.stopReason, .unavailable)
+    XCTAssertNil(controller.resumeTime)
+    try controller.revoke()
+  }
+
   func testOfflineRevocationErasesQueueAndIdentityAcrossRestartAndReoptIn() throws {
     let queue = DiagnosticsQueue(directory: directory)
     try queue.enable(code: firstCode)

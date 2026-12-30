@@ -126,6 +126,8 @@ final class DiagnosticsController: ObservableObject {
     let id = UUID()
     checkID = id
     isChecking = true
+    // The promised time has come. A failed check must show its own reason.
+    resumeTime = nil
     defer {
       if checkID == id {
         verification = nil

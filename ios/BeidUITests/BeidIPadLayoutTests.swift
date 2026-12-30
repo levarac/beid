@@ -1839,8 +1839,10 @@ final class BeidIPadLayoutTests: XCTestCase {
     XCTAssertTrue(app.scrollViews["records.grid"].waitForExistence(timeout: 5))
     app.tabButton("Now").tap()
     // After an explicit stop, Now stays quiet until Look for events reopens discovery.
-    app.buttons["home.look-for-events"].assertHittable()
-    app.buttons["home.look-for-events"].tap()
+    // First moments can push it below the fold in iPad mini landscape.
+    let lookForEvents = app.buttons["home.look-for-events"]
+    lookForEvents.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+    lookForEvents.tap()
 
     XCTAssertTrue(resumedSenseEvent.waitForExistence(timeout: 5))
     resumedSenseEvent.tap()
