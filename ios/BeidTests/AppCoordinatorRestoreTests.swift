@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import Combine
+import SwiftUI
 import XCTest
 @testable import Beid
 
@@ -176,6 +177,38 @@ final class AppCoordinatorRestoreTests: XCTestCase {
 /// This is not a hardware callback or an OS Settings authorization test.
 @MainActor
 final class BluetoothDeniedCallbackTests: XCTestCase {
+  func testRestoredSharingWaitsForBluetoothRecoveryBeforeEnrolling() async throws {
+    let monitor = BluetoothMonitor(makeCentralManager: { _ in nil })
+    let coordinator = try makeCoordinator(monitor: monitor)
+    await resolveInitialState(.denied, monitor: monitor, coordinator: coordinator)
+    XCTAssertEqual(coordinator.screen, .bluetoothDenied)
+
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let queue = DiagnosticsQueue(directory: root.appendingPathComponent("diagnostics"))
+    try queue.setOptedIn(true)
+    var requests = 0
+    let diagnostics = DiagnosticsController(queue: queue, enroll: {
+      requests += 1
+      return nil
+    }) { _ in XCTFail("Unexpected upload"); return 202 }
+    defer { try? diagnostics.revoke() }
+    XCTAssertTrue(diagnostics.isOptedIn)
+
+    BeidApp.updateDiagnosticsForeground(diagnostics, coordinator: coordinator, phase: .active)
+    await diagnostics.waitForCurrentVerification()
+    guard requests == 0 else {
+      XCTFail("Enrollment started during Bluetooth recovery")
+      return
+    }
+
+    monitor.receiveAuthorizationState(.granted)
+    XCTAssertEqual(coordinator.screen, .home)
+    BeidApp.updateDiagnosticsForeground(diagnostics, coordinator: coordinator, phase: .active)
+    await diagnostics.waitForCurrentVerification()
+    XCTAssertEqual(requests, 1)
+  }
+
   func testLaterGrantedCallbackRoutesDeniedScreenToHome() async throws {
     let monitor = BluetoothMonitor(makeCentralManager: { _ in nil })
     let coordinator = try makeCoordinator(monitor: monitor)
