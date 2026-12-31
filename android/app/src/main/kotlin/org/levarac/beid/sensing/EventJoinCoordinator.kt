@@ -159,7 +159,7 @@ class EventJoinCoordinator internal constructor(
     ledgerFilesDir: File? = null,
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore? = null,
     injectedWindowAccumulator: WindowObservationAccumulator? = null,
-    windowObservationRuntimeOwner: WindowObservationRuntimeOwner? = null,
+    private val windowObservationRuntimeOwner: WindowObservationRuntimeOwner? = null,
     /**
      * Discovery's registry seam, injected only by tests. Production derives it
      * from [registryClient]; a test needs it because reaching
@@ -420,19 +420,37 @@ class EventJoinCoordinator internal constructor(
      * anything. Cleared, never reused, so a late answer can only be discarded.
      */
     private var joinVerificationOwner: Any? = null
-    private val windowObservationRuntime = if (injectedWindowAccumulator == null && ledgerFilesDir != null) {
-        (windowObservationRuntimeOwner ?: WindowObservationRuntimeOwner()).acquire(
-            filesDir = ledgerFilesDir,
-            cryptography = sensingCryptography,
-            nowEpochSeconds = { nowEpochMillis() / 1_000.0 },
-            eventJoinRegistry = eventJoinRegistry,
-        )
-    } else {
-        null
+    private var windowObservationRuntime: WindowObservationRuntime? = null
+    override val reportSending: ReportSending? get() = windowObservationRuntime?.reportSending
+    private var windowAccumulator = injectedWindowAccumulator
+    private var pendingWindowDirectory = ledgerFilesDir?.takeIf { injectedWindowAccumulator == null }
+
+    private fun openWindowStorage() {
+        val directory = pendingWindowDirectory ?: return
+        val runtime = try {
+            (windowObservationRuntimeOwner ?: WindowObservationRuntimeOwner()).acquire(
+                filesDir = directory,
+                cryptography = sensingCryptography,
+                nowEpochSeconds = { nowEpochMillis() / 1_000.0 },
+                eventJoinRegistry = eventJoinRegistry,
+            )
+        } catch (error: IOException) {
+            // Never replace an unreadable ledger with an empty one.
+            logWindowRecoveryFailure(error)
+            return
+        }
+        pendingWindowDirectory = null
+        windowAccumulator = runtime.accumulator
+        windowObservationRuntime = runtime
+        runtime.reportSending.follow(state)
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                runtime.recoverAfterRelaunch()
+            } catch (error: Exception) {
+                logWindowRecoveryFailure(error)
+            }
+        }
     }
-    override val reportSending: ReportSending? =
-        windowObservationRuntime?.reportSending?.also { it.follow(state) }
-    private val windowAccumulator = injectedWindowAccumulator ?: windowObservationRuntime?.accumulator
 
     /**
      * Set the instant this session's [ScanPhase] first confirms into
@@ -576,15 +594,7 @@ class EventJoinCoordinator internal constructor(
         // disk every time, so a constructor that signs turns one unusable
         // window into an app that never starts. Off the main thread and
         // outside construction, the same refusal costs one window.
-        windowObservationRuntime?.let { runtime ->
-            coroutineScope.launch(Dispatchers.IO) {
-                try {
-                    runtime.recoverAfterRelaunch()
-                } catch (error: Exception) {
-                    logWindowRecoveryFailure(error)
-                }
-            }
-        }
+        openWindowStorage()
     }
 
     /**
@@ -942,6 +952,7 @@ class EventJoinCoordinator internal constructor(
         ).extending(context.eventIdHex, context.definitionValidFromEpochSeconds,
             recordingUntil ?: context.definitionValidUntilEpochSeconds)
         admission = Admission(period, nowEpochMillis())
+        openWindowStorage()
         windowObservationRuntime?.beginEvent(context.joinCode)
         engine.joinAndStart(context)
         windowObservationRuntime?.updateContext(
@@ -1830,6 +1841,8 @@ class EventJoinCoordinator internal constructor(
         sessionCheckpointWriter?.reconcile {
             if (!disposed) reconcileSessionCheckpoints()
         }
+        // A live session needs the context supplied at join.
+        if (admission == null) openWindowStorage()
         windowObservationRuntime?.drainPendingSubmissions()
     }
 

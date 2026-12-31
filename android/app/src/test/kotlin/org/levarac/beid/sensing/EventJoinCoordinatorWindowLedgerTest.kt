@@ -55,6 +55,24 @@ import org.levarac.parallax.observation.prepareMutualSensingObservation
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorWindowLedgerTest {
+    @Test
+    fun unreadableLedgerKeepsSendingUnavailableUntilForegroundCanOpenIt() = runTest {
+        val directory = Files.createTempDirectory("window-ledger").toFile()
+        val ledger = UnsentWindowLedgerStore.defaultFile(directory)
+        check(ledger.mkdirs())
+        val retained = ledger.resolve("retained").apply { writeText("original") }
+        val session = coordinator(FakeEventJoinEngine(), directory, WindowObservationRuntimeOwner())
+
+        session.drainPendingSubmissionsOnForeground()
+        assertTrue(session.reportSending == null)
+        assertEquals("original", retained.readText())
+
+        check(retained.delete())
+        check(ledger.delete())
+        session.drainPendingSubmissionsOnForeground()
+        assertTrue(session.reportSending != null)
+    }
+
     /**
      * The link the moved tests used to cover, recovered here without a signer.
      *
