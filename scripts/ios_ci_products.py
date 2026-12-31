@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path, PurePosixPath
 import plistlib
+import re
 import tarfile
 
 
@@ -59,10 +60,15 @@ def unpack(archive_path, derived_data, checkout, sha, provenance):
         archive.extractall(derived_data, filter="data")
     run = test_run(derived_data)
 
+    replacements = {
+        manifest["source_checkout"]: str(checkout.resolve()),
+        manifest["source_derived_data"]: str(derived_data.resolve()),
+    }
+    sources = re.compile("|".join(map(re.escape, sorted(replacements, key=len, reverse=True))))
+
     def relocate(value):
         if isinstance(value, str):
-            return value.replace(manifest["source_derived_data"], str(derived_data.resolve())).replace(
-                manifest["source_checkout"], str(checkout.resolve()))
+            return sources.sub(lambda match: replacements[match[0]], value)
         if isinstance(value, list):
             return [relocate(item) for item in value]
         if isinstance(value, dict):

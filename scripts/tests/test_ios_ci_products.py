@@ -101,3 +101,13 @@ class ProductArchiveTest(unittest.TestCase):
             self.tool.pack(source, manifest, archive, {}, root)
             run = self.tool.unpack(archive, root / "out", root, "a" * 40, {})
             self.assertEqual((run.parent / "copy").read_bytes(), b"executable")
+
+    def test_destination_under_old_checkout_is_not_rewritten(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            source, manifest = self.fixture(root)
+            archive = root / "products.tar"
+            self.tool.pack(source, manifest, archive, {}, root)
+            run = self.tool.unpack(archive, root / "out", root / "new", "a" * 40, {})
+            self.assertEqual(plistlib.loads(run.read_bytes())["TestHostPath"],
+                             str(run.parent / "Debug-iphonesimulator/Beid.app/Beid"))
