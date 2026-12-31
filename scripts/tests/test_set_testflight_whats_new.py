@@ -172,8 +172,9 @@ class BuildNumberDiscoveryTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             export = self._export_with_summary(Path(tmp), "77")
 
-            value, provenance = writer.discover_build_number(export)
+            value, marketing, provenance = writer.discover_build_number(export)
 
+            self.assertEqual(marketing, "1.0")
             self.assertEqual(value, "77")
             self.assertIn("DistributionSummary.plist", provenance)
 
@@ -181,10 +182,19 @@ class BuildNumberDiscoveryTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             export = self._export_with_ipa(Path(tmp), "91")
 
-            value, provenance = writer.discover_build_number(export)
+            value, marketing, provenance = writer.discover_build_number(export)
 
+            self.assertEqual(marketing, "1.0")
             self.assertEqual(value, "91")
             self.assertIn(".ipa", provenance)
+
+    def test_a_build_number_cannot_borrow_another_records_version(self):
+        with TemporaryDirectory() as tmp:
+            export = Path(tmp)
+            with (export / "DistributionSummary.plist").open("wb") as handle:
+                plistlib.dump({"Beid.ipa": [{"buildNumber": "77"}, {"versionNumber": "1.0"}]}, handle)
+            with self.assertRaises(writer.AscError):
+                writer.discover_build_number(export)
 
     def test_an_undiscoverable_build_number_fails_and_lists_what_was_there(self) -> None:
         """No 'most recent build' fallback: a guess writes onto another build."""
@@ -253,12 +263,19 @@ class PublicationTest(unittest.TestCase):
     def test_the_build_lookup_filters_on_the_uploaded_build_number(self) -> None:
         transport = RecordingTransport()
 
-        build_id = writer.find_build_id(transport, "token", "APPID", "77", 1, 0.0)
+        build_id = writer.find_build_id(transport, "token", "APPID", "77", "2.0", 1, 0.0)
 
         self.assertEqual(build_id, "BUILDID")
         url = next(call[1] for call in transport.calls if "/v1/builds?" in call[1])
         self.assertIn("filter%5Bapp%5D=APPID", url)
         self.assertIn("filter%5Bversion%5D=77", url)
+
+    def test_ambiguous_matches_cannot_select_the_first_build(self):
+        def ambiguous(*args):
+            return {"data": [{"id": "OLD"}, {"id": "NEW"}]}
+
+        with self.assertRaises(writer.AscError):
+            writer.find_build_id(ambiguous, "token", "APPID", "77", "2.0", 1, 0.0)
 
     def test_a_build_that_never_appears_fails_rather_than_taking_another(self) -> None:
         transport = RecordingTransport(builds=[(), (), ()])
@@ -266,7 +283,7 @@ class PublicationTest(unittest.TestCase):
 
         with self.assertRaises(writer.AscError) as caught:
             writer.find_build_id(
-                transport, "token", "APPID", "77", 3, 30.0, sleep=slept.append
+                transport, "token", "APPID", "77", "2.0", 3, 30.0, sleep=slept.append
             )
 
         self.assertIn("77", str(caught.exception))
@@ -296,7 +313,7 @@ class EndToEndTest(unittest.TestCase):
             export = root / "export"
             export.mkdir()
             with (export / "DistributionSummary.plist").open("wb") as handle:
-                plistlib.dump({"Beid.ipa": [{"buildNumber": "77"}]}, handle)
+                plistlib.dump({"Beid.ipa": [{"versionNumber": "2.0", "buildNumber": "77"}]}, handle)
 
             environment = {
                 "ASC_KEY_ID": "KEYID",
@@ -313,6 +330,9 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(code, 0)
             post = next(call for call in transport.calls if call[0] == "POST")
             self.assertEqual(post[2]["data"]["attributes"]["whatsNew"], "ios text")
+            url = next(call[1] for call in transport.calls if "/v1/builds?" in call[1])
+            self.assertIn("filter%5BpreReleaseVersion.version%5D=2.0", url)
+            self.assertIn("filter%5BpreReleaseVersion.platform%5D=IOS", url)
 
     def test_a_repository_with_no_note_file_leaves_the_build_alone(self) -> None:
         """A missing file reads the same as an empty one, after a good upload."""

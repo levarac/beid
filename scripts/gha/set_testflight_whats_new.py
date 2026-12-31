@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 ASC_API_ROOT = "https://api.appstoreconnect.apple.com"
 # Apple rejects a token whose lifetime exceeds 20 minutes for this audience.
@@ -165,26 +165,22 @@ def urllib_transport(
 # --- build discovery ---------------------------------------------------------
 
 
-def _find_key(node: Any, key: str) -> Optional[str]:
-    """Depth-first search for `key` in nested plist dicts/lists."""
+def _summary_builds(node: Any) -> Iterator[Tuple[str, str]]:
+    """Keep the assigned build and marketing version from the same export record."""
     if isinstance(node, dict):
-        value = node.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
+        build = node.get("buildNumber")
+        version = node.get("versionNumber")
+        if isinstance(build, str) and build.strip() and isinstance(version, str) and version.strip():
+            yield build.strip(), version.strip()
         for child in node.values():
-            found = _find_key(child, key)
-            if found is not None:
-                return found
+            yield from _summary_builds(child)
     elif isinstance(node, list):
         for child in node:
-            found = _find_key(child, key)
-            if found is not None:
-                return found
-    return None
+            yield from _summary_builds(child)
 
 
-def discover_build_number(export_path: Path) -> Tuple[str, str]:
-    """Return (build number, where it was read from) for the exported archive.
+def discover_build_number(export_path: Path) -> Tuple[str, str, str]:
+    """Return (build number, marketing version, where it was read from) for the exported archive.
 
     The lane cannot compute this: ``manageAppVersionAndBuildNumber`` asks Apple
     to assign the build number during export, so it is only knowable from what
@@ -196,9 +192,10 @@ def discover_build_number(export_path: Path) -> Tuple[str, str]:
     summary = export_path / "DistributionSummary.plist"
     if summary.is_file():
         with summary.open("rb") as handle:
-            found = _find_key(plistlib.load(handle), "buildNumber")
-        if found is not None:
-            return found, str(summary)
+            builds = set(_summary_builds(plistlib.load(handle)))
+        if len(builds) == 1:
+            build, marketing = builds.pop()
+            return build, marketing, str(summary)
 
     ipas = sorted(export_path.glob("*.ipa"))
     if len(ipas) == 1:
@@ -212,12 +209,14 @@ def discover_build_number(export_path: Path) -> Tuple[str, str]:
             with zipfile.ZipFile(ipas[0]) as archive:
                 info = plistlib.loads(archive.read(names[0]))
             version = info.get("CFBundleVersion")
-            if isinstance(version, str) and version.strip():
-                return version.strip(), f"{ipas[0]}!{names[0]}"
+            marketing = info.get("CFBundleShortVersionString")
+            if (isinstance(version, str) and version.strip()
+                    and isinstance(marketing, str) and marketing.strip()):
+                return version.strip(), marketing.strip(), f"{ipas[0]}!{names[0]}"
 
     listing = ", ".join(sorted(entry.name for entry in export_path.iterdir())) or "(empty)"
     raise AscError(
-        "could not determine the uploaded build number from the export at "
+        "could not determine the uploaded build number and marketing version from the export at "
         f"{export_path}. Neither DistributionSummary.plist nor a single .ipa's "
         f"Info.plist yielded one. The export directory contains: {listing}"
     )
@@ -240,6 +239,7 @@ def find_build_id(
     token: str,
     app_id: str,
     build_number: str,
+    marketing_version: str,
     attempts: int,
     delay_seconds: float,
     sleep: Callable[[float], None] = time.sleep,
@@ -252,10 +252,14 @@ def find_build_id(
     """
     url = (
         f"{ASC_API_ROOT}/v1/builds?filter%5Bapp%5D={app_id}"
-        f"&filter%5Bversion%5D={build_number}&limit=1"
+        f"&filter%5Bversion%5D={build_number}"
+        f"&filter%5BpreReleaseVersion.version%5D={marketing_version}"
+        "&filter%5BpreReleaseVersion.platform%5D=IOS&limit=2"
     )
     for attempt in range(1, attempts + 1):
         data = (transport("GET", url, None, token) or {}).get("data") or []
+        if len(data) > 1:
+            raise AscError(f"Multiple iOS builds match {marketing_version} ({build_number}).")
         if data:
             return data[0]["id"]
         if attempt < attempts:
@@ -370,7 +374,7 @@ def main(argv: Optional[Sequence[str]] = None, transport: Transport = urllib_tra
             + ", ".join(missing)
         )
 
-    build_number, provenance = discover_build_number(args.export_path)
+    build_number, marketing_version, provenance = discover_build_number(args.export_path)
     print(f"Uploaded build number {build_number} (read from {provenance}).")
 
     token = build_token(
@@ -378,7 +382,7 @@ def main(argv: Optional[Sequence[str]] = None, transport: Transport = urllib_tra
     )
     app_id = find_app_id(transport, token, args.bundle_id)
     build_id = find_build_id(
-        transport, token, app_id, build_number, args.poll_attempts, args.poll_seconds
+        transport, token, app_id, build_number, marketing_version, args.poll_attempts, args.poll_seconds
     )
     written = publish_notes(transport, token, build_id, notes)
     print(f"TestFlight What to Test published for build {build_number}: {', '.join(written)}.")
