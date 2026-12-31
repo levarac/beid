@@ -2,6 +2,7 @@ package org.levarac.beid.sensing
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.UUID
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineDispatcher
@@ -1554,13 +1555,19 @@ internal class WindowObservationAccumulator(
         return WindowDefinition(digestHex, validFrom..validUntil, configuration = null)
     }
 
+    // Only a missing directory proves that no previous write reached disk.
+    private fun observationFiles(): Array<File> = observationDirectory.listFiles() ?: run {
+        if (Files.notExists(observationDirectory.toPath())) emptyArray()
+        else throw IOException("Unable to list stored observations")
+    }
+
     /**
      * Writes the folder before it answers with a digest. The save of that file
      * may have failed or been interrupted after its rename, and the callers
      * delete the other copy of the window.
      */
     private fun durableArtifactDigestFor(windowId: String): String? =
-        observationDirectory.listFiles().orEmpty()
+        observationFiles()
             .firstOrNull { it.isFile && it.name.startsWith("$windowId--") && it.extension == "cose" }
             ?.also { DurableFiles.syncDirectory(observationDirectory) }
             ?.name?.removePrefix("$windowId--")?.removeSuffix(".cose")
@@ -1584,7 +1591,7 @@ internal class WindowObservationAccumulator(
     private fun reconcileDurableArtifactsAfterRelaunch() {
         val recoveryInput = createUnsentWindowObservationRecoveryInput()
         var previousWindowId: String? = null
-        observationDirectory.listFiles().orEmpty()
+        observationFiles()
             .filter { it.isFile && it.extension == "cose" }
             .sortedBy { it.name }
             .forEach { artifact ->

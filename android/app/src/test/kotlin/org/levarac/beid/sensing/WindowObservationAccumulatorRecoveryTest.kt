@@ -317,6 +317,41 @@ class WindowObservationAccumulatorRecoveryTest {
         assertFalse(draftFile(directory).exists())
     }
 
+    @Test
+    fun aFailedArtifactListingDoesNotConsumeTheRemainingDraft() {
+        val directory = Files.createTempDirectory("window-list-failure").toFile()
+        val accumulator = openAccumulator(directory, VectorCryptography())
+        accumulator.observe(ENIN, RPID_TWO, REPORTER_RPID, recording = true)
+        accumulator.observe(ENIN, RPID_ONE, REPORTER_RPID, recording = true)
+        check(accumulator.close())
+        WindowObservationDraftStore(draftFile(directory)).persist(durableDraft(REPORTER_RPID))
+        val before = draftFile(directory).readBytes()
+        val unreadable = object : File(observationDirectory(directory).path) {
+            override fun listFiles(): Array<File>? = null
+        }
+
+        val restored = relaunchedWithoutRecovering(directory, VectorCryptography(), artifactsDirectory = unreadable)
+        assertFailsWith<IOException> { restored.recoverAfterRelaunch() }
+        assertContentEquals(before, draftFile(directory).readBytes())
+
+        relaunched(directory, VectorCryptography())
+        assertFalse(draftFile(directory).exists())
+        assertEquals(1, artifacts(directory).size)
+    }
+
+    @Test
+    fun aFailedArtifactListingDoesNotDiscardAnOpenLedgerRow() {
+        val directory = Files.createTempDirectory("window-list-ledger").toFile()
+        val accumulator = openAccumulator(directory, VectorCryptography())
+        accumulator.observe(ENIN, RPID_TWO, REPORTER_RPID, recording = true)
+        val before = ledgerFile(directory).readBytes()
+        check(draftFile(directory).delete())
+        observationDirectory(directory).writeText("not a directory")
+
+        assertFailsWith<IOException> { relaunched(directory, VectorCryptography()) }
+        assertContentEquals(before, ledgerFile(directory).readBytes())
+    }
+
     /**
      * What type this recovery fails with, measured rather than assumed.
      *
@@ -459,12 +494,13 @@ class WindowObservationAccumulatorRecoveryTest {
         directory: File,
         cryptography: SensingCryptography,
         ledgerInstanceId: () -> String = { error("the existing ledger must be reused") },
+        artifactsDirectory: File = observationDirectory(directory),
     ) = WindowObservationAccumulator(
         context = { null },
         cryptography = cryptography,
         ledgerStore = UnsentWindowLedgerStore(ledgerFile(directory)),
         draftStore = WindowObservationDraftStore(draftFile(directory)),
-        observationDirectory = observationDirectory(directory),
+        observationDirectory = artifactsDirectory,
         nowEpochSeconds = { FINALIZED_AT },
         newWindowId = { error("a relaunch must not invent a window id") },
         ledgerInstanceId = ledgerInstanceId,
