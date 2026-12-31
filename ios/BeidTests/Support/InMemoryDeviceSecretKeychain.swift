@@ -29,6 +29,7 @@ final class InMemoryDeviceSecretKeychain: BeidKeychainAccessing {
   private(set) var writeCount = 0
   private(set) var removeCount = 0
   private(set) var lastAdd: BeidKeychainWrite?
+  private var storedWrite: BeidKeychainWrite?
 
   init(storedData: Data? = nil, readResults: [BeidKeychainReadResult] = []) {
     self.storedData = storedData
@@ -47,35 +48,39 @@ final class InMemoryDeviceSecretKeychain: BeidKeychainAccessing {
     addCount += 1
     lastAdd = write
     if let itemAddedByAnotherWriter {
+      storedWrite = nil
       storedData = itemAddedByAnotherWriter
       self.itemAddedByAnotherWriter = nil
       return errSecDuplicateItem
     }
     guard storedData == nil else { return errSecDuplicateItem }
     guard addStatus == errSecSuccess else { return addStatus }
+    storedWrite = write
     storedData = dataStoredOnAdd ?? write.data
     return errSecSuccess
   }
 
   func write(_ write: BeidKeychainWrite) -> OSStatus {
     writeCount += 1
+    storedWrite = write
     storedData = write.data
     return errSecSuccess
   }
 
   func remove(service: String, account: String) -> OSStatus {
     removeCount += 1
+    storedWrite = nil
     storedData = nil
     return errSecSuccess
   }
 
   func attributes(service: String, account: String) -> BeidKeychainItemAttributes? {
-    guard storedData != nil, let lastAdd else { return nil }
+    guard storedData != nil, let storedWrite, storedWrite.service == service, storedWrite.account == account else { return nil }
     return BeidKeychainItemAttributes(
       service: service,
       account: account,
-      accessible: lastAdd.accessible,
-      synchronizable: lastAdd.synchronizable
+      accessible: storedWrite.accessible,
+      synchronizable: storedWrite.synchronizable
     )
   }
 }

@@ -462,6 +462,17 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
   }
   func testMissingUnsavedRecordDismissesWithoutSealedClaimAndKeepsSelfRecovery() throws {
     for suspended in [false, true] {
+      try checkUnsavedRecord(suspended: suspended, requireParent: false)
+    }
+  }
+
+  func testUnsavedParentDismissesWithoutSealedClaimOrOrphanRecovery() throws {
+    for suspended in [false, true] {
+      try checkUnsavedRecord(suspended: suspended, requireParent: true)
+    }
+  }
+
+  private func checkUnsavedRecord(suspended: Bool, requireParent: Bool) throws {
     let directory = makeTemporaryDirectory()
     let selfProofURL = directory.appendingPathComponent("self-proofs.json")
     let checkpointURL = directory.appendingPathComponent("checkpoint.json")
@@ -473,7 +484,8 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
                                 writeData: { _, _ in throw CocoaError(.fileWriteNoPermission) })
     let selfStore = SelfProofStore(fileURL: selfProofURL,
                                    writeData: { _, _ in throw CocoaError(.fileWriteNoPermission) })
-    let sensing = recoveryCoordinator(directory: directory, store: selfStore, checkpointURL: checkpointURL)
+    let sensing = recoveryCoordinator(directory: directory, store: selfStore, checkpointURL: checkpointURL,
+                                      proofStore: requireParent ? proofStore : nil)
     let suiteName = "beid.persistence-test.\(UUID().uuidString)"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
     defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -505,10 +517,20 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     XCTAssertFalse(app.scanPresented)
     XCTAssertNil(app.sealedSnapshot)
 
-    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
+    let checkpoint = SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint
+    if requireParent {
+      XCTAssertNil(checkpoint)
+    } else {
+      XCTAssertEqual(checkpoint?.proofId, proofID)
+    }
     _ = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: selfProofURL),
-                            checkpointURL: checkpointURL)
-    XCTAssertEqual(SelfProofStore(fileURL: selfProofURL).records.first?.proofId, proofID)
+                            checkpointURL: checkpointURL,
+                            proofStore: requireParent ? ProofStore(fileURL: proofURL) : nil)
+    let records = SelfProofStore(fileURL: selfProofURL).records
+    if requireParent {
+      XCTAssertTrue(records.isEmpty)
+    } else {
+      XCTAssertEqual(records.first?.proofId, proofID)
     }
   }
 
@@ -600,7 +622,7 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
       unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
       sensingCryptography: cryptography,
       reportProofLinkStore: reportProofLinkStore,
-      eventJoinControl: eventJoinControl,
+      eventJoinControl: eventJoinControl ?? RecordingEventJoinControl(),
       windowCloseScheduler: scheduler,
       joinDiagnosticLog: joinDiagnosticLog,
       proofStore: proofStore
@@ -845,18 +867,7 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     let checkpointFileURL = directory.appendingPathComponent("self-proof-checkpoint.json")
     let ledgerFileURL = directory.appendingPathComponent("ledger.snapshot")
     let cryptography = BarnardBackedSelfProofCryptography()
-    // Not asserted against a literal: on the real (non-demo) detection path,
-    // `handleDetection`'s `.sensing` branch resolves the session's event
-    // code from `engine.getCurrentEventCode()` (falling back to
-    // "Unknown Event"), not from whatever string was passed to
-    // `startSensing(eventCode:)` — `engine.configure(eventCode:)` only runs
-    // once `requestPermissions`'s async completion lands, which this test's
-    // synchronous `handleDetection` calls run ahead of. Reading the actual
-    // value back from `coordinator.phase` keeps this test correct regardless
-    // of that timing, since reconciliation's job is to reproduce whatever
-    // event code the checkpoint actually captured, not one implied by the
-    // call the app happened to make.
-    var eventCode = ""
+    let eventCode = "TEST-CHECKPOINT-RECOVERY"
 
     // Before the crash: a real session reaches .recording (a wallet binding
     // would ordinarily follow, but nothing about reconciliation depends on
@@ -876,7 +887,8 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
           fileURL: directory.appendingPathComponent("session-aggregate-snapshots.json")
         ),
         unsentWindowLedgerFileURL: ledgerFileURL,
-        sensingCryptography: cryptography
+        sensingCryptography: cryptography,
+        eventJoinControl: RecordingEventJoinControl()
       )
       coordinator.useDemoEventMode = false
       coordinator.startSensing(eventCode: "TEST-CHECKPOINT-RECOVERY")
@@ -893,7 +905,7 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
         XCTFail("expected .recording phase before the simulated crash, got \(coordinator.phase)")
         return
       }
-      eventCode = session.id
+      XCTAssertEqual(session.id, eventCode)
 
       // Rotate into a second window so eninEnd advances past eninStart —
       // this is the write this test is really about: it happens from
@@ -1069,7 +1081,8 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
         fileURL: directory.appendingPathComponent("session-aggregate-snapshots.json")
       ),
       unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
-      sensingCryptography: DeterministicSensingCryptography()
+      sensingCryptography: DeterministicSensingCryptography(),
+      eventJoinControl: RecordingEventJoinControl()
     )
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "TEST-CHECKPOINT-CLEAR")

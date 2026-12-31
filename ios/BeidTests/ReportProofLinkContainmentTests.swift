@@ -32,7 +32,13 @@ final class ReportProofLinkContainmentTests: XCTestCase {
   func testSubmissionPathRecordTypesHaveNoFieldNamedForAProof() throws {
     func keys<Record: Encodable>(of record: Record) throws -> Set<String> {
       let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(record))
-      return Set(try XCTUnwrap(object as? [String: Any]).keys)
+      let encoded = Set(try XCTUnwrap(object as? [String: Any]).keys)
+      // Synthesized Encodable omits nil optionals. Check stored names too.
+      let stored = Mirror(reflecting: record).children.compactMap(\.label)
+      for field in stored {
+        XCTAssertFalse(field.lowercased().contains("proof"), "\(Record.self) stores \(field)")
+      }
+      return encoded
     }
 
     let recordKeys = try keys(of: ReportSubmissionRecord(

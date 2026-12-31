@@ -7,6 +7,21 @@ import os
 
 @MainActor
 final class SensingStopFlowTests: XCTestCase {
+  func testClosingRefusedScanClearsRefusalBeforeAnotherJoin() {
+    let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
+    let app = makeCoordinator(sensingCoordinator: sensing)
+    app.scanPresented = true
+    sensing.applyJoinGateDecision(.refuse(.registryReadFailed, "Lookup failed"))
+    XCTAssertEqual(sensing.joinRefusal, .registryReadFailed)
+    XCTAssertNotNil(sensing.joinRefusalReasonKey)
+
+    app.finishScan()
+
+    XCTAssertFalse(app.scanPresented)
+    XCTAssertNil(sensing.joinRefusal)
+    XCTAssertNil(sensing.joinRefusalReasonKey)
+  }
+
   func testConfirmedStopDoesNotRestartDiscoveryAfterReturningToNow() async {
     let engine = RecordingEventJoinControl()
     let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: engine)

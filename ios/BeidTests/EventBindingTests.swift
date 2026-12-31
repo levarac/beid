@@ -237,7 +237,8 @@ final class EventBindingTests: XCTestCase {
   /// on the plain fake signature/crypto double — there is nothing for real
   /// crypto to prove here.
   func testCompleteBindingRejectsArgumentAddressDisagreeingWithPendingMessage() async {
-    let coordinator = makeIsolatedSensingCoordinator(for: self)
+    let cryptography = DeterministicSensingCryptography()
+    let coordinator = makeIsolatedSensingCoordinator(for: self, sensingCryptography: cryptography)
     coordinator.runDemoSequence(demoEvent: .demoSample, stepDelayNanos: 0)
     await coordinator.waitForDemoSequenceToFinish()
 
@@ -256,6 +257,10 @@ final class EventBindingTests: XCTestCase {
       signature would otherwise be valid for anything
       """
     )
+    XCTAssertFalse(cryptography.calls.contains {
+      if case .signWalletAcknowledgement = $0 { return true }
+      return false
+    }, "A mismatched address must be rejected before owner signing")
   }
 
   /// The opposite trap: `beginBinding` reusing `pendingBindingMessage`

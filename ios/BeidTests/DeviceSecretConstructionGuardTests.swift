@@ -147,10 +147,13 @@ final class DeviceSecretConstructionGuardTests: XCTestCase {
     return offenders
   }
 
-  func testStartupDeletesTheLegacyValue() throws {
-    let root = try XCTUnwrap(Bundle(for: Self.self).resourceURL)
-    let source = try String(contentsOf: root.appendingPathComponent("Beid/App/BeidApp.swift"), encoding: .utf8)
-    XCTAssertTrue(source.contains("DeviceSecretKeychainStore.removeLegacyUserDefaultsCopy(from: .standard)"))
+  func testStartupDeletesTheLegacyValue() {
+    UserDefaults.standard.set(Data(repeating: 0x11, count: 32), forKey: legacyKey)
+    XCTAssertTrue(UserDefaults.standard.object(forKey: legacyKey) != nil)
+
+    _ = BeidApp()
+
+    XCTAssertFalse(UserDefaults.standard.object(forKey: legacyKey) != nil)
   }
 
   func testProductionConstructionPathsNeverRecreateTheUserDefaultsSecret() throws {
