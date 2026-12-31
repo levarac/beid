@@ -1087,6 +1087,11 @@ struct RecordsOpening: Equatable {
     case record(UUID)
     case event(UUID)
 
+    @MainActor
+    func proof(in store: ProofStore) -> Proof? {
+      store.proofs.first { $0.id == proofID }
+    }
+
     var proofID: UUID {
       switch self {
       case .record(let id), .event(let id): id
@@ -1104,15 +1109,18 @@ struct RecordsOpening: Equatable {
 
   var isLeftToApp: Bool { choice == .app }
 
-  /// `records` are the stored records in the list's order, newest first.
-  func item(in records: [UUID], grouping: Grouping, showsDetailBesideList: Bool) -> Item? {
+  /// A person can open any listed record. Only automatic selection requires a saved record.
+  func item(
+    in records: [UUID], grouping: Grouping, showsDetailBesideList: Bool,
+    isStored: (UUID) -> Bool = { _ in true }
+  ) -> Item? {
     switch choice {
     case .closedByPerson:
       return nil
     case .person(let item) where records.contains(item.proofID):
       return item
     case .app, .person:
-      guard showsDetailBesideList, let newest = records.first else { return nil }
+      guard showsDetailBesideList, let newest = records.first(where: isStored) else { return nil }
       return grouping == .byEvent ? .event(newest) : .record(newest)
     }
   }
@@ -1185,8 +1193,10 @@ private struct RecordsHomeView: View {
   }
   private var openItem: RecordsOpening.Item? { itemShown(besideList: showsDetailBesideList) }
   private func itemShown(besideList: Bool) -> RecordsOpening.Item? {
-    let stored = eventGroups.flatMap(\.members).map(\.id).filter { proofStore.hasPersistedProof(withId: $0) }
-    return opening.item(in: stored, grouping: grouping, showsDetailBesideList: besideList)
+    opening.item(
+      in: eventGroups.flatMap(\.members).map(\.id), grouping: grouping, showsDetailBesideList: besideList,
+      isStored: { proofStore.hasPersistedProof(withId: $0) }
+    )
   }
   private var columns: [GridItem] {
     let minimum = horizontalSizeClass == .regular
@@ -1310,7 +1320,7 @@ private struct RecordsHomeView: View {
   }
 
   @ViewBuilder private func detail(_ openItem: RecordsOpening.Item?) -> some View {
-    if let openItem, let proof = proofStore.proof(withId: openItem.proofID) {
+    if let openItem, let proof = openItem.proof(in: proofStore) {
       Group {
         switch openItem {
         case .record:

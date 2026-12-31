@@ -176,6 +176,21 @@ final class AppCoordinatorRestoreTests: XCTestCase {
 /// This is not a hardware callback or an OS Settings authorization test.
 @MainActor
 final class BluetoothDeniedCallbackTests: XCTestCase {
+  func testAccountOffersSettingsWhenBluetoothPermissionIsRevoked() {
+    let monitor = BluetoothMonitor(makeCentralManager: { _ in nil })
+    let row = AccountBluetoothRow(monitor: monitor, relayNote: "")
+
+    monitor.receiveAuthorizationState(.granted)
+    XCTAssertFalse(row.needsSettings)
+    monitor.receiveAuthorizationState(.denied)
+    XCTAssertTrue(row.needsSettings)
+    XCTAssertFalse(monitor.isPoweredOff)
+    monitor.receiveAuthorizationState(.granted)
+    XCTAssertFalse(row.needsSettings)
+    monitor.receiveAuthorizationState(.poweredOff)
+    XCTAssertTrue(row.needsSettings)
+  }
+
   func testLaterGrantedCallbackRoutesDeniedScreenToHome() async throws {
     let monitor = BluetoothMonitor(makeCentralManager: { _ in nil })
     let coordinator = try makeCoordinator(monitor: monitor)

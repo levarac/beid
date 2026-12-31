@@ -480,7 +480,8 @@ struct RecordSendingLadderPresentation {
   }
 
   let rungs: [Rung]
-  let localStatus: String
+  /// Nil while the record is only in memory: it is not kept on this device yet.
+  let localStatus: String?
   let deliveryStatus: String?
   let additionalDeliveryStatuses: [String]
 
@@ -515,10 +516,12 @@ struct RecordSendingLadderPresentation {
   }
 
   init(
-    hasSelfProof: Bool, records: [ReportSubmissionRecord]?,
+    hasSelfProof: Bool, records: [ReportSubmissionRecord]?, isStored: Bool = true,
     signingDidNotComplete: Bool = false, hasSendingPermission: Bool = true
   ) {
-    if signingDidNotComplete {
+    if !isStored {
+      localStatus = nil
+    } else if signingDidNotComplete {
       localStatus = String(localized: "Kept on this device. Signing didn't complete.")
     } else if hasSelfProof {
       localStatus = String(localized: "Signed and kept on this device")
@@ -548,7 +551,7 @@ struct RecordSendingLadderPresentation {
     additionalDeliveryStatuses = waitingForPermission != nil && stoppedCount > 0
       ? [Self.stoppedReportDetail(count: stoppedCount, total: reportCount)] : []
     rungs = [
-      Rung(number: 1, title: String(localized: "ON THIS DEVICE"), reached: true),
+      Rung(number: 1, title: String(localized: "ON THIS DEVICE"), reached: isStored),
       Rung(number: 2, title: deliveryTitle, reached: allReceived),
       Rung(number: 3, title: String(localized: "OPERATOR RECEIPT"), reached: allReceived),
       Rung(number: 4, title: String(localized: "THIRD-PARTY RESULT"), reached: false)
@@ -575,6 +578,7 @@ private struct RecordEvidenceLadder: View {
     let presentation = RecordSendingLadderPresentation(
       hasSelfProof: hasSelfProof,
       records: reports?.map(\.record),
+      isStored: proofStore.hasPersistedProof(withId: proof.id),
       signingDidNotComplete: proofStore.proof(withId: proof.id)?.selfProofDiscardedForKeyChange
         ?? proof.selfProofDiscardedForKeyChange,
       hasSendingPermission: sensing.hasReportSendingPermission
@@ -627,9 +631,11 @@ private struct RecordEvidenceLadder: View {
     .foregroundStyle(DS.Color.textPrimary)
   }
 
-  @ViewBuilder private func rungDetails(_ number: Int, localStatus: String, reports: [LinkedReport]?) -> some View {
+  @ViewBuilder private func rungDetails(_ number: Int, localStatus: String?, reports: [LinkedReport]?) -> some View {
     if number == 1 {
-      Text(verbatim: localStatus).beidTextStyle(DS.Font.Library.body13)
+      if let localStatus {
+        Text(verbatim: localStatus).beidTextStyle(DS.Font.Library.body13)
+      }
     } else if number == 4 {
       BeidEmptyState("NOT YET AVAILABLE")
     } else if let reports, !reports.isEmpty {

@@ -126,6 +126,7 @@ struct VenueSignedServingView: View {
         venueLinkText = payload
         supply(payload)
       }, onStartFailure: { description in
+        guard isScanning else { return }
         isScanning = false
         scannerStartFailure = description
       })

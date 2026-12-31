@@ -632,6 +632,25 @@ final class JoinGateRefusalReasonTests: XCTestCase {
     return coordinator.joinRefusalReasonKey
   }
 
+  func testPastEventRejoinPreservesTheRegistryFailureReason() async {
+    for (error, expected) in [("timeout", "network_required"), ("event_code_lookup_not_found", "event_not_found")] {
+      let engine = RecordingEventJoinControl()
+      engine.permissionOutcome = .granted
+      let sensing = makeIsolatedSensingCoordinator(
+        for: self, eventJoinControl: engine, eventJoinRegistry: FakeEventJoinRegistry()
+      )
+      sensing.useDemoEventMode = false
+      let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil)
+      coordinator.resolveCanonicalEventIdHexOverride = { _ in .init(eventIdHex: nil, errorCode: error) }
+
+      await coordinator.rejoinPastEventResolvingCanonicalId(code: "past-event")
+
+      await waitUntil("a rejoin refusal for \(error)") { sensing.joinRefusalReasonKey != nil }
+      XCTAssertEqual(sensing.joinRefusalReasonKey, expected)
+      XCTAssertFalse(engine.didJoin)
+    }
+  }
+
   func testATransportFailureDuringLookupIsReportedAsNeedingANetwork() async {
     let key = await refusalReasonKey(lookupErrorCode: "timeout", canonicalEventIdHex: nil)
     XCTAssertEqual(
