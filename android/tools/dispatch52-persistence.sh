@@ -5,7 +5,6 @@ set -euo pipefail
 # are deliberately separate from the production app process; this script
 # never clears data or reinstalls between phases.
 serial=${1:?usage: $0 <emulator-serial> [apk-dir]}
-apk_dir=${2:-"$(cd "$(dirname "$0")/../app/build/outputs/apk" && pwd)"}
 app=org.levarac.beid
 test_runner=org.levarac.beid.test/androidx.test.runner.AndroidJUnitRunner
 log_dir=${TMPDIR:-/tmp}/beid52-persistence
