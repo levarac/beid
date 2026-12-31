@@ -70,6 +70,7 @@ A pull request that adds or moves a feature changes both apps, or its descriptio
 
 - [`ios/README.md`](ios/README.md), [`android/README.md`](android/README.md): build, run and check each app.
 - [`DESIGN.md`](DESIGN.md): before you change a screen or its wording.
+- [`docs/coding-lessons.md`](docs/coding-lessons.md): before you write or review a change to code or tests.
 - [`docs/localization-process.md`](docs/localization-process.md): before you add or change a string.
 - [`docs/delivery-ci.md`](docs/delivery-ci.md): before you change a workflow, a version or a delivery file.
 - [`docs/field-test-procedure.md`](docs/field-test-procedure.md): before a test with several phones.
