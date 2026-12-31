@@ -6557,12 +6557,11 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  /// Earlier builds stored the first and the newest window. They are reversed
-  /// when the clock moved back, and then say nothing about the windows seen
-  /// before that. The signed reports linked to the same Proof still do.
-  /// A checkpoint in order is used as stored.
+  /// Builds that saved a summary already tracked the lowest and highest windows.
+  /// Older checkpoints stored the first and last, which can miss an intermediate
+  /// window after a clock change even when the endpoints are in order.
   private func recoveredSelfProofRange(_ checkpoint: SelfProofCheckpoint) -> ClosedRange<UInt64> {
-    guard checkpoint.eninStart > checkpoint.eninEnd else {
+    if checkpoint.aggregateSnapshot != nil && checkpoint.eninStart <= checkpoint.eninEnd {
       return checkpoint.eninStart...checkpoint.eninEnd
     }
     var windows = [checkpoint.eninStart, checkpoint.eninEnd]

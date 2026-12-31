@@ -1278,6 +1278,36 @@ extension SelfProofCheckpointRecoveryTests {
     _ = sensing.stopSensing()
   }
 
+  func testOrderedLegacyCheckpointIncludesTheLinkedWindowBeforeAClockRollback() throws {
+    let directory = makeTemporaryDirectory()
+    let input = directory.appendingPathComponent("checkpoint.json")
+    let signatures = directory.appendingPathComponent("self-proofs.json")
+    let cryptography = BarnardBackedSelfProofCryptography()
+    let proofID = UUID()
+    // The first and last observations were 100 and 101, with 102 in between.
+    SelfProofCheckpointStore(fileURL: input).save(
+      SelfProofCheckpoint(proofId: proofID, eventCode: "EXAMPLE-FIRST", eninStart: 100, eninEnd: 101,
+                          eventSigningPublicKey: cryptography.eventSigningPublicKey(eventCode: "EXAMPLE-FIRST")))
+    let windows = WindowReportStore(fileURL: directory.appendingPathComponent("windows.json"))
+    let links = ReportProofLinkStore(fileURL: directory.appendingPathComponent("links.json"))
+    for (enin, owner) in [(102, proofID), (99, UUID())] {
+      let id = UUID()
+      _ = try windows.add(WindowReport(
+        id: id, eventCode: "EXAMPLE-FIRST", enin: enin, peerCount: 1, commit: Data([0]),
+        signature: SensingRecoverableSignature(r: Data([1]), s: Data([1]), v: 0)))
+      try links.add(windowId: id, proofId: owner)
+    }
+
+    _ = recoveryCoordinator(
+      directory: directory, store: SelfProofStore(fileURL: signatures), checkpointURL: input,
+      cryptography: cryptography, reportProofLinkStore: links)
+
+    let record = try XCTUnwrap(SelfProofStore(fileURL: signatures).durableRecord(forProofId: proofID))
+    XCTAssertEqual(record.eninStart, 100)
+    XCTAssertEqual(record.eninEnd, 102)
+    XCTAssertNil(SelfProofCheckpointStore(fileURL: input).checkpoint)
+  }
+
   func testReversedCheckpointRecoversEverySavedWindowOfItsOwnProof() throws {
     let directory = makeTemporaryDirectory()
     let selfProofURL = directory.appendingPathComponent("self-proofs.json")
