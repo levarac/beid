@@ -3,15 +3,21 @@ package org.levarac.parallax.venue
 /** How long an interrupted broadcast waits after a check that got no answer. */
 private const val VENUE_RECHECK_WAIT_SECONDS = 30L
 
-/** A read from a different source gives no answer about the pack at the expected source. */
-public fun venueRegistryUnavailable(code: String?): Boolean =
-    code == "registryUnavailable" || code == "registry_unavailable" || code == "registry_source_mismatch"
+/**
+ * A registry node can lag behind the one that confirmed the registration. As on iOS,
+ * failing to read a previously accepted pack also leaves the broadcast interrupted.
+ */
+public fun venueCheckIsInconclusive(code: String?): Boolean = when (code) {
+    "registryUnavailable", "registry_unavailable", "registry_source_mismatch",
+    "definition_not_registered", "malformed_or_out_of_bounds" -> true
+    else -> false
+}
 
 /**
  * How many seconds the app waits before it checks a blocked pack again by itself,
  * or null when it does not.
  *
- * - An unavailable registry says nothing about the pack. A broadcast that was
+ * - After an inconclusive check, a broadcast that was
  *   started and not refused since is checked again after 30 seconds, or at
  *   [endsAtUnixSeconds] when that is earlier. From that time on it is not.
  * - `notStarted` names the time of its next check, [recheckAtUnixSeconds]. That
@@ -25,8 +31,8 @@ public fun venueRegistryUnavailable(code: String?): Boolean =
  * The app keeps the timer, the check and the radio. It ends the wait when the
  * operator stops the broadcast.
  *
- * iOS decides the same in `VenueSignedServingViewModel.scheduleRecheckIfNeeded`
- * and does not call this function yet.
+ * iOS uses `VenueSignedServingViewModel.scheduleRecheckIfNeeded`. For a missing
+ * registration it tries to fetch a newer pack once. Android checks the same pack again.
  *
  * @param blockCode [VenueCurrentLeaseDecision.blockCode], [VenueBundleIdentityCheck.failureCode],
  *   `registryUnavailable`
@@ -47,7 +53,7 @@ public fun venueRecheckWaitSeconds(
     endsAtUnixSeconds: Long?,
     nowUnixSeconds: Long?,
 ): Long? = when {
-    venueRegistryUnavailable(blockCode) -> {
+    venueCheckIsInconclusive(blockCode) -> {
         val untilTheEnd = if (endsAtUnixSeconds == null || nowUnixSeconds == null) {
             VENUE_RECHECK_WAIT_SECONDS
         } else {

@@ -5,9 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * The expected waits are those of the iOS app, whose rule is
- * `VenueSignedServingViewModel.scheduleRecheckIfNeeded`. A test that has a
- * counterpart in `VenueSignedServingViewModelTests` names it.
+ * A test that has a counterpart in `VenueSignedServingViewModelTests` names it.
  */
 class VenueRecheckTest {
     /** `testCheckAgainThatFailsKeepsWaitingAndTheStartedBroadcast`: a check at 304 seconds plans one at 334. */
@@ -89,12 +87,18 @@ class VenueRecheckTest {
     }
 
     @Test
-    fun onlyAnUnavailableOrMismatchedRegistrySourceGetsAnotherIdentityCheck() {
-        for (code in listOf("registry_unavailable", "registry_source_mismatch")) {
+    fun onlyAnInconclusiveCheckOfAStartedBroadcastIsRepeated() {
+        val inconclusive = listOf(
+            "registry_unavailable", "registry_source_mismatch", "definition_not_registered", "malformed_or_out_of_bounds",
+        )
+        for (code in inconclusive) {
             assertEquals(30L, wait(code), code)
+            assertNull(wait(code, started = false), code)
             assertNull(wait(code, refused = true), code)
+            assertEquals(5L, wait(code, endsAt = NOW + 5), code)
+            assertNull(wait(code, endsAt = NOW), code)
         }
-        for (code in listOf("definition_not_registered", "invalid_definition", "deployment_mismatch", "handoff_mismatch")) {
+        for (code in listOf("invalid_definition", "deployment_mismatch", "handoff_mismatch", "gated_event_unsupported")) {
             assertNull(wait(code), code)
         }
     }
