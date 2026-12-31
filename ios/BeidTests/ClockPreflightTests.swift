@@ -98,6 +98,26 @@ final class ClockPreflightTests: XCTestCase {
     XCTAssertEqual(subject.stateKey, "undeterminable")
   }
 
+  func testClockRequestRefusesToFollowRedirects() async throws {
+    let session = OperatorDateHeaderSource.makeSession()
+    defer { session.invalidateAndCancel() }
+    let delegate = try XCTUnwrap(session.delegate as? URLSessionTaskDelegate)
+    let origin = try XCTUnwrap(URL(string: "https://operator.example/"))
+    let destination = try XCTUnwrap(URL(string: "https://other.example/"))
+    let redirect = try XCTUnwrap(HTTPURLResponse(
+      url: origin, statusCode: 302, httpVersion: nil, headerFields: ["Location": destination.absoluteString]
+    ))
+    let answered = expectation(description: "Redirect decision")
+    delegate.urlSession?(
+      session, task: session.dataTask(with: origin), willPerformHTTPRedirection: redirect,
+      newRequest: URLRequest(url: destination)
+    ) { request in
+      XCTAssertNil(request)
+      answered.fulfill()
+    }
+    await fulfillment(of: [answered], timeout: 1)
+  }
+
   func testOperatorOriginIsTakenFromAnHttpsTemplate() {
     XCTAssertEqual(
       OperatorDateHeaderSource.origin(
