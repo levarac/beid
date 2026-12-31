@@ -1472,7 +1472,13 @@ final class SensingCoordinator: ObservableObject {
   /// one.
   private var rpidsAwaitingDisplayId: Set<String> = []
   private var currentWindowEnin: Int?
-  private var currentWindowId: UUID?
+  private var currentWindowId: UUID? {
+    didSet {
+      windowCheckpointTimer?.cancel()
+      windowCheckpointTimer = nil
+    }
+  }
+  private var windowCheckpointTimer: (any ReportSubmissionRetryCancellation)?
   private var currentWindowObservationReference: String?
   #if DEBUG
   /// Test seam for pre-seeding an already-durable observation artifact so
@@ -2797,7 +2803,7 @@ final class SensingCoordinator: ObservableObject {
     if currentWindowReporterRpid == nil {
       currentWindowReporterRpid = reporterRpid
     }
-    currentWindowRpids.insert(rpid)
+    let newPeer = currentWindowRpids.insert(rpid).inserted
 
     let deviceCountChanged = recordDeviceIdentity(
       enin: enin, rpid: rpid, detectedDisplayId: detectedDisplayId, observedAt: observedAt
@@ -2814,6 +2820,8 @@ final class SensingCoordinator: ObservableObject {
       // occur later in the same window, after the parent Record is saved.
       if result.confirmedEvent || previousWindow != currentWindowId || selfProofCheckpointStore.isRetryDue {
         checkpointSelfProofStateIfNeeded()
+      } else if newPeer || deviceCountChanged {
+        scheduleWindowCheckpoint()
       }
       ensureLedgerWindowOpen()
     }
@@ -5783,7 +5791,7 @@ final class SensingCoordinator: ObservableObject {
         self.waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: completedAt)
         return
       }
-      if self.selfProofCheckpointStore.lastSaveError != nil {
+      if self.windowCheckpointTimer != nil || self.selfProofCheckpointStore.lastSaveError != nil {
         self.checkpointSelfProofStateIfNeeded()
       }
       self.closeWindow(enin: enin, eventCode: eventCode)
@@ -5856,7 +5864,7 @@ final class SensingCoordinator: ObservableObject {
   /// (so the next detection starts a genuinely new window), but signs and
   /// persists nothing.
   func checkpointOpenWindowForBackgrounding() {
-    if selfProofCheckpointStore.lastSaveError != nil {
+    if windowCheckpointTimer != nil || selfProofCheckpointStore.lastSaveError != nil {
       checkpointSelfProofStateIfNeeded()
     }
     defer { finishArrivalIfDue() }
@@ -6322,9 +6330,21 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  /// Capture the range and summary after confirmation and each real window
-  /// change. Finalization also checkpoints the final state before signing.
+  /// A burst of peers shares one write, even if no more callbacks arrive.
+  private func scheduleWindowCheckpoint() {
+    guard windowCheckpointTimer == nil, let id = currentWindowId else { return }
+    windowCheckpointTimer = windowCloseScheduler.schedule(after: 1) { [weak self] in
+      guard let self, self.currentWindowId == id else { return }
+      self.windowCheckpointTimer = nil
+      if self.selfProofCheckpointStore.lastSaveError == nil || self.selfProofCheckpointStore.isRetryDue {
+        self.checkpointSelfProofStateIfNeeded()
+      }
+    }
+  }
+
   private func checkpointSelfProofStateIfNeeded(onExplainingAlert: () -> Void = {}) {
+    windowCheckpointTimer?.cancel()
+    windowCheckpointTimer = nil
     guard
       let proofId = activeProofId,
       let eventCode = currentBindingEvent?.id,

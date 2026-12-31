@@ -584,6 +584,7 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
                                    checkpointURL: URL,
                                    cryptography: any SensingCryptography = DeterministicSensingCryptography(),
                                    checkpointStore: SelfProofCheckpointStore? = nil,
+                                   scheduler: (any ReportSubmissionRetryScheduler)? = nil,
                                    eventJoinControl: (any EventJoinControlling)? = nil,
                                    joinDiagnosticLog: @escaping (String) -> Void = { _ in },
                                    proofStore: ProofStore? = nil,
@@ -600,6 +601,7 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
       sensingCryptography: cryptography,
       reportProofLinkStore: reportProofLinkStore,
       eventJoinControl: eventJoinControl,
+      windowCloseScheduler: scheduler,
       joinDiagnosticLog: joinDiagnosticLog,
       proofStore: proofStore
     )
@@ -671,6 +673,37 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     fields["eninEnd"] = "bad"
     try JSONSerialization.data(withJSONObject: fields).write(to: url)
     XCTAssertNil(SelfProofCheckpointStore(fileURL: url).checkpoint)
+  }
+
+  func testSameWindowSummaryCoalescesChangesAndFlushesBeforeBackgroundClose() throws {
+    let directory = makeTemporaryDirectory()
+    let input = directory.appendingPathComponent("checkpoint.json")
+    let signatures = directory.appendingPathComponent("signatures.json")
+    let scheduler = ManualReportSubmissionRetryScheduler()
+    let live = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                                   checkpointURL: input, scheduler: scheduler)
+    live.useDemoEventMode = false
+    live.startSensing(eventCode: "RECOVERY")
+    func hear(_ device: Int) {
+      live.handleDetection(enin: 100, rpid: "peer-\(device)",
+                           detectedDisplayId: DetectionFixture.displayId(device: device))
+    }
+    hear(1)
+    let id = try XCTUnwrap(live.currentProofID)
+    let first = try Data(contentsOf: input)
+    for _ in 0..<50 { hear(2) }
+    XCTAssertEqual(try Data(contentsOf: input), first)
+    scheduler.advance(by: 1)
+    XCTAssertNotEqual(try Data(contentsOf: input), first)
+    hear(3)
+    live.checkpointOpenWindowForBackgrounding()
+    let recovered = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                                       checkpointURL: input)
+    let summary = try XCTUnwrap(recovered.sessionAggregateSnapshot(forProofId: id))
+    XCTAssertEqual(Int(summary.deviceCount), 3)
+    XCTAssertEqual(Int(summary.windowCount), 1)
+    scheduler.advance(by: 1)
+    XCTAssertNil(SelfProofCheckpointStore(fileURL: input).checkpoint)
   }
 
   func testFirstWindowSurvivesRelaunchWithItsSummary() throws {
