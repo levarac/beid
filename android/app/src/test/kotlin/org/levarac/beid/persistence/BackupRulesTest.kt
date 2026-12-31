@@ -26,6 +26,10 @@ class BackupRulesTest {
             "file" to WindowObservationDraftStore.defaultFile(filesDir).relativeTo(filesDir).path,
             "file" to SessionCheckpointStore.defaultDirectory(filesDir).relativeTo(filesDir).path,
             "file" to ClosedUnsignedWindowStore.defaultDirectory(filesDir).relativeTo(filesDir).path,
+            // Each phone asks for its own permissions. A file of an earlier build stays on its phone too.
+            "file" to "report-sending-allowed-v1",
+            "file" to "report-sending-allowed-v2",
+            "file" to "earlier-observations-allowed-v1",
         )
         val sets = listOf(
             "fullBackupContent" to "full-backup-content",

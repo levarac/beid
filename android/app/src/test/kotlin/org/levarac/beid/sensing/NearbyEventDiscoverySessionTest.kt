@@ -58,6 +58,32 @@ class NearbyEventDiscoverySessionTest {
         assertEquals(200L, card.displayValidUntilEpochSeconds)
     }
 
+    /** Another device announces a different name for the same event, and that name sorts first. */
+    @Test
+    fun onlyAJoinableCandidateHasAVerifiedNameAndItIsTheSignedOne() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry, baseEpochMillis = 150_000L)
+        session.recordRadioSelfVerifiedEnvelope("peripheral", "Signed name", EVENT_HASH, CONTAINER) { true }
+        session.recordHint("other", "Announced name", EVENT_HASH, null, false, false)
+
+        assertNull(session.cards.value.single().eventIdHex)
+        assertNull(session.cards.value.single().verifiedEventName, "the registry has not answered")
+
+        registry.completeLookup(NearbyEventIdLookup(true, EVENT_ID_HEX, null))
+        runCurrent()
+        registry.completeDefinition(eligibleDefinition(validUntil = 151L))
+        runCurrent()
+        val joinable = session.cards.value.single()
+        assertEquals(EVENT_ID_HEX, joinable.eventIdHex)
+        assertEquals("Announced name", joinable.beaconDisplayName)
+        assertEquals("Signed name", joinable.verifiedEventName)
+
+        advanceTimeBy(2_000L)
+        runCurrent()
+        assertNull(session.cards.value.single().eventIdHex)
+        assertNull(session.cards.value.single().verifiedEventName, "the event's period has ended")
+    }
+
     @Test
     fun verifiedV2EnvelopeUsesItsEventIdWithoutHumanCodeHashLookup() = runTest {
         val registry = FakeNearbyEventRegistry()

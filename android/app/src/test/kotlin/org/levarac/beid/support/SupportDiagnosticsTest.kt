@@ -6,6 +6,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.ScanPhase
@@ -66,5 +67,19 @@ class SupportDiagnosticsTest {
             assertEquals(BuildConfig.GIT_HEIGHT.toLong(), json.getLong("gitHeight"))
         }
         assertEquals(SupportBundleRecorder::class.java, diagnostics.recorder.javaClass)
+    }
+
+    /** `shared/` has no value for either reason, and a denied permission would be wrong. */
+    @Test
+    fun aJoinWithoutBluetoothIsAFailedJoinOfUnknownReason() {
+        for (reason in BluetoothUnavailableReason.entries) {
+            val diagnostics = SupportDiagnostics(clock = { 123L })
+            diagnostics.accept(EventJoinUiState.BluetoothUnavailable(reason))
+            val output = diagnostics.exportJson()
+            assertTrue(output.contains("\"JOIN_FAILED\""), output)
+            assertTrue(output.contains("\"UNKNOWN\""), output)
+            assertFalse(output.contains("PERMISSION_DENIED"), output)
+            assertFalse(output.contains(reason.name), output)
+        }
     }
 }

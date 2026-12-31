@@ -1140,12 +1140,13 @@ final class BeidIPadLayoutTests: XCTestCase {
     }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [recording], timeout: UITestWait.timeout), .completed)
     let session = try sensingSessionIdentity()
-    XCTAssertGreaterThanOrEqual(sensingPanelFrames().panel.width, 690)
+    let initial = settledFrames([app.otherElements["scan.live-panel"]]).first ?? .zero
+    XCTAssertGreaterThanOrEqual(initial.width, 690)
     var clock = try displayedClockSeconds()
 
     for (command, name) in [("short", "sensing-panel-low-window"), ("full", "sensing-panel-full-window")] {
       changeLayout(command)
-      let panel = sensingPanelFrames().panel
+      let panel = recordingPanelFrame()
       if command == "short" {
         XCTAssertEqual(panel.width, 552, accuracy: 1, "A low window has no room for the large panel")
       } else {
@@ -1210,6 +1211,24 @@ final class BeidIPadLayoutTests: XCTestCase {
     let minutes = try XCTUnwrap(parts.first)
     let seconds = try XCTUnwrap(parts.last)
     return minutes * 60 + seconds
+  }
+
+  /// The opening can finish during a resize. Measure the panel independently
+  /// of the live radar, but require a drawing inside it in either state.
+  private func recordingPanelFrame(file: StaticString = #filePath, line: UInt = #line) -> CGRect {
+    let panel = app.otherElements["scan.live-panel"]
+    let frame = settledFrames([panel], file: file, line: line).first ?? .zero
+    let drawing = panel.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier IN %@", ["sensing.radar", "firstRings.picture"])
+    ).firstMatch
+    let window = app.windows.containing(.button, identifier: "scan.stop-sensing").firstMatch
+    let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let bounds = drawing.resolvedFrame, !bounds.isEmpty else { return false }
+      return bounds.intersects(frame) && bounds.intersects(window.frame)
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: UITestWait.timeout), .completed,
+                   "Missing radar or First moments picture inside the recording panel", file: file, line: line)
+    return frame
   }
 
   private func sensingPanelFrames(
@@ -2062,12 +2081,15 @@ final class BeidIPadLayoutTests: XCTestCase {
     let eventDetail = app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch
     record.scrollToHittable(in: app, within: eventDetail)
     record.tap()
-    app.scrollViews["proof.detail.content"].assertExists()
 
+    // A Record from before the opening picture still narrates its stored artwork.
+    let detail = app.scrollViews["proof.detail.content"]
+    detail.assertExists()
+    XCTAssertFalse(detail.descendants(matching: .any)["firstRings.picture"].exists)
     // This is a real stored aggregate (23 devices, six observed windows),
     // not a missing snapshot that could hide a fabricated measured zero.
-    app.descendants(matching: .any).matching(NSPredicate(
-      format: "label == %@", "Devices heard: 23. Window 6. Mutual check not available yet."
+    detail.descendants(matching: .any).matching(NSPredicate(
+      format: "label == %@", "Devices heard: 23. Intervals: 6. Mutual check not available yet."
     )).firstMatch.assertExists()
     assertRecordDetailHidesNumericMutualCount()
   }

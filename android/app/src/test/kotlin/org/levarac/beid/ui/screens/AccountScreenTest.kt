@@ -396,6 +396,20 @@ class AccountScreenTest {
         assertEquals(Uri.parse("https://levarac.org/privacy"), started.data)
     }
 
+    @Test
+    fun withoutABrowserThePrivacyPolicyButtonLeavesAccountOpen() {
+        shadowOf(ApplicationProvider.getApplicationContext<Application>()).checkActivities(true)
+        composeTestRule.setContent {
+            BeidAppTheme {
+                AccountRoute()
+            }
+        }
+
+        composeTestRule.onNodeWithTag("account_privacy_policy_button").performScrollTo().performClick()
+
+        composeTestRule.onNodeWithTag("account_privacy_policy_button").assertIsDisplayed()
+    }
+
     // targetSdk 36 draws edge-to-edge on Android 15+. Robolectric reports no
     // insets by default, so a status bar and a gesture/navigation bar are
     // dispatched to the compose view: the title must start below the status

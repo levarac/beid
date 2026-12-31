@@ -71,7 +71,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
 
   func testSensingPanelArrangesRadarAndFactsWhileRecording() throws {
     try requireWideSensingWindow()
-    let initial = try startRecording()
+    let initial = try startRecording(keepLiveRadar: true)
     try requireWideSensingWindow(initial)
     assertSensingPanel(sideBySide: true, capture: "sensing-wide-before-resize")
 
@@ -92,7 +92,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
   }
 
   func testSensingPanelStacksAtAccessibilityTextSize() throws {
-    let initial = try startRecording(atLargestTextSize: true)
+    let initial = try startRecording(keepLiveRadar: true, atLargestTextSize: true)
     assertSensingPanel(sideBySide: false, capture: "sensing-accessibility-initial")
     revealSensingText()
     captureSensing("sensing-accessibility-guidance-and-stop")
@@ -111,7 +111,7 @@ final class AdaptiveContinuityUITests: XCTestCase {
       XCUIDevice.shared.orientation = originalOrientation
     }
     XCUIDevice.shared.orientation = .portrait
-    let initial = try startRecording()
+    let initial = try startRecording(keepLiveRadar: true)
     try requireWideSensingWindow(initial)
     let before = try readReceipt()
     XCUIDevice.shared.orientation = .landscapeLeft
@@ -265,8 +265,11 @@ final class AdaptiveContinuityUITests: XCTestCase {
     }
   }
 
-  private func startRecording(atLargestTextSize: Bool = false) throws -> Receipt {
+  private func startRecording(keepLiveRadar: Bool = false, atLargestTextSize: Bool = false) throws -> Receipt {
     app.launchArguments = ["-beid-ui-test", "-beid-adaptive-continuity", "-beid.sensing.firstTimeHintShown", "NO"]
+    // These geometry checks need the live radar and its caption throughout
+    // the layout changes. The resize continuity test covers the real transition.
+    if keepLiveRadar { app.launchArguments += ["-beid-sensing-finish-after", "3600"] }
     if atLargestTextSize {
       app.launchArguments += [
         "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue

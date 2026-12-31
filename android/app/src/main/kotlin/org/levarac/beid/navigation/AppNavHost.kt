@@ -9,9 +9,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -39,19 +45,23 @@ import org.levarac.beid.sensing.HomeBluetoothStatus
 import org.levarac.beid.sensing.LocalHomeBluetoothStatus
 import org.levarac.beid.sensing.bluetoothRouteFor
 import org.levarac.beid.sensing.EventJoinSession
-import org.levarac.beid.sensing.WalletConnectorState
+import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.ui.screens.AboutSensingRoute
 import org.levarac.beid.ui.screens.AccountRoute
 import org.levarac.beid.ui.screens.BluetoothDeniedScreen
 import org.levarac.beid.ui.screens.BluetoothOffScreen
 import org.levarac.beid.ui.screens.BluetoothPermissionScreen
+import org.levarac.beid.ui.screens.EventJoinViewModel
 import org.levarac.beid.ui.screens.HomeRoute
 import org.levarac.beid.ui.screens.ManualEventCodeRoute
 import org.levarac.beid.ui.screens.RecordDetailRoute
 import org.levarac.beid.ui.screens.RecordsByEventRoute
 import org.levarac.beid.ui.screens.RecordsRoute
+import org.levarac.beid.ui.screens.SendObservationsDialog
+import org.levarac.beid.ui.screens.SensingDetailsRoute
 import org.levarac.beid.ui.screens.TodaySummaryRoute
 import org.levarac.beid.ui.screens.WelcomeScreen
+import org.levarac.beid.ui.screens.openPrivacyPolicy
 import org.levarac.beid.ui.screens.rememberOperatorClockPreflight
 import org.levarac.beid.venue.VenueActivity
 import org.levarac.beid.R
@@ -65,6 +75,7 @@ import org.levarac.beid.support.supportShareIntent
  * (`beginOnboarding()` → `requestBluetoothPermission()` →
  * `evaluateBluetoothState()`). [Screen.Home] is the Now / Records tab shell of
  * iOS #795; nearby discovery runs only while its Now tab is visible and active.
+ * A session's live scan flow is [Screen.SensingDetails], pushed over it.
  *
  * Start-destination resolution mirrors iOS's #194 restore fix
  * (`AppCoordinator.restoreAfterOnboarding()`): a user who already completed
@@ -77,17 +88,16 @@ fun AppNavHost(
     proofRecordStore: ProofRecordStore,
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore? = null,
     sigilPresenceStore: SigilPresenceStore? = null,
-    // Unread since Account dropped its wallet reference (owner decision
-    // 2026-12-23, iOS d1ef71a9); kept because MainActivity passes it.
-    walletState: WalletConnectorState = WalletConnectorState.Idle,
-    onStartWalletBinding: () -> Unit = {},
-    /** Home's clock check, created when Home is shown. Tests pass one that needs no network. */
+    /** The clock check of Home and Sensing details. Tests pass one that needs no network. */
     clockPreflight: @Composable () -> ClockPreflightController = { rememberOperatorClockPreflight() },
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val onboardingPreferences = remember { OnboardingPreferences(context) }
     val radioMonitor = remember { BluetoothRadioMonitor(context) }
+    // One controller for Home's EventJoinViewModel, whichever page creates it:
+    // a restored back stack can compose Sensing details before Home.
+    val homeClockPreflight = clockPreflight()
     val supportDiagnostics: SupportDiagnostics = viewModel()
     LaunchedEffect(session) {
         session.state.collect { supportDiagnostics.accept(it) }
@@ -162,6 +172,25 @@ fun AppNavHost(
 
     val openAboutSensing: () -> Unit = { navController.navigate(Screen.AboutSensing.route) }
 
+    val appLifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val waitingQuestion: @Composable () -> Unit = {
+        if (appLifecycleState == Lifecycle.State.RESUMED && mayAskAboutWaitingReports(currentRoute)) {
+            WaitingReportsQuestion(session)
+        }
+    }
+
+    val openSensingDetails: () -> Unit = {
+        navController.navigate(Screen.SensingDetails.route) {
+            popUpTo(Screen.Home.route)
+            launchSingleTop = true
+        }
+    }
+    // iOS `startSensingAfterSuccessfulJoin`: from either code entry, Now is what Back returns to.
+    val openSensingDetailsFromCodeEntry: () -> Unit = {
+        navController.getBackStackEntry(Screen.Home.route).savedStateHandle[HOME_TAB_KEY] = HomeTab.Now
+        openSensingDetails()
+    }
+
     CompositionLocalProvider(
         LocalHomeBluetoothStatus provides homeBluetoothStatus,
         LocalOpenAboutSensing provides openAboutSensing,
@@ -210,18 +239,42 @@ fun AppNavHost(
                 }
             }
 
-            composable(Screen.Home.route) {
+            composable(Screen.Home.route) { entry ->
+                val selectedTab by entry.savedStateHandle.getStateFlow(HOME_TAB_KEY, HomeTab.Now).collectAsState()
                 HomeRoute(
                     session,
                     proofRecordStore,
+                    selectedTab = selectedTab,
+                    onSelectTab = { entry.savedStateHandle[HOME_TAB_KEY] = it },
+                    onOpenSensingDetails = openSensingDetails,
                     onOpenAccount = { navController.navigate(Screen.Account.route) },
                     onOpenEventCodeEntry = { navController.navigate(Screen.HomeEventCode.route) },
                     onOpenRecord = { navController.navigate(Screen.RecordDetail.route(it)) },
                     onOpenToday = { navController.navigate(Screen.TodaySummary.route) },
                     onOpenByEvent = { navController.navigate(Screen.RecordsByEvent.route) },
-                    onStartWalletBinding = onStartWalletBinding,
-                    clockPreflight = clockPreflight(),
+                    clockPreflight = homeClockPreflight,
                     sigilPresenceStore = sigilPresenceStore,
+                    // Home stays composed while it fades out, and then the next screen asks.
+                    waitingQuestion = { if (currentRoute == Screen.Home.route) waitingQuestion() },
+                )
+            }
+
+            composable(Screen.SensingDetails.route) { entry ->
+                // Held rather than looked up again: a root switch destroys Home's
+                // entry while this page is still animating out.
+                val viewModel = remember(entry) {
+                    ViewModelProvider(
+                        navController.getBackStackEntry(Screen.Home.route),
+                        EventJoinViewModel.Factory(session, homeClockPreflight),
+                    )[EventJoinViewModel::class.java]
+                }
+                SensingDetailsRoute(
+                    viewModel = viewModel,
+                    session = session,
+                    // Named, so a second call after the page has gone pops nothing else.
+                    onClose = { navController.popBackStack(Screen.SensingDetails.route, inclusive = true) },
+                    onOpenEventCodeEntry = { navController.navigate(Screen.HomeEventCode.route) },
+                    onOpenBluetoothSettings = openBluetoothSettings,
                 )
             }
 
@@ -242,6 +295,7 @@ fun AppNavHost(
                             Toast.makeText(context, R.string.account_support_unavailable, Toast.LENGTH_LONG).show()
                         }
                     },
+                    reportSending = session.reportSending,
                 )
             }
 
@@ -251,14 +305,20 @@ fun AppNavHost(
             }
 
             composable(Screen.ManualEventCode.route) {
-                ManualEventCodeRoute(session, onBack = { navController.popBackStack() })
+                ManualEventCodeRoute(
+                    session,
+                    onBack = { navController.popBackStack() },
+                    onJoined = openSensingDetailsFromCodeEntry,
+                    onOpenBluetoothSettings = openBluetoothSettings,
+                )
             }
 
             composable(Screen.HomeEventCode.route) {
                 ManualEventCodeRoute(
                     session,
                     onBack = { navController.popBackStack() },
-                    onJoined = { navController.popBackStack(Screen.Home.route, inclusive = false) },
+                    onJoined = openSensingDetailsFromCodeEntry,
+                    onOpenBluetoothSettings = openBluetoothSettings,
                 )
             }
 
@@ -314,7 +374,70 @@ fun AppNavHost(
             }
         }
     }
+    // Home shows it itself, because only Home knows whether it asks before a join.
+    if (currentRoute != Screen.Home.route) waitingQuestion()
 }
+
+/**
+ * The screens on which beid may ask about reports that already wait to be sent.
+ * iOS `FirstUploadNoticePresenter.canPresent` names the ones without it; a
+ * screen that is new here asks nothing until it is added.
+ */
+private fun mayAskAboutWaitingReports(route: String?): Boolean = when (route) {
+    Screen.Home.route,
+    Screen.Records.route,
+    Screen.RecordsByEvent.route,
+    Screen.EventRecords.route,
+    Screen.RecordDetail.route,
+    Screen.TodaySummary.route,
+    -> true
+
+    else -> false
+}
+
+/**
+ * "Send observations?" for reports that already wait (beid#951). It is hidden
+ * while a join runs or a session senses. Hiding it answers nothing, so it
+ * returns afterwards.
+ *
+ * A yes that cannot be stored leaves the question open. One presentation takes
+ * only one answer, so each answer starts a new one.
+ */
+@Composable
+private fun WaitingReportsQuestion(session: EventJoinSession) {
+    val sending = session.reportSending ?: return
+    val context = LocalContext.current
+    val isAsking = sending.choice.collectAsState().value.isAsking
+    val holdsEarlierObservations by sending.holdsEarlierObservations.collectAsState()
+    var presentation by remember { mutableIntStateOf(0) }
+    val isBusy = when (session.state.collectAsState().value) {
+        EventJoinUiState.RequestingPermission,
+        EventJoinUiState.VerifyingRegistry,
+        is EventJoinUiState.Sensing,
+        -> true
+
+        else -> false
+    }
+    if (!isAsking || isBusy) return
+    key(presentation) {
+        SendObservationsDialog(
+            joining = false,
+            onAllow = {
+                sending.answer(allows = true)
+                presentation++
+            },
+            onNotNow = {
+                sending.answer(allows = false)
+                presentation++
+            },
+            onOpenPrivacyPolicy = { openPrivacyPolicy(context) },
+            holdsEarlierObservations = holdsEarlierObservations,
+        )
+    }
+}
+
+/** Home's selected tab, in its entry's saved state so that a code join can select Now. */
+private const val HOME_TAB_KEY = "home_tab"
 
 private fun bluetoothRouteScreenOf(route: String?): BluetoothRouteScreen? = when (route) {
     // About sensing is an explainer reachable before onboarding ends (from

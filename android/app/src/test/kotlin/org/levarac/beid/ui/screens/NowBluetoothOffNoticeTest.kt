@@ -76,8 +76,7 @@ class NowBluetoothOffNoticeTest {
                     onFixBluetooth = {},
                     onOpenBluetoothSettings = {},
                     onOpenSettings = {},
-                    onSimulateSignalLost = {},
-                    onResumeSensing = {},
+                    onOpenDetails = {},
                 )
             }
         }

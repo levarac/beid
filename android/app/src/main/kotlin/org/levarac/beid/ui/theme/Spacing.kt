@@ -97,6 +97,9 @@ object BeidSize {
     /** Flat 2b 05 Sensing radar field (iOS `DS.Size.radarField`). */
     val radarField: Dp = 362.dp
 
+    /** Compact radar field inside the live Sensing panel (iOS `DS.Size.liveSessionRadarField`). */
+    val liveSessionRadarField: Dp = 240.dp
+
     /** The radar's three ring-path diameters at [radarField] (iOS `DS.Size.radarRing*`). */
     val radarRingInner: Dp = 133.22.dp
     val radarRingMiddle: Dp = 233.12.dp
@@ -114,6 +117,9 @@ object BeidSize {
     /** Detected-only peer node diameter and its outline width (iOS `DS.Size.radarDetectedNode*`). */
     val radarDetectedNode: Dp = 8.dp
     val radarDetectedNodeStroke: Dp = 1.5.dp
+
+    /** Gap between the window bars (iOS `DS.Size.observationChartBarGap`). */
+    val observationChartBarGap: Dp = 6.dp
 
     /** Outline width of an unfilled Now state card (iOS `nowStateCard`, `lineWidth: 2`). */
     val nowCardStroke: Dp = 2.dp

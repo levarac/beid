@@ -194,6 +194,9 @@ final class AppCoordinator: ObservableObject {
       if !accountSheetPresented, accountSheetUntilDismissed { accountSheetUntilDismissed = false }
     }
   }
+  /// Diagnostics wait for this. The Bluetooth recovery screens have no way to
+  /// reach the switch, so a saved choice must not send from behind them.
+  var canTurnOffDiagnostics: Bool { screen == .home }
   @Published var welcomeAboutSensingPresented = false {
     didSet { if welcomeAboutSensingPresented { welcomeAboutSensingUntilDismissed = true } }
   }
@@ -562,6 +565,9 @@ final class AppCoordinator: ObservableObject {
       restoreAfterOnboarding()
     }
     #if DEBUG
+    #if targetEnvironment(simulator)
+    if SensingDemoControl.port() != nil { screen = .home }
+    #endif
     let captureArguments = ProcessInfo.processInfo.arguments
     if captureArguments.contains("-beid-ui-test"), captureArguments.contains("-beid-now-capture") {
       screen = .home
@@ -1388,7 +1394,14 @@ final class AppCoordinator: ObservableObject {
     return ProcessInfo.processInfo.systemUptime
   }
 
+  #if DEBUG && targetEnvironment(simulator)
+  @Published var demoControlBluetoothIsOff = false
+  #endif
+
   var homeBluetoothIsOff: Bool {
+    #if DEBUG && targetEnvironment(simulator)
+    if demoControlBluetoothIsOff { return true }
+    #endif
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("-beid-ui-test"),
       ProcessInfo.processInfo.arguments.contains("-beid-now-bluetooth-off-fixture") { return true }
@@ -1605,7 +1618,7 @@ final class AppCoordinator: ObservableObject {
     requestScanClose()
   }
 
-  private func resetAndDismissScan() {
+  func resetAndDismissScan() {
     homeDiscoveryHeldAfterStop = true
     stoppedSessionRecordID = nil
     stopConfirmSnapshot = nil
@@ -1709,7 +1722,7 @@ final class AppCoordinator: ObservableObject {
     if let expectedID = snapshot.proofID, sensingCoordinator.currentProofID != expectedID { return }
     if !periodEnded, !sensingCoordinator.stopRadioForConfirmedStop() { return }
     let proofID = sensingCoordinator.currentProofID
-    sensingCoordinator.recordDiagnostic(.lifecycle(.stopConfirmed))
+    if !periodEnded { sensingCoordinator.recordDiagnostic(.lifecycle(.stopConfirmed)) }
     let aggregate = sensingCoordinator.sessionAggregate
     let detectedDeviceCount = sensingCoordinator.devicesVerified
     let span = sensingCoordinator.detectionSpan
@@ -1751,7 +1764,8 @@ final class AppCoordinator: ObservableObject {
       sealedAt: sealedAt,
       isDemo: isDemo,
       demoBarsFirstSightingAt: demoBarsFirstSightingAt,
-      periodEnded: periodEnded
+      periodEnded: periodEnded,
+      firstRingsPicture: stopResult.firstRingsPicture
     )
   }
 

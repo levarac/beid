@@ -269,7 +269,10 @@ class MetaMaskWalletConnector internal constructor(
     }
 }
 
-/** Production caller for the normal connect → sign → verify → owner-ack path. */
+/**
+ * Runs the normal connect → sign → verify → owner-ack path. Nothing in
+ * production creates it now; it is kept for 2.0.
+ */
 class WalletBindingFlow(
     private val coordinator: EventJoinCoordinator,
     private val connector: WalletConnector,

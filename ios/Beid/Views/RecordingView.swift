@@ -21,7 +21,14 @@ struct RecordingView: View {
     self.onRetryVerification = onRetryVerification
   }
 
-  var body: some View {
+  @ViewBuilder var body: some View {
+    // A navigation dismissal can outlive the recording even without a phase animation.
+    if case .recording = sensing.phase {
+      recording
+    }
+  }
+
+  private var recording: some View {
     SensingSessionSurface(
       sensing: sensing,
       event: event,
@@ -61,7 +68,7 @@ struct RecordingView: View {
 
 #Preview("Recording") {
   let coordinator = AppCoordinator()
-  return RecordingView(sensing: coordinator.sensingCoordinator, event: .demoSample)
+  return SensingSessionSurface(sensing: coordinator.sensingCoordinator, event: .demoSample, presentation: .steady)
     .environmentObject(coordinator)
 }
 
@@ -79,10 +86,11 @@ struct SensingSealedSnapshot {
   var isDemo = false
   var demoBarsFirstSightingAt: Date? = nil
   var periodEnded = false
+  var firstRingsPicture: FirstRingsPicture? = nil
 }
 
 /// Frame 06. Routing and the DONE action belong to #655's closure flow.
-/// The Sigil is the record's stored presence (beid#653), or the neutral ring
+/// Without an opening picture, use the record's stored Sigil or the neutral ring
 /// when there is none (screenshot tours pass none). Neither path fabricates
 /// nodes or strands from aggregate counts.
 ///
@@ -136,10 +144,21 @@ struct SensingSealedView: View {
                 ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
                 : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.l))
               layout {
-                RecordSigilSlot(
-                  input: sigilInput, placement: .sensingSealed, isDeviceRecord: true,
-                  hasSealedRecord: snapshot.recordID != nil
-                )
+                Group {
+                  if let picture = snapshot.firstRingsPicture {
+                    VStack(spacing: DS.Space.s) {
+                      FirstMomentsCaption(palette: .sensing)
+                      FirstRingsView(picture: picture, palette: .sensing)
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: DS.Size.sensingSealedSigil)
+                    }
+                  } else {
+                    RecordSigilSlot(
+                      input: sigilInput, placement: .sensingSealed, isDeviceRecord: true,
+                      hasSealedRecord: snapshot.recordID != nil
+                    )
+                  }
+                }
                 .frame(maxWidth: sideBySide ? nil : .infinity)
                 facts
                   .frame(maxWidth: .infinity, alignment: .leading)
@@ -222,7 +241,7 @@ struct SensingSealedView: View {
       snapshot.sealedAt.map { max(0, Int($0.timeIntervalSince(start))) }
     }
     var items = [
-      SensingMetric(value: String(snapshot.detectedDeviceCount), label: "DEVICES HEARD")
+      SensingMetric.devicesHeard(snapshot.detectedDeviceCount)
     ]
     if let elapsed {
       items.append(SensingMetric(value: ElapsedTimeFormat.minutesSeconds(TimeInterval(elapsed)), label: "ELAPSED"))

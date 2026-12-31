@@ -1,64 +1,57 @@
 package org.levarac.beid.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.first
 import org.levarac.beid.BuildConfig
 import org.levarac.beid.R
 import org.levarac.beid.navigation.NowStandbyPresentation
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.NearbyEventCard
-import org.levarac.beid.sensing.NearbyEventCardVerification
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.ui.designsystem.BeidPrimaryButton
 import org.levarac.beid.ui.designsystem.BeidSecondaryButton
 import org.levarac.beid.ui.designsystem.BeidTextField
 import org.levarac.beid.ui.theme.BeidAppTheme
-import org.levarac.beid.ui.theme.BeidFont
-import org.levarac.beid.ui.theme.BeidRadius
 import org.levarac.beid.ui.theme.BeidSpacing
 import org.levarac.beid.ui.theme.BeidTheme
 
@@ -70,7 +63,7 @@ import org.levarac.beid.ui.theme.BeidTheme
 object EventJoinScreenTestTags {
     const val SUBMIT_BUTTON = "event_join_submit_button"
     const val FIELD_ERROR = "event_join_field_error"
-    const val PHASE_STATUS_PILL = "event_join_phase_status_pill"
+    const val PHASE_STATUS = "event_join_phase_status"
     const val PEERS_VERIFIED_ROW = "event_join_peers_verified_row"
     const val RESUME_BUTTON = "event_join_resume_button"
     const val SIMULATE_SIGNAL_LOST_BUTTON = "event_join_simulate_signal_lost_button"
@@ -81,7 +74,6 @@ object EventJoinScreenTestTags {
 
     /** beid#463: fills the code field from the clipboard, so no one hand-types 64 hex characters. */
     const val PASTE_BUTTON = "event_join_paste_button"
-    const val BIND_WALLET_BUTTON = "event_join_bind_wallet_button"
 
     /** beid#464: the device-clock notice and its "Check again" action. */
     const val CLOCK_PREFLIGHT_NOTICE = "event_join_clock_preflight_notice"
@@ -122,8 +114,8 @@ private fun EventJoinFieldError.message(): String = when (this) {
  *
  * State lives in [viewModel], not here — this composable only collects
  * [EventJoinViewModel.uiState] and forwards user actions back to it. The
- * rendering itself belongs to [EventJoinContent], the one renderer this
- * production path and the read-only scenario/preview path share (beid#363).
+ * rendering itself belongs to [EventJoinContent]. The app does not use this
+ * wrapper: it shows [HomeRoute] and [SensingDetailsRoute].
  *
  * [showSimulateSignalLost] defaults to `BuildConfig.DEBUG`, so the
  * Recording screen's test-only signal-loss trigger is absent from release
@@ -134,7 +126,6 @@ fun EventJoinScreen(
     viewModel: EventJoinViewModel,
     onOpenAccount: () -> Unit,
     onOpenManualEventCode: () -> Unit,
-    onStartWalletBinding: () -> Unit = {},
     showSimulateSignalLost: Boolean = BuildConfig.DEBUG,
     modifier: Modifier = Modifier,
     title: String = stringResource(R.string.event_join_title),
@@ -152,10 +143,7 @@ fun EventJoinScreen(
         onCloseScan = viewModel::requestScanClose,
         onKeepSensing = viewModel::keepSensing,
         onConfirmStopSensing = viewModel::confirmStopSensing,
-        onStartWalletBinding = onStartWalletBinding,
         onRetryClockPreflight = viewModel::retryClockPreflight,
-        showEntranceCeremony = !uiState.recordingCeremonyShown,
-        onCeremonyFinished = viewModel::markRecordingCeremonyShown,
         showSimulateSignalLost = showSimulateSignalLost,
         modifier = modifier,
         title = title,
@@ -164,10 +152,10 @@ fun EventJoinScreen(
 
 /**
  * The screen's single stateless renderer: everything Event Join shows is a
- * function of [state] alone. Production ([EventJoinScreen]) and the
- * read-only scenario/preview path (`ReadOnlyScenarioContent`,
- * `ScenarioPreviews`) both call this, so a DEBUG launch-argument scenario
- * and a Compose preview show exactly what the app shows (beid#363 — before
+ * function of [state] alone. The read-only scenario/preview path
+ * (`ReadOnlyScenarioContent`, `ScenarioPreviews`) calls this, and it draws the
+ * bodies production draws, so a DEBUG launch-argument scenario and a Compose
+ * preview show what the app shows (beid#363 — before
  * it, the scenario path drew a separate legacy event-code input and never
  * read [EventJoinScreenState.nearbyEventCards]).
  *
@@ -176,18 +164,11 @@ fun EventJoinScreen(
  * [onJoinNearbyEvent] — scenario callers pass a no-op there, so fixture
  * cards have no path into joining, recording, signing, or submission.
  *
- * Once [EventJoinUiState.Sensing] is reached, the title and the nearby-event
- * cards give way to [ScanFlowScreen] (beid#336) — the Android equivalent of
- * iOS's `ScanFlowView` full-screen cover, except the account-entry icon
- * above stays visible in every state. Account does not own session
- * finalization; the confirmed Close/Stop action stays in the sensing chrome.
- *
- * [showEntranceCeremony]/[onCeremonyFinished] default to "skip the
- * ceremony" — read-only scenario/demo playback has no coordinator-backed
- * [EventJoinSession.recordingCeremonyShown] to seed from, and a scripted
- * frame sequence flashing a 2-second ceremony mid-demo would fight the
- * scenario's own frame-advance timing, so demo playback always renders
- * [RecordingScreen]'s steady state directly.
+ * In the app, Now and Sensing details are two pages ([NowContent],
+ * [SensingDetailsRoute]). This renderer has no navigation, so it draws Now's
+ * body until [EventJoinUiState.Sensing] and the details body from then on. The
+ * account entry stays visible in every state. Account does not own session
+ * finalization; the Stop button stays below the sensing content.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -204,11 +185,8 @@ fun EventJoinContent(
     onOpenSettings: () -> Unit,
     onSimulateSignalLost: () -> Unit,
     onResumeSensing: () -> Unit,
-    onStartWalletBinding: () -> Unit = {},
     /** beid#464. A no-op on the read-only scenario/preview path, which has no preflight. */
     onRetryClockPreflight: () -> Unit = {},
-    showEntranceCeremony: Boolean = false,
-    onCeremonyFinished: () -> Unit = {},
     showSimulateSignalLost: Boolean = false,
     /** Read-only scenarios have no session to leave. */
     onCloseScan: () -> Unit = {},
@@ -233,46 +211,51 @@ fun EventJoinContent(
                             contentDescription = stringResource(R.string.event_join_account_action),
                         )
                     }
-                    if (state.sessionState is EventJoinUiState.Sensing) {
-                        TextButton(onClick = onCloseScan) {
-                            Text(
-                                text = stringResource(R.string.scan_close),
-                                color = BeidTheme.colors.textPrimary,
-                            )
-                        }
-                    }
                 },
             )
         },
+        bottomBar = { if (state.sessionState is EventJoinUiState.Sensing) StopSensingBar(onCloseScan) },
     ) { innerPadding ->
-        // The same Now body the Home shell renders (iOS #795 NowHomeView),
-        // without the shell's tab bar. A read-only scenario has no standby
-        // gate, no radio and no code-entry route, so those inputs are inert.
-        NowContent(
-            state = state,
-            standby = NowStandbyPresentation(),
-            bluetoothOff = false,
-            onJoinNearbyEvent = onJoinNearbyEvent,
-            onOpenCodeEntry = onOpenManualEventCode,
-            onFixBluetooth = {},
-            onOpenBluetoothSettings = {},
-            onOpenSettings = onOpenSettings,
-            onSimulateSignalLost = onSimulateSignalLost,
-            onResumeSensing = onResumeSensing,
-            onStartWalletBinding = onStartWalletBinding,
-            onRetryClockPreflight = onRetryClockPreflight,
-            showEntranceCeremony = showEntranceCeremony,
-            onCeremonyFinished = onCeremonyFinished,
-            showSimulateSignalLost = showSimulateSignalLost,
-            onKeepSensing = onKeepSensing,
-            onConfirmStopSensing = onConfirmStopSensing,
-            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
-        )
+        // The bodies Home and Sensing details draw, without their bars. A
+        // read-only scenario has no navigation, so a sensing state shows the scan
+        // flow here directly; it has no standby gate and no radio either, so those
+        // inputs are inert.
+        val contentModifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)
+        if (state.sessionState is EventJoinUiState.Sensing) {
+            SensingDetailsContent(
+                state = state,
+                onOpenSettings = onOpenSettings,
+                onSimulateSignalLost = onSimulateSignalLost,
+                onResumeSensing = onResumeSensing,
+                showSimulateSignalLost = showSimulateSignalLost,
+                onKeepSensing = onKeepSensing,
+                onConfirmStopSensing = onConfirmStopSensing,
+                modifier = contentModifier,
+            )
+        } else {
+            NowContent(
+                state = state,
+                standby = NowStandbyPresentation(),
+                bluetoothOff = false,
+                onJoinNearbyEvent = onJoinNearbyEvent,
+                onOpenCodeEntry = onOpenManualEventCode,
+                onOpenDetails = {},
+                onFixBluetooth = {},
+                onOpenBluetoothSettings = {},
+                onOpenSettings = onOpenSettings,
+                onRetryClockPreflight = onRetryClockPreflight,
+                modifier = contentModifier,
+            )
+        }
     }
 }
 
 @Composable
-fun ManualEventCodeScreen(viewModel: EventJoinViewModel, onBack: () -> Unit = {}) {
+fun ManualEventCodeScreen(
+    viewModel: EventJoinViewModel,
+    onBack: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {},
+) {
     val uiState by viewModel.uiState.collectAsState()
     // The clipboard is read here and nowhere below: `ManualEventCodeContent`
     // stays a function of its state, and the ViewModel receives a plain
@@ -284,6 +267,7 @@ fun ManualEventCodeScreen(viewModel: EventJoinViewModel, onBack: () -> Unit = {}
         onPasteEventCode = { viewModel.onEventCodePasted(clipboard.getText()?.text) },
         onSubmit = viewModel::submit,
         onBack = onBack,
+        onOpenBluetoothSettings = onOpenBluetoothSettings,
     )
 }
 
@@ -307,6 +291,7 @@ fun ManualEventCodeContent(
     onPasteEventCode: () -> Unit = {},
     onSubmit: () -> Unit,
     onBack: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {},
 ) {
     Scaffold(
         containerColor = BeidTheme.colors.surfaceCanvas,
@@ -367,10 +352,25 @@ fun ManualEventCodeContent(
                     Text(error.message(), color = BeidTheme.colors.textPrimary)
                 }
             }
-            if (state.sessionState is EventJoinUiState.OwnerKeyUnavailable) {
+            // These describe the phone and not the code, so they also stand here when the entry opens.
+            if (state.sessionState is EventJoinUiState.OwnerKeyUnavailable ||
+                state.sessionState is EventJoinUiState.BluetoothUnavailable
+            ) {
                 eventJoinStatusText(state.sessionState)?.let { status ->
-                    Text(status, color = BeidTheme.colors.textPrimary)
+                    Text(
+                        status,
+                        color = BeidTheme.colors.textPrimary,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
+            }
+            if (state.sessionState == EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)) {
+                BeidSecondaryButton(
+                    text = stringResource(R.string.event_join_open_settings),
+                    contentColor = BeidTheme.colors.textPrimary,
+                    borderColor = BeidTheme.colors.textSecondary,
+                    onClick = onOpenBluetoothSettings,
+                )
             }
             // beid#463. A canonical open code is 64 hex characters, which the
             // issue rules out hand-entering as a route that does not exist in
@@ -396,185 +396,45 @@ fun ManualEventCodeContent(
 }
 
 /**
- * [onJoined], when given, is called once the session starts sensing after
- * this screen opened — Now's event-code entry uses it to return to Home the
- * way iOS #795 dismisses its `HomeEventCodeEntrySheet` and presents the scan
- * (`joinEventFromHomeResolvingCanonicalId`). Android's `joinEvent` already
- * verifies and starts sensing, so nothing else has to be started here.
- * Account's entry passes null and keeps its existing behavior.
+ * [onJoined] is called once the session starts sensing after this screen
+ * opened: both code entries leave for Sensing details then, as iOS dismisses
+ * its sheets and presents the scan (`startSensingAfterSuccessfulJoin`).
+ * Android's `joinEvent` already verifies and starts sensing, so nothing else
+ * has to be started here. A refused code stays, with its reason under the field.
  */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 fun ManualEventCodeRoute(
     session: EventJoinSession,
     onBack: () -> Unit = {},
-    onJoined: (() -> Unit)? = null,
+    onJoined: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {},
 ) {
     val viewModel: EventJoinViewModel = viewModel(factory = EventJoinViewModel.Factory(session))
-    if (onJoined != null) {
-        val currentOnJoined by rememberUpdatedState(onJoined)
-        LaunchedEffect(session) {
-            if (session.state.value !is EventJoinUiState.Sensing) {
-                session.state.first { it is EventJoinUiState.Sensing }
-                currentOnJoined()
-            }
+    val currentOnJoined by rememberUpdatedState(onJoined)
+    LaunchedEffect(session) {
+        if (session.state.value !is EventJoinUiState.Sensing) {
+            session.state.first { it is EventJoinUiState.Sensing }
+            currentOnJoined()
         }
     }
-    ManualEventCodeScreen(viewModel, onBack)
+    ManualEventCodeScreen(viewModel, onBack, onOpenBluetoothSettings)
+    if (viewModel.uiState.collectAsState().value.asksToSendBeforeJoin) SendBeforeJoinDialog(session, viewModel)
 }
 
-/**
- * Barnard kept 32 hashes and dropped the rest. Saying nothing would leave the
- * list reading as "this is what is nearby", which it is not.
- *
- * **Static, and deliberately without a number.** The SDK reports *that* it
- * dropped events, never how many, so a count here would be invented.
- * `docs/specs/event-discovery.md` §5.3 says append one static row rather than
- * trying to read the omitted event's own payload, which by then carries an
- * empty marker rather than a real hint (beid#450).
- *
- * Shown in the empty branch too: "nothing nearby" plus "some not shown" is
- * the most misleading combination of all.
- */
+/** "Send observations?" for the join that [viewModel] keeps until the answer. */
 @Composable
-private fun OmittedNearbyEventsRow() {
-    Text(
-        text = stringResource(R.string.event_join_nearby_events_omitted),
-        style = MaterialTheme.typography.bodySmall,
-        color = BeidTheme.colors.textSecondary,
-        modifier = Modifier.testTag(EventJoinScreenTestTags.NEARBY_EVENTS_OMITTED),
+internal fun SendBeforeJoinDialog(session: EventJoinSession, viewModel: EventJoinViewModel) {
+    val context = LocalContext.current
+    SendObservationsDialog(
+        joining = true,
+        onAllow = { viewModel.answerBeforeJoin(allows = true) },
+        onNotNow = { viewModel.answerBeforeJoin(allows = false) },
+        onOpenPrivacyPolicy = { openPrivacyPolicy(context) },
+        holdsEarlierObservations =
+            session.reportSending?.holdsEarlierObservations?.collectAsStateWithLifecycle()?.value == true,
     )
 }
-
-/**
- * iOS #795's nearby candidates on Now: the first candidate under FOUND NEARBY
- * with an explicit JOIN, the rest under ALSO NEARBY, each joined only by a tap
- * on its own JOIN. Nothing here selects or joins on its own.
- *
- * `eventIdHex` stays the single joinability gate. The status line follows
- * iOS's copy for a checked and a still-checking registration; the two
- * failure states beid#584 added keep their existing Android sentences
- * because iOS has no counterpart for them and collapsing them back into
- * "Checking" is the defect #584 fixed.
- */
-@Composable
-internal fun NearbyEventCards(
-    cards: List<NearbyEventCard>,
-    omitted: Boolean,
-    enabled: Boolean,
-    onJoin: (String) -> Unit,
-) {
-    if (cards.isEmpty() && !omitted) return
-    Column(verticalArrangement = Arrangement.spacedBy(BeidSpacing.l)) {
-        cards.firstOrNull()?.let { first -> FoundNearbyCard(first, enabled, onJoin) }
-        if (cards.size > 1) {
-            Column(Modifier.fillMaxWidth().testTag(NowScreenTestTags.ALSO_NEARBY)) {
-                NowStyledText(
-                    text = stringResource(R.string.now_also_nearby),
-                    style = BeidFont.Library.labelMono10,
-                    color = BeidTheme.colors.textSecondary,
-                )
-                cards.drop(1).forEach { card -> AlsoNearbyRow(card, enabled, onJoin) }
-            }
-        }
-        if (omitted) {
-            OmittedNearbyEventsRow()
-        }
-    }
-}
-
-@Composable
-private fun FoundNearbyCard(card: NearbyEventCard, enabled: Boolean, onJoin: (String) -> Unit) {
-    val joinable = enabled && card.eventIdHex != null
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(BeidTheme.colors.textPrimary, RoundedCornerShape(BeidRadius.nowCard))
-            .padding(BeidSpacing.l)
-            .testTag(EventJoinScreenTestTags.nearbyEventCard(card.eventCodeHashHex)),
-        verticalArrangement = Arrangement.spacedBy(BeidSpacing.s),
-    ) {
-        NowStyledText(
-            stringResource(R.string.now_found_nearby),
-            BeidFont.Library.labelMono10,
-            BeidTheme.colors.textSecondaryOnInk,
-        )
-        NowStyledText(
-            stringResource(R.string.now_name_announced_nearby),
-            BeidFont.Library.labelMono10,
-            BeidTheme.colors.textSecondaryOnInk,
-        )
-        Text(
-            text = candidateName(card),
-            style = BeidFont.Library.title19.textStyle,
-            color = BeidTheme.colors.labelOnActionPrimary,
-        )
-        NowStyledText(
-            candidateRegistrationStatus(card),
-            BeidFont.Library.labelMono10,
-            BeidTheme.colors.textSecondaryOnInk,
-        )
-        NowTextControl(
-            label = stringResource(R.string.now_join_action),
-            onClick = { onJoin(card.eventCodeHashHex) },
-            color = BeidTheme.colors.labelOnActionPrimary,
-            disabledColor = BeidTheme.colors.textSecondaryOnInk,
-            enabled = joinable,
-            modifier = Modifier.testTag(EventJoinScreenTestTags.nearbyEventJoin(card.eventCodeHashHex)),
-        )
-    }
-}
-
-@Composable
-private fun AlsoNearbyRow(card: NearbyEventCard, enabled: Boolean, onJoin: (String) -> Unit) {
-    val joinable = enabled && card.eventIdHex != null
-    Column(Modifier.testTag(EventJoinScreenTestTags.nearbyEventCard(card.eventCodeHashHex))) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = BeidSpacing.xxl)
-                .clickable(enabled = joinable, role = Role.Button) { onJoin(card.eventCodeHashHex) }
-                .padding(vertical = BeidSpacing.s)
-                .testTag(EventJoinScreenTestTags.nearbyEventJoin(card.eventCodeHashHex)),
-            horizontalArrangement = Arrangement.spacedBy(BeidSpacing.s),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(BeidSpacing.xs)) {
-                Text(
-                    text = candidateName(card),
-                    style = BeidFont.Library.title17.textStyle,
-                    color = BeidTheme.colors.textPrimary,
-                )
-                NowStyledText(
-                    candidateRegistrationStatus(card),
-                    BeidFont.Library.labelMono10,
-                    BeidTheme.colors.textSecondary,
-                )
-            }
-            NowStyledText(
-                "${stringResource(R.string.now_join_action)} →",
-                BeidFont.Library.labelMono11,
-                if (joinable) BeidTheme.colors.textPrimary else BeidTheme.colors.textSecondary,
-            )
-        }
-        HorizontalDivider(color = BeidTheme.colors.strokeHairline)
-    }
-}
-
-@Composable
-private fun candidateName(card: NearbyEventCard): String =
-    card.beaconDisplayName ?: stringResource(R.string.event_join_beacon_name_missing)
-
-@Composable
-private fun candidateRegistrationStatus(card: NearbyEventCard): String = stringResource(
-    when {
-        card.eventIdHex != null -> R.string.now_registration_checked
-        card.verification == NearbyEventCardVerification.RETRYING -> R.string.event_join_verification_retrying
-        card.verification == NearbyEventCardVerification.NOT_REGISTERED ->
-            R.string.event_join_verification_not_registered
-        else -> R.string.now_registration_checking
-    },
-)
 
 @Composable
 internal fun eventJoinStatusText(state: EventJoinUiState): String? = when (state) {
@@ -586,6 +446,12 @@ internal fun eventJoinStatusText(state: EventJoinUiState): String? = when (state
     is EventJoinUiState.Sensing -> null
     is EventJoinUiState.OwnerKeyUnavailable -> stringResource(R.string.event_join_owner_key_unavailable)
     is EventJoinUiState.PermissionDenied -> stringResource(R.string.event_join_status_permission_denied)
+    is EventJoinUiState.BluetoothUnavailable -> stringResource(
+        when (state.reason) {
+            BluetoothUnavailableReason.TURNED_OFF -> R.string.event_join_status_bluetooth_off
+            BluetoothUnavailableReason.NOT_SUPPORTED -> R.string.event_join_status_phone_unsuitable
+        },
+    )
     // Same copy as the field-level message, reached through the same shared
     // reason, so the status line and the inline error cannot say two different
     // things about one refusal.

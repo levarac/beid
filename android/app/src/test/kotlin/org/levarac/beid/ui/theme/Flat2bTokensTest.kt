@@ -67,6 +67,8 @@ class Flat2bTokensTest {
         assertEquals(Color(0xFFFFFFFF), scheme.onPrimary)
         assertEquals(Color(0xFFECECF1), scheme.outline)
         assertEquals(Color(0xFFECECF1), scheme.outlineVariant)
+        // The container of every Material alert.
+        assertEquals(Color(0xFFFFFFFF), scheme.surfaceContainerHigh)
     }
 
     @Test

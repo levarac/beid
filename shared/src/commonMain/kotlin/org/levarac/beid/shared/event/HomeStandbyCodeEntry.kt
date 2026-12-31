@@ -52,7 +52,3 @@ public fun homeStandbyCodeEntryStyle(
     elapsedSeconds >= HOME_CODE_ENTRY_DELAY_SECONDS -> HomeStandbyCodeEntryStyle.PRIMARY
     else -> HomeStandbyCodeEntryStyle.COMPACT
 }
-
-/** Android still shows only the primary action. */
-public fun homeStandbyOffersCodeEntry(isListening: Boolean, elapsedSeconds: Double): Boolean =
-    homeStandbyCodeEntryStyle(isListening, elapsedSeconds) == HomeStandbyCodeEntryStyle.PRIMARY

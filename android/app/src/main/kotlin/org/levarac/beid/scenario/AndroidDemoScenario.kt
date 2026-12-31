@@ -164,8 +164,9 @@ private fun AndroidDemoScenario.snapshot(phase: ScanPhase, peerCount: Int): Andr
                 createdAt = Instant.parse("2026-08-28T00:00:00Z"),
                 peersVerified = peerCount,
                 signatureStatus = when (this) {
-                    AndroidDemoScenario.AppReviewGolden -> RecordSignatureStatus.SelfProof
-                    AndroidDemoScenario.LongDisplayNames -> RecordSignatureStatus.Bound
+                    AndroidDemoScenario.AppReviewGolden,
+                    AndroidDemoScenario.LongDisplayNames,
+                    -> RecordSignatureStatus.SelfProof
                     else -> RecordSignatureStatus.NotSigned
                 },
             ),
