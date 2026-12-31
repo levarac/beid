@@ -533,6 +533,46 @@ final class NowNavigationUITests: XCTestCase {
     continueAfterFailure = false
   }
 
+  @MainActor
+  func testRecordsAndAccountControlSizesAndSpokenNames() throws {
+    let checks: XCUIAccessibilityAuditType = [.hitRegion, .sufficientElementDescription]
+    launchHome(["-beid-observation-frame-11"])
+    app.buttons["home.account"].tap()
+    let close = app.navigationBars["Account"].buttons["Close"]
+    close.assertHittable()
+    try app.performAccessibilityAudit(for: checks)
+    close.tap()
+
+    app.tabButton("Records").tap()
+    app.scrollViews["records.grid"].assertExists()
+    try app.performAccessibilityAudit(for: checks)
+    app.selectRecordsGrouping("By event")
+    let event = app.buttons["home.past-event.ETHTOKYO2026"]
+    event.assertHittable()
+    try app.performAccessibilityAudit(for: checks)
+    event.tap()
+
+    app.staticTexts["event-detail.heading"].assertExists()
+    try app.performAccessibilityAudit(for: checks)
+    let session = app.buttons["event-detail.observation.1"]
+    session.scrollToHittable(in: app)
+    session.tap()
+
+    let observation = app.scrollViews.containing(.staticText, identifier: "observation-detail.title").firstMatch
+    observation.assertExists()
+    let record = app.buttons["View this session's record"]
+    record.scrollToHittable(in: app, within: observation)
+    try app.performAccessibilityAudit(for: checks)
+    record.tap()
+
+    let detail = app.scrollViews["proof.detail.content"]
+    detail.assertExists()
+    let disclosure = app.buttons["record.detail.what-we-send"]
+    disclosure.scrollToHittable(in: app, within: detail)
+    XCTAssertEqual(disclosure.label, "What we send")
+    try app.performAccessibilityAudit(for: checks)
+  }
+
   func testRecordsTabOwnsSavedRecordsAndEventList() {
     launchHome(["-beid-home-frame-04"])
     XCTAssertTrue(app.otherElements["home.active-event"].waitForExistence(timeout: 5))

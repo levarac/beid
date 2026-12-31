@@ -128,7 +128,7 @@ struct ReportEvidenceSection: View {
       evidenceRow("INCLUDED IN PUBLISHED DATA", value: String(localized: "NOT YET AVAILABLE"))
       if showsDisclosure {
         NavigationLink { WhatWeSendView() } label: {
-          BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
+          BeidTextControlLabel("What we send", glyph: .trailing("→", announcing: "What we send"))
         }
         .buttonStyle(.plain)
       }
@@ -238,7 +238,7 @@ struct ReportDetailView: View {
           WhatWeSendView()
             .toolbar(.visible, for: .navigationBar)
         } label: {
-          BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
+          BeidTextControlLabel("What we send", glyph: .trailing("→", announcing: "What we send"))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("report-detail.whatWeSend")

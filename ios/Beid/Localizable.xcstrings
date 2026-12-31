@@ -683,13 +683,13 @@
         }
       }
     },
-    "FIRST TIME? HOW THIS WORKS": {
+    "First time? How this works": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "FIRST TIME? HOW THIS WORKS"
+            "value": "First time? How this works"
           }
         }
       }
@@ -1168,12 +1168,12 @@
         }
       }
     },
-    "VIEW THIS SESSION'S RECORD": {
+    "View this session's record": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "VIEW THIS SESSION'S RECORD"
+            "value": "View this session's record"
           }
         }
       }
@@ -1618,13 +1618,13 @@
         }
       }
     },
-    "FIX": {
+    "Fix": {
       "comment": "Action on the Home clock warning; opens instructions and a Check again control.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "FIX"
+            "value": "Fix"
           }
         }
       }
@@ -3309,6 +3309,7 @@
     "About\nsensing": {},
     "HOW IT WORKS": {},
     "Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event.": {},
+    "View record": {},
     "What we send": {},
     "SENDING": {},
     "About sensing": {},
@@ -4298,13 +4299,13 @@
     "Nearby events appear here. Tap your event’s card to join.": {
       "comment": "Pre-join guidance. An available event's entire card is the join action."
     },
-    "HOW SENSING WORKS": {
+    "How sensing works": {
       "comment": "Opens information about sensing.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "HOW SENSING WORKS"
+            "value": "How sensing works"
           }
         }
       }
