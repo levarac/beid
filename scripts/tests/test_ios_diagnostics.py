@@ -9,9 +9,11 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
+from scripts import ios_diagnostics
 from scripts.tests.test_what_to_test_publication_wiring import (
     RELEASE_TEXT, make_checkout, shell_for,
 )
@@ -19,6 +21,7 @@ from scripts.tests.test_what_to_test_publication_wiring import (
 ROOT = Path(__file__).resolve().parents[2]
 IOS = ROOT / "ios"
 ORIGIN = "https://diagnostics.levarac.org"
+AVAILABLE = "BeidDiagnosticsAvailable"
 TOKEN = "BeidDiagnosticsWriteToken"
 SOURCE = "BeidDiagnosticsSourceSHA"
 BUNDLE = "org.levarac.beid"
@@ -27,12 +30,70 @@ TOOL = Path("scripts/ios_diagnostics.py")
 INCLUDE = "DiagnosticsCI.xcconfig"
 
 
+def project_spec(availability):
+    return ("targets:\n  Beid:\n    settings:\n      base:\n"
+            f"{availability}"
+            "      configs:\n        Release:\n"
+            f'          BEID_DIAGNOSTICS_WRITE_TOKEN: "{MARKER}"\n')
+
+
+def processed_info(sha):
+    return dict(CFBundleIdentifier=BUNDLE, CFBundleVersion="318", BeidDiagnosticsAvailable="YES",
+                BeidDiagnosticsOrigin=ORIGIN, BeidDiagnosticsWriteToken=MARKER,
+                BeidDiagnosticsSourceSHA=sha)
+
+
+class AvailabilityTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.apps = Path(tmp.name)
+        app = self.apps / "Beid.app"
+        app.mkdir()
+        self.plist = app / "Info.plist"
+        self.sha = "a" * 40
+
+    def verify(self, setting, processed):
+        fields = processed_info(self.sha)
+        if processed is None:
+            del fields[AVAILABLE]
+        else:
+            fields[AVAILABLE] = processed
+        self.plist.write_bytes(plistlib.dumps(fields))
+        with patch.object(ios_diagnostics, "git", side_effect=[self.sha, project_spec(setting)]), \
+                patch("builtins.print") as output:
+            ios_diagnostics.verify(ROOT, self.sha, self.apps)
+        return output
+
+    def test_processed_availability_must_match_the_reviewed_mode(self):
+        for expected, opposite in [("YES", "NO"), ("NO", "YES")]:
+            setting = f'        BEID_DIAGNOSTICS_AVAILABLE: "{expected}"\n'
+            for value in [opposite, None, "", True, False, 1, "yes", "$(BEID_DIAGNOSTICS_AVAILABLE)"]:
+                with self.subTest(expected=expected, value=value):
+                    with self.assertRaisesRegex(ios_diagnostics.Invalid, f"expected {AVAILABLE}={expected}"):
+                        self.verify(setting, value)
+            with self.subTest(expected=expected, value=expected):
+                output = self.verify(setting, expected)
+                output.assert_any_call(f"Verified expected BeidDiagnosticsAvailable={expected}")
+
+    def test_requires_one_explicit_reviewed_mode(self):
+        yes = '        BEID_DIAGNOSTICS_AVAILABLE: "YES"\n'
+        for setting in ["", yes * 2, yes.replace("YES", "AUTO"), yes.replace('"YES"', "YES")]:
+            with self.subTest(setting=setting):
+                with self.assertRaises(ios_diagnostics.Invalid):
+                    self.verify(setting, "YES")
+
+
 class ProjectSettingsTest(unittest.TestCase):
     def test_only_beid_release_maps_diagnostics_and_keeps_substitutions(self):
         spec = yaml.safe_load((IOS / "project.yml").read_text())
         target = spec["targets"]["Beid"]
         settings = target["settings"]["configs"]["Release"]
         plist = plistlib.loads((IOS / "Beid/App/Info.plist").read_bytes())
+        mode = target["settings"]["base"]["BEID_DIAGNOSTICS_AVAILABLE"]
+        self.assertIn(mode, ("YES", "NO"))
+        self.assertEqual(target["info"]["properties"][AVAILABLE], "$(BEID_DIAGNOSTICS_AVAILABLE)")
+        self.assertEqual(plist[AVAILABLE], "$(BEID_DIAGNOSTICS_AVAILABLE)")
         for key, suffix in [("BeidDiagnosticsOrigin", "ORIGIN"), (TOKEN, "WRITE_TOKEN"),
                             (SOURCE, "SOURCE_SHA")]:
             name = "BEID_DIAGNOSTICS_" + suffix
@@ -53,6 +114,8 @@ class ProjectSettingsTest(unittest.TestCase):
             release = ("PRODUCT_BUNDLE_IDENTIFIER = org.levarac.beid;" in block
                        and "name = Release;" in block)
             matched += release
+            if release:
+                self.assertRegex(block, rf'(?m)^\s*BEID_DIAGNOSTICS_AVAILABLE = "?{mode}"?;')
             for key, value in settings.items():
                 if key.startswith("BEID_DIAGNOSTICS_"):
                     assignment = re.search(rf'(?m)^\s*{key} = "?([^";]+)"?;', block)
@@ -88,17 +151,14 @@ class CloudTest(unittest.TestCase):
         self.plist = self.app / "Info.plist"
         if (ROOT / TOOL).exists():
             shutil.copy2(ROOT / TOOL, self.root / TOOL)
-        spec = ("targets:\n  Beid:\n    settings:\n      configs:\n        Release:\n"
-                f'          BEID_DIAGNOSTICS_WRITE_TOKEN: "{MARKER}"\n')
+        spec = project_spec('        BEID_DIAGNOSTICS_AVAILABLE: "YES"\n')
         (self.ios / "project.yml").write_text(spec)
         self.git("init", "-q")
         self.git("add", "ios/project.yml")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                  "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
         self.sha = self.git("rev-parse", "HEAD")
-        self.values = dict(CFBundleIdentifier=BUNDLE, CFBundleVersion="318",
-                           BeidDiagnosticsOrigin=ORIGIN, BeidDiagnosticsWriteToken=MARKER,
-                           BeidDiagnosticsSourceSHA=self.sha)
+        self.values = processed_info(self.sha)
         self.ci = dict(PATH=os.environ["PATH"], HOME=str(self.root),
                        CI_BRANCH="release/1.1.0", CI_COMMIT=self.sha, CI_XCODE_CLOUD="TRUE",
                        CI_XCODEBUILD_ACTION="archive", CI_PRIMARY_REPOSITORY_PATH=str(self.root),
@@ -142,6 +202,7 @@ class CloudTest(unittest.TestCase):
 
     def test_rejects_missing_invalid_and_unresolved_fields(self):
         for key, bad in {
+            AVAILABLE: [None, "NO", True, "untrusted-field"],
             "BeidDiagnosticsOrigin": [None, "", "$(ORIGIN)", ORIGIN + "/", "https://other.invalid"],
             TOKEN: [None, "", "$(TOKEN)", "cd" * 32, MARKER.upper(), MARKER[:-1], 123],
             SOURCE: [None, "", "$(SHA)", "b" * 40, self.sha[:-1], "A" * 40],

@@ -51,6 +51,7 @@ final class DiagnosticsController: ObservableObject {
   private var enrollment: DiagnosticsEnrollment?
   private var checkID: UUID?
   private let verificationRetryDelay: Duration
+  private let sleepBeforeVerification: @MainActor (Duration) async throws -> Void
   private var verification: Task<Void, Never>?
   private var nextEnrollmentAt: Int64?
   private var deadline: Task<Void, Never>?
@@ -71,9 +72,12 @@ final class DiagnosticsController: ObservableObject {
 
   init(
     queue: DiagnosticsQueue, enroll: Enroll? = nil,
-    verificationRetryDelay: Duration = .seconds(30), upload: Upload?
+    verificationRetryDelay: Duration = .seconds(30),
+    sleepBeforeVerification: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    upload: Upload?
   ) {
     self.verificationRetryDelay = verificationRetryDelay
+    self.sleepBeforeVerification = sleepBeforeVerification
     self.queue = queue
     self.upload = upload
     self.enroll = enroll
@@ -98,6 +102,10 @@ final class DiagnosticsController: ObservableObject {
     try queue.setOptedIn(true)
     isOptedIn = true
     startVerification(onEnable: true)
+    await waitForCurrentVerification()
+  }
+
+  func waitForCurrentVerification() async {
     await verification?.value
   }
 
@@ -105,9 +113,9 @@ final class DiagnosticsController: ObservableObject {
     guard isPaused, canUpload, verification == nil, isForeground || onEnable else { return }
     let now = queue.now.monotonic
     let wait = max(delay, .milliseconds(max(0, (nextEnrollmentAt ?? now) - now)))
-    verification = Task { [weak self] in
+    verification = Task { [weak self, sleepBeforeVerification] in
       do {
-        if wait > .zero { try await Task.sleep(for: wait) }
+        if wait > .zero { try await sleepBeforeVerification(wait) }
         try Task.checkCancellation()
       } catch { return }
       await self?.verifyEnrollment()

@@ -75,12 +75,13 @@ struct BeidApp: App {
       .onChange(of: scenePhase, initial: true) { _, phase in
         if phase == .active {
           coordinator.sensingCoordinator.reconcileRecordingPeriod()
-          diagnostics.setForeground(coordinator.canTurnOffDiagnostics)
         }
-        if phase == .background { diagnostics.setForeground(false) }
+        Self.updateDiagnosticsForeground(diagnostics, coordinator: coordinator, phase: phase)
       }
-      .onChange(of: coordinator.canTurnOffDiagnostics) { _, canTurnOff in
-        if scenePhase == .active { diagnostics.setForeground(canTurnOff) }
+      .onChange(of: coordinator.canTurnOffDiagnostics) {
+        if scenePhase == .active {
+          Self.updateDiagnosticsForeground(diagnostics, coordinator: coordinator, phase: scenePhase)
+        }
       }
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
         coordinator.sensingCoordinator.reconcileRecordingPeriod()
@@ -88,6 +89,13 @@ struct BeidApp: App {
       .onOpenURL { url in
         MetaMaskConnector.shared.handle(url: url)
       }
+  }
+
+  static func updateDiagnosticsForeground(
+    _ diagnostics: DiagnosticsController, coordinator: AppCoordinator, phase: ScenePhase
+  ) {
+    if phase == .active { diagnostics.setForeground(coordinator.canTurnOffDiagnostics) }
+    if phase == .background { diagnostics.setForeground(false) }
   }
 }
 
