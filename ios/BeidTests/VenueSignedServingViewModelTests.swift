@@ -2812,6 +2812,60 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     )
   }
 
+  func testFailedOrUnfinishedChecksKeepThePreviousPackAndItsSource() async throws {
+    seedStoredArtifact()
+    let saved = try XCTUnwrap(store.record)
+    let model = makeViewModel()
+    for failure in VenueImportFailure.allCases {
+      ports.importReplies = [.immediate(.rejected(failure))]
+      await supply(model)
+      XCTAssertEqual(model.status, .importRejected(failure))
+      XCTAssertEqual(store.record, saved)
+      XCTAssertEqual(model.storedSourceDescription, "previous.example")
+    }
+    for reason in VenueServingBlock.allCases where reason != .notStarted {
+      ports.importReplies = [.immediate(.imported(fixture.imported()))]
+      ports.evaluationReplies = [.immediate(.blocked(try rejection(reason)))]
+      await supply(model)
+      XCTAssertEqual(model.status, .blocked(try rejection(reason)))
+      XCTAssertEqual(store.record, saved)
+      XCTAssertEqual(model.storedSourceDescription, "previous.example")
+    }
+  }
+
+  func testEmptyStoreKeepsAnUnfinishedPackButNeverARefusedPack() async {
+    let model = makeViewModel()
+    for failure in VenueImportFailure.allCases where failure != .registryUnavailable {
+      ports.importReplies = [.immediate(.rejected(failure))]
+      await supply(model)
+      XCTAssertNil(store.record, failure.rawValue)
+    }
+    ports.importReplies = [.immediate(.rejected(.registryUnavailable))]
+    await supply(model)
+    XCTAssertEqual(store.record?.sourceDescription, "venue.example")
+  }
+
+  func testNotStartedReplacesOnlyBeforeABroadcastWasStarted() async throws {
+    for started in [false, true] {
+      resetOwnershipHarness()
+      let model = makeViewModel(requiresStartConfirmation: true)
+      ports.importReplies = [.immediate(.imported(fixture.imported()))]
+      ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+      await supply(model)
+      if started { await model.startBroadcasting() }
+      XCTAssertEqual(model.didRequestBroadcast, started)
+      let saved = try XCTUnwrap(store.record)
+      ports.importReplies = [.immediate(.imported(fixture.imported()))]
+      ports.evaluationReplies = [.immediate(.blocked(try rejection(.notStarted)))]
+      acquisition.replies = [.artifact(replacementArtifact)]
+      await model.supply(bundleSource: URL(string: "https://next.example/b")!,
+                         handoffSource: URL(string: "https://next.example/h")!, sourceDescription: "next")
+      XCTAssertEqual(model.status, .blocked(try rejection(.notStarted)))
+      if started { XCTAssertEqual(store.record, saved) }
+      else { XCTAssertEqual(store.record?.artifact, replacementArtifact) }
+    }
+  }
+
   func testStoredRecordHoldsOnlyPublicBytes() async throws {
     let viewModel = makeViewModel()
     ports.importReplies = [.immediate(.imported(fixture.imported()))]
@@ -3292,6 +3346,7 @@ extension VenueSignedServingViewModelTests {
         await old.value
         if !foregroundFirst {
           XCTAssertNil(ports.installedPermit)
+          XCTAssertEqual(store.record?.sourceDescription, "previous.example", "no verdict yet")
           await model.sceneWillEnterForeground()
         }
         XCTAssertEqual(store.record?.bundleBytes, replacementArtifact.bundleBytes)

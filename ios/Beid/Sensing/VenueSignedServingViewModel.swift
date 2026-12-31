@@ -96,6 +96,21 @@ enum VenueLinkFailure: String, CaseIterable, Hashable {
   case unsupportedBundleUrl
 }
 
+private extension VenueImportFailure {
+  var packSaveCode: String {
+    switch self {
+    case .malformedOrOutOfBounds: "malformed_or_out_of_bounds"
+    case .handoffMismatch: "handoff_mismatch"
+    case .unsupportedDeployment: "deployment_mismatch"
+    case .registryUnavailable: "registry_unavailable"
+    case .registrySourceMismatch: "registry_source_mismatch"
+    case .anchoredRecordMissing: "definition_not_registered"
+    case .definitionRejected: "invalid_definition"
+    case .gatedEventUnsupported: "gated_event_unsupported"
+    }
+  }
+}
+
 enum VenueServingStatus: Equatable {
   case idle
   case acquiring
@@ -323,6 +338,8 @@ final class VenueSignedServingViewModel: ObservableObject {
     var expectedCanonicalEventIdHex: String?
     var stage: Stage
     var refreshSource: VenueRefreshSource?
+    // A backgrounded selection may get its first verdict only on return.
+    var pendingSave: (source: String, broadcastWasStarted: Bool)?
     /// This pack got an answer and was refused, so its broadcast has ended.
     /// Later checks of it are not repeated on their own.
     var refused = false
@@ -603,6 +620,7 @@ final class VenueSignedServingViewModel: ObservableObject {
 
   func supply(bundleSource: URL, handoffSource: URL, sourceDescription: String, expectedCanonicalEventIdHex: String? = nil) async {
     guard sessionActive else { return }
+    let broadcastWasStarted = didRequestBroadcast
     let owner = select(nil, stage: .acquiring, expectedCanonicalEventIdHex: expectedCanonicalEventIdHex)
     workflow?.refreshSource = .paired(bundle: bundleSource, handoff: handoffSource)
     status = eligible ? .acquiring : .idle
@@ -620,19 +638,8 @@ final class VenueSignedServingViewModel: ObservableObject {
       }
       guard mayCommit(owner, operation: operation) else { return }
       workflow?.artifact = artifact
-      let configured = workflow?.expectedCanonicalEventIdHex != nil
+      workflow?.pendingSave = (sourceDescription, broadcastWasStarted)
       await resumeSelected(owner: owner, operation: operation)
-      guard mayCommit(owner, operation: operation) else { return }
-      if configured {
-        guard let expected = workflow?.expectedCanonicalEventIdHex,
-          let actual = workflow?.receipt?.identity.eventIdHex,
-          VenueBundleURLTemplate.normalizedEventId(actual) == VenueBundleURLTemplate.normalizedEventId(expected) else { return }
-      }
-      store.store(VenuePublicArtifactRecord(
-        bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
-        sourceDescription: sourceDescription, storedAt: Date(), refreshSource: workflow?.refreshSource))
-      hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
-      storedSourceDescription = sourceDescription
     }
   }
 
@@ -686,6 +693,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       return
     }
 
+    let broadcastWasStarted = didRequestBroadcast
     let owner = select(nil, stage: .acquiring)
     workflow?.refreshSource = .link(bundle: bundleSource, handoff: Data(VenueKotlinBytes.swiftBytes(handoffBytes)))
     status = eligible ? .acquiring : .idle
@@ -705,18 +713,28 @@ final class VenueSignedServingViewModel: ObservableObject {
         handoffBytes: Data(VenueKotlinBytes.swiftBytes(handoffBytes))
       )
       workflow?.artifact = artifact
-      await resumeSelected(owner: owner, operation: operation)
-      guard mayCommit(owner, operation: operation) else { return }
       // Names where the BUNDLE came from. The handoff came from the link, and the
       // spec is explicit that a consumer credits it to whoever handed that over,
       // never to a host — so this string must not read as the handoff's origin.
       let description = "link, bundle from \(bundleSource.host ?? bundleUrlText)"
-      store.store(VenuePublicArtifactRecord(
-        bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
-        sourceDescription: description, storedAt: Date(), refreshSource: workflow?.refreshSource))
-      hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
-      storedSourceDescription = description
+      workflow?.pendingSave = (description, broadcastWasStarted)
+      await resumeSelected(owner: owner, operation: operation)
     }
+  }
+
+  private func saveSelection(canBroadcastNow: Bool, code: String?) {
+    guard let pending = workflow?.pendingSave, let artifact = workflow?.artifact else { return }
+    workflow?.pendingSave = nil
+    // A configured source must first prove it names the selected event.
+    guard workflow?.expectedCanonicalEventIdHex == nil || workflow?.receipt != nil else { return }
+    let rule = ExportedKotlinPackages.org.levarac.parallax.venue.venuePackSaveRule(
+      canBroadcastNow: canBroadcastNow, code: code, broadcastWasStarted: pending.broadcastWasStarted)
+    guard rule == .ALWAYS || (rule == .IF_NONE_IS_SAVED && store.record == nil) else { return }
+    store.store(VenuePublicArtifactRecord(
+      bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
+      sourceDescription: pending.source, storedAt: Date(), refreshSource: workflow?.refreshSource))
+    hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
+    storedSourceDescription = pending.source
   }
 
   /// Acquires the selected event's bundle when the app is configured for the
@@ -1016,6 +1034,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       switch result {
       case .rejected(let failure):
         workflow?.stage = .settled
+        saveSelection(canBroadcastNow: false, code: failure.packSaveCode)
         status = eligible ? .importRejected(failure) : .idle
         return
       case .imported(let imported):
@@ -1023,6 +1042,7 @@ final class VenueSignedServingViewModel: ObservableObject {
           VenueBundleURLTemplate.normalizedEventId(imported.identity.eventIdHex)
             != VenueBundleURLTemplate.normalizedEventId(expected) {
           workflow?.stage = .settled
+          workflow?.pendingSave = nil
           status = .acquisitionFailed(.eventIdentityMismatch)
           return
         }
@@ -1055,6 +1075,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       switch decision {
       case .blocked(let rejection):
         workflow?.stage = .settled
+        saveSelection(canBroadcastNow: false, code: rejection.reason.rawValue)
         switch rejection.reason {
         case .expired, .noCurrentEnvelope, .envelopeRejected, .staleDefinition: workflow?.refused = true
         case .clockUnavailable, .notStarted, .registryUnavailable: break
@@ -1073,6 +1094,7 @@ final class VenueSignedServingViewModel: ObservableObject {
         workflow?.refused = false
         guard case .available(let now) = clock() else {
           workflow?.stage = .settled
+          saveSelection(canBroadcastNow: false, code: VenueServingBlock.clockUnavailable.rawValue)
           status = .blocked(VenueServingRejection(reason: .clockUnavailable)!)
           return
         }
@@ -1090,6 +1112,7 @@ final class VenueSignedServingViewModel: ObservableObject {
             await self?.handleExpiry(generation: lease)
           }
         }
+        saveSelection(canBroadcastNow: true, code: nil)
         workflow?.stage = .settled
         return
       }
