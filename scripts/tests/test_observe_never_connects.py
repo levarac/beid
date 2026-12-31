@@ -57,6 +57,10 @@ class ScanFilterTest(unittest.TestCase):
     def test_the_real_scan_is_correctly_aimed(self):
         self.assertEqual([], checker.scan_failures(REPO_ROOT))
 
+    def test_empty_filter_with_uuid_elsewhere_is_caught(self):
+        with self._mutated("withServices: [Self.discoveryServiceUUID]", "withServices: []") as root:
+            self.assertTrue(any("withServices" in failure for failure in checker.scan_failures(root)))
+
     def test_a_nil_service_filter_is_caught(self):
         with self._mutated("withServices: [Self.discoveryServiceUUID]", "withServices: nil") as root:
             failures = checker.scan_failures(root)
