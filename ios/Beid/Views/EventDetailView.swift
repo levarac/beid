@@ -190,8 +190,11 @@ struct EventDetailView: View {
   @ViewBuilder private var proofs: some View {
     // The single event entry keeps the earliest session's existing UUID.
     // Its detail names that selected session; other sessions remain separate.
-    if let anchor = sessions.first, proofStore.proof(withId: anchor.id) != nil {
-      let state = SessionDisplay.proofState(hasSelfProof: sensing.selfProofRecord(forProofId: anchor.id) != nil)
+    if let anchor = sessions.first {
+      let stored = proofStore.hasPersistedProof(withId: anchor.id)
+      let state = stored
+        ? SessionDisplay.proofState(hasSelfProof: sensing.selfProofRecord(forProofId: anchor.id) != nil)
+        : String(localized: "Not saved")
       VStack(alignment: .leading, spacing: 0) {
         Text(String(localized: "record.event.count", defaultValue: "RECORDS · 1"))
           .beidTextStyle(DS.Font.Library.labelMono10)
@@ -208,6 +211,7 @@ struct EventDetailView: View {
             )
             VStack(alignment: .leading, spacing: DS.Space.xs) {
               Text("Record").beidTextStyle(DS.Font.Library.title15)
+              if !stored { Text(verbatim: state).beidTextStyle(DS.Font.Library.labelMono10) }
               Text(String(localized: "record.event.sessions", defaultValue: "SESSIONS · \(sessions.count)"))
                 .beidTextStyle(DS.Font.Library.labelMono10)
                 .foregroundStyle(DS.Color.textSecondary)

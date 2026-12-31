@@ -280,7 +280,7 @@ struct ItemDetailView: View {
         )
         BeidAdaptiveContent {
           VStack(alignment: .leading, spacing: 0) {
-            if let reason = presentation.incompleteReason {
+            if let reason = presentation.incompleteReason, coordinator.proofStore.hasPersistedProof(withId: proof.id) {
               VStack(alignment: .leading, spacing: DS.Space.s) {
                 Text(verbatim: presentation.status)
                   .beidTextStyle(DS.Font.Library.title15)
@@ -546,12 +546,13 @@ struct RecordSendingLadderPresentation {
       ? String(localized: "Waiting for permission to send") : nil
     let stoppedCount = Self.stoppedReportCount(records: records) ?? 0
     let reportCount = Set(records.map(\.id)).count
-    deliveryStatus = waitingForPermission ?? (stoppedCount > 0
-      ? Self.stoppedReportDetail(count: stoppedCount, total: reportCount) : nil)
-    additionalDeliveryStatuses = waitingForPermission != nil && stoppedCount > 0
-      ? [Self.stoppedReportDetail(count: stoppedCount, total: reportCount)] : []
+    let stoppedStatus = isStored
+      ? (stoppedCount > 0 ? Self.stoppedReportDetail(count: stoppedCount, total: reportCount) : nil)
+      : Self.stoppedReportMarker(records: records)
+    deliveryStatus = waitingForPermission ?? stoppedStatus
+    additionalDeliveryStatuses = waitingForPermission == nil ? [] : [stoppedStatus].compactMap { $0 }
     rungs = [
-      Rung(number: 1, title: String(localized: "ON THIS DEVICE"), reached: isStored),
+      Rung(number: 1, title: isStored ? String(localized: "ON THIS DEVICE") : String(localized: "Not saved"), reached: isStored),
       Rung(number: 2, title: deliveryTitle, reached: allReceived),
       Rung(number: 3, title: String(localized: "OPERATOR RECEIPT"), reached: allReceived),
       Rung(number: 4, title: String(localized: "THIRD-PARTY RESULT"), reached: false)

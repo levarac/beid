@@ -1378,14 +1378,14 @@ private struct RecordsHomeView: View {
   }
 
   private func recordTile(_ proof: Proof, group: [Proof], isOpen: Bool) -> some View {
-    let stoppedMarker = stoppedReportMarker(for: group)
+    let marker = recordMarker(for: proof, group: group)
     let sigilInput = sensing.sigilInput(forProofId: proof.id)
     let artworkSummary = RecordSigilSlot.accessibilitySummary(
       input: sigilInput,
       placement: .recordsGrid,
       isDeviceRecord: true
     )
-    let accessibilityParts = [stoppedMarker, artworkSummary].compactMap { $0 }
+    let accessibilityParts = [marker, artworkSummary].compactMap { $0 }
     let accessibilityValue = accessibilityParts.isEmpty
       ? nil
       : Text(verbatim: accessibilityParts.joined(separator: ", "))
@@ -1399,8 +1399,8 @@ private struct RecordsHomeView: View {
         Text(verbatim: proof.eventName)
           .beidTextStyle(DS.Font.Library.title17)
           .fixedSize(horizontal: false, vertical: true)
-        if let stoppedMarker {
-          Text(verbatim: stoppedMarker)
+        if let marker {
+          Text(verbatim: marker)
             .beidTextStyle(DS.Font.Library.labelMono10Tight)
             .foregroundStyle(DS.Color.textPrimary)
             .fixedSize(horizontal: false, vertical: true)
@@ -1422,7 +1422,7 @@ private struct RecordsHomeView: View {
       ForEach(eventGroups) { group in
         let proof = group.representative
         let isOpen = self.isOpen(group.members, openItem)
-        let stoppedMarker = stoppedReportMarker(for: group.members)
+        let marker = recordMarker(for: proof, group: group.members)
         let sigilInput = sensing.sigilInput(forProofId: proof.id)
         let artworkSummary = RecordSigilSlot.accessibilitySummary(
           input: sigilInput, placement: .homePastRow, isDeviceRecord: true
@@ -1441,8 +1441,8 @@ private struct RecordsHomeView: View {
             .beidTextStyle(DS.Font.Library.labelMono10)
             .foregroundStyle(DS.Color.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
-          if let stoppedMarker {
-            Text(verbatim: stoppedMarker)
+          if let marker {
+            Text(verbatim: marker)
               .beidTextStyle(DS.Font.Library.labelMono10Tight)
               .foregroundStyle(DS.Color.textPrimary)
               .fixedSize(horizontal: false, vertical: true)
@@ -1453,7 +1453,7 @@ private struct RecordsHomeView: View {
           .accessibilityHidden(true)
         let sigil = SavedRecordArtwork(
           proofStore: proofStore, proofID: proof.id, input: sigilInput, placement: .homePastRow,
-          rowSummary: stoppedMarker == nil ? artworkSummary : nil
+          rowSummary: marker == nil ? artworkSummary : nil
         )
         Button {
           select(.event(proof.id))
@@ -1485,7 +1485,7 @@ private struct RecordsHomeView: View {
         }
         .buttonStyle(.plain)
         .modifier(StoppedGroupAccessibilityLabel(
-          status: stoppedMarker,
+          status: marker,
           artworkSummary: artworkSummary,
           eventName: proof.eventName,
           sessionCaption: sessionCaptionValue,
@@ -1497,6 +1497,12 @@ private struct RecordsHomeView: View {
         Divider()
       }
     }
+  }
+
+  private func recordMarker(for proof: Proof, group: [Proof]) -> String? {
+    let stopped = stoppedReportMarker(for: group)
+    guard !proofStore.hasPersistedProof(withId: proof.id) else { return stopped }
+    return [String(localized: "Not saved"), stopped].compactMap { $0 }.joined(separator: ", ")
   }
 
   /// Reads only reports explicitly linked to these Proof IDs. Unreadable
