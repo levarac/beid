@@ -338,7 +338,7 @@ final class VenueSignedServingViewModel: ObservableObject {
     var expectedCanonicalEventIdHex: String?
     var stage: Stage
     var refreshSource: VenueRefreshSource?
-    // A backgrounded selection may get its first verdict only on return.
+    // An unfinished check can still permit this selection on a later attempt.
     var pendingSave: (source: String, broadcastWasStarted: Bool)?
     /// This pack got an answer and was refused, so its broadcast has ended.
     /// Later checks of it are not repeated on their own.
@@ -724,16 +724,20 @@ final class VenueSignedServingViewModel: ObservableObject {
 
   private func saveSelection(canBroadcastNow: Bool, code: String?) {
     guard let pending = workflow?.pendingSave, let artifact = workflow?.artifact else { return }
-    workflow?.pendingSave = nil
-    // A configured source must first prove it names the selected event.
-    guard workflow?.expectedCanonicalEventIdHex == nil || workflow?.receipt != nil else { return }
     let rule = ExportedKotlinPackages.org.levarac.parallax.venue.venuePackSaveRule(
       canBroadcastNow: canBroadcastNow, code: code, broadcastWasStarted: pending.broadcastWasStarted)
+    if rule == .NEVER {
+      workflow?.pendingSave = nil
+      return
+    }
+    // A configured source must first prove it names the selected event.
+    guard workflow?.expectedCanonicalEventIdHex == nil || workflow?.receipt != nil else { return }
     guard rule == .ALWAYS || (rule == .IF_NONE_IS_SAVED && store.record == nil) else { return }
     store.store(VenuePublicArtifactRecord(
       bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
       sourceDescription: pending.source, storedAt: Date(), refreshSource: workflow?.refreshSource))
     hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
+    if !hasUnsavedArtifact { workflow?.pendingSave = nil }
     storedSourceDescription = pending.source
   }
 
@@ -1346,10 +1350,13 @@ final class VenueSignedServingViewModel: ObservableObject {
         workflow?.artifact = artifact
         workflow?.receipt = receipt
         workflow?.refused = false
+        let description = workflow?.pendingSave?.source ?? storedSourceDescription ?? "Venue pack"
         store.store(VenuePublicArtifactRecord(
           bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
-          sourceDescription: storedSourceDescription ?? "Venue pack", storedAt: Date(), refreshSource: source))
+          sourceDescription: description, storedAt: Date(), refreshSource: source))
         hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
+        if !hasUnsavedArtifact { workflow?.pendingSave = nil }
+        storedSourceDescription = description
       }
     }
     renewalTask = task

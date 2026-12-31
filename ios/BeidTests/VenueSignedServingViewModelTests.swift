@@ -2833,6 +2833,34 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     }
   }
 
+  func testUnfinishedSelectionIsSavedWhenAPermitArrivesAfterReturningToTheForeground() async throws {
+    for duringImport in [true, false] {
+      let fileURL = temporaryStoreURL()
+      defer { try? FileManager.default.removeItem(at: fileURL) }
+      store = VenuePublicArtifactStore(fileURL: fileURL)
+      seedStoredArtifact()
+      let model = makeViewModel(requiresStartConfirmation: true)
+      if duringImport {
+        ports.importReplies = [.immediate(.rejected(.registryUnavailable)), .immediate(.imported(fixture.imported()))]
+      } else {
+        ports.importReplies = [.immediate(.imported(fixture.imported()))]
+        ports.evaluationReplies = [.immediate(.blocked(try rejection(.registryUnavailable)))]
+      }
+      acquisition.replies = [.artifact(replacementArtifact)]
+      await model.supply(bundleSource: URL(string: "https://next.example/b")!,
+                         handoffSource: URL(string: "https://next.example/h")!, sourceDescription: "next")
+      XCTAssertEqual(VenuePublicArtifactStore(fileURL: fileURL).record?.artifact, fixture.artifact)
+
+      model.sceneDidEnterBackground()
+      ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+      await model.sceneWillEnterForeground()
+
+      let restored = try XCTUnwrap(VenuePublicArtifactStore(fileURL: fileURL).record)
+      XCTAssertEqual(restored.artifact, replacementArtifact)
+      XCTAssertEqual(restored.sourceDescription, "next")
+    }
+  }
+
   func testEmptyStoreKeepsAnUnfinishedPackButNeverARefusedPack() async {
     let model = makeViewModel()
     for failure in VenueImportFailure.allCases where failure != .registryUnavailable {
