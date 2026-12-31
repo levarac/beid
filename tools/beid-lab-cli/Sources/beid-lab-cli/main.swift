@@ -45,17 +45,14 @@ final class LabSession {
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 
-// The emitter exists before parsing, because an argument error still owes a
-// `result` line. The hints are read straight off the raw list: a malformed
-// `--log` just produces no file, and a malformed `--log-level` just leaves
-// the default.
+// Argument errors still owe a result on stdout. Open a file only for a run.
 var sinks: [LabLineSink] = [LabStandardOutputSink()]
-if let logPath = LabOptions.logPathHint(arguments) {
-  sinks.append(LabFileSink(path: logPath))
-}
 
 do {
   let options = try LabOptions.parse(arguments)
+  if let logPath = options.logPath {
+    sinks.append(LabFileSink(path: logPath))
+  }
   let emitter = LabEmitter(
     level: options.logLevel,
     mode: options.subcommand,

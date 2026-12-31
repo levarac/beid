@@ -384,12 +384,10 @@ public struct LabOptions: Equatable, Sendable {
 
   /// `--log` read straight off the raw argument list.
   ///
-  /// The emitter has to exist before parsing, because an argument error still
-  /// has to produce a `result` line, and full parsing cannot happen first
-  /// without ordering the two the other way round. A hint read is enough: a
-  /// malformed `--log` simply produces no log file.
+  /// Help and ambiguous paths never select a file.
   public static func logPathHint(_ arguments: [String]) -> String? {
-    guard let flagIndex = arguments.firstIndex(of: "--log"),
+    guard !arguments.contains("-h"), !arguments.contains("--help"),
+      let flagIndex = arguments.firstIndex(of: "--log"),
       flagIndex == arguments.lastIndex(of: "--log"),
       arguments.index(after: flagIndex) < arguments.endIndex
     else { return nil }

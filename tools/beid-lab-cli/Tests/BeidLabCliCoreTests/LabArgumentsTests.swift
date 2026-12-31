@@ -8,6 +8,16 @@ import XCTest
 /// driven over ssh from a room where a measurement is running: a flag that is
 /// silently ignored spends a device-seat window, and there is no second one.
 final class LabArgumentsTests: XCTestCase {
+  func testHelpNeverSelectsALogFile() {
+    for help in ["-h", "--help"] {
+      let arguments = ["observe", "--log", "existing", help]
+      XCTAssertNil(LabOptions.logPathHint(arguments))
+      XCTAssertThrowsError(try LabOptions.parse(arguments)) {
+        XCTAssertEqual($0 as? LabArgumentError, .helpRequested)
+      }
+    }
+  }
+
   func testDuplicateLogsAreRejectedBeforeSelectingEitherFile() {
     let arguments = ["observe", "--log", "first", "--log", "last"]
     XCTAssertNil(LabOptions.logPathHint(arguments))
