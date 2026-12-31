@@ -247,7 +247,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
   func testConfirmedStopAfterSaveFailureWithEndpointsUsesExistingAlertOnlyOnce() {
     reachStopOutcomeFixture("save-failure-with-endpoints")
     confirmStop()
-    let alert = app.alerts["Earlier record update failed"]
+    let alert = app.alerts["Record not saved"]
     alert.assertHittable()
     XCTAssertEqual(app.alerts.count, 1)
     XCTAssertFalse(app.staticTexts["stop.outcome.message"].exists)

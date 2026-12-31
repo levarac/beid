@@ -6218,6 +6218,10 @@ final class SensingCoordinator: ObservableObject {
     return result
   }
 
+  private func recordSaveFailure(for proofId: UUID) {
+    recordEventSigningKeyFailure(proofId == activeProofId ? .currentRecordingSaveFailed : .discardFailed)
+  }
+
   private func persistSelfProofRecord(
     _ record: SelfProofRecord, recoveredFrom source: URL? = nil, onExplainingAlert: () -> Void = {}
   ) -> SelfProofRecord? {
@@ -6228,7 +6232,7 @@ final class SensingCoordinator: ObservableObject {
       try selfProofCheckpointStore.clearDurably(for: record.proofId, recoveredFrom: source)
       return record
     } catch {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: record.proofId)
       onExplainingAlert()
       return nil
     }
@@ -6250,7 +6254,7 @@ final class SensingCoordinator: ObservableObject {
         onExplainingAlert()
       }
     } catch {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: proofId)
       onExplainingAlert()
     }
   }
@@ -6352,7 +6356,7 @@ final class SensingCoordinator: ObservableObject {
       return
     }
     if let proofStore, !proofStore.hasPersistedProof(withId: proofId) {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: proofId)
       onExplainingAlert()
       return
     }
@@ -6369,7 +6373,7 @@ final class SensingCoordinator: ObservableObject {
       )
     )
     if !saved {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: proofId)
       onExplainingAlert()
     }
   }

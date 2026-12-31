@@ -437,6 +437,11 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     }
     XCTAssertNil(sensing.stopSensing())
     XCTAssertNotNil(store.lastPersistenceError)
+    XCTAssertEqual(sensing.eventSigningKeyFailure?.title, "Record not saved")
+    XCTAssertEqual(
+      sensing.eventSigningKeyFailure?.message,
+      "Your Record could not be saved for this session. Return to Now to join again."
+    )
     XCTAssertNotNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
     _ = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: selfProofURL),
                             checkpointURL: checkpointURL)
