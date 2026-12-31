@@ -159,6 +159,43 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertEqual(server.postBodies.first, Data(hexEncoded: record.signedObservationHex))
   }
 
+  func testLegacyRecordReachesOperatorAndExcludedSubmittingRecordOnlyChecksReceipt() async throws {
+    let server = try StubOperatorServer(
+      eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+      signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey,
+      terminalPostFailures: 1, terminalStatus: 422
+    )
+    defer { server.stop() }
+    let endpoint = try await server.start()
+    let directory = try makeIsolatedDirectory(named: "beid-stored-bounds")
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let records = try seedPendingRecords(count: 2, endpoint: endpoint, fileURL: fileURL)
+    _ = try ReportSubmissionStore(fileURL: fileURL).markSubmitting(for: records[1].id)
+    var rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [[String: Any]])
+    for index in rows.indices {
+      if rows[index]["id"] as? String == records[0].id.uuidString {
+        rows[index]["validFrom"] = nil
+        rows[index]["validUntil"] = nil
+      } else {
+        rows[index]["validUntil"] = 1_791_323_999
+      }
+    }
+    try JSONSerialization.data(withJSONObject: rows).write(to: fileURL)
+    let runtime = try XCTUnwrap(makeRuntime(
+      endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+      cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true
+    ))
+    defer { runtime.stop() }
+    runtime.submitPending()
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    let store = ReportSubmissionStore(fileURL: fileURL)
+    XCTAssertEqual(server.postBodies, [try XCTUnwrap(Data(hexEncoded: records[0].signedObservationHex))])
+    XCTAssertEqual(server.getCount, 1)
+    XCTAssertEqual(store.records.first { $0.id == records[0].id }?.terminalErrorCode, "rejected")
+    XCTAssertEqual(store.records.first { $0.id == records[1].id }?.terminalErrorCode, "invalid_configuration")
+    XCTAssertTrue(store.pendingRecords.isEmpty)
+  }
+
   func testSubmittingRecoveryWaitsForFirstUploadNotice() async throws {
     let server = try StubOperatorServer(
       eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),

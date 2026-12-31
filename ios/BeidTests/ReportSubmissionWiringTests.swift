@@ -1067,8 +1067,10 @@ final class WindowDefinitionTests: XCTestCase {
       var notices = 0
       phone.runtime.onFirstUploadNoticeRequired = { notices += 1 }
       phone.runtime.submitPending()
-      XCTAssertEqual(notices, lowerBound == period.validFrom ? 1 : 0)
-      XCTAssertEqual(phone.store.pendingRecords.count, 1)
+      let excluded = lowerBound == period.validUntil
+      XCTAssertEqual(notices, excluded ? 0 : 1)
+      XCTAssertEqual(phone.store.pendingRecords.count, excluded ? 0 : 1)
+      XCTAssertEqual(phone.store.records.first?.terminalErrorCode, excluded ? "invalid_configuration" : nil)
     }
   }
 

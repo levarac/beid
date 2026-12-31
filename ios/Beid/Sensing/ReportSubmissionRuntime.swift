@@ -1072,11 +1072,20 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       }
       guard let signed = ExportedKotlinPackages.org.levarac.parallax.submission
         .storedObservationDefinition(stored: stored),
-        signed.eventDefinitionDigestHex == record.eventDefinitionDigestHex?.lowercased(),
-        let start = record.validFrom, let end = record.validUntil,
-        BeidSharedKit.report.knownDefinitionCoversWindow(
+        signed.eventDefinitionDigestHex == record.eventDefinitionDigestHex?.lowercased() else { continue }
+      // Older records can lack both bounds. Leave their decision to the operator.
+      let canPost: Bool
+      if let start = record.validFrom, let end = record.validUntil {
+        canPost = BeidSharedKit.report.knownDefinitionCoversWindow(
           observedAt: signed.observedAtEpochSeconds, validFrom: start, validUntil: end
-        ) else { continue }
+        )
+      } else {
+        canPost = true
+      }
+      if !canPost && record.submissionState != .submitting {
+        _ = persistTerminalFailure(for: record, code: "invalid_configuration")
+        continue
+      }
       guard let configuration = makeConfiguration(for: record) else {
         Self.log.error("Skipped a persisted submission with invalid queue metadata")
         continue
@@ -1092,7 +1101,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         lookupReceipt(
           for: record,
           stored: stored,
-          configuration: configuration
+          configuration: configuration,
+          canPost: canPost
         )
       } else {
         beginPost(
@@ -1144,7 +1154,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   private func lookupReceipt(
     for record: ReportSubmissionRecord,
     stored: ExportedKotlinPackages.org.levarac.parallax.submission.StoredObservationV1,
-    configuration: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionOperatorConfiguration
+    configuration: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionOperatorConfiguration,
+    canPost: Bool
   ) {
     client.lookupReceipt(observation: stored, configuration: configuration) { [weak self] result in
       Task { @MainActor [weak self] in
@@ -1154,6 +1165,13 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         } else if result.errorCode == "receipt_not_found" {
           // A durable SUBMITTING state means a POST may have reached the
           // operator. Only an explicit missing receipt permits the POST.
+          guard canPost else {
+            self.inFlight.remove(record.id)
+            if self.persistTerminalFailure(for: record, code: "invalid_configuration") {
+              self.submitPending()
+            }
+            return
+          }
           // Permission may have changed while the lookup was in flight.
           // Keep SUBMITTING so a later grant checks for a receipt again.
           guard self.hasSendingPermission else {
@@ -1264,16 +1282,18 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       shouldDrain = true
       return
     }
+    shouldDrain = persistTerminalFailure(for: record, code: result.errorCode ?? "submission_failed")
+  }
+
+  private func persistTerminalFailure(for record: ReportSubmissionRecord, code: String) -> Bool {
     do {
-      _ = try store.markTerminalFailure(
-        for: record.id,
-        code: result.errorCode ?? "submission_failed"
-      )
+      try store.markTerminalFailure(for: record.id, code: code)
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
-      shouldDrain = true
+      return true
     } catch {
       Self.log.error("Unable to persist terminal submission failure: \(String(describing: error), privacy: .public)")
       retryController.schedulePendingRetry()
+      return false
     }
   }
 
