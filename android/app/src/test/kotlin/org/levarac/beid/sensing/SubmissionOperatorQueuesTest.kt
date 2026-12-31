@@ -57,6 +57,36 @@ class SubmissionOperatorQueuesTest {
     }
 
     @Test
+    fun anUnreadableObservationLetsTheNextOneThroughAndWaitsLongerAfterAnotherFailure() {
+        var blocked: File? = null
+        val phone = Phone(beforeDrain = {
+            if (blocked == null) {
+                val file = directory.resolve("observations").listFiles().orEmpty().single { it.name.startsWith(FIRST) }
+                check(file.renameTo(directory.resolve("saved")) && file.mkdir())
+                blocked = file
+            }
+        })
+        phone.closeWindow(contextA)
+        assertEquals(listOf(1_800_000_030_000L), time.pending)
+        phone.closeWindow(contextA)
+        waitUntil { accepted(SECOND) && time.planned == 2 }
+        assertEquals(listOf(observation(SECOND)), serverA.sent())
+        assertFalse(accepted(FIRST))
+
+        time.moveTo(1_800_000_030_000L)
+        val retry = time.pending.single()
+        assertTrue(retry - time.millis in 32_000L..64_000L)
+        assertEquals(1, serverA.postCount)
+
+        val file = requireNotNull(blocked)
+        check(file.delete() && directory.resolve("saved").renameTo(file))
+        time.moveTo(retry)
+        waitUntil { accepted(FIRST) && inFlightCount() == 0 }
+        assertEquals(listOf(observation(SECOND), observation(FIRST)), serverA.sent())
+        assertTrue(time.pending.isEmpty())
+    }
+
+    @Test
     fun equivalentIpv6AddressesShareOneQueue() {
         val origin = submissionOperatorOrigin("https://[2001:db8::1]/submit")
         assertNotEquals(null, origin)

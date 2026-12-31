@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import android.view.ViewGroup
+import androidx.compose.runtime.MutableState
 import androidx.core.view.descendants
 import io.metamask.androidsdk.CommunicationClientModuleInterface
 import org.junit.Before
@@ -108,7 +109,7 @@ class MainActivityRecreationTest {
             ReflectionHelpers.setField(coordinator, "eventJoinRegistry", FakeEventJoinRegistry())
             // Window submission is independently covered; this lifecycle test performs no HTTP.
             ReflectionHelpers.setField(coordinator, "windowAccumulator", null)
-            ReflectionHelpers.setField(coordinator, "windowObservationRuntime", null)
+            field<MutableState<Any?>>(coordinator, "windowObservationRuntime\$delegate").value = null
 
             assertFalse("before a session the screen may turn off", keepsScreenOn(oldActivity))
             joinPromotedVectorEvent(coordinator, engine, registry)

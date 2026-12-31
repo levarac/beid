@@ -10,9 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.levarac.parallax.venue.VenuePackSaveRule
+import org.levarac.parallax.venue.venueCheckIsInconclusive
 import org.levarac.parallax.venue.venuePackSaveRule
 import org.levarac.parallax.venue.venueRecheckWaitSeconds
-import org.levarac.parallax.venue.venueRegistryUnavailable
 
 /** The last answer in short. The words on the screen come from the state beside it, which says more. */
 internal enum class VenueNotice {
@@ -391,7 +391,7 @@ internal class VenueController(
     private fun endChecks(message: VenueNotice?, failure: VenueRadioFailure? = null) {
         expiry.cancel()
         // Without an answer the checks end only because the event is over.
-        val reason = if (venueRegistryUnavailable(lastCheck.blockCode())) VenueImportOutcome.NotReady("expired") else lastCheck
+        val reason = if (venueCheckIsInconclusive(lastCheck.blockCode())) VenueImportOutcome.NotReady("expired") else lastCheck
         mutableState.value = mutableState.value.copy(
             isStarting = false, isInterrupted = false, message = message,
             radioProblem = failure?.let { VenueRadioProblem(it, wasBroadcasting = true) },

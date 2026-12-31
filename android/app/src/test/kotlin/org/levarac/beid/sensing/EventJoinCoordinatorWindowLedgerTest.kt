@@ -1,5 +1,7 @@
 package org.levarac.beid.sensing
 
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -8,6 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.levarac.beid.persistence.BindingRecordStore
@@ -55,6 +58,100 @@ import org.levarac.parallax.observation.prepareMutualSensingObservation
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorWindowLedgerTest {
+    @Test
+    fun recoveryFinishesBeforeTheFirstLiveDraftIsWritten() = runTest {
+        val directory = Files.createTempDirectory("window-recovery").toFile()
+        val ledger = UnsentWindowLedgerStore.defaultFile(directory)
+        check(ledger.mkdirs())
+        val drafts = WindowObservationDraftStore(WindowObservationDraftStore.defaultFile(directory))
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val cryptography = vectorCryptography()
+        val session = coordinator(engine, directory, WindowObservationRuntimeOwner(), cryptography, registry)
+        promoteVectorCandidate(engine, registry, DEFINITION_A, BLOCK_A)
+        check(ledger.delete())
+
+        session.joinNearbyEvent(NearbyEventPromotionFixture.EVENT_CODE_HASH)
+        engine.emitDetection(6_000_000L, RPID_ONE, "device-1", REPORTER_RPID)
+        assertIs<EventJoinUiState.Sensing>(session.state.value)
+        assertTrue(drafts.load() == null)
+        runCurrent()
+
+        assertEquals("0111111111111111111111111111111111", drafts.load()?.observedRpidAt(0))
+        assertFalse(cryptography.calls.any { it is FakeSensingCryptography.Call.SignWindowReport })
+        session.leaveEvent()
+        assertEquals(1, cryptography.calls.count { it is FakeSensingCryptography.Call.SignWindowReport })
+    }
+
+    @Test
+    fun composeSeesSendingBecomeAvailableAfterTheLedgerOpens() = runTest {
+        val directory = Files.createTempDirectory("window-sending").toFile()
+        val ledger = UnsentWindowLedgerStore.defaultFile(directory)
+        check(ledger.mkdirs())
+        val session = coordinator(FakeEventJoinEngine(), directory, WindowObservationRuntimeOwner())
+        val observer = SnapshotStateObserver { it() }
+        var invalidated = false
+        observer.start()
+        try {
+            observer.observeReads(session, { invalidated = true }) {
+                assertTrue(session.reportSending == null)
+            }
+            check(ledger.delete())
+            session.drainPendingSubmissionsOnForeground()
+            Snapshot.sendApplyNotifications()
+            assertTrue(invalidated)
+            assertTrue(session.reportSending != null)
+        } finally {
+            observer.stop()
+        }
+    }
+
+    @Test
+    fun nextWindowUsesTheJoinedEventAfterTheLedgerBecomesReadable() = runTest {
+        val directory = Files.createTempDirectory("window-ledger").toFile()
+        val ledger = UnsentWindowLedgerStore.defaultFile(directory)
+        check(ledger.mkdirs())
+        val retained = ledger.resolve("retained").apply { writeText("original") }
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val owner = WindowObservationRuntimeOwner()
+        val cryptography = vectorCryptography()
+        val session = coordinator(engine, directory, owner, cryptography, registry)
+        joinPromotedVectorEvent(session, engine, registry)
+        engine.emitDetection(5_999_999L, RPID_ONE, "device-1", REPORTER_RPID)
+        assertEquals("original", retained.readText())
+        assertTrue(session.reportSending == null)
+
+        check(retained.delete())
+        check(ledger.delete())
+        owner.acquire(directory, cryptography, { 1_800_000_000.0 }).recoverAfterRelaunch()
+        engine.emitDetection(6_000_000L, RPID_TWO, "device-2", REPORTER_RPID)
+        runCurrent()
+
+        val draft = WindowObservationDraftStore(WindowObservationDraftStore.defaultFile(directory)).load()
+        assertEquals(6_000_000L, draft?.enin)
+        assertEquals("5d5891b92a9a6597aa2c58586fd2fdf3974f40f732b9a319ec9f3fc4d7ab3195", draft?.eventIdHex)
+        assertEquals("0122222222222222222222222222222222", draft?.observedRpidAt(0))
+    }
+
+    @Test
+    fun unreadableLedgerKeepsSendingUnavailableUntilForegroundCanOpenIt() = runTest {
+        val directory = Files.createTempDirectory("window-ledger").toFile()
+        val ledger = UnsentWindowLedgerStore.defaultFile(directory)
+        check(ledger.mkdirs())
+        val retained = ledger.resolve("retained").apply { writeText("original") }
+        val session = coordinator(FakeEventJoinEngine(), directory, WindowObservationRuntimeOwner())
+
+        session.drainPendingSubmissionsOnForeground()
+        assertTrue(session.reportSending == null)
+        assertEquals("original", retained.readText())
+
+        check(retained.delete())
+        check(ledger.delete())
+        session.drainPendingSubmissionsOnForeground()
+        assertTrue(session.reportSending != null)
+    }
+
     /**
      * The link the moved tests used to cover, recovered here without a signer.
      *
@@ -243,6 +340,7 @@ class EventJoinCoordinatorWindowLedgerTest {
         bindingRecordStore = BindingRecordStore(newTempRecordFile("binding-records")),
         ledgerFilesDir = directory,
         windowObservationRuntimeOwner = owner,
+        checkpointDispatcher = StandardTestDispatcher(testScheduler),
     )
 
     private fun vectorCryptography(): FakeSensingCryptography = FakeSensingCryptography(

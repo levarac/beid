@@ -9,10 +9,10 @@ import XCTest
 @MainActor
 final class VenueLinkScannerTests: XCTestCase {
   func testLosingTheScannerReportsOneFailureAndNoLink() {
-    var failures: [String] = []
+    var failures = 0
     let view = VenueLinkScannerView(
       onScan: { _ in XCTFail("Losing the camera cannot supply a link") },
-      onStartFailure: { failures.append($0) }
+      onStartFailure: { failures += 1 }
     )
     let delegate: any DataScannerViewControllerDelegate = view.makeCoordinator()
     let scanner = DataScannerViewController(recognizedDataTypes: [.barcode()])
@@ -20,7 +20,7 @@ final class VenueLinkScannerTests: XCTestCase {
     delegate.dataScanner(scanner, becameUnavailableWithError: .cameraRestricted)
     delegate.dataScanner(scanner, becameUnavailableWithError: .unsupported)
 
-    XCTAssertEqual(failures, ["cameraRestricted"])
+    XCTAssertEqual(failures, 1)
   }
 }
 
