@@ -23,6 +23,29 @@ final class SheetsAndStatesLayoutUITests: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
   }
 
+  func testUnsavedRecordShowsTheSameMarkerOnScreenAndInVoiceOverInBothLists() throws {
+    launchToNow(["-beid-event-detail-frame-08c", "-beid-unsaved-only-session"], textSize: nil)
+    app.openRecordsByEvent()
+    let event = app.buttons["home.past-event.ETHTOKYO2026"]
+    event.assertHittable()
+    XCTAssertTrue(event.label.contains("ETH Tokyo 2026"), event.label)
+    try assertUnsavedMarker(event)
+
+    app.selectRecordsGrouping("All records")
+    let tile = app.buttons["records.record.00000000-0000-4000-8000-000000000631"]
+    tile.assertHittable()
+    XCTAssertEqual(tile.label, "Record for ETH Tokyo 2026")
+    try assertUnsavedMarker(tile)
+  }
+
+  private func assertUnsavedMarker(_ button: XCUIElement) throws {
+    let lines = try recognizedLines(in: button.screenshot().image)
+    XCTAssertTrue(lines.joined(separator: " ").localizedCaseInsensitiveContains("Not saved"), "\(lines)")
+    let value = try XCTUnwrap(button.value as? String)
+    XCTAssertEqual(value.components(separatedBy: ", ").first, "Not saved")
+    XCTAssertFalse(button.label.contains("Not saved"), button.label)
+  }
+
   // MARK: - Event-code entry
 
   /// Typing, rotating and resizing with the keyboard up keeps the typed code,

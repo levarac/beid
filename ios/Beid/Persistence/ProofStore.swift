@@ -304,6 +304,12 @@ final class ProofStore: ObservableObject {
     }
   }
 
+  #if DEBUG
+  func suspendPersistenceForUITesting() {
+    persistenceSuspensionReason = CocoaError(.fileWriteNoPermission)
+  }
+  #endif
+
   /// Test-only reset: clears in-memory state and deletes any persisted
   /// file, so a `-beid-ui-test` launch (see `AppCoordinator.init`) starts
   /// from an empty store regardless of what an earlier UI-test run left in

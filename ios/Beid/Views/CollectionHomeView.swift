@@ -18,6 +18,7 @@ private struct OptionalAccessibilityValue: ViewModifier {
 
 private struct StoppedGroupAccessibilityLabel: ViewModifier {
   let status: String?
+  let isStored: Bool
   let artworkSummary: String?
   let eventName: String
   let sessionCaption: String
@@ -25,9 +26,10 @@ private struct StoppedGroupAccessibilityLabel: ViewModifier {
 
   @ViewBuilder func body(content: Content) -> some View {
     if let status {
-      let parts = [status, artworkSummary, eventName, sessionCaption].compactMap { $0 }
+      let parts = [isStored ? status : nil, artworkSummary, eventName, sessionCaption].compactMap { $0 }
       content
         .accessibilityLabel(Text(verbatim: parts.joined(separator: ", ")))
+        .modifier(OptionalAccessibilityValue(value: isStored ? nil : Text(verbatim: status)))
         .accessibilityIdentifier(accessibilityIdentifier)
     } else {
       content
@@ -1080,7 +1082,7 @@ private struct OpenRowMark: ViewModifier {
 /// Which record or event stands open in Records, and who opened it (beid#1158).
 /// The app's own choice is never stored: it follows the list, the grouping and
 /// the width, so it cannot outlive a change in any of them.
-struct RecordsOpening: Equatable {
+struct RecordsOpening {
   enum Grouping: Hashable {
     case allRecords, byEvent
   }
@@ -1108,6 +1110,8 @@ struct RecordsOpening: Equatable {
   }
 
   private var choice = Choice.app
+  private var listIsVisible = false
+  private var rejoin: (task: Task<Void, Never>, onCancel: () -> Void)?
 
   var isLeftToApp: Bool { choice == .app }
 
@@ -1127,14 +1131,48 @@ struct RecordsOpening: Equatable {
     }
   }
 
-  mutating func open(_ item: Item) { choice = .person(item) }
+  mutating func trackRejoin(_ task: Task<Void, Never>, onCancel: @escaping () -> Void) {
+    rejoin?.task.cancel()
+    rejoin = (task, onCancel)
+  }
 
-  mutating func close() { choice = .closedByPerson }
+  mutating func finishRejoin() { rejoin = nil }
+
+  private mutating func cancelRejoin() {
+    guard let rejoin else { return }
+    self.rejoin = nil
+    rejoin.task.cancel()
+    rejoin.onCancel()
+  }
+
+  mutating func open(_ item: Item) {
+    if choice != .person(item) { cancelRejoin() }
+    choice = .person(item)
+  }
+
+  mutating func close() {
+    cancelRejoin()
+    choice = .closedByPerson
+  }
+
+  // Popping an inner page can change the preferred column while the event
+  // still covers the list. Back needs both signals, in either order.
+  mutating func listAppeared(compactColumn: NavigationSplitViewColumn?) {
+    listIsVisible = true
+    if compactColumn == .sidebar { cancelRejoin() }
+  }
+
+  mutating func listDisappeared() { listIsVisible = false }
+
+  mutating func compactColumnChanged(from old: NavigationSplitViewColumn?, to new: NavigationSplitViewColumn?) {
+    if listIsVisible && old == .detail && new == .sidebar { cancelRejoin() }
+  }
 
   /// Leaving the tab ends a close. An opened record stays, unless the person
   /// had already gone back from it to a list that fills the window. Decided
   /// here because the window can have another width when they come back.
   mutating func leaveTab(showsOnlyList: Bool) {
+    cancelRejoin()
     if choice == .closedByPerson || showsOnlyList { choice = .app }
   }
 }
@@ -1212,6 +1250,8 @@ private struct RecordsHomeView: View {
     let openItem = self.openItem
     NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
       records(openItem)
+        .onAppear { opening.listAppeared(compactColumn: horizontalSizeClass == .compact ? compactColumn : nil) }
+        .onDisappear { opening.listDisappeared() }
     } detail: {
       // The stack owns its inner links for this item. Width and grouping
       // changes keep the identity of an item the person opened; another root
@@ -1227,9 +1267,15 @@ private struct RecordsHomeView: View {
       })
     }
     .navigationSplitViewStyle(.balanced)
+    #if DEBUG
+    .safeAreaInset(edge: .bottom, spacing: 0) { RecordsRejoinFixtureControl() }
+    #endif
     .onChange(of: coordinator.selectedHomeTab) { left, _ in
       guard left == .records else { return }
       opening.leaveTab(showsOnlyList: !showsDetailBesideList && compactColumn == .sidebar)
+    }
+    .onChange(of: horizontalSizeClass == .compact ? compactColumn : nil) { old, new in
+      opening.compactColumnChanged(from: old, to: new)
     }
     // Widening shows the person's record again, so narrowing must keep it,
     // also after they had gone back from it to the list.
@@ -1329,7 +1375,7 @@ private struct RecordsHomeView: View {
           HomeRecordDetail(proof: proof)
         case .event:
           EventDetailView(representative: proof, sensing: sensing, proofStore: proofStore,
-                          submissionStore: coordinator.reportSubmissionStore)
+                          submissionStore: coordinator.reportSubmissionStore, rejoin: rejoin)
         }
       }
       .toolbar {
@@ -1366,6 +1412,14 @@ private struct RecordsHomeView: View {
     }
   }
 
+  private func rejoin(code: String) {
+    let task = Task { @MainActor in
+      await coordinator.rejoinPastEventResolvingCanonicalId(code: code)
+      if !Task.isCancelled { opening.finishRejoin() }
+    }
+    opening.trackRejoin(task, onCancel: sensing.endSendingDeferralIfIdle)
+  }
+
   private func select(_ item: RecordsOpening.Item) {
     opening.open(item)
     compactColumn = .detail
@@ -1380,14 +1434,14 @@ private struct RecordsHomeView: View {
   }
 
   private func recordTile(_ proof: Proof, group: [Proof], isOpen: Bool) -> some View {
-    let stoppedMarker = stoppedReportMarker(for: group)
+    let marker = recordMarker(for: proof, group: group)
     let sigilInput = sensing.sigilInput(forProofId: proof.id)
     let artworkSummary = RecordSigilSlot.accessibilitySummary(
       input: sigilInput,
       placement: .recordsGrid,
       isDeviceRecord: true
     )
-    let accessibilityParts = [stoppedMarker, artworkSummary].compactMap { $0 }
+    let accessibilityParts = [marker, artworkSummary].compactMap { $0 }
     let accessibilityValue = accessibilityParts.isEmpty
       ? nil
       : Text(verbatim: accessibilityParts.joined(separator: ", "))
@@ -1401,8 +1455,8 @@ private struct RecordsHomeView: View {
         Text(verbatim: proof.eventName)
           .beidTextStyle(DS.Font.Library.title17)
           .fixedSize(horizontal: false, vertical: true)
-        if let stoppedMarker {
-          Text(verbatim: stoppedMarker)
+        if let marker {
+          Text(verbatim: marker)
             .beidTextStyle(DS.Font.Library.labelMono10Tight)
             .foregroundStyle(DS.Color.textPrimary)
             .fixedSize(horizontal: false, vertical: true)
@@ -1424,7 +1478,8 @@ private struct RecordsHomeView: View {
       ForEach(eventGroups) { group in
         let proof = group.representative
         let isOpen = self.isOpen(group.members, openItem)
-        let stoppedMarker = stoppedReportMarker(for: group.members)
+        let anchor = EventGrouping.orderedSessions(for: proof, in: group.members).first ?? proof
+        let marker = recordMarker(for: anchor, group: group.members)
         let sigilInput = sensing.sigilInput(forProofId: proof.id)
         let artworkSummary = RecordSigilSlot.accessibilitySummary(
           input: sigilInput, placement: .homePastRow, isDeviceRecord: true
@@ -1443,8 +1498,8 @@ private struct RecordsHomeView: View {
             .beidTextStyle(DS.Font.Library.labelMono10)
             .foregroundStyle(DS.Color.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
-          if let stoppedMarker {
-            Text(verbatim: stoppedMarker)
+          if let marker {
+            Text(verbatim: marker)
               .beidTextStyle(DS.Font.Library.labelMono10Tight)
               .foregroundStyle(DS.Color.textPrimary)
               .fixedSize(horizontal: false, vertical: true)
@@ -1455,7 +1510,7 @@ private struct RecordsHomeView: View {
           .accessibilityHidden(true)
         let sigil = SavedRecordArtwork(
           proofStore: proofStore, proofID: proof.id, input: sigilInput, placement: .homePastRow,
-          rowSummary: stoppedMarker == nil ? artworkSummary : nil
+          rowSummary: marker == nil ? artworkSummary : nil
         )
         Button {
           select(.event(proof.id))
@@ -1487,7 +1542,8 @@ private struct RecordsHomeView: View {
         }
         .buttonStyle(.plain)
         .modifier(StoppedGroupAccessibilityLabel(
-          status: stoppedMarker,
+          status: marker,
+          isStored: proofStore.hasPersistedProof(withId: anchor.id),
           artworkSummary: artworkSummary,
           eventName: proof.eventName,
           sessionCaption: sessionCaptionValue,
@@ -1499,6 +1555,11 @@ private struct RecordsHomeView: View {
         Divider()
       }
     }
+  }
+
+  private func recordMarker(for proof: Proof, group: [Proof]) -> String? {
+    guard proofStore.hasPersistedProof(withId: proof.id) else { return String(localized: "Not saved") }
+    return stoppedReportMarker(for: group)
   }
 
   /// Reads only reports explicitly linked to these Proof IDs. Unreadable

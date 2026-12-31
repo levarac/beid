@@ -509,6 +509,23 @@ private final class EventCodeEntryProgressFixture: ObservableObject {
   }
 }
 
+struct RecordsRejoinFixtureControl: View {
+  @EnvironmentObject private var coordinator: AppCoordinator
+  @ObservedObject private var fixture = EventCodeEntryProgressFixture.shared
+
+  var body: some View {
+    if EventCodeEntryProgressFixture.isEnabled && ProcessInfo.processInfo.arguments.contains("-beid-now-capture-sealed") {
+      Button(fixture.receipt) { fixture.complete(error: nil) }
+        .accessibilityIdentifier("fixture.code.succeed")
+        .onAppear {
+          coordinator.resolveCanonicalEventIdHexOverride = { _ in
+            await EventCodeEntryProgressFixture.shared.lookup()
+          }
+        }
+    }
+  }
+}
+
 private struct EventCodeEntryProgressFixtureControls: View {
   @ObservedObject private var fixture = EventCodeEntryProgressFixture.shared
   let resubmit: () -> Void

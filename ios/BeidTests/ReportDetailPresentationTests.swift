@@ -58,6 +58,8 @@ final class ReportDetailPresentationTests: XCTestCase {
   func testRecordLadderDoesNotCallAnUnsavedRecordKept() {
     for hasSelfProof in [false, true] {
       let unsaved = RecordSendingLadderPresentation(hasSelfProof: hasSelfProof, records: [], isStored: false)
+      XCTAssertEqual(unsaved.rungs[0].title, "Not saved")
+      XCTAssertNil(unsaved.deliveryStatus)
       XCTAssertNil(unsaved.localStatus)
       XCTAssertFalse(unsaved.rungs[0].reached)
     }

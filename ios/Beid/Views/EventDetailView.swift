@@ -9,6 +9,7 @@ import SwiftUI
 /// UUID links; report details with known windows live inside that session.
 struct EventDetailView: View {
   @StateObject private var sendingChoice = JoinObservationChoice()
+  private let rejoin: (String) -> Void
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.onPersonUsesRecord) private var onPersonUsesRecord
@@ -21,9 +22,11 @@ struct EventDetailView: View {
     representative: Proof,
     sensing: SensingCoordinator,
     proofStore: ProofStore,
-    submissionStore: ReportSubmissionStore
+    submissionStore: ReportSubmissionStore,
+    rejoin: @escaping (String) -> Void
   ) {
     self.representative = representative
+    self.rejoin = rejoin
     self.sensing = sensing
     self.proofStore = proofStore
     self._submissionStore = ObservedObject(wrappedValue: submissionStore)
@@ -72,9 +75,7 @@ struct EventDetailView: View {
           Button("Rejoin", systemImage: "arrow.clockwise") {
             // This page owns the sheet, so it must be the person's first.
             onPersonUsesRecord()
-            sendingChoice.ask(sensing) {
-              Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: eventCode) }
-            }
+            sendingChoice.ask(sensing) { rejoin(eventCode) }
           }
           .disabled(!sensing.canSelectEventToJoin)
           .accessibilityLabel(String(
@@ -173,6 +174,7 @@ struct EventDetailView: View {
   }
 
   private func sessionStatus(_ proof: Proof) -> String {
+    guard proofStore.hasPersistedProof(withId: proof.id) else { return String(localized: "Not saved") }
     switch ReportProofLinkPresentation.readReports(
       for: proof, submissionStore: submissionStore,
       linkStore: coordinator.reportProofLinkStore, proofStore: proofStore
@@ -190,8 +192,11 @@ struct EventDetailView: View {
   @ViewBuilder private var proofs: some View {
     // The single event entry keeps the earliest session's existing UUID.
     // Its detail names that selected session; other sessions remain separate.
-    if let anchor = sessions.first, proofStore.proof(withId: anchor.id) != nil {
-      let state = SessionDisplay.proofState(hasSelfProof: sensing.selfProofRecord(forProofId: anchor.id) != nil)
+    if let anchor = sessions.first {
+      let stored = proofStore.hasPersistedProof(withId: anchor.id)
+      let state = stored
+        ? SessionDisplay.proofState(hasSelfProof: sensing.selfProofRecord(forProofId: anchor.id) != nil)
+        : String(localized: "Not saved")
       VStack(alignment: .leading, spacing: 0) {
         Text(String(localized: "record.event.count", defaultValue: "RECORDS · 1"))
           .beidTextStyle(DS.Font.Library.labelMono10)
@@ -208,6 +213,7 @@ struct EventDetailView: View {
             )
             VStack(alignment: .leading, spacing: DS.Space.xs) {
               Text("Record").beidTextStyle(DS.Font.Library.title15)
+              if !stored { Text(verbatim: state).beidTextStyle(DS.Font.Library.labelMono10) }
               Text(String(localized: "record.event.sessions", defaultValue: "SESSIONS · \(sessions.count)"))
                 .beidTextStyle(DS.Font.Library.labelMono10)
                 .foregroundStyle(DS.Color.textSecondary)

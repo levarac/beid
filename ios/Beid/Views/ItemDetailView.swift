@@ -280,7 +280,7 @@ struct ItemDetailView: View {
         )
         BeidAdaptiveContent {
           VStack(alignment: .leading, spacing: 0) {
-            if let reason = presentation.incompleteReason {
+            if let reason = presentation.incompleteReason, coordinator.proofStore.hasPersistedProof(withId: proof.id) {
               VStack(alignment: .leading, spacing: DS.Space.s) {
                 Text(verbatim: presentation.status)
                   .beidTextStyle(DS.Font.Library.title15)
@@ -433,7 +433,7 @@ private struct RecordSessionRoutes: View {
     VStack(alignment: .leading, spacing: DS.Space.s) {
       Text("SESSIONS").beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(DS.Color.textSecondary)
       ForEach(Array(EventGrouping.orderedSessions(for: proof, in: proofStore.proofs).enumerated()), id: \.element.id) { index, session in
-        let marker = stoppedReportMarker(for: session)
+        let marker = sessionMarker(for: session)
         let date = session.date.formatted(date: .abbreviated, time: .shortened)
         NavigationLink {
           ObservationDetailView(
@@ -460,7 +460,8 @@ private struct RecordSessionRoutes: View {
     }
   }
 
-  private func stoppedReportMarker(for session: Proof) -> String? {
+  private func sessionMarker(for session: Proof) -> String? {
+    guard proofStore.hasPersistedProof(withId: session.id) else { return String(localized: "Not saved") }
     guard case .success(let reports) = ReportProofLinkPresentation.readReports(
       for: session, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
     ) else { return nil }
@@ -546,12 +547,11 @@ struct RecordSendingLadderPresentation {
       ? String(localized: "Waiting for permission to send") : nil
     let stoppedCount = Self.stoppedReportCount(records: records) ?? 0
     let reportCount = Set(records.map(\.id)).count
-    deliveryStatus = waitingForPermission ?? (stoppedCount > 0
-      ? Self.stoppedReportDetail(count: stoppedCount, total: reportCount) : nil)
-    additionalDeliveryStatuses = waitingForPermission != nil && stoppedCount > 0
-      ? [Self.stoppedReportDetail(count: stoppedCount, total: reportCount)] : []
+    let stoppedStatus = stoppedCount > 0 ? Self.stoppedReportDetail(count: stoppedCount, total: reportCount) : nil
+    deliveryStatus = waitingForPermission ?? stoppedStatus
+    additionalDeliveryStatuses = waitingForPermission == nil ? [] : [stoppedStatus].compactMap { $0 }
     rungs = [
-      Rung(number: 1, title: String(localized: "ON THIS DEVICE"), reached: isStored),
+      Rung(number: 1, title: isStored ? String(localized: "ON THIS DEVICE") : String(localized: "Not saved"), reached: isStored),
       Rung(number: 2, title: deliveryTitle, reached: allReceived),
       Rung(number: 3, title: String(localized: "OPERATOR RECEIPT"), reached: allReceived),
       Rung(number: 4, title: String(localized: "THIRD-PARTY RESULT"), reached: false)
