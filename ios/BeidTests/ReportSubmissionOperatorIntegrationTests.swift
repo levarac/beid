@@ -62,6 +62,28 @@ private final class RecordingRegistryLookup {
 
 @MainActor
 final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
+  func testStoredDefinitionEndpointWithQueryAndFragmentReachesTheSendingPermissionCheck() throws {
+    let endpoint = try XCTUnwrap(URL(string: "https://operator.example:8443/v1/observations"))
+    let directory = try makeIsolatedDirectory(named: "beid-restore-endpoint")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    _ = try seedPendingRecords(
+      count: 1, endpoint: endpoint, fileURL: fileURL, endpointSuffix: "?mode=full#fragment"
+    )
+    let runtime = try XCTUnwrap(makeRuntime(
+      endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+      cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true,
+      hasViewedFirstUploadNotice: { false }
+    ))
+    defer { runtime.stop() }
+    var notices = 0
+    runtime.onFirstUploadNoticeRequired = { notices += 1 }
+
+    runtime.submitPending()
+    XCTAssertEqual(notices, 1)
+    XCTAssertEqual(runtime.activeSubmissionCountForTesting, 0)
+  }
+
   func testSavedReportDoesNotBeginSubmissionBeforeFirstUploadNotice() async throws {
     let server = try StubOperatorServer(
       eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
@@ -1459,7 +1481,9 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
   /// the runtime, the operator and receipt verification for real.
   private static var seededObservations: [String: (signedHex: String, digestHex: String)] = [:]
 
-  private func seedPendingRecords(count: Int, endpoint: URL, fileURL: URL, creationOffset: Int = 0) throws -> [ReportSubmissionRecord] {
+  private func seedPendingRecords(
+    count: Int, endpoint: URL, fileURL: URL, creationOffset: Int = 0, endpointSuffix: String = ""
+  ) throws -> [ReportSubmissionRecord] {
     let cryptography = TestSensingCryptography()
     let configuration = try makeConfiguration(endpoint: endpoint)
     let records = try (0..<count).map { index in
@@ -1502,7 +1526,8 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
         observation = seeded
       }
       return ReportSubmissionRecord(
-        id: id, eventCode: eventCode, endpoint: endpoint.absoluteString, receiptPublicKeyHex: receiptKeyHex,
+        id: id, eventCode: eventCode, endpoint: endpoint.absoluteString + endpointSuffix,
+        receiptPublicKeyHex: receiptKeyHex,
         eventIdHex: eventIdHex, eventDefinitionDigestHex: definitionDigestHex, validFrom: nil, validUntil: nil,
         signedObservationHex: observation.signedHex,
         observationDigestHex: observation.digestHex,

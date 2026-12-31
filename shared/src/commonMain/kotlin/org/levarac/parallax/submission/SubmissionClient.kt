@@ -89,7 +89,7 @@ public class SubmissionClient internal constructor(
     ): SubmissionResult {
         val request = SubmissionHttpRequest(
             method = "GET",
-            url = "${observationsEndpoint(configuration)}/${observation.observationDigest.toHex()}/acceptance",
+            url = observationsEndpoint(configuration, "/${observation.observationDigest.toHex()}/acceptance"),
             headers = mapOf("Accept" to ACCEPTANCE_RECEIPT_MEDIA_TYPE),
             timeoutMillis = REQUEST_TIMEOUT_MILLIS,
         )
@@ -221,9 +221,12 @@ public fun createSubmissionClient(): SubmissionClient =
 internal fun createSubmissionClientForTest(transport: SubmissionHttpTransport): SubmissionClient =
     SubmissionClient(transport)
 
-private fun observationsEndpoint(configuration: SubmissionOperatorConfiguration): String {
-    val endpoint = configuration.submissionEndpoint
-    return if (endpoint.endsWith("/v1/observations")) endpoint else "$endpoint/v1/observations"
+private fun observationsEndpoint(configuration: SubmissionOperatorConfiguration, suffix: String = ""): String {
+    val endpoint = configuration.submissionEndpoint.substringBefore('#')
+    val path = endpoint.substringBefore('?')
+    val query = endpoint.substring(path.length)
+    val base = path.trimEnd('/').removeSuffix("/v1/observations")
+    return "$base/v1/observations$suffix$query"
 }
 
 private fun requireResponseContentType(headers: Map<String, String>, expected: String) {

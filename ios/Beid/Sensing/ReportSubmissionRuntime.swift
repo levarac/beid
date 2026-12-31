@@ -1183,7 +1183,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     for record: ReportSubmissionRecord
   ) -> ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionOperatorConfiguration? {
     ExportedKotlinPackages.org.levarac.parallax.submission
-      .createSubmissionOperatorConfigurationWithOperatorId(
+      .restoreSubmissionOperatorConfiguration(
         endpoint: record.endpoint,
         receiptPublicKeyHex: record.receiptPublicKeyHex,
         operatorIdHex: record.operatorIdHex,

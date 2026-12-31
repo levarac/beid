@@ -427,7 +427,7 @@ internal object EventDefinitionCborCodec {
         return Keccak256.digest(eventDomain + registrarWord + operatorWord + nonce + keySetDigest)
     }
 
-    private fun validateSubmissionEndpoint(value: String) {
+    internal fun validateSubmissionEndpoint(value: String) {
         val utf8Length = value.encodeToByteArray().size
         if (utf8Length == 0 || utf8Length > 2_048) {
             fail(DefinitionDecodeError.INVALID_ENDPOINT, "submissionEndpoint must be 1..2048 UTF-8 bytes")
