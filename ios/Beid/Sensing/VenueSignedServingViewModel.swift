@@ -444,8 +444,17 @@ final class VenueSignedServingViewModel: ObservableObject {
     // A view model starts stopped; nothing is on the air until a permit is.
     radio = VenueRadioUpdate(state: .stopped)!
     storedSourceDescription = store.record?.sourceDescription
-    self.broadcasting.onState = { [weak self] update in
-      self?.handleRadioUpdate(update)
+    bindRadioUpdates()
+  }
+
+  private var radioInstallID = UUID()
+
+  /// Each engine retains its own callback, even for a repeat of the same permit.
+  private func bindRadioUpdates() {
+    radioInstallID = UUID()
+    broadcasting.onState = { [weak self, radioInstallID] update in
+      guard let self, self.radioInstallID == radioInstallID else { return }
+      self.handleRadioUpdate(update)
     }
   }
 
@@ -506,18 +515,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       pendingInstallFailure = failure
       return
     }
-    // Only a device that believes it is serving has anything to tear down.
-    // This handler is long-lived and fires outside any request, so a late
-    // failure can also arrive after an explicit stop or onto a blocked
-    // screen; there it must not overwrite a verdict the verifier issued or an
-    // idle state the operator chose.
-    //
-    // The cost of this rule, stated because it is a real one: the port
-    // carries no request id, so a failure belonging to a PREVIOUS permit that
-    // arrives after a newer one installed will tear the newer one down. That
-    // is the over-eager direction, and it is the safe one — it ends in a
-    // visible `.radioRefused` the operator can retry from, never in bytes
-    // left on the air or a screen claiming to serve.
+    // A failure after Stop or a verification refusal cannot replace that status.
     guard case .serving = status else { return }
     guard !isHandlingRadioFailure else { return }
     isHandlingRadioFailure = true
@@ -1163,6 +1161,7 @@ final class VenueSignedServingViewModel: ObservableObject {
   }
 
   private func install(_ permit: VenueServePermit, generation: UUID, now: Int64) {
+    bindRadioUpdates()
     pendingInstallFailure = nil
     isInstalling = true
     defer { isInstalling = false }
