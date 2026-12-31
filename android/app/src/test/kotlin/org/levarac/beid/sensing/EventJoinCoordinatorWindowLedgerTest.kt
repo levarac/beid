@@ -56,6 +56,34 @@ import org.levarac.parallax.observation.prepareMutualSensingObservation
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorWindowLedgerTest {
     @Test
+    fun nextWindowUsesTheJoinedEventAfterTheLedgerBecomesReadable() = runTest {
+        val directory = Files.createTempDirectory("window-ledger").toFile()
+        val ledger = UnsentWindowLedgerStore.defaultFile(directory)
+        check(ledger.mkdirs())
+        val retained = ledger.resolve("retained").apply { writeText("original") }
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val owner = WindowObservationRuntimeOwner()
+        val cryptography = vectorCryptography()
+        val session = coordinator(engine, directory, owner, cryptography, registry)
+        joinPromotedVectorEvent(session, engine, registry)
+        engine.emitDetection(5_999_999L, RPID_ONE, "device-1", REPORTER_RPID)
+        assertEquals("original", retained.readText())
+        assertTrue(session.reportSending == null)
+
+        check(retained.delete())
+        check(ledger.delete())
+        owner.acquire(directory, cryptography, { 1_800_000_000.0 }).recoverAfterRelaunch()
+        engine.emitDetection(6_000_000L, RPID_TWO, "device-2", REPORTER_RPID)
+        runCurrent()
+
+        val draft = WindowObservationDraftStore(WindowObservationDraftStore.defaultFile(directory)).load()
+        assertEquals(6_000_000L, draft?.enin)
+        assertEquals("5d5891b92a9a6597aa2c58586fd2fdf3974f40f732b9a319ec9f3fc4d7ab3195", draft?.eventIdHex)
+        assertEquals("0122222222222222222222222222222222", draft?.observedRpidAt(0))
+    }
+
+    @Test
     fun unreadableLedgerKeepsSendingUnavailableUntilForegroundCanOpenIt() = runTest {
         val directory = Files.createTempDirectory("window-ledger").toFile()
         val ledger = UnsentWindowLedgerStore.defaultFile(directory)

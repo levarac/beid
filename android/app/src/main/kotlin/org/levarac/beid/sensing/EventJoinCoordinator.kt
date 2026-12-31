@@ -958,11 +958,8 @@ class EventJoinCoordinator internal constructor(
             context.eventIdHex, context.definitionValidFromEpochSeconds, context.definitionValidUntilEpochSeconds,
         ).extending(context.eventIdHex, context.definitionValidFromEpochSeconds,
             recordingUntil ?: context.definitionValidUntilEpochSeconds)
-        admission = Admission(period, nowEpochMillis())
-        openWindowStorage()
-        windowObservationRuntime?.beginEvent(context.joinCode)
-        engine.joinAndStart(context)
-        windowObservationRuntime?.updateContext(
+        admission = Admission(
+            period, nowEpochMillis(),
             WindowObservationContext(
                 eventCode = context.joinCode,
                 eventIdHex = context.eventIdHex,
@@ -975,6 +972,8 @@ class EventJoinCoordinator internal constructor(
                 },
             ),
         )
+        openSessionWindows()
+        engine.joinAndStart(context)
         discoveryOnlyScanOwned = false
         startParticipantRelay()
         republishRelayGateState(joinedEventIdHex = context.eventIdHex)
@@ -988,7 +987,15 @@ class EventJoinCoordinator internal constructor(
         reconcileRecordingPeriod(onResume = false)
     }
 
-    private class Admission(var period: RecordingPeriod, joinedAt: Long) {
+    private fun openSessionWindows() {
+        openWindowStorage()
+        val context = admission?.windowContext ?: return
+        windowObservationRuntime?.beginEvent(context.eventCode)
+        windowObservationRuntime?.updateContext(context)
+    }
+
+    private class Admission(var period: RecordingPeriod, joinedAt: Long, val windowContext: WindowObservationContext) {
+        var lastWindowAttempt: Long? = null
         var nextRead = period.nextReadAfterJoin(joinedAt)
         var stopped = false
         /** A Stop that finds the period over leaves the close to the expiry job, which then answers it. */
@@ -1257,6 +1264,14 @@ class EventJoinCoordinator internal constructor(
             previousEninStart != accounting.firstWindowEnin || previousEninEnd != accounting.lastWindowEnin
         if (checkpointChanged) {
             sessionCheckpointWriter?.let { writer -> currentSessionCheckpoint()?.let(writer::schedule) }
+        }
+        if (pendingWindowDirectory != null) {
+            admission?.let { session ->
+                if (session.lastWindowAttempt != enin) {
+                    session.lastWindowAttempt = enin
+                    openSessionWindows()
+                }
+            }
         }
         windowAccumulator?.observe(
             enin = enin,
@@ -1849,8 +1864,7 @@ class EventJoinCoordinator internal constructor(
         sessionCheckpointWriter?.reconcile {
             if (!disposed) reconcileSessionCheckpoints()
         }
-        // A live session needs the context supplied at join.
-        if (admission == null) openWindowStorage()
+        if (pendingWindowDirectory != null) openSessionWindows()
         windowObservationRuntime?.drainPendingSubmissions()
     }
 
