@@ -37,8 +37,12 @@ public fun windowCloseWaitMillis(
     completedAtEpochMillis: Long,
     nowEpochMillis: Long,
 ): Long {
-    val regular = windowEndEpochMillis + WINDOW_CLOSE_GRACE_MILLIS
-    val closesAt =
-        if (completedAtEpochMillis < regular) regular else completedAtEpochMillis + WINDOW_CLOSE_GRACE_MILLIS
+    val closesAt = windowCloseEpochMillis(windowEndEpochMillis, completedAtEpochMillis)
     return (closesAt - nowEpochMillis).coerceIn(0L, WINDOW_CLOSE_LONGEST_WAIT_MILLIS)
+}
+
+/** Preserve the timer's closing time if the app restarts after the window has ended. */
+public fun windowCloseEpochMillis(windowEndEpochMillis: Long, completedAtEpochMillis: Long): Long {
+    val regular = windowEndEpochMillis + WINDOW_CLOSE_GRACE_MILLIS
+    return if (completedAtEpochMillis < regular) regular else completedAtEpochMillis + WINDOW_CLOSE_GRACE_MILLIS
 }

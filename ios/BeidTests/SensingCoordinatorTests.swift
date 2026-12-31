@@ -12,6 +12,7 @@ import os
 func makeIsolatedSensingCoordinator(
   for testCase: XCTestCase,
   sensingCryptography: any SensingCryptography = DeterministicSensingCryptography(),
+  selfProofCheckpointStore: SelfProofCheckpointStore? = nil,
   bindingRecordStore: BindingRecordStore? = nil,
   reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)? = nil,
   participantRelayControl: (any ParticipantRelayControlling)? = nil,
@@ -44,7 +45,7 @@ func makeIsolatedSensingCoordinator(
     selfProofStore: SelfProofStore(
       fileURL: directory.appendingPathComponent("self-proofs.json")
     ),
-    selfProofCheckpointStore: SelfProofCheckpointStore(
+    selfProofCheckpointStore: selfProofCheckpointStore ?? SelfProofCheckpointStore(
       fileURL: directory.appendingPathComponent("self-proof-checkpoint.json")
     ),
     bindingRecordStore: bindingRecordStore ?? BindingRecordStore(
@@ -2337,6 +2338,27 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     XCTAssertEqual(fixture.runtime.captures.count, 1)
     XCTAssertEqual(fixture.runtime.captures.first?.peerRpids, Set(rpids))
     XCTAssertEqual(fixture.runtime.captures.first?.enin, enin)
+  }
+
+  func testOwnerKeyWaitKeepsOneEntryPerWindowAndPeer() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    fixture.crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    let start = fixture.joinedAt.addingTimeInterval(1)
+    let enin = Int(start.timeIntervalSince1970) / 300
+    for index in 0..<40 {
+      fixture.coordinator.receiveRadioDetection(
+        enin: enin, rpid: DetectionFixture.rotatingRpid(device: 91 + index % 2, enin: enin),
+        detectedDisplayId: nil, reporterRpid: nil, rssi: -60,
+        observedAt: start.addingTimeInterval(Double(index))
+      )
+    }
+    let queue = try XCTUnwrap(Mirror(reflecting: fixture.coordinator)
+      .descendant("queuedDetectionsWhileOwnerKeyUnavailable"))
+    XCTAssertEqual(Mirror(reflecting: queue).children.count, 2)
+    fixture.crypto.failure = nil
+    fixture.coordinator.retryOwnerKeyOperation()
+    XCTAssertEqual(fixture.coordinator.firstSightingAt, start)
+    XCTAssertEqual(fixture.coordinator.detectionSpan?.last, start.timeIntervalSince1970 + 39)
   }
 
   func testAdmittedRadioCallbacksCaptureEarlierRpidAndLaterReporterAndDisplayID() async throws {

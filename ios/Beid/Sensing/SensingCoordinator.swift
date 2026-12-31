@@ -263,6 +263,12 @@ final class SensingCoordinator: ObservableObject {
     }
   }
   @Published private(set) var firstUploadNoticeRequested = false
+  @Published var windowSaveFailed = false
+
+  func retryWindowSaves() {
+    // Let SwiftUI dismiss the current alert before a failed retry presents it again.
+    Task { @MainActor [weak self] in self?.reportSubmissionRuntime?.retryWindowSaves() }
+  }
   private var firstUploadNoticeDeferredForSession = false
   var canConfigureReportSending: Bool { reportSubmissionRuntime != nil }
 
@@ -1202,8 +1208,13 @@ final class SensingCoordinator: ObservableObject {
   /// Detections admitted while the first event-found transition is waiting on
   /// an owner key. Kept raw so a successful explicit key retry can run the
   /// normal reducer and persistence path exactly once.
+  private struct WaitingPeer: Hashable {
+    let enin: Int
+    let rpid: String
+  }
+  private var waitingPeerIndices: [WaitingPeer: Int] = [:]
   private var queuedDetectionsWhileOwnerKeyUnavailable:
-    [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?)] = []
+    [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?, span: ClosedRange<Date>?)] = []
   /// Signal-strength samples `handleSignalStrength` deferred while
   /// `isLedgerLoading` was `true`. A separate queue on purpose (beid#652):
   /// RSSI never joins the detection tuple above or reaches `handleDetection`.
@@ -1474,7 +1485,17 @@ final class SensingCoordinator: ObservableObject {
   /// one.
   private var rpidsAwaitingDisplayId: Set<String> = []
   private var currentWindowEnin: Int?
-  private var currentWindowId: UUID?
+  private var currentWindowId: UUID? {
+    didSet {
+      windowCheckpointTimer?.cancel()
+      windowCheckpointTimer = nil
+      windowClosingTime = nil
+      savedFirstPeerChange = false
+    }
+  }
+  private var windowCheckpointTimer: (any ReportSubmissionRetryCancellation)?
+  private var windowClosingTime: TimeInterval?
+  private var savedFirstPeerChange = false
   private var currentWindowObservationReference: String?
   #if DEBUG
   /// Test seam for pre-seeding an already-durable observation artifact so
@@ -2217,6 +2238,9 @@ final class SensingCoordinator: ObservableObject {
       }
     }
     reconcileSigningKeyChangeAcknowledgements()
+    self.reportSubmissionRuntime?.onWindowSaveFailure = { [weak self] failed in
+      self?.windowSaveFailed = failed
+    }
     self.reportSubmissionRuntime?.onFirstUploadNoticeRequired = { [weak self] in
       guard let self, !self.firstUploadNoticeDeferredForSession else { return }
       self.firstUploadNoticeRequested = true
@@ -2611,6 +2635,7 @@ final class SensingCoordinator: ObservableObject {
   }
 
   private func clearOwnerKeyRetryDetections() {
+    waitingPeerIndices.removeAll()
     queuedDetectionsWhileOwnerKeyUnavailable.removeAll(keepingCapacity: false)
     pendingDetectionIdentity = nil
   }
@@ -2657,21 +2682,30 @@ final class SensingCoordinator: ObservableObject {
         eventCode: code, eventIdHex: pendingCanonicalEventIdHex, signingKey: key, owner: previous
       )
     }
-    guard !queuedDetectionsWhileOwnerKeyUnavailable.contains(where: {
-      $0.enin == enin && $0.rpid == rpid
-        && $0.detectedDisplayId == detectedDisplayId
-        && $0.reporterRpid == reporterRpid
-        && $0.observedAt == observedAt
-    }) else {
+    let peer = WaitingPeer(enin: enin, rpid: rpid)
+    if let index = waitingPeerIndices[peer] {
+      var entry = queuedDetectionsWhileOwnerKeyUnavailable[index]
+      if BeidSharedKit.sensing.normalizedDisplayIdOrNull(detectedDisplayId: entry.detectedDisplayId) == nil {
+        entry.detectedDisplayId = detectedDisplayId
+      }
+      entry.reporterRpid = entry.reporterRpid ?? reporterRpid
+      if let observedAt {
+        entry.observedAt = entry.observedAt ?? observedAt
+        let span = entry.span ?? (observedAt...observedAt)
+        entry.span = min(span.lowerBound, observedAt)...max(span.upperBound, observedAt)
+      }
+      queuedDetectionsWhileOwnerKeyUnavailable[index] = entry
       return
     }
+    waitingPeerIndices[peer] = queuedDetectionsWhileOwnerKeyUnavailable.count
     queuedDetectionsWhileOwnerKeyUnavailable.append(
       (
         enin: enin,
         rpid: rpid,
         detectedDisplayId: detectedDisplayId,
         reporterRpid: reporterRpid,
-        observedAt: observedAt
+        observedAt: observedAt,
+        span: observedAt.map { $0...$0 }
       )
     )
   }
@@ -2691,6 +2725,10 @@ final class SensingCoordinator: ObservableObject {
         observedAt: detection.observedAt,
         for: latestSession
       )
+      if let span = detection.span {
+        rememberSighting(at: span.lowerBound)
+        rememberSighting(at: span.upperBound)
+      }
     }
   }
 
@@ -2767,7 +2805,7 @@ final class SensingCoordinator: ObservableObject {
     if currentWindowReporterRpid == nil {
       currentWindowReporterRpid = reporterRpid
     }
-    currentWindowRpids.insert(rpid)
+    let newPeer = currentWindowRpids.insert(rpid).inserted
 
     let deviceCountChanged = recordDeviceIdentity(
       enin: enin, rpid: rpid, detectedDisplayId: detectedDisplayId, observedAt: observedAt
@@ -2784,6 +2822,16 @@ final class SensingCoordinator: ObservableObject {
       // occur later in the same window, after the parent Record is saved.
       if result.confirmedEvent || previousWindow != currentWindowId || selfProofCheckpointStore.isRetryDue {
         checkpointSelfProofStateIfNeeded()
+        // The proof checkpoint cancels the pending peer write. A new timer saves its own first batch.
+        if couldCloseByTimer { checkpointObservationWindow() }
+      } else if !savedFirstPeerChange, (newPeer || deviceCountChanged), selfProofCheckpointStore.lastSaveError == nil {
+        // Save the first change immediately. Later peers share a timer that a
+        // steady stream of detections cannot push back.
+        savedFirstPeerChange = true
+        checkpointSelfProofStateIfNeeded()
+        checkpointObservationWindow()
+      } else if newPeer || deviceCountChanged {
+        scheduleWindowCheckpoint()
       }
       ensureLedgerWindowOpen()
     }
@@ -5804,7 +5852,27 @@ final class SensingCoordinator: ObservableObject {
   private func startWindowCloseTimer(enin: Int) {
     guard let windowId = currentWindowId else { return }
     let windowEnd = (Int64(enin) + 1) * Int64(ClockPreflightController.barnardEngineEninSeconds) * 1_000
-    waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: nearbyDiscoveryClock())
+    let completedAt = nearbyDiscoveryClock()
+    windowClosingTime = Double(BeidSharedKit.report.windowCloseEpochMillis(
+      windowEndEpochMillis: windowEnd, completedAtEpochMillis: completedAt
+    )) / 1_000
+    checkpointObservationWindow()
+    waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: completedAt)
+  }
+
+  private func checkpointObservationWindow() {
+    guard let runtime = reportSubmissionRuntime, let id = currentWindowId,
+          let eventCode = currentSessionEventCode, let enin = currentWindowEnin,
+          let reporter = currentWindowReporterRpid, let commitment = activeCommit,
+          let key = activeEventSigningPublicKey, let closingTime = windowClosingTime else { return }
+    let capture = ReportSubmissionCapture(
+      id: id, eventCode: eventCode, eventIdHex: currentSessionEventIdHex, enin: enin,
+      peerRpids: Array(currentWindowRpids), reporterRpid: reporter,
+      participantCommitment: commitment, eventSigningPublicKey: key, finalizedAt: closingTime
+    )
+    if runtime.checkpointWindow(capture), let proofId = activeProofId {
+      try? reportProofLinkStore?.add(windowId: id, proofId: proofId)
+    }
   }
 
   /// A timer is never cancelled. Every window has its own identifier, so one
@@ -5820,7 +5888,7 @@ final class SensingCoordinator: ObservableObject {
         self.waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: completedAt)
         return
       }
-      if self.selfProofCheckpointStore.lastSaveError != nil {
+      if self.windowCheckpointTimer != nil || self.selfProofCheckpointStore.lastSaveError != nil {
         self.checkpointSelfProofStateIfNeeded()
       }
       self.closeWindow(enin: enin, eventCode: eventCode)
@@ -5893,7 +5961,7 @@ final class SensingCoordinator: ObservableObject {
   /// (so the next detection starts a genuinely new window), but signs and
   /// persists nothing.
   func checkpointOpenWindowForBackgrounding() {
-    if selfProofCheckpointStore.lastSaveError != nil {
+    if windowCheckpointTimer != nil || selfProofCheckpointStore.lastSaveError != nil {
       checkpointSelfProofStateIfNeeded()
     }
     defer { finishArrivalIfDue() }
@@ -6359,9 +6427,22 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  /// Capture the range and summary after confirmation and each real window
-  /// change. Finalization also checkpoints the final state before signing.
+  /// A burst of peers shares one write, even if no more callbacks arrive.
+  private func scheduleWindowCheckpoint() {
+    guard windowCheckpointTimer == nil, let id = currentWindowId else { return }
+    windowCheckpointTimer = windowCloseScheduler.schedule(after: 1) { [weak self] in
+      guard let self, self.currentWindowId == id else { return }
+      self.windowCheckpointTimer = nil
+      self.checkpointObservationWindow()
+      if self.selfProofCheckpointStore.lastSaveError == nil || self.selfProofCheckpointStore.isRetryDue {
+        self.checkpointSelfProofStateIfNeeded()
+      }
+    }
+  }
+
   private func checkpointSelfProofStateIfNeeded(onExplainingAlert: () -> Void = {}) {
+    windowCheckpointTimer?.cancel()
+    windowCheckpointTimer = nil
     guard
       let proofId = activeProofId,
       let eventCode = currentBindingEvent?.id,

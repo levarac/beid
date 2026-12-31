@@ -617,6 +617,37 @@ final class ReportSubmissionStore: ObservableObject {
     )
   }
 
+  /// Independent files keep a damaged window or queue from blocking later saves.
+  /// The same staged writer and directory defaults protect both copies.
+  private var windowDirectory: URL {
+    fileURL.deletingPathExtension().appendingPathExtension("windows")
+  }
+
+  private func windowURL(_ id: UUID) -> URL {
+    windowDirectory.appendingPathComponent(id.uuidString + ".json")
+  }
+
+  func saveWindow(_ capture: ReportSubmissionCapture) throws {
+    try persistEncoded(capture, to: windowURL(capture.id), stagingPrefix: ".window")
+  }
+
+  func removeWindow(id: UUID) {
+    try? FileManager.default.removeItem(at: windowURL(id))
+  }
+
+  func loadWindows() -> [ReportSubmissionCapture] {
+    let files = try? FileManager.default.contentsOfDirectory(
+      at: windowDirectory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
+    )
+    return (files ?? []).compactMap { url in
+      guard url.pathExtension == "json",
+            let data = try? Data(contentsOf: url),
+            let capture = try? JSONDecoder().decode(ReportSubmissionCapture.self, from: data),
+            url.lastPathComponent == capture.id.uuidString + ".json" else { return nil }
+      return capture
+    }
+  }
+
   private func persistPendingCaptures(_ captures: [ReportSubmissionCapture]) throws {
     try persistEncoded(
       captures,
@@ -632,6 +663,10 @@ final class ReportSubmissionStore: ObservableObject {
       stagingPrefix: ".report-submission-exclusions"
     )
   }
+
+  #if DEBUG
+  var beforeWriteForTesting: (() throws -> Void)?
+  #endif
 
   private func persistEncoded<Value: Encodable>(
     _ value: Value,
@@ -652,6 +687,9 @@ final class ReportSubmissionStore: ObservableObject {
         try? FileManager.default.removeItem(at: stagedURL)
       }
     }
+    #if DEBUG
+    try beforeWriteForTesting?()
+    #endif
     try data.write(to: stagedURL)
     let handle = try FileHandle(forWritingTo: stagedURL)
     try handle.synchronize()

@@ -306,6 +306,9 @@ final class ReportSubmissionRetryController {
 @MainActor
 protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
   var hasSendingPermission: Bool { get }
+  var onWindowSaveFailure: ((Bool) -> Void)? { get set }
+  func retryWindowSaves()
+  func checkpointWindow(_ capture: ReportSubmissionCapture) -> Bool
   var onFirstUploadNoticeRequired: (() -> Void)? { get set }
   func continueAfterFirstUploadNotice()
   func allowSendingAtJoin()
@@ -346,6 +349,12 @@ protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
 
 extension WindowReportSubmissionRuntimeProtocol {
   var hasSendingPermission: Bool { true }
+  var onWindowSaveFailure: ((Bool) -> Void)? {
+    get { nil }
+    set {}
+  }
+  func retryWindowSaves() {}
+  func checkpointWindow(_ capture: ReportSubmissionCapture) -> Bool { false }
   var onFirstUploadNoticeRequired: (() -> Void)? {
     get { nil }
     set {}
@@ -482,6 +491,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   private let store: ReportSubmissionStore
   private let client: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionClient
   private let retryController: ReportSubmissionRetryController
+  private let retryScheduler: any ReportSubmissionRetryScheduler
+  private var recoveredWindows: [ReportSubmissionCapture]
+  private var recoveryTimer: (any ReportSubmissionRetryCancellation)?
+  private var unsaved: [UUID: ReportSubmissionCapture] = [:]
+  private var saveTimers: [UUID: any ReportSubmissionRetryCancellation] = [:]
+  var onWindowSaveFailure: ((Bool) -> Void)?
   /// The phone's date and time: the signed closing time, and the time of a
   /// question about the definition of a window.
   private let wallClock: () -> Date
@@ -550,6 +565,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     }
     self.client = client
     self.wallClock = wallClock
+    self.retryScheduler = retryScheduler
+    self.recoveredWindows = store.loadWindows()
     self.retryController = ReportSubmissionRetryController(scheduler: retryScheduler, now: now, jitter: retryJitter)
     self.allowInsecureLoopbackForTests = allowInsecureLoopbackForTests
     self.hasViewedFirstUploadNotice = hasViewedFirstUploadNotice
@@ -650,7 +667,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
 
     // A closing is repeated when only its legacy signature was missing. The
     // window keeps its first capture, with the time at which it closed.
-    guard !store.hasClosedWindow(id: id) else {
+    guard unsaved[id] == nil, !store.hasClosedWindow(id: id) else {
       submitPendingOnNaturalTrigger()
       return
     }
@@ -669,14 +686,81 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       eventSigningPublicKey: eventSigningPublicKey,
       finalizedAt: wallClock().timeIntervalSince1970
     )
+    activeSessionCaptureIds.insert(id)
+    if saveCapture(capture) { submitPendingOnNaturalTrigger() }
+  }
+
+  func checkpointWindow(_ capture: ReportSubmissionCapture) -> Bool {
+    guard !retryController.isStopped, unsaved[capture.id] == nil,
+          !store.hasClosedWindow(id: capture.id) else { return false }
     do {
-      try store.addPendingCapture(capture)
+      try store.saveWindow(capture)
+      return true
     } catch {
-      Self.log.error("Unable to persist raw close-window capture: \(String(describing: error), privacy: .public)")
-      return
+      Self.log.error("Unable to save the open observation window")
+      return false
     }
-    activeSessionCaptureIds.insert(capture.id)
-    submitPendingOnNaturalTrigger()
+  }
+
+  /// Only files present at launch belong here. Live windows still have their
+  /// own timers and can close earlier on rotation, background or stop.
+  private func recoverWindows() {
+    guard !recoveredWindows.isEmpty else { return }
+    let now = wallClock().timeIntervalSince1970
+    recoveryTimer?.cancel()
+    recoveryTimer = nil
+    let windows = recoveredWindows
+    recoveredWindows.removeAll()
+    for capture in windows {
+      if store.hasClosedWindow(id: capture.id) {
+        store.removeWindow(id: capture.id)
+      } else if capture.finalizedAt <= now {
+        _ = saveCapture(capture)
+      } else {
+        recoveredWindows.append(capture)
+      }
+    }
+    if let next = recoveredWindows.map(\.finalizedAt).min() {
+      recoveryTimer = retryScheduler.schedule(after: min(30, next - now)) { [weak self] in
+        self?.submitPending()
+      }
+    }
+  }
+
+  /// Freeze the inputs at the first close. Each window has its own retry
+  /// budget, so an older failure cannot block a newer window.
+  private func saveCapture(_ capture: ReportSubmissionCapture, retries: Int = 3) -> Bool {
+    let id = capture.id
+    do {
+      if !store.hasClosedWindow(id: id) { try store.addPendingCapture(capture) }
+      store.removeWindow(id: id)
+      if unsaved.removeValue(forKey: id) != nil, unsaved.isEmpty { onWindowSaveFailure?(false) }
+      return true
+    } catch {
+      if unsaved.updateValue(capture, forKey: id) == nil {
+        // Preserve the actual close time and last batch if only the queue failed.
+        try? store.saveWindow(capture)
+        onWindowSaveFailure?(true)
+      }
+      if retries > 0 {
+        saveTimers[id] = retryScheduler.schedule(after: 10) { [weak self] in
+          guard let self, !self.retryController.isStopped, self.unsaved[id] != nil else { return }
+          self.saveTimers[id] = nil
+          if self.saveCapture(capture, retries: retries - 1) { self.submitPending() }
+        }
+      }
+      return false
+    }
+  }
+
+  func retryWindowSaves() {
+    guard !retryController.isStopped else { return }
+    for capture in unsaved.values {
+      saveTimers.removeValue(forKey: capture.id)?.cancel()
+      _ = saveCapture(capture)
+    }
+    if !unsaved.isEmpty { onWindowSaveFailure?(true) }
+    submitPending()
   }
 
   private func processPendingCapture(_ capture: ReportSubmissionCapture) {
@@ -1000,11 +1084,16 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   }
 
   func submitPendingOnNaturalTrigger() {
+    guard !retryController.isStopped else { return }
+    for capture in unsaved.values where saveTimers[capture.id] == nil {
+      _ = saveCapture(capture, retries: 0)
+    }
     submitPending(allowEarlyProbe: true)
   }
 
   private func submitPending(allowEarlyProbe: Bool) {
     guard !retryController.isStopped else { return }
+    recoverWindows()
     for capture in store.pendingCaptures {
       processPendingCapture(capture)
     }
@@ -1039,6 +1128,22 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         Self.log.error("Skipped a persisted submission with mismatched queue digest")
         continue
       }
+      guard let signed = ExportedKotlinPackages.org.levarac.parallax.submission
+        .storedObservationDefinition(stored: stored),
+        signed.eventDefinitionDigestHex == record.eventDefinitionDigestHex?.lowercased() else { continue }
+      // Older records can lack both bounds. Leave their decision to the operator.
+      let canPost: Bool
+      if let start = record.validFrom, let end = record.validUntil {
+        canPost = BeidSharedKit.report.knownDefinitionCoversWindow(
+          observedAt: signed.observedAtEpochSeconds, validFrom: start, validUntil: end
+        )
+      } else {
+        canPost = true
+      }
+      if !canPost && record.submissionState != .submitting {
+        _ = persistTerminalFailure(for: record, code: "invalid_configuration")
+        continue
+      }
       guard let configuration = makeConfiguration(for: record) else {
         Self.log.error("Skipped a persisted submission with invalid queue metadata")
         continue
@@ -1054,7 +1159,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         lookupReceipt(
           for: record,
           stored: stored,
-          configuration: configuration
+          configuration: configuration,
+          canPost: canPost
         )
       } else {
         beginPost(
@@ -1072,6 +1178,9 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   func stop() {
     guard !retryController.isStopped else { return }
     retryController.stop()
+    recoveryTimer?.cancel()
+    for timer in saveTimers.values { timer.cancel() }
+    saveTimers.removeAll()
     client.close()
     inFlight.removeAll()
     definitionQueue.removeAll()
@@ -1112,7 +1221,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   private func lookupReceipt(
     for record: ReportSubmissionRecord,
     stored: ExportedKotlinPackages.org.levarac.parallax.submission.StoredObservationV1,
-    configuration: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionOperatorConfiguration
+    configuration: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionOperatorConfiguration,
+    canPost: Bool
   ) {
     client.lookupReceipt(observation: stored, configuration: configuration) { [weak self] result in
       Task { @MainActor [weak self] in
@@ -1122,6 +1232,13 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         } else if result.errorCode == "receipt_not_found" {
           // A durable SUBMITTING state means a POST may have reached the
           // operator. Only an explicit missing receipt permits the POST.
+          guard canPost else {
+            self.inFlight.remove(record.id)
+            if self.persistTerminalFailure(for: record, code: "invalid_configuration") {
+              self.submitPending()
+            }
+            return
+          }
           // Permission may have changed while the lookup was in flight.
           // Keep SUBMITTING so a later grant checks for a receipt again.
           guard self.hasSendingPermission else {
@@ -1235,17 +1352,19 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       shouldDrain = true
       return
     }
+    shouldDrain = persistTerminalFailure(for: record, code: result.errorCode ?? "submission_failed")
+  }
+
+  private func persistTerminalFailure(for record: ReportSubmissionRecord, code: String) -> Bool {
     do {
-      _ = try store.markTerminalFailure(
-        for: record.id,
-        code: result.errorCode ?? "submission_failed"
-      )
+      try store.markTerminalFailure(for: record.id, code: code)
       failedAttempts.removeValue(forKey: record.id)
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
-      shouldDrain = true
+      return true
     } catch {
       Self.log.error("Unable to persist terminal submission failure: \(String(describing: error), privacy: .public)")
       retrySubmission(for: record)
+      return false
     }
   }
 

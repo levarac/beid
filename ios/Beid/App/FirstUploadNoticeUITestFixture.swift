@@ -51,11 +51,14 @@ final class FirstUploadNoticeUITestFixture {
     let publicKey = "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
     let eventId = String(repeating: "11", count: 32)
     let definitionDigest = String(repeating: "22", count: 32)
+    // The signed samples use observation time 1_774_487_000 and receipt times 1 and 2.
+    let validFrom: Int64 = 0
+    let validUntil: Int64 = 4_102_444_800
     guard let stored = ExportedKotlinPackages.org.levarac.parallax.submission
       .restoreStoredObservation(signedBytesHex: signed),
       let configuration = ExportedKotlinPackages.org.levarac.parallax.submission.createSubmissionOperatorConfiguration(
         endpoint: endpoint, receiptPublicKeyHex: publicKey, eventIdHex: eventId,
-        eventDefinitionDigestHex: definitionDigest, validFrom: nil, validUntil: nil,
+        eventDefinitionDigestHex: definitionDigest, validFrom: validFrom, validUntil: validUntil,
         allowInsecureLoopbackForTests: true
       )
     else { throw CocoaError(.fileReadCorruptFile) }
@@ -109,7 +112,7 @@ final class FirstUploadNoticeUITestFixture {
     self.defaults = defaults
     record = ReportSubmissionRecord(
       id: id, eventCode: "BEID936-FIXTURE", endpoint: endpoint, receiptPublicKeyHex: publicKey,
-      eventIdHex: eventId, eventDefinitionDigestHex: definitionDigest, validFrom: nil, validUntil: nil,
+      eventIdHex: eventId, eventDefinitionDigestHex: definitionDigest, validFrom: validFrom, validUntil: validUntil,
       signedObservationHex: signed,
       observationDigestHex: fixtureHex(stored.observationDigest.toByteArray()),
       operatorIdHex: fixtureHex(configuration.operatorId.toByteArray()),
