@@ -125,24 +125,31 @@ final class SensingCryptographyTests: XCTestCase {
     let event = EventSession(id: "OWNER-FAIL-BINDING", name: "Binding failure", venue: nil)
     coordinator.runDemoSequence(demoEvent: event, stepDelayNanos: 0)
     await coordinator.waitForDemoSequenceToFinish()
+    let walletPair = BarnardCoreSigning.deriveOwnerKeyPair(accountSecret: [UInt8](repeating: 0x32, count: 32))
+    let address = try XCTUnwrap(BarnardCoreSigning.ethereumAddress(publicKeyCompressed: walletPair.publicKeyCompressed))
+    let walletAddress = "0x" + address.map { String(format: "%02x", $0) }.joined()
     guard let messageHex = coordinator.beginBinding(
-      walletAddress: "0x0000000000000000000000000000000000000001",
+      walletAddress: walletAddress,
       chainId: "eip155:1"
     ) else {
       return XCTFail("expected a binding message")
     }
-    let walletPair = BarnardCoreSigning.deriveOwnerKeyPair(accountSecret: [UInt8](repeating: 0x32, count: 32))
     let walletSignature = Self.signEip191(messageHex: messageHex, privateKey: walletPair.privateKey)
     let walletSignatureHex = "0x" + walletSignature.map { String(format: "%02x", $0) }.joined()
+    XCTAssertNil(coordinator.ownerKeyOperationFailure)
     crypto.walletAcknowledgementError = OwnerKeyOperationError.randomFailed(-42)
 
     XCTAssertEqual(
       coordinator.completeBinding(
-        walletAddress: "0x0000000000000000000000000000000000000001",
+        walletAddress: walletAddress,
         walletSignatureHex: walletSignatureHex
       ),
       .notVerified
     )
+    XCTAssertTrue(crypto.calls.contains(.signWalletAcknowledgement(
+      walletAddress: Data(address), walletSignature: Data(walletSignature)
+    )))
+    XCTAssertEqual(coordinator.ownerKeyOperationFailure, .unavailable)
     XCTAssertTrue(BindingRecordStore(fileURL: directory.appendingPathComponent("binding-records.json")).records.isEmpty)
   }
 
