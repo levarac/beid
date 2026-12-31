@@ -3807,6 +3807,8 @@ final class SensingCoordinator: ObservableObject {
       guard !settlePeriodAndCheckExpiry() else { finishExpiredRecording(); return }
       pendingDetections.withLock { $0.acceptsDetections = true }
       radioContext = context
+      // Bluetooth can go off while the join waits for the registry.
+      if bluetoothState == .poweredOff { isRadioPaused = true }
       engine.joinAndStart(context)
       // Not at `.sensing`, which begins before the permissions and the registry read.
       arrival.join(at: sensingPresentationNow(Date()))

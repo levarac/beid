@@ -1211,8 +1211,9 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       return
     }
     // Keep the same receipt probe when another record takes the retry slot.
+    // A record that may not be posted never gets here.
     if lookupFirst {
-      lookupReceipt(for: record, stored: stored, configuration: configuration)
+      lookupReceipt(for: record, stored: stored, configuration: configuration, canPost: true)
     } else {
       post(for: record, stored: stored, configuration: configuration)
     }

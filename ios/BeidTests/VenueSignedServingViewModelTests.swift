@@ -871,6 +871,18 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     XCTAssertFalse(viewModel.isInterrupted)
   }
 
+  func testWaitingForTheFirstAnnouncementShowsWhyAndWhen() throws {
+    let screen = try SharedOwnershipSource("Beid/Views/VenueSignedServingView.swift")
+    let problem = try screen.declaration("var statusProblem:")
+    XCTAssertTrue(problem.contains(
+      "case .blocked(let rejection) where rejection.reason == .notStarted: " +
+        #"return (title: "This event has not started yet.", message: message(for: rejection))"#
+    ))
+    let message = try screen.declaration("func message(for rejection: VenueServingRejection)")
+    XCTAssertTrue(message.contains("venue.broadcast.starts-at"))
+    XCTAssertTrue(message.contains("venue.broadcast.continues-at"))
+  }
+
   func testRecheckTimerUsesTheSharedWait() throws {
     let source = try SharedOwnershipSource("Beid/Sensing/VenueSignedServingViewModel.swift")
     let timer = try source.declaration("func scheduleRecheckIfNeeded(")
