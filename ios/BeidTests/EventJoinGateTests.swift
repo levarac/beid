@@ -129,7 +129,7 @@ final class EventJoinGateTests: XCTestCase {
     }
   }
 
-  func testManualJoinLogsPendingReadAndFailureWithoutRawErrorOrCode() async {
+  func testManualJoinLogsPendingReadAndFailureWithoutRawErrorOrCode() async throws {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted
     let registry = FakeEventJoinRegistry()
@@ -142,12 +142,13 @@ final class EventJoinGateTests: XCTestCase {
     coordinator.useDemoEventMode = false
     coordinator.joinEvent("private-join-code", canonicalEventIdHex: canonicalEventIdHex)
     coordinator.startSensing()
-    await settle()
-    XCTAssertTrue(registry.isHoldingRead)
+    let readStarted = try await SubmissionTestWait.until { registry.isHoldingRead }
+    XCTAssertTrue(readStarted)
     XCTAssertEqual(lines, expectedDiagnostics([diagnostic("registry_resolution", "started")]))
 
     registry.answerHeldReadAsFailure()
-    await settle()
+    let finished = try await SubmissionTestWait.until { coordinator.joinRefusal != nil }
+    XCTAssertTrue(finished)
     XCTAssertEqual(coordinator.joinRefusal, .registryReadFailed)
     XCTAssertEqual(lines, expectedDiagnostics([
       diagnostic("registry_resolution", "started"),
@@ -156,7 +157,7 @@ final class EventJoinGateTests: XCTestCase {
     ]))
   }
 
-  func testSuccessfulManualRegistryReadAndAdmissionAreBothLogged() async {
+  func testSuccessfulManualRegistryReadAndAdmissionAreBothLogged() async throws {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted
     let registry = FakeEventJoinRegistry()
@@ -169,8 +170,8 @@ final class EventJoinGateTests: XCTestCase {
     coordinator.useDemoEventMode = false
     coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
     coordinator.startSensing()
-    await settle()
-    XCTAssertTrue(engine.didJoin)
+    let finished = try await SubmissionTestWait.until { engine.didJoin }
+    XCTAssertTrue(finished)
     XCTAssertEqual(lines, expectedDiagnostics([
       diagnostic("registry_resolution", "started"),
       diagnostic("registry_resolution", "success"),
@@ -329,7 +330,7 @@ final class EventJoinGateTests: XCTestCase {
   }
 
   /// Mirrors Android's `joinEventStartsNeitherJoinNorSensingWhileTheRegistryLookupIsPending`.
-  func testStartSensingStartsNeitherJoinNorSensingWhileTheRegistryReadIsPending() async {
+  func testStartSensingStartsNeitherJoinNorSensingWhileTheRegistryReadIsPending() async throws {
     let engine = RecordingEventJoinControl()
     engine.permissionOutcome = .granted
     let registry = FakeEventJoinRegistry()
@@ -338,7 +339,8 @@ final class EventJoinGateTests: XCTestCase {
     coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
 
     coordinator.startSensing()
-    await settle()
+    let readStarted = try await SubmissionTestWait.until { registry.isHoldingRead }
+    XCTAssertTrue(readStarted)
 
     XCTAssertEqual(registry.requestedEventIdHexes, [canonicalEventIdHex])
     XCTAssertTrue(registry.isHoldingRead, "the read must still be outstanding for this to be the pending case")
