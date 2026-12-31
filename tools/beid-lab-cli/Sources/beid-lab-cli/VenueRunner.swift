@@ -133,7 +133,12 @@ final class VenueRunner {
   }
 
   func finishOnTimeout() {
+    let blocker = LabBluetooth.blocker()
     stopRadio()
+    guard started, blocker == nil else {
+      finish(.bluetoothUnavailable, .unavailable, blocker ?? "advertising did not start", [:])
+      return
+    }
     finish(.ok, .ok, "served for \(Int(options.timeoutSeconds))s", [:])
   }
 

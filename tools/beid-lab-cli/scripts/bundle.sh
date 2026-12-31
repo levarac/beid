@@ -34,6 +34,9 @@ BUNDLE_ID="org.levarac.beid.lab-cli"
 CONFIGURATION="${CONFIGURATION:-release}"
 BUILD_DIR="${BUILD_DIR:-$TOOL_DIR/.build}"
 APP_DIR="${APP_DIR:-$TOOL_DIR/build}"
+if [[ "$APP_DIR" != /* ]]; then
+  APP_DIR="$PWD/$APP_DIR"
+fi
 APP="$APP_DIR/BeidLabCli.app"
 
 cd "$TOOL_DIR"
