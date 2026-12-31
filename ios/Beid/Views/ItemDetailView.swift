@@ -462,10 +462,66 @@ private struct RecordSessionRoutes: View {
 
   private func sessionMarker(for session: Proof) -> String? {
     guard proofStore.hasPersistedProof(withId: session.id) else { return String(localized: "Not saved") }
-    guard case .success(let reports) = ReportProofLinkPresentation.readReports(
+    guard let reports = RecordReports(
       for: session, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
     ) else { return nil }
-    return RecordSendingLadderPresentation.stoppedReportMarker(records: reports.map(\.record))
+    return RecordReports.marker(for: [reports])
+  }
+}
+
+/// A window can have a session link before it has a signed report. Keep
+/// these windows separate so they never change report ordinals or totals.
+struct RecordReports {
+  let reports: [LinkedReport]
+  private let unsentEnins: Set<Int>?
+  var unsentWindowCount: Int? { unsentEnins?.count }
+  let finalWindowCount: Int
+
+  @MainActor
+  init?(
+    for proof: Proof, submissionStore: ReportSubmissionStore,
+    linkStore: ReportProofLinkStore, proofStore: ProofStore
+  ) {
+    guard case .success(let linked) = ReportProofLinkPresentation.readReports(
+      for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
+    ), case .success(let windowIds) = linkStore.windowIds(forProofId: proof.id) else { return nil }
+    reports = linked
+    // Signed reports remain readable even when the number of pending intervals is unknown.
+    guard submissionStore.hasReadablePendingCaptures else {
+      unsentEnins = nil
+      finalWindowCount = 0
+      return
+    }
+    let pending = submissionStore.pendingCaptures.filter { capture in
+      windowIds.contains(capture.id) &&
+        EventGrouping.sameEvent(proof.eventCode, capture.eventCode) &&
+        submissionStore.record(id: capture.id) == nil
+    }
+    // A background checkpoint can split one interval into several captures.
+    let unsent = Set(pending.filter { $0.definitionUnavailableCode != nil }.map(\.enin))
+    let retryable = pending.filter { $0.definitionIsFinal != true }.map(\.enin)
+    unsentEnins = unsent
+    finalWindowCount = unsent.subtracting(retryable).count
+  }
+
+  static func marker(for sessions: [Self]) -> String? {
+    let stopped = RecordSendingLadderPresentation.stoppedReportMarker(
+      records: sessions.flatMap(\.reports).map(\.record)
+    )
+    let intervals = sessions.compactMap(\.unsentEnins)
+    guard intervals.count == sessions.count else { return stopped }
+    let count = Set(intervals.joined()).count
+    let markers = [stopped, unsentWindowMarker(count)].compactMap { $0 }
+    return markers.isEmpty ? nil : markers.joined(separator: "\n")
+  }
+
+  static func unsentWindowMarker(_ count: Int) -> String? {
+    guard count > 0 else { return nil }
+    return String(
+      localized: "record.unsentWindows.marker",
+      defaultValue: "\(count) intervals not sent",
+      comment: "Record list and receipt status for windows that closed outside the event's time."
+    )
   }
 }
 
@@ -485,6 +541,8 @@ struct RecordSendingLadderPresentation {
   let localStatus: String?
   let deliveryStatus: String?
   let additionalDeliveryStatuses: [String]
+  let showsDeliveryPlaceholder: Bool
+  let receiptPlaceholder: String
 
   static var noReceiptStatus: String { String(localized: "No receipt yet") }
 
@@ -518,6 +576,7 @@ struct RecordSendingLadderPresentation {
 
   init(
     hasSelfProof: Bool, records: [ReportSubmissionRecord]?, isStored: Bool = true,
+    unsentWindowCount: Int? = 0, finalWindowCount: Int = 0,
     signingDidNotComplete: Bool = false, hasSendingPermission: Bool = true
   ) {
     if !isStored {
@@ -529,9 +588,11 @@ struct RecordSendingLadderPresentation {
     } else {
       localStatus = String(localized: "Kept on this device, not signed")
     }
+    showsDeliveryPlaceholder = records?.isEmpty == true && unsentWindowCount == 0
+    receiptPlaceholder = unsentWindowCount.flatMap(RecordReports.unsentWindowMarker) ?? Self.noReceiptStatus
     let records = records ?? []
     let received = records.filter { !$0.isTerminal && $0.submissionState == .accepted && $0.isReceiptStored }
-    let allReceived = !records.isEmpty && received.count == records.count
+    let allReceived = unsentWindowCount == 0 && !records.isEmpty && received.count == records.count
     let deliveryTitle: String
     if allReceived, let origin = received.first.flatMap({ submissionOperatorOrigin($0.endpoint) }),
        received.allSatisfy({ submissionOperatorOrigin($0.endpoint) == origin }) {
@@ -543,13 +604,30 @@ struct RecordSendingLadderPresentation {
     } else {
       deliveryTitle = String(localized: "DELIVERY TO EVENT OPERATOR")
     }
-    let waitingForPermission = !hasSendingPermission && records.contains(where: \.isPendingSubmission)
-      ? String(localized: "Waiting for permission to send") : nil
-    let stoppedCount = Self.stoppedReportCount(records: records) ?? 0
-    let reportCount = Set(records.map(\.id)).count
-    let stoppedStatus = stoppedCount > 0 ? Self.stoppedReportDetail(count: stoppedCount, total: reportCount) : nil
-    deliveryStatus = waitingForPermission ?? stoppedStatus
-    additionalDeliveryStatuses = waitingForPermission == nil ? [] : [stoppedStatus].compactMap { $0 }
+    var statuses: [String] = []
+    if !hasSendingPermission && records.contains(where: \.isPendingSubmission) {
+      statuses.append(String(localized: "Waiting for permission to send"))
+    }
+    if let stoppedCount = Self.stoppedReportCount(records: records), stoppedCount > 0 {
+      statuses.append(Self.stoppedReportDetail(count: stoppedCount, total: Set(records.map(\.id)).count))
+    }
+    if finalWindowCount > 0 {
+      statuses.append(String(
+        localized: "record.unsentWindows.detail",
+        defaultValue: "\(finalWindowCount) intervals can't be sent, because they ended outside the event's time. They are kept on this device.",
+        comment: "Delivery message for saved observation windows that closed outside the event's time."
+      ))
+    }
+    if let unsentWindowCount, unsentWindowCount > finalWindowCount {
+      let waitingCount = unsentWindowCount - finalWindowCount
+      statuses.append(String(
+        localized: "record.unsentWindows.waiting",
+        defaultValue: "\(waitingCount) intervals are waiting for the event definition.",
+        comment: "Delivery status for intervals that may still be sent once the event definition is available."
+      ))
+    }
+    deliveryStatus = statuses.first
+    additionalDeliveryStatuses = Array(statuses.dropFirst())
     rungs = [
       Rung(number: 1, title: isStored ? String(localized: "ON THIS DEVICE") : String(localized: "Not saved"), reached: isStored),
       Rung(number: 2, title: deliveryTitle, reached: allReceived),
@@ -567,18 +645,19 @@ private struct RecordEvidenceLadder: View {
   @ObservedObject var proofStore: ProofStore
   @ObservedObject var linkStore: ReportProofLinkStore
 
-  private var reports: [LinkedReport]? {
-    try? ReportProofLinkPresentation.readReports(
-      for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
-    ).get()
-  }
-
   var body: some View {
-    let reports = reports
+    let session = RecordReports(
+      for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
+    )
+    let reports: [LinkedReport]? = session.flatMap { session in
+      session.reports.isEmpty && session.unsentWindowCount == nil ? nil : session.reports
+    }
     let presentation = RecordSendingLadderPresentation(
       hasSelfProof: hasSelfProof,
       records: reports?.map(\.record),
       isStored: proofStore.hasPersistedProof(withId: proof.id),
+      unsentWindowCount: session?.unsentWindowCount,
+      finalWindowCount: session?.finalWindowCount ?? 0,
       signingDidNotComplete: proofStore.proof(withId: proof.id)?.selfProofDiscardedForKeyChange
         ?? proof.selfProofDiscardedForKeyChange,
       hasSendingPermission: sensing.hasReportSendingPermission
@@ -605,7 +684,7 @@ private struct RecordEvidenceLadder: View {
                 Text(verbatim: status).beidTextStyle(DS.Font.Library.body13)
               }
             }
-            rungDetails(rung.number, localStatus: presentation.localStatus, reports: reports)
+            rungDetails(rung.number, presentation: presentation, reports: reports)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -631,9 +710,9 @@ private struct RecordEvidenceLadder: View {
     .foregroundStyle(DS.Color.textPrimary)
   }
 
-  @ViewBuilder private func rungDetails(_ number: Int, localStatus: String?, reports: [LinkedReport]?) -> some View {
+  @ViewBuilder private func rungDetails(_ number: Int, presentation: RecordSendingLadderPresentation, reports: [LinkedReport]?) -> some View {
     if number == 1 {
-      if let localStatus {
+      if let localStatus = presentation.localStatus {
         Text(verbatim: localStatus).beidTextStyle(DS.Font.Library.body13)
       }
     } else if number == 4 {
@@ -667,8 +746,8 @@ private struct RecordEvidenceLadder: View {
         .accessibilityIdentifier("record.ladder.\(number).report.\(record.id.uuidString)")
       }
     } else if number == 3, reports != nil {
-      BeidEmptyState(text: Text(verbatim: RecordSendingLadderPresentation.noReceiptStatus))
-    } else {
+      BeidEmptyState(text: Text(verbatim: presentation.receiptPlaceholder))
+    } else if reports == nil || presentation.showsDeliveryPlaceholder {
       BeidEmptyState(
         "NOT YET AVAILABLE",
         description: reports == nil ? "REPORT STATUS UNAVAILABLE" : nil
