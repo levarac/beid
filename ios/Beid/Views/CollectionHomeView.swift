@@ -204,7 +204,7 @@ private struct NowHomeView: View {
                 savedSummary(saved)
               } else if isIdle && coordinator.homeDiscoveryHeldAfterStop {
                 stoppedWithoutRecordSummary
-              } else if isIdle && sensing.isAdvertising {
+              } else if (isIdle && sensing.isAdvertising) || sensing.isRadioPaused {
                 continuingSummary
               } else if !isIdle {
                 joiningSummary
@@ -531,12 +531,13 @@ private struct NowHomeView: View {
   }
 
   private var continuingSummary: some View {
-    VStack(alignment: .leading, spacing: DS.Space.l) {
-      stateHeading(coordinator.homeBluetoothIsOff ? "Sensing paused." : "Sensing.")
+    let paused = coordinator.homeBluetoothIsOff || sensing.isRadioPaused
+    return VStack(alignment: .leading, spacing: DS.Space.l) {
+      stateHeading(paused ? "Sensing paused." : "Sensing.")
       if coordinator.homeBluetoothIsOff { bluetoothWarning }
       BeidLiveSessionPanel {
         VStack(alignment: .leading, spacing: DS.Space.m) {
-          if coordinator.homeBluetoothIsOff {
+          if paused {
             HStack {
               Image(systemName: "circle.fill")
                 .foregroundStyle(DS.Color.textSecondaryOnInk)
@@ -554,7 +555,7 @@ private struct NowHomeView: View {
         }
       }
       .accessibilityIdentifier("home.live-panel")
-      if !coordinator.homeBluetoothIsOff {
+      if !paused {
         instructionTile(title: "now.keep-open.title", body: "Nearby devices can keep observing each other.")
       }
     }
@@ -825,6 +826,7 @@ private struct NowHomeView: View {
   }
 
   private var isRecordingPaused: Bool {
+    if sensing.isRadioPaused { return true }
     if case .recording = sensing.phase { return coordinator.homeBluetoothIsOff }
     return false
   }

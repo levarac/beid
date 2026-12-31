@@ -56,6 +56,12 @@ final class KeychainSensingEngine: EventJoinControlling, ParticipantRelayControl
     engine?.joinAndStart(context)
   }
 
+  func resumeAutomaticOperation(
+    for context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+  ) {
+    engine?.resumeAutomaticOperation(for: context)
+  }
+
   func leaveJoinedEvent() { engine?.leaveJoinedEvent() }
   func stopAutomaticOperation() { engine?.stopAutomaticOperation() }
   func currentJoinedEventCode() -> String? { engine?.currentJoinedEventCode() }

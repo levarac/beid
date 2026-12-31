@@ -378,8 +378,7 @@ private final class SavedVenueFlowFixture: VenueBundleVerifying, VenueSignedCont
     eventIdHex: String(repeating: "a", count: 64), definitionSequence: 1,
     bundleDigestHex: String(repeating: "b", count: 64)
   )
-  var onState: ((VenueRadioUpdate, UUID?) -> Void)?
-  private var installID: UUID?
+  var onState: ((VenueRadioUpdate) -> Void)?
   private var registryIsReachable = true
   /// The refresh that follows Start finds a pack that cannot be saved.
   private let refreshIsNotSaved = ProcessInfo.processInfo.arguments.contains("-beid-venue-refresh-not-saved")
@@ -391,9 +390,7 @@ private final class SavedVenueFlowFixture: VenueBundleVerifying, VenueSignedCont
       _ = notify_register_dispatch("org.levarac.beid.ui-test.venue.\(name)", &token, .main) { [weak self] _ in
         MainActor.assumeIsolated {
           switch name {
-          case "radio-off":
-            guard let self, let id = self.installID else { return }
-            self.onState?(VenueRadioUpdate(state: .failed, failure: .bluetoothUnavailable)!, id)
+          case "radio-off": self?.onState?(VenueRadioUpdate(state: .failed, failure: .bluetoothUnavailable)!)
           case "registry-off": self?.registryIsReachable = false
           default: self?.registryIsReachable = true
           }
@@ -454,23 +451,21 @@ private final class SavedVenueFlowFixture: VenueBundleVerifying, VenueSignedCont
     ))
   }
 
-  func installAndStart(_ permit: VenueServePermit, installID: UUID) throws {
-    self.installID = installID
+  func installAndStart(_ permit: VenueServePermit) throws {
     let arguments = ProcessInfo.processInfo.arguments
     if arguments.contains("-beid-venue-radio-waiting") {
-      onState?(VenueRadioUpdate(state: .waitingForBluetooth)!, installID)
+      onState?(VenueRadioUpdate(state: .waitingForBluetooth)!)
       return
     }
     if arguments.contains("-beid-venue-radio-failed") {
-      onState?(VenueRadioUpdate(state: .failed, failure: .advertiseFailed)!, installID)
+      onState?(VenueRadioUpdate(state: .failed, failure: .advertiseFailed)!)
       return
     }
-    onState?(VenueRadioUpdate(state: .advertisingRequested)!, installID)
+    onState?(VenueRadioUpdate(state: .advertisingRequested)!)
   }
 
   func clearAndStop() {
-    onState?(VenueRadioUpdate(state: .stopped)!, installID)
-    installID = nil
+    onState?(VenueRadioUpdate(state: .stopped)!)
   }
 
   func acquire(bundleSource: URL, handoffSource: URL) async throws -> VenuePublicArtifact {

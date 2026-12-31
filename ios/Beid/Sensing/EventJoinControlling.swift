@@ -94,6 +94,10 @@ protocol EventJoinControlling: AnyObject {
     _ context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
   )
 
+  func resumeAutomaticOperation(
+    for context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+  )
+
   /// Clears the joined event. Named apart from Barnard's `leaveEvent()` for
   /// the self-call reason above.
   func leaveJoinedEvent()
@@ -181,6 +185,14 @@ extension BarnardEngine: EventJoinControlling {
     _ context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
   ) {
     joinEvent(context.joinCode)
+    startAuto()
+  }
+
+  func resumeAutomaticOperation(
+    for context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+  ) {
+    let permission = getPermissionStatus()
+    guard permission.canScan, permission.canAdvertise, getCurrentEventCode() == context.joinCode else { return }
     startAuto()
   }
 

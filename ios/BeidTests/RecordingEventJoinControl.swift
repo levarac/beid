@@ -146,6 +146,21 @@ final class RecordingEventJoinControl: EventJoinControlling, @unchecked Sendable
     currentEventCode = context.joinCode
   }
 
+  private(set) var resumedCodes: [String] = []
+  var onResume: (() -> Void)?
+
+  func resumeAutomaticOperation(
+    for context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+  ) {
+    resumedCodes.append(context.joinCode)
+    onResume?()
+  }
+
+  func emitAdvertisingFailure() {
+    onEvent?(.error(BarnardErrorEvent(code: "advertise_failed", message: "failed", recoverable: true)))
+    emitState(isScanning: true)
+  }
+
   func leaveJoinedEvent() {
     leaveJoinedEventCallCount += 1
     currentEventCode = nil

@@ -538,12 +538,12 @@ private struct FirstSensingHintKey: EnvironmentKey {
 }
 
 enum SensingPause: Equatable {
-  case poweredOff, denied
+  case poweredOff, denied, recovering
 
   var title: LocalizedStringResource {
     switch self {
     case .poweredOff: "BLUETOOTH OFF · SENSING PAUSED"
-    case .denied: "SENSING PAUSED"
+    case .denied, .recovering: "SENSING PAUSED"
     }
   }
 }

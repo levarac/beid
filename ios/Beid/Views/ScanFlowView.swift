@@ -105,7 +105,8 @@ struct ScanFlowView: View {
   /// Initial denial has its own screen. A later denial is not a power-off.
   private var pause: SensingPause? {
     if coordinator.homeBluetoothIsOff { return .poweredOff }
-    return bluetooth.state == .denied ? .denied : nil
+    if bluetooth.state == .denied { return .denied }
+    return sensing.isRadioPaused ? .recovering : nil
   }
 
   private var showsArrival: Bool {
@@ -221,6 +222,7 @@ struct ScanFlowView: View {
     #if DEBUG
     if sensing.sensingScreenshotFixture == .cantJoin { return "Can't join" }
     #endif
+    if pause != nil { return "SENSING PAUSED" }
     return "Sensing"
   }
 

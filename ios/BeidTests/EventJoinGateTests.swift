@@ -953,3 +953,157 @@ final class JoinDiagnosticReleaseExclusionTests: XCTestCase {
   }
 }
 #endif
+
+@MainActor
+final class SensingRadioRecoveryTests: XCTestCase {
+  private let engine = RecordingEventJoinControl()
+  private let monitor = BluetoothMonitor(makeCentralManager: { _ in nil })
+  private let registry = FakeEventJoinRegistry()
+  private var now: Int64 = 1_800_000_000
+  private var app: AppCoordinator!
+  private var sensing: SensingCoordinator { app.sensingCoordinator }
+
+  private func join() async throws {
+    let id = "0x" + String(repeating: "a", count: 64)
+    engine.permissionOutcome = .granted
+    registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(eventIdHex: id, nowEpochSeconds: now))
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, participantRelayControl: RecordingParticipantRelayControl(),
+      eventJoinControl: engine, eventJoinRegistry: registry,
+      nearbyDiscoveryClock: { [weak self] in (self?.now ?? 0) * 1_000 }
+    )
+    coordinator.useDemoEventMode = false
+    monitor.receiveAuthorizationState(.granted)
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: "SensingRadioRecoveryTests.\(UUID().uuidString)"))
+    app = AppCoordinator(sensingCoordinator: coordinator, registryClient: nil, userDefaults: defaults,
+                         bluetoothMonitor: monitor)
+    XCTAssertTrue(coordinator.joinEvent("sample-event", canonicalEventIdHex: id))
+    coordinator.startSensing()
+    try await waitUntil { self.engine.didJoin }
+    engine.emitState(isScanning: true, isAdvertising: true)
+    try await waitUntil { self.sensing.isScanning && self.sensing.isAdvertising }
+    XCTAssertTrue(sensing.showsArrival)
+  }
+
+  private func waitUntil(_ ready: () -> Bool) async throws {
+    for _ in 0..<200 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertTrue(ready())
+  }
+
+  private func interrupt(_ state: BluetoothAuthorizationState = .poweredOff) async throws {
+    monitor.receiveAuthorizationState(state)
+    engine.emitState(isScanning: false)
+    try await waitUntil { !self.sensing.isScanning && !self.sensing.isAdvertising }
+    XCTAssertFalse(sensing.showsArrival)
+  }
+
+  func testPowerReturnsAwayFromDetailsWithoutAnotherJoin() async throws {
+    try await join()
+    app.selectedHomeTab = .records
+    XCTAssertFalse(app.scanPresented)
+    try await interrupt()
+    monitor.receiveAuthorizationState(.granted)
+    monitor.receiveAuthorizationState(.granted)
+    try await waitUntil { !self.engine.resumedCodes.isEmpty }
+    engine.emitState(isScanning: true)
+    try await waitUntil { self.sensing.isScanning }
+    XCTAssertFalse(sensing.showsArrival)
+    engine.emitState(isScanning: true, isAdvertising: true)
+    try await waitUntil { self.sensing.showsArrival }
+    try await Task.sleep(for: .milliseconds(650))
+    XCTAssertEqual(engine.resumedCodes, [String(repeating: "a", count: 64)])
+    XCTAssertEqual(engine.joinedCodes, [String(repeating: "a", count: 64)])
+    XCTAssertEqual(registry.requestedEventIdHexes.count, 1)
+    XCTAssertEqual(engine.startDiscoveryScanCallCount, 0)
+  }
+
+  func testHealthyStateBeforeRetryPreventsADuplicateStart() async throws {
+    try await join()
+    try await interrupt()
+    monitor.receiveAuthorizationState(.granted)
+    engine.emitState(isScanning: true, isAdvertising: true)
+    try await waitUntil { self.sensing.showsArrival }
+    try await Task.sleep(for: .milliseconds(350))
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+  }
+
+  func testResetWaitsForPowerThenRestarts() async throws {
+    try await join()
+    try await interrupt(.notDetermined)
+    try await Task.sleep(for: .milliseconds(350))
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    monitor.receiveAuthorizationState(.granted)
+    try await waitUntil { self.engine.resumedCodes.count == 1 }
+  }
+
+  func testRadioLossAfterPowerNotificationAlsoRestarts() async throws {
+    try await join()
+    monitor.receiveAuthorizationState(.granted)
+    engine.emitState(isScanning: false, isAdvertising: true)
+    try await waitUntil { self.engine.resumedCodes.count == 1 }
+    XCTAssertFalse(sensing.showsArrival)
+  }
+
+  func testPermissionDenialCancelsPendingRestart() async throws {
+    try await join()
+    try await interrupt()
+    monitor.receiveAuthorizationState(.granted)
+    monitor.receiveAuthorizationState(.denied)
+    try await Task.sleep(for: .milliseconds(650))
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    XCTAssertFalse(sensing.showsArrival)
+  }
+
+  func testStopCancelsRemainingAttempts() async throws {
+    try await join()
+    try await interrupt()
+    monitor.receiveAuthorizationState(.granted)
+    try await waitUntil { self.engine.resumedCodes.count == 1 }
+    app.requestScanClose()
+    engine.emitState(isScanning: false)
+    monitor.receiveAuthorizationState(.poweredOff)
+    monitor.receiveAuthorizationState(.granted)
+    try await Task.sleep(for: .milliseconds(650))
+    XCTAssertEqual(engine.resumedCodes.count, 1)
+    XCTAssertNil(engine.currentEventCode)
+  }
+
+  func testLeavingCancelsPendingRestart() async throws {
+    try await join()
+    try await interrupt()
+    monitor.receiveAuthorizationState(.granted)
+    sensing.leaveEvent()
+    try await Task.sleep(for: .milliseconds(650))
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    XCTAssertNil(engine.currentEventCode)
+  }
+
+  func testExpiryBeforeRetryStopsTheSession() async throws {
+    try await join()
+    try await interrupt()
+    monitor.receiveAuthorizationState(.granted)
+    now += 86_401
+    try await waitUntil { self.sensing.phase == .idle }
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+  }
+
+  func testAdvertisingFailuresExhaustThreeAttemptsDespiteStartReports() async throws {
+    try await join()
+    engine.onResume = { [weak engine] in
+      engine?.emitState(isScanning: true, isAdvertising: true)
+      engine?.emitAdvertisingFailure()
+    }
+    try await interrupt()
+    monitor.receiveAuthorizationState(.granted)
+    try await waitUntil { self.engine.resumedCodes.count == 3 }
+    try await Task.sleep(for: .milliseconds(650))
+    monitor.receiveAuthorizationState(.granted)
+    engine.emitAdvertisingFailure()
+    try await Task.sleep(for: .milliseconds(650))
+    XCTAssertEqual(engine.resumedCodes.count, 3)
+    XCTAssertFalse(sensing.showsArrival)
+  }
+}

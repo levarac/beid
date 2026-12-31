@@ -444,9 +444,8 @@ final class VenueSignedServingViewModel: ObservableObject {
     // A view model starts stopped; nothing is on the air until a permit is.
     radio = VenueRadioUpdate(state: .stopped)!
     storedSourceDescription = store.record?.sourceDescription
-    self.broadcasting.onState = { [weak self] update, installID in
-      guard let self, installID == self.activeInstallID else { return }
-      self.handleRadioUpdate(update)
+    self.broadcasting.onState = { [weak self] update in
+      self?.handleRadioUpdate(update)
     }
   }
 
@@ -459,8 +458,6 @@ final class VenueSignedServingViewModel: ObservableObject {
   /// Suppresses callbacks caused by our own clear. A `.stopped` update from
   /// the SDK while serving is otherwise an external loss of the radio.
   private var isClearingRadio = false
-
-  private var activeInstallID: UUID?
 
   /// True only for the duration of `installAndStart`.
   ///
@@ -514,6 +511,13 @@ final class VenueSignedServingViewModel: ObservableObject {
     // failure can also arrive after an explicit stop or onto a blocked
     // screen; there it must not overwrite a verdict the verifier issued or an
     // idle state the operator chose.
+    //
+    // The cost of this rule, stated because it is a real one: the port
+    // carries no request id, so a failure belonging to a PREVIOUS permit that
+    // arrives after a newer one installed will tear the newer one down. That
+    // is the over-eager direction, and it is the safe one — it ends in a
+    // visible `.radioRefused` the operator can retry from, never in bytes
+    // left on the air or a screen claiming to serve.
     guard case .serving = status else { return }
     guard !isHandlingRadioFailure else { return }
     isHandlingRadioFailure = true
@@ -1162,10 +1166,8 @@ final class VenueSignedServingViewModel: ObservableObject {
     pendingInstallFailure = nil
     isInstalling = true
     defer { isInstalling = false }
-    let installID = UUID()
-    activeInstallID = installID
     do {
-      try broadcasting.installAndStart(permit, installID: installID)
+      try broadcasting.installAndStart(permit)
     } catch {
       // Clear AGAIN. A rejected install retains the PREVIOUS container, so
       // without this the last event's signed bytes would stay live under a
@@ -1378,7 +1380,6 @@ final class VenueSignedServingViewModel: ObservableObject {
   private func clearRadio() {
     isClearingRadio = true
     broadcasting.clearAndStop()
-    activeInstallID = nil
     isClearingRadio = false
     servingPermitIdentity = nil
   }
