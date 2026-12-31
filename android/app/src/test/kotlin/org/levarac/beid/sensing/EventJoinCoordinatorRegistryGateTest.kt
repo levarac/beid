@@ -1,13 +1,18 @@
 package org.levarac.beid.sensing
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.shared.event.EventJoinFailureReason
+import org.levarac.beid.ui.screens.EventJoinViewModel
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -37,6 +42,43 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorRegistryGateTest {
+    @Test
+    fun correctedCodeWithdrawsTheLookupBeforeAskingToSend() = runTest {
+        val engine = FakeEventJoinEngine()
+        val answers = mutableMapOf<String, (String?, String?) -> Unit>()
+        val registry = object : EventJoinRegistry by PeriodRegistry(64_800L) {
+            override fun resolveEventId(code: String, completion: (String?, String?) -> Unit) {
+                answers[code] = completion
+            }
+        }
+        val session = coordinator(engine, registry, nowEpochMillis = { 64_300_000L })
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val model = EventJoinViewModel(object : EventJoinSession by session {
+                override val reportSending = ReportSending(newTempRecordFile("sending"), enabled = true)
+            })
+            session.joinEvent("first-event")
+            runCurrent()
+            model.onEventCodeChanged("second-event")
+            model.submit()
+            assertTrue(model.uiState.value.asksToSendBeforeJoin)
+            answers.getValue("first-event")("ab".repeat(32), null)
+            runCurrent()
+            assertEquals(0, engine.joinEventCalls)
+            assertEquals(EventJoinUiState.Idle, session.state.value)
+            assertNull(session.scanStopResult.value)
+            assertEquals(listOf("first-event"), answers.keys.toList())
+
+            model.answerBeforeJoin(allows = true)
+            runCurrent()
+            answers.getValue("second-event")("ab".repeat(32), null)
+            runCurrent()
+            assertEquals(1, engine.joinEventCalls)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test
     fun correctedCodeSupersedesAnOutstandingLookup() = runTest {
         val engine = FakeEventJoinEngine()

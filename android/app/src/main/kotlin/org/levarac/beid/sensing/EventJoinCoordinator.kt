@@ -642,6 +642,12 @@ class EventJoinCoordinator internal constructor(
         republishRelayGateState(joinedEventIdHex = null)
     }
 
+    override fun withdrawJoinLookup() {
+        if (disposed || _state.value != EventJoinUiState.VerifyingRegistry) return
+        joinVerificationOwner = null
+        endSession(EventJoinUiState.Idle)
+    }
+
     /**
      * Manual event-code join. Asks for permission first and only then reads
      * the registry, because a device that may not scan or advertise cannot
