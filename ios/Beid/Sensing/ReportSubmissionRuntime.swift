@@ -982,6 +982,13 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         Self.log.error("Skipped a persisted submission with mismatched queue digest")
         continue
       }
+      guard let signed = ExportedKotlinPackages.org.levarac.parallax.submission
+        .storedObservationDefinition(stored: stored),
+        signed.eventDefinitionDigestHex == record.eventDefinitionDigestHex?.lowercased(),
+        let start = record.validFrom, let end = record.validUntil,
+        BeidSharedKit.report.knownDefinitionCoversWindow(
+          observedAt: signed.observedAtEpochSeconds, validFrom: start, validUntil: end
+        ) else { continue }
       guard let configuration = makeConfiguration(for: record) else {
         Self.log.error("Skipped a persisted submission with invalid queue metadata")
         continue

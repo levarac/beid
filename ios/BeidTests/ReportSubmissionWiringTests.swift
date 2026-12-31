@@ -861,6 +861,27 @@ private final class DefinitionPhone {
 /// beid#1120: a window is signed with the definition in force when it closed.
 @MainActor
 final class WindowDefinitionTests: XCTestCase {
+  func testStoredSignatureMustFallInsideItsDefinitionBeforeRequestingUpload() async throws {
+    let phone = try DefinitionPhone(for: self)
+    let period = try DefinitionPeriod(1)
+    phone.registry.periods = [period]
+    phone.closeWindow(at: windowStart + 330)
+    try await phone.settle()
+    let original = try Data(contentsOf: phone.fileURL)
+    let records = try XCTUnwrap(JSONSerialization.jsonObject(with: original) as? [[String: Any]])
+    for lowerBound in [period.validUntil, nil, period.validFrom] {
+      var edited = records
+      edited[0]["validFrom"] = lowerBound
+      try JSONSerialization.data(withJSONObject: edited).write(to: phone.fileURL)
+      try phone.restart()
+      var notices = 0
+      phone.runtime.onFirstUploadNoticeRequired = { notices += 1 }
+      phone.runtime.submitPending()
+      XCTAssertEqual(notices, lowerBound == period.validFrom ? 1 : 0)
+      XCTAssertEqual(phone.store.pendingRecords.count, 1)
+    }
+  }
+
   func testEachWindowIsSignedWithTheDefinitionOfThePeriodInWhichItClosed() async throws {
     let periods = try [DefinitionPeriod(1), DefinitionPeriod(2), DefinitionPeriod(3)]
     let phone = try DefinitionPhone(for: self)

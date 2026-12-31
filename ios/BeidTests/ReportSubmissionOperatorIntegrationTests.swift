@@ -1503,7 +1503,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
       }
       return ReportSubmissionRecord(
         id: id, eventCode: eventCode, endpoint: endpoint.absoluteString, receiptPublicKeyHex: receiptKeyHex,
-        eventIdHex: eventIdHex, eventDefinitionDigestHex: definitionDigestHex, validFrom: nil, validUntil: nil,
+        eventIdHex: eventIdHex, eventDefinitionDigestHex: definitionDigestHex, validFrom: 0, validUntil: 4_102_444_800,
         signedObservationHex: observation.signedHex,
         observationDigestHex: observation.digestHex,
         operatorIdHex: Data(bytesFromKotlinByteArray: configuration.operatorId.toByteArray()).hexString,
