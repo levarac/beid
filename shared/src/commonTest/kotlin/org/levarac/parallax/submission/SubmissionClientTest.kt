@@ -181,6 +181,22 @@ class SubmissionClientTest {
     }
 
     @Test
+    fun aRequestTimeoutDoesNotStopSubmissionOrReceiptLookup() = runTest {
+        val client = createSubmissionClientForTest(
+            FakeSubmissionTransport(SubmissionHttpResponse(408, ByteArray(0))),
+        )
+        val stored = storedObservation()
+        val configuration = operatorConfiguration()
+        val post = client.submitAndAwait(stored, configuration)
+        val lookup = client.lookupReceiptAndAwait(stored, configuration)
+
+        for (result in listOf(post, lookup)) {
+            assertEquals(408, result.statusCode)
+            assertEquals("RETRY", failedSubmissionDisposition(result.isRetryable, result.statusCode, result.errorCode).name)
+        }
+    }
+
+    @Test
     fun anIdempotentResubmissionUsesTheSameStoredBytes() = runTest {
         val transport = FakeSubmissionTransport(
             SubmissionHttpResponse(201, ACCEPTANCE_RECEIPT_HEX.hexToBytes()),

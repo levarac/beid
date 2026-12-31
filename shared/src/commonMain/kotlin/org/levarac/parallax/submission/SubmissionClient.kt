@@ -165,7 +165,8 @@ public class SubmissionClient internal constructor(
                 else -> failure(
                     statusCode = response.statusCode,
                     code = SubmissionErrorCode.HTTP_ERROR,
-                    retryable = false,
+                    // A request timeout does not reject the observation.
+                    retryable = response.statusCode == 408,
                     message = "operator returned HTTP ${response.statusCode}",
                 )
             }
