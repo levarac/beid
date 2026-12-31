@@ -1549,6 +1549,19 @@ final class SensingStopFlowTests: XCTestCase {
   }
 }
 
+private func stopArtifacts(in directory: URL) throws -> [String: Data] {
+  var artifacts: [String: Data] = [:]
+  let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey])
+  for file in files {
+    if try file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+      artifacts.merge(try stopArtifacts(in: file)) { _, new in new }
+    } else {
+      artifacts[file.path] = try Data(contentsOf: file)
+    }
+  }
+  return artifacts
+}
+
 /// Existing native protocol only: the tests run the real STOP boundary and
 /// publish an earlier notice synchronously from its existing submitPending call.
 @MainActor

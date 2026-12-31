@@ -382,12 +382,10 @@ private struct ContainmentSession {
   let reports: [WindowReport]
   let selfProofs: [SelfProofRecord]
   let submissionCaptures: [SubmissionCapture]
+  let checkpointBeforeReset: Data
 
   var windowReportsURL: URL { directory.appendingPathComponent("window-reports.json") }
   var selfProofsURL: URL { directory.appendingPathComponent("self-proofs.json") }
-  var selfProofCheckpointURL: URL {
-    directory.appendingPathComponent("self-proof-checkpoint.json")
-  }
   var bindingRecordsURL: URL { directory.appendingPathComponent("binding-records.json") }
   var sessionAggregateSnapshotsURL: URL {
     directory.appendingPathComponent("session-aggregate-snapshots.json")
@@ -558,6 +556,8 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       measuredBeforeReset[node.displayId] = coordinator.signalStrength(forNodeId: node.displayId)
     }
     let phaseBeforeReset = coordinator.phase
+    let id = try XCTUnwrap(coordinator.currentProofID)
+    let checkpoint = try Data(contentsOf: directory.appendingPathComponent("self-proof-checkpoint.sessions/\(id).json"))
 
     coordinator.reset()
 
@@ -579,7 +579,8 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       signedPayloads: signedPayloads,
       reports: windowReportStore.reports,
       selfProofs: selfProofStore.records,
-      submissionCaptures: submissionSpy.captures
+      submissionCaptures: submissionSpy.captures,
+      checkpointBeforeReset: checkpoint
     )
   }
 
@@ -893,15 +894,12 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       assertNoSignalStrengthKey(in: keys, artifact: name)
     }
 
-    // The self-proof checkpoint is deliberately NOT required to exist:
-    // `finalizeSelfProofIfNeeded()` clears it once the real record is
-    // written. It is still searched when present, because a crash-gap
-    // checkpoint is as much a durable record as anything else here.
-    if FileManager.default.fileExists(atPath: session.selfProofCheckpointURL.path),
-       let data = try? Data(contentsOf: session.selfProofCheckpointURL),
-       let text = String(data: data, encoding: .utf8) {
-      assertNoProbeText(in: text, artifact: "self-proof-checkpoint.json", session: session)
-    }
+    // Finalization removes the file. Inspect the bytes captured just before reset.
+    let checkpoint = try XCTUnwrap(String(data: session.checkpointBeforeReset, encoding: .utf8))
+    XCTAssertTrue(checkpoint.contains(session.eventCode))
+    assertNoProbeText(in: checkpoint, artifact: "session checkpoint", session: session)
+    let decoded = try JSONSerialization.jsonObject(with: session.checkpointBeforeReset)
+    assertNoSignalStrengthKey(in: allJSONKeys(in: decoded), artifact: "session checkpoint")
   }
 
   // MARK: - 3. Behavioural containment — the signature input
