@@ -1475,6 +1475,7 @@ final class SensingCoordinatorTests: XCTestCase {
         eventDisplayName: "Community night",
         eventCodeHashHex: nearbyVectorHashHex,
         rawContainerHex: "03000004",
+        relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
         agreesWithRegistry: false,
         additionalNamesOmitted: false,
         additionalEventsOmitted: additionalEventsOmitted,
@@ -1544,6 +1545,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: hash,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_000
     )
@@ -1592,6 +1594,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: canonicalHashBytes,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       verifiedEventIdHex: "0x\(eventIdHex)",
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_800_000_000_000
@@ -1626,7 +1629,9 @@ final class SensingCoordinatorTests: XCTestCase {
     defer { coordinator.reset() }
     coordinator.handleEventInfoEnvelopeV2(
       peripheralId: "target", eventDisplayName: "Beacon", eventCodeHash: hash,
-      rawContainer: Self.envelopeContainer, verifiedEventIdHex: "0x\(eventId)",
+      rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+      verifiedEventIdHex: "0x\(eventId)",
       registryAgreement: { _ in true }
     )
     await Task.yield()
@@ -1648,6 +1653,7 @@ final class SensingCoordinatorTests: XCTestCase {
     coordinator.handleEventInfoEnvelopeV2(
       peripheralId: "target", eventDisplayName: "Beacon", eventCodeHash: hash,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       registryAgreement: { _ in
         agreementCalls += 1
         return true
@@ -1685,6 +1691,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: hash,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_001
     )
@@ -1722,6 +1729,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: hash,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_001
     )
@@ -1751,6 +1759,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: Data([0, 1, 2, 3, 4, 5, 6, 7]),
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_000
     )
@@ -1814,6 +1823,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: Data([0, 1, 2, 3, 4, 5, 6, 7]),
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       verifiedEventIdHex: "0x\(Self.eventIdHex)",
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_001
@@ -1916,6 +1926,7 @@ final class SensingCoordinatorTests: XCTestCase {
       peripheralId: "private-peripheral-rpid", eventDisplayName: "private-name",
       eventCodeHash: Data([0, 1, 2, 3, 4, 5, 6, 7]),
       rawContainer: Data("private-container".utf8),
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       verifiedEventIdHex: String(repeating: "ab", count: 32) + "\nforged_log_line",
       registryAgreement: { _ in true }, observedAtEpochMillis: 1_000
     )
@@ -1953,6 +1964,38 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertTrue(registry.requestedEventIdHexes.isEmpty)
   }
 
+  func testExpiredRelayStartsAnotherCandidatesDueRegistryRetryBeforeTheTimerFires() async throws {
+    var now: Int64 = 150_000
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .readFails(errorCode: nil)
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinRegistry: registry, nearbyDiscoveryClock: { now },
+      joinDiagnosticLog: { lines.append($0) }
+    )
+    defer { coordinator.reset() }
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "silent", eventDisplayName: "Example event",
+      eventCodeHash: Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc]),
+      rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+      verifiedEventIdHex: "0x" + String(repeating: "01", count: 32),
+      registryAgreement: { _ in true }
+    )
+    try await waitForRegistryResolution(attempt: 1, diagnostics: { lines })
+    XCTAssertEqual(coordinator.nearbyEventCandidates.nextRegistryRetryAtEpochMillis, 155_000)
+
+    now = 155_000
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "relay", eventDisplayName: "Expired event",
+      eventCodeHash: Data(repeating: 2, count: 8), rawContainer: Data([4]),
+      relayHopCount: 1, relayExpiresAtEnin: 5, eninSeconds: 30,
+      registryAgreement: { _ in true }
+    )
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 1)
+    XCTAssertEqual(lines.filter { $0.contains("stage=registry_resolution outcome=started attempt=2 ") }.count, 1)
+  }
+
   func testRetryDueAtAnEninBoundaryStartsAtThatBoundaryAndRemainsUnverified() async throws {
     let boundary: Int64 = 1_800_000_000_000
     var now = boundary - 5_000
@@ -1968,6 +2011,7 @@ final class SensingCoordinatorTests: XCTestCase {
       peripheralId: "boundary-source", eventDisplayName: "Example event",
       eventCodeHash: Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc]),
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       verifiedEventIdHex: "0x" + String(repeating: "01", count: 32),
       registryAgreement: { _ in true }
     )
@@ -2005,7 +2049,9 @@ final class SensingCoordinatorTests: XCTestCase {
     coordinator.handleEventInfoEnvelopeV2(
       peripheralId: "expired-source", eventDisplayName: "Example event",
       eventCodeHash: Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc]),
-      rawContainer: Self.envelopeContainer, verifiedEventIdHex: eventId,
+      rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+      verifiedEventIdHex: eventId,
       registryAgreement: { _ in true }
     )
     XCTAssertTrue(registry.isHoldingRead)
@@ -2043,6 +2089,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: eventCodeHash,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       verifiedEventIdHex: "0x\(eventIdHex)",
       registryAgreement: { _ in true },
       observedAtEpochMillis: nowEpochMillis
