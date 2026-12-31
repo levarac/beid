@@ -757,10 +757,10 @@ private struct NowHomeView: View {
       let drawing = FirstRingsView(picture: picture)
         .aspectRatio(1, contentMode: .fit)
         .frame(maxWidth: DS.Size.liveSessionRadarField)
-      if horizontalSizeClass == .compact && !dynamicTypeSize.isAccessibilitySize {
-        // Use the viewport between the bars. Reserve both actions and their
-        // gaps, then give the drawing up to a third of the remaining height.
-        // On very short screens keep a legible thumbnail and allow scrolling.
+      if !dynamicTypeSize.isAccessibilitySize {
+        // Use the viewport between the bars even in a wide window. Reserve
+        // both actions and their gaps, then give the drawing up to a third
+        // of the remaining height. Keep a legible thumbnail on short screens.
         drawing.containerRelativeFrame(.vertical) { height, _ in
           let actions = 2 * DS.Size.primaryButtonMinHeight + 3 * DS.Space.l
           let side = max(DS.Size.recordsGridSigil, (height - actions) / 3)
