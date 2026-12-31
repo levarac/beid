@@ -44,7 +44,9 @@ class ProductArchiveTest(unittest.TestCase):
             self.assertTrue((destination / "Build/Products/Beid-link").is_symlink())
             self.assertTrue((destination / "Build/Products/Beid-link").stat().st_mode & 0o111)
             settings = plistlib.loads(run.read_bytes())
-            self.assertTrue(settings["TestHostPath"].startswith(str(destination)))
+            executable = destination / "Build/Products/Debug-iphonesimulator/Beid.app/Beid"
+            self.assertEqual(settings["TestHostPath"], str(executable))
+            self.assertTrue(executable.stat().st_mode & 0o111)
             self.assertTrue(settings["TestBundlePath"].startswith("__TESTROOT__/"))
             for field in ("xcode", "sdk", "arch"):
                 with self.subTest(field=field), self.assertRaises(ValueError):
