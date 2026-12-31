@@ -283,6 +283,7 @@ private struct SubmissionCapture {
   let peerRpids: Set<String>
   let reporterRpid: String?
   let participantCommitment: Data?
+  let eventSigningPublicKey: Data?
 
   /// Every argument rendered into one searchable text blob, with the field
   /// names included so the key search can see them too.
@@ -294,6 +295,7 @@ private struct SubmissionCapture {
       "enin=\(enin)",
       "peerRpids=\(peerRpids.sorted().joined(separator: ","))",
       "reporterRpid=\(reporterRpid ?? "-")",
+      "eventSigningPublicKey=\(eventSigningPublicKey.map { $0.map { String(format: "%02x", $0) }.joined() } ?? "-")",
       "participantCommitment=\(participantCommitment.map { $0.map { String(format: "%02x", $0) }.joined() } ?? "-")"
     ].joined(separator: "\n")
   }
@@ -302,6 +304,7 @@ private struct SubmissionCapture {
   /// rather than as text is still reachable by a byte search.
   var searchableBytes: Data {
     var data = Data(searchableText.utf8)
+    if let eventSigningPublicKey { data.append(eventSigningPublicKey) }
     if let participantCommitment {
       data.append(participantCommitment)
     }
@@ -332,7 +335,8 @@ private final class SignalStrengthContainmentSubmissionSpy: WindowReportSubmissi
         enin: enin,
         peerRpids: peerRpids,
         reporterRpid: reporterRpid,
-        participantCommitment: participantCommitment
+        participantCommitment: participantCommitment,
+        eventSigningPublicKey: eventSigningPublicKey
       )
     )
   }
@@ -1054,6 +1058,7 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
     )
 
     for (index, capture) in session.submissionCaptures.enumerated() {
+      XCTAssertEqual(capture.eventSigningPublicKey, Data([0x02] + [UInt8](repeating: 0x33, count: 32)))
       XCTAssertEqual(
         capture.eventCode,
         session.eventCode,
