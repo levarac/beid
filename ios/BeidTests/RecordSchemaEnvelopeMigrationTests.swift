@@ -239,6 +239,27 @@ final class RecordSchemaEnvelopeMigrationTests: XCTestCase {
     )
     XCTAssertTrue(store.proofs.isEmpty)
 
+    let proof = Proof(eventName: "New session", date: Date(), peersVerified: 1, eventCode: "NEWEVENT")
+    XCTAssertFalse(store.add(proof))
+    let ids = EventGrouping.homeGroups(from: store.proofs, activeEventCode: nil).flatMap { $0.map(\.id) }
+    XCTAssertEqual(ids, [proof.id])
+    XCTAssertFalse(store.hasPersistedProof(withId: proof.id))
+    XCTAssertThrowsError(try ReportProofLinkPresentation.readReports(
+      for: proof, submissionStore: ReportSubmissionStore(fileURL: directory.appendingPathComponent("reports.json")),
+      linkStore: ReportProofLinkStore(fileURL: directory.appendingPathComponent("links.json")), proofStore: store
+    ).get())
+    for wide in [false, true] {
+      for grouping in [RecordsOpening.Grouping.allRecords, .byEvent] {
+        var opening = RecordsOpening()
+        opening.open(grouping == .byEvent ? .event(proof.id) : .record(proof.id))
+        let selection = opening.item(
+          in: ids, grouping: grouping, showsDetailBesideList: wide,
+          isStored: { store.hasPersistedProof(withId: $0) }
+        )
+        XCTAssertEqual(selection?.proof(in: store), proof)
+      }
+    }
+
     // The file on disk must be untouched -- still the schemaVersion:999
     // envelope, not rewritten or removed.
     XCTAssertEqual(try Data(contentsOf: fileURL), futureVersionFixture)

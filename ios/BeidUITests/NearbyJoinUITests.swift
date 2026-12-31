@@ -769,6 +769,50 @@ final class NowNavigationUITests: XCTestCase {
     XCTAssertFalse(app.textFields["Event code"].exists)
   }
 
+  func testRejoinSurvivesOpeningASessionButNotGoingBackToRecords() {
+    launchHome([
+      "-beid-home-frame-04", "-beid-now-capture-sealed", "-beid-code-entry-progress-fixture",
+      "-firstUploadNotice.continued.v1_1", "NO"
+    ])
+    app.openRecordsByEvent()
+    let event = app.buttons["home.past-event.DEVCON-BANGKOK"]
+    let receipt = app.buttons["fixture.code.succeed"]
+    func waitForLookup(_ value: String) {
+      let updated = expectation(for: NSPredicate(format: "label == %@", value), evaluatedWith: receipt)
+      wait(for: [updated], timeout: UITestWait.timeout)
+    }
+    func rejoin() {
+      event.scrollToHittable(in: app, within: app.scrollViews["records.events"])
+      event.tap()
+      app.buttons["event-detail.rejoin"].assertHittable()
+      app.buttons["event-detail.rejoin"].tap()
+      app.buttons["firstUpload.close"].assertHittable()
+      app.buttons["firstUpload.close"].tap()
+    }
+
+    rejoin()
+    waitForLookup("submissions=1 resumed=0")
+    app.returnToRecords()
+    event.assertHittable()
+    receipt.tap()
+    waitForLookup("submissions=1 resumed=1")
+    XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
+    event.assertHittable()
+
+    rejoin()
+    waitForLookup("submissions=2 resumed=1")
+    let session = app.buttons["event-detail.observation.1"]
+    session.scrollToHittable(
+      in: app, within: app.scrollViews.containing(.staticText, identifier: "event-detail.heading").firstMatch)
+    session.tap()
+    let title = app.staticTexts["observation-detail.title"]
+    title.assertExists()
+    app.popRecordsDetail(leaving: title)
+    session.assertHittable()
+    receipt.tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+  }
+
   func testRecordsGridHasOneAttendancePerEventAndKeepsSessions() {
     launchHome(["-beid-home-frame-04"])
     app.tabButton("Records").tap()
