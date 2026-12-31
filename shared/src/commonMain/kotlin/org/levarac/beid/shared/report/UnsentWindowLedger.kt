@@ -282,7 +282,14 @@ public fun reconcileUnsentWindowLedgerAfterRelaunch(
     if (ledger.state.windows.none { it.closedRevision == null } && orphanIds.isEmpty()) {
         return ledger.unchanged()
     }
+    if (ledger.state.nextWindowSequence > Long.MAX_VALUE - orphanIds.size) {
+        return ledger.failure("ledger_capacity_exceeded")
+    }
+    val nextWindowSequence = ledger.state.nextWindowSequence + orphanIds.size
+    // A single recovery can allocate several sequences. The snapshot revision
+    // must cover the highest one, including sequences of discarded windows.
     val revision = ledger.state.revision.incrementRevisionOrNull()
+        ?.coerceAtLeast(nextWindowSequence - 1L)
         ?: return ledger.failure("ledger_capacity_exceeded")
 
     val matchedWindows = ledger.state.windows.mapNotNull { window ->
@@ -323,7 +330,7 @@ public fun reconcileUnsentWindowLedgerAfterRelaunch(
     return ledger.persistenceRequired(
         ledger.state.copy(
             revision = revision,
-            nextWindowSequence = ledger.state.nextWindowSequence + synthesizedWindows.size,
+            nextWindowSequence = nextWindowSequence,
             windows = mergedWindows,
         ),
     )
