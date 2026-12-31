@@ -1819,6 +1819,9 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.staticTexts["scan.sealed.explainer"].scrollToHittable(in: app)
     done.assertHittable()
     closeSealAndAssertQuietNow()
+    if app.hasRegularWidthLayout && viewport.height >= 744 {
+      assertSavedPictureAndActionsFit()
+    }
     capture(named: "now-after-stop-\(orientation)")
     app.tabButton("Records").tap()
 
@@ -2267,6 +2270,38 @@ final class BeidIPadLayoutTests: XCTestCase {
       )
       dismissBindingSheetToReachLiveRecording()
     }
+  }
+
+  private func assertSavedPictureAndActionsFit() {
+    let now = app.scrollViews["home.now"]
+    let picture = now.descendants(matching: .any)["firstRings.picture"]
+    let view = app.buttons["home.saved.view-record"]
+    let look = app.buttons["home.look-for-events"]
+    let frames = settledFrames([picture, view, look])
+    guard frames.count == 3 else { return }
+
+    let window = app.windows.firstMatch.frame
+    let viewport = app.visibleScrollFrame(for: now.frame)
+    // Wide windows can show the tabs at the top without exposing a tab bar.
+    let bar = app.tabBars.firstMatch
+    let tabs = bar.exists ? bar.frame : app.tabButton("Now").frame
+    XCTAssertFalse(tabs.isEmpty)
+    for (name, frame) in zip(["First moments", "View record", "Look for events"], frames) {
+      let context = "\(name) before scrolling: \(frame), window: \(window), viewport: \(viewport), tabs: \(tabs)"
+      XCTAssertTrue(!frame.isEmpty && window.contains(frame) && viewport.contains(frame), context)
+      XCTAssertFalse(frame.intersects(tabs), context)
+    }
+    let drawing = frames[0]
+    XCTAssertEqual(drawing.width, drawing.height, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(min(drawing.width, drawing.height), 104)
+    // Both orientations on the 13-inch iPad and portrait on iPad mini.
+    if window.height >= 1024 {
+      XCTAssertEqual(drawing.height, 240, accuracy: 1)
+    } else if window.height == 744 {
+      XCTAssertLessThan(drawing.height, 240)
+    }
+    view.assertHittable()
+    look.assertHittable()
   }
 
   private func assertSensingFooterVisibleInPortrait() {
