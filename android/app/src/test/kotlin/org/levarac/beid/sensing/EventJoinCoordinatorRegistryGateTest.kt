@@ -38,6 +38,31 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorRegistryGateTest {
     @Test
+    fun correctedCodeSupersedesAnOutstandingLookup() = runTest {
+        val engine = FakeEventJoinEngine()
+        val answers = mutableMapOf<String, (String?, String?) -> Unit>()
+        val registry = object : EventJoinRegistry by PeriodRegistry(64_800L) {
+            override fun resolveEventId(code: String, completion: (String?, String?) -> Unit) {
+                answers[code] = completion
+            }
+        }
+        val coordinator = coordinator(engine, registry, nowEpochMillis = { 64_300_000L })
+        coordinator.joinEvent("first-event")
+        runCurrent()
+        coordinator.joinEvent("second-event")
+        runCurrent()
+        answers.getValue("first-event")("cd".repeat(32), null)
+        runCurrent()
+        assertEquals(EventJoinUiState.VerifyingRegistry, coordinator.state.value)
+        assertEquals(0, engine.joinEventCalls)
+
+        answers.getValue("second-event")("ab".repeat(32), null)
+        runCurrent()
+        assertEquals(1, engine.joinEventCalls)
+        assertEquals("ab".repeat(32), engine.getCurrentEventCode())
+    }
+
+    @Test
     fun expiredDetectionStopsTheRadioBeforeTheDelayedTimerAndDisposeConsumesThePendingClose() = runTest {
         val engine = FakeEventJoinEngine()
         var now = 64_798_000L

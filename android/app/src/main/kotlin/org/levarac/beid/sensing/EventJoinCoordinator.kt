@@ -655,7 +655,8 @@ class EventJoinCoordinator internal constructor(
      * at [EventJoinUiState.JoinFailed] with no join, no key use and no sensing.
      */
     override fun joinEvent(code: String) {
-        if (!canBeginJoin()) return
+        if (!canBeginJoin(replaceLookup = true)) return
+        joinVerificationOwner = null
         leaveRestForJoin()
         engine.requestPermissions { result ->
             if (disposed || scanPhase != ScanPhase.Idle || _state.value != EventJoinUiState.RequestingPermission) {
@@ -685,11 +686,11 @@ class EventJoinCoordinator internal constructor(
         reportSending?.sessionEnded()
     }
 
-    private fun canBeginJoin(): Boolean =
+    private fun canBeginJoin(replaceLookup: Boolean = false): Boolean =
         !disposed &&
             scanPhase == ScanPhase.Idle &&
             _state.value !is EventJoinUiState.RequestingPermission &&
-            _state.value !is EventJoinUiState.VerifyingRegistry &&
+            (replaceLookup || _state.value !is EventJoinUiState.VerifyingRegistry) &&
             _state.value !is EventJoinUiState.Sensing
 
     /**
