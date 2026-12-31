@@ -234,7 +234,7 @@ private fun requireResponseContentType(headers: Map<String, String>, expected: S
         ?.value
         ?.substringBefore(';')
         ?.trim()
-    require(actual == expected) {
+    require(actual.equals(expected, ignoreCase = true)) {
         "operator response Content-Type must be $expected"
     }
 }

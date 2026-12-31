@@ -38,6 +38,21 @@ class SubmissionClientTest {
     }
 
     @Test
+    fun acceptsMixedCaseReceiptMediaTypeWithParameters() = runTest {
+        val transport = FakeSubmissionTransport(
+            SubmissionHttpResponse(
+                201,
+                ACCEPTANCE_RECEIPT_HEX.hexToBytes(),
+                headers = mapOf("content-type" to "Application/Vnd.Levarac.Acceptance-Receipt+COSE; v=1"),
+            ),
+        )
+        val result = createSubmissionClientForTest(transport).submitAndAwait(storedObservation(), operatorConfiguration())
+
+        assertTrue(result.isSuccess)
+        assertContentEquals(SIGNED_OBSERVATION_HEX.hexToBytes(), transport.requests.single().body)
+    }
+
+    @Test
     fun successfulPostSendsStoredBytesAndPersistsVerifiedReceiptResult() = runTest {
         val transport = FakeSubmissionTransport(
             SubmissionHttpResponse(201, ACCEPTANCE_RECEIPT_HEX.hexToBytes()),
