@@ -32,8 +32,9 @@ CLI_RESOLVED = "tools/beid-lab-cli/Package.resolved"
 # `  Barnard:` ... `    exactVersion: 0.9.2` -- read as a pair so a version
 # under some other package cannot be mistaken for Barnard's.
 PROJECT_PIN = re.compile(
-    r"^\s*Barnard:\s*$.*?^\s*exactVersion:\s*\"?([0-9][^\s\"]*)\"?\s*$",
-    re.MULTILINE | re.DOTALL,
+    r"^(?P<indent>[ \t]*)Barnard:[ \t]*\n(?:^(?P=indent)[ \t]+\S[^\n]*\n|^[ \t]*\n)*?"
+    r"^(?P=indent)[ \t]+exactVersion:\s*\"?(?P<version>[0-9][^\s\"]*)\"?\s*$",
+    re.MULTILINE,
 )
 PACKAGE_PIN = re.compile(
     r"""\.package\(\s*url:\s*"[^"]*barnard[^"]*"\s*,\s*exact:\s*"([^"]+)"\s*\)""",
@@ -46,7 +47,7 @@ def project_pin(root: Path) -> str:
     match = PROJECT_PIN.search(text)
     if not match:
         raise SystemExit(f"error: no Barnard exactVersion found in {PROJECT_YML}")
-    return match.group(1)
+    return match.group("version")
 
 
 def cli_pin(root: Path) -> str:
