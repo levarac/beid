@@ -1782,9 +1782,15 @@ final class AppCoordinator: ObservableObject {
   static func stopPresentation(
     attemptedRecordID: UUID?, signedRecordID: UUID?, storedRecordID: UUID?, hasExplainingAlert: Bool
   ) -> StopPresentation {
-    guard !hasExplainingAlert, let attemptedRecordID else { return .dismiss }
-    guard storedRecordID == attemptedRecordID else { return .noRecordSaved }
-    return signedRecordID == attemptedRecordID ? .sealed : .dismiss
+    let outcome = BeidSharedKit.sensing.stopOutcome(
+      attemptedRecordId: attemptedRecordID?.uuidString,
+      signedRecordId: signedRecordID?.uuidString,
+      storedRecordId: storedRecordID?.uuidString,
+      hasExplainingAlert: hasExplainingAlert
+    )
+    if outcome == .SEALED { return .sealed }
+    if outcome == .NO_RECORD_SAVED { return .noRecordSaved }
+    return .dismiss
   }
 
   func dismissStopOutcome() {
