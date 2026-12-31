@@ -70,8 +70,11 @@ class ProductArchiveTest(unittest.TestCase):
     def test_unsafe_tar_paths_and_links_are_rejected_before_extraction(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for index, (name, link) in enumerate((("../escape", None),
-                                                 ("Build/Products/outside", "../../../escape"))):
+            for index, (name, link, kind) in enumerate((
+                ("../escape", None, tarfile.REGTYPE),
+                ("Build/Products/outside", "../../../escape", tarfile.SYMTYPE),
+                ("Build/Products/copy", "manifest.json", tarfile.LNKTYPE),
+            )):
                 with self.subTest(name=name):
                     archive_path = root / f"bad-{index}.tar"
                     with tarfile.open(archive_path, "w") as archive:
@@ -81,9 +84,20 @@ class ProductArchiveTest(unittest.TestCase):
                         archive.addfile(metadata, io.BytesIO(data))
                         member = tarfile.TarInfo(name)
                         if link:
-                            member.type, member.linkname = tarfile.SYMTYPE, link
+                            member.type, member.linkname = kind, link
                         archive.addfile(member)
                     destination = root / f"dest-{index}"
                     with self.assertRaises(ValueError):
                         self.tool.unpack(archive_path, destination, root, "a" * 40, {})
                     self.assertFalse(destination.exists())
+
+    def test_hardlink_round_trip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            source, manifest = self.fixture(root)
+            products = source / "Build/Products"
+            (products / "copy").hardlink_to(products / "Debug-iphonesimulator/Beid.app/Beid")
+            archive = root / "products.tar"
+            self.tool.pack(source, manifest, archive, {}, root)
+            run = self.tool.unpack(archive, root / "out", root, "a" * 40, {})
+            self.assertEqual((run.parent / "copy").read_bytes(), b"executable")

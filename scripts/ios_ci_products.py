@@ -41,12 +41,16 @@ def unpack(archive_path, derived_data, checkout, sha, provenance):
         for key, expected in {"sha": sha, **provenance}.items():
             if manifest.get(key) != expected:
                 raise ValueError(f"test product provenance mismatch: {key}")
+        regular_products = set()
         for member in archive.getmembers():
             path = PurePosixPath(member.name)
             if path.is_absolute() or ".." in path.parts or not (
                 member.name == "manifest.json" or path.is_relative_to("Build/Products")
-            ) or not (member.isfile() or member.isdir() or member.issym()):
+            ) or not (member.isfile() or member.isdir() or member.issym()
+                      or (member.islnk() and member.linkname in regular_products)):
                 raise ValueError(f"unsafe product archive member: {member.name}")
+            if member.isfile() and member.name != "manifest.json":
+                regular_products.add(member.name)
             if member.issym():
                 target = (derived_data / path.parent / member.linkname).resolve()
                 if not target.is_relative_to((derived_data / "Build/Products").resolve()):
