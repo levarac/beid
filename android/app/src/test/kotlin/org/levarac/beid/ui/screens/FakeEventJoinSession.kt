@@ -55,6 +55,7 @@ internal class FakeEventJoinSession(
     private val mutableRadarPeers = MutableStateFlow<List<SensingRadarPeerSignal>>(emptyList())
     override val radarPeers: StateFlow<List<SensingRadarPeerSignal>> = mutableRadarPeers.asStateFlow()
 
+    override val stopResultPending = MutableStateFlow(false)
     private val mutableScanStopResult = MutableStateFlow(initialScanStopResult)
     override val scanStopResult: StateFlow<ScanStopResult?> = mutableScanStopResult.asStateFlow()
 

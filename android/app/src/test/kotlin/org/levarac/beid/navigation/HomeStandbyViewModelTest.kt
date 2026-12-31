@@ -418,6 +418,23 @@ class HomeStandbyViewModelTest {
     }
 
     @Test
+    fun aPendingStopHoldsDiscoveryUntilItsResultIsCleared() =
+        standbyTest(FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing))) { viewModel, session ->
+            enable(viewModel)
+            session.stopResultPending.value = true
+            session.emit(EventJoinUiState.Idle)
+            runCurrent()
+            assertEquals(0, session.nearbyEventDiscoveryStartCalls)
+            session.emitScanStopResult(stopped)
+            session.stopResultPending.value = false
+            runCurrent()
+            assertEquals(0, session.nearbyEventDiscoveryStartCalls)
+            session.clearScanStopResult()
+            runCurrent()
+            assertEquals(1, session.nearbyEventDiscoveryStartCalls)
+        }
+
+    @Test
     fun releasingTheHoldStartsDiscoveryAndANewWait() {
         standbyTest(FakeEventJoinSession(initialScanStopResult = stopped)) { viewModel, session ->
             enable(viewModel)

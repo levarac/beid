@@ -80,6 +80,7 @@ class EventJoinCoordinatorWindowLedgerTest {
         assertEquals("0111111111111111111111111111111111", drafts.load()?.observedRpidAt(0))
         assertFalse(cryptography.calls.any { it is FakeSensingCryptography.Call.SignWindowReport })
         session.leaveEvent()
+        runCurrent()
         assertEquals(1, cryptography.calls.count { it is FakeSensingCryptography.Call.SignWindowReport })
     }
 
@@ -192,6 +193,7 @@ class EventJoinCoordinatorWindowLedgerTest {
         // vector was not signed over. Everything this test asserts happened
         // before that point.
         coordinator.leaveEvent()
+        runCurrent()
 
         val signingCalls = cryptography.calls.filterIsInstance<FakeSensingCryptography.Call.SignWindowReport>()
         assertEquals(1, signingCalls.size, "leaving after one detection must sign the first eligible window once")

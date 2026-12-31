@@ -570,6 +570,28 @@ class SensingDetailsRouteTest {
         compose.stopQuestion().assertDoesNotExist()
     }
 
+    @Test fun idleDoesNotDismissDetailsWhileTheSignatureIsPending() {
+        val app = fixture(recording)
+        app.storeRecord()
+        val pending = app.fake.stopResultPending
+        val session = object : EventJoinSession by app.session {
+            override fun leaveEvent() {
+                pending.value = true
+                app.fake.leaveEvent()
+                app.fake.emit(EventJoinUiState.Idle)
+            }
+        }
+        compose.setContent { app.App(session) }
+        app.stopFromDetails()
+        compose.waitForIdle()
+        details().assertIsDisplayed()
+        compose.runOnIdle {
+            app.fake.emitScanStopResult(sealedStop(app.recordId, "Nearby gathering"))
+            pending.value = false
+        }
+        compose.onHeading("Record saved").assertIsDisplayed()
+    }
+
     @Test fun anOrdinaryStopClosesDetails() {
         val app = fixture(recording).launch()
         app.stopFromDetails()
