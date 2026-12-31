@@ -90,7 +90,7 @@ enum VenueRadioEventMapping {
 /// (B004) next to the venue container, so `installAndStart` leaves first.
 @MainActor
 final class BarnardVenueSignedContainerBroadcasting: VenueSignedContainerBroadcasting {
-  var onState: ((VenueRadioUpdate) -> Void)?
+  var onState: ((VenueRadioUpdate, UUID?) -> Void)?
 
   private var engine: BarnardEngine?
   private let deviceSecretStore: DeviceSecretKeychainStore
@@ -99,11 +99,11 @@ final class BarnardVenueSignedContainerBroadcasting: VenueSignedContainerBroadca
     self.deviceSecretStore = deviceSecretStore
   }
 
-  private func connectEvents() {
+  private func connectEvents(installID: UUID) {
     engine?.onEvent = { [weak self] event in
       MainActor.assumeIsolated {
         guard let self, let update = Self.update(for: event) else { return }
-        self.onState?(update)
+        self.onState?(update, installID)
       }
     }
   }
@@ -131,14 +131,14 @@ final class BarnardVenueSignedContainerBroadcasting: VenueSignedContainerBroadca
   /// in place" — so without the second clear a rejected replacement would
   /// leave the PREVIOUS event's signed bytes live on the air, which is the
   /// one outcome this screen must never produce.
-  func installAndStart(_ permit: VenueServePermit) throws {
+  func installAndStart(_ permit: VenueServePermit, installID: UUID = UUID()) throws {
     // A previous engine holds a snapshot of its secret. Retire it even when
     // a fresh read fails, so no later start can reuse stale key material.
     clearAndStop()
     let storage = try deviceSecretStore.resolve()
     let engine = BarnardEngine(keyStorage: storage)
     self.engine = engine
-    connectEvents()
+    connectEvents(installID: installID)
     // Leave the event this engine read from `barnard.eventCode`, so the venue
     // broadcast serves no B003, an empty B004 and a B002 that is not derived
     // from an event this phone joined as a participant. This also removes the

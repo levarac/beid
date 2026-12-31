@@ -3661,6 +3661,63 @@ extension VenueSignedServingViewModelTests {
     XCTAssertEqual(VenuePublicArtifactStore(fileURL: url).record, record)
   }
 
+  func testOnlyTheCurrentInstallCanFailAfterReinstallingTheSamePermit() async throws {
+    let model = makeViewModel()
+    let permit = fixture.permit()
+    let failure = try XCTUnwrap(VenueRadioUpdate(state: .failed, failure: .advertiseFailed))
+    ports.importReplies = Array(repeating: .immediate(.imported(fixture.imported())), count: 2)
+    ports.evaluationReplies = Array(repeating: .immediate(.permitted(permit)), count: 2)
+    await supply(model)
+    XCTAssertTrue(ports.installedPermit === permit)
+    let earlierFailure = ports.queuedUpdate(failure)
+    await supply(model)
+    XCTAssertEqual(installCalls.count, 2)
+    let currentFailure = ports.queuedUpdate(failure)
+    let clears = clearCalls.count
+    let radio = model.radio
+
+    earlierFailure()
+    XCTAssertEqual(model.status, .serving(displayName: permit.displayName, stopAtUnixSeconds: permit.stopAtUnixSeconds))
+    XCTAssertEqual(model.radio, radio)
+    XCTAssertTrue(expiry.isScheduled)
+    XCTAssertTrue(ports.installedPermit === permit)
+    XCTAssertEqual(clearCalls.count, clears)
+
+    currentFailure()
+    XCTAssertEqual(model.status, .radioRefused(.advertiseFailed))
+    XCTAssertEqual(model.radio, failure)
+    XCTAssertFalse(expiry.isScheduled)
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(clearCalls.count, clears + 1)
+  }
+
+  func testClearedInstallCannotOverwriteStopOrVerificationRefusal() async throws {
+    let model = makeViewModel()
+    let failure = try XCTUnwrap(VenueRadioUpdate(state: .failed, failure: .bluetoothUnavailable))
+    let blocked = try rejection(.envelopeRejected)
+    ports.importReplies = Array(repeating: .immediate(.imported(fixture.imported())), count: 3)
+    ports.evaluationReplies = [
+      .immediate(.permitted(fixture.permit())), .immediate(.permitted(fixture.permit())), .immediate(.blocked(blocked))
+    ]
+    await supply(model)
+    XCTAssertNotNil(ports.installedPermit)
+    let beforeStop = ports.queuedUpdate(failure)
+    model.stop()
+    beforeStop()
+    XCTAssertEqual(model.status, .idle)
+    XCTAssertEqual(model.radio.state, .stopped)
+
+    await supply(model)
+    XCTAssertNotNil(ports.installedPermit)
+    let beforeRefusal = ports.queuedUpdate(failure)
+    await supply(model)
+    beforeRefusal()
+    XCTAssertEqual(model.status, .blocked(blocked))
+    XCTAssertEqual(model.radio.state, .stopped)
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertFalse(expiry.isScheduled)
+  }
+
   func testAsynchronousRadioStopAfterInstallClearsServingLease() async throws {
     let viewModel = makeViewModel()
     ports.importReplies = [.immediate(.imported(fixture.imported()))]

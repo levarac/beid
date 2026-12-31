@@ -66,7 +66,7 @@ final class VenueServingPortContractTests: XCTestCase {
       XCTAssertEqual(observed, rejection)
       serving.insert(observed.reason)
     }
-    fake.onState = { update in
+    fake.onState = { update, _ in
       radio.insert(update.state)
       if let failure = update.failure { failures.insert(failure) }
     }
@@ -205,7 +205,7 @@ final class VenueServingPortContractTests: XCTestCase {
     let fixture = try VenueServingContractFixture.load()
     let fake = ScriptedVenuePorts()
     var observed: [VenueRadioUpdate] = []
-    fake.onState = { observed.append($0) }
+    fake.onState = { update, _ in observed.append(update) }
     try fake.installAndStart(fixture.permit())
     XCTAssertTrue(observed.isEmpty)
     let waiting = try XCTUnwrap(VenueRadioUpdate(state: .waitingForBluetooth))

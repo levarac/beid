@@ -100,7 +100,9 @@ Moving payloads into wrappers must not admit contradictory combinations:
 
 ## Radio/lifecycle rules
 
-`installAndStart` accepts only a permit. Clear before replacement and clear
+`installAndStart` takes a permit and a fresh ID for each install. The radio
+returns that ID with each update. Ignore updates from earlier installs, even
+when the same permit is installed again. Clear before replacement and clear
 again if installation fails. Barnard v0.9.0, commit
 `d382de873fa355a7cb21d219b2e33903105e86fa`,
 `packages/swift/barnard/Sources/Barnard/BarnardEngine.swift:674-675` explicitly
