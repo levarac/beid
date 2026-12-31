@@ -20,6 +20,9 @@ import org.levarac.beid.shared.report.addWindowObservationDraftRpid
 import org.levarac.beid.shared.report.createUnsentWindowLedger
 import org.levarac.beid.shared.report.createWindowObservationDraft
 import org.levarac.beid.shared.report.openUnsentWindow
+import org.levarac.beid.shared.report.prepareNextUnsentWindowSubmission
+import org.levarac.beid.shared.report.retryNotBeforeEpochMilliseconds
+import org.levarac.parallax.submission.createSubmissionClient
 
 /**
  * beid#372 — the observation set of a window that is still open must survive
@@ -350,6 +353,45 @@ class WindowObservationAccumulatorRecoveryTest {
 
         assertFailsWith<IOException> { relaunched(directory, VectorCryptography()) }
         assertContentEquals(before, ledgerFile(directory).readBytes())
+    }
+
+    @Test
+    fun foregroundResumesAnInFlightReportAfterAnUnrelatedDraftReadFailed() {
+        val directory = Files.createTempDirectory("window-resume-in-flight").toFile()
+        val first = openAccumulator(directory, VectorCryptography())
+        first.observe(ENIN, RPID_TWO, REPORTER_RPID, recording = true)
+        first.observe(ENIN, RPID_ONE, REPORTER_RPID, recording = true)
+        check(first.close())
+        val store = UnsentWindowLedgerStore(ledgerFile(directory))
+        fun ledger() = requireNotNull(store.load()?.ledger)
+        store.persist(prepareNextUnsentWindowSubmission(ledger(), 1, 1_000L))
+
+        val restored = relaunchedWithoutRecovering(directory, VectorCryptography())
+        val sending = ReportSending(ReportSending.defaultFile(directory), enabled = true)
+        val client = createSubmissionClient()
+        val drain = WindowObservationSubmissionDrain(
+            accumulator = restored,
+            submissionRecordStore = SubmissionRecordStore(SubmissionRecordStore.defaultFile(directory)),
+            client = client,
+            nowEpochMilliseconds = { 2_000L },
+            sending = sending,
+        )
+        val runtime = WindowObservationRuntime(restored, drain, WindowObservationContextState(), sending)
+        try {
+            check(draftFile(directory).mkdir())
+            assertFailsWith<IOException> { runtime.recoverAfterRelaunch() }
+            check(draftFile(directory).delete())
+            runtime.drainPendingSubmissions()
+
+            // The previous build's report must go back to waiting, freeing the queue.
+            assertEquals(2_000L, retryNotBeforeEpochMilliseconds(ledger()))
+            val revision = store.load()?.persistenceRevision
+            runtime.drainPendingSubmissions()
+            assertEquals(revision, store.load()?.persistenceRevision)
+        } finally {
+            drain.close()
+            client.close()
+        }
     }
 
     /**

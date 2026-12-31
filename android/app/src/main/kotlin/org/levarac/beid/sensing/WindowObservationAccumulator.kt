@@ -160,6 +160,7 @@ internal class WindowObservationRuntime internal constructor(
     // Keep main-thread operations in order even when the coordinator changes during recovery.
     private var waitingForRecovery: ArrayDeque<() -> Unit>? = null
     @Volatile private var recoveryFinished = false
+    @Volatile private var resumeOnForeground = false
 
     fun startRecovery(scope: CoroutineScope, dispatcher: CoroutineDispatcher) {
         if (recoveryFinished || waitingForRecovery != null) return
@@ -214,6 +215,11 @@ internal class WindowObservationRuntime internal constructor(
         try {
             accumulator.recoverAfterRelaunch()
             submissionDrain.resumeAfterRestore()
+        } catch (error: IOException) {
+            // A failed draft read can leave a durable in-flight report without
+            // a callback. A normal drain waits for that callback indefinitely.
+            resumeOnForeground = true
+            throw error
         } finally {
             recoveryFinished = true
         }
@@ -221,7 +227,12 @@ internal class WindowObservationRuntime internal constructor(
 
     /** The "on foreground resume" occasion; see [WindowObservationSubmissionDrain.start]. */
     fun drainPendingSubmissions() {
-        submissionDrain.start()
+        if (resumeOnForeground) {
+            resumeOnForeground = false
+            submissionDrain.resumeAfterRestore()
+        } else {
+            submissionDrain.start()
+        }
     }
 }
 
