@@ -64,4 +64,19 @@ class ParticipantRelayValidityTest {
         assertNull(participantRelayValidity(Long.MAX_VALUE, Long.MAX_VALUE, 1L))
         assertNull(participantRelayValidity(0L, Long.MAX_VALUE, Long.MAX_VALUE))
     }
+
+    @Test
+    fun relayPeriodEndsAtTheFirstMillisecondOfItsExpiryEnin() {
+        assertEquals(3_000_000L, participantRelayEndEpochMillis(10L, 300))
+        assertEquals(0L, participantRelayEndEpochMillis(0L, 300))
+        assertEquals(281_470_681_677_825_000L, participantRelayEndEpochMillis(4_294_967_295L, 65_535))
+    }
+
+    @Test
+    fun relayPeriodOutsideTheB005FieldRangesHasNoEnd() {
+        assertNull(participantRelayEndEpochMillis(-1L, 300))
+        assertNull(participantRelayEndEpochMillis(4_294_967_296L, 300))
+        assertNull(participantRelayEndEpochMillis(10L, 0))
+        assertNull(participantRelayEndEpochMillis(10L, 65_536))
+    }
 }

@@ -29,4 +29,19 @@ public fun participantRelayValidity(
     )
 }
 
+/**
+ * First millisecond at which the signed relay period has ended, or null when
+ * the inputs do not fit the B005 fields.
+ *
+ * The period excludes [relayExpiresAtEnin]: it has ended once the current ENIN
+ * is equal to or higher than that number.
+ */
+internal fun participantRelayEndEpochMillis(relayExpiresAtEnin: Long, eninSeconds: Int): Long? {
+    if (relayExpiresAtEnin !in 0L..MAX_RELAY_ENIN || eninSeconds !in 1..MAX_ENIN_SECONDS) return null
+    return relayExpiresAtEnin * eninSeconds * 1_000L
+}
+
 private const val MAX_RELAY_ENIN = 4_294_967_295L
+
+/** B005 spec 122 encodes `eninSeconds` as an unsigned two-byte integer. */
+private const val MAX_ENIN_SECONDS = 65_535
