@@ -132,13 +132,23 @@ class CurrentRunResultsTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(sys, "argv", self.argv))
             stack.enter_context(contextlib.redirect_stdout(stdout))
             if first_site_only:
-                first = self.tool.find_sites(self.target)[0]
-                stack.enter_context(mock.patch.object(self.tool, "find_sites", return_value=[first]))
+                find_sites = self.tool.find_sites
+                stack.enter_context(mock.patch.object(self.tool, "find_sites", side_effect=lambda path: find_sites(path)[:1]))
             with self.assertRaises(SystemExit) as caught:
                 self.tool.main()
         report = json.loads((self.root / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(self.target.read_bytes(), SOURCE.encode("utf-8"))
         return caught.exception.code, stdout.getvalue(), report, mutations
+
+    def test_single_site_with_a_symlinked_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            alias = Path(directory) / "linked"
+            alias.symlink_to(self.root, target_is_directory=True)
+            self.target = alias / "HttpDate.kt"
+            self.argv[self.argv.index("--target") + 1] = str(self.target)
+            code, _, report, _ = self.run_main(["green", "killed"], first_site_only=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["killed"], 1)
 
     def test_http_date_null_guard_compile_failure_is_reported_separately(self):
         code, out, report, mutations = self.run_main(["green", "compile-failed"], first_site_only=True)
