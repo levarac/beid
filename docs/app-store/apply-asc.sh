@@ -23,8 +23,11 @@ app_info="$here/app-info/$LOCALE.json"
 version="$here/version/1.0/$LOCALE.json"
 
 dry_run=0
-if [ "${1:-}" = "--dry-run" ]; then
+if [ "$#" -eq 1 ] && [ "$1" = "--dry-run" ]; then
   dry_run=1
+elif [ "$#" -ne 0 ]; then
+  echo "usage: apply-asc.sh [--dry-run]" >&2
+  exit 2
 fi
 
 field() {
