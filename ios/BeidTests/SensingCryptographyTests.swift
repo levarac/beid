@@ -87,18 +87,28 @@ final class SensingCryptographyTests: XCTestCase {
       .appendingPathComponent("owner-key-commit-suppression-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let crypto = DeterministicSensingCryptography()
-    crypto.ownerPublicKeyError = OwnerKeyOperationError.randomFailed(-42)
-    let coordinator = SensingCoordinator(loadingFromDirectory: directory, sensingCryptography: crypto)
+    for fails in [true, false] {
+      let crypto = DeterministicSensingCryptography()
+      let coordinator = SensingCoordinator(
+        loadingFromDirectory: directory, sensingCryptography: crypto, eventJoinControl: RecordingEventJoinControl()
+      )
+      await coordinator.waitForLedgerLoadToFinish()
+      coordinator.useDemoEventMode = false
+      coordinator.startSensing(eventCode: "OWNER-FAIL-COMMIT")
+      if fails { crypto.ownerPublicKeyError = OwnerKeyOperationError.randomFailed(-42) }
+      let before = crypto.calls.count
+      for device in 0..<BeidConfig.eventConfirmThreshold {
+        coordinator.handleDetection(
+          enin: 1, rpid: "peer-\(device)", detectedDisplayId: DetectionFixture.displayId(device: device)
+        )
+      }
+      XCTAssertTrue(crypto.calls.dropFirst(before).contains(.ownerPublicKey))
+      if fails { XCTAssertEqual(coordinator.ownerKeyOperationFailure, .unavailable) }
+      _ = coordinator.reset()
 
-    coordinator.runDemoSequence(
-      demoEvent: EventSession(id: "OWNER-FAIL-COMMIT", name: "Commit failure", venue: nil),
-      stepDelayNanos: 0
-    )
-    await coordinator.waitForDemoSequenceToFinish()
-    _ = coordinator.reset()
-
-    XCTAssertTrue(WindowReportStore(fileURL: directory.appendingPathComponent("window-reports.json")).reports.isEmpty)
+      let reports = WindowReportStore(fileURL: directory.appendingPathComponent("window-reports.json")).reports
+      XCTAssertEqual(reports.count, fails ? 0 : 1)
+    }
   }
 
   @MainActor
