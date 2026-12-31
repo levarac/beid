@@ -523,7 +523,8 @@ final class DiagnosticsController: ObservableObject {
         stop(terminal)
         return
       }
-      let retry = status.map { $0 == 429 || (500...599).contains($0) } ?? true
+      // The transport refuses redirects. The original upload is still pending.
+      let retry = status.map { (300...399).contains($0) || $0 == 429 || (500...599).contains($0) } ?? true
       if retry || !queue.removeBatch(batch.id) {
         retryCount = min(retryCount + 1, 8)
         let delay = TimeInterval(1 << retryCount)

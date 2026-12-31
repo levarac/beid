@@ -503,6 +503,26 @@ final class DiagnosticsQueueTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testRefusedRedirectKeepsTheOriginalDiagnosticsBatch() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    let attempted = expectation(description: "Upload returned a redirect")
+    var sent: Data?
+    let controller = DiagnosticsController(queue: queue, enroll: { try self.activeTrial() }) { bytes in
+      sent = bytes
+      attempted.fulfill()
+      return 307
+    }
+    try await controller.enable()
+    controller.record(.lifecycle(.foreground))
+    controller.flush()
+    await fulfillment(of: [attempted], timeout: 1)
+    let original = try XCTUnwrap(sent)
+    XCTAssertEqual(queue.nextBatch()?.body, original)
+    XCTAssertEqual(DiagnosticsQueue(directory: directory).nextBatch()?.body, original)
+    try controller.revoke()
+  }
+
   func testRevokedRunCannotBeReusedAcrossRestartsOrAfterAnotherRun() throws {
     let queue = DiagnosticsQueue(directory: directory)
     try queue.enable(code: firstCode)
