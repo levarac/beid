@@ -1222,12 +1222,15 @@ final class WindowSaveNoticeTests: XCTestCase {
     let resumed = try XCTUnwrap(ProofStore(fileURL: url).proofs.first?.windowSaves)
     XCTAssertEqual(resumed.failed, [first])
     XCTAssertEqual(resumed.saved, [second])
-    XCTAssertTrue(WindowSaveNotice.messages(for: resumed).isEmpty)
+    // The devices in the first capture are gone, although the second one was saved.
+    XCTAssertEqual(resumed.intervalCounts.saved, 0)
+    XCTAssertEqual(resumed.intervalCounts.failed, 1)
+    XCTAssertFalse(WindowSaveNotice.messages(for: resumed).isEmpty)
 
-    var ended = resumed
-    ended.record(UUID(), saved: false)
-    XCTAssertEqual(WindowSaveNotice.messages(for: ended).map { String(localized: $0) },
-                   ["1 interval saved.", "1 interval could not be saved."])
+    var retried = resumed
+    retried.record(first, saved: true)
+    XCTAssertEqual(retried.intervalCounts.saved, 1)
+    XCTAssertTrue(WindowSaveNotice.messages(for: retried).isEmpty)
   }
 
   func testEventTotalIncludesRawOnlyAndExcludesLegacyOnly() throws {

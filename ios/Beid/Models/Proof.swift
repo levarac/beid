@@ -18,16 +18,15 @@ struct RecordingWindowSaves: Hashable, Codable {
   // Backgrounding can close more than one capture in the same interval.
   // Keep the IDs for retries. Older recordings have only those IDs.
   var intervalCounts: (saved: Int, failed: Int) {
-    let tally = BeidSharedKit.report.WindowSaveTally()
     func interval(_ id: UUID) -> String {
       enins?[id].map { String($0) } ?? id.uuidString
     }
-    for id in saved { tally.record(windowId: interval(id), saved: true) }
-    for id in failed { tally.record(windowId: interval(id), saved: false) }
-    return (Int(tally.savedCount), Int(tally.failedCount))
+    // One lost capture leaves its interval incomplete, even if another was saved.
+    let lost = Set(failed.map(interval))
+    return (Set(saved.map(interval)).subtracting(lost).count, lost.count)
   }
 
-  var hasIntervalLoss: Bool { !failed.isEmpty && intervalCounts.failed > 0 }
+  var hasIntervalLoss: Bool { !failed.isEmpty }
 
   func mayBeMissingEnd(in launch: UUID = Self.launchID) -> Bool {
     guard let openLaunchID else { return false }
