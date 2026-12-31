@@ -84,6 +84,10 @@ open class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        startApp()
+    }
+
+    protected open fun startApp() {
         when (
             val dataSource = selectAndroidDataSource(
                 requestedScenario = intent.getStringExtra(DEMO_SCENARIO_EXTRA),
