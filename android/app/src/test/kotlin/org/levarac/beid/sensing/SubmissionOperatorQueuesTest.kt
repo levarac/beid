@@ -125,6 +125,26 @@ class SubmissionOperatorQueuesTest {
     }
 
     @Test
+    fun aWaitFromBeforeClockCorrectionCannotDelayAnotherRetryAtTheSameOperator() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + BACKOFF) }
+        time.moveTo(START + BACKOFF)
+        waitUntil { time.pending == listOf(START + 2 * BACKOFF) }
+        val nextYear = START + 365L * 24 * 3_600_000
+        time.moveTo(nextYear)
+        waitUntil { time.pending == listOf(nextYear + BACKOFF) }
+
+        time.moveTo(START)
+        val planned = time.planned
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 2 && time.planned > planned }
+        assertEquals(listOf(observation(FIRST), observation(SECOND)), serverA.sent())
+        assertEquals(listOf(START + 30_000L), time.pending)
+    }
+
+    @Test
     fun repeatedFailuresGiveAnotherWindowATurnAtTheSameOperator() {
         serverA.unavailable = true
         val phone = Phone()

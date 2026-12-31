@@ -209,7 +209,7 @@ internal class WindowObservationSubmissionDrain(
             scheduledRetry?.cancel()
             scheduledRetry = null
             if (closed) return
-            val deadline = accumulator.retryNotBeforeEpochMilliseconds()
+            val deadline = accumulator.retryNotBeforeEpochMilliseconds(now)
             val delay = when {
                 // Also without a waiting report: nothing else may start the queue again.
                 accumulator.hasUnsavedSubmissionStep() -> RETRY_BACKOFF_MILLIS

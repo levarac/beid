@@ -474,7 +474,7 @@ private class WaitingReport(val report: LedgerReport, val firstWindow: LedgerWin
 /** Changing whose turn it is must never shorten the wait for an operator. */
 private fun LedgerState.nextWaitingReports(
     operatorInput: UnsentWindowOperatorInput,
-    nowEpochMilliseconds: Long? = null,
+    nowEpochMilliseconds: Long,
 ): Map<String?, WaitingReport> {
     val windowsById = windows.associateBy { it.windowId }
     return reports
@@ -483,7 +483,7 @@ private fun LedgerState.nextWaitingReports(
         .mapValues { (_, waiting) ->
             val deadline = waiting.maxOf {
                 val saved = checkNotNull(it.retryNotBeforeEpochMilliseconds)
-                if (nowEpochMilliseconds == null) saved else savedSubmissionWaitEpochMilliseconds(saved, nowEpochMilliseconds)
+                savedSubmissionWaitEpochMilliseconds(saved, nowEpochMilliseconds)
             }
             waiting.map { WaitingReport(it, windowsById.getValue(it.windowIds.first()), deadline) }
                 .minWith(compareBy<WaitingReport> { it.round }.thenBy(CLOSING_ORDER) { it.firstWindow })
@@ -839,9 +839,10 @@ public fun retryNotBeforeEpochMilliseconds(ledger: UnsentWindowLedger): Long? =
 public fun retryNotBeforeEpochMilliseconds(
     ledger: UnsentWindowLedger,
     operatorInput: UnsentWindowOperatorInput,
+    nowEpochMilliseconds: Long = Long.MAX_VALUE,
 ): Long? {
     if (ledger.state.reports.any { it.status == LedgerReportStatus.IN_FLIGHT }) return null
-    return ledger.state.nextWaitingReports(operatorInput).values
+    return ledger.state.nextWaitingReports(operatorInput, nowEpochMilliseconds).values
         .map { it.deadline }
         .minOrNull()
 }
