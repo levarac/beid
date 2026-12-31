@@ -110,6 +110,12 @@ class ShardContractTest(unittest.TestCase):
             enum.write_text(json.dumps(payload))
             result = subprocess.run(smoke_command, cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+            empty = root / "empty.txt"
+            empty.write_text("# no unit exclusions\n")
+            with mock.patch.object(self.tool, "UNIT_SKIPS", empty), \
+                    mock.patch.object(sys, "argv", smoke_command[2:]):
+                self.assertEqual(self.tool.main(), 0)
+            self.assertEqual(json.loads(manifest.read_text())["unit_skips"], [])
             del unit_suites[-3:]
             unit_suites.pop()
             enum.write_text(json.dumps(payload))

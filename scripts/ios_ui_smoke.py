@@ -504,10 +504,10 @@ def main() -> int:
             skips = parse_smoke_list(IPHONE_SKIPS.read_text())
             if not set(skips) <= set(enumerated["BeidUITests"]):
                 raise ValueError("stale iPhone skip list")
-            unit_skips = unique_tests([
+            unit_skips = sorted([
                 identifier for line in UNIT_SKIPS.read_text().splitlines()
                 if (identifier := line.partition("#")[0].strip())
-            ], "BeidTests")
+            ])
             validate_unit_skips(unit_skips, enumerated["BeidTests"])
             if args.mode == "smoke":
                 unit_suites = {test.split("/")[1] for test in enumerated["BeidTests"]}
