@@ -195,6 +195,43 @@ class VenueCurrentLeaseTest {
     }
 
     @Test
+    fun aPackForTheNextDefinitionWaitsWhileItsPredecessorIsInForce() {
+        // Model the lease inputs after identity verification, with the fixture pack at sequence 2.
+        val signed = venueLeaseIdentity()
+        val bundle = with(signed.bundle) {
+            VenueBundle(
+                chainId, eventRegistry, eventDefinitionRegistry, eventId, 2, definitionDigest,
+                signedEventDefinition, eventKeySet, List(envelopeCount) { requireNotNull(envelopeAt(it)) }, bundleDigest,
+            )
+        }
+        val vector = venueLeaseVector()
+        val record = vector.venueDefinitionRecord()
+        val previous = RegistryDefinitionRecord(
+            1, VENUE_LEASE_ZERO_DIGEST, "0x" + "11".repeat(32), 1_799_997_000, 1_799_997_059, record.anchoredAt,
+        )
+        val next = RegistryDefinitionRecord(
+            2, previous.definitionDigestHex, record.definitionDigestHex, 1_799_997_060, 1_800_003_299, record.anchoredAt,
+        )
+        val context = RegistryEventContext(1, vector.venueRegistration(), 1, 2, listOf(previous, next))
+        val identity = VenueBundleIdentity(bundle, signed.definition, signed.readKey, context)
+        val schedule = assertNotNull(
+            verifyVenueBundleSchedule(
+                listOf(VenueVerifiedScheduling(5_999_991, 6_000_010, 6_000_010, 300, 5_999_991)),
+                next.validFrom, next.validUntil,
+            ).schedule,
+        )
+
+        val withoutSchedule = evaluateVenueCurrentLease(identity, listOf(null), 1_799_997_059)
+        assertNull(withoutSchedule.lease)
+        assertEquals("notStarted", withoutSchedule.blockCode)
+        assertEquals(1_799_997_060L, withoutSchedule.recheckAtUnixSeconds)
+        val withSchedule = evaluateVenueCurrentLease(identity, listOf(null), 1_799_997_059, schedule)
+        assertNull(withSchedule.lease)
+        assertEquals("notStarted", withSchedule.blockCode)
+        assertEquals(1_799_997_300L, withSchedule.recheckAtUnixSeconds)
+    }
+
+    @Test
     fun anOldDefinitionIsRejectedAfterItsSuccessorBecomesValid() {
         val vector = venueLeaseVector()
         val imported = vector.venueDefinitionRecord()

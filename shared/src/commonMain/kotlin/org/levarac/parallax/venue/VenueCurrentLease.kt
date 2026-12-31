@@ -173,8 +173,6 @@ public fun evaluateVenueCurrentLease(
  * [candidates] cannot supply it: before the start and in the last complete ENIN,
  * Barnard refuses every envelope and each entry is null.
  *
- * Android calls this function. iOS still calls the one without a schedule.
- *
  * @param schedule [VenueScheduleCheck.schedule] for the same bundle and definition as [identity].
  */
 public fun evaluateVenueCurrentLease(
@@ -203,7 +201,7 @@ private fun decideCurrentLease(
                 .contentEquals(identity.bundle.definitionDigest.toByteArray())
     } ?: return blockedBy("staleDefinition")
     val selectedRecord = definitionForUseTime(identity.registryContext, clock)
-    if (selectedRecord != null && selectedRecord.sequence != importedRecord.sequence) {
+    if (selectedRecord != null && selectedRecord.sequence > importedRecord.sequence) {
         return blockedBy("staleDefinition")
     }
     val record = importedRecord

@@ -936,12 +936,12 @@
             "verificationScope": "currentLeaseOnly"
           },
           {
-            "reason": "envelopeRejected",
+            "reason": "noCurrentEnvelope",
             "recheckAtUnixSeconds": null,
             "result": "blocked"
           },
           {
-            "reason": "envelopeRejected",
+            "reason": "noCurrentEnvelope",
             "recheckAtUnixSeconds": null,
             "result": "blocked"
           },
