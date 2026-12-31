@@ -273,6 +273,64 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertTrue(coordinator.firstUploadNoticeRequested, "A later natural trigger may ask again")
   }
 
+  func testSingleOriginRetriesAfterStoreWriteFailuresWithoutAnotherTrigger() async throws {
+    for boundary in ["submitting", "receipt", "terminal"] {
+      let server = try StubOperatorServer(
+        eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+        signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey,
+        holdResponses: boundary != "submitting",
+        terminalPostFailures: boundary == "terminal" ? 2 : 0,
+        terminalStatus: 400
+      )
+      defer { server.stop() }
+      let endpoint = try await server.start()
+      let directory = try makeIsolatedDirectory(named: "beid-single-origin-\(boundary)")
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let fileURL = directory.appendingPathComponent("report-submissions.json")
+      let backup = directory.appendingPathComponent("preserved.json")
+      _ = try seedPendingRecords(count: 1, endpoint: endpoint, fileURL: fileURL)
+      let scheduler = ManualReportSubmissionRetryScheduler()
+      let runtime = try XCTUnwrap(makeRuntime(
+        endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+        cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true,
+        retryScheduler: scheduler, now: { scheduler.now }
+      ))
+      defer { runtime.stop() }
+      if boundary != "submitting" {
+        runtime.submitPending()
+        try await server.waitFor(postCount: 1, whileSubmitting: runtime)
+      }
+      try FileManager.default.moveItem(at: fileURL, to: backup)
+      try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: false)
+      if boundary == "submitting" {
+        runtime.submitPending()
+      } else {
+        server.releaseResponses()
+      }
+      try await waitForSubmissionIdle(runtime) { server.timeoutDiagnostics }
+      XCTAssertEqual(scheduler.entries.map(\.deadline), [2], boundary)
+      if boundary == "submitting" {
+        scheduler.advance(by: 2)
+        XCTAssertEqual(server.postCount, 0)
+        XCTAssertEqual(scheduler.entries.map(\.deadline), [2, 6])
+      }
+
+      try FileManager.default.removeItem(at: fileURL)
+      try FileManager.default.moveItem(at: backup, to: fileURL)
+      scheduler.advance(by: boundary == "submitting" ? 4 : 2)
+      try await waitForSubmissionIdle(runtime) { server.timeoutDiagnostics }
+      let record = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first)
+      if boundary == "terminal" {
+        XCTAssertEqual(record.terminalErrorCode, "http_error")
+      } else {
+        XCTAssertEqual(record.submissionState, .accepted)
+      }
+      XCTAssertEqual(server.postCount, boundary == "terminal" ? 2 : 1)
+      XCTAssertEqual(server.getCount, boundary == "submitting" ? 0 : 1)
+      XCTAssertTrue(scheduler.entries.allSatisfy(\.cancelled))
+    }
+  }
+
   func testStoreWriteFailuresRearmAnotherOriginsPendingRetry() async throws {
     for boundary in ["submitting", "receipt", "terminal"] {
       let failing = try StubOperatorServer(
