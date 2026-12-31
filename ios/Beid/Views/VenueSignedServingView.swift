@@ -576,6 +576,8 @@ struct VenueSignedServingView: View {
       return (title: "Broadcast interrupted", message: "Check the saved pack before starting again.")
     case .blocked where isFetchingForRecheck:
       return nil
+    case .blocked(let rejection) where rejection.reason == .notStarted:
+      return (title: "This event has not started yet.", message: message(for: rejection))
     case .blocked(let rejection):
       return (title: blockedTitle(rejection.reason), message: message(for: rejection))
     case .importRejected(let failure):
