@@ -18,6 +18,21 @@ class SubmissionRecordStoreTest {
     private val file: File by lazy { File(tempFolder.root, "submission-records-v1.json") }
 
     @Test
+    fun anUnreadableFilePreventsOpeningAWriterUntilTheFileIsReadable() {
+        SubmissionRecordStore(file).add(waitingRecord)
+        val original = File(tempFolder.root, "original")
+        check(file.renameTo(original) && file.mkdir())
+
+        assertFailsWith<IOException> { SubmissionRecordStore(file) }
+        assertTrue(SubmissionRecordStore(file, readOnly = true).records.isEmpty())
+
+        check(file.delete() && original.renameTo(file))
+        val reopened = SubmissionRecordStore(file)
+        reopened.add(waitingRecord.copy(windowId = "window-2"))
+        assertEquals(listOf("window-1", "window-2"), SubmissionRecordStore(file).records.map { it.windowId })
+    }
+
+    @Test
     fun theReceiptAndTheSendTimeSurviveReopening() {
         SubmissionRecordStore(file).apply {
             add(waitingRecord)
