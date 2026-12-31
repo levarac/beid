@@ -280,7 +280,7 @@ struct ObservationDetailView: View {
         .padding(.bottom, DS.Space.s + DS.Space.xs)
       metricRow(presentation.deviceCountLabel, value: presentation.deviceCount)
         .accessibilityIdentifier("observation-detail.peers")
-      let hasLoss = coordinator.proofStore.proof(withId: proof.id)?.windowSaves?.failed.isEmpty == false
+      let hasLoss = coordinator.proofStore.proof(withId: proof.id)?.windowSaves?.hasIntervalLoss == true
       metricRow(hasLoss ? "OBSERVED INTERVALS" : "INTERVALS", value: presentation.windowCount)
         .accessibilityIdentifier("observation-detail.windows")
     }

@@ -5925,7 +5925,7 @@ final class SensingCoordinator: ObservableObject {
         let saved = reportSubmissionRuntime?.hasSavedWindow(id: currentWindowId)
           ?? (windowReportStore.report(id: currentWindowId) != nil)
         proofStore?.updateWindowSaves(for: activeProofId) {
-          $0.record(currentWindowId, saved: saved)
+          $0.record(currentWindowId, saved: saved, enin: enin)
           $0.openLaunchID = nil
         }
       }

@@ -118,9 +118,10 @@ struct WindowSaveNotice: View {
   ) -> [LocalizedStringResource] {
     guard let saves else { return [] }
     var lines: [LocalizedStringResource] = []
-    if !saves.failed.isEmpty {
-      lines.append(.SharedTexts.recordWindowsSaved(saves.saved.count))
-      lines.append(.SharedTexts.recordWindowsNotSaved(saves.failed.count))
+    let counts = saves.intervalCounts
+    if counts.failed > 0 {
+      lines.append(.SharedTexts.recordWindowsSaved(counts.saved))
+      lines.append(.SharedTexts.recordWindowsNotSaved(counts.failed))
     }
     if saves.mayBeMissingEnd(in: launch) {
       lines.append("Up to five minutes may be missing from the end of this recording.")
@@ -310,7 +311,7 @@ struct ItemDetailView: View {
       sessionCount: groupSessions.count,
       selfProofDiscardedForKeyChange: coordinator.proofStore.proof(withId: proof.id)?.selfProofDiscardedForKeyChange
         ?? proof.selfProofDiscardedForKeyChange,
-      hasWindowLoss: coordinator.proofStore.proof(withId: proof.id)?.windowSaves?.failed.isEmpty == false
+      hasWindowLoss: coordinator.proofStore.proof(withId: proof.id)?.windowSaves?.hasIntervalLoss == true
     )
   }
 

@@ -1207,6 +1207,29 @@ final class WindowSaveNoticeTests: XCTestCase {
     try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
   }
 
+  func testBackgroundAndResumeInOneIntervalCountOnlyOnceAfterRelaunch() throws {
+    let phone = try DefinitionPhone(for: self)
+    let url = phone.fileURL.deletingLastPathComponent().appendingPathComponent("proofs.json")
+    let coordinator = start(phone, proofs: ProofStore(fileURL: url))
+    let first = try XCTUnwrap(coordinator.currentWindowIdForTesting)
+    try blockCaptures(phone)
+    coordinator.checkpointOpenWindowForBackgrounding()
+    try FileManager.default.removeItem(at: phone.fileURL.deletingPathExtension().appendingPathExtension("pending.json"))
+    detect(coordinator, enin: firstEnin, peer: 1)
+    let second = try XCTUnwrap(coordinator.currentWindowIdForTesting)
+    coordinator.checkpointOpenWindowForBackgrounding()
+
+    let resumed = try XCTUnwrap(ProofStore(fileURL: url).proofs.first?.windowSaves)
+    XCTAssertEqual(resumed.failed, [first])
+    XCTAssertEqual(resumed.saved, [second])
+    XCTAssertTrue(WindowSaveNotice.messages(for: resumed).isEmpty)
+
+    var ended = resumed
+    ended.record(UUID(), saved: false)
+    XCTAssertEqual(WindowSaveNotice.messages(for: ended).map { String(localized: $0) },
+                   ["1 interval saved.", "1 interval could not be saved."])
+  }
+
   func testEventTotalIncludesRawOnlyAndExcludesLegacyOnly() throws {
     let phone = try DefinitionPhone(for: self)
     let url = phone.fileURL.deletingLastPathComponent().appendingPathComponent("proofs.json")

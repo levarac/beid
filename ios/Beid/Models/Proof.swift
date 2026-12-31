@@ -11,13 +11,32 @@ struct RecordingWindowSaves: Hashable, Codable {
   var openLaunchID: UUID?
   private(set) var saved: Set<UUID> = []
   private(set) var failed: Set<UUID> = []
+  private(set) var enins: [UUID: Int]?
+
+  // Backgrounding can close more than one capture in the same interval.
+  // Keep the IDs for retries. Older recordings have only those IDs.
+  var intervalCounts: (saved: Int, failed: Int) {
+    let tally = BeidSharedKit.report.WindowSaveTally()
+    func interval(_ id: UUID) -> String {
+      enins?[id].map { String($0) } ?? id.uuidString
+    }
+    for id in saved { tally.record(windowId: interval(id), saved: true) }
+    for id in failed { tally.record(windowId: interval(id), saved: false) }
+    return (Int(tally.savedCount), Int(tally.failedCount))
+  }
+
+  var hasIntervalLoss: Bool { !failed.isEmpty && intervalCounts.failed > 0 }
 
   func mayBeMissingEnd(in launch: UUID = Self.launchID) -> Bool {
     guard let openLaunchID else { return false }
     return openLaunchID != launch
   }
 
-  mutating func record(_ id: UUID, saved didSave: Bool) {
+  mutating func record(_ id: UUID, saved didSave: Bool, enin: Int? = nil) {
+    if let enin {
+      if enins == nil { enins = [:] }
+      enins?[id] = enin
+    }
     let tally = BeidSharedKit.report.WindowSaveTally()
     for window in saved { tally.record(windowId: window.uuidString, saved: true) }
     for window in failed { tally.record(windowId: window.uuidString, saved: false) }
