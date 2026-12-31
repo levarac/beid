@@ -1164,6 +1164,7 @@ final class SensingStopFlowTests: XCTestCase {
     let proofID = coordinator.sensingCoordinator.currentProofID
 
     coordinator.requestScanClose()
+    XCTAssertEqual(coordinator.stopConfirmSnapshot?.copy, SensingStopConfirmCopy(hasRecord: true))
     XCTAssertEqual(coordinator.stopConfirmSnapshot?.proofID, proofID)
     coordinator.keepSensing()
 
@@ -1511,6 +1512,7 @@ final class SensingStopFlowTests: XCTestCase {
     await sensing.waitForDemoScenarioPreviewToSettle()
 
     app.requestScanClose()
+    XCTAssertEqual(app.stopConfirmSnapshot?.copy, SensingStopConfirmCopy(hasRecord: false))
     XCTAssertNotNil(app.stopConfirmSnapshot)
     app.confirmStopSensing()
 
