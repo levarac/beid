@@ -605,6 +605,51 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     )
   }
 
+  func testFailedRotationRetriesOnDetectionInTheSameWindow() throws {
+    try checkRotationRetry(background: false)
+  }
+
+  func testFailedRotationRetriesWhenBackgroundedWithoutAnotherDetection() throws {
+    try checkRotationRetry(background: true)
+  }
+
+  private func checkRotationRetry(background: Bool) throws {
+    let directory = makeTemporaryDirectory()
+    let folder = directory.appendingPathComponent("checkpoints", isDirectory: true)
+    let moved = directory.appendingPathComponent("offline", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    let url = folder.appendingPathComponent("checkpoint.json")
+    let signatures = directory.appendingPathComponent("signatures.json")
+    let store = SelfProofCheckpointStore(fileURL: url)
+    let live = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                                   checkpointURL: url, checkpointStore: store)
+    live.useDemoEventMode = false
+    live.startSensing(eventCode: "RECOVERY")
+    for index in 0..<BeidConfig.eventConfirmThreshold {
+      live.handleDetection(enin: 100, rpid: "peer-\(index)",
+                           detectedDisplayId: DetectionFixture.displayId(device: index))
+    }
+    let id = try XCTUnwrap(live.currentProofID)
+    try FileManager.default.moveItem(at: folder, to: moved)
+    live.handleDetection(enin: 101, rpid: "late", detectedDisplayId: DetectionFixture.displayId(device: 10))
+    XCTAssertEqual(store.checkpoint?.eninEnd, 101)
+    XCTAssertEqual(live.currentProofID, id)
+    try FileManager.default.moveItem(at: moved, to: folder)
+    XCTAssertEqual(SelfProofCheckpointStore(fileURL: url).checkpoint?.eninEnd, 100)
+
+    if background {
+      live.checkpointOpenWindowForBackgrounding()
+    } else {
+      live.handleDetection(enin: 101, rpid: "later", detectedDisplayId: DetectionFixture.displayId(device: 11))
+    }
+    XCTAssertEqual(SelfProofCheckpointStore(fileURL: url).checkpoint?.eninEnd, 101)
+    XCTAssertEqual(live.currentProofID, id)
+    _ = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures), checkpointURL: url)
+    let record = try XCTUnwrap(SelfProofStore(fileURL: signatures).durableRecord(forProofId: id))
+    XCTAssertEqual(record.eninStart, 100)
+    XCTAssertEqual(record.eninEnd, 101)
+  }
+
   func testFirstWindowSurvivesRelaunchWithItsSummary() throws {
     try checkRecovery(afterWindows: 1)
   }

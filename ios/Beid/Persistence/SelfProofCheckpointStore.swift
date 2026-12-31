@@ -27,6 +27,9 @@ final class SelfProofCheckpointStore: ObservableObject {
 
   var isPersistenceSuspended: Bool { persistenceSuspensionReason != nil }
 
+  /// A transient failure leaves the latest range available for the next save.
+  private(set) var lastSaveError: Error?
+
   private let fileURL: URL
   private let removeFile: (URL) throws -> Void
 
@@ -49,7 +52,14 @@ final class SelfProofCheckpointStore: ObservableObject {
   /// accumulates.
   func save(_ checkpoint: SelfProofCheckpoint) {
     self.checkpoint = checkpoint
-    persist()
+    guard !isPersistenceSuspended else { return }
+    do {
+      let data = try RecordSchemaEnvelope.encodeRecord(checkpoint)
+      try data.write(to: fileURL, options: .atomic)
+      lastSaveError = nil
+    } catch {
+      lastSaveError = error
+    }
   }
 
   /// Removes the checkpoint, either because the real `SelfProofRecord` it
@@ -59,7 +69,8 @@ final class SelfProofCheckpointStore: ObservableObject {
   func clear() {
     guard checkpoint != nil else { return }
     checkpoint = nil
-    persist()
+    lastSaveError = nil
+    if !isPersistenceSuspended { try? FileManager.default.removeItem(at: fileURL) }
   }
 
   /// Leaves the in-memory input intact unless its durable removal succeeds.
@@ -71,6 +82,7 @@ final class SelfProofCheckpointStore: ObservableObject {
       // A completed removal is also safe when repeated.
     }
     checkpoint = nil
+    lastSaveError = nil
   }
 
   private func load() {
@@ -90,15 +102,5 @@ final class SelfProofCheckpointStore: ObservableObject {
       quarantinedFileURL = outcome.quarantinedFileURL
       persistenceSuspensionReason = outcome.persistenceSuspensionReason
     }
-  }
-
-  private func persist() {
-    guard !isPersistenceSuspended else { return }
-    guard let checkpoint else {
-      try? FileManager.default.removeItem(at: fileURL)
-      return
-    }
-    guard let data = try? RecordSchemaEnvelope.encodeRecord(checkpoint) else { return }
-    try? data.write(to: fileURL, options: .atomic)
   }
 }
