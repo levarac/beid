@@ -101,6 +101,25 @@ class UnsentWindowLedgerStoreRecoveryTest {
     }
 
     @Test
+    fun negativeTimestampCountsTowardsTheQuarantineLimit() {
+        val directory = Files.createTempDirectory("beid-ledger-negative-time").toFile()
+        try {
+            val file = directory.resolve("ledger.snapshot")
+            val oldest = directory.resolve("ledger.snapshot.corrupt--1000-seed")
+            oldest.writeText("oldest")
+            repeat(4) { directory.resolve("ledger.snapshot.corrupt-$it-seed").writeText("seed") }
+            file.writeText("invalid snapshot")
+
+            val recovery = UnsentWindowLedgerStore.recoveringCorruptSnapshot(file)
+            assertEquals("invalid snapshot", assertNotNull(recovery.quarantinedFile).readText())
+            assertFalse(oldest.exists())
+            assertEquals(5, directory.listFiles()!!.size)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun quarantineCountIsBoundedToTheMostRecentFive() {
         val directory = Files.createTempDirectory("beid-ledger-recovery-bound").toFile()
         try {

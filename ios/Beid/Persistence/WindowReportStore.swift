@@ -83,7 +83,7 @@ final class WindowReportStore: ObservableObject {
     let suffix = "corrupt-\(timestampMilliseconds)-\(UUID().uuidString.lowercased())"
     let quarantinedURL = resolvedFileURL.appendingPathExtension(suffix)
     try FileManager.default.moveItem(at: resolvedFileURL, to: quarantinedURL)
-    pruneOldQuarantinedReports(around: resolvedFileURL)
+    pruneOldQuarantinedReports(around: resolvedFileURL, keeping: quarantinedURL)
     return WindowReportStoreRecovery(
       store: WindowReportStore(fileURL: resolvedFileURL),
       quarantinedReportsURL: quarantinedURL
@@ -96,7 +96,7 @@ final class WindowReportStore: ObservableObject {
   /// here, applied synchronously as part of quarantining the next file.
   private static let maxQuarantinedReportsCount = 5
 
-  private static func pruneOldQuarantinedReports(around fileURL: URL) {
+  private static func pruneOldQuarantinedReports(around fileURL: URL, keeping latest: URL) {
     let directory = fileURL.deletingLastPathComponent()
     let prefix = fileURL.lastPathComponent + ".corrupt-"
     guard let siblings = try? FileManager.default.contentsOfDirectory(
@@ -106,7 +106,10 @@ final class WindowReportStore: ObservableObject {
       return
     }
 
-    let quarantined = siblings
+    // Reserve one slot for this move, even if the clock went backwards.
+    let allowedOthers = maxQuarantinedReportsCount - 1
+    let others = siblings
+      .filter { $0.lastPathComponent != latest.lastPathComponent }
       .compactMap { url -> (url: URL, timestampMilliseconds: Int64)? in
         guard let timestamp = quarantineTimestampMilliseconds(of: url, prefix: prefix) else {
           return nil
@@ -115,10 +118,7 @@ final class WindowReportStore: ObservableObject {
       }
       .sorted { $0.timestampMilliseconds < $1.timestampMilliseconds }
 
-    guard quarantined.count > maxQuarantinedReportsCount else {
-      return
-    }
-    for entry in quarantined.prefix(quarantined.count - maxQuarantinedReportsCount) {
+    for entry in others.dropLast(allowedOthers) {
       try? FileManager.default.removeItem(at: entry.url)
     }
   }
@@ -132,7 +132,8 @@ final class WindowReportStore: ObservableObject {
       return nil
     }
     let afterPrefix = name.dropFirst(prefix.count)
-    guard let dashIndex = afterPrefix.firstIndex(of: "-") else {
+    // The first character may be a minus sign.
+    guard let dashIndex = afterPrefix.dropFirst().firstIndex(of: "-") else {
       return nil
     }
     return Int64(afterPrefix[..<dashIndex])
