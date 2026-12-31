@@ -964,7 +964,7 @@ final class SensingRadioRecoveryTests: XCTestCase {
   private var app: AppCoordinator!
   private var sensing: SensingCoordinator { app.sensingCoordinator }
 
-  private func join() async throws {
+  private func beginJoin() async throws {
     let id = "0x" + String(repeating: "a", count: 64)
     engine.permissionOutcome = .granted
     registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(eventIdHex: id, nowEpochSeconds: now))
@@ -981,6 +981,10 @@ final class SensingRadioRecoveryTests: XCTestCase {
     XCTAssertTrue(coordinator.joinEvent("sample-event", canonicalEventIdHex: id))
     coordinator.startSensing()
     try await waitUntil { self.engine.didJoin }
+  }
+
+  private func join() async throws {
+    try await beginJoin()
     engine.emitState(isScanning: true, isAdvertising: true)
     try await waitUntil { self.sensing.isScanning && self.sensing.isAdvertising }
     XCTAssertTrue(sensing.showsArrival)
@@ -1010,6 +1014,19 @@ final class SensingRadioRecoveryTests: XCTestCase {
     XCTAssertTrue(engine.resumedCodes.isEmpty)
     XCTAssertEqual(engine.stopAutomaticOperationCallCount, stops)
     XCTAssertTrue(sensing.isScanning)
+    XCTAssertFalse(sensing.isRadioPaused)
+  }
+
+  func testSlowInitialAdvertisingNeverPausesSensing() async throws {
+    try await beginJoin()
+    engine.emitState(isScanning: true)
+    try await waitUntil { self.sensing.isScanning }
+    try await Task.sleep(for: .milliseconds(350))
+    XCTAssertFalse(sensing.isRadioPaused)
+    XCTAssertTrue(sensing.showsArrival)
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    engine.emitState(isScanning: true, isAdvertising: true)
+    try await waitUntil { self.sensing.isAdvertising }
     XCTAssertFalse(sensing.isRadioPaused)
   }
 
