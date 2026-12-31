@@ -18,6 +18,7 @@ private struct OptionalAccessibilityValue: ViewModifier {
 
 private struct StoppedGroupAccessibilityLabel: ViewModifier {
   let status: String?
+  let isStored: Bool
   let artworkSummary: String?
   let eventName: String
   let sessionCaption: String
@@ -25,9 +26,10 @@ private struct StoppedGroupAccessibilityLabel: ViewModifier {
 
   @ViewBuilder func body(content: Content) -> some View {
     if let status {
-      let parts = [status, artworkSummary, eventName, sessionCaption].compactMap { $0 }
+      let parts = [isStored ? status : nil, artworkSummary, eventName, sessionCaption].compactMap { $0 }
       content
         .accessibilityLabel(Text(verbatim: parts.joined(separator: ", ")))
+        .modifier(OptionalAccessibilityValue(value: isStored ? nil : Text(verbatim: status)))
         .accessibilityIdentifier(accessibilityIdentifier)
     } else {
       content
@@ -1487,6 +1489,7 @@ private struct RecordsHomeView: View {
         .buttonStyle(.plain)
         .modifier(StoppedGroupAccessibilityLabel(
           status: marker,
+          isStored: proofStore.hasPersistedProof(withId: anchor.id),
           artworkSummary: artworkSummary,
           eventName: proof.eventName,
           sessionCaption: sessionCaptionValue,
@@ -1501,9 +1504,8 @@ private struct RecordsHomeView: View {
   }
 
   private func recordMarker(for proof: Proof, group: [Proof]) -> String? {
-    let stopped = stoppedReportMarker(for: group)
-    guard !proofStore.hasPersistedProof(withId: proof.id) else { return stopped }
-    return [String(localized: "Not saved"), stopped].compactMap { $0 }.joined(separator: ", ")
+    guard proofStore.hasPersistedProof(withId: proof.id) else { return String(localized: "Not saved") }
+    return stoppedReportMarker(for: group)
   }
 
   /// Reads only reports explicitly linked to these Proof IDs. Unreadable

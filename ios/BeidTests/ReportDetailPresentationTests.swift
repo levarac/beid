@@ -55,16 +55,11 @@ final class ReportDetailPresentationTests: XCTestCase {
     XCTAssertEqual(unavailableOrigin.rungs[1].title, "DELIVERY TO EVENT OPERATOR")
   }
 
-  func testUnsavedRecordWithStoppedReportsDoesNotClaimLocalStorage() {
-    let stopped = record(state: .prepared, terminalError: "local-error")
-    let ladder = RecordSendingLadderPresentation(hasSelfProof: false, records: [stopped], isStored: false)
-    XCTAssertEqual(ladder.rungs[0].title, "Not saved")
-    XCTAssertEqual(ladder.deliveryStatus, "Submission stopped for 1 report")
-  }
-
   func testRecordLadderDoesNotCallAnUnsavedRecordKept() {
     for hasSelfProof in [false, true] {
       let unsaved = RecordSendingLadderPresentation(hasSelfProof: hasSelfProof, records: [], isStored: false)
+      XCTAssertEqual(unsaved.rungs[0].title, "Not saved")
+      XCTAssertNil(unsaved.deliveryStatus)
       XCTAssertNil(unsaved.localStatus)
       XCTAssertFalse(unsaved.rungs[0].reached)
     }

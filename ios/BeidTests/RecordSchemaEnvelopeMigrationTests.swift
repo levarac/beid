@@ -239,11 +239,15 @@ final class RecordSchemaEnvelopeMigrationTests: XCTestCase {
     )
     XCTAssertTrue(store.proofs.isEmpty)
 
-    let proof = Proof(eventName: "New session", date: Date(), peersVerified: 1)
+    let proof = Proof(eventName: "New session", date: Date(), peersVerified: 1, eventCode: "NEWEVENT")
     XCTAssertFalse(store.add(proof))
     let ids = EventGrouping.homeGroups(from: store.proofs, activeEventCode: nil).flatMap { $0.map(\.id) }
     XCTAssertEqual(ids, [proof.id])
     XCTAssertFalse(store.hasPersistedProof(withId: proof.id))
+    XCTAssertThrowsError(try ReportProofLinkPresentation.readReports(
+      for: proof, submissionStore: ReportSubmissionStore(fileURL: directory.appendingPathComponent("reports.json")),
+      linkStore: ReportProofLinkStore(fileURL: directory.appendingPathComponent("links.json")), proofStore: store
+    ).get())
     for wide in [false, true] {
       for grouping in [RecordsOpening.Grouping.allRecords, .byEvent] {
         var opening = RecordsOpening()

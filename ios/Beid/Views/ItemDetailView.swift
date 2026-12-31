@@ -547,9 +547,7 @@ struct RecordSendingLadderPresentation {
       ? String(localized: "Waiting for permission to send") : nil
     let stoppedCount = Self.stoppedReportCount(records: records) ?? 0
     let reportCount = Set(records.map(\.id)).count
-    let stoppedStatus = isStored
-      ? (stoppedCount > 0 ? Self.stoppedReportDetail(count: stoppedCount, total: reportCount) : nil)
-      : Self.stoppedReportMarker(records: records)
+    let stoppedStatus = stoppedCount > 0 ? Self.stoppedReportDetail(count: stoppedCount, total: reportCount) : nil
     deliveryStatus = waitingForPermission ?? stoppedStatus
     additionalDeliveryStatuses = waitingForPermission == nil ? [] : [stoppedStatus].compactMap { $0 }
     rungs = [

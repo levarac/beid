@@ -241,7 +241,7 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTAssertTrue(second.label.contains("Not saved"), second.label)
     XCTAssertFalse(app.buttons["event-detail.observation.3"].exists)
     let record = app.buttons["event-detail.proof.1"]
-    record.assertHittable()
+    record.scrollToHittable(in: app, within: app.scrollViews["event-detail"])
     XCTAssertFalse(record.label.contains("Not saved"))
     record.tap()
     app.staticTexts["Record ID 00000000-0000-4000-8000-000000000631"].assertExists()
@@ -251,6 +251,24 @@ final class FlatScreenshotTourC: XCTestCase {
     unsaved.assertExists()
     XCTAssertFalse(saved.label.contains("Not saved"))
     XCTAssertTrue(unsaved.label.contains("Not saved"), unsaved.label)
+  }
+
+  func testEventWithOnlyAnUnsavedRecordOpensItFromEventDetail() {
+    let app = launchRecords(arguments: ["-beid-ui-test", "-beid-event-detail-frame-08c", "-beid-unsaved-only-session"])
+    let event = app.buttons["home.past-event.ETHTOKYO2026"]
+    event.assertHittable()
+    event.tap()
+    app.staticTexts["RECORDS · 1"].assertExists()
+    XCTAssertFalse(app.staticTexts["RECORDS · 0"].exists)
+    let record = app.buttons["event-detail.proof.1"]
+    record.assertExists()
+    XCTAssertTrue(record.label.contains("Not saved"), record.label)
+    record.scrollToHittable(in: app, within: app.scrollViews["event-detail"])
+    record.tap()
+    app.staticTexts["Record ID 00000000-0000-4000-8000-000000000631"].assertExists()
+    let title = app.staticTexts.matching(identifier: "record.ladder.1")
+      .matching(NSPredicate(format: "label == %@", "Not saved")).firstMatch
+    title.assertExists()
   }
 
   func testEventDetailShowsOneRecordWithoutLosingSessions() {
