@@ -21,6 +21,7 @@ import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.sensing.ProofRecordingBridge
 import org.levarac.beid.sensing.ScanEventSession
+import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -72,31 +73,22 @@ class RecordEventIdentityScreenTest {
     }
 
     @Test
-    fun recordingShowsTheNameDuringAndAfterTheCeremonyAtLargeFontSize() {
-        composeTestRule.mainClock.autoAdvance = false
+    fun recordingShowsTheNameAtLargeFontSize() {
         composeTestRule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
                 BeidAppTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        RecordingScreen(
-                            session = ScanEventSession(EVENT_ID, EVENT_NAME, EVENT_ID),
-                            peersVerified = 3,
-                            showEntranceCeremony = true,
-                            onCeremonyFinished = {},
+                        ScanFlowScreen(
+                            phase = ScanPhase.Recording(ScanEventSession(EVENT_ID, EVENT_NAME, EVENT_ID), 3),
+                            liveSession = LiveSession(),
                             onSimulateSignalLost = {},
-                            onStartWalletBinding = {},
-                            ceremonyDwellMillis = 100,
+                            onResumeSensing = {},
                         )
                     }
                 }
             }
         }
-        composeTestRule.onNodeWithText(EVENT_NAME).assertIsDisplayed()
-        composeTestRule.mainClock.advanceTimeBy(200)
-        // Past the ceremony the steady state includes the radar (beid#722), so
-        // reaching "3" is a real scroll, which needs frames: resume the clock.
-        composeTestRule.mainClock.autoAdvance = true
         composeTestRule.onNodeWithText(EVENT_NAME).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("3").performScrollTo().assertIsDisplayed()
     }

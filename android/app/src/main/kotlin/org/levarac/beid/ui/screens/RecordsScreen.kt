@@ -44,6 +44,7 @@ import org.levarac.beid.ui.designsystem.RecordSigilPlacement
 import org.levarac.beid.ui.designsystem.RecordSigilSlot
 import org.levarac.beid.ui.designsystem.BeidSecondaryButton
 import org.levarac.beid.ui.designsystem.BeidStatusPill
+import org.levarac.beid.ui.pluralText
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.levarac.beid.ui.theme.BeidSpacing
 import org.levarac.beid.ui.theme.BeidTheme
@@ -70,7 +71,7 @@ data class RecordListItem(
     val eventName: String? = null,
 )
 
-enum class RecordSignatureStatus { NotSigned, SelfProof, Bound }
+enum class RecordSignatureStatus { NotSigned, SelfProof }
 
 private val EventCodeHexPattern = Regex("^[0-9a-fA-F]{64}$")
 
@@ -89,11 +90,7 @@ fun ProofRecord.toRecordListItem(): RecordListItem = RecordListItem(
     eventName = eventName,
     createdAt = createdAt,
     peersVerified = peersVerified,
-    signatureStatus = when {
-        hasBinding -> RecordSignatureStatus.Bound
-        hasSelfProof -> RecordSignatureStatus.SelfProof
-        else -> RecordSignatureStatus.NotSigned
-    },
+    signatureStatus = if (hasSelfProof) RecordSignatureStatus.SelfProof else RecordSignatureStatus.NotSigned,
 )
 
 /**
@@ -114,8 +111,9 @@ fun ProofRecord.toRecordListItem(): RecordListItem = RecordListItem(
  *   [sigilInput] is `null` there.
  * - Production rows use the optional name retained at verified join. Older
  *   records and joins without a name keep their event-code presentation.
- * - Production signature status is mapped from [ProofRecord.hasSelfProof]/
- *   [ProofRecord.hasBinding] record *presence*, never a ported
+ * - Production signature status is mapped from [ProofRecord.hasSelfProof]
+ *   record *presence* alone; a stored wallet binding
+ *   ([ProofRecord.hasBinding]) is not shown. It is never a ported
  *   `ProofSignatureState`/wallet-`personal_sign` mirror — that mechanism is
  *   iOS-only and explicitly provisional (`ios/Beid/Models/ProofSignature.swift`,
  *   beid#33).
@@ -255,7 +253,7 @@ private fun RecordRowContent(record: RecordListItem) {
         color = BeidTheme.colors.textSecondary,
     )
     BeidMetricRow(
-        label = stringResource(R.string.event_join_peers_verified_label),
+        label = pluralText(R.plurals.record_devices_heard_label, record.peersVerified),
         value = record.peersVerified.toString(),
     )
     signatureStatusPill(record)
@@ -264,7 +262,6 @@ private fun RecordRowContent(record: RecordListItem) {
 @Composable
 private fun signatureStatusPill(record: RecordListItem) {
     val (labelRes, tone) = when (record.signatureStatus) {
-        RecordSignatureStatus.Bound -> R.string.records_signature_status_bound to BeidStatusPill.Tone.Sealed
         RecordSignatureStatus.SelfProof -> R.string.records_signature_status_self_proof to BeidStatusPill.Tone.Active
         RecordSignatureStatus.NotSigned -> R.string.records_signature_status_not_signed to BeidStatusPill.Tone.Neutral
     }

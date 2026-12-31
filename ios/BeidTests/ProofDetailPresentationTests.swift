@@ -64,14 +64,14 @@ final class ProofDetailPresentationTests: XCTestCase {
     XCTAssertEqual(value.withValue, "Not yet available")
     XCTAssertEqual(value.signature, "NOT AVAILABLE")
     XCTAssertFalse(value.withValue.contains("0 devices"))
-    XCTAssertFalse(value.withValue.contains("0 windows"))
+    XCTAssertFalse(value.withValue.contains("0 intervals"))
   }
 
   func testMultiSessionGroupDoesNotClaimRepresentativeCountsForWholeEvent() {
     let oneSession = makePresentation(
       selfProof: true, binding: false, devices: 15, windows: 6
     )
-    XCTAssertEqual(oneSession.withValue, "15 devices · 6 windows")
+    XCTAssertEqual(oneSession.withValue, "15 devices · 6 intervals")
 
     let multipleSessions = makePresentation(
       selfProof: true, binding: false, devices: 15, windows: 6, sessions: 3
@@ -84,12 +84,12 @@ final class ProofDetailPresentationTests: XCTestCase {
     let singular = makePresentation(
       selfProof: true, binding: false, devices: 1, windows: 1
     )
-    XCTAssertEqual(singular.withValue, "1 device · 1 window")
+    XCTAssertEqual(singular.withValue, "1 device · 1 interval")
 
     let zero = makePresentation(
       selfProof: true, binding: false, devices: 0, windows: 0
     )
-    XCTAssertEqual(zero.withValue, "0 devices · 0 windows")
+    XCTAssertEqual(zero.withValue, "0 devices · 0 intervals")
   }
 
   func testRecordIDShorthandHasAFixedLiteralVector() {

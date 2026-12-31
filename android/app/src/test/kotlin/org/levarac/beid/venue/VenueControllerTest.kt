@@ -392,7 +392,7 @@ class VenueControllerTest {
     fun oneFailedCheckResumesOnceThirtySecondsLater() {
         val failures = listOf(
             VenueImportOutcome.FetchFailed,
-            VenueImportOutcome.VerificationFailed,
+            VenueImportOutcome.VerificationFailed(null),
             VenueImportOutcome.NotReady("registryUnavailable"),
         )
         for (failure in failures) {
@@ -723,7 +723,7 @@ class VenueControllerTest {
         setup.outcomes[LINK_B] = VenueImportOutcome.Ready(pack("0b", stopAt = 9_000))
         setup.controller.useLink(LINK_B)
         setup.scope.advanceUntilIdle()
-        setup.outcomes[LINK_B] = VenueImportOutcome.VerificationFailed
+        setup.outcomes[LINK_B] = VenueImportOutcome.VerificationFailed(null)
 
         setup.controller.start()
         setup.scope.advanceUntilIdle()
@@ -859,7 +859,7 @@ class VenueControllerTest {
         setup.expiry.advanceTo(1_300)
         setup.scope.advanceUntilIdle()
 
-        setup.outcomes[LINK_B] = VenueImportOutcome.VerificationFailed
+        setup.outcomes[LINK_B] = VenueImportOutcome.VerificationFailed(null)
         setup.controller.start()
         setup.scope.advanceUntilIdle()
         assertEquals(LINK_B, setup.imported.last())
@@ -1107,7 +1107,7 @@ class VenueControllerTest {
         val setup = ExpirySetup()
         setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
         setup.controller.hidden()
-        setup.outcomes[LINK_A] = VenueImportOutcome.VerificationFailed
+        setup.outcomes[LINK_A] = VenueImportOutcome.VerificationFailed(null)
 
         setup.controller.shown()
         setup.scope.advanceUntilIdle()
@@ -1122,7 +1122,7 @@ class VenueControllerTest {
     fun plannedCheckWaitsForTheReturnToTheScreen() {
         val setup = ExpirySetup()
         setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
-        setup.failAtTheStopTime(VenueImportOutcome.VerificationFailed)
+        setup.failAtTheStopTime(VenueImportOutcome.VerificationFailed(null))
         assertEquals(1_330, setup.expiry.armedFor)
         setup.imported.clear()
 
@@ -1460,6 +1460,7 @@ class VenueControllerTest {
         VenuePack(
             id.repeat(32), "Example Event", 1, validUntil, byteArrayOf(id.toInt(16).toByte()),
             startAtUnixSeconds = startAt, stopAtUnixSeconds = stopAt, bundle = byteArrayOf(),
+            details = venueTestPack().details,
         )
 
     private companion object {
@@ -1468,6 +1469,8 @@ class VenueControllerTest {
     }
 
     private class FakeRadio : VenueRadio {
+        override var onEnded: ((VenueRadioFailure) -> Unit)? = null
+        override val startFailure = VenueRadioFailure.ADVERTISE_FAILED
         var startCalls = 0
         var stopCalls = 0
         var startResult = true

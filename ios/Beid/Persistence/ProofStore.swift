@@ -27,6 +27,7 @@ final class ProofStore: ObservableObject {
   private var persistedProofIds: Set<UUID> = []
 
   private let fileURL: URL
+  let firstRingsStore: FirstRingsStore
   private var orphanDiscards: [OrphanDiscard] = []
 
   /// Terminal decisions share the parent store and its acknowledgement authority.
@@ -51,6 +52,10 @@ final class ProofStore: ObservableObject {
   }
   private let encodeRecords: ([Proof]) throws -> Data
   private let writeData: (Data, URL) throws -> Void
+  #if DEBUG && targetEnvironment(simulator)
+  /// Lets `SensingDemoControl` show what a failed save looks like.
+  var demoControlFailsWrites = false
+  #endif
 
   init(
     fileURL: URL? = nil,
@@ -58,6 +63,7 @@ final class ProofStore: ObservableObject {
     writeData: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
   ) {
     self.fileURL = fileURL ?? Self.defaultFileURL()
+    firstRingsStore = FirstRingsStore(proofFileURL: fileURL)
     self.encodeRecords = encodeRecords
     self.writeData = writeData
     load()
@@ -96,6 +102,19 @@ final class ProofStore: ObservableObject {
     var updated = proofs
     updated[index].windowSaves = saves
     if !save(updated) { proofs = updated }
+  }
+
+  func firstRings(for proofId: UUID) -> FirstRingsPicture? {
+    guard hasPersistedProof(withId: proofId) else { return nil }
+    return firstRingsStore.picture(for: proofId)
+  }
+
+  @discardableResult
+  func saveFirstRings(_ picture: FirstRingsPicture, for proofId: UUID) -> Bool {
+    guard hasPersistedProof(withId: proofId),
+          (try? firstRingsStore.save(picture, for: proofId)) == true else { return false }
+    objectWillChange.send()
+    return true
   }
 
   /// A later join may resume once the protected file becomes readable.
@@ -207,6 +226,9 @@ final class ProofStore: ObservableObject {
 
   private func persistDurably(_ updated: [Proof], orphanDiscards updatedOrphanDiscards: [OrphanDiscard]? = nil) throws {
     if let persistenceSuspensionReason { throw persistenceSuspensionReason }
+    #if DEBUG && targetEnvironment(simulator)
+    if demoControlFailsWrites { throw CocoaError(.fileWriteOutOfSpace) }
+    #endif
     let decisions = updatedOrphanDiscards ?? orphanDiscards
     let encodedRecords = try encodeRecords(updated)
     guard var snapshot = try JSONSerialization.jsonObject(with: encodedRecords) as? [String: Any] else {
@@ -217,7 +239,11 @@ final class ProofStore: ObservableObject {
     try writeData(data, fileURL)
     proofs = updated
     orphanDiscards = decisions
-    persistedProofIds = Set(updated.map(\.id))
+    let updatedIds = Set(updated.map(\.id))
+    for removed in persistedProofIds.subtracting(updatedIds) {
+      try? firstRingsStore.remove(proofId: removed)
+    }
+    persistedProofIds = updatedIds
     hasReadableProofs = true
     lastPersistenceError = nil
   }
@@ -312,6 +338,7 @@ final class ProofStore: ObservableObject {
     hasReadableProofs = true
     persistedProofIds = []
     lastPersistenceError = nil
+    firstRingsStore.resetForUITesting()
     try? FileManager.default.removeItem(at: fileURL)
   }
 }

@@ -83,7 +83,7 @@ weight iOS is — that weighting is exactly the open decision above.
 > typography choices are Android's own, by decision (DECISIONS.md,
 > 2026-11-18): line heights take the spec value on every API level, and
 > sizes are plain `sp`, without emulating Apple's text-style curves (§6).
-> Still missing on Android: the Sigil and radar; the Flat 2b screens
+> Still missing on Android: some Flat 2b screens
 > (missing screens and Flat 2b layouts); the Flat 2b components
 > (`Button/Primary`, `Row/List`, `Row/KeyValue`, `Label/Section`,
 > `Block/Empty`); the `DS.Size`/`DS.Layout`/`DS.Onboarding`/`DS.Motion`
@@ -451,11 +451,9 @@ document enforces nothing.
     reach the sensing-time drawing (§10's sensing-graph entry, #634) and
     nothing else. FORBIDDEN: signal strength — or any value derived from
     it — in records, in signature input, or in the submission payload.
-    **[Android counterpart: none exists. Android is out of scope for
-    beid#652 because the receiving branch does not exist there yet — there
-    is no Android sensing graph for signal strength to be drawn in. Named,
-    not left silent: whenever that branch is built, this constraint is what
-    it has to satisfy.]**
+    **[Android counterpart: the same constraint. Android's radar
+    (`SensingRadar`) takes its ring from the shared `radarRing`, and signal
+    strength goes nowhere else.]**
     *Backed by `ios/BeidTests/SignalStrengthNeverRecordedTests.swift`
     (beid#652), which goes red if signal strength reaches persistence,
     signature input or the submission payload. The test is the primary
@@ -542,9 +540,9 @@ Voice registers by moment:
   no blame, always a way forward.
 
 **[Android note: the voice-register *principle* for each moment is
-platform-neutral. Structurally, Android currently renders Sensing/
-EventFound/Recording/SignalLost inside one screen
-(`EventJoinScreen`'s `ScanPhaseDetail`, verified `EventJoinScreen.kt`)
+platform-neutral. Structurally, Android renders Sensing/
+EventFound/Recording/SignalLost in one live panel on the Sensing details
+page (`ScanFlowScreen`, `ScanFlowScreens.kt`)
 rather than one view per moment, so "which screen this register applies
 to" does not map view-for-view to iOS — see §11.]**
 
@@ -628,13 +626,10 @@ Rules:
 >
 > **Flat 2b (2026-09-22; Android 2026-11-18):** the Flat 2b palette below
 > bound iOS first (owner: iOS first); Android has carried it since
-> 2026-11-18 (§0). Two Android uses the #628 list did not settle were
+> 2026-11-18 (§0). An Android use the #628 list did not settle was
 > decided on 2026-11-18 (DECISIONS.md): the dot of `BeidStatusPill`'s
 > Android-only `Neutral` tone is `textPrimary`, with the meaning carried
-> by its label; and the two Canvas illustrations ported from the iOS SVGs
-> (`EncounterFieldPulseGlyph`, `ProofSealMarkGlyph`) draw in
-> `actionPrimary` (ink), not the old teal and violet those SVGs still
-> carry, until the radar and screen work replaces them.
+> by its label.
 
 **Flat 2b palette (owner decision 2026-09-22, beid#627,
 [D-627](docs/decisions/issue-627-flat-2b.md)).** Principles (spec §2):
@@ -666,10 +661,10 @@ are named by role (§4), so one variable may back several tokens (#628).
 | `line-dashed` | `#C9C9CF` | Empty-state frame | Dashed 1 pt empty-block frame | Text | `strokeEmptyState` |
 | `tile` | `#F2F2F4` | Gray tile | Timeline track, gray tiles, the open row in Records (§11) | Text | `surfaceTile` |
 | `chart-muted` | `#D9D9DE` | Chart "detected" | "Detected" bars in charts | Text | `chartDetected` |
-| `on-ink/sub` | `#8E8E96` | Secondary text on `ink` | Secondary text on black, past window bars with detections (iOS) | Text on `bg` | `textSecondaryOnInk` |
+| `on-ink/sub` | `#8E8E96` | Secondary text on `ink` | Secondary text on black, past window bars with detections | Text on `bg` | `textSecondaryOnInk` |
 | `on-ink/line` | `#2A2A31` | Hairline on `ink` | Dividers, graph rings, empty or future window bars on black | Text | `strokeHairlineOnInk` |
 | `on-ink/idle` | `#5C5C66` | Idle node on `ink` | Detected-only nodes on black | Text | `graphNodeIdle` |
-| `semantic/red` | `#FF453A` | Destructive / off | Disconnect wallet; Bluetooth OFF dot and symbol; iOS code-entry and Venue broadcast problems | Any other meaning; text on `bg` | `statusOff` |
+| `semantic/red` | `#FF453A` | Destructive / off | Disconnect wallet; Bluetooth OFF dot and symbol; iOS code-entry problems; Venue broadcast problems | Any other meaning; text on `bg` | `statusOff` |
 | `semantic/amber` | `#FF9F0A` | Verifying / pending | Report VERIFYING dot; iOS clock warnings, unsent records and unsaved pack | Any other meaning; text on `bg` | `statusPending` |
 | `semantic/green` | `#30D158` | Active / on | Bluetooth ACTIVE dot | Any other meaning; text on `bg` | `statusOn` |
 
@@ -697,7 +692,8 @@ and where their uses went:
   refused event code and the problems that Venue broadcast reports (link,
   camera, saved pack, refresh, Bluetooth) use `statusOff` dots, and the rule
   below the refused code or link takes the same color, as does the small
-  cross on the Bluetooth off illustration. An unsaved pack and, on
+  cross on the Bluetooth off illustration. Venue broadcast on Android uses the
+  same dots, but its link field keeps its border color. An unsaved pack and, on
   Now, records waiting to be sent, a clock out of sync and an unavailable
   clock check use `statusPending` dots, as does Signal lost on Sensing. Other refusals and failures outside the listed
   states use `textPrimary`.
@@ -1629,8 +1625,9 @@ Rules:
   restraint rule. No haptic call exists anywhere in the current Android
   codebase — not yet exercised, so the FORBIDDEN clause has no current
   violation to point at either.]**
-- FORBIDDEN: `repeatForever` animations on screens other than `SensingView`
-  and the opening of a session, `SensingArrivalView`
+- FORBIDDEN: `repeatForever` animations on screens other than `SensingView`,
+  and continuous motion anywhere but there and in the opening of a session,
+  `SensingGravityView`
   (ambient motion is the Encounter Field motif's privilege, nobody else's).
   **[iOS-only as written for now: no Android screen has an ambient/looping
   animation at all today (no `SensingView` counterpart exists — §11), so
@@ -1742,9 +1739,9 @@ and deliberately omitted empty sections are not empty-state layouts.
 
 ### Component: ScanFlowView (phase container)
 
-> **Platform scope:** iOS-only as written — no Android counterpart
-> container exists. Android's phase rendering (`EventJoinScreen`'s
-> `ScanPhaseDetail`, verified) is a `when` branch inside one screen.
+> **Platform scope:** iOS-only as written. Android's counterpart is the
+> Sensing details page (`SensingDetailsRoute`), opened from Now, where
+> `ScanFlowScreen` draws all four phases in one live panel.
 > iOS pushes a container that switches between phase views. For Android,
 > see §11's Android note on the scan flow for the verified current shape.
 > This is a structural difference, not a missing name.
@@ -1762,13 +1759,12 @@ and deliberately omitted empty sections are not empty-state layouts.
   successful finalization. Each phase view owns content, and this container
   owns its navigation and stop controls. See §11 for the lifecycle contract.
 
-### Component: Sensing pulse (in SensingView and SensingArrivalView)
+### Component: Sensing pulse (in SensingView)
 
 > **Platform scope:** iOS-only as written — no Android counterpart exists
 > (§9's motion section already establishes Android has zero animation code
-> today; there is also no `SensingView`-equivalent screen for a pulse to
-> live in, §11). Android is out of scope for #652 on the same grounds:
-> there is no Android sensing graph for signal strength to be drawn in.
+> today). Android's radar is part of the live panel on Sensing details and
+> does not pulse.
 
 - Purpose: The Encounter Field ambient indicator while scanning.
 - Required tokens: `DS.Color.actionPrimary` (the screen tint the rings
@@ -1800,7 +1796,8 @@ and deliberately omitted empty sections are not empty-state layouts.
 > **Platform scope:** iOS-specific mechanism — Android counterpart named,
 > with a deliberately different API shape (not just a port). Android's
 > `BeidStatusPill` (`ui/designsystem/BeidStatusPill.kt`) is real and in
-> production use (`EventJoinScreen`, `RecordsScreen`).
+> production use (`RecordsScreen`, `TodaySummaryScreen`). The live panel
+> shows its state in a line with a dot, as on iOS, and uses no pill.
 
 - Purpose: A dot and label for a paused state. `SensingSessionSurface`
   shows Sensing or Signal lost in a line with a green or amber dot,
@@ -1817,9 +1814,10 @@ and deliberately omitted empty sections are not empty-state layouts.
   and carries **no string** — the caller supplies `label` via
   `stringResource`. This keeps English wording out of the Kotlin
   enum. See §15 for the current rule. `Neutral`/`Sealed` are
-  Android-only tones added for `RecordsScreen`'s three-state signature
-  pill (beid#121) — Android added tones iOS's `State` enum doesn't have,
-  not the reverse.]**
+  Android-only tones that iOS's `State` enum doesn't have.
+  `RecordsScreen`'s two-state signature pill (beid#121) uses `Neutral`
+  and `Active`; `TodaySummaryScreen` uses `Sealed` for reports the
+  operator has received.]**
 - Required tokens: `DS.Space.m` (horizontal padding), `DS.Space.s`
   (vertical padding and the dot-label gap), `DS.Size.statusDot`,
   `DS.Radius.pill` (via `beidSurface`), `DS.Font.supporting`,
@@ -1990,7 +1988,7 @@ and deliberately omitted empty sections are not empty-state layouts.
 > "Verified" status. `RecordDetailScreen.kt`'s
 > own kdoc cites beid#222 rejecting "a measured-looking zero" and beid#240
 > having already forced the removal of an unbacked "Verified" claim twice,
-> and states its five rows use only "Recorded"/"Not yet available" instead.
+> and states its four rows use only "Recorded"/"Not yet available" instead.
 > Do not add an unconditional status to Android. `DS.Artwork.proofCardGradient`/
 > `DS.Size.itemDetailArtwork` also have no Android counterpart (§5, §17).
 
@@ -2192,10 +2190,45 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   The right edge of the saved chart marks the last detection. Do not infer
   precise times from historical window indices or signature timestamps.
 
+  **[Android counterpart: the same button, question, texts and two screens
+  (`StopSensing.kt`, `StopScreens.kt`, `SensingDetailsRoute`). `stopRequest`
+  in `shared/` decides whether a Stop asks first; iOS still decides in
+  Swift, by the same rule. The question is a Material3 `AlertDialog` over
+  the unchanged page; Back and a tap outside mean `Cancel`. "Record saved"
+  and "Record not saved" replace the content of the page. Done or "Back to
+  Now", the arrow and system Back all finish the screen and return to Now.
+  When a result arrives after the person left the page, Now opens the page
+  again to show it. Differences from iOS: "Record saved" is one column of at
+  most 600dp on every width, because the side-by-side iPad layout (#894) is
+  not ported; the Sigil takes the width of the panel where that is less than
+  300dp; a session that ends with the event's period closes the page without
+  a screen, and the text “The event period has ended.” does not exist; and
+  there is no opening.]**
+
+  **[Android counterpart of "Can't join" (`CantJoinScreen.kt`): the same
+  heading, "Why", titles and `Enter event code instead` as iOS's
+  `SensingCantJoinView`. The heading is the verified name of the nearby
+  event, or "Can't join" for a join by code and for an event without one;
+  the code is never shown. Back from the code entry returns to this page.
+  Differences from iOS: the heading takes the width of the page, because
+  iOS's limit of 220 points breaks long words on Android; there are no event
+  identity rows and no storage states; and a join refused with
+  `PermissionDenied` shows "beid needs Bluetooth" with `Open Settings` and
+  no code entry. Now repeats only the message.
+
+  Two more reasons exist only on Android, and neither offers the code entry.
+  "Bluetooth is off" has `Open Settings`, which opens the Bluetooth settings;
+  it goes away when Bluetooth returns, and Now leaves it to its own block for
+  Bluetooth that is off. "This phone can't join events" is for a phone that
+  has the permissions and Bluetooth on but cannot send Bluetooth signals; it
+  has no button. The code entry shows the messages of these two reasons as
+  well. iOS ends such a join without a message.]**
+
   **Opening (iOS).** From the admitted join until Done, this screen shows the opening
   (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It
   has four stages in one view: "Looking for nearby devices"; "No devices
-  nearby yet" after 60 seconds without a Record; "Record created" once the
+  nearby yet" after 60 seconds without a Record, with the text that another
+  device nearby must have joined this event; "Record created" once the
   session's Record is stored; and "Record saved", which replaces the Stop
   button with Done. The last stage begins 30 seconds after joining and at
   least 8 seconds after the Record was created, whichever is later. Both times
@@ -2216,10 +2249,41 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
     Now shows "RECORD SAVED" and "Still sensing", and offers `Stop sensing`,
     which opens the same confirmation. `Sensing details` then opens the live
     details.
-  - Each device heard moves in from the rim of the radar. At the end the
-    points give way to the Record's Sigil. Under Reduce Motion both are
-    opacity fades and there are no waves. VoiceOver announces each stage
-    after the first one once.
+  - The drawing (`ios/Beid/Views/SensingGravityView.swift`) has this device
+    in the middle. A device that is heard drifts at the rim as a hollow dot.
+    When it has been heard for two seconds, it is pulled in: it travels along
+    a spiral with a tail, never straight to the centre, and fills as it goes.
+    Everything turns faster near the centre. A pause of more than 15 seconds
+    starts the two seconds again.
+  - A new ring starts every ten seconds, outside the last one, up to five. It
+    is faint until a device is pulled onto it. The open ring is the strongest
+    line. When the next one opens, it becomes thinner and stops turning. A
+    device that is still heard gets a dot on the new ring and a line to its
+    dot on the ring before. No line crosses a ring on which it did not stay.
+  - A device that was not heard for two seconds stays at the rim until its
+    ring has closed. Then it follows along the same spiral, one device after
+    another, and remains a hollow dot on that ring, without a line.
+  - A ring MUST NOT be called a window or
+    be given a number: signing windows last five minutes, and the Record's
+    Sigil keeps one ring for each of those.
+  - Waves go out from this device while it senses. They turn green when the
+    Record is stored, next to the text that says so, and do not wait for a
+    number of devices. At the end a green ring around this device replaces
+    them. Under Reduce Motion the green ring is there from the start of the
+    stored Record, without waves.
+  - Filled and hollow tell only for how long this device heard the other one.
+    They do not mean "mutual" and "one-sided": the device cannot know whether
+    the other one heard it, and no text may say so.
+  - The page is ink with white marks until the end. In the last three seconds
+    the motion eases to rest, and the page turns to the light ground with the
+    same drawing in black. The drawing holds at most 24 devices.
+  - Under Reduce Motion dots appear in place, nothing turns, and the page
+    changes with a fade. The drawing is hidden from VoiceOver, which announces
+    each stage after the first one once.
+  - Below the Sigil, Record detail says how many minutes one of its rings
+    covers: 5, or more when a long Record puts several windows on one ring.
+  - The three rings in the live details are another picture: their number is
+    fixed, and a device sits nearer to the middle when its signal is stronger.
   - With Bluetooth off the live details stay on screen instead.
 
   Apart from the end of the opening there is no timed or threshold-based
@@ -2242,7 +2306,7 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   observations and signed records remain intact. The window bars show the
   last six wall-clock windows (`ClockPreflightController.barnardEngineEninSeconds`,
   300 s), oldest on the left, with windows that had no detection kept as
-  thin 4 pt slots instead of being skipped. On iOS, the first device heard
+  thin 4 pt slots instead of being skipped. The first device heard
   in a window raises its bar to 16 pt. Each additional device adds 2 pt
   up to 40 pt. Past windows with detections use `on-ink/sub`, and empty
   past windows use `on-ink/line`. Only the rightmost window is white.
@@ -2252,6 +2316,18 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   place left and the oldest drops off. The left label is the start time of
   the oldest visible window. The saved chart ends at the last observed
   window. Its label shows the last detection time or "END" if unknown.
+
+  The rules above for the radar and the live window bars hold for both apps.
+  Shared code chooses a node's ring (`radarRing`) and the counts, heights and
+  tones of the bars (`sessionWindowBars`). Android's live panel
+  (`ScanFlowScreens.kt`) leaves out what it has no data or no use for: the
+  venue, which its session does not carry; the identity check row, because it
+  has no such state to retry; the large iPad panel (#1199); the opening, which
+  is iOS only; and the first-time wording of the "How sensing works" link. On
+  Android a number of the panel stays on one line at every width: a wide one
+  takes room from the other, and they stack when both do not fit. The lines
+  about a stored Record appear there without the fade that iOS uses.
+
   Frame 06 is the only completion screen. Its Done button returns to Now.
   The 1.1 screen specification's frame 07, a sealed screen with WHAT WAS
   SENT and View collection, is not shipped: the sealed screen has neither
@@ -2320,16 +2396,28 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   Records, choose By event and open an event with a saved code to rejoin.
   Neither route needs a duplicate Account row (beid#1102).
 
-  On iOS, **Send observations?** follows a participant's Join action before
-  sensing starts unless this installation already has permission. Both
+  In both apps, **Send observations?** follows a participant's Join action
+  before sensing starts unless this installation already has permission. Both
   **Not now** and dismissal continue the join and leave observations local.
   Keep the send-time prompt for pending data. Name the recipient, the scope
   across events, what becomes public and when, and the limits on deletion.
   Place Learn more and Privacy Policy in the first view. Pin the actions at
   standard sizes. At accessibility sizes keep them in the scrolling content.
-  Allow sending never opts anyone into diagnostics. Keep Send observations
-  as one Account switch. Turning it off stops new sends and receipt checks.
-  A transfer already in flight may arrive. Ask again before enabling it.
+  Keep Send observations as one Account switch. Turning it off stops new
+  sends and receipt checks. A transfer already in flight may arrive. Ask
+  again before enabling it.
+
+  Only Android can hold observations that an earlier version saved under the
+  promise to keep them on the device. **Allow sending** does not include them,
+  and the notice says so when there are any. On a small screen this sentence
+  can push the two links below the first view (beid#1241). While sending is
+  on, the Account row **Send earlier observations** opens a separate question.
+  **Keep on this device** and dismissal change nothing. Only Android shows a
+  dialog when it cannot store that sending was turned off: sending may be on
+  again after a restart. **Try again** repeats the change, and **Close**
+  leaves it.
+
+  On iOS, **Allow sending** never opts anyone into diagnostics.
   The separate Share diagnostics row shows its state and opens the same
   disclosure and switch from the join prompt and Account. Hide new opt-ins
   until the receiver is available. Preserve the ability to turn sharing off.
@@ -2364,15 +2452,13 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   spinner without copy or invent a denominator. **[Android counterpart: no
   activity-indicator/spinner exists on Android today; the closest current
   analogue is `BeidMetricRow`'s cumulative peers-verified count in
-  `ScanPhaseDetail` and `RecordsScreen`'s rows (verified) — a real count,
+  `RecordsScreen`'s rows and DEVICES HEARD in the live panel — a real count,
   never an invented denominator, consistent with the rule.]**
 - Errors: recovery screens state what happened, why, and one action —
   the `SignalLostView` formula. **[Android counterpart: `EventJoinScreen`'s
   field-error row ("⚠" + `error.message()`, verified) states what
-  happened; the SignalLost branch's "Resume" button is the one action.
-  Android has no screen dedicated to this formula the way `SignalLostView`
-  is dedicated to it — it is one branch of `ScanPhaseDetail`, per the
-  scan-flow bullet above.]**
+  happened. When the signal is lost, the text below the live panel and
+  "Try again" follow the formula.]**
 
 **Planned surfaces (Figma MTG comments, 2026-07 — not yet designed).**
 Organizer-side comments on the Minimal v4 board name surfaces that do not
@@ -2385,6 +2471,26 @@ refused join. It does not
 recover sensing that fails after the join. Agents MUST NOT
 improvise these surfaces. Design them against this contract. The event-code
 rescue path uses the Recovery register in §3.
+
+**Suggested event on the code entry screen (iOS, beid#1258).** While a
+published public event is running, `EventCodeEntryView` shows one short
+explanation and one secondary button below the field and its note or error.
+The explanation says that two or more devices are needed and that the button
+is tapped on each one. The explanation and the button stand below the field
+so that the field does not move when they appear while someone types, and
+`Join event` stays the only primary button. The button enters the code and
+takes the same steps as `Join event`. Nothing joins before the tap. If
+the event has ended at the tap, the explanation and the button go away.
+Without a running event, a network or a readable list, the screen shows
+nothing: no placeholder, progress or error. The screen reads the list once
+each time it opens from Now or from the Sensing screen, and never during
+onboarding. `SuggestedEvents` in `shared/` decides which event is suggested.
+On these two routes the keyboard waits up to one second for the list. It
+opens by itself if no event is running or if the wait ends first, and stays
+closed if a running event arrives in time, because it would cover the button
+on a small iPhone. A tap on the field opens it at once. An event that
+arrives later does not close it.
+Android does not show this yet.
 
 > **Platform scope — #23, verified facts only (see the decision doc for
 > the full treatment):** Android already has its own manual event-code
@@ -2422,7 +2528,7 @@ decision. Each line names its tracking issue, or says none.
   branch (`ios/Beid/Views/EventDetailView.swift:201-202`). Tracking issue:
   none.
 - Participant entry by QR, link or paste (13): the code sheet takes typed
-  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:160`, `:253`);
+  text and paste (`ios/Beid/Views/EventCodeEntryView.swift:287`, `:265`);
   QR scanning exists only under Organizer tools. Tracking issue:
   dispatch#42 (milestone v2.0).
 - Venue key screen (14c): the venue device holds a signed pack and no key
@@ -2435,7 +2541,9 @@ decision. Each line names its tracking issue, or says none.
 - The wallet set (the explainer, Account states 10b, 10d and 10e, multiple
   wallets, the binding sheet during recording, the "Bound to wallet" label):
   out until 2.0 by maintainer decision; Account has no wallet rows
-  (`ios/Beid/Views/AccountSheetView.swift:7`). Tracking issues: beid#63,
+  (`ios/Beid/Views/AccountSheetView.swift:7`). Android keeps its wallet
+  connector code, but it cannot open the MetaMask app until the MetaMask SDK's
+  manifest entries return, planned for 2.0. Tracking issues: beid#63,
   beid#197 and dispatch#34 (all milestone v2.0).
 - The unmet screen (N4) and the keep-open screens (05f, 04-3b): the app
   stays on the Now sensing panel until Stop. Only the opening ends on its own
@@ -2604,6 +2712,79 @@ broadcast. After a problem that ended the broadcast, loading a pack needs Stop
 first. A swipe or a tap elsewhere closes nothing. VoiceOver meets the event
 name first and does not announce the remaining time by itself. Technical
 details, Scan, Paste and Check for pack update stay in the sheet.
+
+**Venue broadcast on Android.** The screen has the order, the words and the dot
+colors of the iOS sheet: a loaded pack and what happened to it come before Scan
+and Paste, and one main action stays below the scrolling content. From a font
+scale of 1.65, where the accessibility text sizes of iOS begin, labels stand
+above their values. It differs from iOS where the platform or the behavior of
+the Android app requires it:
+
+- Scan QR code is always a row and never the filled main action, because Android
+  has no scanner yet (#603). When a new link is the next step, the paste field is
+  open and there is no main action. Texts that ask for a new link name only
+  Paste, and a tap on Scan says that this build cannot scan.
+- The title is a `title17` heading that scrolls with the content, because the
+  screen has no top bar.
+- "No pack yet." and "Saved pack unreadable" have no dashed frame, because
+  `BeidEmptyState` is for iOS only (§10).
+- Every Start checks the pack again and then asks for the Bluetooth permission.
+  Meanwhile the screen says "Starting broadcast" and offers Stop broadcasting,
+  and no other link can be used, because it would silently end the Start. A
+  refused permission has its own message, because the person can change it.
+- Before the saved pack has been read from storage, the screen says that it is
+  looking for one. The file is read off the main thread, so for a moment it is
+  unknown whether there is a pack.
+- A failed download has one message for all causes, because the download reports
+  none.
+- Source names only the host that the pack file came from. The link itself can
+  come from anywhere.
+- A problem whose title is also the state label is said once.
+- There is no full-screen view for wide windows.
+
+*Pending pack.* A new pack that is loaded during a broadcast does not replace the
+one on the air. The screen names its event with "New pack checked. It is not
+broadcasting yet." and offers Use new pack above Stop broadcasting, because only
+the person may decide which event the device announces. Stop leaves the new pack
+loaded. If the broadcast ends for good while the new pack waits, Use new pack
+stands without Stop, because nothing is left to stop. A new link that brings no
+pack says "New pack not loaded" at the link field. It must not use a title such as
+"Lease ended", which would read like a problem of the running broadcast.
+
+*No Check for pack update (#817).* A link pins the digest of its pack, so the same
+link never brings another pack. A newer pack needs a new link.
+
+*Start.* "Ready to broadcast" is only for a pack that passed its last check, has
+not been on the air since and whose permit still runs. After Stop or a failed
+radio the screen says "Not broadcasting" or "Radio stopped" and offers Start, not
+a check as on iOS: the pack stays loaded, and Start checks it anyway. A pack that
+came from storage is started from there without a download, because its link could
+not bring another one and the server of the pack may be out of reach. After a
+refused Start the screen offers to check the saved pack instead. It reads Check
+again if the last check of that pack did not finish or its event has not started
+yet, because then time alone can change the answer.
+
+*Interruption.* The broadcast stops when the permit ends and when the screen is
+hidden, because Android can hold the app back in the background and with it the
+timer that ends the broadcast. The app then checks the pack again and continues by
+itself. The screen says why the last check did not pass and when the next one
+runs. It blames the event record only if that could not be reached: Android also
+repeats a check that failed for another reason. The reason stays in place during
+a repeated check, so TalkBack does not announce it every 30 seconds. The remaining
+time is not announced either.
+
+*What is saved (#1245).* A pack that passed its check replaces the saved one, also
+before its event starts. A refused pack never does, so that one bad link cannot
+cost the person a good pack. A pack whose check did not finish is saved only if
+there is no other. During a broadcast, also an interrupted one, only a pack that
+becomes the pending one is saved. It then replaces the saved copy of the pack on
+the air, which stays in memory until the broadcast ends.
+
+*Radio.* A start can still fail after Barnard has accepted it. Android then keeps
+the callback of that start and refuses every later one that uses it, and Barnard
+leaves its GATT server open (levarac/barnard#255). The app gives the radio a new
+engine after such a failure, so that Start works again without leaving the
+screen.
 
 **Sheets and state screens (#894).** Account, the event-code sheet
 from Now and Welcome's About sensing sheet use
@@ -2860,9 +3041,9 @@ Acceptance criteria for every component and screen, not post-hoc QA:
 >   (spec §9): graphs and informative Sigils each carry a VoiceOver summary.
 >   Welcome hides its decorative sample Sigil from VoiceOver.
 >   A graph summary can include counts (for example, "7 mutual, 13 detected,
->   window 6"; #633, #634, #640). Device records cannot establish
->   mutuality, so their summary says "Devices heard: 13. Window 6. Mutual
->   check not available yet." instead (#837).
+>   interval count 6" on iOS; #633, #634, #640). Device records cannot
+>   establish mutuality, so their iOS summary says "Devices heard: 13.
+>   Intervals: 6. Mutual check not available yet." (#837).
 > - Open item 4 (D-627): non-text contrast under WCAG 1.4.11 is not
 >   covered by this section today, which covers text; recorded, no new
 >   rule.
@@ -2913,16 +3094,14 @@ Acceptance criteria for every component and screen, not post-hoc QA:
   > to solid `surfaceRaised`."
 - MUST: State never by color alone. **[Platform-neutral principle,
   already followed on Android: `BeidStatusPill`'s label text names the
-  state independent of the dot color (§10), and `ScanPhaseDetail`'s
+  state independent of the dot color (§10), and `RecordDetailScreen`'s
   `BeidMetricRow` "Devices heard" figure is a real `peersVerified` count,
-  never an invented denominator (verified `EventJoinScreen.kt`,
-  `RecordDetailScreen.kt`).]**
+  never an invented denominator.]**
 - SHOULD: The sensing session posts meaningful VoiceOver announcements on
   phase changes (event found, recording, signal lost, resumed). **[Android
-  counterpart: TalkBack announcements on phase changes, e.g. via
-  `Modifier.semantics { liveRegion = LiveRegionMode.Polite }` or an
-  equivalent explicit announcement — not currently implemented on Android
-  (no `liveRegion`/announcement call found in `ui/screens/`).]**
+  counterpart: in the live panel the state line and the event name are
+  polite live regions, so TalkBack speaks them when they change. The step
+  from event found to recording changes neither and is not spoken.]**
 
 ## 14. Dark Mode and High Contrast
 
@@ -2934,9 +3113,9 @@ Acceptance criteria for every component and screen, not post-hoc QA:
 > **Flat 2b (2026-09-22; Android 2026-11-18):** single appearance bound
 > iOS first. Since 2026-11-18 Android has one appearance too:
 > `BeidAppTheme` has no dark scheme and does not read
-> `isSystemInDarkTheme()`, and the sensing stop confirmation is no longer
-> wrapped in a forced-dark theme — it draws its `ink` ground with the role
-> tokens iOS's `SensingStopConfirmView` uses.
+> `isSystemInDarkTheme()`. The question before a Stop is a Material3
+> `AlertDialog` in that same appearance. Every alert has a `surfaceCanvas`
+> container, which `beidMaterialColorScheme` sets.
 
 **Flat 2b: single appearance (owner decision 2026-09-22, beid#627,
 [D-627](docs/decisions/issue-627-flat-2b.md); implementation #632).**
@@ -3091,6 +3270,9 @@ lives in `docs/localization-process.md`.
 > String Catalog MUST below is unchanged: the localization mechanism stays
 > in place, so no string may bypass the catalog.
 
+- MUST: On iOS screens and in VoiceOver, call a recorded time window an
+  **interval**. Say **five-minute interval** when explaining its length.
+  Code and protocol documents keep the term **window**.
 - MUST: All copy is authored in English as the source language; the voice,
   vocabulary, and forbidden-term rules below are defined against English.
   **[Platform-neutral; applies to Android's English source strings the
@@ -3156,7 +3338,7 @@ lives in `docs/localization-process.md`.
   "seal", "verify". A record is **collected** or **sealed**, never "minted",
   "dropped", or "claimed". **[Platform-neutral; Android's actual strings
   already comply, e.g. `event_join_button` = "Join event",
-  `records_signature_status_bound`/`records_signature_status_self_proof`
+  `records_signature_status_self_proof`
   (verified `strings.xml`) — no "minted"/"dropped"/"claimed" found.]**
 - FORBIDDEN in user-facing copy: "prove", "proof of presence", "automatically",
   "no codes", "no taps", "NFT", "token", "on-chain", "gas", "mint",
@@ -3394,7 +3576,7 @@ to.]**
 | `color.surface.tile` | `DS.Color.surfaceTile` | `tile` `#F2F2F4` | Gray tiles, timeline track, the open row in Records |
 | `color.text.primary` | `DS.Color.textPrimary` | `ink` `#0B0B0F` | Primary text and marks on the page ground |
 | `color.text.secondary` | `DS.Color.textSecondary` | `sub` `#6E6E78` | Secondary text, section labels on the page ground |
-| `color.text.secondary.onInk` | `DS.Color.textSecondaryOnInk` | `on-ink/sub` `#8E8E96` | Secondary text and past window bars with detections (iOS) on `ink` |
+| `color.text.secondary.onInk` | `DS.Color.textSecondaryOnInk` | `on-ink/sub` `#8E8E96` | Secondary text and past window bars with detections on `ink` |
 | `color.stroke.hairline` | `DS.Color.strokeHairline` | `line` `#ECECF1` | 1pt row and list dividers on the page ground |
 | `color.stroke.hairline.onInk` | `DS.Color.strokeHairlineOnInk` | `on-ink/line` `#2A2A31` | Dividers, graph rings, empty or future window bars on `ink` |
 | `color.stroke.emptyState` | `DS.Color.strokeEmptyState` | `line-dashed` `#C9C9CF` | Dashed 1pt `Block/Empty` frame |
@@ -3406,7 +3588,7 @@ to.]**
 | `color.label.onActionInverse` | `DS.Color.labelOnActionInverse` | `ink` `#0B0B0F` | Label on an `actionInverse` fill |
 | `color.status.on` | `DS.Color.statusOn` | `semantic/green` `#30D158` | Active / on — dot on `bg`; text only on `ink` |
 | `color.status.pending` | `DS.Color.statusPending` | `semantic/amber` `#FF9F0A` | Verifying / pending; iOS clock warnings, unsent records and unsaved pack; dot on `bg`; text only on `ink` |
-| `color.status.off` | `DS.Color.statusOff` | `semantic/red` `#FF453A` | Destructive / off; iOS code-entry and Venue broadcast problems; dot on `bg`; text only on `ink` |
+| `color.status.off` | `DS.Color.statusOff` | `semantic/red` `#FF453A` | Destructive / off; iOS code-entry problems; Venue broadcast problems; dot on `bg`; text only on `ink` |
 | `space.m` | `DS.Space.m` | 16 pt | Default gap |
 | `space.page.margin` | `DS.Space.pageMargin` | 24 pt | Full-width content and bottom CTAs (was 32) |
 | `space.emptyBlock.vertical` | `DS.Space.emptyBlockVertical` | 40 pt | `Block/Empty` vertical padding |
@@ -3599,6 +3781,7 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-15 | English button labels use sentence case (§15). This replaces the September 15 Title Case decision ([#24](https://github.com/levarac/beid/issues/24)). In-content text controls retain their uppercase styling (§12). | Ratified |
 | 2026-12-24 | **Android keeps the screen on during a session** (beid#975): from joining until Stop the screen does not turn off by itself, because Android may stop sensing without it. The venue screen does so while a broadcast runs or is about to resume by itself, and it stops the radio when it is hidden (beid#1263). iOS goes on sensing in the background and lets the screen turn off. This ends when Android has a foreground service | Adopted |
 | 2026-12-25 | **The opening of a session ends on its own (iOS)** (maintainer decision): 30 seconds after joining, the Sensing screen changes to "Record saved" if the session's Record is stored, and Done returns to Now while sensing goes on. Before, the screen looked the same until Stop, so nothing told a person that they could stop watching. Only the display changes: detection, the five-minute signing windows and submissions are untouched. A Record that comes late is shown for 8 seconds first, and without a Record the screen says "No devices nearby yet" and does not finish. The rule against threshold-based transitions stays for everything else, and the opening shows no count, goal or time left (§9, §11, Now guidance exception) | Adopted — maintainer decision |
+| 2026-12-25 | **The opening draws devices being pulled onto rings (iOS)** (maintainer decision): the still radar of the opening is replaced by a field in which a device drifts at the rim, is pulled in along a spiral after it was heard for two seconds, and gets a dot on a new ring every ten seconds. A device heard for less time follows when its ring closes and stays hollow; a closed ring stops turning. Green marks the stored Record, not a fifth device, and the dark page turns light when the opening ends. The picture is not the Record's Sigil, which keeps one ring for each five-minute window (§9, §11) | Adopted — maintainer decision |
 
 ### D. Deprecated patterns
 
@@ -3682,6 +3865,22 @@ text or none on Now. The texts wrap
 (`fixedSize` vertically), and the Now card and Sensing details stay
 reachable by scrolling at the largest Dynamic Type sizes.
 
+Android follows this exception, except for these differences:
+
+- Bluetooth off keeps ink text beside a small red dot (§5), with FIX and OPEN
+  SETTINGS, instead of the red card.
+- The card outline is drawn 1 dp further in than on iOS.
+- The live metrics stack from 150% text size, and below that whenever they do
+  not fit in one row.
+- "What we send" has no Android screen yet, so no state links to it.
+- "Sensing continues" waits for beid#975.
+- Android has no opening of a session (§11), so the Record row on Now stays
+  "RECORD CREATED" with "Anything more adds to it.", and Now has no "Stop
+  sensing" control. Sensing details already say "RECORD SAVED" for the same
+  Record, so the two pages use different words until beid#1312.
+- Android has no signal that an event's period has ended, so no card says "This
+  event is no longer available."
+
 The state headline is separate from the navigation title. Sensing keeps the
 name inside its card so all states use a consistent state headline. Signal
 loss is a resumable native phase (`resumeSensing()`), but only demo code
@@ -3690,7 +3889,7 @@ exist, so a Release build never enters it
 (`ios/Beid/Sensing/SensingCoordinator.swift:3310` and `:5795`; demo mode is
 hard-wired off in Release, `:1439-1442`). Unlike the Figma examples, it
 shows no mutual count, threshold, fabricated fraction, progress bar, or
-sealed-phone instruction. On iOS the code action is available from the start
+sealed-phone instruction. The code action is available from the start
 of the listening interval and becomes prominent at 30 seconds.
 Existing event selection, additional candidate ordering, Record navigation,
 and post-stop discovery hold remain in place. A missing or unsigned Record

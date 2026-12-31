@@ -17,6 +17,7 @@ file does not change, and iOS stores fractions of a second that a conversion
 could change. For the same reason the rules answer yes or no and do not take or
 return a time.
 
-Android does not store a send time yet (#1138). Its drain sends in two places,
-so it has to read the clock before both and write the time together with the
-receipt.
+Android stores the time in milliseconds, in the same write as the receipt. Its
+drain sends in two places, the first attempt and the attempt after a lookup
+found no receipt, and reads the clock just before each. Android does not show
+the time yet, because it has no screen for a single report.

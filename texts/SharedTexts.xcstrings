@@ -133,6 +133,714 @@
         }
       }
     },
+    "now_state_also_nearby" : {
+      "comment" : "Label in capitals on the Now tab above every nearby event after the first.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ALSO NEARBY"
+          }
+        }
+      }
+    },
+    "now_state_can_close" : {
+      "comment" : "On the Now tab after a stopped session whose Record was saved.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can close the app."
+          }
+        }
+      }
+    },
+    "now_state_candidate_checking" : {
+      "comment" : "On the card of a nearby event while its registration is being checked. It cannot be joined yet.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking event availability…"
+          }
+        }
+      }
+    },
+    "now_state_candidate_name_conflict" : {
+      "comment" : "Shown in place of the name of a nearby event when devices announce different names for it.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multiple names reported nearby"
+          }
+        }
+      }
+    },
+    "now_state_candidate_name_missing" : {
+      "comment" : "Shown in place of the name of a nearby event that announces none.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event didn't send a name"
+          }
+        }
+      }
+    },
+    "now_state_candidate_unavailable" : {
+      "comment" : "On the card of a nearby event that can no longer be joined.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event is no longer available."
+          }
+        }
+      }
+    },
+    "now_state_choose_event" : {
+      "comment" : "Instruction above the nearby events on the Now tab.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose your event to join."
+          }
+        }
+      }
+    },
+    "now_state_enter_code" : {
+      "comment" : "Button on the Now tab. Opens the screen for typing or pasting an event code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter event code"
+          }
+        }
+      }
+    },
+    "now_state_enter_code_body" : {
+      "comment" : "Follows now_state_enter_code_title, for a user who has no event code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otherwise, head to the venue and keep the app open."
+          }
+        }
+      }
+    },
+    "now_state_enter_code_title" : {
+      "comment" : "Instruction on the Now tab when no event was found within 30 seconds. The code is the event code that an organizer shows at the venue.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At the venue with a code? Enter it here."
+          }
+        }
+      }
+    },
+    "now_state_event_period" : {
+      "comment" : "Registered period of a nearby event. %1$@ is its start and %2$@ its end, each a date and time.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ – %2$@"
+          }
+        }
+      }
+    },
+    "now_state_headline_event_nearby" : {
+      "comment" : "Heading on the Now tab. At least one nearby event can be joined.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Event found."
+          }
+        }
+      }
+    },
+    "now_state_headline_joining" : {
+      "comment" : "Heading on the Now tab. The chosen event is being joined.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Joining."
+          }
+        }
+      }
+    },
+    "now_state_headline_listening" : {
+      "comment" : "Heading on the Now tab. The app is looking for nearby events.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listening."
+          }
+        }
+      }
+    },
+    "now_state_headline_listening_paused" : {
+      "comment" : "Heading on the Now tab. Bluetooth is off, so the app is not looking for events.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listening paused."
+          }
+        }
+      }
+    },
+    "now_state_headline_not_found_yet" : {
+      "comment" : "Heading on the Now tab. No event that can be joined appeared within 30 seconds. The app is still looking.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not found yet."
+          }
+        }
+      }
+    },
+    "now_state_headline_saved" : {
+      "comment" : "Heading on the Now tab. The user stopped the session, and its Record was saved and signed.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You're done."
+          }
+        }
+      }
+    },
+    "now_state_headline_sensing" : {
+      "comment" : "Heading on the Now tab. A session is active and observes nearby devices.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sensing."
+          }
+        }
+      }
+    },
+    "now_state_headline_sensing_paused" : {
+      "comment" : "Heading on the Now tab. A session is active, but Bluetooth is off.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sensing paused."
+          }
+        }
+      }
+    },
+    "now_state_headline_signal_lost" : {
+      "comment" : "Heading on the Now tab. A session is active, but the signal of the event is no longer received.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signal lost."
+          }
+        }
+      }
+    },
+    "now_state_headline_stopped" : {
+      "comment" : "Heading on the Now tab. The user stopped the session and nothing is being recorded. No period at the end.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sensing stopped"
+          }
+        }
+      }
+    },
+    "now_state_join" : {
+      "comment" : "Button on the card of a nearby event. A verb: joins the event named on the card.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Join"
+          }
+        }
+      }
+    },
+    "now_state_join_accessibility" : {
+      "comment" : "Screen reader label of the Join button. %@ is the name of the event.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Join %@"
+          }
+        }
+      }
+    },
+    "now_state_joining" : {
+      "comment" : "Status label in capitals on the Now tab while the chosen event is being joined.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JOINING"
+          }
+        }
+      }
+    },
+    "now_state_joining_body" : {
+      "comment" : "Explanation on the Now tab while the chosen event is being joined. Sensing means observing nearby devices over Bluetooth. Do not translate beid.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "beid is starting sensing for the event you chose."
+          }
+        }
+      }
+    },
+    "now_state_joining_event" : {
+      "comment" : "Shown in place of the name of the event while it is being joined and no verified name is known.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Joining event…"
+          }
+        }
+      }
+    },
+    "now_state_keep_open" : {
+      "comment" : "Instruction on the Now tab.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep the app open."
+          }
+        }
+      }
+    },
+    "now_state_keep_open_head_to_venue" : {
+      "comment" : "Instruction on the waiting card of the Now tab. The venue is the place of the event.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep the app open and head to the venue."
+          }
+        }
+      }
+    },
+    "now_state_listening" : {
+      "comment" : "Status line in capitals on the waiting card of the Now tab, beside the time waited.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LISTENING FOR EVENTS NEARBY"
+          }
+        }
+      }
+    },
+    "now_state_listening_body" : {
+      "comment" : "Explanation on the waiting card of the Now tab. Join is the button with the text of now_state_join. Do not translate beid.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "beid listens for nearby events over Bluetooth. Tap Join when your event appears."
+          }
+        }
+      }
+    },
+    "now_state_live_body" : {
+      "comment" : "Explanation on the Now tab during an active session. Devices observe each other; do not say that a person was there. Do not translate beid.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keeping beid open helps nearby devices observe each other and keep signed records."
+          }
+        }
+      }
+    },
+    "now_state_look_for_events" : {
+      "comment" : "Button on the Now tab after a stopped session. Starts to look for nearby events again.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Look for events"
+          }
+        }
+      }
+    },
+    "now_state_metric_elapsed" : {
+      "comment" : "Label in capitals under the time since the first device was heard.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ELAPSED"
+          }
+        }
+      }
+    },
+    "now_state_metric_recent" : {
+      "comment" : "Label in capitals under the number of devices heard in the last five minutes.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LAST 5 MINUTES"
+          }
+        }
+      }
+    },
+    "now_state_metric_total" : {
+      "comment" : "Label in capitals under the number of all devices heard in this session.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOTAL DEVICES HEARD"
+          }
+        }
+      }
+    },
+    "now_state_metric_total_one" : {
+      "comment" : "Like now_state_metric_total, for a count of exactly 1.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOTAL DEVICE HEARD"
+          }
+        }
+      }
+    },
+    "now_state_open_details" : {
+      "comment" : "Button on the Now tab. Opens the page that shows the active session in detail.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sensing details"
+          }
+        }
+      }
+    },
+    "now_state_record_created" : {
+      "comment" : "Label in capitals on the panel of an active session. This session's Record is stored on the device. It never changes with the number of devices.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RECORD CREATED"
+          }
+        }
+      }
+    },
+    "now_state_record_created_accessibility" : {
+      "comment" : "Read by the screen reader in place of now_state_record_created and now_state_record_created_body.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record created. Devices heard from now on are added to it."
+          }
+        }
+      }
+    },
+    "now_state_record_created_body" : {
+      "comment" : "Follows now_state_record_created. Devices heard from now on are added to the same Record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anything more adds to it."
+          }
+        }
+      }
+    },
+    "now_state_record_saved" : {
+      "comment" : "Label in capitals on the Now tab after a stopped session whose Record was saved.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RECORD SAVED"
+          }
+        }
+      }
+    },
+    "now_state_sensing" : {
+      "comment" : "Status label on the panel of an active session. Observing nearby devices over Bluetooth.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sensing"
+          }
+        }
+      }
+    },
+    "now_state_sensing_continues" : {
+      "comment" : "Heading on the Now tab. No session is active, but this device still sends its signal to others nearby.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sensing continues"
+          }
+        }
+      }
+    },
+    "now_state_sensing_continues_body" : {
+      "comment" : "Explanation below now_state_sensing_continues.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nearby devices can keep observing each other."
+          }
+        }
+      }
+    },
+    "now_state_sensing_paused" : {
+      "comment" : "Status label in capitals on the panel of an active session while Bluetooth is off.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SENSING PAUSED"
+          }
+        }
+      }
+    },
+    "now_state_signal_lost" : {
+      "comment" : "Status label on the panel of an active session when the signal of the event is no longer received.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signal lost"
+          }
+        }
+      }
+    },
+    "now_state_signal_lost_action" : {
+      "comment" : "Button on the Now tab when the signal of the event is no longer received. Opens the Sensing details page.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open details to try again"
+          }
+        }
+      }
+    },
+    "now_state_signal_lost_instruction" : {
+      "comment" : "Instruction on the Now tab when the signal of the event is no longer received.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move closer, then open sensing details to try again."
+          }
+        }
+      }
+    },
+    "now_state_stay_nearby" : {
+      "comment" : "Instruction on the Now tab during an active session.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stay nearby. Keep the app open."
+          }
+        }
+      }
+    },
+    "now_state_stay_where_you_are" : {
+      "comment" : "Instruction on the Now tab while the chosen event is being joined.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stay where you are."
+          }
+        }
+      }
+    },
+    "now_state_still_listening" : {
+      "comment" : "Status line in capitals on the waiting card of the Now tab, after 30 seconds without an event that can be joined.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "STILL LISTENING"
+          }
+        }
+      }
+    },
+    "now_state_stop_or_keep" : {
+      "comment" : "Instruction on the Now tab during an active session, once this session's Record is stored.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can stop or keep sensing."
+          }
+        }
+      }
+    },
+    "now_state_stopped_no_record_body" : {
+      "comment" : "On the Now tab after the user stopped a session that left no Record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Record was created for this session."
+          }
+        }
+      }
+    },
+    "now_state_stopped_record_body" : {
+      "comment" : "On the Now tab after the user stopped a session that left a Record. Records is the tab that lists them.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Record is saved in Records on this device. You can close the app."
+          }
+        }
+      }
+    },
+    "now_state_view_record" : {
+      "comment" : "Button on the Now tab after a stopped session whose Record was saved, and the screen reader label of now_state_view_record_link. Opens the Record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View record"
+          }
+        }
+      }
+    },
+    "now_state_view_record_link" : {
+      "comment" : "Link in capitals on the Now tab after a stopped session. Opens its Record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VIEW RECORD"
+          }
+        }
+      }
+    },
+    "now_state_what_we_send_accessibility" : {
+      "comment" : "Screen reader label of now_state_what_we_send_link.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What we send"
+          }
+        }
+      }
+    },
+    "now_state_what_we_send_link" : {
+      "comment" : "Link in capitals. Opens the explanation of what the app sends.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WHAT WE SEND"
+          }
+        }
+      }
+    },
+    "record_explainer" : {
+      "comment" : "One sentence that explains what a Record is, shown where people first meet one.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Record lets you revisit what this device observed during a sensing session at an event."
+          }
+        }
+      }
+    },
     "record_windows_not_saved" : {
       "comment" : "Recording detail. Count of five-minute windows the app could not keep on the device.",
       "extractionState" : "manual",
@@ -213,6 +921,726 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Records"
+          }
+        }
+      }
+    },
+    "scan_panel_can_stop" : {
+      "comment" : "Below the live sensing panel once the Record of this session is stored. Stopping is fine; more devices heard are added.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can stop or keep sensing."
+          }
+        }
+      }
+    },
+    "scan_panel_device_heard" : {
+      "comment" : "Like scan_panel_devices_heard, for a count of exactly 1.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DEVICE HEARD"
+          }
+        }
+      }
+    },
+    "scan_panel_devices_heard" : {
+      "comment" : "Label below the number of nearby devices that this device has heard in this session. Not a mutual count.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DEVICES HEARD"
+          }
+        }
+      }
+    },
+    "scan_panel_elapsed" : {
+      "comment" : "Label below the time since the first device was heard.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ELAPSED"
+          }
+        }
+      }
+    },
+    "scan_panel_keep_open" : {
+      "comment" : "Instruction below the live sensing panel while sensing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep the app open nearby to help devices observe each other and keep signed records."
+          }
+        }
+      }
+    },
+    "scan_panel_record_saved" : {
+      "comment" : "In the live sensing panel, once the Record of this session is stored on the device. The session is still running. It never changes with the number of devices.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RECORD SAVED"
+          }
+        }
+      }
+    },
+    "scan_panel_sensing" : {
+      "comment" : "State at the top of the live sensing panel, beside a green dot: this device is sensing now.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sensing"
+          }
+        }
+      }
+    },
+    "scan_panel_signal_lost" : {
+      "comment" : "State at the top of the live sensing panel, beside an amber dot: the connection to the event is lost.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signal lost"
+          }
+        }
+      }
+    },
+    "scan_panel_signal_lost_message" : {
+      "comment" : "Below the live sensing panel when the connection to the event is lost. The placeholder is the name of the event, or its code when it has no name. The last words refer to the button Try again.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "beid lost the connection to %@. Move closer, then try again."
+          }
+        }
+      }
+    },
+    "scan_panel_since" : {
+      "comment" : "Line under the event name while sensing. The placeholder is the clock time at which the first device was heard.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Since %@"
+          }
+        }
+      }
+    },
+    "scan_panel_try_again" : {
+      "comment" : "Button after a lost signal: goes on with the same session. It does not start a new one.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try again"
+          }
+        }
+      }
+    },
+    "scan_panel_waiting" : {
+      "comment" : "State caption after joining an event while no other phone has been heard yet.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LOOKING FOR PEERS · STAY NEARBY"
+          }
+        }
+      }
+    },
+    "scan_sensing_heading" : {
+      "comment" : "Heading after the participant has joined an event and before the app has heard another device there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listening for nearby devices…"
+          }
+        }
+      }
+    },
+    "scan_sensing_message" : {
+      "comment" : "Text under scan_sensing_heading: what to do, and what happens next. beid is the name of the app and starts with a small letter.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep the app open. Sensing starts when beid hears another device at this event."
+          }
+        }
+      }
+    },
+    "send_observations_allow" : {
+      "comment" : "Button in the notice: gives the permission.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow sending"
+          }
+        }
+      }
+    },
+    "send_observations_deletion" : {
+      "comment" : "Third paragraph of the notice: sent observations are not deleted. \"Record\" is the saved result of one event in the app.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent observations stay available: deleting a Record or the app doesn’t remove them, and Levarac doesn’t delete them on a schedule."
+          }
+        }
+      }
+    },
+    "send_observations_details_counts" : {
+      "comment" : "Details page: what the public observations show, and that they do not show attendance.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device counts and observed relationships are public even at small events. These records show what nearby devices observed about one another. They do not establish that a person attended."
+          }
+        }
+      }
+    },
+    "send_observations_details_on_device" : {
+      "comment" : "Details page: how long Records stay on the device.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Records stay on your device until you delete the local data or delete the app. Backups may retain a copy, depending on your settings."
+          }
+        }
+      }
+    },
+    "send_observations_details_publication" : {
+      "comment" : "Details page: when and how sent observations become public, and what others can work out from them.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Publication can be delayed. The operator keeps sent observations. The raw, signed observations become downloadable once published through the operator's public verification API. Without a timely entry on the public ledger, you may still be able to download the observations, but the service cannot verify them or show verified totals. Anyone can use the pseudonymous device IDs to reconstruct which devices detected each other within an event."
+          }
+        }
+      }
+    },
+    "send_observations_details_requests" : {
+      "comment" : "Details page: contact for access or deletion requests.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For access or deletion requests, contact hi@levarac.org."
+          }
+        }
+      }
+    },
+    "send_observations_details_retention" : {
+      "comment" : "Details page: what deleting on the device does not delete, and how long operators keep sent observations.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleting a Record on your device or deleting the app does not delete observations you already sent. For events that use the Levarac observation operator, there is currently no automatic deletion period. Other operators set their own retention and may also keep observations indefinitely. We cannot guarantee removal of sent records, third-party copies, or records on public chains."
+          }
+        }
+      }
+    },
+    "send_observations_details_title" : {
+      "comment" : "Title of the details page of the notice.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sending observations"
+          }
+        }
+      }
+    },
+    "send_observations_details_withdrawal" : {
+      "comment" : "Details page: how long the permission lasts and how to end it. \"Send observations\" is the label of send_observations_switch.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This permission applies across events. beid can send each event's observations to its operator without asking again on this device. To stop new uploads, turn off Send observations in Account. An upload already in progress may still arrive."
+          }
+        }
+      }
+    },
+    "send_observations_join_either_way" : {
+      "comment" : "Shown under the title of the notice only when it opens from a join. \"Either way\" means with or without the permission.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can join either way."
+          }
+        }
+      }
+    },
+    "send_observations_learn_more" : {
+      "comment" : "Link in the notice that opens the page titled send_observations_details_title.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Learn more"
+          }
+        }
+      }
+    },
+    "send_observations_not_now" : {
+      "comment" : "Button in the notice: leaves observations on this device; a join continues.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not now"
+          }
+        }
+      }
+    },
+    "send_observations_not_now_effect" : {
+      "comment" : "Last paragraph of the notice. The quoted words are the label of send_observations_not_now.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Not now” keeps observations on this device. beid will ask again later. Observations sent after an event ends may not be accepted."
+          }
+        }
+      }
+    },
+    "send_observations_public" : {
+      "comment" : "Second paragraph of the notice: who can see sent observations, and what they do not show.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observations you send are public. Once published, anyone can download them and see device counts and connections, even at small events. They record what devices observed, not that a person attended."
+          }
+        }
+      }
+    },
+    "send_observations_scope" : {
+      "comment" : "First paragraph of the notice: what is sent, to whom, why, and for which events. \"Observations\" are signed records of nearby devices.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With your permission, beid sends saved and future Bluetooth observations to each event’s operator so others can check which devices detected each other. This applies to all events on this device."
+          }
+        }
+      }
+    },
+    "send_observations_switch" : {
+      "comment" : "Account switch for sending observations. The same words are in send_observations_details_withdrawal.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send observations"
+          }
+        }
+      }
+    },
+    "send_observations_title" : {
+      "comment" : "Title of the notice that asks for permission to send observations.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send observations?"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_enter_code" : {
+      "comment" : "Text button at the bottom of the page of a refused join. Opens the page for typing an event code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter event code instead"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_key_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: this device cannot open its signing key, so it cannot record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recording unavailable"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_mismatch_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: the code does not belong to the event that was found.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code mismatch"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_network_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: the event could not be checked without a connection.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No network connection"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_not_active_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: the event is not open for joining now.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Event not open"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_not_found_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: no event is registered for the code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code not registered"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_title" : {
+      "comment" : "Title of the Sensing details page when the event could not be joined.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't join"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_unverified_title" : {
+      "comment" : "On the page of a refused join, the title of the reason: the check of the event failed, or the reason is not known.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't verify this event"
+          }
+        }
+      }
+    },
+    "sensing_details_cannot_join_why" : {
+      "comment" : "On the page of a refused join, the small label above the reason.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Why"
+          }
+        }
+      }
+    },
+    "sensing_details_title" : {
+      "comment" : "Title of the page that shows a join or an active session in detail.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sensing"
+          }
+        }
+      }
+    },
+    "sensing_not_saved_action" : {
+      "comment" : "Button that closes the page after Stop when no Record was saved. Now is the name of a tab.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to Now"
+          }
+        }
+      }
+    },
+    "sensing_not_saved_message" : {
+      "comment" : "Text of the page after Stop when a Record was due but could not be saved. Now is the name of a tab.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Record could not be saved for this session. Return to Now to join again."
+          }
+        }
+      }
+    },
+    "sensing_not_saved_title" : {
+      "comment" : "Title of the page after Stop when a Record was due but could not be saved.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record not saved"
+          }
+        }
+      }
+    },
+    "sensing_saved_can_close" : {
+      "comment" : "Short heading in small capitals on the page \"Record saved\". The session is over.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DONE · YOU CAN CLOSE THE APP"
+          }
+        }
+      }
+    },
+    "sensing_saved_done" : {
+      "comment" : "Button that closes the page \"Record saved\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
+          }
+        }
+      }
+    },
+    "sensing_saved_on_device" : {
+      "comment" : "Text on the page \"Record saved\". Records is the name of a tab.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your record is saved on this device. You'll find it in Records."
+          }
+        }
+      }
+    },
+    "sensing_saved_range" : {
+      "comment" : "Line below the event name after the Record is saved. The placeholder is the time range from the first to the last device heard.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record saved · %@"
+          }
+        }
+      }
+    },
+    "sensing_saved_title" : {
+      "comment" : "Title of the page after Stop when the Record is saved. It also stands below the event name when the times are unknown.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record saved"
+          }
+        }
+      }
+    },
+    "sensing_stop_action" : {
+      "comment" : "Button that ends the sensing session. It stands below the page and also in the question that follows.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop sensing"
+          }
+        }
+      }
+    },
+    "sensing_stop_cancel" : {
+      "comment" : "Button that closes the question \"Stop sensing?\". The session goes on.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "sensing_stop_message_no_record" : {
+      "comment" : "Text of the question \"Stop sensing?\" before any Record exists.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This ends your sensing session at this event. No Record has been created yet."
+          }
+        }
+      }
+    },
+    "sensing_stop_message_record" : {
+      "comment" : "Text of the question \"Stop sensing?\" when a Record already exists. A Record is the item kept in the Records tab.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This ends your sensing session at this event. Any saved Record stays in Records on this device."
+          }
+        }
+      }
+    },
+    "sensing_stop_title" : {
+      "comment" : "Title of the question that is asked after a tap on Stop sensing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop sensing?"
+          }
+        }
+      }
+    },
+    "sensing_window_bars_accessibility_end" : {
+      "comment" : "Screen reader summary of the bar chart: the clock time shown below the newest bar of a saved Record.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The chart ends at %@."
+          }
+        }
+      }
+    },
+    "sensing_window_bars_accessibility_live" : {
+      "comment" : "Screen reader summary of the bar chart for the last five-minute intervals, while sensing. The placeholder is a list of numbers, one for each interval, oldest first.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devices heard in each five-minute interval, oldest first: %@. The last number is the current interval."
+          }
+        }
+      }
+    },
+    "sensing_window_bars_accessibility_saved" : {
+      "comment" : "Screen reader summary of the bar chart for the last five-minute intervals of a saved Record. The placeholder is a list of numbers, one for each interval, oldest first.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devices heard in each five-minute interval, oldest first: %@. The last number is the last interval of the session."
+          }
+        }
+      }
+    },
+    "sensing_window_bars_accessibility_start" : {
+      "comment" : "Added to the screen reader summary of the bar chart for the last five-minute intervals. The placeholder is the clock time shown below the oldest bar.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The chart starts at %@."
+          }
+        }
+      }
+    },
+    "sensing_window_bars_end" : {
+      "comment" : "Below the newest bar of the chart of a saved Record when the time of the last device heard is unknown.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "END"
+          }
+        }
+      }
+    },
+    "sensing_window_bars_now" : {
+      "comment" : "Below the newest bar of the chart while sensing: this bar is the current five-minute interval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NOW"
           }
         }
       }

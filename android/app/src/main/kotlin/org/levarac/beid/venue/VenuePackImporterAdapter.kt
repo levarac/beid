@@ -8,13 +8,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.levarac.barnard.BarnardB005EnvelopeV2
+import org.levarac.barnard.BarnardB005VerifiedEnvelope
 import org.levarac.barnard.BarnardEventDefinitionV1
 import org.levarac.barnard.BarnardRegistryAgreement
+import org.levarac.beid.venue.VenueImportOutcome.VerificationFailed
 import org.levarac.parallax.registry.EventJoinMode
 import org.levarac.parallax.registry.RegistryClient
 import org.levarac.parallax.registry.RegistryResolution
 import org.levarac.parallax.registry.safeRegistryReadPin
 import org.levarac.parallax.venue.MAX_VENUE_BUNDLE_BYTES
+import org.levarac.parallax.venue.VenueDefinitionClassification
 import org.levarac.parallax.venue.VenueHandoff
 import org.levarac.parallax.venue.VenueVerifiedScheduling
 import org.levarac.parallax.venue.classifyVenueDefinition
@@ -87,31 +90,46 @@ internal class SharedVenuePackImporter(
             return VenueImportOutcome.BundleAddressUnsupported
         }
         val bundleBytes = acquirer.acquire(bundleUrl) ?: return VenueImportOutcome.FetchFailed
-        onProgress(VenueImportProgress(eventIdHex, VenueImportStage.CHECKING))
+        // Only the host is shown: the rest of an address can hold a password or a token.
+        val fetched = VenueFetchedBundle(bundleBytes, URL(bundleUrl).host)
+        onProgress(VenueImportProgress(eventIdHex, VenueImportStage.CHECKING, fetched))
         return check(bundleBytes, handoff)
     }
 
-    override suspend fun recheck(link: String, pack: VenuePack): VenueImportOutcome {
+    override suspend fun importSaved(
+        link: String,
+        bundle: ByteArray,
+        onProgress: (VenueImportProgress) -> Unit,
+    ): VenueImportOutcome {
         val handoff = decodeVenueHandoffLink(link) ?: return VenueImportOutcome.LinkUnreadable
-        return check(pack.bundle, handoff)
+        onProgress(VenueImportProgress(handoff.eventId.toByteArray().toHex(), VenueImportStage.CHECKING))
+        return check(bundle, handoff)
     }
+
+    override suspend fun recheck(link: String, pack: VenuePack): VenueImportOutcome =
+        importSaved(link, pack.bundle) {}
 
     /** Asks the registry each time, because an event can be replaced after its pack was downloaded. */
     private suspend fun check(bundleBytes: ByteArray, handoff: VenueHandoff): VenueImportOutcome {
-        val bundle = decodeVenueBundle(bundleBytes) ?: return VenueImportOutcome.VerificationFailed
+        val bundle = decodeVenueBundle(bundleBytes)
+            ?: return VerificationFailed(VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS)
         venueBundlePreflightFailureCode(bundle, handoff)?.let { return identityFailure(it) }
         val registry = resolve(bundle.eventId.toByteArray().toHex())
-            ?: return VenueImportOutcome.VerificationFailed
+            ?: return VerificationFailed(VenueImportFailure.REGISTRY_UNAVAILABLE)
         val identityCheck = verifyVenueBundleIdentity(bundle, handoff, registry)
         val identity = identityCheck.identity ?: return identityFailure(identityCheck.failureCode)
 
         // Gated/no-declaration packs cannot be projected into Barnard's B005 agreement input.
-        if (classifyVenueDefinition(identity.definition).name != "OPEN_WITH_EVENT_CODE_HASH") {
-            return VenueImportOutcome.VerificationFailed
+        when (classifyVenueDefinition(identity.definition)) {
+            VenueDefinitionClassification.OPEN_WITH_EVENT_CODE_HASH -> Unit
+            VenueDefinitionClassification.GATED_REQUIRES_EXTERNAL_HASH ->
+                return VerificationFailed(VenueImportFailure.GATED_EVENT_UNSUPPORTED)
+            VenueDefinitionClassification.NO_USABLE_JOIN_DECLARATION ->
+                return VerificationFailed(VenueImportFailure.DEFINITION_REJECTED)
         }
         val definition = identity.definition
         val eventCodeHash = definition.eventCodeHashHex?.hexBytes(8)
-            ?: return VenueImportOutcome.VerificationFailed
+            ?: return VerificationFailed(VenueImportFailure.DEFINITION_REJECTED)
         val barnardDefinition = BarnardEventDefinitionV1(
             eventId = definition.eventId.toByteArray(),
             keySetDigest = definition.keySetDigest.toByteArray(),
@@ -139,7 +157,7 @@ internal class SharedVenuePackImporter(
         }
         val schedule = verifyVenueBundleSchedule(
             importScheduling, definition.validFrom.value, definition.validUntil.value,
-        ).schedule ?: return VenueImportOutcome.VerificationFailed
+        ).schedule ?: return VerificationFailed(VenueImportFailure.DEFINITION_REJECTED)
 
         // Separate serve-time gate: a valid import alone neither permits nor starts radio.
         val now = nowSeconds()
@@ -161,31 +179,40 @@ internal class SharedVenuePackImporter(
                     verified.eninSeconds,
                     currentEnin!!,
                 )
-                servable[index] = Servable(container, verified.eventDisplayName, verified.eninSeconds)
+                servable[index] = Servable(container, verified)
             }
         }
         val decision = evaluateVenueCurrentLease(identity, candidates, now, schedule)
         val lease = decision.lease ?: return VenueImportOutcome.NotReady(decision.blockCode ?: "unknown", decision.recheckAtUnixSeconds)
         val selected = servable[lease.selectedEnvelopeIndex]
-            ?: return VenueImportOutcome.VerificationFailed
+            ?: return VerificationFailed(null)
         return VenueImportOutcome.Ready(
             VenuePack(
                 eventIdHex = bundle.eventId.toByteArray().toHex(),
-                displayName = selected.displayName,
+                displayName = selected.envelope.eventDisplayName,
                 validFromUnixSeconds = definition.validFrom.value,
                 validUntilUnixSeconds = definition.validUntil.value,
                 container = selected.container,
-                startAtUnixSeconds = lease.currentEnin * selected.eninSeconds,
+                startAtUnixSeconds = lease.currentEnin * selected.envelope.eninSeconds,
                 stopAtUnixSeconds = lease.stopAtUnixSeconds,
                 bundle = bundleBytes,
+                details = VenuePackDetails(
+                    registrarHex = definition.registrarHex,
+                    bundleDigestHex = bundle.bundleDigest.toByteArray().toHex(),
+                    relayHopCount = selected.envelope.relayHopCount,
+                    scheduleEndsAtUnixSeconds = schedule.requiredEndEnin * schedule.eninSeconds,
+                ),
             ),
         )
     }
 
-    private class Servable(val container: ByteArray, val displayName: String, val eninSeconds: Int)
+    private class Servable(val container: ByteArray, val envelope: BarnardB005VerifiedEnvelope)
 
     private fun identityFailure(code: String?): VenueImportOutcome =
-        if (code == "handoff_mismatch") VenueImportOutcome.LinkPackMismatch else VenueImportOutcome.VerificationFailed
+        when (val failure = VenueImportFailure.ofSharedCode(code)) {
+            VenueImportFailure.HANDOFF_MISMATCH -> VenueImportOutcome.LinkPackMismatch
+            else -> VerificationFailed(failure)
+        }
 
     private suspend fun resolve(eventIdHex: String): RegistryResolution? {
         val client = registryClient ?: return null

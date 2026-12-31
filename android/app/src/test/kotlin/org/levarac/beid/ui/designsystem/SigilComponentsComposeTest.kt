@@ -204,25 +204,9 @@ class SigilComponentsComposeTest {
         assertNotEquals("inner ring hairline", ink, bitmap.at(181.0, 181.0 - 133.22 / 2))
     }
 
-    /** iOS draws the recorded-window mark as a `labelOnActionPrimary` hairline circle. */
-    @Test
-    fun theRecordedWindowMarkIsABgHairlineOfTheGivenDiameter() {
-        val without = compose.captureNode(tag) {
-            BeidAppTheme { SensingRadar(emptyList(), 0, 0, modifier = Modifier.testTag(tag)) }
-        }
-        val with = compose.captureNode(tag) {
-            BeidAppTheme {
-                SensingRadar(emptyList(), 0, 0, modifier = Modifier.testTag(tag), recordedWindowMarkDiameter = 300.dp)
-            }
-        }
-        assertEquals("no mark by default", ink, without.at(181.0, 31.0))
-        assertEquals("mark at radius 150", bg, with.at(181.0, 31.0))
-        assertEquals("the mark is only a hairline", ink, with.at(181.0, 36.0))
-    }
-
     /**
      * A silent node is the same glyph at [org.levarac.beid.ui.theme.BeidOpacity.radarSilentNode]
-     * over the ink field. peer-a sits at (340.79, 125.98); its outline spans radii 3.25 to 4.75.
+     * over the ink field. peer-a sits at (338.45, 126.79) on the outer ring; its outline spans radii 3.25 to 4.75.
      */
     @Test
     fun aSilentNodeIsDrawnAtTheSilentNodeOpacity() {
@@ -236,7 +220,7 @@ class SigilComponentsComposeTest {
                     showsEdges = false,
                 )
             }
-        }.at(340.79 + 4, 125.98)
+        }.at(338.45 + 4, 126.79)
         val fresh = outlinePixel(isDimmed = false)
         val silent = outlinePixel(isDimmed = true)
         assertNotEquals("the outline is visible on ink", ink, fresh)

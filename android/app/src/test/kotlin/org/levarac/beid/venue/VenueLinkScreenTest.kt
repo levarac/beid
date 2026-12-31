@@ -1,11 +1,13 @@
 package org.levarac.beid.venue
 
 import android.app.Activity
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -69,38 +71,42 @@ class VenueLinkScreenTest {
 
     @Test fun emptyPackExplainsBothInputsAndShowsQrBeforeAnyPermission() {
         show()
-        compose.onNodeWithText("No pack yet. Paste the link the organiser gave you, or scan its QR code.").assertIsDisplayed()
+        compose.onNodeWithText("No pack yet.").assertIsDisplayed()
+        compose.onNodeWithText("Paste the link the organizer gave you.").assertIsDisplayed()
         compose.onNodeWithTag("venue-scan").assertIsDisplayed().assertIsEnabled()
-        compose.onNodeWithTag("venue-start").assertIsNotEnabled()
+        compose.onNodeWithTag("venue-start").assertDoesNotExist()
     }
 
     @Test fun unavailableQrExplainsThePasteAlternative() {
         show()
         compose.onNodeWithTag("venue-scan").performClick()
-        compose.onNodeWithText("QR scanning is not available in this build. Paste the link instead.").assertIsDisplayed()
+        compose.onNodeWithTag("venue-scan-unavailable").assertContentDescriptionEquals(
+            "Scanning unavailable. QR scanning is not available in this build. Paste the link instead.",
+        )
     }
 
     @Test fun importedPackShowsIdentityPeriodAndExplicitStart() {
         show()
         paste()
         compose.onNodeWithText("Example Event").assertIsDisplayed()
-        compose.onNodeWithText("0303030303030303…").assertIsDisplayed()
-        compose.onNodeWithText("Valid", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Pack checked. Start broadcasting when ready.").assertIsDisplayed()
+        compose.onNodeWithTag("venue-event-id").assertIsDisplayed().assert(
+            hasStateDescription("0303030303030303030303030303030303030303030303030303030303030303"),
+        )
+        compose.onNodeWithTag("venue-permit-end").assertIsDisplayed()
+        compose.onNodeWithTag("venue-status").assertContentDescriptionEquals("Ready to broadcast")
         compose.onNodeWithText("Start broadcasting").assertIsDisplayed()
         kotlin.test.assertEquals(0, radio.starts)
     }
 
-    @Test fun startRefreshAndStopDescribeThePackWithoutClaimingOnAirProof() {
+    @Test fun startAndStopDescribeThePackWithoutClaimingOnAirProof() {
         show()
         paste()
         compose.onNodeWithTag("venue-start").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Asked to broadcast").assertIsDisplayed()
-        compose.onNodeWithText("Reception is unconfirmed.").assertIsDisplayed()
-        compose.onNodeWithText("Refresh pack").assertIsDisplayed().assertIsEnabled()
+        assertAskedToBroadcast()
+        compose.onNodeWithTag("venue-start").assertDoesNotExist()
         compose.onNodeWithTag("venue-stop").performClick()
-        compose.onNodeWithText("Broadcast stopped.").assertIsDisplayed()
+        compose.onNodeWithTag("venue-status").assertContentDescriptionEquals("Not broadcasting")
         compose.onNodeWithText("Example Event").assertIsDisplayed()
     }
 
@@ -110,23 +116,25 @@ class VenueLinkScreenTest {
         paste()
         compose.onNodeWithTag("venue-start").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Asked to broadcast").assertIsDisplayed()
+        assertAskedToBroadcast()
 
         result = VenueImportOutcome.FetchFailed
         compose.runOnIdle { expiry.advanceTo(1_790_294_700) }
         compose.waitForIdle()
 
-        compose.onNodeWithText("Asked to broadcast").assertDoesNotExist()
-        compose.onNodeWithText("Requested until", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("This pack’s current period has ended. Refresh it.").assertIsDisplayed()
-        compose.onNodeWithText("Waiting for Bluetooth permission.").assertDoesNotExist()
-        compose.onNodeWithText("Start broadcasting").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithTag("venue-bluetooth").assertContentDescriptionEquals("Bluetooth stopped.")
+        compose.onNodeWithTag("venue-permit-end").assertDoesNotExist()
+        compose.onNodeWithTag("venue-message").assertContentDescriptionEquals(
+            "Broadcast interrupted. The pack could not be fetched. Broadcasting stopped. beid checks again every " +
+                "30 seconds and continues when a check passes. Keep this screen open.",
+        )
+        compose.onNodeWithText("Check again").assertIsDisplayed().assertIsEnabled()
         kotlin.test.assertEquals(1, radio.stops)
 
         // The next check is planned, so Stop has something to end.
         compose.onNodeWithTag("venue-stop").assertIsEnabled().performClick()
-        compose.onNodeWithText("Broadcast stopped.").assertIsDisplayed()
-        compose.onNodeWithTag("venue-stop").assertIsNotEnabled()
+        compose.onNodeWithTag("venue-status").assertContentDescriptionEquals("Not broadcasting")
+        compose.onNodeWithTag("venue-stop").assertDoesNotExist()
         kotlin.test.assertNull(expiry.armedFor)
     }
 
@@ -136,17 +144,19 @@ class VenueLinkScreenTest {
         val handoff = requireNotNull(javaClass.getResourceAsStream("/full-schedule.venue-handoff.hex"))
             .use { it.readBytes().decodeToString().trim().chunked(2).map { it.toInt(16).toByte() }.toByteArray() }
         paste("https://venue.example/#" + Base64.getUrlEncoder().withoutPadding().encodeToString(handoff))
-        compose.onNodeWithText("Link event: 996ab4d7cd078519…").assertIsDisplayed()
-        compose.onNodeWithText("Getting pack").assertIsDisplayed()
+        compose.onNodeWithTag("venue-link-event").assertContentDescriptionContains("Link event: 996ab4d7cd078519", substring = true)
+        compose.onNodeWithTag("venue-progress").assertContentDescriptionEquals("Getting pack")
         compose.onNodeWithText("Example Event").assertDoesNotExist()
-        compose.onNodeWithTag("venue-start").assertIsNotEnabled()
+        compose.onNodeWithTag("venue-start").assertDoesNotExist()
         kotlin.test.assertEquals(0, radio.starts)
     }
 
     @Test fun malformedLinkHasActionableCopy() {
         show(SharedVenuePackImporter(null, VenueBundleAcquirer { error("must not fetch") }))
         paste("not a link")
-        compose.onNodeWithText("That is not a venue link. Paste the whole link, including everything after the #.").assertIsDisplayed()
+        compose.onNodeWithTag("venue-link-message").assertContentDescriptionEquals(
+            "Not a venue link. That is not a venue link. Paste the whole link, including everything after the #.",
+        )
     }
 
     @Test fun digestMismatchIsDistinctFromUnreadableLinkAndKeepsRadio() {
@@ -157,46 +167,61 @@ class VenueLinkScreenTest {
         compose.waitForIdle()
         result = VenueImportOutcome.LinkPackMismatch
         compose.runOnIdle { controller.useLink("https://venue.example/#changed") }
-        compose.onNodeWithText("The link and the pack do not agree. Ask the organizer for a current link.").assertIsDisplayed()
-        compose.onNodeWithText("Asked to broadcast").assertIsDisplayed()
+        compose.onNodeWithTag("venue-link-message").assertContentDescriptionEquals(
+            "New pack not loaded. The link and the pack do not agree. Ask the organizer for a current link.",
+        )
+        assertAskedToBroadcast()
         kotlin.test.assertEquals(0, radio.stops)
     }
 
     @Test fun blockedPackUsesEverydayCopyInsteadOfInternalReason() {
         show(VenuePackImporter { VenueImportOutcome.NotReady("notStarted") })
         paste()
-        compose.onNodeWithText("This event has not started yet.").assertIsDisplayed()
-        compose.onNodeWithTag("venue-start").assertIsNotEnabled()
+        compose.onNodeWithTag("venue-message").assertContentDescriptionEquals("Cannot broadcast. This event has not started yet.")
+        compose.onNodeWithTag("venue-start").assertDoesNotExist()
     }
 
     @Test fun missingPackAddressAndInsecureAddressHaveDifferentExplanations() {
         var result: VenueImportOutcome = VenueImportOutcome.BundleAddressMissing
         val controller = show(VenuePackImporter { result })
         paste()
-        compose.onNodeWithText("This link names an event but does not say where to get its pack.").assertIsDisplayed()
+        compose.onNodeWithTag("venue-link-message").assertContentDescriptionEquals(
+            "Link names no source. This link names an event but does not say where to get its pack.",
+        )
         result = VenueImportOutcome.BundleAddressUnsupported
         compose.runOnIdle { controller.useLink("another link") }
-        compose.onNodeWithText("The pack must use a secure HTTPS address.").assertIsDisplayed()
+        compose.onNodeWithTag("venue-link-message").assertContentDescriptionEquals(
+            "Source not supported. This link points somewhere this app cannot fetch from.",
+        )
     }
 
     @Test fun rejectedPackCannotBeStarted() {
-        show(VenuePackImporter { VenueImportOutcome.VerificationFailed })
+        show(VenuePackImporter { VenueImportOutcome.VerificationFailed(null) })
         paste()
-        compose.onNodeWithText("The pack could not be verified.").assertIsDisplayed()
-        compose.onNodeWithTag("venue-start").assertIsNotEnabled()
+        compose.onNodeWithTag("venue-message").assertContentDescriptionEquals("Could not check pack. The pack could not be verified.")
+        compose.onNodeWithTag("venue-start").assertDoesNotExist()
         kotlin.test.assertEquals(0, radio.starts)
     }
+
+    private fun assertAskedToBroadcast() = compose.onNodeWithTag("venue-bluetooth")
+        .assertContentDescriptionEquals("Asked to broadcast. Reception is unconfirmed.")
 }
 
 internal fun venueTestPack() = VenuePack(
     "03".repeat(32), "Example Event", 1_790_294_400, 1_790_467_200, byteArrayOf(3),
     startAtUnixSeconds = 1_790_294_400, stopAtUnixSeconds = 1_790_294_700, bundle = byteArrayOf(),
+    details = VenuePackDetails(
+        registrarHex = "0x" + "1a".repeat(20), bundleDigestHex = "0c".repeat(32), relayHopCount = 0,
+        scheduleEndsAtUnixSeconds = 1_790_467_200,
+    ),
 )
 
 /** Stands still at the start of [venueTestPack]. */
 internal fun venueTestClock() = VenueClock(wallMillis = { 1_790_294_400_000 }, sinceBootMillis = { 0 })
 
 internal class VenueTestRadio : VenueRadio {
+    override var onEnded: ((VenueRadioFailure) -> Unit)? = null
+    override var startFailure = VenueRadioFailure.ADVERTISE_FAILED
     var starts = 0
     var stops = 0
     var permission: ((Boolean) -> Unit)? = null

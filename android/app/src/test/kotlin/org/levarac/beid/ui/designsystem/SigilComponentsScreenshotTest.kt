@@ -6,27 +6,36 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
 import java.io.File
 import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.levarac.beid.R
+import org.levarac.beid.shared.aggregation.addAggregationObservation
+import org.levarac.beid.shared.aggregation.aggregateObservationsForSession
+import org.levarac.beid.shared.aggregation.createAggregationObservationInput
+import org.levarac.beid.shared.sensing.sessionWindowBars
 import org.levarac.beid.shared.sigil.SigilGround
 import org.levarac.beid.ui.theme.BeidAppTheme
-import org.levarac.beid.ui.theme.BeidTheme
 import org.levarac.beid.ui.theme.BeidSize
 import org.levarac.beid.ui.theme.BeidSpacing
+import org.levarac.beid.ui.theme.BeidTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
  * Opt-in review PNGs of every Sigil placement (with the shared-built preview
- * fixture and with no data) and of the radar.
+ * fixture and with no data), of the radar and of the window bars.
  *
  * Pass -Dbeid.screenshots.dir=<absolute-directory> to the TEST JVM, e.g.
  * through JAVA_TOOL_OPTIONS (Gradle does not forward arbitrary -D flags to
@@ -112,4 +121,25 @@ class SigilComponentsScreenshotTest {
     @Test fun radarWithoutEdges() = shot("radar-6-peers-no-edges", onInk = true) {
         SensingRadar(radarPeers, mutualDeviceCount = 0, observedWindowCount = 6, showsEdges = false)
     }
+
+    @Test fun radarCompact() = shot("radar-6-peers-compact", onInk = true) {
+        SensingRadar(radarPeers, 0, 0, showsEdges = false, size = BeidSize.liveSessionRadarField)
+    }
+
+    private fun windowBars(name: String, fontScale: Float) = shot(name, onInk = true) {
+        val input = createAggregationObservationInput()
+        for ((window, count) in listOf(96L to 1, 97L to 4, 99L to 14, 100L to 2)) {
+            repeat(count) { check(addAggregationObservation(input, window, "peer-$it", null, false)) }
+        }
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            SensingWindowBars(
+                bars = sessionWindowBars(aggregateObservationsForSession(input, windowsPerBand = 1), 100, 300),
+                newestLabel = stringResource(R.string.sensing_window_bars_now),
+                spokenCounts = R.string.sensing_window_bars_accessibility_live,
+            )
+        }
+    }
+
+    @Test fun windowBars() = windowBars("window-bars", fontScale = 1f)
+    @Test fun windowBarsAtLargeText() = windowBars("window-bars-font-2", fontScale = 2f)
 }

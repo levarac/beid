@@ -31,8 +31,10 @@ import org.levarac.beid.shared.report.createUnsentWindowObservationRecoveryInput
 import org.levarac.beid.shared.report.createUnsentWindowLedger
 import org.levarac.beid.shared.report.createWindowObservationDraft
 import org.levarac.beid.shared.report.finalClosedUnsignedWindow
+import org.levarac.beid.shared.report.hasHeldUnsentWindows
 import org.levarac.beid.shared.report.hasOlderWaitingReport
 import org.levarac.beid.shared.report.isDefinitionQuestionDue
+import org.levarac.beid.shared.report.isUnsentWindowSubmissionHeld
 import org.levarac.beid.shared.report.knownDefinitionCoversWindow
 import org.levarac.beid.shared.report.markUnsentWindowSubmissionRetryable
 import org.levarac.beid.shared.report.markUnsentWindowSubmissionTerminal
@@ -248,6 +250,9 @@ internal class WindowObservationRuntimeOwner(
             onWindowClosed = { drain.start() },
             onDefinitionNeeded = { drain.requestDefinitions() },
             windowCloseScheduler = windowCloseScheduler,
+            // A build that cannot send asks nobody, so its windows count as earlier ones later on.
+            asksBeforeSending = sendingEnabled,
+            mayStartEarlierWindows = { reportSending.isEarlierAllowed },
         )
         val definitionRequests = definitionSource?.let {
             WindowDefinitionRequests(accumulator, it, onSigned = { drain.drain() })
@@ -335,6 +340,10 @@ internal class WindowObservationAccumulator(
     private val windowCloseScheduler: WindowCloseScheduler? = null,
     /** A window without a ledger row still needs a definition before it can be signed. */
     private val onDefinitionNeeded: () -> Unit = {},
+    /** Whether this build asks for the permission to send. Written into the record of each window it opens (beid#951). */
+    private val asksBeforeSending: Boolean = false,
+    /** Whether the person has agreed to send the windows of earlier builds too. */
+    private val mayStartEarlierWindows: () -> Boolean = { false },
 ) {
     private var ledger: UnsentWindowLedger = ledgerStore.load()?.ledger
         ?: requireNotNull(createUnsentWindowLedger(ledgerInstanceId()).ledger)
@@ -651,7 +660,8 @@ internal class WindowObservationAccumulator(
         // that still finds the draft writes the record itself.
         return writeForCurrentWindow(RecordWriteKind.SUBMISSION_RECORD) {
             submissionRecordStore.add(
-                submissionRecord(id.toString().lowercase(), openingContext.eventIdHex, openingContext.definition),
+                submissionRecord(id.toString().lowercase(), openingContext.eventIdHex, openingContext.definition)
+                    .copy(openedByAskingBuild = asksBeforeSending),
             )
         }
     }
@@ -1262,7 +1272,29 @@ internal class WindowObservationAccumulator(
         return true
     }
 
-    private fun operatorInput() = submissionOperatorInput(submissionRecordStore.records)
+    /**
+     * Puts [submissionKey] back when it belongs to an earlier build and the
+     * person has not agreed to send those; `true` when nothing may be sent or
+     * asked for it now (beid#951).
+     *
+     * A process of an earlier build may have sent it, so it keeps its attempts,
+     * and its next start asks for a receipt first. A failed write is handled as
+     * in [putBackBehindOlderReport].
+     */
+    @Synchronized
+    internal fun putBackHeldReport(submissionKey: String, nowEpochMilliseconds: Long): Boolean {
+        if (!isUnsentWindowSubmissionHeld(ledger, submissionKey, operatorInput())) return false
+        applySubmissionResult { markUnsentWindowSubmissionRetryable(it, submissionKey, nowEpochMilliseconds) }
+        return true
+    }
+
+    /** Whether unfinished windows of earlier builds exist, with or without the agreement to send them. */
+    @Synchronized
+    internal fun hasEarlierReports(): Boolean =
+        hasHeldUnsentWindows(ledger, submissionOperatorInput(submissionRecordStore.records, holdsEarlierWindows = true))
+
+    private fun operatorInput() =
+        submissionOperatorInput(submissionRecordStore.records, holdsEarlierWindows = !mayStartEarlierWindows())
 
     /** Whether the ledger could not take the last result or the start of the next report, so that a later try is needed. */
     @Synchronized

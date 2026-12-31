@@ -13,6 +13,15 @@ class HomeStandbyStateTest {
     private fun s(seconds: Long): Long = seconds * 1_000L
 
     @Test
+    fun theSmallControlShowsOnlyWhileAnIntervalRunsBelowThirtySeconds() {
+        assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, HomeStandbyState().codeEntryStyle(atMillis = s(300)))
+        val state = HomeStandbyState().update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(100))
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, state.codeEntryStyle(atMillis = s(100)))
+        assertEquals(HomeStandbyCodeEntryStyle.COMPACT, state.codeEntryStyle(atMillis = s(130) - 1))
+        assertEquals(HomeStandbyCodeEntryStyle.PRIMARY, state.codeEntryStyle(atMillis = s(130)))
+    }
+
+    @Test
     fun codeEntryGainsEmphasisAtThirtySeconds() {
         val state = HomeStandbyState().update(isEnabled = true, hasJoinableCandidates = false, nowMillis = s(100))
         assertEquals(HomeStandbyCodeEntryStyle.COMPACT, state.codeEntryStyle(atMillis = s(129)))

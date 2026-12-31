@@ -2,14 +2,14 @@ package org.levarac.beid.navigation
 
 import org.levarac.beid.shared.event.HomeStandbyCodeEntryStyle
 import org.levarac.beid.shared.event.HomeStandbyIntervalAction
-import org.levarac.beid.shared.event.homeStandbyIntervalAction
 import org.levarac.beid.shared.event.homeStandbyCodeEntryStyle
+import org.levarac.beid.shared.event.homeStandbyIntervalAction
 
 /**
  * A visible, uninterrupted empty-discovery interval, measured by uptime.
  * Counterpart of iOS `HomeStandbyState` (`ios/Beid/Navigation/HomeStandbyState.swift`,
  * PR #795). Shared code decides when the interval starts, continues or resets and
- * how to present code entry; this class owns the clock readings only.
+ * which code action to show; this class owns the clock readings only.
  *
  * Times are uptime milliseconds (`SystemClock.uptimeMillis()` in production),
  * never wall-clock time, so a clock change cannot shorten or extend the wait.
