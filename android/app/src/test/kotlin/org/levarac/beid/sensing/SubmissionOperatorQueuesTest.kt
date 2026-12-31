@@ -107,6 +107,28 @@ class SubmissionOperatorQueuesTest {
     }
 
     @Test
+    fun allowingAnEarlierWindowRespectsTheOperatorWaitFromANewerReport() {
+        val earlier = Phone()
+        earlier.drain.close()
+        earlier.closeWindow(contextA)
+        val phone = relaunchedAfterAnEarlierBuild(earlier)
+        serverA.unavailable = true
+        serverA.retryAfter = "90"
+        phone.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + 90_000L) }
+
+        serverA.unavailable = false
+        phone.sending.allowEarlierObservations()
+        time.moveTo(START + 89_999L)
+        phone.drain.start()
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+        assertEquals(listOf(START + 90_000L), time.pending)
+        time.moveTo(START + 90_000L)
+        waitUntil { accepted(FIRST) && accepted(SECOND) }
+        assertEquals(listOf(observation(SECOND), observation(FIRST), observation(SECOND)), serverA.sent())
+    }
+
+    @Test
     fun holdingAnEarlierWindowDoesNotLiftTheOperatorWait() {
         serverA.unavailable = true
         serverA.retryAfter = "90"
