@@ -82,22 +82,29 @@ final class SensingCoordinatorTests: XCTestCase {
   func testDemoModeNeverArmsTheRelayForAnyScenario() async {
     for scenario in DemoScenario.allScenarios {
       let control = RecordingParticipantRelayControl()
-      let coordinator = makeIsolatedSensingCoordinator(for: self, participantRelayControl: control)
+      let engine = RecordingEventJoinControl()
+      let coordinator = makeIsolatedSensingCoordinator(
+        for: self, participantRelayControl: control, eventJoinControl: engine
+      )
       coordinator.useDemoEventMode = true
 
       coordinator.runDemoScenario(scenario, stepDelayNanos: 1_000)
       coordinator.startSensing(demoScenario: scenario)
       coordinator.startParticipantRelay()
 
+      #if DEBUG
+      XCTAssertTrue(coordinator.useDemoEventMode)
+      XCTAssertEqual(engine.requestJoinPermissionsCallCount, 0)
       XCTAssertNil(
         control.verifier,
         "\(scenario.identifier) armed the relay while demo mode fabricates its candidates"
       )
-      XCTAssertEqual(
-        control.advanceCalls,
-        0,
-        "\(scenario.identifier) ran the relay forward in demo mode"
-      )
+      #else
+      XCTAssertFalse(coordinator.useDemoEventMode)
+      XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
+      XCTAssertNotNil(control.verifier)
+      #endif
+      XCTAssertEqual(control.advanceCalls, 0, "\(scenario.identifier) unexpectedly advanced the relay")
       _ = coordinator.reset()
     }
   }
@@ -111,7 +118,14 @@ final class SensingCoordinatorTests: XCTestCase {
 
     coordinator.startParticipantRelay()
 
+    #if DEBUG
+    XCTAssertTrue(coordinator.useDemoEventMode)
     XCTAssertNil(control.verifier)
+    #else
+    XCTAssertFalse(coordinator.useDemoEventMode)
+    XCTAssertNotNil(control.verifier)
+    coordinator.stopParticipantRelay()
+    #endif
   }
 
   /// Stand-in B005 v2 container bytes. Nothing here parses them: barnard has
