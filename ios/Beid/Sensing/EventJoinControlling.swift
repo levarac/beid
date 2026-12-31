@@ -193,7 +193,9 @@ extension BarnardEngine: EventJoinControlling {
   ) {
     let permission = getPermissionStatus()
     guard permission.canScan, permission.canAdvertise, getCurrentEventCode() == context.joinCode else { return }
-    startAuto()
+    // A reset can clear CoreBluetooth's services while Barnard still holds
+    // the characteristic. Reapply the same code to rebuild the GATT database.
+    joinAndStart(context)
   }
 
   func leaveJoinedEvent() {

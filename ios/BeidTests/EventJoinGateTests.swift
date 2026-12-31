@@ -1030,6 +1030,16 @@ final class SensingRadioRecoveryTests: XCTestCase {
     XCTAssertTrue(engine.resumedCodes.isEmpty)
   }
 
+  func testResumeRebuildsGattWithTheSameVerifiedCodeBeforeStarting() throws {
+    let adapter = try SharedOwnershipSource("Beid/Sensing/EventJoinControlling.swift")
+      .declaration("extension BarnardEngine: EventJoinControlling {")
+    let resume = try XCTUnwrap(adapter.range(of: "func resumeAutomaticOperation("))
+    let body = try XCTUnwrap(adapter[resume.upperBound...].components(separatedBy: "func leaveJoinedEvent(").first)
+    XCTAssertTrue(body.contains("getCurrentEventCode() == context.joinCode"))
+    XCTAssertTrue(body.contains("joinAndStart(context)"))
+    XCTAssertTrue(adapter.contains("joinEvent(context.joinCode) startAuto()"))
+  }
+
   func testResetWaitsForPowerThenRestarts() async throws {
     try await join()
     try await interrupt(.notDetermined)
