@@ -125,6 +125,26 @@ class SubmissionOperatorQueuesTest {
     }
 
     @Test
+    fun aNewReportStoresTheCappedWaitAfterASmallBackwardClockStep() {
+        time.moveTo(START + 2_000L)
+        serverA.unavailable = true
+        serverA.retryAfter = "3600"
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + 3_602_000L) }
+        val phone = relaunchedAfterAnEarlierBuild(earlier)
+
+        time.moveTo(START)
+        serverA.unavailable = false
+        phone.closeWindow(contextA)
+        waitUntil { time.pending.isNotEmpty() || serverA.postCount > 1 }
+        // The ledger also filters when planning a timer. Check what the drain actually saved.
+        assertEquals(listOf(START + 3_602_000L, START + 3_600_000L), waitingTimes())
+        assertEquals(listOf(START + 3_600_000L), time.pending)
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+    }
+
+    @Test
     fun aWrongClockRecordCannotHideAnotherWaitForTheSameOperator() {
         serverA.unavailable = true
         serverA.retryAfter = "90"
