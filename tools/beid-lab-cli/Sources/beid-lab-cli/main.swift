@@ -51,7 +51,7 @@ var sinks: [LabLineSink] = [LabStandardOutputSink()]
 do {
   let options = try LabOptions.parse(arguments)
   if let logPath = options.logPath {
-    sinks.append(LabFileSink(path: logPath))
+    sinks.append(try LabFileSink(path: logPath))
   }
   let emitter = LabEmitter(
     level: options.logLevel,
