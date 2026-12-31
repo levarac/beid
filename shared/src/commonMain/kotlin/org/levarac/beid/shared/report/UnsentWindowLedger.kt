@@ -421,8 +421,8 @@ public fun prepareNextUnsentWindowSubmission(
 /**
  * Selects the next report to send, while none is in flight.
  *
- * Reports for one operator share a deadline. Within a retry round they
- * start in closing order. Windows that
+ * Retries for one operator share a deadline. A newly released window
+ * can start before a newer report retries. Windows that
  * [operatorInput] does not name wait for each other, as if they had one
  * operator of their own.
  *
@@ -502,8 +502,8 @@ private fun LedgerState.nextWaitingReports(
 }
 
 private fun LedgerWindow.isBehind(waiting: WaitingReport?, now: Long): Boolean =
-    waiting != null && (now < waiting.deadline ||
-        (waiting.round == 0 && CLOSING_ORDER.compare(waiting.firstWindow, this) < 0))
+    waiting != null && CLOSING_ORDER.compare(waiting.firstWindow, this) < 0 &&
+        (now < waiting.deadline || waiting.round == 0)
 
 /** `null` when no closed window may start. */
 private fun UnsentWindowLedger.startNewReport(

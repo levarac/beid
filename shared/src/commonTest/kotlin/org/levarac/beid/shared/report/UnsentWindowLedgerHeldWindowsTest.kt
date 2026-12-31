@@ -49,6 +49,22 @@ class UnsentWindowLedgerHeldWindowsTest {
     }
 
     @Test
+    fun releasingAnOlderWindowStartsItWhileANewerReportWaitsToRetry() {
+        val newer = start(closed("old", "new"), holdingAllBut("new"))
+        val ledger = waiting(newer, NOW + 30_000L)
+        val allowed = input("old", "new")
+
+        val released = start(ledger, allowed)
+        assertEquals("old", released.windowId)
+        assertEquals(1, released.submission.attempt)
+        assertFalse(hasOlderWaitingReport(released.ledger, released.submission.submissionKey, allowed, NOW))
+
+        val remaining = accepted(released)
+        assertNothingStarts(remaining, allowed, NOW + 29_999L)
+        assertEquals("new", start(remaining, allowed, NOW + 30_000L).windowId)
+    }
+
+    @Test
     fun aReportInFlightIsHeldByItsWindow() {
         val started = start(closed("old"), input("old"))
         val key = started.submission.submissionKey
