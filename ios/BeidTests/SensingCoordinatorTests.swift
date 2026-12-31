@@ -516,12 +516,17 @@ final class SensingCoordinatorTests: XCTestCase {
     // other activity on this machine, and this test must not destroy them.
     let onDeviceFileURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("binding-records-v2.json")
-    let originalOnDeviceBytes = try? Data(contentsOf: onDeviceFileURL)
+    let originalOnDeviceBytes: Data?
+    do {
+      originalOnDeviceBytes = try Data(contentsOf: onDeviceFileURL)
+    } catch CocoaError.fileReadNoSuchFile {
+      originalOnDeviceBytes = nil
+    }
     addTeardownBlock {
       if let originalOnDeviceBytes {
-        try? originalOnDeviceBytes.write(to: onDeviceFileURL, options: .atomic)
-      } else {
-        try? FileManager.default.removeItem(at: onDeviceFileURL)
+        try originalOnDeviceBytes.write(to: onDeviceFileURL, options: .atomic)
+      } else if FileManager.default.fileExists(atPath: onDeviceFileURL.path) {
+        try FileManager.default.removeItem(at: onDeviceFileURL)
       }
     }
 
