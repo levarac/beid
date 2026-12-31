@@ -187,7 +187,7 @@ final class StubOperatorServer {
   private let signingPrivateKey: [UInt8]
   private let signingPublicKey: Data
   private let receiptAcceptedAt: UInt64
-  private var receipt: Data?
+  private var receiptsByPath: [String: Data] = [:]
   private var startupError: Error?
   private var isReady = false
   private var isCancelled = false
@@ -622,14 +622,16 @@ final class StubOperatorServer {
       } else if shouldFail {
         response = (503, Data(), nil)
       } else {
-        let generated = makeReceipt(observationBytes: request.body)
-        lock.withLock { receipt = generated }
+        let digest = domainDigest("levarac:observation-digest:v1", bytes: request.body)
+        let digestHex = digest.map { String(format: "%02x", $0) }.joined()
+        let generated = makeReceipt(observationDigest: digest)
+        lock.withLock { receiptsByPath["/v1/observations/\(digestHex)/acceptance"] = generated }
         response = (201, generated, "application/vnd.levarac.acceptance-receipt+cose")
       }
     } else if request.method == "GET", request.path.hasSuffix("/acceptance") {
       lock.lock()
       _getCount += 1
-      let storedReceipt = receipt
+      let storedReceipt = receiptsByPath[request.path]
       lock.unlock()
       if let storedReceipt {
         response = (200, storedReceipt, "application/vnd.levarac.acceptance-receipt+cose")
@@ -686,11 +688,7 @@ final class StubOperatorServer {
     )
   }
 
-  private func makeReceipt(observationBytes: Data) -> Data {
-    let observationDigest = domainDigest(
-      "levarac:observation-digest:v1",
-      bytes: observationBytes
-    )
+  private func makeReceipt(observationDigest: Data) -> Data {
     let operatorId = domainDigest(
       "levarac:operator-id:v1",
       bytes: signingPublicKey

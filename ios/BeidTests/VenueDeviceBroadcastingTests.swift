@@ -95,17 +95,21 @@ final class VenueDeviceBroadcastingTests: XCTestCase {
   }
 
   func testFacadeStartBroadcastingConfiguresEventCodeAndDoesNotThrowForAValidLabel() {
-    let broadcasting = BarnardVenueDeviceBroadcasting()
+    let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x11, count: 32))
+    let broadcasting = BarnardVenueDeviceBroadcasting(deviceSecretStore: DeviceSecretKeychainStore(keychain: keychain))
     XCTAssertNoThrow(
       try broadcasting.startBroadcasting(eventCode: "FACADE-EVENT", label: "Front Desk")
     )
+    XCTAssertEqual(keychain.readCount, 1)
     // Safe to call more than once, and stop is safe without a prior start.
     broadcasting.stopBroadcasting()
     broadcasting.stopBroadcasting()
   }
 
   func testFacadeStartBroadcastingThrowsForAnOverlongLabel() {
-    let broadcasting = BarnardVenueDeviceBroadcasting()
+    let keychain = InMemoryDeviceSecretKeychain(storedData: Data(repeating: 0x11, count: 32))
+    let broadcasting = BarnardVenueDeviceBroadcasting(deviceSecretStore: DeviceSecretKeychainStore(keychain: keychain))
+    defer { broadcasting.stopBroadcasting() }
     let overlongLabel = String(repeating: "a", count: 65)
 
     XCTAssertThrowsError(
@@ -113,5 +117,6 @@ final class VenueDeviceBroadcastingTests: XCTestCase {
     ) { error in
       XCTAssertEqual(error as? BarnardEventInfoError, .invalidDisplayName)
     }
+    XCTAssertEqual(keychain.readCount, 1)
   }
 }

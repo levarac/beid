@@ -131,6 +131,8 @@ final class DeviceSecretKeychainStoreTests: XCTestCase {
     XCTAssertTrue(resolved.bytes(forKey: account) == Array(theirs), "the item already stored wins")
     XCTAssertEqual(keychain.writeCount, 0, "an existing item is never replaced")
     XCTAssertTrue(keychain.storedData == theirs)
+    XCTAssertTrue(keychain.attributes(service: DeviceSecretKeychainStore.service, account: account) == nil,
+                  "The losing add cannot supply attributes for the other writer’s item")
   }
 
   func testRandomFailureCreatesNothing() {

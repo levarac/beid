@@ -283,6 +283,7 @@ private struct SubmissionCapture {
   let peerRpids: Set<String>
   let reporterRpid: String?
   let participantCommitment: Data?
+  let eventSigningPublicKey: Data?
 
   /// Every argument rendered into one searchable text blob, with the field
   /// names included so the key search can see them too.
@@ -294,6 +295,7 @@ private struct SubmissionCapture {
       "enin=\(enin)",
       "peerRpids=\(peerRpids.sorted().joined(separator: ","))",
       "reporterRpid=\(reporterRpid ?? "-")",
+      "eventSigningPublicKey=\(eventSigningPublicKey.map { $0.map { String(format: "%02x", $0) }.joined() } ?? "-")",
       "participantCommitment=\(participantCommitment.map { $0.map { String(format: "%02x", $0) }.joined() } ?? "-")"
     ].joined(separator: "\n")
   }
@@ -302,6 +304,7 @@ private struct SubmissionCapture {
   /// rather than as text is still reachable by a byte search.
   var searchableBytes: Data {
     var data = Data(searchableText.utf8)
+    if let eventSigningPublicKey { data.append(eventSigningPublicKey) }
     if let participantCommitment {
       data.append(participantCommitment)
     }
@@ -332,7 +335,8 @@ private final class SignalStrengthContainmentSubmissionSpy: WindowReportSubmissi
         enin: enin,
         peerRpids: peerRpids,
         reporterRpid: reporterRpid,
-        participantCommitment: participantCommitment
+        participantCommitment: participantCommitment,
+        eventSigningPublicKey: eventSigningPublicKey
       )
     )
   }
@@ -378,6 +382,7 @@ private struct ContainmentSession {
   /// after the session there is nothing left to read.
   let measuredBeforeReset: [String: NodeSignalStrength]
   let phaseBeforeReset: ScanPhase
+  let checkpointBeforeReset: Data
   let signedPayloads: [SignedWindowPayload]
   let reports: [WindowReport]
   let selfProofs: [SelfProofRecord]
@@ -558,6 +563,7 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       measuredBeforeReset[node.displayId] = coordinator.signalStrength(forNodeId: node.displayId)
     }
     let phaseBeforeReset = coordinator.phase
+    let checkpointBeforeReset = try Data(contentsOf: directory.appendingPathComponent("self-proof-checkpoint.json"))
 
     coordinator.reset()
 
@@ -576,6 +582,7 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       sortedRpidsByEnin: sortedRpidsByEnin,
       measuredBeforeReset: measuredBeforeReset,
       phaseBeforeReset: phaseBeforeReset,
+      checkpointBeforeReset: checkpointBeforeReset,
       signedPayloads: signedPayloads,
       reports: windowReportStore.reports,
       selfProofs: selfProofStore.records,
@@ -871,11 +878,16 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       artifact: "session-aggregate-snapshots.json",
       session: session
     )
-    assertNoProbeText(
-      in: hexDecodedCorpus(of: aggregates.text),
-      artifact: "the hex-decoded fields of session-aggregate-snapshots.json",
-      session: session
+    let snapshots = try RecordSchemaEnvelope.decodeRecords(
+      SessionAggregateSnapshotRecord.self, from: Data(contentsOf: session.sessionAggregateSnapshotsURL)
     )
+    XCTAssertFalse(snapshots.isEmpty)
+    for snapshot in snapshots {
+      let text = snapshot.snapshotText
+      assertNoProbeText(in: text, artifact: "aggregate snapshot", session: session)
+      assertNoProbeText(in: hexDecodedCorpus(of: text), artifact: "hex-decoded aggregate snapshot", session: session)
+      assertNoSignalStrengthKey(in: tabSeparatedFieldNames(in: text), artifact: "aggregate snapshot")
+    }
 
     // Every key name in each JSON artifact, at any nesting depth.
     for (url, name) in [
@@ -893,14 +905,22 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       assertNoSignalStrengthKey(in: keys, artifact: name)
     }
 
-    // The self-proof checkpoint is deliberately NOT required to exist:
-    // `finalizeSelfProofIfNeeded()` clears it once the real record is
-    // written. It is still searched when present, because a crash-gap
-    // checkpoint is as much a durable record as anything else here.
-    if FileManager.default.fileExists(atPath: session.selfProofCheckpointURL.path),
-       let data = try? Data(contentsOf: session.selfProofCheckpointURL),
-       let text = String(data: data, encoding: .utf8) {
-      assertNoProbeText(in: text, artifact: "self-proof-checkpoint.json", session: session)
+    // Successful finalization removes the live checkpoint.
+    let checkpoint = try RecordSchemaEnvelope.decodeRecord(SelfProofCheckpoint.self, from: session.checkpointBeforeReset)
+    XCTAssertEqual(checkpoint.proofId, session.selfProofs.first?.proofId)
+    let snapshot = try XCTUnwrap(checkpoint.aggregateSnapshot)
+    assertNoProbeText(in: snapshot, artifact: "checkpoint aggregate", session: session)
+    assertNoProbeText(in: hexDecodedCorpus(of: snapshot), artifact: "hex-decoded checkpoint aggregate", session: session)
+    assertNoSignalStrengthKey(in: tabSeparatedFieldNames(in: snapshot), artifact: "checkpoint aggregate")
+
+    var checkpoints = [session.checkpointBeforeReset]
+    if FileManager.default.fileExists(atPath: session.selfProofCheckpointURL.path) {
+      checkpoints.append(try Data(contentsOf: session.selfProofCheckpointURL))
+    }
+    for bytes in checkpoints {
+      let object = try JSONSerialization.jsonObject(with: bytes)
+      assertNoSignalStrengthKey(in: allJSONKeys(in: object), artifact: "self-proof-checkpoint.json")
+      assertNoProbeText(in: String(decoding: bytes, as: UTF8.self), artifact: "self-proof-checkpoint.json", session: session)
     }
   }
 
@@ -1054,6 +1074,7 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
     )
 
     for (index, capture) in session.submissionCaptures.enumerated() {
+      XCTAssertEqual(capture.eventSigningPublicKey, Data([0x02] + [UInt8](repeating: 0x33, count: 32)))
       XCTAssertEqual(
         capture.eventCode,
         session.eventCode,

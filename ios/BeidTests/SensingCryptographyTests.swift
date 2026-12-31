@@ -87,18 +87,28 @@ final class SensingCryptographyTests: XCTestCase {
       .appendingPathComponent("owner-key-commit-suppression-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let crypto = DeterministicSensingCryptography()
-    crypto.ownerPublicKeyError = OwnerKeyOperationError.randomFailed(-42)
-    let coordinator = SensingCoordinator(loadingFromDirectory: directory, sensingCryptography: crypto)
+    for fails in [true, false] {
+      let crypto = DeterministicSensingCryptography()
+      let coordinator = SensingCoordinator(
+        loadingFromDirectory: directory, sensingCryptography: crypto, eventJoinControl: RecordingEventJoinControl()
+      )
+      await coordinator.waitForLedgerLoadToFinish()
+      coordinator.useDemoEventMode = false
+      coordinator.startSensing(eventCode: "OWNER-FAIL-COMMIT")
+      if fails { crypto.ownerPublicKeyError = OwnerKeyOperationError.randomFailed(-42) }
+      let before = crypto.calls.count
+      for device in 0..<BeidConfig.eventConfirmThreshold {
+        coordinator.handleDetection(
+          enin: 1, rpid: "peer-\(device)", detectedDisplayId: DetectionFixture.displayId(device: device)
+        )
+      }
+      XCTAssertTrue(crypto.calls.dropFirst(before).contains(.ownerPublicKey))
+      if fails { XCTAssertEqual(coordinator.ownerKeyOperationFailure, .unavailable) }
+      _ = coordinator.reset()
 
-    coordinator.runDemoSequence(
-      demoEvent: EventSession(id: "OWNER-FAIL-COMMIT", name: "Commit failure", venue: nil),
-      stepDelayNanos: 0
-    )
-    await coordinator.waitForDemoSequenceToFinish()
-    _ = coordinator.reset()
-
-    XCTAssertTrue(WindowReportStore(fileURL: directory.appendingPathComponent("window-reports.json")).reports.isEmpty)
+      let reports = WindowReportStore(fileURL: directory.appendingPathComponent("window-reports.json")).reports
+      XCTAssertEqual(reports.count, fails ? 0 : 1)
+    }
   }
 
   @MainActor
@@ -115,24 +125,31 @@ final class SensingCryptographyTests: XCTestCase {
     let event = EventSession(id: "OWNER-FAIL-BINDING", name: "Binding failure", venue: nil)
     coordinator.runDemoSequence(demoEvent: event, stepDelayNanos: 0)
     await coordinator.waitForDemoSequenceToFinish()
+    let walletPair = BarnardCoreSigning.deriveOwnerKeyPair(accountSecret: [UInt8](repeating: 0x32, count: 32))
+    let address = try XCTUnwrap(BarnardCoreSigning.ethereumAddress(publicKeyCompressed: walletPair.publicKeyCompressed))
+    let walletAddress = "0x" + address.map { String(format: "%02x", $0) }.joined()
     guard let messageHex = coordinator.beginBinding(
-      walletAddress: "0x0000000000000000000000000000000000000001",
+      walletAddress: walletAddress,
       chainId: "eip155:1"
     ) else {
       return XCTFail("expected a binding message")
     }
-    let walletPair = BarnardCoreSigning.deriveOwnerKeyPair(accountSecret: [UInt8](repeating: 0x32, count: 32))
     let walletSignature = Self.signEip191(messageHex: messageHex, privateKey: walletPair.privateKey)
     let walletSignatureHex = "0x" + walletSignature.map { String(format: "%02x", $0) }.joined()
+    XCTAssertNil(coordinator.ownerKeyOperationFailure)
     crypto.walletAcknowledgementError = OwnerKeyOperationError.randomFailed(-42)
 
     XCTAssertEqual(
       coordinator.completeBinding(
-        walletAddress: "0x0000000000000000000000000000000000000001",
+        walletAddress: walletAddress,
         walletSignatureHex: walletSignatureHex
       ),
       .notVerified
     )
+    XCTAssertTrue(crypto.calls.contains(.signWalletAcknowledgement(
+      walletAddress: Data(address), walletSignature: Data(walletSignature)
+    )))
+    XCTAssertEqual(coordinator.ownerKeyOperationFailure, .unavailable)
     XCTAssertTrue(BindingRecordStore(fileURL: directory.appendingPathComponent("binding-records.json")).records.isEmpty)
   }
 

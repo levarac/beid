@@ -45,7 +45,7 @@ private final class DeferredEventIdentityVerificationSource: EventIdentityVerifi
 final class EventIdentityVerificationCoordinatorTests: XCTestCase {
   private let canonicalEventIdHex = "0x\(String(repeating: "c", count: 64))"
 
-  func testRealHintedSessionChecksThenUpdatesPhaseAndPendingBindingWithoutRenamingEvent() async {
+  func testRealHintedSessionChecksThenUpdatesPhaseAndPendingBindingWithoutRenamingEvent() async throws {
     let source = DeferredEventIdentityVerificationSource()
     let coordinator = makeCoordinator(source: source)
     let code = "REAL-RAW-CODE"
@@ -79,7 +79,9 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
         errorMessage: nil
       )
     )
-    await settleMainActor()
+    try await waitForCompletion {
+      self.event(in: coordinator.phase)?.identityVerification == .verified
+    }
 
     guard let verifiedEvent = event(in: coordinator.phase) else {
       return XCTFail("expected the event phase to remain live")
@@ -122,7 +124,7 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
     XCTAssertEqual(event(in: coordinator.phase)?.identityVerification, .unavailable)
   }
 
-  func testRetryIsManualOnlyForUnavailableAndNotFound() async {
+  func testRetryIsManualOnlyForUnavailableAndNotFound() async throws {
     let source = DeferredEventIdentityVerificationSource()
     let coordinator = makeCoordinator(source: source)
     startRealSession(coordinator, code: "RETRY-CODE", canonicalEventIdHex: canonicalEventIdHex)
@@ -137,7 +139,9 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
         errorMessage: "no definition"
       )
     )
-    await settleMainActor()
+    try await waitForCompletion {
+      self.event(in: coordinator.phase)?.identityVerification == .notFound
+    }
     XCTAssertEqual(event(in: coordinator.phase)?.identityVerification, .notFound)
 
     coordinator.retryEventIdentityVerification()
@@ -158,7 +162,9 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
         errorMessage: "network failure"
       )
     )
-    await settleMainActor()
+    try await waitForCompletion {
+      self.event(in: coordinator.phase)?.identityVerification == .unavailable
+    }
     XCTAssertEqual(event(in: coordinator.phase)?.identityVerification, .unavailable)
 
     coordinator.retryEventIdentityVerification()
@@ -174,14 +180,16 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
         errorMessage: nil
       )
     )
-    await settleMainActor()
+    try await waitForCompletion {
+      self.event(in: coordinator.phase)?.identityVerification == .verified
+    }
     XCTAssertEqual(event(in: coordinator.phase)?.identityVerification, .verified)
 
     coordinator.retryEventIdentityVerification()
     XCTAssertEqual(source.eventIdHexes.count, 3, "verified has no retry action")
   }
 
-  func testStaleCompletionAfterResetCannotTouchLaterSameCodeSession() async {
+  func testStaleCompletionAfterResetCannotTouchLaterSameCodeSession() async throws {
     let source = DeferredEventIdentityVerificationSource()
     let coordinator = makeCoordinator(source: source)
     let code = "SAME-RAW-CODE"
@@ -194,16 +202,21 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
     XCTAssertEqual(source.eventIdHexes.count, 2)
     XCTAssertEqual(event(in: coordinator.phase)?.identityVerification, .checking)
 
+    // The callback task retains its resolution until it has handled it,
+    // even when rejecting a stale result leaves no observable state change.
+    var context: NSObject? = NSObject()
+    weak var pendingContext = context
     source.complete(
       request: 0,
       with: EventIdentityVerificationResolution(
         isSuccess: true,
-        context: NSObject(),
+        context: context,
         errorCode: nil,
         errorMessage: nil
       )
     )
-    await settleMainActor()
+    context = nil
+    try await waitForCompletion { pendingContext == nil }
     XCTAssertEqual(
       event(in: coordinator.phase)?.identityVerification,
       .checking,
@@ -219,11 +232,13 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
         errorMessage: nil
       )
     )
-    await settleMainActor()
+    try await waitForCompletion {
+      self.event(in: coordinator.phase)?.identityVerification == .verified
+    }
     XCTAssertEqual(event(in: coordinator.phase)?.identityVerification, .verified)
   }
 
-  func testStaleCompletionAfterLeaveCannotTouchNewSession() async {
+  func testStaleCompletionAfterLeaveCannotTouchNewSession() async throws {
     let source = DeferredEventIdentityVerificationSource()
     let coordinator = makeCoordinator(source: source)
     let code = "LEAVE-AND-REJOIN"
@@ -234,21 +249,26 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
     startRealSession(coordinator, code: code, canonicalEventIdHex: canonicalEventIdHex)
     detectDevices(coordinator, count: 1)
 
+    // The callback task retains its resolution until it has handled it,
+    // even when rejecting a stale result leaves no observable state change.
+    var context: NSObject? = NSObject()
+    weak var pendingContext = context
     source.complete(
       request: 0,
       with: EventIdentityVerificationResolution(
         isSuccess: true,
-        context: NSObject(),
+        context: context,
         errorCode: nil,
         errorMessage: nil
       )
     )
-    await settleMainActor()
+    context = nil
+    try await waitForCompletion { pendingContext == nil }
     XCTAssertEqual(event(in: coordinator.phase)?.identityVerification, .checking)
     XCTAssertEqual(source.requests[0].cancelCount, 1)
   }
 
-  func testBackgroundCheckpointPreservesRequestAndAllowsCompletion() async {
+  func testBackgroundCheckpointPreservesRequestAndAllowsCompletion() async throws {
     let source = DeferredEventIdentityVerificationSource()
     let coordinator = makeCoordinator(source: source)
     startRealSession(coordinator, code: "BACKGROUND-CODE", canonicalEventIdHex: canonicalEventIdHex)
@@ -267,7 +287,9 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
         errorMessage: nil
       )
     )
-    await settleMainActor()
+    try await waitForCompletion {
+      self.event(in: coordinator.phase)?.identityVerification == .verified
+    }
     XCTAssertEqual(event(in: coordinator.phase)?.identityVerification, .verified)
   }
 
@@ -322,7 +344,8 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
       ),
       unsentWindowLedgerFileURL: directory.appendingPathComponent("ledger.snapshot"),
       sensingCryptography: DeterministicSensingCryptography(),
-      eventIdentityVerificationSource: source
+      eventIdentityVerificationSource: source,
+      eventJoinControl: RecordingEventJoinControl()
     )
     coordinator.useDemoEventMode = false
     return coordinator
@@ -362,8 +385,10 @@ final class EventIdentityVerificationCoordinatorTests: XCTestCase {
     return event
   }
 
-  private func settleMainActor() async {
-    await Task.yield()
-    await Task.yield()
+  private func waitForCompletion(
+    file: StaticString = #filePath, line: UInt = #line, _ completed: () -> Bool
+  ) async throws {
+    let finished = try await SubmissionTestWait.until { completed() }
+    XCTAssertTrue(finished, file: file, line: line)
   }
 }

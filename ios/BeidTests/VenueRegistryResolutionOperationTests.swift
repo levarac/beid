@@ -78,6 +78,7 @@ final class VenueRegistryResolutionOperationTests: XCTestCase {
 
   func testCallbackBeforeRequestHandleReturnStillCompletesOnce() async {
     let operation = Operation()
+    let request = SpyRequest()
     let task = Task {
       await withCheckedContinuation {
         (continuation: CheckedContinuation<
@@ -87,11 +88,14 @@ final class VenueRegistryResolutionOperationTests: XCTestCase {
         // A synchronous SDK callback can happen before resolve() returns its
         // request handle. This is the same completion gate used in production.
         operation.finish(nil)
+        operation.setRequest(request)
       }
     }
     let result = await task.value
     XCTAssertNil(result)
+    XCTAssertEqual(request.cancelCount, 1)
     operation.cancel()
     operation.finish(nil)
+    XCTAssertEqual(request.cancelCount, 1)
   }
 }
