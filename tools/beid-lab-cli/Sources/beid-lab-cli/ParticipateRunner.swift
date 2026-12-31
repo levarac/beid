@@ -3,6 +3,7 @@
 import Barnard
 import BarnardCore
 import BeidLabCliCore
+import CoreBluetooth
 import Foundation
 
 /// Joins an event, scans and advertises at once, and reports what resolved.
@@ -30,7 +31,10 @@ import Foundation
 ///
 /// Either way the `gatt_b004` lines say which happened, so a run that saw
 /// nothing can be told apart from a run that was gated.
-final class ParticipateRunner {
+final class ParticipateRunner: NSObject, CBCentralManagerDelegate {
+  // Barnard reports requested activity, even before the OS confirms radio power.
+  private var powerMonitor: CBCentralManager?
+
   private let options: LabOptions
   private let emitter: LabEmitter
   private let finish: (LabExit, LabResult, String, [String: LabValue]) -> Void
@@ -143,6 +147,8 @@ final class ParticipateRunner {
         ])
     }
 
+    powerMonitor = CBCentralManager(
+      delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false])
     engine.requestPermissions { [weak self] status in
       guard let self else { return }
       self.emitter.emit(
@@ -153,12 +159,18 @@ final class ParticipateRunner {
           "missing": .array(status.missingPermissions.map { .string($0) }),
           "blocked": .array(status.blockedPermissions.map { .string($0) }),
         ])
-      if let blocker = LabBluetooth.blocker(), !LabBluetooth.authorizationIsUndecided {
+      if let blocker = LabBluetooth.blocker(managerStates: [self.powerMonitor?.state ?? .unknown]),
+        !LabBluetooth.authorizationIsUndecided
+      {
         self.finish(.bluetoothUnavailable, .unavailable, blocker, self.summary())
         return
       }
       self.startRadio()
     }
+  }
+
+  func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    // Sample the current state at permission completion and at the deadline.
   }
 
   private func startRadio() {
@@ -316,9 +328,12 @@ final class ParticipateRunner {
   // MARK: Finishing
 
   func finishOnTimeout() {
+    let state = powerMonitor?.state ?? .unknown
+    let blocker = LabBluetooth.blocker(managerStates: [state])
+    let wasStarted = started
     stopRadio()
-    if let blocker = LabBluetooth.blocker() {
-      finish(.bluetoothUnavailable, .unavailable, blocker, summary())
+    guard wasStarted, state == .poweredOn, blocker == nil else {
+      finish(.bluetoothUnavailable, .unavailable, blocker ?? "bluetooth did not become ready", summary())
       return
     }
     guard peers.count >= options.participate.expectPeers else {

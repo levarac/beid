@@ -22,23 +22,23 @@ public final class LabStandardOutputSink: LabLineSink {
 
 /// A `--log` file, written alongside stdout rather than instead of it.
 public final class LabFileSink: LabLineSink {
-  private let handle: FileHandle?
+  private let handle: FileHandle
 
-  public init(path: String) {
+  public init(path: String) throws {
     let manager = FileManager.default
-    if !manager.fileExists(atPath: path) {
-      manager.createFile(atPath: path, contents: nil)
+    if !manager.fileExists(atPath: path), !manager.createFile(atPath: path, contents: nil) {
+      throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])
     }
-    handle = FileHandle(forWritingAtPath: path)
-    try? handle?.truncate(atOffset: 0)
+    handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+    try handle.truncate(atOffset: 0)
   }
 
   public func write(line: String) {
-    guard let handle, let data = (line + "\n").data(using: .utf8) else { return }
+    guard let data = (line + "\n").data(using: .utf8) else { return }
     handle.write(data)
   }
 
-  public func close() { try? handle?.close() }
+  public func close() { try? handle.close() }
 }
 
 /// Applies the level filter, stamps the shared fields, and fans out to every
