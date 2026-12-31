@@ -325,6 +325,12 @@ class MaskingTests(ModuleTest):
     def test_real_code_float_is_still_found_beside_masked_ones(self):
         self.assertEqual(self.pairs_for(MIXED_SAMPLE), [("1.25", "1.125")])
 
+    def test_nested_comments_and_interpolated_strings(self):
+        for masked in ('/* /* nested */ 12.5 */', 'val s = "${format("12.5")}"',
+                       'val s = "${map { "${format("12.5")}" }}"'):
+            with self.subTest(masked=masked):
+                self.assertEqual(self.pairs_for(masked + "\nval n = 1.25\n"), [("1.25", "1.125")])
+
     def test_each_masking_context_individually(self):
         for label, source in [
             ("single-quoted string", 'val a = "12.5"\n'),

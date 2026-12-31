@@ -238,10 +238,17 @@ def mask_source(text: str) -> str:
     n = len(text)
     i = 0
     state = "NORMAL"
+    interpolation = []
     while i < n:
         c = text[i]
         two = text[i : i + 2]
         three = text[i : i + 3]
+        if state in ("STRING_SINGLE", "STRING_TRIPLE") and two == "${":
+            interpolation.append(state)
+            state = "NORMAL"
+            out.append("##")
+            i += 2
+            continue
         if state == "NORMAL":
             if two == "//":
                 state = "LINE_COMMENT"
@@ -250,6 +257,7 @@ def mask_source(text: str) -> str:
                 continue
             if two == "/*":
                 state = "BLOCK_COMMENT"
+                depth = 1
                 out.append("  ")
                 i += 2
                 continue
@@ -268,7 +276,14 @@ def mask_source(text: str) -> str:
                 out.append("'")
                 i += 1
                 continue
-            out.append(c)
+            if interpolation:
+                if c == "{":
+                    interpolation.append("NORMAL")
+                elif c == "}":
+                    state = interpolation.pop()
+                out.append("\n" if c == "\n" else "#")
+            else:
+                out.append(c)
             i += 1
         elif state == "LINE_COMMENT":
             if c == "\n":
@@ -278,8 +293,10 @@ def mask_source(text: str) -> str:
                 out.append(" ")
             i += 1
         elif state == "BLOCK_COMMENT":
-            if two == "*/":
-                state = "NORMAL"
+            if two in ("/*", "*/"):
+                depth += 1 if two == "/*" else -1
+                if not depth:
+                    state = "NORMAL"
                 out.append("  ")
                 i += 2
                 continue
