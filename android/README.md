@@ -155,8 +155,11 @@ that every iOS animation or artwork component is shared.
 
 ## Event participation and recording
 
-`HomeRoute` embeds `EventJoinRoute`, which supports nearby-event discovery
-and joining a selected card. Manual event-code entry remains available.
+On the Now tab, `NowContent` shows nearby events and offers manual event-code
+entry. Each nearby card has its own Join button. Starting a session opens
+Sensing details. Now and Sensing details share the `EventJoinViewModel`
+owned by `HomeRoute`.
+
 Before starting a participant session, `EventJoinCoordinator` obtains a
 `RegistryVerifiedJoinContext` from the selected nearby candidate or the
 operator lookup and verified event definition. It checks the owner key,
@@ -216,24 +219,17 @@ reason to support API 24–25 shows up.
 
 ### Collection home
 
-After onboarding and Bluetooth checks, `Home` is the start destination.
-`HomeRoute` wraps the existing `EventJoinRoute`, preserving automatic nearby
-discovery, one-tap card joining, and the active scan flow in one renderer.
-The same edge-to-edge Material 3 scaffold keeps the Account icon in its top
-app bar and scrolls discovery followed by the collection, including at large
-font sizes. The existing no-result manual-entry rescue shortcut is preserved;
-ordinary manual entry and the complete secondary Records list remain in Account.
+After onboarding and Bluetooth checks, `HomeRoute` opens on Now. The bottom
+bar switches between Now and Records. Both tabs have Account in the top bar.
+Sensing details opens over Home. Back returns to Now, including after joining
+by event code. The former `event_join` route redirects to Home when Android
+restores navigation state.
 
-The collection reads the existing `ProofRecordStore.recordsFlow` and calls
-shared `homeRecordGroups` for identity, newest-first ordering, tie handling,
-and active-event exclusion; see
-[`shared-event-grouping.md`](../docs/decisions/shared-event-grouping.md).
-Cards use stored verified names, falling back to the Records label, with the
-latest recording date and record count. A singleton opens the existing detail;
-a larger group opens the existing Records screen filtered by an anchor UUID.
-Destinations re-read the current store, and system Back returns through that
-list to Home. The former `event_join` route redirects to Home for restored
-navigation state; no external navigation deep links are registered today.
+On the Records tab, `RecordsHomeRoute` observes `ProofRecordStore.recordsFlow`.
+It passes no active event code to the shared [grouping logic](../docs/decisions/shared-event-grouping.md),
+so the grid includes saved records for the current event. Each tile opens
+the newest record for its event. By event opens a list of events where
+selecting an event shows its sessions. Today opens the daily summary.
 
 `CollectionHomeTest` exercises the production navigation graph with a fake
 session and a real local store under Robolectric. To avoid outbound clock
