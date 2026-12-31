@@ -454,6 +454,7 @@ class UnsentWindowLedgerSnapshotTest {
     @Test
     fun countersThatCouldNotBeReachedAtTheRecordedRevisionAreRejected() {
         val unreachableCounters = mapOf(
+            "one unaccounted window" to Pair(2L, 1L),
             "window sequence" to Pair(Long.MAX_VALUE, 1L),
             "report sequence" to Pair(1L, Long.MAX_VALUE),
         )

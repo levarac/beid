@@ -22,6 +22,26 @@ import org.levarac.beid.shared.report.resumeUnsentWindowSubmissionAfterRestore
 
 class UnsentWindowLedgerStoreTest {
     @Test
+    fun recoveredWindowsSurviveReopeningTheStore() {
+        val directory = Files.createTempDirectory("beid-ledger-recovered").toFile()
+        try {
+            val file = directory.resolve("ledger.snapshot")
+            val empty = assertNotNull(createUnsentWindowLedger("000102030405060708090a0b0c0d0e0f").ledger)
+            val input = createUnsentWindowObservationRecoveryInput()
+            assertTrue(addPersistedUnsentWindowObservationForRecovery(input, "a", "ref-a"))
+            assertTrue(addPersistedUnsentWindowObservationForRecovery(input, "b", "ref-b"))
+            val recovered = reconcileUnsentWindowLedgerAfterRelaunch(empty, input)
+            assertEquals(2L, UnsentWindowLedgerStore(file).persist(recovered))
+
+            val restored = assertNotNull(UnsentWindowLedgerStore(file).load())
+            assertEquals(2L, restored.persistenceRevision)
+            assertEquals(recovered.snapshotText, encodeUnsentWindowLedgerSnapshot(assertNotNull(restored.ledger)))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aLateOlderWriteFromAnotherStoreInstanceCannotReplaceANewerSnapshot() {
         val directory = Files.createTempDirectory("beid-ledger-multi-store").toFile()
         try {
