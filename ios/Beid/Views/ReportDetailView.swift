@@ -309,6 +309,7 @@ struct ReportDetailView: View {
 
   private func sessionProofRow(_ session: LinkedSession) -> some View {
     let sigilInput = sensing.sigilInput(forProofId: session.proof.id)
+    let hasArtwork = sigilInput != nil || proofStore.firstRings(for: session.proof.id) != nil
     return NavigationLink {
       ItemDetailView(proof: session.proof)
     } label: {
@@ -337,7 +338,7 @@ struct ReportDetailView: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(sessionProofAccessibilityLabel(session))
-    .modifier(OptionalAccessibilityValue(value: sigilInput == nil ? Text(verbatim: RecordSigilSlot.noArtwork) : nil))
+    .modifier(OptionalAccessibilityValue(value: hasArtwork ? nil : Text(verbatim: RecordSigilSlot.noArtwork)))
     .accessibilityIdentifier("report-detail.session-proof")
   }
 

@@ -91,6 +91,7 @@ struct ObservationDetailView: View {
 
   var body: some View {
     let storedInput = coordinator.sensingCoordinator.sigilInput(forProofId: proof.id)
+    let hasArtwork = storedInput != nil || coordinator.proofStore.firstRings(for: proof.id) != nil
     ScrollView {
       BeidAdaptiveContent {
         VStack(alignment: .leading, spacing: 0) {
@@ -99,7 +100,7 @@ struct ObservationDetailView: View {
             .foregroundStyle(DS.Color.textPrimary)
             .accessibilityAddTraits(.isHeader)
             .modifier(OptionalAccessibilityValue(
-              value: selectedWindow == nil && storedInput == nil ? Text(verbatim: RecordSigilSlot.noArtwork) : nil
+              value: selectedWindow == nil && !hasArtwork ? Text(verbatim: RecordSigilSlot.noArtwork) : nil
             ))
             .accessibilityIdentifier("observation-detail.title")
 
@@ -112,7 +113,7 @@ struct ObservationDetailView: View {
             observedWindowsChart(presentation)
               .padding(.top, DS.Space.xl)
             if let selectedWindow {
-              selectedWindowContent(selectedWindow, presentation: presentation, storedInput: storedInput)
+              selectedWindowContent(selectedWindow, presentation: presentation, storedInput: storedInput, hasArtwork: hasArtwork)
                 .padding(.top, DS.Space.l)
             }
             sensingData(presentation)
@@ -199,7 +200,8 @@ struct ObservationDetailView: View {
   private func selectedWindowContent(
     _ window: ObservationDetailWindow,
     presentation: ObservationDetailPresentation,
-    storedInput: BeidSharedKit.sigil.SigilInput?
+    storedInput: BeidSharedKit.sigil.SigilInput?,
+    hasArtwork: Bool
   ) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.m) {
       Text(String(localized: "record.selectedWindow", defaultValue: "INTERVAL \(window.ordinal)"))
@@ -212,9 +214,9 @@ struct ObservationDetailView: View {
           .frame(maxWidth: .infinity)
       } else {
         let message = Text("Artwork is not available for this interval.")
-        BeidEmptyState(text: storedInput == nil
-          ? message.accessibilityLabel(Text(verbatim: RecordSigilSlot.noArtwork))
-          : message)
+        BeidEmptyState(text: hasArtwork
+          ? message
+          : message.accessibilityLabel(Text(verbatim: RecordSigilSlot.noArtwork)))
       }
       metricRow("DEVICES IN THIS INTERVAL", value: window.peerCount)
       unavailableRow("INTERVAL DURATION")
