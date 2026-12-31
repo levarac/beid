@@ -72,21 +72,23 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
         return recordFor(record.windowId) == updated
     }
 
-    /**
-     * Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance.
-     * The send time is part of the same write. `null`, when it is not known, keeps a time that is
-     * already stored: a lookup after a restart can find the receipt of a POST whose time is known.
-     */
-    fun recordAcceptance(windowId: String, acceptanceReceiptHex: String, sentAtEpochMilliseconds: Long?): Boolean =
-        store.updateRecord(
-            predicate = { it.windowId == windowId },
-            transform = {
-                it.copy(
-                    acceptanceReceiptHex = acceptanceReceiptHex,
-                    sentAtEpochMilliseconds = sentAtEpochMilliseconds ?: it.sentAtEpochMilliseconds,
-                )
-            },
-        )
+    /** Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance. */
+    fun recordAcceptance(
+        windowId: String,
+        acceptanceReceiptHex: String,
+        sentAtEpochMilliseconds: Long?,
+    ): Boolean = store.updateRecord(
+        predicate = { it.windowId == windowId },
+        transform = { record ->
+            // A crash after this write but before ledger acknowledgement can cause
+            // a lookup to return the same receipt. Keep its original send time.
+            record.copy(
+                acceptanceReceiptHex = acceptanceReceiptHex,
+                sentAtEpochMilliseconds = sentAtEpochMilliseconds
+                    ?: record.sentAtEpochMilliseconds.takeIf { record.acceptanceReceiptHex == acceptanceReceiptHex },
+            )
+        },
+    )
 
     /** Binds the exact ledger observation reference to the existing window record. */
     fun recordObservationDigest(windowId: String, observationDigestHex: String): Boolean =
@@ -158,7 +160,7 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             put("acceptanceReceiptHex", record.acceptanceReceiptHex)
             put("terminalErrorCode", record.terminalErrorCode)
             put("observationDigestHex", record.observationDigestHex)
-            put("sentAtEpochMilliseconds", record.sentAtEpochMilliseconds)
+            record.sentAtEpochMilliseconds?.let { put("sentAtEpochMilliseconds", it) }
             record.retryAfterEpochMilliseconds?.let { put("retryAfterEpochMilliseconds", it) }
             put("openedByAskingBuild", record.openedByAskingBuild)
         }

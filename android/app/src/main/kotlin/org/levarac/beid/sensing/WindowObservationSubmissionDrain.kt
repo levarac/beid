@@ -467,12 +467,8 @@ internal class WindowObservationSubmissionDrain(
                 // exactly as durably IN_FLIGHT as it already was.
                 return
             }
-            acceptAndContinue(
-                receipt,
-                submission,
-                windowId,
-                sentAtEpochMilliseconds = postedAtEpochMilliseconds.takeIf { submissionEstablishesSendTime(result) },
-            )
+            val sentAt = postedAtEpochMilliseconds.takeIf { submissionEstablishesSendTime(result) }
+            acceptAndContinue(receipt, submission, windowId, sentAt)
             return
         }
         dispatchFailure(result, submission, windowId)
