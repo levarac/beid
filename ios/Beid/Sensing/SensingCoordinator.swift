@@ -1195,8 +1195,13 @@ final class SensingCoordinator: ObservableObject {
   /// Detections admitted while the first event-found transition is waiting on
   /// an owner key. Kept raw so a successful explicit key retry can run the
   /// normal reducer and persistence path exactly once.
+  private struct WaitingPeer: Hashable {
+    let enin: Int
+    let rpid: String
+  }
+  private var waitingPeerIndices: [WaitingPeer: Int] = [:]
   private var queuedDetectionsWhileOwnerKeyUnavailable:
-    [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?)] = []
+    [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?, span: ClosedRange<Date>?)] = []
   /// Signal-strength samples `handleSignalStrength` deferred while
   /// `isLedgerLoading` was `true`. A separate queue on purpose (beid#652):
   /// RSSI never joins the detection tuple above or reaches `handleDetection`.
@@ -2622,6 +2627,7 @@ final class SensingCoordinator: ObservableObject {
   }
 
   private func clearOwnerKeyRetryDetections() {
+    waitingPeerIndices.removeAll()
     queuedDetectionsWhileOwnerKeyUnavailable.removeAll(keepingCapacity: false)
     pendingDetectionIdentity = nil
   }
@@ -2668,21 +2674,30 @@ final class SensingCoordinator: ObservableObject {
         eventCode: code, eventIdHex: pendingCanonicalEventIdHex, signingKey: key, owner: previous
       )
     }
-    guard !queuedDetectionsWhileOwnerKeyUnavailable.contains(where: {
-      $0.enin == enin && $0.rpid == rpid
-        && $0.detectedDisplayId == detectedDisplayId
-        && $0.reporterRpid == reporterRpid
-        && $0.observedAt == observedAt
-    }) else {
+    let peer = WaitingPeer(enin: enin, rpid: rpid)
+    if let index = waitingPeerIndices[peer] {
+      var entry = queuedDetectionsWhileOwnerKeyUnavailable[index]
+      if BeidSharedKit.sensing.normalizedDisplayIdOrNull(detectedDisplayId: entry.detectedDisplayId) == nil {
+        entry.detectedDisplayId = detectedDisplayId
+      }
+      entry.reporterRpid = entry.reporterRpid ?? reporterRpid
+      if let observedAt {
+        entry.observedAt = entry.observedAt ?? observedAt
+        let span = entry.span ?? (observedAt...observedAt)
+        entry.span = min(span.lowerBound, observedAt)...max(span.upperBound, observedAt)
+      }
+      queuedDetectionsWhileOwnerKeyUnavailable[index] = entry
       return
     }
+    waitingPeerIndices[peer] = queuedDetectionsWhileOwnerKeyUnavailable.count
     queuedDetectionsWhileOwnerKeyUnavailable.append(
       (
         enin: enin,
         rpid: rpid,
         detectedDisplayId: detectedDisplayId,
         reporterRpid: reporterRpid,
-        observedAt: observedAt
+        observedAt: observedAt,
+        span: observedAt.map { $0...$0 }
       )
     )
   }
@@ -2702,6 +2717,10 @@ final class SensingCoordinator: ObservableObject {
         observedAt: detection.observedAt,
         for: latestSession
       )
+      if let span = detection.span {
+        rememberSighting(at: span.lowerBound)
+        rememberSighting(at: span.upperBound)
+      }
     }
   }
 
