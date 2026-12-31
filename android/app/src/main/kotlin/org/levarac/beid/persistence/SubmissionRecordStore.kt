@@ -1,6 +1,7 @@
 package org.levarac.beid.persistence
 
 import java.io.File
+import java.io.IOException
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -32,6 +33,12 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
         fromJson = ::fromJson,
         readOnly = readOnly,
     )
+
+    init {
+        // A suspended writer silently drops new rows. Let the foreground retry
+        // opening storage before the process owner caches it or consumes a draft.
+        if (!readOnly && store.isPersistenceSuspended) throw IOException("Unable to open submission records for writing")
+    }
 
     val records: List<SubmissionRecord> get() = store.records
 
