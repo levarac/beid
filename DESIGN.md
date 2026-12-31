@@ -3778,7 +3778,8 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-25 | **The opening of a session ends on its own (iOS)** (maintainer decision): 30 seconds after joining, the Sensing screen changes to "Record saved" if the session's Record is stored, and Done returns to Now while sensing goes on. Before, the screen looked the same until Stop, so nothing told a person that they could stop watching. Only the display changes: detection, the five-minute signing windows and submissions are untouched. A Record that comes late is shown for 8 seconds first, and without a Record the screen says "No devices nearby yet" and does not finish. The rule against threshold-based transitions stays for everything else, and the opening shows no count, goal or time left (§9, §11, Now guidance exception) | Adopted — maintainer decision |
 | 2026-12-25 | **The opening draws devices being pulled onto rings (iOS)** (maintainer decision): the still radar of the opening is replaced by a field in which a device drifts at the rim, is pulled in along a spiral after it was heard for two seconds, and gets a dot on a new ring every ten seconds. A device heard for less time follows when its ring closes and stays hollow; a closed ring stops turning. Green marks the stored Record, not a fifth device, and the dark page turns light when the opening ends. The picture is not the Record's Sigil, which keeps one ring for each five-minute window (§9, §11) | Adopted — maintainer decision |
 
-**iOS note on the Record created mark (2026-12-11).** The live Sensing
+**iOS note on the Record created mark (2026-12-27).** This amends the decision of
+2026-12-11 and the button named in the first decision of 2026-12-25. The live Sensing
 details now say "RECORD SAVED" once the Record is stored. The button at the
 end of the opening is now `Keep sensing`. It returns to Now, which shows
 "RECORD SAVED" and offers `Stop sensing` while sensing continues (see "Now
