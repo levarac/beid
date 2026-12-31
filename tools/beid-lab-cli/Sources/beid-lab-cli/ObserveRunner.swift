@@ -45,7 +45,7 @@ final class ObserveRunner: NSObject, CBCentralManagerDelegate {
   private var central: CBCentralManager?
   private var ledger: ObserverLedger
   private var sweepTimer: DispatchSourceTimer?
-  private let startedAt = Date()
+  private let startedAt = ProcessInfo.processInfo.systemUptime
   private var sightings = 0
   private var reportedUnavailable = false
 
@@ -250,7 +250,7 @@ final class ObserveRunner: NSObject, CBCentralManagerDelegate {
     sweepTimer = timer
   }
 
-  private func elapsed() -> TimeInterval { Date().timeIntervalSince(startedAt) }
+  private func elapsed() -> TimeInterval { ProcessInfo.processInfo.systemUptime - startedAt }
 
   /// Milliseconds are the finest thing a timestamp in this log carries, so
   /// durations are rounded to match rather than printing float noise.
