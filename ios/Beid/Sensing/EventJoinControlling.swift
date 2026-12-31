@@ -48,6 +48,7 @@ protocol EventJoinControlling: AnyObject {
   /// Barnard's event stream. Satisfied by `BarnardEngine`'s own stored
   /// property, so production wiring is unchanged.
   var onEvent: ((BarnardEvent) -> Void)? { get set }
+  var onDebugEvent: ((BarnardDebugEvent) -> Void)? { get set }
 
   /// Asks for the radio permissions sensing needs, and reports the only two
   /// fields this app reads.

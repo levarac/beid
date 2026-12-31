@@ -4,6 +4,7 @@
 import Barnard
 import BarnardCore
 import BeidSharedKit
+import CoreBluetooth
 import Foundation
 import UIKit
 import os
@@ -239,10 +240,6 @@ enum SensingScreenshotFixture: String {
 final class SensingCoordinator: ObservableObject {
   weak var diagnostics: DiagnosticsController? {
     didSet {
-      keychainEngine?.onDebugEvent = { [weak self] event in
-        // Barnard delivers debug events on the main queue.
-        MainActor.assumeIsolated { self?.recordDiagnosticDebugEvent(event) }
-      }
       keychainEngine?.onB002ReadResponse = { [weak self] response in
         // The peripheral delegate runs on the main queue. Do not enqueue the
         // raw payload for later delivery under a different consent.
@@ -432,6 +429,8 @@ final class SensingCoordinator: ObservableObject {
   private var radioContext: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext?
   private var bluetoothState: BluetoothAuthorizationState = .notDetermined
   private var radioRecovery: Task<Void, Never>?
+  private var managersWaitingForPower = Set<String>()
+  private var radioStartFailed = false
   private var radioReportedActive = false
   private var radioRecoveryExhausted = false
   @Published private(set) var isRadioPaused = false
@@ -2208,6 +2207,13 @@ final class SensingCoordinator: ObservableObject {
     if let ledgerFailure {
       ledgerHealth = .degraded(reason: ledgerFailure, since: Date())
     }
+    engine.onDebugEvent = { [weak self] event in
+      // Barnard delivers manager states on the main queue, independently of diagnostics.
+      MainActor.assumeIsolated {
+        self?.receiveManagerState(event)
+        self?.recordDiagnosticDebugEvent(event)
+      }
+    }
     engine.onEvent = { [weak self] event in
       guard let self else { return }
       if case .detection = event {
@@ -2371,6 +2377,7 @@ final class SensingCoordinator: ObservableObject {
       if constraint.code == "bluetooth_not_ready" { updateParticipantRadio(active: false) }
     case .error(let error):
       if error.code == "advertise_failed" || error.code == "gatt_service_add_failed" {
+        radioStartFailed = true
         updateParticipantRadio(active: false)
       }
     case .rssiUpdate(let update):
@@ -3777,6 +3784,21 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
+  private func receiveManagerState(_ event: BarnardDebugEvent) {
+    guard event.name == "central_state" || event.name == "peripheral_state",
+      let state = event.data?["state"] as? Int else { return }
+    if state == CBManagerState.poweredOn.rawValue {
+      guard managersWaitingForPower.remove(event.name) != nil, isRadioPaused else { return }
+      updateParticipantRadio(active: false)
+    } else {
+      managersWaitingForPower.insert(event.name)
+      guard radioContext != nil, radioReportedActive || isRadioPaused else { return }
+      cancelRadioRecovery()
+      radioReportedActive = false
+      isRadioPaused = true
+    }
+  }
+
   func receiveBluetoothState(_ state: BluetoothAuthorizationState) {
     guard bluetoothState != state else { return }
     bluetoothState = state
@@ -3798,18 +3820,20 @@ final class SensingCoordinator: ObservableObject {
   private func updateParticipantRadio(active: Bool) {
     guard radioContext != nil, bluetoothState == .granted, !radioRecoveryExhausted else { return }
     radioReportedActive = active
-    guard isRadioPaused, !active, radioRecovery == nil else { return }
+    guard isRadioPaused, !active, managersWaitingForPower.isEmpty, radioRecovery == nil else { return }
+    radioStartFailed = false
     radioRecovery = Task { @MainActor [weak self] in
       let limit = 3
+      var delay = 200
       for attempt in 0...limit {
-        try? await Task.sleep(for: .milliseconds(attempt == 0 ? 200 : 500))
+        try? await Task.sleep(for: .milliseconds(delay))
         guard !Task.isCancelled, let self, let context = self.radioContext else { return }
         guard !self.settlePeriodAndCheckExpiry() else { self.finishExpiredRecording(); return }
         guard self.engine.currentJoinedEventCode() == context.joinCode else {
           self.cancelRadioRecovery()
           return
         }
-        if self.radioReportedActive {
+        if self.radioReportedActive && !self.radioStartFailed {
           self.radioRecovery = nil
           self.isRadioPaused = false
           return
@@ -3820,6 +3844,9 @@ final class SensingCoordinator: ObservableObject {
           // A working scan can still record detections without advertising.
           return
         }
+        // Reserve the last start for a slow manager if no failure was reported.
+        delay = attempt == 1 && !self.radioStartFailed ? 2_500 : 500
+        self.radioStartFailed = false
         self.engine.resumeAutomaticOperation(for: context)
       }
     }

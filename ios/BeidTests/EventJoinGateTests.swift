@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import BeidSharedKit
+import CoreBluetooth
 import XCTest
 @testable import Beid
 
@@ -1059,6 +1060,50 @@ final class SensingRadioRecoveryTests: XCTestCase {
     XCTAssertTrue(engine.resumedCodes.isEmpty)
     monitor.receiveAuthorizationState(.granted)
     try await waitUntil { self.engine.resumedCodes.count == 1 }
+  }
+
+  func testWaitsForBothManagersAfterResetEvenWhenMonitorReturnsEarly() async throws {
+    try await join()
+    let joinedAt = sensing.arrival.joinedAt
+    try await interrupt(.notDetermined)
+    engine.emitManagerState("central_state", .poweredOff)
+    engine.emitManagerState("peripheral_state", .resetting)
+    monitor.receiveAuthorizationState(.granted)
+    engine.emitManagerState("central_state", .poweredOn)
+    try await Task.sleep(for: .seconds(2))
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    XCTAssertTrue(sensing.isRadioPaused)
+    engine.emitManagerState("peripheral_state", .poweredOn)
+    try await waitUntil { self.engine.resumedCodes.count == 1 }
+    engine.emitState(isScanning: true, isAdvertising: true)
+    try await waitUntil { !self.sensing.isRadioPaused }
+    XCTAssertEqual(sensing.arrival.joinedAt, joinedAt)
+    XCTAssertEqual(engine.resumedCodes, [String(repeating: "a", count: 64)])
+    XCTAssertEqual(engine.joinedCodes.count, 1)
+  }
+
+  func testStopWhileWaitingForPeripheralPowerCancelsResume() async throws {
+    try await join()
+    try await interrupt()
+    engine.emitManagerState("peripheral_state", .poweredOff)
+    monitor.receiveAuthorizationState(.granted)
+    try await Task.sleep(for: .milliseconds(350))
+    app.requestScanClose()
+    engine.emitManagerState("peripheral_state", .poweredOn)
+    try await Task.sleep(for: .milliseconds(350))
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    XCTAssertNil(engine.currentEventCode)
+  }
+
+  func testSilentManagersGetOneLaterAttempt() async throws {
+    try await join()
+    try await interrupt()
+    monitor.receiveAuthorizationState(.granted)
+    try await Task.sleep(for: .seconds(2))
+    XCTAssertEqual(engine.resumedCodes.count, 2)
+    engine.onResume = { [weak engine] in engine?.emitState(isScanning: true, isAdvertising: true) }
+    try await waitUntil { self.engine.resumedCodes.count == 3 }
+    try await waitUntil { !self.sensing.isRadioPaused }
   }
 
   func testRadioLossAfterPowerNotificationAlsoRestarts() async throws {
