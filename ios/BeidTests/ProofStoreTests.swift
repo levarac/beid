@@ -241,6 +241,28 @@ final class ProofStoreTests: XCTestCase {
       .appendingPathComponent("proofs-test-\(UUID().uuidString).json")
   }
 
+  #if DEBUG
+  func testFrame09SelectsASavedRecordForItsSignedDetail() throws {
+    let fileURL = makeTempFileURL()
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    let store = ProofStore(fileURL: fileURL)
+    let app = AppCoordinator(
+      proofStore: store, sensingCoordinator: makeIsolatedSensingCoordinator(for: self), registryClient: nil
+    )
+
+    app.showProofDetailScreenshot()
+
+    let proof = try XCTUnwrap(app.selectedProof)
+    XCTAssertEqual(proof.id.uuidString, "9C410000-0000-4000-8000-00000000E2A7")
+    XCTAssertEqual(ProofStore(fileURL: fileURL).proof(withId: proof.id), proof)
+    let presentation = try XCTUnwrap(app.proofDetailScreenshotPresentation)
+    let ladder = RecordSendingLadderPresentation(
+      hasSelfProof: presentation.isSealedOnDevice, records: [], isStored: store.hasPersistedProof(withId: proof.id)
+    )
+    XCTAssertEqual(ladder.localStatus, "Signed and kept on this device")
+  }
+  #endif
+
   func testAddPersistsAndReloadsRoundTrip() {
     let fileURL = makeTempFileURL()
     defer { try? FileManager.default.removeItem(at: fileURL) }

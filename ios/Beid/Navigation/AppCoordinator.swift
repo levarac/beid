@@ -274,8 +274,8 @@ final class AppCoordinator: ObservableObject {
   @Published private(set) var sealedSnapshot: SensingSealedSnapshot?
   @Published var selectedProof: Proof?
   #if DEBUG
-  /// Frame 09's display-only sample. It never enters ProofStore or a
-  /// signing/reporting store, and is set only by the UI-test launch gate.
+  /// Frame 09 stores a sample record in isolation. Its signature and
+  /// counts are display values only, with no signing or reporting writes.
   private(set) var proofDetailScreenshotPresentation: ProofDetailPresentation?
   #endif
   @Published var accountSheetPresented = false {
@@ -402,7 +402,15 @@ final class AppCoordinator: ObservableObject {
     let stopFixture = proofStore == nil && injectedSensingCoordinator == nil
       ? StopOutcomeUITestFixture.fromLaunchArguments() : nil
     self.stopOutcomeUITestFixture = stopFixture
-    let resolvedProofStore = proofStore ?? stopFixture?.proofStore ?? ProofStore()
+    let resolvedProofStore: ProofStore
+    if let store = proofStore ?? stopFixture?.proofStore {
+      resolvedProofStore = store
+    } else if Self.isProofDetailScreenshot {
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent("beid-frame-09-\(UUID().uuidString).json")
+      resolvedProofStore = ProofStore(fileURL: url)
+    } else {
+      resolvedProofStore = ProofStore()
+    }
     #else
     let resolvedProofStore = proofStore ?? ProofStore()
     #endif
@@ -1536,6 +1544,33 @@ final class AppCoordinator: ObservableObject {
     guard isHomeStandbyFixture else { return }
     homeStandbyFixtureHasCandidate = present
   }
+
+  private static var isProofDetailScreenshot: Bool {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard arguments.contains("-beid-ui-test"),
+      let index = arguments.firstIndex(of: "-beid-sensing-shot"),
+      arguments.indices.contains(index + 1) else { return false }
+    return arguments[index + 1] == "09"
+  }
+
+  func showProofDetailScreenshot() {
+    proofDetailScreenshotPresentation = ProofDetailPresentation(
+      method: "Bluetooth Sensing",
+      hasSelfProof: true,
+      hasBinding: true,
+      deviceCount: 15,
+      windowCount: 6,
+      sessionCount: 1
+    )
+    let proof = Proof(
+      id: UUID(uuidString: "9C410000-0000-4000-8000-00000000E2A7")!,
+      eventName: "ETH Tokyo 2026",
+      date: Date(timeIntervalSince1970: 1_800_000_000),
+      peersVerified: 0
+    )
+    proofStore.add(proof)
+    selectedProof = proof
+  }
   #endif
 
   func startScan() {
@@ -1546,26 +1581,8 @@ final class AppCoordinator: ObservableObject {
     sealedSnapshot = nil
     #if DEBUG
     proofDetailScreenshotPresentation = nil
-    let arguments = ProcessInfo.processInfo.arguments
-    if arguments.contains("-beid-ui-test"),
-      let shotIndex = arguments.firstIndex(of: "-beid-sensing-shot"),
-      arguments.indices.contains(shotIndex + 1),
-      arguments[shotIndex + 1] == "09"
-    {
-      proofDetailScreenshotPresentation = ProofDetailPresentation(
-        method: "Bluetooth Sensing",
-        hasSelfProof: true,
-        hasBinding: true,
-        deviceCount: 15,
-        windowCount: 6,
-        sessionCount: 1
-      )
-      selectedProof = Proof(
-        id: UUID(uuidString: "9C410000-0000-4000-8000-00000000E2A7")!,
-        eventName: "ETH Tokyo 2026",
-        date: Date(timeIntervalSince1970: 1_800_000_000),
-        peersVerified: 0
-      )
+    if Self.isProofDetailScreenshot {
+      showProofDetailScreenshot()
       return
     }
     #endif
