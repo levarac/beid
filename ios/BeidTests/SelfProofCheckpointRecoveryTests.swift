@@ -462,6 +462,17 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
   }
   func testMissingUnsavedRecordDismissesWithoutSealedClaimAndKeepsSelfRecovery() throws {
     for suspended in [false, true] {
+      try checkUnsavedRecord(suspended: suspended, requireParent: false)
+    }
+  }
+
+  func testUnsavedParentDismissesWithoutSealedClaimOrOrphanRecovery() throws {
+    for suspended in [false, true] {
+      try checkUnsavedRecord(suspended: suspended, requireParent: true)
+    }
+  }
+
+  private func checkUnsavedRecord(suspended: Bool, requireParent: Bool) throws {
     let directory = makeTemporaryDirectory()
     let selfProofURL = directory.appendingPathComponent("self-proofs.json")
     let checkpointURL = directory.appendingPathComponent("checkpoint.json")
@@ -473,7 +484,8 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
                                 writeData: { _, _ in throw CocoaError(.fileWriteNoPermission) })
     let selfStore = SelfProofStore(fileURL: selfProofURL,
                                    writeData: { _, _ in throw CocoaError(.fileWriteNoPermission) })
-    let sensing = recoveryCoordinator(directory: directory, store: selfStore, checkpointURL: checkpointURL)
+    let sensing = recoveryCoordinator(directory: directory, store: selfStore, checkpointURL: checkpointURL,
+                                      proofStore: requireParent ? proofStore : nil)
     let suiteName = "beid.persistence-test.\(UUID().uuidString)"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
     defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -505,10 +517,20 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     XCTAssertFalse(app.scanPresented)
     XCTAssertNil(app.sealedSnapshot)
 
-    XCTAssertNotNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
+    let checkpoint = SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint
+    if requireParent {
+      XCTAssertNil(checkpoint)
+    } else {
+      XCTAssertEqual(checkpoint?.proofId, proofID)
+    }
     _ = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: selfProofURL),
-                            checkpointURL: checkpointURL)
-    XCTAssertEqual(SelfProofStore(fileURL: selfProofURL).records.first?.proofId, proofID)
+                            checkpointURL: checkpointURL,
+                            proofStore: requireParent ? ProofStore(fileURL: proofURL) : nil)
+    let records = SelfProofStore(fileURL: selfProofURL).records
+    if requireParent {
+      XCTAssertTrue(records.isEmpty)
+    } else {
+      XCTAssertEqual(records.first?.proofId, proofID)
     }
   }
 
