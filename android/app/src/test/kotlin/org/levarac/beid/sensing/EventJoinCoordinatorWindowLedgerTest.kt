@@ -1,5 +1,7 @@
 package org.levarac.beid.sensing
 
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -55,6 +57,29 @@ import org.levarac.parallax.observation.prepareMutualSensingObservation
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorWindowLedgerTest {
+    @Test
+    fun composeSeesSendingBecomeAvailableAfterTheLedgerOpens() = runTest {
+        val directory = Files.createTempDirectory("window-sending").toFile()
+        val ledger = UnsentWindowLedgerStore.defaultFile(directory)
+        check(ledger.mkdirs())
+        val session = coordinator(FakeEventJoinEngine(), directory, WindowObservationRuntimeOwner())
+        val observer = SnapshotStateObserver { it() }
+        var invalidated = false
+        observer.start()
+        try {
+            observer.observeReads(session, { invalidated = true }) {
+                assertTrue(session.reportSending == null)
+            }
+            check(ledger.delete())
+            session.drainPendingSubmissionsOnForeground()
+            Snapshot.sendApplyNotifications()
+            assertTrue(invalidated)
+            assertTrue(session.reportSending != null)
+        } finally {
+            observer.stop()
+        }
+    }
+
     @Test
     fun nextWindowUsesTheJoinedEventAfterTheLedgerBecomesReadable() = runTest {
         val directory = Files.createTempDirectory("window-ledger").toFile()
