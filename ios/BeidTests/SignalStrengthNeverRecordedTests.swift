@@ -875,11 +875,16 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       artifact: "session-aggregate-snapshots.json",
       session: session
     )
-    assertNoProbeText(
-      in: hexDecodedCorpus(of: aggregates.text),
-      artifact: "the hex-decoded fields of session-aggregate-snapshots.json",
-      session: session
+    let snapshots = try RecordSchemaEnvelope.decodeRecords(
+      SessionAggregateSnapshotRecord.self, from: Data(contentsOf: session.sessionAggregateSnapshotsURL)
     )
+    XCTAssertFalse(snapshots.isEmpty)
+    for snapshot in snapshots {
+      let text = snapshot.snapshotText
+      assertNoProbeText(in: text, artifact: "aggregate snapshot", session: session)
+      assertNoProbeText(in: hexDecodedCorpus(of: text), artifact: "hex-decoded aggregate snapshot", session: session)
+      assertNoSignalStrengthKey(in: tabSeparatedFieldNames(in: text), artifact: "aggregate snapshot")
+    }
 
     // Every key name in each JSON artifact, at any nesting depth.
     for (url, name) in [
