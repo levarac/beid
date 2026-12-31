@@ -861,6 +861,115 @@ private final class DefinitionPhone {
 /// beid#1120: a window is signed with the definition in force when it closed.
 @MainActor
 final class WindowDefinitionTests: XCTestCase {
+  private func openWindow(_ phone: DefinitionPhone) -> SensingCoordinator {
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, sensingCryptography: TestSensingCryptography(), reportSubmissionRuntime: phone.runtime,
+      eventJoinControl: RecordingEventJoinControl(),
+      nearbyDiscoveryClock: { Int64(phone.time.clock * 1_000) },
+      windowCloseScheduler: phone.time.scheduler
+    )
+    coordinator.useDemoEventMode = false
+    coordinator.startSensing(eventCode: "WINDOW-DEFINITION", eventIdHex: String(repeating: "11", count: 32))
+    hear(1, on: coordinator)
+    return coordinator
+  }
+
+  private func hear(_ device: Int, on coordinator: SensingCoordinator) {
+    coordinator.handleDetection(
+      enin: firstEnin, rpid: "01" + String(format: "%032x", device),
+      detectedDisplayId: DetectionFixture.displayId(device: device), reporterRpid: ownRpid
+    )
+  }
+
+  func testRelaunchBetweenWritesClosesOnlyTheLastDurablePeersOnce() async throws {
+    let phone = try DefinitionPhone(for: self)
+    var live: SensingCoordinator? = openWindow(phone)
+    let id = try XCTUnwrap(live?.currentWindowIdForTesting)
+    hear(2, on: try XCTUnwrap(live))
+    phone.time.advance(1)
+    hear(3, on: try XCTUnwrap(live))
+    live = nil
+    try phone.restart()
+    phone.runtime.submitPending()
+    phone.time.advance(328)
+    XCTAssertTrue(phone.store.pendingCaptures.isEmpty)
+    phone.time.advance(1)
+    try await phone.settle()
+    let capture = try XCTUnwrap(phone.store.pendingCaptures.first)
+    XCTAssertEqual(capture.id, id)
+    XCTAssertEqual(capture.finalizedAt, 1_800_000_330)
+    XCTAssertEqual(capture.peerRpids, ["0100000000000000000000000000000001", "0100000000000000000000000000000002"])
+    try phone.restart()
+    phone.runtime.submitPending()
+    XCTAssertEqual(phone.store.pendingCaptures.map(\.id), [id])
+  }
+
+  func testExpiredWindowUsesItsOwnPeriodAndStillWaitsForSendingPermission() async throws {
+    let phone = try DefinitionPhone(for: self)
+    let id = try XCTUnwrap(openWindow(phone).currentWindowIdForTesting)
+    let period = try DefinitionPeriod(1)
+    phone.registry.periods = [period]
+    try phone.restart()
+    var notices = 0
+    phone.runtime.onFirstUploadNoticeRequired = { notices += 1 }
+    try await phone.retry(at: windowStart + 1_200)
+    try phone.assertSigned(id, closedAt: 1_800_000_330, by: period)
+    XCTAssertEqual(phone.store.record(id: id)?.submissionState, .prepared)
+    XCTAssertEqual(notices, 1)
+  }
+
+  func testDamagedWindowAndExcludedSiblingDoNotBlockAnotherWindow() throws {
+    let phone = try DefinitionPhone(for: self)
+    let damaged = try XCTUnwrap(openWindow(phone).currentWindowIdForTesting)
+    try phone.restart()
+    let excluded = try XCTUnwrap(openWindow(phone).currentWindowIdForTesting)
+    try phone.store.addExclusion(ReportSubmissionExclusion(
+      id: excluded, eventCode: "WINDOW-DEFINITION", eventIdHex: String(repeating: "11", count: 32),
+      enin: firstEnin, peerCount: 1, reasonCode: "signing-key-changed", createdAt: Date()
+    ))
+    let folder = phone.fileURL.deletingPathExtension().appendingPathExtension("windows")
+    let broken = folder.appendingPathComponent(damaged.uuidString + ".json")
+    try Data([0xff]).write(to: broken)
+    try phone.restart()
+    let newest = try XCTUnwrap(openWindow(phone).currentWindowIdForTesting)
+    try phone.restart()
+    phone.time.offset = windowStart + 400
+    phone.runtime.submitPending()
+    XCTAssertEqual(phone.store.pendingCaptures.map(\.id), [newest])
+    XCTAssertEqual(phone.store.exclusions.map(\.id), [excluded])
+    XCTAssertEqual(try Data(contentsOf: broken), Data([0xff]))
+  }
+
+  func testChangedSigningKeyExcludesTheRecoveredWindowBeforeLookup() throws {
+    let phone = try DefinitionPhone(for: self)
+    let id = try XCTUnwrap(openWindow(phone).currentWindowIdForTesting)
+    let store = ReportSubmissionStore(fileURL: phone.fileURL)
+    let runtime = try XCTUnwrap(ReportSubmissionRuntime.makeIfEnabled(
+      hasViewedFirstUploadNotice: { true },
+      bundle: try submissionEnabledBundle(in: phone.fileURL.deletingLastPathComponent()),
+      eventSigningCryptography: DeterministicSensingCryptography(), definitionProvider: phone.registry,
+      store: store, wallClock: { Date(timeIntervalSince1970: windowStart + 400) }
+    ))
+    runtime.submitPending()
+    XCTAssertEqual(store.exclusions.map(\.id), [id])
+    XCTAssertEqual(store.exclusions.first?.reasonCode, "signing-key-changed")
+    XCTAssertTrue(phone.registry.askedTimes.isEmpty)
+  }
+
+  func testUnreadableQueueRetainsANewCloseAcrossRestart() throws {
+    let phone = try DefinitionPhone(for: self)
+    let pending = phone.fileURL.deletingPathExtension().appendingPathExtension("pending.json")
+    try Data([0xff]).write(to: pending)
+    try phone.restart()
+    let id = phone.closeWindow(at: windowStart + 100)
+    XCTAssertEqual(try Data(contentsOf: pending), Data([0xff]))
+    try FileManager.default.moveItem(at: pending, to: pending.appendingPathExtension("damaged"))
+    try phone.restart()
+    phone.runtime.submitPending()
+    XCTAssertEqual(phone.store.pendingCaptures.map(\.id), [id])
+    XCTAssertEqual(phone.store.pendingCaptures.first?.finalizedAt, 1_800_000_100)
+  }
+
   func testFailedCaptureKeepsTheOriginalClosingWhileAnotherWindowIsSaved() throws {
     let phone = try DefinitionPhone(for: self)
     let pending = phone.fileURL.deletingPathExtension().appendingPathExtension("pending.json")

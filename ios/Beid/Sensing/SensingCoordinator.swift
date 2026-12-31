@@ -1481,9 +1481,11 @@ final class SensingCoordinator: ObservableObject {
     didSet {
       windowCheckpointTimer?.cancel()
       windowCheckpointTimer = nil
+      windowClosingTime = nil
     }
   }
   private var windowCheckpointTimer: (any ReportSubmissionRetryCancellation)?
+  private var windowClosingTime: TimeInterval?
   private var currentWindowObservationReference: String?
   #if DEBUG
   /// Test seam for pre-seeding an already-durable observation artifact so
@@ -5783,7 +5785,27 @@ final class SensingCoordinator: ObservableObject {
   private func startWindowCloseTimer(enin: Int) {
     guard let windowId = currentWindowId else { return }
     let windowEnd = (Int64(enin) + 1) * Int64(ClockPreflightController.barnardEngineEninSeconds) * 1_000
-    waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: nearbyDiscoveryClock())
+    let completedAt = nearbyDiscoveryClock()
+    windowClosingTime = Double(BeidSharedKit.report.windowCloseEpochMillis(
+      windowEndEpochMillis: windowEnd, completedAtEpochMillis: completedAt
+    )) / 1_000
+    checkpointObservationWindow()
+    waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: completedAt)
+  }
+
+  private func checkpointObservationWindow() {
+    guard let runtime = reportSubmissionRuntime, let id = currentWindowId,
+          let eventCode = currentSessionEventCode, let enin = currentWindowEnin,
+          let reporter = currentWindowReporterRpid, let commitment = activeCommit,
+          let key = activeEventSigningPublicKey, let closingTime = windowClosingTime else { return }
+    let capture = ReportSubmissionCapture(
+      id: id, eventCode: eventCode, eventIdHex: currentSessionEventIdHex, enin: enin,
+      peerRpids: Array(currentWindowRpids), reporterRpid: reporter,
+      participantCommitment: commitment, eventSigningPublicKey: key, finalizedAt: closingTime
+    )
+    if runtime.checkpointWindow(capture), let proofId = activeProofId {
+      try? reportProofLinkStore?.add(windowId: id, proofId: proofId)
+    }
   }
 
   /// A timer is never cancelled. Every window has its own identifier, so one
@@ -6344,6 +6366,7 @@ final class SensingCoordinator: ObservableObject {
     windowCheckpointTimer = windowCloseScheduler.schedule(after: 1) { [weak self] in
       guard let self, self.currentWindowId == id else { return }
       self.windowCheckpointTimer = nil
+      self.checkpointObservationWindow()
       if self.selfProofCheckpointStore.lastSaveError == nil || self.selfProofCheckpointStore.isRetryDue {
         self.checkpointSelfProofStateIfNeeded()
       }
