@@ -57,11 +57,10 @@ class NowAboutSensingEntryTest {
                         bluetoothOff = false,
                         onJoinNearbyEvent = {},
                         onOpenCodeEntry = {},
+                        onOpenDetails = {},
                         onFixBluetooth = {},
                         onOpenBluetoothSettings = {},
                         onOpenSettings = {},
-                        onSimulateSignalLost = {},
-                        onResumeSensing = {},
                     )
                 }
             }

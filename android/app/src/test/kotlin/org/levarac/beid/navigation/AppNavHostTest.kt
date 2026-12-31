@@ -201,13 +201,11 @@ class AppNavHostTest {
             ScanPhase.Recording(ScanEventSession("ABC123"), peersVerified = 3),
         )
         val session = FakeEventJoinSession(initial = recording, currentProofId = proofId)
-        session.markRecordingCeremonyShown()
 
         composeTestRule.setContent {
             BeidAppTheme { AppNavHost(session, proofRecordStore(), clockPreflight = { rememberUnansweredClockPreflight() }) }
         }
 
-        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.BIND_WALLET_BUTTON).assertExists()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).performClick()
 
         // Account is open: its first row, the Bluetooth row, is on screen.
@@ -216,50 +214,21 @@ class AppNavHostTest {
         assertEquals(0, session.leaveEventCallCount)
 
         composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-        val close = composeTestRule.onNodeWithText(context.getString(R.string.scan_close))
-        val confirmation = composeTestRule.onNodeWithText(context.getString(R.string.scan_stop_heading))
-        close.assertIsDisplayed().performClick()
-        confirmation.performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_open_details)).performScrollTo().performClick()
+        composeTestRule.tapStop()
+        composeTestRule.stopQuestion().assertIsDisplayed()
         assertEquals(0, session.leaveEventCallCount)
 
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_stop_keep_sensing))
-            .performScrollTo().performClick()
-        confirmation.assertDoesNotExist()
-        close.assertIsDisplayed()
+        composeTestRule.onNodeWithText("Cancel").performClick()
+        composeTestRule.stopQuestion().assertDoesNotExist()
         assertEquals(recording, session.state.value)
         assertEquals(0, session.leaveEventCallCount)
 
-        close.performClick()
-        confirmation.performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_stop_confirm))
-            .performScrollTo().performClick()
+        composeTestRule.tapStop()
+        composeTestRule.stopQuestion().assertIsDisplayed()
+        composeTestRule.confirmStop()
 
         assertEquals(1, session.leaveEventCallCount)
-    }
-
-    @Test
-    fun recordingWalletActionReachesTheInjectedProductionCallerSeam() {
-        OnboardingPreferences(context).hasCompletedOnboarding = true
-        shadowAdapter.setEnabled(true)
-        val session = FakeEventJoinSession(
-            EventJoinUiState.Sensing(ScanPhase.Recording(ScanEventSession("ABC123"), peersVerified = 3)),
-        )
-        session.markRecordingCeremonyShown()
-        var walletStartCalls = 0
-
-        composeTestRule.setContent {
-            BeidAppTheme {
-                AppNavHost(
-                    session = session,
-                    proofRecordStore = proofRecordStore(),
-                    onStartWalletBinding = { walletStartCalls += 1 },
-                    clockPreflight = { rememberUnansweredClockPreflight() },
-                )
-            }
-        }
-
-        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.BIND_WALLET_BUTTON).performScrollTo().performClick()
-        assertEquals(1, walletStartCalls)
     }
 
     // Records are reached from Home's Records tab since Account dropped its
@@ -325,7 +294,7 @@ class AppNavHostTest {
 
         // The detail's Sigil slot (beid#722) leads the screen; scroll to the rows.
         composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.SELF_PROOF_VALUE).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.BINDING_VALUE).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.MUTUAL_CONFIRMATION_VALUE).performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -403,8 +372,8 @@ class AppNavHostTest {
     }
 
     // The route feeds the sending line from session.reportSending. The fake
-    // session, like a coordinator without a sender, has none, so the line is
-    // the one today's main shows (#1230). Reached from Welcome, not Home.
+    // session, like a coordinator without a sender, has none.
+    // Reached from Welcome, not Home.
     @Test
     fun aboutSensingWithoutASenderReadsSendingIsOffInThisVersion() {
         OnboardingPreferences(context).hasCompletedOnboarding = false

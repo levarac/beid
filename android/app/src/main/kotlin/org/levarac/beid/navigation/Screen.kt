@@ -16,6 +16,9 @@ sealed class Screen(val route: String) {
     data object Home : Screen("home")
     /** Compatibility route for restored navigation state targeting the former home. */
     data object EventJoin : Screen("event_join")
+
+    /** The live scan flow, pushed over Home (iOS `ScanFlowView`). Uses Home's `EventJoinViewModel`. */
+    data object SensingDetails : Screen("sensing_details")
     data object Account : Screen("account")
 
     /**
@@ -29,9 +32,8 @@ sealed class Screen(val route: String) {
 
     /**
      * Now's event-code entry, offered after 30 s of empty discovery (iOS #795
-     * `HomeEventCodeEntrySheet`). A separate route from [ManualEventCode] for
-     * the same reason iOS keeps a separate sheet flag: only this one returns
-     * to Home once the code starts sensing.
+     * `HomeEventCodeEntrySheet`). Like [ManualEventCode], it leaves for
+     * [SensingDetails] once the code starts sensing.
      */
     data object HomeEventCode : Screen("home_event_code")
 

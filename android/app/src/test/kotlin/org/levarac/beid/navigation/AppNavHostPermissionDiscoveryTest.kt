@@ -35,7 +35,7 @@ import org.levarac.beid.sensing.FakeSensingCryptography
 import org.levarac.beid.ui.screens.BluetoothDeniedScreenTestTags
 import org.levarac.beid.ui.screens.BluetoothOffScreenTestTags
 import org.levarac.beid.ui.screens.BluetoothPermissionScreenTestTags
-import org.levarac.beid.ui.screens.NowScreenTestTags
+import org.levarac.beid.ui.screens.NowStateTestTags
 import org.levarac.beid.ui.screens.WelcomeScreenTestTags
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.robolectric.RobolectricTestRunner
@@ -134,7 +134,7 @@ class AppNavHostPermissionDiscoveryTest {
 
         compose.onNodeWithTag(BluetoothOffScreenTestTags.CHECK_AGAIN_BUTTON).performClick()
 
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertIsDisplayed()
+        compose.onNodeWithTag(NowStateTestTags.STATUS).assertIsDisplayed()
         assertEquals(1, engine.startScanCalls, "Now's gate starts standby discovery once")
         assertTrue(engine.engineState.isScanning)
     }
@@ -145,7 +145,7 @@ class AppNavHostPermissionDiscoveryTest {
 
         allowBluetooth()
 
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertIsDisplayed()
+        compose.onNodeWithTag(NowStateTestTags.STATUS).assertIsDisplayed()
         assertEquals(1, engine.startScanCalls, "Now's gate starts standby discovery once")
         assertTrue(engine.engineState.isScanning)
     }
@@ -163,7 +163,7 @@ class AppNavHostPermissionDiscoveryTest {
         systemPermission = BluetoothPermissionState.Granted
         pauseAndResume()
 
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertIsDisplayed()
+        compose.onNodeWithTag(NowStateTestTags.STATUS).assertIsDisplayed()
         assertEquals(1, engine.startScanCalls, "Now's gate starts standby discovery once")
         assertTrue(engine.engineState.isScanning)
     }

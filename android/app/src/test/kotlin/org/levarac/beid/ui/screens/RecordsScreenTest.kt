@@ -1,6 +1,9 @@
 package org.levarac.beid.ui.screens
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -40,17 +43,25 @@ class RecordsScreenTest {
         peersVerified: Int = 3,
         hasSelfProof: Boolean = false,
         hasBinding: Boolean = false,
-    ) = RecordListItem(
+    ) = ProofRecord(
         id = id,
-        eventLabel = eventCode,
+        eventCode = eventCode,
         createdAt = Instant.parse("2026-01-01T00:00:00Z"),
         peersVerified = peersVerified,
-        signatureStatus = when {
-            hasBinding -> RecordSignatureStatus.Bound
-            hasSelfProof -> RecordSignatureStatus.SelfProof
-            else -> RecordSignatureStatus.NotSigned
-        },
-    )
+        hasSelfProof = hasSelfProof,
+        hasBinding = hasBinding,
+    ).toRecordListItem()
+
+    @Test
+    fun onlyASingleDeviceIsCountedInTheSingular() {
+        var count by mutableStateOf(0)
+        composeTestRule.setContent { BeidAppTheme { RecordsScreen(records = listOf(record(peersVerified = count)), onOpenDetail = {}) } }
+        for ((shown, label) in listOf(0 to "Devices heard", 1 to "Device heard", 2 to "Devices heard")) {
+            count = shown
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithText(label).assertExists()
+        }
+    }
 
     @Test
     fun productionProofRecordsMapToTheReadOnlyPresentationType() {
@@ -146,14 +157,25 @@ class RecordsScreenTest {
     }
 
     @Test
-    fun signatureStatusShowsBoundOnceABindingExists() {
+    fun aStoredBindingAloneShowsNotYetSigned() {
+        val record = record(hasSelfProof = false, hasBinding = true)
+
+        composeTestRule.setContent {
+            BeidAppTheme { RecordsScreen(records = listOf(record), onOpenDetail = {}) }
+        }
+
+        composeTestRule.onNodeWithText("Not yet signed").assertIsDisplayed()
+    }
+
+    @Test
+    fun aStoredBindingDoesNotReplaceTheSelfProofStatus() {
         val record = record(hasSelfProof = true, hasBinding = true)
 
         composeTestRule.setContent {
             BeidAppTheme { RecordsScreen(records = listOf(record), onOpenDetail = {}) }
         }
 
-        composeTestRule.onNodeWithText(context.getString(R.string.records_signature_status_bound)).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Signed on this device").assertIsDisplayed()
     }
 
     /** Tap-to-detail (beid#122): tapping a row navigates to the detail screen for that row's own record id, never another row's. */

@@ -202,7 +202,10 @@ struct EventDetailView: View {
           ItemDetailView(proof: anchor).onAppear(perform: onPersonUsesRecord)
         } label: {
           HStack(spacing: DS.Space.m) {
-            RecordSigilSlot(input: sensing.sigilInput(forProofId: anchor.id), placement: .eventDetailRow, isDeviceRecord: true)
+            SavedRecordArtwork(
+              proofStore: proofStore, proofID: anchor.id,
+              input: sensing.sigilInput(forProofId: anchor.id), placement: .eventDetailRow
+            )
             VStack(alignment: .leading, spacing: DS.Space.xs) {
               Text("Record").beidTextStyle(DS.Font.Library.title15)
               Text(String(localized: "record.event.sessions", defaultValue: "SESSIONS · \(sessions.count)"))

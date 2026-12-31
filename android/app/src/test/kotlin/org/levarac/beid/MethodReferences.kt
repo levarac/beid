@@ -25,11 +25,12 @@ internal fun methodReferencesWithDescriptors(stream: InputStream): List<MethodRe
             val tag = input.readUnsignedByte()
             when (tag) {
                 1 -> text[index] = input.readUTF()
-                3, 4, 9, 11, 17, 18 -> input.readInt()
+                3, 4, 9, 17, 18 -> input.readInt()
                 5, 6 -> input.readLong()
                 7 -> classNameIndex[index] = input.readUnsignedShort()
                 8, 16, 19, 20 -> input.readUnsignedShort()
-                10 -> methods += input.readUnsignedShort() to input.readUnsignedShort()
+                // 11 is a call through an interface.
+                10, 11 -> methods += input.readUnsignedShort() to input.readUnsignedShort()
                 12 -> {
                     memberNameIndex[index] = input.readUnsignedShort()
                     descriptorIndex[index] = input.readUnsignedShort()

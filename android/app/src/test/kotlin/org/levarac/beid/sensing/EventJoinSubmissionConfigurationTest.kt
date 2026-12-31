@@ -44,12 +44,13 @@ class EventJoinSubmissionConfigurationTest {
         val transport = JoinSubmissionFixture()
         val client = transport.client(backgroundScope)
         val now = NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS
-        fun launch() = WindowObservationRuntimeOwner().acquire(
+        fun launch(sendingEnabled: Boolean = false) = WindowObservationRuntimeOwner(sendingEnabled = sendingEnabled).acquire(
             directory, signingCryptography(), { now / 1_000.0 }, client,
         )
         val permission = ReportSending.defaultFile(directory)
         if (savedPermission) assertTrue(permission.createNewFile())
-        var runtime = launch()
+        // Only a window of a build that can send gets as far as a report in flight.
+        var runtime = launch(sendingEnabled = unconfirmed)
         try {
             runtime.recoverAfterRelaunch()
             runtime.updateContext(WindowObservationContext(
@@ -199,28 +200,7 @@ class EventJoinSubmissionConfigurationTest {
         }
     }
 
-    private fun TestScope.coordinator(
-        directory: File,
-        engine: FakeEventJoinEngine,
-        owner: WindowObservationRuntimeOwner,
-        registry: OneReadRegistry,
-        cryptography: SensingCryptography,
-        now: () -> Long,
-    ) = EventJoinCoordinator(
-        engine = engine,
-        nowEpochMillis = now,
-        coroutineScope = backgroundScope,
-        sensingCryptography = cryptography,
-        selfProofRecordStore = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)),
-        bindingRecordStore = BindingRecordStore(BindingRecordStore.defaultFile(directory)),
-        ledgerFilesDir = directory,
-        windowObservationRuntimeOwner = owner,
-        nearbyRegistry = registry.nearby,
-        joinRegistry = registry,
-        checkpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
-    )
-
-    private class OneReadRegistry : EventJoinRegistry {
+    internal class OneReadRegistry : EventJoinRegistry {
         var definitionReads = 0
         var failure: String? = null
         private val resolution = JoinSubmissionFixture.withSubmissionConfiguration(
@@ -269,14 +249,8 @@ class EventJoinSubmissionConfigurationTest {
         }
     }
 
-    private fun signingCryptography() = object : FakeSensingCryptography(eventSigningPublicKeyResult = SIGNING_KEY.fixtureHexBytes()) {
-        override fun signWindowReport(eventCode: String, bytes: ByteArray): SensingRecoverableSignature {
-            val (r, s) = TestSecp256k1.sign(MessageDigest.getInstance("SHA-256").digest(bytes), 1)
-            return SensingRecoverableSignature(r, s, 0)
-        }
-    }
-
-    private companion object {
+    /** Also the parts of [SendObservationsEndToEndTest]. */
+    internal companion object {
         const val ENDPOINT = "https://operator.example/submit"
         const val SIGNING_KEY = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
         const val RECEIPT_KEY = "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
@@ -291,6 +265,34 @@ class EventJoinSubmissionConfigurationTest {
             validFrom = VALID_FROM,
             validUntil = VALID_UNTIL,
         ))
+
+        fun TestScope.coordinator(
+            directory: File,
+            engine: FakeEventJoinEngine,
+            owner: WindowObservationRuntimeOwner,
+            registry: OneReadRegistry,
+            cryptography: SensingCryptography,
+            now: () -> Long,
+        ) = EventJoinCoordinator(
+            engine = engine,
+            nowEpochMillis = now,
+            coroutineScope = backgroundScope,
+            sensingCryptography = cryptography,
+            selfProofRecordStore = SelfProofRecordStore(SelfProofRecordStore.defaultFile(directory)),
+            bindingRecordStore = BindingRecordStore(BindingRecordStore.defaultFile(directory)),
+            ledgerFilesDir = directory,
+            windowObservationRuntimeOwner = owner,
+            nearbyRegistry = registry.nearby,
+            joinRegistry = registry,
+            checkpointRuntimeOwner = SessionCheckpointRuntimeOwner(),
+        )
+
+        fun signingCryptography() = object : FakeSensingCryptography(eventSigningPublicKeyResult = SIGNING_KEY.fixtureHexBytes()) {
+            override fun signWindowReport(eventCode: String, bytes: ByteArray): SensingRecoverableSignature {
+                val (r, s) = TestSecp256k1.sign(MessageDigest.getInstance("SHA-256").digest(bytes), 1)
+                return SensingRecoverableSignature(r, s, 0)
+            }
+        }
     }
 }
 

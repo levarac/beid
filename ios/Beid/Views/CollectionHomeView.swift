@@ -245,7 +245,7 @@ private struct NowHomeView: View {
       .navigationDestination(isPresented: $showWhatWeSend) { WhatWeSendView() }
       .navigationDestination(isPresented: $coordinator.scanPresented) {
         let routeID = coordinator.scanRouteID
-        ScanFlowView(sensing: sensing)
+        ScanFlowView(sensing: sensing, bluetooth: bluetooth)
           .environmentObject(coordinator)
           .onDisappear { coordinator.scanRouteDidDisappear(routeID) }
           .id(routeID)
@@ -628,7 +628,8 @@ private struct NowHomeView: View {
               metric(value: "\(recent)", label: "LAST 5 MINUTES")
             }
             if let total = activeTotalCount {
-              metric(value: "\(total)", label: "TOTAL DEVICES HEARD")
+              let heard = SensingMetric.devicesHeard(total, total: true)
+              metric(value: heard.value, label: heard.label)
             }
             metric(value: elapsedString(sensing.firstSightingAt.map {
               sensing.sensingPresentationNow(now).timeIntervalSince($0)
@@ -715,6 +716,9 @@ private struct NowHomeView: View {
           Text("home.stopped.body.record", comment: "Now after Stop when a Record was saved. A Record is kept in the Records tab on this device.")
             .beidTextStyle(DS.Font.Library.body15)
             .foregroundStyle(secondary)
+          if let picture = coordinator.proofStore.firstRings(for: recordID) {
+            stoppedPicture(picture)
+          }
           BeidTextControl("VIEW RECORD", glyph: .trailing("→", announcing: "View record")) {
             coordinator.openProof(record)
           }
@@ -744,6 +748,28 @@ private struct NowHomeView: View {
     .accessibilityIdentifier("home.look-for-events")
   }
 
+  private func stoppedPicture(_ picture: FirstRingsPicture) -> some View {
+    VStack(spacing: DS.Space.s) {
+      FirstMomentsCaption()
+      let drawing = FirstRingsView(picture: picture)
+        .aspectRatio(1, contentMode: .fit)
+        .frame(maxWidth: DS.Size.liveSessionRadarField)
+      if horizontalSizeClass == .compact && !dynamicTypeSize.isAccessibilitySize {
+        // Use the viewport between the bars. Reserve both actions and their
+        // gaps, then give the drawing up to a third of the remaining height.
+        // On very short screens keep a legible thumbnail and allow scrolling.
+        drawing.containerRelativeFrame(.vertical) { height, _ in
+          let actions = 2 * DS.Size.primaryButtonMinHeight + 3 * DS.Space.l
+          let side = max(DS.Size.recordsGridSigil, (height - actions) / 3)
+          return min(DS.Size.liveSessionRadarField, side)
+        }
+      } else {
+        drawing
+      }
+    }
+    .frame(maxWidth: .infinity)
+  }
+
   private func savedSummary(_ snapshot: SensingSealedSnapshot) -> some View {
     BeidAdaptiveContent(alignment: .leading) {
       VStack(alignment: .leading, spacing: DS.Space.l) {
@@ -764,6 +790,9 @@ private struct NowHomeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .nowStateCard(.sealed)
         Text("You can close the app.").beidTextStyle(DS.Font.Library.title19)
+        if let picture = snapshot.firstRingsPicture {
+          stoppedPicture(picture)
+        }
         if let recordID = snapshot.recordID, let record = coordinator.proofStore.proof(withId: recordID) {
           BeidPrimaryButton("View record") {
             coordinator.openProof(record)
@@ -787,7 +816,7 @@ private struct NowHomeView: View {
     }
   }
 
-  private func metric(value: String, label: LocalizedStringKey) -> some View {
+  private func metric(value: String, label: LocalizedStringResource) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.xs) {
       Text(verbatim: value).beidTextStyle(DS.Font.Library.displayNumber40)
       Text(label).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(activePanelState.style.foreground)
@@ -1354,8 +1383,8 @@ private struct RecordsHomeView: View {
       select(.record(proof.id))
     } label: {
       VStack(alignment: .leading, spacing: DS.Space.s) {
-        RecordSigilSlot(
-          input: sigilInput, placement: .recordsGrid, isDeviceRecord: true
+        SavedRecordArtwork(
+          proofStore: proofStore, proofID: proof.id, input: sigilInput, placement: .recordsGrid
         )
         Text(verbatim: proof.eventName)
           .beidTextStyle(DS.Font.Library.title17)
@@ -1412,8 +1441,9 @@ private struct RecordsHomeView: View {
         let arrow = Text(verbatim: "→")
           .beidTextStyle(DS.Font.Library.labelMono10Tight)
           .accessibilityHidden(true)
-        let sigil = RecordSigilSlot(
-          input: sigilInput, placement: .homePastRow, isDeviceRecord: true
+        let sigil = SavedRecordArtwork(
+          proofStore: proofStore, proofID: proof.id, input: sigilInput, placement: .homePastRow,
+          rowSummary: stoppedMarker == nil ? artworkSummary : nil
         )
         Button {
           select(.event(proof.id))

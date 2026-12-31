@@ -239,7 +239,7 @@ enum SigilDrawing {
     let windows = Int(layout.windowCount)
     return String(
       localized: "sigil.accessibilitySummary",
-      defaultValue: "\(mutualPeers) mutual, \(detectedPeers) detected, window \(windows)",
+      defaultValue: "\(mutualPeers) mutual, \(detectedPeers) detected, interval count \(windows)",
       comment: "VoiceOver summary spoken in place of the Proof Sigil, the generated circular mark on a proof. It replaces the whole drawing, so it is the only thing a VoiceOver user gets — keep all three numbers. The first number counts nearby people's devices whose presence was mutual (both devices confirmed each other); the second counts devices this device merely detected, without that confirmation; the two never overlap and together they are every device drawn. The third is how many time windows the whole mark spans, not a position or an index into them — \"window\" is the unit of recorded time, roughly a few seconds each, and is not a GUI window. On current builds the first number is always 0, because mutual confirmation is not measurable on the device yet and this project deliberately shows 0 rather than guessing; translate it as a real count of zero, never as \"unknown\" or \"not available\". Device-record narration uses the separate sigil_record_accessibility_summary key; this generic measured-layout instruction remains unchanged."
     )
   }
@@ -247,7 +247,11 @@ enum SigilDrawing {
   static func recordAccessibilitySummary(for layout: BeidSharedKit.sigil.SigilLayout) -> String {
     let detectedPeers = Int(layout.detectedPeerCount)
     let windows = Int(layout.windowCount)
-    return String(localized: .SharedTexts.sigilRecordAccessibilitySummary(detectedPeers, windows))
+    return String(
+      localized: "sigil.recordAccessibilitySummary",
+      defaultValue: "Devices heard: \(detectedPeers). Intervals: \(windows). Mutual check not available yet.",
+      comment: "VoiceOver summary of a device record. The numbers count devices heard and observed windows. Mutual confirmation is unavailable."
+    )
   }
 
   /// Whether VoiceOver should skip the Sigil entirely.
