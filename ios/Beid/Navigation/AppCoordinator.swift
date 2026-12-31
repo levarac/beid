@@ -782,7 +782,9 @@ final class AppCoordinator: ObservableObject {
     let reportID = Self.stoppedReport899FixtureID
     let linkObservedWindow = hasReport && arguments.contains("-beid-report-delivery-time-observed-window")
     let deviceCounts = [23, 18, 31]
-    for (index, start) in starts.enumerated() {
+    let unsavedSecond = arguments.contains("-beid-unsaved-second-session")
+    for (index, start) in starts.prefix(unsavedSecond ? 2 : starts.count).enumerated() {
+      if unsavedSecond && index == 1 { proofStore.suspendPersistenceForUITesting() }
       let proof = Proof(
         id: UUID(uuidString: "00000000-0000-4000-8000-00000000063\(index + 1)")!,
         eventName: fixtureEventName, date: Date(timeIntervalSince1970: start),

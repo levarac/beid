@@ -433,7 +433,7 @@ private struct RecordSessionRoutes: View {
     VStack(alignment: .leading, spacing: DS.Space.s) {
       Text("SESSIONS").beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(DS.Color.textSecondary)
       ForEach(Array(EventGrouping.orderedSessions(for: proof, in: proofStore.proofs).enumerated()), id: \.element.id) { index, session in
-        let marker = stoppedReportMarker(for: session)
+        let marker = sessionMarker(for: session)
         let date = session.date.formatted(date: .abbreviated, time: .shortened)
         NavigationLink {
           ObservationDetailView(
@@ -460,7 +460,8 @@ private struct RecordSessionRoutes: View {
     }
   }
 
-  private func stoppedReportMarker(for session: Proof) -> String? {
+  private func sessionMarker(for session: Proof) -> String? {
+    guard proofStore.hasPersistedProof(withId: session.id) else { return String(localized: "Not saved") }
     guard case .success(let reports) = ReportProofLinkPresentation.readReports(
       for: session, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
     ) else { return nil }

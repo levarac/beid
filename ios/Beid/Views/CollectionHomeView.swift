@@ -1422,7 +1422,8 @@ private struct RecordsHomeView: View {
       ForEach(eventGroups) { group in
         let proof = group.representative
         let isOpen = self.isOpen(group.members, openItem)
-        let marker = recordMarker(for: proof, group: group.members)
+        let anchor = EventGrouping.orderedSessions(for: proof, in: group.members).first ?? proof
+        let marker = recordMarker(for: anchor, group: group.members)
         let sigilInput = sensing.sigilInput(forProofId: proof.id)
         let artworkSummary = RecordSigilSlot.accessibilitySummary(
           input: sigilInput, placement: .homePastRow, isDeviceRecord: true

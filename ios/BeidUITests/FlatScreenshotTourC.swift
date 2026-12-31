@@ -226,6 +226,33 @@ final class FlatScreenshotTourC: XCTestCase {
     detail.assertExists()
   }
 
+  func testEventRowOpensTheSavedFirstRecordAndMarksOnlyTheUnsavedSecondSession() {
+    let app = launchRecords(arguments: ["-beid-ui-test", "-beid-event-detail-frame-08c", "-beid-unsaved-second-session"])
+    let event = app.buttons["home.past-event.ETHTOKYO2026"]
+    event.assertHittable()
+    XCTAssertFalse(event.label.contains("Not saved"))
+    XCTAssertFalse((event.value as? String ?? "").contains("Not saved"))
+    event.tap()
+    let first = app.buttons["event-detail.observation.1"]
+    let second = app.buttons["event-detail.observation.2"]
+    first.assertExists()
+    second.assertExists()
+    XCTAssertFalse(first.label.contains("Not saved"))
+    XCTAssertTrue(second.label.contains("Not saved"), second.label)
+    XCTAssertFalse(app.buttons["event-detail.observation.3"].exists)
+    let record = app.buttons["event-detail.proof.1"]
+    record.assertHittable()
+    XCTAssertFalse(record.label.contains("Not saved"))
+    record.tap()
+    app.staticTexts["Record ID 00000000-0000-4000-8000-000000000631"].assertExists()
+    let saved = app.buttons["record.session.00000000-0000-4000-8000-000000000631"]
+    let unsaved = app.buttons["record.session.00000000-0000-4000-8000-000000000632"]
+    saved.assertExists()
+    unsaved.assertExists()
+    XCTAssertFalse(saved.label.contains("Not saved"))
+    XCTAssertTrue(unsaved.label.contains("Not saved"), unsaved.label)
+  }
+
   func testEventDetailShowsOneRecordWithoutLosingSessions() {
     let app = launchEventDetailFixture(extraArguments: ["-beid-report-links-701"])
     openReportDetail(app)
@@ -1041,7 +1068,7 @@ final class FlatScreenshotTourC: XCTestCase {
     launchPastEvent(arguments: ["-beid-ui-test", "-beid-observation-frame-11"])
   }
 
-  private func launchPastEvent(arguments: [String]) -> XCUIApplication {
+  private func launchRecords(arguments: [String]) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = arguments
     XCTContext.runActivity(named: "Launch past-event fixture") { _ in
@@ -1059,6 +1086,11 @@ final class FlatScreenshotTourC: XCTestCase {
     XCTContext.runActivity(named: "Open Records by event") { _ in
       app.openRecordsByEvent()
     }
+    return app
+  }
+
+  private func launchPastEvent(arguments: [String]) -> XCUIApplication {
+    let app = launchRecords(arguments: arguments)
     XCTContext.runActivity(named: "Open the fixture Event Detail") { _ in
       let event = app.buttons["home.past-event.ETHTOKYO2026"]
       XCTAssertTrue(event.waitForExistence(timeout: 10))

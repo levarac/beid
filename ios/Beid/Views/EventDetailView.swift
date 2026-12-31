@@ -173,6 +173,7 @@ struct EventDetailView: View {
   }
 
   private func sessionStatus(_ proof: Proof) -> String {
+    guard proofStore.hasPersistedProof(withId: proof.id) else { return String(localized: "Not saved") }
     switch ReportProofLinkPresentation.readReports(
       for: proof, submissionStore: submissionStore,
       linkStore: coordinator.reportProofLinkStore, proofStore: proofStore
