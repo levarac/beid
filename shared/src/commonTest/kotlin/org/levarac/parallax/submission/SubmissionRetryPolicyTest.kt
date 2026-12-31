@@ -15,9 +15,12 @@ class SubmissionRetryPolicyTest {
     }
 
     @Test
-    fun savedWaitBeyondTheLongestWaitIsDropped() {
+    fun savedWaitAllowsASmallBackwardClockStepButDropsDistantDeadlines() {
         assertEquals(3_601_000L, savedSubmissionWaitEpochMilliseconds(3_601_000L, 1_000L))
-        assertEquals(0L, savedSubmissionWaitEpochMilliseconds(3_601_001L, 1_000L))
+        assertEquals(3_601_000L, savedSubmissionWaitEpochMilliseconds(3_601_001L, 1_000L))
+        assertEquals(3_601_000L, savedSubmissionWaitEpochMilliseconds(3_603_000L, 1_000L))
+        assertEquals(3_601_000L, savedSubmissionWaitEpochMilliseconds(3_606_000L, 1_000L))
+        assertEquals(0L, savedSubmissionWaitEpochMilliseconds(3_606_001L, 1_000L))
         assertEquals(500L, savedSubmissionWaitEpochMilliseconds(500L, 1_000L))
         assertEquals(0L, savedSubmissionWaitEpochMilliseconds(Long.MAX_VALUE, -1L))
     }

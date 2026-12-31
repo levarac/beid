@@ -19,6 +19,7 @@ private const val MAXIMUM_BACKOFF_SECONDS: Double = 300.0
 
 /** One bad header must not stop sending for good. */
 private const val MAXIMUM_OPERATOR_WAIT_MILLISECONDS: Long = 3_600_000L
+private const val CLOCK_STEP_TOLERANCE_MILLISECONDS: Long = 5_000L
 
 /**
  * Lower rounds go first, oldest first within a round. Keep the initial send
@@ -42,12 +43,19 @@ public fun submissionRetryAfterEpochMilliseconds(result: SubmissionResult, nowEp
 }
 
 /**
- * A saved wait, or zero when it ends later than any wait that can be set now.
- * That happens when the device clock was ahead at the time of saving.
+ * Cap a saved wait after a small backward clock step. A deadline farther
+ * beyond the cap indicates a wrong clock at save time and is ignored.
  */
 public fun savedSubmissionWaitEpochMilliseconds(deadline: Long, nowEpochMilliseconds: Long): Long {
     val now = nowEpochMilliseconds.coerceAtLeast(0L)
-    return if (deadline > now && deadline - now > MAXIMUM_OPERATOR_WAIT_MILLISECONDS) 0L else deadline
+    if (deadline <= now) return deadline
+    val remaining = deadline - now
+    return when {
+        remaining <= MAXIMUM_OPERATOR_WAIT_MILLISECONDS -> deadline
+        remaining <= MAXIMUM_OPERATOR_WAIT_MILLISECONDS + CLOCK_STEP_TOLERANCE_MILLISECONDS ->
+            now + MAXIMUM_OPERATOR_WAIT_MILLISECONDS
+        else -> 0L
+    }
 }
 
 /** Keep the longer wait without rounding the host's clock readings. */
