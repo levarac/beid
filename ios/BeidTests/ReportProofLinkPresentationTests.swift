@@ -225,6 +225,46 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     XCTAssertEqual(mixed.receiptPlaceholder, "3 intervals not sent")
   }
 
+  func testFinalCapturesInOneIntervalCountOnceWithinAndAcrossSessions() throws {
+    let stores = makeStores()
+    let proofs = seedThreeSessions(in: stores.proofs)
+    try addWindow(11, to: proofs[0], in: stores, enin: 42, isFinal: true)
+    try addWindow(12, to: proofs[0], in: stores, enin: 42, isFinal: true)
+    try addWindow(13, to: proofs[1], in: stores, enin: 42, isFinal: true)
+
+    let first = try sessionReports(for: proofs[0], in: stores)
+    let second = try sessionReports(for: proofs[1], in: stores)
+    let ladder = presentation(for: first)
+    XCTAssertEqual(ladder.deliveryStatus, "1 interval can't be sent, because it ended outside the event's time. It is kept on this device.")
+    XCTAssertTrue(ladder.additionalDeliveryStatuses.isEmpty)
+    XCTAssertEqual(ladder.receiptPlaceholder, "1 interval not sent")
+    XCTAssertEqual(RecordReports.marker(for: [first, second]), "1 interval not sent")
+  }
+
+  func testIntervalWaitsWhileAnyCaptureCanStillBeSent() throws {
+    let stores = makeStores()
+    let proof = seedThreeSessions(in: stores.proofs)[0]
+    try addWindow(11, to: proof, in: stores, enin: 42, isFinal: true)
+    try addWindow(12, to: proof, in: stores, enin: 42)
+
+    let session = try sessionReports(for: proof, in: stores)
+    let ladder = presentation(for: session)
+    XCTAssertEqual(ladder.deliveryStatus, "1 interval is waiting for the event definition.")
+    XCTAssertTrue(ladder.additionalDeliveryStatuses.isEmpty)
+    XCTAssertEqual(RecordReports.marker(for: [session]), "1 interval not sent")
+  }
+
+  func testCaptureAwaitingItsFirstDefinitionCheckKeepsTheIntervalOpen() throws {
+    let stores = makeStores()
+    let proof = seedThreeSessions(in: stores.proofs)[0]
+    try addWindow(11, to: proof, in: stores, enin: 42, unavailable: false)
+    try addWindow(12, to: proof, in: stores, enin: 42, isFinal: true)
+
+    let ladder = presentation(for: try sessionReports(for: proof, in: stores))
+    XCTAssertEqual(ladder.deliveryStatus, "1 interval is waiting for the event definition.")
+    XCTAssertTrue(ladder.additionalDeliveryStatuses.isEmpty)
+  }
+
   func testOnlyWindowOutsideEventTimeReplacesBothEmptyStates() throws {
     let stores = makeStores()
     let proof = seedThreeSessions(in: stores.proofs)[0]
@@ -292,11 +332,11 @@ final class ReportProofLinkPresentationTests: XCTestCase {
   }
 
   private func addWindow(
-    _ id: Int, to proof: Proof, in stores: Stores, event: String? = nil, unavailable: Bool = true,
-    isFinal: Bool = false
+    _ id: Int, to proof: Proof, in stores: Stores, enin: Int? = nil,
+    event: String? = nil, unavailable: Bool = true, isFinal: Bool = false
   ) throws {
     let capture = ReportSubmissionCapture(
-      id: uuid(id), eventCode: event ?? eventCode, eventIdHex: nil, enin: id,
+      id: uuid(id), eventCode: event ?? eventCode, eventIdHex: nil, enin: enin ?? id,
       peerRpids: ["peer"], reporterRpid: "reporter", participantCommitment: nil,
       createdAt: Date(timeIntervalSince1970: 110)
     )

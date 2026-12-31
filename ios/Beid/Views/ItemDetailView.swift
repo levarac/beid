@@ -472,8 +472,8 @@ private struct RecordSessionRoutes: View {
 /// these windows separate so they never change report ordinals or totals.
 struct RecordReports {
   let reports: [LinkedReport]
-  private let unsentWindowIds: Set<UUID>
-  var unsentWindowCount: Int { unsentWindowIds.count }
+  private let unsentEnins: Set<Int>
+  var unsentWindowCount: Int { unsentEnins.count }
   let finalWindowCount: Int
 
   @MainActor
@@ -486,20 +486,22 @@ struct RecordReports {
       for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
     ), case .success(let windowIds) = linkStore.windowIds(forProofId: proof.id) else { return nil }
     reports = linked
-    let unsent = submissionStore.pendingCaptures.filter { capture in
-      capture.definitionUnavailableCode != nil && windowIds.contains(capture.id) &&
+    let pending = submissionStore.pendingCaptures.filter { capture in
+      windowIds.contains(capture.id) &&
         EventGrouping.sameEvent(proof.eventCode, capture.eventCode) &&
         submissionStore.record(id: capture.id) == nil
     }
-    unsentWindowIds = Set(unsent.map(\.id))
-    finalWindowCount = Set(unsent.filter { $0.definitionIsFinal == true }.map(\.id)).count
+    // A background checkpoint can split one interval into several captures.
+    unsentEnins = Set(pending.filter { $0.definitionUnavailableCode != nil }.map(\.enin))
+    let retryable = pending.filter { $0.definitionIsFinal != true }.map(\.enin)
+    finalWindowCount = unsentEnins.subtracting(retryable).count
   }
 
   static func marker(for sessions: [Self]) -> String? {
     let stopped = RecordSendingLadderPresentation.stoppedReportMarker(
       records: sessions.flatMap(\.reports).map(\.record)
     )
-    let count = Set(sessions.flatMap(\.unsentWindowIds)).count
+    let count = Set(sessions.flatMap(\.unsentEnins)).count
     let markers = [stopped, unsentWindowMarker(count)].compactMap { $0 }
     return markers.isEmpty ? nil : markers.joined(separator: "\n")
   }
