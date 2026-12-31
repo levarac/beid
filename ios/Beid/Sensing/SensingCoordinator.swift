@@ -5056,20 +5056,23 @@ final class SensingCoordinator: ObservableObject {
           Task { @MainActor in
             guard let self else { return }
             guard generation == self.nearbyDiscoveryCallbackGeneration else { return }
+            let eventID = resolution.isSuccess ? resolution.eventIdHex : nil
+            let failure: ExportedKotlinPackages.org.levarac.parallax.discovery
+              .NearbyEventRegistryResolutionResult = resolution.errorCode == "event_code_lookup_not_found"
+              ? .NOT_REGISTERED : .LOOKUP_UNAVAILABLE
             guard ExportedKotlinPackages.org.levarac.parallax.discovery
-              .isNearbyEventRegistryResolutionAttemptActive(
+              .acceptNearbyEventRegistryResponse(
                 store: self.nearbyDiscoveryStore,
-                attempt: attempt
+                attempt: attempt,
+                result: eventID == nil ? failure : nil,
+                nowEpochMillis: self.nearbyDiscoveryClock()
               )
             else { return }
-            guard resolution.isSuccess, let eventID = resolution.eventIdHex else {
-              let result: ExportedKotlinPackages.org.levarac.parallax.discovery
-                .NearbyEventRegistryResolutionResult = resolution.errorCode == "event_code_lookup_not_found"
-                ? .NOT_REGISTERED : .LOOKUP_UNAVAILABLE
+            guard let eventID else {
               _ = ExportedKotlinPackages.org.levarac.parallax.discovery
                 .completeNearbyEventRegistryResolutionFromHex(
                   store: self.nearbyDiscoveryStore, attempt: attempt,
-                  result: result, resolvedEventIdHex: nil,
+                  result: failure, resolvedEventIdHex: nil,
                   verifiedDefinitionJoinMode: nil,
                   verifiedDefinitionEventIdHex: nil,
                   verifiedDefinitionEventCodeHashHex: nil,
@@ -5090,7 +5093,7 @@ final class SensingCoordinator: ObservableObject {
                 snapshot: armed.snapshot,
                 hash: hash,
                 eventIdHex: nil,
-                outcome: self.nearbyRegistryOutcome(result),
+                outcome: self.nearbyRegistryOutcome(failure),
                 attempt: String(describing: attemptNumber)
               )
               self.resolveNearbyCandidates(armed.snapshot)
@@ -5125,15 +5128,17 @@ final class SensingCoordinator: ObservableObject {
       Task { @MainActor in
         guard let self else { return }
         guard generation == self.nearbyDiscoveryCallbackGeneration else { return }
-        guard ExportedKotlinPackages.org.levarac.parallax.discovery
-          .isNearbyEventRegistryResolutionAttemptActive(
-            store: self.nearbyDiscoveryStore,
-            attempt: attempt
-          )
-        else { return }
         let result: ExportedKotlinPackages.org.levarac.parallax.discovery
           .NearbyEventRegistryResolutionResult = verified?.isSuccess == true
           ? .VERIFIED : .VERIFICATION_UNAVAILABLE
+        guard ExportedKotlinPackages.org.levarac.parallax.discovery
+          .acceptNearbyEventRegistryResponse(
+            store: self.nearbyDiscoveryStore,
+            attempt: attempt,
+            result: result,
+            nowEpochMillis: self.nearbyDiscoveryClock()
+          )
+        else { return }
         let definition = verified?.context.flatMap(Self.barnardDefinition(from:))
         if result == .VERIFIED, let definition {
           self.nearbyVerifiedDefinitions[hash] = definition

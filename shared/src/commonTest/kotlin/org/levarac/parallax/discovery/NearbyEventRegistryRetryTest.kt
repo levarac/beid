@@ -226,6 +226,29 @@ class NearbyEventRegistryRetryTest {
         assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
     }
 
+    @Test
+    fun aFailedReadAfterEvictionStillWaitsFromCompletionBeforeRetrying() {
+        val store = createNearbyEventDiscoveryStore()
+        var now = 294_000L
+        recordNearbyEventHint(store, "venue", "Event", HASH.hexBytes(), null, false, false, now)
+        val attempt = assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        evictTheOldestSourceWithFreshTraffic(store, after = now)
+        now = 295_000L
+        completeNearbyEventRegistryResolutionFromHex(
+            store, attempt, NearbyEventRegistryResolutionResult.VERIFICATION_UNAVAILABLE,
+            null, null, null, null, false,
+        )
+        refreshNearbyEventDiscovery(store, now)
+        now = 299_999L
+        val returned = recordNearbyEventHint(store, "venue", "Event", HASH.hexBytes(), null, false, false, now)
+        assertEquals(300_000L, returned.snapshot.nextRegistryRetryAtEpochMillis)
+        assertNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        now = 300_000L
+        refreshNearbyEventDiscovery(store, now)
+        assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        assertNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+    }
+
     /**
      * Fills the live-source table with traffic newer than [after] so the
      * oldest source, the test's own, is the one eviction takes.

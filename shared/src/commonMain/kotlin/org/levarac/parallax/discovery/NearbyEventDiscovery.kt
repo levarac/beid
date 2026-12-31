@@ -961,6 +961,44 @@ public fun isNearbyEventRegistryResolutionAttemptActive(
 ): Boolean = store.registry[attempt.eventHash]?.attempt === attempt &&
     store.sources.keys.any { it.eventHash == attempt.eventHash }
 
+/**
+ * A callback may use its response only while the source is live. Capacity
+ * eviction keeps the registry record, so release its request and account for
+ * a failed read even while the event is absent. A successful hash lookup has
+ * no final [result] yet. A clockless completion anchors its wait on refresh.
+ */
+public fun acceptNearbyEventRegistryResponse(
+    store: NearbyEventDiscoveryStore,
+    attempt: NearbyEventRegistryResolutionAttempt,
+    result: NearbyEventRegistryResolutionResult?,
+    nowEpochMillis: Long?,
+): Boolean {
+    if (isNearbyEventRegistryResolutionAttemptActive(store, attempt)) return true
+    val record = store.registry[attempt.eventHash] ?: return false
+    if (record.attempt !== attempt) return false
+
+    record.attempt = null
+    val failed = result != null && result != NearbyEventRegistryResolutionResult.VERIFIED
+    if (failed) {
+        record.status = if (result == NearbyEventRegistryResolutionResult.NOT_REGISTERED) {
+            NearbyEventRegistryStatus.NOT_REGISTERED
+        } else {
+            NearbyEventRegistryStatus.LOOKUP_UNAVAILABLE
+        }
+    }
+    if (record.status.isRetryableFailure()) record.scheduleRegistryRetry(nowEpochMillis, failed)
+    return false
+}
+
+private fun RegistryRecord.scheduleRegistryRetry(completedAt: Long? = null, failed: Boolean = true) {
+    // Discarding a successful retry restores its wait without adding a failure.
+    val delay = registryRetryDelayMillis(failedResolutionCount + 1)
+    if (failed) failedResolutionCount += 1
+    retryDue = false
+    pendingRetryDelayMillis = delay.takeIf { completedAt == null }
+    nextRetryAtEpochMillis = completedAt?.plusSaturating(delay)
+}
+
 /** Delivers a native-executed lookup/verification effect back to shared state. */
 public fun completeNearbyEventRegistryResolutionFromHex(
     store: NearbyEventDiscoveryStore,
@@ -990,36 +1028,7 @@ public fun completeNearbyEventRegistryResolutionFromHex(
     val hash = attempt.eventHash
     val record = store.registry[hash]
         ?: return NearbyEventDiscoveryUpdate(false, false, store.snapshot)
-    if (!isNearbyEventRegistryResolutionAttemptActive(store, attempt)) {
-        // A completion can be inactive for two different reasons, and only
-        // one of them is the stale-attempt guard doing its job (PR 595
-        // review, P2c).
-        //
-        // Superseded: reset or TTL expiry built a newer record, so this
-        // attempt is not the one the record holds. Identity decides it --
-        // `===` can only match the record's own attempt -- so nothing here
-        // can release a slot belonging to a live newer attempt.
-        //
-        // Stranded: this IS the record's attempt, but source eviction at
-        // MAX_LIVE_SOURCE_COUNT took the hash's last source while the
-        // request was in flight, and eviction deliberately leaves the
-        // registry evidence standing (beid#454). Returning without clearing
-        // the slot held it forever: a later beacon re-admits the hash and
-        // `begin` still refuses it. Releasing it costs nothing, because this
-        // attempt can never complete meaningfully now.
-        if (record.attempt === attempt) {
-            record.attempt = null
-            // A stranded *retry* needs its wait back as well as its slot.
-            // Its status is a failed verdict rather than UNRESOLVED and its
-            // due flag was consumed when it began, so a released slot alone
-            // still leaves `begin` refusing the hash on both counts.
-            if (record.status.isRetryableFailure() && !record.retryDue &&
-                record.nextRetryAtEpochMillis == null
-            ) {
-                record.pendingRetryDelayMillis =
-                    registryRetryDelayMillis(record.failedResolutionCount + 1)
-            }
-        }
+    if (!acceptNearbyEventRegistryResponse(store, attempt, result, nowEpochMillis = null)) {
         return NearbyEventDiscoveryUpdate(false, false, store.snapshot)
     }
     record.attempt = null
@@ -1061,10 +1070,7 @@ public fun completeNearbyEventRegistryResolutionFromHex(
     // one that does will anchor the wait. See [RegistryRecord] for why the
     // candidate's own last observation is not an acceptable substitute.
     if (record.status.isRetryableFailure()) {
-        record.failedResolutionCount += 1
-        record.retryDue = false
-        record.pendingRetryDelayMillis = registryRetryDelayMillis(record.failedResolutionCount)
-        record.nextRetryAtEpochMillis = null
+        record.scheduleRegistryRetry()
     } else {
         record.failedResolutionCount = 0
         record.retryDue = false
