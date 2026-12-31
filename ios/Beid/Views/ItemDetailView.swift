@@ -481,6 +481,7 @@ struct RecordReports {
     for proof: Proof, submissionStore: ReportSubmissionStore,
     linkStore: ReportProofLinkStore, proofStore: ProofStore
   ) {
+    guard submissionStore.hasReadablePendingCaptures else { return nil }
     guard case .success(let linked) = ReportProofLinkPresentation.readReports(
       for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
     ), case .success(let windowIds) = linkStore.windowIds(forProofId: proof.id) else { return nil }

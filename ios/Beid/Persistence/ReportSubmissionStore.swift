@@ -283,6 +283,7 @@ final class ReportSubmissionStore: ObservableObject {
   private var pendingCaptureLoadError: Error?
   private var exclusionLoadError: Error?
 
+  var hasReadablePendingCaptures: Bool { pendingCaptureLoadError == nil }
   var hasReadableExclusions: Bool { exclusionLoadError == nil }
 
   /// Now's notice is outside sessions only. An in-flight send alone is not a

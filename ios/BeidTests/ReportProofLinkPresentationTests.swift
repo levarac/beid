@@ -323,6 +323,32 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     )
   }
 
+  func testUnreadablePendingCapturesMakeSessionUnavailableDespiteAcceptedReport() throws {
+    let stores = makeStores()
+    let proof = seedThreeSessions(in: stores.proofs)[0]
+    var accepted = makeRecord(id: 11, createdAt: 110)
+    accepted.submissionState = .accepted
+    accepted.acceptanceReceiptHex = "ab"
+    try stores.submissions.add(accepted)
+    try stores.links.add(windowId: accepted.id, proofId: proof.id)
+    let complete = try sessionReports(for: proof, in: stores)
+    XCTAssertEqual(presentation(for: complete).rungs.map(\.reached), [true, true, true, false])
+
+    try addWindow(12, to: proof, in: stores, isFinal: true)
+    let partial = try sessionReports(for: proof, in: stores)
+    XCTAssertEqual(presentation(for: partial).rungs.map(\.reached), [true, false, false, false])
+
+    let pendingURL = directory.appendingPathComponent("report-submissions.pending.json")
+    try Data("invalid".utf8).write(to: pendingURL)
+    let reopened = makeStores()
+    XCTAssertEqual(ReportProofLinkPresentation.reports(
+      for: proof, submissionStore: reopened.submissions, linkStore: reopened.links, proofStore: reopened.proofs
+    ), [LinkedReport(ordinal: 1, record: accepted)])
+    XCTAssertNil(RecordReports(
+      for: proof, submissionStore: reopened.submissions, linkStore: reopened.links, proofStore: reopened.proofs
+    ))
+  }
+
   func testUnreadableReportStoreShowsNoLinkedReports() throws {
     let reportURL = directory.appendingPathComponent("report-submissions.json")
     try Data("not a report list".utf8).write(to: reportURL)
