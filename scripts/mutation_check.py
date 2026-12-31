@@ -519,7 +519,7 @@ def restore_or_die(snapshot: FileSnapshot, backup_dir: Path):
         sys.exit(2)
 
 
-def parse_junit_results(xml_paths):
+def parse_junit_results(xml_paths, *, qualify=False):
     """Return {test_id: is_failed} for every <testcase> across the given files.
     test_id is "classname#name", unique enough within one Gradle test task."""
     results = {}
@@ -532,6 +532,8 @@ def parse_junit_results(xml_paths):
             classname = testcase.get("classname", "?")
             name = testcase.get("name", "?")
             test_id = f"{classname}#{name}"
+            if qualify:
+                test_id = f"{xml_path.parent.relative_to(REPO_ROOT)}:{test_id}"
             failed = testcase.find("failure") is not None or testcase.find("error") is not None
             results[test_id] = failed
     return results
@@ -565,7 +567,7 @@ def run_tests(tasks, env, verbose=False):
     if not xmls:
         return result.returncode, None, tail
     try:
-        results = parse_junit_results(xmls)
+        results = parse_junit_results(xmls, qualify=len(tasks) > 1)
     except ValueError as exc:
         return result.returncode, None, [*tail, str(exc)]
     return result.returncode, results, tail if result.returncode else None

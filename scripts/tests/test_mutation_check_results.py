@@ -180,5 +180,17 @@ class CurrentRunResultsTests(unittest.TestCase):
         self.assertIsNone(results)
         self.assertIn("TEST-Broken.xml", tail[-1])
 
+    def test_same_case_in_two_tasks(self):
+        def write_results(*args, **kwargs):
+            self.write_xml(failed=True)
+            other = self.xml.parent.parent / "testOther" / self.xml.name
+            other.parent.mkdir()
+            other.write_text('<testsuite><testcase classname="HttpDateTest" name="acceptsValidHeader"/></testsuite>')
+            return subprocess.CompletedProcess([], 1, "tests failed")
+
+        with mock.patch.object(self.tool, "run", side_effect=write_results):
+            _, results, _ = self.tool.run_tests([TASK, ":shared:testOther"], {})
+        self.assertEqual(sorted(results.values()), [False, True])
+
 if __name__ == "__main__":
     unittest.main()
