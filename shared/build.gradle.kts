@@ -99,6 +99,8 @@ tasks.withType<Test>().configureEach {
         providers.environmentVariable("PARALLAX_REPO").orElse(""),
     )
 
+    inputs.property("parallaxRepoConfigured", providers.environmentVariable("PARALLAX_REPO").isPresent)
+
     // A skip that prints nothing is indistinguishable from a test that passed
     // (beid#403). The cross-repo comparison skips on every machine without a
     // Parallax checkout -- CI included -- and until now the only trace was a
