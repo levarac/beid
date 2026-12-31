@@ -1964,6 +1964,55 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertTrue(registry.requestedEventIdHexes.isEmpty)
   }
 
+  func testFailedDefinitionReadWhileEvictedRetriesAtTheBoundaryAfterReappearance() async throws {
+    var now: Int64 = 294_000
+    let store = ExportedKotlinPackages.org.levarac.parallax.discovery.createNearbyEventDiscoveryStore()
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .holds
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinRegistry: registry, nearbyDiscoveryStore: store, nearbyDiscoveryClock: { now }
+    )
+    defer { coordinator.reset() }
+    func announce() {
+      coordinator.handleEventInfoEnvelopeV2(
+        peripheralId: "venue", eventDisplayName: "Event",
+        eventCodeHash: Data([0x9a, 0xdc, 0x61, 0xd6, 0x0d, 0xda, 0x84, 0x3e]),
+        rawContainer: Self.envelopeContainer,
+        relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+        verifiedEventIdHex: "0x" + nearbyVectorEventIdHex, registryAgreement: { _ in true }
+      )
+    }
+
+    announce()
+    XCTAssertTrue(registry.isHoldingRead)
+    now = 295_000
+    for index in 0..<256 {
+      coordinator.handleEventInfoHint(
+        peripheralId: "other-\(index)", eventDisplayName: "Other",
+        eventCodeHash: Data(repeating: 0, count: 8), census: nil,
+        additionalNamesOmitted: false, additionalEventsOmitted: false
+      )
+    }
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 1)
+    registry.answerHeldReadAsFailure()
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      store.snapshot.nextRegistryRetryAtEpochMillis == 300_000
+    }
+    XCTAssertTrue(settled)
+    now = 299_999
+    announce()
+    XCTAssertEqual(coordinator.nearbyEventCandidates.nextRegistryRetryAtEpochMillis, 300_000)
+    XCTAssertEqual(registry.requestedEventIdHexes.count, 1)
+    now = 300_000
+    coordinator.refreshNearbyEventDiscovery()
+    XCTAssertEqual(registry.requestedEventIdHexes.count, 2)
+    let cards = NearbyEventCardListPresentation(
+      candidates: coordinator.nearbyEventCandidates, nowEpochSeconds: now / 1_000
+    ).cards
+    let card = try XCTUnwrap(cards.first { $0.eventCodeHashHex == nearbyVectorHashHex })
+    XCTAssertNil(card.joinActionEventCodeHashHex)
+  }
+
   func testExpiredRelayStartsAnotherCandidatesDueRegistryRetryBeforeTheTimerFires() async throws {
     var now: Int64 = 150_000
     let registry = FakeEventJoinRegistry()
