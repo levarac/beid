@@ -447,7 +447,7 @@ internal class MutableSourceRecord(
             envelope.heardDirectly = envelope.heardDirectly || known.heardDirectly
             envelope.relayEndsAtEpochMillis = envelope.relayEndsAtEpochMillis ?: known.relayEndsAtEpochMillis
         } else if (envelopes.size >= MAX_ENVELOPES_PER_SOURCE) {
-            envelopes.remove(envelopes.firstOrNull { it.disagreesWithRegistry } ?: envelopes.first())
+            envelopes.remove(envelopes.firstOrNull { it.agreesWithRegistry == false } ?: envelopes.first())
         }
         envelopes.add(envelope)
         return known == null || known.relayEndsAtEpochMillis != envelope.relayEndsAtEpochMillis
@@ -468,12 +468,8 @@ internal class HeardEnvelope(
     var heardDirectly: Boolean,
     /** End of the signed relay period, or null when no relayed copy is still in it. */
     var relayEndsAtEpochMillis: Long?,
-    /**
-     * True only after a comparison with the registered definition failed. An
-     * envelope heard before the registry answered can stay uncompared, because
-     * the host compares only the newest one then, and that is not a failure.
-     */
-    var disagreesWithRegistry: Boolean,
+    /** Null until the host compares these signed bytes with the registered definition. */
+    var agreesWithRegistry: Boolean? = null,
 ) {
     /** Compares what the signature covers. Every hop changes only the header. */
     fun hasSameSignedBytesAs(other: ByteArray): Boolean {
@@ -589,7 +585,6 @@ public fun recordNearbyEventRadioSelfVerifiedEnvelope(
             heardAtEpochMillis = observedAtEpochMillis,
             heardDirectly = relayEndsAtEpochMillis == null,
             relayEndsAtEpochMillis = relayEndsAtEpochMillis,
-            disagreesWithRegistry = false,
         ),
         agreesWithRegistry = agreesWithRegistry,
         additionalNamesOmitted = additionalNamesOmitted,
@@ -784,7 +779,7 @@ private fun NearbyEventDiscoveryStore.markCopies(hash: EventHash, compared: Byte
         if (source.eventHash != hash) continue
         for (envelope in source.envelopes) {
             if (!envelope.hasSameSignedBytesAs(compared)) continue
-            envelope.disagreesWithRegistry = !agrees
+            envelope.agreesWithRegistry = agrees
             found = true
         }
     }
@@ -1278,11 +1273,19 @@ private fun lowerTierToWhatIsLeft(store: NearbyEventDiscoveryStore, hash: EventH
         return false
     }
     if (store.receiverStates[hash] != NearbyEventReceiverState.REGISTRY_VERIFIED) return false
-    if (left.any { !it.disagreesWithRegistry }) return false
-    store.receiverStates[hash] = NearbyEventReceiverState.RADIO_SELF_VERIFIED
-    store.rawEnvelopeContainers[hash] = newest.container.copyOf()
-    store.rawEnvelopeNames[hash] = newest.eventDisplayName
-    return true
+    val lowered = left.all { it.agreesWithRegistry == false }
+    val replacement = if (lowered) {
+        store.receiverStates[hash] = NearbyEventReceiverState.RADIO_SELF_VERIFIED
+        newest
+    } else {
+        // An unchecked envelope can keep the tier but cannot supply verified bytes.
+        val retained = store.rawEnvelopeContainers[hash]
+        if (left.any { retained.contentEqualsOrNull(it.container) }) return false
+        left.filter { it.agreesWithRegistry == true }.maxByOrNull { it.heardAtEpochMillis } ?: return false
+    }
+    store.rawEnvelopeContainers[hash] = replacement.container.copyOf()
+    store.rawEnvelopeNames[hash] = replacement.eventDisplayName
+    return lowered
 }
 
 private fun hasExpired(observedAtEpochMillis: Long, nowEpochMillis: Long): Boolean =

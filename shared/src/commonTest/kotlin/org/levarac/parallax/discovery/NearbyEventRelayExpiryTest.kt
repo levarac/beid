@@ -68,6 +68,31 @@ class NearbyEventRelayExpiryTest {
     }
 
     @Test
+    fun expiryRestoresTheSurvivingAgreedAnnouncementAndItsName() {
+        val store = createNearbyEventDiscoveryStore()
+        recordEnvelope(
+            store, "relay", hop = 1, expiresAtEnin = 11L, observedAt = 2_900_000L, eventDisplayName = "Longer",
+        )
+        verifyRegistration(store)
+        val shorter = recordEnvelope(
+            store, "relay", hop = 1, expiresAtEnin = 10L, observedAt = 2_950_000L,
+            agreesWithRegistry = true, eventDisplayName = "Shorter",
+        )
+        assertEquals("030100010a", shorter.snapshot.candidateAt(0)?.rawEnvelopeContainerHex)
+        assertEquals("Shorter", shorter.snapshot.candidateAt(0)?.radioVerifiedEventName)
+
+        val ended = refreshNearbyEventDiscovery(store, 3_000_000L).snapshot
+        val candidate = assertNotNull(ended.candidateAt(0))
+        assertEquals(NearbyEventReceiverState.REGISTRY_VERIFIED, candidate.receiverState)
+        assertEquals("030100010b", candidate.rawEnvelopeContainerHex)
+        assertEquals("Longer", candidate.radioVerifiedEventName)
+        assertEquals(
+            NearbyEventRelayEligibility.ELIGIBLE,
+            nearbyEventRelayEligibility(ended, "0b", HASH, EVENT_ID, EVENT_ID),
+        )
+    }
+
+    @Test
     fun oneRelayThatPassesOnARenewedAnnouncementStaysUntilTheLaterEnd() {
         val store = createNearbyEventDiscoveryStore()
         recordEnvelope(store, "relay", hop = 1, expiresAtEnin = 10L, observedAt = 2_900_000L)
@@ -173,6 +198,10 @@ class NearbyEventRelayExpiryTest {
 
         assertEquals(NearbyEventJoinEligibility.ELIGIBLE, eligibilityAt(store, 3_000_000L))
         assertEquals("organizer", store.snapshot.candidateAt(0)?.sourceAt(0)?.peripheralId)
+        assertEquals(
+            NearbyEventRelayEligibility.CONTAINER_MISMATCH,
+            nearbyEventRelayEligibility(store.snapshot, "0c", HASH, EVENT_ID, EVENT_ID),
+        )
     }
 
     @Test
@@ -350,10 +379,11 @@ class NearbyEventRelayExpiryTest {
         observedAt: Long,
         eninSeconds: Int = 300,
         agreesWithRegistry: Boolean = false,
+        eventDisplayName: String = "Event",
     ): NearbyEventDiscoveryUpdate = recordNearbyEventRadioSelfVerifiedEnvelope(
         store = store,
         peripheralId = peripheralId,
-        eventDisplayName = "Event",
+        eventDisplayName = eventDisplayName,
         eventCodeHash = HASH.hexBytes(),
         rawContainer = byteArrayOf(3, hop.toByte(), 0, 1, expiresAtEnin.toByte()),
         relayHopCount = hop,
