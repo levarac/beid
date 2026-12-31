@@ -1,5 +1,6 @@
 package org.levarac.beid.sensing
 
+import java.net.InetAddress
 import java.net.URI
 import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.shared.report.UnsentWindowOperatorInput
@@ -75,7 +76,13 @@ private val SubmissionRecord.definition: Pair<String, String?>
 internal fun submissionOperatorOrigin(endpoint: String): String? {
     val uri = runCatching { URI(endpoint) }.getOrNull() ?: return null
     val scheme = uri.scheme?.lowercase() ?: return null
-    val host = uri.host?.lowercase() ?: return null
+    val literal = uri.host?.lowercase() ?: return null
+    // Only parse numeric IPv6 literals. Queue selection must never do a DNS lookup.
+    val host = if (':' in literal) {
+        val address = runCatching { InetAddress.getByName(literal.removeSurrounding("[", "]")) }.getOrNull()
+            ?: return null
+        "[${address.hostAddress}]"
+    } else literal
     val port = when {
         uri.port != -1 -> uri.port
         scheme == "https" -> 443

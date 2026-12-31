@@ -26,7 +26,7 @@ internal object EventDefinitionCborCodec {
     private const val EVENT_ID_DOMAIN: String = "levarac:event:v1"
     private const val COSE_KID_DOMAIN: String = "levarac:cose-kid:v1\u0000"
     private const val KEY_SET_DIGEST_DOMAIN: String = "levarac:event-key-set-digest:v1\u0000"
-    private const val DEFINITION_DIGEST_DOMAIN: String = "levarac:event-definition-digest:v1\u0000"
+    internal const val DEFINITION_DIGEST_DOMAIN: String = "levarac:event-definition-digest:v1\u0000"
     private const val OPERATOR_ID_DOMAIN: String = "levarac:operator-id:v1\u0000"
     private const val HASH_BYTES: Int = 32
     private const val ADDRESS_BYTES: Int = 20

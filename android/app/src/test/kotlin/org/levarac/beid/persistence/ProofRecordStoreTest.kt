@@ -1,10 +1,12 @@
 package org.levarac.beid.persistence
 
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -37,6 +39,24 @@ class ProofRecordStoreTest {
         hasSelfProof = hasSelfProof,
         hasBinding = hasBinding,
     )
+
+    @Test
+    fun aFolderSyncFailureStillPublishesEachReplacedRecord() {
+        val file = File(tempFolder.root, "proof-records-v1.json")
+        val store = ProofRecordStore(file)
+        val original = record()
+        withFolderSync({ if (it == file.parentFile) throw IOException("folder not written") }) {
+            assertFailsWith<FolderNotSyncedException> { store.add(original) }
+            assertEquals(listOf(original), store.recordsFlow.value)
+            assertFailsWith<FolderNotSyncedException> { store.updatePeersVerified(original.id, 7) }
+            assertEquals(7, store.recordsFlow.value.single().peersVerified)
+            assertFailsWith<FolderNotSyncedException> {
+                store.updateSignatureState(original.id, hasSelfProof = true, hasBinding = true)
+            }
+            assertTrue(store.recordsFlow.value.single().hasBinding)
+        }
+        assertEquals(ProofRecordStore(file).records, store.recordsFlow.value)
+    }
 
     @Test
     fun addPersistsAndANewInstanceLoadsItBack() {
