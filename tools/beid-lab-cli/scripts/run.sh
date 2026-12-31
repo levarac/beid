@@ -63,6 +63,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$BUILD_ONLY" = "1" ] && [ "$SKIP_BUILD" = "1" ]; then
+  echo "run.sh: --build-only cannot be combined with --skip-build" >&2
+  exit 1
+fi
+
 if [ "$SKIP_BUILD" != "1" ]; then
   # bundle.sh prints the built binary path on stdout and everything else on
   # stderr, so capturing it here keeps the build off our stdout.
