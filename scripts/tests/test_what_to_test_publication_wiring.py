@@ -260,6 +260,10 @@ class EmiTestFlightPathTest(unittest.TestCase):
 
         self.assertIn("set -euo pipefail", text)
         self.assertNotIn("|| true", invocation)
+        self.assertRegex(invocation.strip().replace("\\\n", " "),
+                         r"^python3 scripts/gha/set_testflight_whats_new\.py\s+"
+                         r'--bundle-id "\$BEID_BUNDLE_ID"\s+--export-path "\$EXPORT_PATH"\s+'
+                         r'--repo-root "\$REPO_ROOT"$')
 
     def test_legacy_ios_delivery_has_no_actions_entrypoint(self) -> None:
         self.assertFalse(IOS_WORKFLOW.exists())
