@@ -474,6 +474,7 @@ struct RecordReports {
   let reports: [LinkedReport]
   private let unsentWindowIds: Set<UUID>
   var unsentWindowCount: Int { unsentWindowIds.count }
+  let finalWindowCount: Int
 
   @MainActor
   init?(
@@ -484,12 +485,13 @@ struct RecordReports {
       for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
     ), case .success(let windowIds) = linkStore.windowIds(forProofId: proof.id) else { return nil }
     reports = linked
-    unsentWindowIds = Set(submissionStore.pendingCaptures.compactMap { capture in
-      guard capture.definitionUnavailableCode != nil, windowIds.contains(capture.id),
-            EventGrouping.sameEvent(proof.eventCode, capture.eventCode),
-            submissionStore.record(id: capture.id) == nil else { return nil }
-      return capture.id
-    })
+    let unsent = submissionStore.pendingCaptures.filter { capture in
+      capture.definitionUnavailableCode != nil && windowIds.contains(capture.id) &&
+        EventGrouping.sameEvent(proof.eventCode, capture.eventCode) &&
+        submissionStore.record(id: capture.id) == nil
+    }
+    unsentWindowIds = Set(unsent.map(\.id))
+    finalWindowCount = Set(unsent.filter { $0.definitionIsFinal == true }.map(\.id)).count
   }
 
   static func marker(for sessions: [Self]) -> String? {
@@ -561,7 +563,8 @@ struct RecordSendingLadderPresentation {
 
   init(
     hasSelfProof: Bool, records: [ReportSubmissionRecord]?,
-    unsentWindowCount: Int = 0, signingDidNotComplete: Bool = false, hasSendingPermission: Bool = true
+    unsentWindowCount: Int = 0, finalWindowCount: Int = 0,
+    signingDidNotComplete: Bool = false, hasSendingPermission: Bool = true
   ) {
     if signingDidNotComplete {
       localStatus = String(localized: "Kept on this device. Signing didn't complete.")
@@ -593,11 +596,19 @@ struct RecordSendingLadderPresentation {
     if let stoppedCount = Self.stoppedReportCount(records: records), stoppedCount > 0 {
       statuses.append(Self.stoppedReportDetail(count: stoppedCount, total: Set(records.map(\.id)).count))
     }
-    if unsentWindowCount > 0 {
+    if finalWindowCount > 0 {
       statuses.append(String(
         localized: "record.unsentWindows.detail",
-        defaultValue: "\(unsentWindowCount) intervals can't be sent, because they ended outside the event's time. They are kept on this device.",
+        defaultValue: "\(finalWindowCount) intervals can't be sent, because they ended outside the event's time. They are kept on this device.",
         comment: "Delivery message for saved observation windows that closed outside the event's time."
+      ))
+    }
+    let waitingCount = unsentWindowCount - finalWindowCount
+    if waitingCount > 0 {
+      statuses.append(String(
+        localized: "record.unsentWindows.waiting",
+        defaultValue: "\(waitingCount) intervals are waiting for the event definition.",
+        comment: "Delivery status for intervals that may still be sent once the event definition is available."
       ))
     }
     deliveryStatus = statuses.first
@@ -628,6 +639,7 @@ private struct RecordEvidenceLadder: View {
       hasSelfProof: hasSelfProof,
       records: reports?.map(\.record),
       unsentWindowCount: session?.unsentWindowCount ?? 0,
+      finalWindowCount: session?.finalWindowCount ?? 0,
       signingDidNotComplete: proofStore.proof(withId: proof.id)?.selfProofDiscardedForKeyChange
         ?? proof.selfProofDiscardedForKeyChange,
       hasSendingPermission: sensing.hasReportSendingPermission

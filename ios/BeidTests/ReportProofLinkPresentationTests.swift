@@ -196,10 +196,39 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     )
   }
 
-  func testOnlyWindowOutsideEventTimeReplacesBothEmptyStates() throws {
+  func testRetryableWindowAwaitsTheEventDefinitionEvenWithAnAcceptedReport() throws {
     let stores = makeStores()
     let proof = seedThreeSessions(in: stores.proofs)[0]
     try addWindow(11, to: proof, in: stores)
+
+    let waiting = presentation(for: try sessionReports(for: proof, in: stores))
+    XCTAssertEqual(waiting.deliveryStatus, "1 interval is waiting for the event definition.")
+    XCTAssertTrue(waiting.additionalDeliveryStatuses.isEmpty)
+    XCTAssertFalse(waiting.showsDeliveryPlaceholder)
+    XCTAssertEqual(waiting.receiptPlaceholder, "1 interval not sent")
+
+    var accepted = makeRecord(id: 12, createdAt: 120)
+    accepted.submissionState = .accepted
+    accepted.acceptanceReceiptHex = "ab"
+    try stores.submissions.add(accepted)
+    try stores.links.add(windowId: accepted.id, proofId: proof.id)
+    let partial = presentation(for: try sessionReports(for: proof, in: stores))
+    XCTAssertEqual(partial.rungs.map(\.reached), [true, false, false, false])
+    XCTAssertEqual(partial.deliveryStatus, "1 interval is waiting for the event definition.")
+    XCTAssertTrue(partial.additionalDeliveryStatuses.isEmpty)
+
+    try addWindow(13, to: proof, in: stores)
+    try addWindow(14, to: proof, in: stores, isFinal: true)
+    let mixed = presentation(for: try sessionReports(for: proof, in: stores))
+    XCTAssertEqual(mixed.deliveryStatus, "1 interval can't be sent, because it ended outside the event's time. It is kept on this device.")
+    XCTAssertEqual(mixed.additionalDeliveryStatuses, ["2 intervals are waiting for the event definition."])
+    XCTAssertEqual(mixed.receiptPlaceholder, "3 intervals not sent")
+  }
+
+  func testOnlyWindowOutsideEventTimeReplacesBothEmptyStates() throws {
+    let stores = makeStores()
+    let proof = seedThreeSessions(in: stores.proofs)[0]
+    try addWindow(11, to: proof, in: stores, isFinal: true)
 
     let session = try sessionReports(for: proof, in: stores)
     let ladder = presentation(for: session)
@@ -228,7 +257,7 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     XCTAssertNil(RecordReports.marker(for: [complete]))
     XCTAssertEqual(presentation(for: complete).rungs.map(\.reached), [true, true, true, false])
 
-    try addWindow(15, to: proofs[0], in: stores)
+    try addWindow(15, to: proofs[0], in: stores, isFinal: true)
     let partial = try sessionReports(for: proofs[0], in: stores)
     let ladder = presentation(for: partial)
     XCTAssertEqual(partial.reports, [LinkedReport(ordinal: 1, record: accepted)])
@@ -250,7 +279,7 @@ final class ReportProofLinkPresentationTests: XCTestCase {
       try stores.submissions.add(record)
       try stores.links.add(windowId: record.id, proofId: proof.id)
     }
-    for id in 13...15 { try addWindow(id, to: proof, in: stores) }
+    for id in 13...15 { try addWindow(id, to: proof, in: stores, isFinal: true) }
     let session = try sessionReports(for: proof, in: stores)
     XCTAssertEqual(session.reports.map(\.record), [stopped, waiting])
     let ladder = presentation(for: session, permission: false)
@@ -263,7 +292,8 @@ final class ReportProofLinkPresentationTests: XCTestCase {
   }
 
   private func addWindow(
-    _ id: Int, to proof: Proof, in stores: Stores, event: String? = nil, unavailable: Bool = true
+    _ id: Int, to proof: Proof, in stores: Stores, event: String? = nil, unavailable: Bool = true,
+    isFinal: Bool = false
   ) throws {
     let capture = ReportSubmissionCapture(
       id: uuid(id), eventCode: event ?? eventCode, eventIdHex: nil, enin: id,
@@ -272,7 +302,9 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     )
     try stores.submissions.addPendingCapture(capture)
     if unavailable {
-      try stores.submissions.markCaptureDefinitionUnavailable(id: capture.id, code: "definition_validity_mismatch")
+      try stores.submissions.markCaptureDefinitionUnavailable(
+        id: capture.id, code: "definition_validity_mismatch", isFinal: isFinal
+      )
     }
     try stores.links.add(windowId: capture.id, proofId: proof.id)
   }
@@ -286,7 +318,8 @@ final class ReportProofLinkPresentationTests: XCTestCase {
   private func presentation(for session: RecordReports, permission: Bool = true) -> RecordSendingLadderPresentation {
     RecordSendingLadderPresentation(
       hasSelfProof: true, records: session.reports.map(\.record),
-      unsentWindowCount: session.unsentWindowCount, hasSendingPermission: permission
+      unsentWindowCount: session.unsentWindowCount, finalWindowCount: session.finalWindowCount,
+      hasSendingPermission: permission
     )
   }
 
