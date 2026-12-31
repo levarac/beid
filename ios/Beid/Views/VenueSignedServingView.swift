@@ -338,7 +338,11 @@ struct VenueSignedServingView: View {
       }
       .buttonStyle(.plain)
       .accessibilityIdentifier("venue.showLink")
-      if showsLinkInput { pasteSection }
+      if showsLinkInput {
+        pasteSection
+      } else if let failure = linkFailure {
+        outcome(title: linkFailureTitle(failure), message: message(for: failure))
+      }
       scannerOutcome
     }
   }
