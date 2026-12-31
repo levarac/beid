@@ -64,6 +64,9 @@ public class UnsentWindowLedgerLoadResult internal constructor(
 public class UnsentWindowObservationRecoveryInput internal constructor(
     internal val observations: MutableMap<String, String> = mutableMapOf(),
 ) {
+    /** A window opened by this process before asynchronous recovery acquired the writer lock. */
+    public var liveWindowId: String? = null
+
     public val observationCount: Int
         get() = observations.size
 }
@@ -279,14 +282,22 @@ public fun reconcileUnsentWindowLedgerAfterRelaunch(
     }
     val existingIds = ledger.state.windows.map { it.windowId }.toHashSet()
     val orphanIds = recoveryInput.observations.keys.filter { it !in existingIds }.sorted()
-    if (ledger.state.windows.none { it.closedRevision == null } && orphanIds.isEmpty()) {
+    val liveId = recoveryInput.liveWindowId
+    if (ledger.state.windows.none { it.closedRevision == null && it.windowId != liveId } && orphanIds.isEmpty()) {
         return ledger.unchanged()
     }
+    if (ledger.state.nextWindowSequence > Long.MAX_VALUE - orphanIds.size) {
+        return ledger.failure("ledger_capacity_exceeded")
+    }
+    val nextWindowSequence = ledger.state.nextWindowSequence + orphanIds.size
+    // A single recovery can allocate several sequences. The snapshot revision
+    // must cover the highest one, including sequences of discarded windows.
     val revision = ledger.state.revision.incrementRevisionOrNull()
+        ?.coerceAtLeast(nextWindowSequence - 1L)
         ?: return ledger.failure("ledger_capacity_exceeded")
 
     val matchedWindows = ledger.state.windows.mapNotNull { window ->
-        if (window.closedRevision != null) {
+        if (window.closedRevision != null || window.windowId == liveId) {
             window
         } else {
             recoveryInput.observations[window.windowId]?.let { reference ->
@@ -323,7 +334,7 @@ public fun reconcileUnsentWindowLedgerAfterRelaunch(
     return ledger.persistenceRequired(
         ledger.state.copy(
             revision = revision,
-            nextWindowSequence = ledger.state.nextWindowSequence + synthesizedWindows.size,
+            nextWindowSequence = nextWindowSequence,
             windows = mergedWindows,
         ),
     )
@@ -946,13 +957,14 @@ private fun UnsentWindowLedger.reconciledSnapshotFits(
     var encodedSize = encodeUnsentWindowLedgerSnapshot(this).length.toLong()
     encodedSize += revision.toString().length - state.revision.toString().length
     val resultingWindowCount = state.windows.count { window ->
-        window.closedRevision != null || recoveryInput.observations.containsKey(window.windowId)
+        window.closedRevision != null || window.windowId == recoveryInput.liveWindowId ||
+            recoveryInput.observations.containsKey(window.windowId)
     } + orphanIds.size
     encodedSize +=
         resultingWindowCount.toString().length - state.windows.size.toString().length
     val closedRevisionLength = revision.toString().length.toLong()
     state.windows.forEach { window ->
-        if (window.closedRevision != null) {
+        if (window.closedRevision != null || window.windowId == recoveryInput.liveWindowId) {
             return@forEach
         }
         val recoveredReference = recoveryInput.observations[window.windowId]

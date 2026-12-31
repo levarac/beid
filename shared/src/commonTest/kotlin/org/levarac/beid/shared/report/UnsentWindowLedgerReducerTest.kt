@@ -645,6 +645,75 @@ class UnsentWindowLedgerReducerTest {
     }
 
     @Test
+    fun recoveredWindowsRoundTripFromAnEmptyLedger() {
+        val empty = assertNotNull(createUnsentWindowLedger("000102030405060708090a0b0c0d0e0f").ledger)
+        checkRecoveryRoundTrips(empty)
+    }
+
+    @Test
+    fun recoveredWindowsRoundTripWithoutResendingAnAcceptedWindow() {
+        val sent = createDurableSubmission("sent")
+        val accepted = recordUnsentWindowSubmissionAcceptance(sent.ledger, sent.submission.submissionKey, "receipt")
+        val restored = decodeUnsentWindowLedgerSnapshot(assertNotNull(accepted.snapshotText))
+        checkRecoveryRoundTrips(assertNotNull(restored.ledger))
+    }
+
+    private fun checkRecoveryRoundTrips(initial: UnsentWindowLedger) {
+        for (count in listOf(1, 2, 6)) {
+            val input = createUnsentWindowObservationRecoveryInput()
+            for (window in initial.state.windows) {
+                val reference = assertNotNull(window.observationReference)
+                assertTrue(addPersistedUnsentWindowObservationForRecovery(input, window.windowId, reference))
+            }
+            val ids = (1..count).map { "new-$it" }
+            for (id in ids) {
+                assertTrue(addPersistedUnsentWindowObservationForRecovery(input, id, "ref-$id"))
+            }
+
+            val recovered = reconcileUnsentWindowLedgerAfterRelaunch(initial, input)
+            assertTrue(recovered.isSuccess)
+            val encoded = encodeUnsentWindowLedgerSnapshot(recovered.ledger)
+            assertEquals(encoded, recovered.snapshotText)
+            val decoded = decodeUnsentWindowLedgerSnapshot(encoded)
+            assertTrue(decoded.isSuccess, "$count new windows: ${decoded.errorCode}")
+            val restored = assertNotNull(decoded.ledger)
+            assertEquals(recovered.ledger.state.copy(durableRevision = recovered.persistenceRevision), restored.state)
+            assertEquals(encoded, encodeUnsentWindowLedgerSnapshot(restored))
+
+            val again = reconcileUnsentWindowLedgerAfterRelaunch(restored, input)
+            assertTrue(again.isSuccess)
+            assertFalse(again.changed)
+            assertNull(again.snapshotText)
+            assertEquals(restored.state, again.ledger.state)
+
+            val prepared = prepareNextUnsentWindowSubmission(again.ledger, 10, 0L)
+            val persisted = confirmUnsentWindowLedgerPersistence(prepared.ledger, prepared.persistenceRevision)
+            val submission = assertNotNull(persisted.submission)
+            assertEquals(ids, submission.windowIds)
+            assertEquals(ids.map { "ref-$it" }, submission.observationReferences)
+        }
+    }
+
+    @Test
+    fun recoveryRefusesToWrapWindowSequences() {
+        val initial = UnsentWindowLedger(
+            LedgerState(
+                ledgerInstanceIdHex = "000102030405060708090a0b0c0d0e0f",
+                revision = Long.MAX_VALUE - 2L,
+                nextWindowSequence = Long.MAX_VALUE - 1L,
+            ),
+        )
+        val input = createUnsentWindowObservationRecoveryInput()
+        assertTrue(addPersistedUnsentWindowObservationForRecovery(input, "a", "ref-a"))
+        assertTrue(addPersistedUnsentWindowObservationForRecovery(input, "b", "ref-b"))
+        val result = reconcileUnsentWindowLedgerAfterRelaunch(initial, input)
+        assertFalse(result.isSuccess)
+        assertEquals("ledger_capacity_exceeded", result.errorCode)
+        assertNull(result.snapshotText)
+        assertEquals(initial.state, result.ledger.state)
+    }
+
+    @Test
     fun multipleOrphansGetDeterministicOrderingAndReconciliationIsIdempotent() {
         var ledger = assertNotNull(
             createUnsentWindowLedger(
