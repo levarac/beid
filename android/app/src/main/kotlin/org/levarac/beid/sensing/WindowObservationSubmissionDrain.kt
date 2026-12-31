@@ -19,6 +19,7 @@ import org.levarac.parallax.submission.failedSubmissionDisposition
 import org.levarac.parallax.submission.restoreStoredObservation
 import org.levarac.parallax.submission.storedObservationDefinition
 import org.levarac.parallax.submission.submissionEstablishesSendTime
+import org.levarac.parallax.submission.submissionRetryDelaySeconds
 
 /** Preserves whether a registry lookup produced usable evidence, failed transiently, or failed closed. */
 internal sealed interface SubmissionConfigurationResolution {
@@ -335,7 +336,13 @@ internal class WindowObservationSubmissionDrain(
         val storedBytes = try {
             accumulator.loadStoredObservationBytes(windowId, digestHex)
         } catch (_: IOException) {
-            waitAndContinue(submission.submissionKey)
+            // Keep the first 30 s wait. The shared curve starts at 2 s, so its
+            // sixth step (32–64 s) is the first wholly beyond that wait.
+            val delay = if (submission.attempt == 1) RETRY_BACKOFF_MILLIS else {
+                val step = submission.attempt.coerceAtMost(5) + 4
+                (submissionRetryDelaySeconds(step, kotlin.random.Random.nextDouble()) * 1_000).toLong()
+            }
+            waitAndContinue(submission.submissionKey, delay)
             return null
         }
         if (storedBytes == null) {
@@ -487,10 +494,10 @@ internal class WindowObservationSubmissionDrain(
      * on. The waiting report holds back only later reports of its own operator
      * (beid#1118).
      */
-    private fun waitAndContinue(submissionKey: String) {
+    private fun waitAndContinue(submissionKey: String, delayMillis: Long = RETRY_BACKOFF_MILLIS) {
         accumulator.completeSubmissionRetryable(
             submissionKey,
-            retryNotBeforeEpochMilliseconds = nowEpochMilliseconds() + RETRY_BACKOFF_MILLIS,
+            retryNotBeforeEpochMilliseconds = nowEpochMilliseconds() + delayMillis,
         )
         drain()
     }

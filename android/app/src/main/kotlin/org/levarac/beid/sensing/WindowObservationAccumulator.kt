@@ -1317,8 +1317,11 @@ internal class WindowObservationAccumulator(
     internal fun hasEarlierReports(): Boolean =
         hasHeldUnsentWindows(ledger, submissionOperatorInput(submissionRecordStore.records, holdsEarlierWindows = true))
 
+    // A local read failure says nothing about the availability of the operator.
+    private val unreadableWindows = mutableSetOf<String>()
+
     private fun operatorInput() =
-        submissionOperatorInput(submissionRecordStore.records, holdsEarlierWindows = !mayStartEarlierWindows())
+        submissionOperatorInput(submissionRecordStore.records, !mayStartEarlierWindows(), unreadableWindows)
 
     /** Whether the ledger could not take the last result or the start of the next report, so that a later try is needed. */
     @Synchronized
@@ -1358,8 +1361,14 @@ internal class WindowObservationAccumulator(
     /** Loads the exact durable bytes an already-selected submission must send — never re-signed, never re-derived. */
     internal fun loadStoredObservationBytes(windowId: String, expectedDigestHex: String): ByteArray? {
         val file = observationDirectory.resolve("$windowId--$expectedDigestHex.cose")
-        if (!file.exists()) return null
-        return file.readBytes()
+        val bytes = try {
+            if (file.exists()) file.readBytes() else null
+        } catch (error: IOException) {
+            synchronized(this) { unreadableWindows.add(windowId) }
+            throw error
+        }
+        synchronized(this) { unreadableWindows.remove(windowId) }
+        return bytes
     }
 
     private fun persistObservation(windowIdHex: String, digest: String, bytes: ByteArray) = artifactSerialization.serialized {
