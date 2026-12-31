@@ -164,6 +164,26 @@ final class UnsentWindowLedgerStoreTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(try recovery.store.load()).persistenceRevision, 1)
   }
 
+  func testSameRevisionComparisonPropagatesReadErrors() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    var reads = 0
+    let store = try UnsentWindowLedgerStore(fileURL: url, readData: { file in
+      reads += 1
+      if reads == 2 { throw CocoaError(.fileReadNoPermission) }
+      return try Data(contentsOf: file)
+    })
+    let ledger = try XCTUnwrap(BeidSharedKit.report.createUnsentWindowLedger(
+      ledgerInstanceIdHex: "000102030405060708090a0b0c0d0e0f"
+    ).ledger)
+    let opened = BeidSharedKit.report.openUnsentWindow(ledger: ledger, windowId: "window-1")
+    XCTAssertEqual(try store.persist(opened), 1)
+    XCTAssertThrowsError(try store.persist(opened)) { error in
+      XCTAssertEqual((error as? CocoaError)?.code, .fileReadNoPermission)
+    }
+    XCTAssertEqual(try store.persist(opened), 1)
+  }
+
   func testPersistSynchronizesStagedFileBeforeAtomicSwap() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("beid-ledger-fsync-\(UUID().uuidString)", isDirectory: true)
