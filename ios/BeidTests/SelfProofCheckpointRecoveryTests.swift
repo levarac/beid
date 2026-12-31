@@ -690,17 +690,21 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     }
     hear(1)
     let id = try XCTUnwrap(live.currentProofID)
+    hear(2)
     let first = try Data(contentsOf: input)
-    for _ in 0..<50 { hear(2) }
+    let saved = try XCTUnwrap(SelfProofCheckpointStore(fileURL: input).checkpoint?.aggregateSnapshot)
+    let restored = BeidSharedKit.aggregation.decodeSessionAggregateSnapshot(encoded: saved)
+    XCTAssertEqual(restored.aggregate?.deviceCount, 2)
+    for _ in 0..<50 { hear(3) }
     XCTAssertEqual(try Data(contentsOf: input), first)
     scheduler.advance(by: 1)
     XCTAssertNotEqual(try Data(contentsOf: input), first)
-    hear(3)
+    hear(4)
     live.checkpointOpenWindowForBackgrounding()
     let recovered = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
                                        checkpointURL: input)
     let summary = try XCTUnwrap(recovered.sessionAggregateSnapshot(forProofId: id))
-    XCTAssertEqual(Int(summary.deviceCount), 3)
+    XCTAssertEqual(Int(summary.deviceCount), 4)
     XCTAssertEqual(Int(summary.windowCount), 1)
     scheduler.advance(by: 1)
     XCTAssertNil(SelfProofCheckpointStore(fileURL: input).checkpoint)

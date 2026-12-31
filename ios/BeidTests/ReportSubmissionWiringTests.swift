@@ -886,8 +886,9 @@ final class WindowDefinitionTests: XCTestCase {
     var live: SensingCoordinator? = openWindow(phone)
     let id = try XCTUnwrap(live?.currentWindowIdForTesting)
     hear(2, on: try XCTUnwrap(live))
-    phone.time.advance(1)
     hear(3, on: try XCTUnwrap(live))
+    phone.time.advance(1)
+    hear(4, on: try XCTUnwrap(live))
     live = nil
     try phone.restart()
     phone.runtime.submitPending()
@@ -898,7 +899,10 @@ final class WindowDefinitionTests: XCTestCase {
     let capture = try XCTUnwrap(phone.store.pendingCaptures.first)
     XCTAssertEqual(capture.id, id)
     XCTAssertEqual(capture.finalizedAt, 1_800_000_330)
-    XCTAssertEqual(capture.peerRpids, ["0100000000000000000000000000000001", "0100000000000000000000000000000002"])
+    XCTAssertEqual(capture.peerRpids, [
+      "0100000000000000000000000000000001", "0100000000000000000000000000000002",
+      "0100000000000000000000000000000003"
+    ])
     try phone.restart()
     phone.runtime.submitPending()
     XCTAssertEqual(phone.store.pendingCaptures.map(\.id), [id])
