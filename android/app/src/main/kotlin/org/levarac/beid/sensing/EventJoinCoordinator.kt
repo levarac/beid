@@ -3,6 +3,9 @@ package org.levarac.beid.sensing
 import android.app.Activity
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -159,7 +162,7 @@ class EventJoinCoordinator internal constructor(
     ledgerFilesDir: File? = null,
     sessionAggregateSnapshotStore: SessionAggregateSnapshotStore? = null,
     injectedWindowAccumulator: WindowObservationAccumulator? = null,
-    windowObservationRuntimeOwner: WindowObservationRuntimeOwner? = null,
+    private val windowObservationRuntimeOwner: WindowObservationRuntimeOwner? = null,
     /**
      * Discovery's registry seam, injected only by tests. Production derives it
      * from [registryClient]; a test needs it because reaching
@@ -177,7 +180,7 @@ class EventJoinCoordinator internal constructor(
     initialBluetoothPermissionState: BluetoothPermissionState = BluetoothPermissionState.NotDetermined,
     /** Re-reads the runtime permission for [refreshBluetoothPermissionState]; null keeps the cached answer. */
     private val readBluetoothPermissionState: (() -> BluetoothPermissionState)? = null,
-    checkpointDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val checkpointDispatcher: CoroutineDispatcher = Dispatchers.IO,
     checkpointPersistence: ((SessionCheckpoint) -> Unit)? = null,
     private val checkpointRuntimeOwner: SessionCheckpointRuntimeOwner = ProcessSessionCheckpointRuntimeOwner,
     private val eventConfirmThreshold: Int = BeidConfig.eventConfirmThreshold,
@@ -420,19 +423,31 @@ class EventJoinCoordinator internal constructor(
      * anything. Cleared, never reused, so a late answer can only be discarded.
      */
     private var joinVerificationOwner: Any? = null
-    private val windowObservationRuntime = if (injectedWindowAccumulator == null && ledgerFilesDir != null) {
-        (windowObservationRuntimeOwner ?: WindowObservationRuntimeOwner()).acquire(
-            filesDir = ledgerFilesDir,
-            cryptography = sensingCryptography,
-            nowEpochSeconds = { nowEpochMillis() / 1_000.0 },
-            eventJoinRegistry = eventJoinRegistry,
-        )
-    } else {
-        null
+    private var windowObservationRuntime by mutableStateOf<WindowObservationRuntime?>(null)
+    override val reportSending: ReportSending? get() = windowObservationRuntime?.reportSending
+    private var windowAccumulator = injectedWindowAccumulator
+    private var pendingWindowDirectory = ledgerFilesDir?.takeIf { injectedWindowAccumulator == null }
+
+    private fun openWindowStorage() {
+        val directory = pendingWindowDirectory ?: return
+        val runtime = try {
+            (windowObservationRuntimeOwner ?: WindowObservationRuntimeOwner()).acquire(
+                filesDir = directory,
+                cryptography = sensingCryptography,
+                nowEpochSeconds = { nowEpochMillis() / 1_000.0 },
+                eventJoinRegistry = eventJoinRegistry,
+            )
+        } catch (error: IOException) {
+            // Never replace an unreadable ledger with an empty one.
+            logWindowRecoveryFailure(error)
+            return
+        }
+        pendingWindowDirectory = null
+        windowAccumulator = runtime.accumulator
+        windowObservationRuntime = runtime
+        runtime.reportSending.follow(state)
+        runtime.startRecovery(coroutineScope, checkpointDispatcher)
     }
-    override val reportSending: ReportSending? =
-        windowObservationRuntime?.reportSending?.also { it.follow(state) }
-    private val windowAccumulator = injectedWindowAccumulator ?: windowObservationRuntime?.accumulator
 
     /**
      * Set the instant this session's [ScanPhase] first confirms into
@@ -576,15 +591,7 @@ class EventJoinCoordinator internal constructor(
         // disk every time, so a constructor that signs turns one unusable
         // window into an app that never starts. Off the main thread and
         // outside construction, the same refusal costs one window.
-        windowObservationRuntime?.let { runtime ->
-            coroutineScope.launch(Dispatchers.IO) {
-                try {
-                    runtime.recoverAfterRelaunch()
-                } catch (error: Exception) {
-                    logWindowRecoveryFailure(error)
-                }
-            }
-        }
+        openWindowStorage()
     }
 
     /**
@@ -632,6 +639,12 @@ class EventJoinCoordinator internal constructor(
         republishRelayGateState(joinedEventIdHex = null)
     }
 
+    override fun withdrawJoinLookup() {
+        if (disposed || _state.value != EventJoinUiState.VerifyingRegistry) return
+        joinVerificationOwner = null
+        endSession(EventJoinUiState.Idle)
+    }
+
     /**
      * Manual event-code join. Asks for permission first and only then reads
      * the registry, because a device that may not scan or advertise cannot
@@ -645,7 +658,8 @@ class EventJoinCoordinator internal constructor(
      * at [EventJoinUiState.JoinFailed] with no join, no key use and no sensing.
      */
     override fun joinEvent(code: String) {
-        if (!canBeginJoin()) return
+        if (!canBeginJoin(replaceLookup = true)) return
+        joinVerificationOwner = null
         leaveRestForJoin()
         engine.requestPermissions { result ->
             if (disposed || scanPhase != ScanPhase.Idle || _state.value != EventJoinUiState.RequestingPermission) {
@@ -675,11 +689,11 @@ class EventJoinCoordinator internal constructor(
         reportSending?.sessionEnded()
     }
 
-    private fun canBeginJoin(): Boolean =
+    private fun canBeginJoin(replaceLookup: Boolean = false): Boolean =
         !disposed &&
             scanPhase == ScanPhase.Idle &&
             _state.value !is EventJoinUiState.RequestingPermission &&
-            _state.value !is EventJoinUiState.VerifyingRegistry &&
+            (replaceLookup || _state.value !is EventJoinUiState.VerifyingRegistry) &&
             _state.value !is EventJoinUiState.Sensing
 
     /**
@@ -941,10 +955,8 @@ class EventJoinCoordinator internal constructor(
             context.eventIdHex, context.definitionValidFromEpochSeconds, context.definitionValidUntilEpochSeconds,
         ).extending(context.eventIdHex, context.definitionValidFromEpochSeconds,
             recordingUntil ?: context.definitionValidUntilEpochSeconds)
-        admission = Admission(period, nowEpochMillis())
-        windowObservationRuntime?.beginEvent(context.joinCode)
-        engine.joinAndStart(context)
-        windowObservationRuntime?.updateContext(
+        admission = Admission(
+            period, nowEpochMillis(),
             WindowObservationContext(
                 eventCode = context.joinCode,
                 eventIdHex = context.eventIdHex,
@@ -957,6 +969,8 @@ class EventJoinCoordinator internal constructor(
                 },
             ),
         )
+        openSessionWindows()
+        engine.joinAndStart(context)
         discoveryOnlyScanOwned = false
         startParticipantRelay()
         republishRelayGateState(joinedEventIdHex = context.eventIdHex)
@@ -970,7 +984,23 @@ class EventJoinCoordinator internal constructor(
         reconcileRecordingPeriod(onResume = false)
     }
 
-    private class Admission(var period: RecordingPeriod, joinedAt: Long) {
+    private fun withWindowAccumulator(action: WindowObservationAccumulator.() -> Unit) {
+        val accumulator = windowAccumulator ?: return
+        windowObservationRuntime?.afterRecovery { accumulator.action() } ?: accumulator.action()
+    }
+
+    private fun openSessionWindows() {
+        openWindowStorage()
+        val context = admission?.windowContext ?: return
+        val runtime = windowObservationRuntime ?: return
+        runtime.afterRecovery {
+            runtime.beginEvent(context.eventCode)
+            runtime.updateContext(context)
+        }
+    }
+
+    private class Admission(var period: RecordingPeriod, joinedAt: Long, val windowContext: WindowObservationContext) {
+        var lastWindowAttempt: Long? = null
         var nextRead = period.nextReadAfterJoin(joinedAt)
         var stopped = false
         /** A Stop that finds the period over leaves the close to the expiry job, which then answers it. */
@@ -1240,14 +1270,20 @@ class EventJoinCoordinator internal constructor(
         if (checkpointChanged) {
             sessionCheckpointWriter?.let { writer -> currentSessionCheckpoint()?.let(writer::schedule) }
         }
-        windowAccumulator?.observe(
-            enin = enin,
-            rpid = rpid,
-            reporterRpid = reporterRpid,
-            recording = scanPhase is ScanPhase.Recording,
-            eventCode = engine.getCurrentEventCode(),
-            proofId = activeProofId,
-        )
+        if (pendingWindowDirectory != null) {
+            admission?.let { session ->
+                if (session.lastWindowAttempt != enin) {
+                    session.lastWindowAttempt = enin
+                    openSessionWindows()
+                }
+            }
+        }
+        val recording = scanPhase is ScanPhase.Recording
+        val eventCode = engine.getCurrentEventCode()
+        val proofId = activeProofId
+        withWindowAccumulator {
+            observe(enin, rpid, reporterRpid, recording, eventCode, proofId)
+        }
         _state.value = EventJoinUiState.Sensing(scanPhase)
     }
 
@@ -1358,7 +1394,7 @@ class EventJoinCoordinator internal constructor(
         // Dropping its owner is what stops its answer from joining an event
         // the user has already walked away from.
         joinVerificationOwner = null
-        windowAccumulator?.close()
+        withWindowAccumulator { close() }
         finalizeSelfProofIfNeeded()
         engine.leaveEvent()
         stopParticipantRelay()
@@ -1546,6 +1582,7 @@ class EventJoinCoordinator internal constructor(
                             lastDetectionMillis = checkpoint.lastDetectionMillis))
                     } else {
                         it.updateSignatureState(proofId, true, binding != null,
+                            minimumPeersVerified = checkpoint.aggregate.deviceCount,
                             eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex,
                             firstDetectionMillis = checkpoint.firstDetectionMillis,
                             lastDetectionMillis = checkpoint.lastDetectionMillis)
@@ -1830,7 +1867,8 @@ class EventJoinCoordinator internal constructor(
         sessionCheckpointWriter?.reconcile {
             if (!disposed) reconcileSessionCheckpoints()
         }
-        windowObservationRuntime?.drainPendingSubmissions()
+        if (pendingWindowDirectory != null) openSessionWindows()
+        windowObservationRuntime?.let { runtime -> runtime.afterRecovery { runtime.drainPendingSubmissions() } }
     }
 
     /**

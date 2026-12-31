@@ -5,6 +5,8 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.levarac.barnard.BarnardB005EnvelopeV2
@@ -111,6 +113,16 @@ internal class SharedVenuePackImporter(
 
     /** Asks the registry each time, because an event can be replaced after its pack was downloaded. */
     private suspend fun check(bundleBytes: ByteArray, handoff: VenueHandoff): VenueImportOutcome {
+        // A lease can end during verification or while the caller is waiting to resume.
+        // Check once more against the new period, without downloading the bundle again.
+        repeat(2) {
+            val result = withContext(Dispatchers.Default) { verify(bundleBytes, handoff) }
+            if (result !is VenueImportOutcome.Ready || result.pack.coversSecond(nowSeconds())) return result
+        }
+        return VenueImportOutcome.NotReady("noCurrentEnvelope")
+    }
+
+    private suspend fun verify(bundleBytes: ByteArray, handoff: VenueHandoff): VenueImportOutcome {
         val bundle = decodeVenueBundle(bundleBytes)
             ?: return VerificationFailed(VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS)
         venueBundlePreflightFailureCode(bundle, handoff)?.let { return identityFailure(it) }
@@ -140,7 +152,9 @@ internal class SharedVenuePackImporter(
         )
         // Import is clock-free: even future envelopes must verify at their own start.
         // Never use a current lease as evidence of complete signed schedule coverage.
+        val context = currentCoroutineContext()
         val importScheduling = List(bundle.envelopeCount) { index ->
+            context.ensureActive()
             val container = bundle.envelopeAt(index)?.let { BarnardB005EnvelopeV2.encodeContainer(0, it) }
             val hint = container?.let(BarnardB005EnvelopeV2::schedulingFields)
             val verified = if (container != null && hint != null && hint.eninSeconds > 0) {
@@ -164,6 +178,7 @@ internal class SharedVenuePackImporter(
         val candidates = ArrayList<VenueVerifiedScheduling?>(bundle.envelopeCount)
         val servable = HashMap<Int, Servable>()
         repeat(bundle.envelopeCount) { index ->
+            context.ensureActive()
             val signed = bundle.envelopeAt(index)
             val container = signed?.let { BarnardB005EnvelopeV2.encodeContainer(0, it) }
             val hint = container?.let(BarnardB005EnvelopeV2::schedulingFields)

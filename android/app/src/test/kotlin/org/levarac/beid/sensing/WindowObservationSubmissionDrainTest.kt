@@ -42,6 +42,38 @@ import org.levarac.parallax.submission.createSubmissionOperatorConfiguration
  */
 class WindowObservationSubmissionDrainTest {
     @Test
+    fun unreadableObservationRetriesWithTheOriginalBytes() {
+        val directory = Files.createTempDirectory("drain-read").toFile()
+        val server = newStubOperatorServer()
+        val endpoint = server.start()
+        try {
+            var now = NOW_EPOCH_MILLIS
+            val scheduler = RecordingRetryScheduler()
+            val (accumulator, drain) = buildSystem(
+                directory, vectorCryptography(), resolvedConfiguration(endpoint),
+                retryScheduler = scheduler,
+                nowEpochMilliseconds = { now },
+            )
+            closeOneWindow(accumulator)
+            val file = observationFile(directory, WINDOW_ID)
+            val bytes = file.readBytes()
+            check(file.delete() && file.mkdir())
+            drain.drain()
+            assertEquals(0, server.postCount)
+            assertEquals(RETRY_BACKOFF_MILLIS, scheduler.delayMillis)
+
+            check(file.delete())
+            file.writeBytes(bytes)
+            now += RETRY_BACKOFF_MILLIS
+            scheduler.task.invoke()
+            waitUntil { server.postCount == 1 }
+            assertContentEquals(bytes, server.postBodies.single())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun retryableFailureSchedulesDrainWhenNoNewObservationArrives() {
         val directory = Files.createTempDirectory("drain-retry-schedule").toFile()
         val server = newStubOperatorServer()

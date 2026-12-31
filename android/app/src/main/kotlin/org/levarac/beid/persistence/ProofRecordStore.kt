@@ -98,12 +98,14 @@ class ProofRecordStore(internal val file: File) {
         eventIdHex: String? = null,
         firstDetectionMillis: Long? = null,
         lastDetectionMillis: Long? = null,
+        minimumPeersVerified: Int? = null,
     ) = mutate {
         store.updateRecord(
             predicate = { it.id == id },
             // Recover missing verified metadata in the same durable replacement.
             // Existing identity survives checkpoints that predate these fields.
             transform = { it.copy(hasSelfProof = hasSelfProof, hasBinding = hasBinding,
+                peersVerified = maxOf(it.peersVerified, minimumPeersVerified ?: it.peersVerified),
                 eventName = it.eventName ?: eventName, eventIdHex = it.eventIdHex ?: eventIdHex,
                 firstDetectionMillis = firstDetectionMillis ?: it.firstDetectionMillis,
                 lastDetectionMillis = lastDetectionMillis ?: it.lastDetectionMillis) },

@@ -247,6 +247,9 @@ interface EventJoinSession {
      */
     fun stopNearbyEventDiscovery()
 
+    /** Withdraw only an outstanding registry lookup, without publishing a stop result. */
+    fun withdrawJoinLookup() {}
+
     fun joinEvent(code: String)
 
     /**

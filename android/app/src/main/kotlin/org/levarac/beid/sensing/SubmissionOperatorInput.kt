@@ -45,6 +45,7 @@ import org.levarac.beid.shared.report.holdUnsentWindowsByDefault
 internal fun submissionOperatorInput(
     records: List<SubmissionRecord>,
     holdsEarlierWindows: Boolean,
+    unreadableWindows: Set<String> = emptySet(),
 ): UnsentWindowOperatorInput {
     val unfinished = records.filter { it.acceptanceReceiptHex == null && it.terminalErrorCode == null }
     val definitionsToLookUp = unfinished.filter { it.submissionEndpoint == null }.map { it.definition }.toSet()
@@ -60,7 +61,8 @@ internal fun submissionOperatorInput(
     unfinished.forEach { record ->
         val key = originsByEndpoint[record.submissionEndpoint ?: endpointsByDefinition[record.definition]]
             ?: "definition:${record.eventIdHex}:${record.eventDefinitionDigestHex}"
-        addUnsentWindowOperator(input, record.windowId, key)
+        val queue = if (record.windowId in unreadableWindows) "unreadable:${record.windowId}" else key
+        addUnsentWindowOperator(input, record.windowId, queue)
     }
     if (holdsEarlierWindows) {
         holdUnsentWindowsByDefault(input)

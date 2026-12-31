@@ -30,6 +30,26 @@ private const val UNREADABLE_CHECKPOINT = """{"schemaVersion":99,"records":[]}""
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorSessionCheckpointTest {
     @Test
+    fun recoveryRaisesAnIncompleteDeviceCountWithoutReducingANewerCount() = runTest {
+        for ((saved, expected) in listOf(1 to 3, 4 to 4)) {
+            val directory = Files.createTempDirectory("checkpoint-devices").toFile()
+            val first = recording(directory)
+            runCurrent()
+            val file = ProofRecordStore.defaultFile(directory)
+            val id = assertNotNull(first.currentProofId)
+            ProcessSessionCheckpointRuntimeOwner.proofRecordStore(file).updatePeersVerified(id, saved)
+            assertEquals(saved, ProofRecordStore(file).records.single().peersVerified)
+            simulateCheckpointProcessDeath(directory)
+
+            coordinator(directory).drainPendingSubmissionsOnForeground()
+            runCurrent()
+
+            assertEquals(expected, ProofRecordStore(file).records.single().peersVerified)
+            assertTrue(SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory)).proofIds().isEmpty())
+        }
+    }
+
+    @Test
     fun recordingCheckpointRecoversTheSameRecordAndFinalizesOnlyOnce() = runTest {
         val directory = Files.createTempDirectory("session-checkpoint").toFile()
         val engine = FakeEventJoinEngine()
