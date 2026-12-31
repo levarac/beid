@@ -266,7 +266,8 @@ final class SensingCoordinator: ObservableObject {
   @Published var windowSaveFailed = false
 
   func retryWindowSaves() {
-    reportSubmissionRuntime?.retryWindowSaves()
+    // Let SwiftUI dismiss the current alert before a failed retry presents it again.
+    Task { @MainActor [weak self] in self?.reportSubmissionRuntime?.retryWindowSaves() }
   }
   private var firstUploadNoticeDeferredForSession = false
   var canConfigureReportSending: Bool { reportSubmissionRuntime != nil }

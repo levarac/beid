@@ -717,6 +717,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       saveTimers.removeValue(forKey: capture.id)?.cancel()
       _ = saveCapture(capture)
     }
+    if !unsaved.isEmpty { onWindowSaveFailure?(true) }
     submitPending()
   }
 

@@ -1035,6 +1035,24 @@ final class WindowDefinitionTests: XCTestCase {
   }
 
   #if DEBUG
+  func testManualRetryRestoresTheSaveAlertOnlyWhileTheWriteStillFails() async throws {
+    let phone = try DefinitionPhone(for: self)
+    let coordinator = makeIsolatedSensingCoordinator(for: self, reportSubmissionRuntime: phone.runtime)
+    phone.store.beforeWriteForTesting = { throw CocoaError(.fileWriteOutOfSpace) }
+    let id = phone.closeWindow(at: windowStart + 10)
+    XCTAssertTrue(coordinator.windowSaveFailed)
+    coordinator.retryWindowSaves()
+    coordinator.windowSaveFailed = false // SwiftUI dismisses the button's alert.
+    let shownAgain = try await SubmissionTestWait.until { coordinator.windowSaveFailed }
+    XCTAssertTrue(shownAgain)
+    phone.store.beforeWriteForTesting = nil
+    coordinator.retryWindowSaves()
+    coordinator.windowSaveFailed = false
+    let saved = try await SubmissionTestWait.until { phone.store.pendingCaptures.contains { $0.id == id } }
+    XCTAssertTrue(saved)
+    XCTAssertFalse(coordinator.windowSaveFailed)
+  }
+
   func testFullDiskRetainsTheFirstCloseEvenIfTheWindowClosesAgain() throws {
     let phone = try DefinitionPhone(for: self)
     let coordinator = makeIsolatedSensingCoordinator(for: self, reportSubmissionRuntime: phone.runtime)
