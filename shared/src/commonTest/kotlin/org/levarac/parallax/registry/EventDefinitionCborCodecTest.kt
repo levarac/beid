@@ -717,7 +717,8 @@ class EventDefinitionCborCodecTest {
             extraLabel = 17L,
         )
 
-        assertFailsWith<DefinitionDecodeException> { verifyRawClaimDefinition(vector, signed) }
+        val error = assertFailsWith<DefinitionDecodeException> { verifyRawClaimDefinition(vector, signed) }
+        assertEquals(DefinitionDecodeError.MALFORMED, error.reason)
     }
 
     @Test
