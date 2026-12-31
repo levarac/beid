@@ -156,10 +156,10 @@ that every iOS animation or artwork component is shared.
 ## Event participation and recording
 
 While listening, `NowContent` shows a small control for entering an event code.
-After 30 seconds without a nearby event, code entry becomes the primary action.
-When an event is nearby, Now hides manual code entry and shows a Join button
-on each event card. Starting a session opens Sensing details. Now and Sensing
-details share the `EventJoinViewModel` owned by `HomeRoute`.
+After 30 seconds without an event you can join, code entry becomes the primary
+action. Each nearby event card has a Join button. Now hides manual code entry
+when at least one of those buttons is enabled. Starting a session opens Sensing
+details. Now and Sensing details share the `EventJoinViewModel` owned by `HomeRoute`.
 
 Before starting a participant session, `EventJoinCoordinator` obtains a
 `RegistryVerifiedJoinContext` from the selected nearby candidate or the
