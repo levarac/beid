@@ -1108,6 +1108,7 @@ struct RecordsOpening {
   }
 
   private var choice = Choice.app
+  private var listIsVisible = false
   private var rejoin: (task: Task<Void, Never>, onCancel: () -> Void)?
 
   var isLeftToApp: Bool { choice == .app }
@@ -1152,10 +1153,17 @@ struct RecordsOpening {
     choice = .closedByPerson
   }
 
-  // Only a transition within compact width represents Back. In regular
-  // width the preferred compact column is just a hint for the next resize.
+  // Popping an inner page can change the preferred column while the event
+  // still covers the list. Back needs both signals, in either order.
+  mutating func listAppeared(compactColumn: NavigationSplitViewColumn?) {
+    listIsVisible = true
+    if compactColumn == .sidebar { cancelRejoin() }
+  }
+
+  mutating func listDisappeared() { listIsVisible = false }
+
   mutating func compactColumnChanged(from old: NavigationSplitViewColumn?, to new: NavigationSplitViewColumn?) {
-    if old == .detail && new == .sidebar { cancelRejoin() }
+    if listIsVisible && old == .detail && new == .sidebar { cancelRejoin() }
   }
 
   /// Leaving the tab ends a close. An opened record stays, unless the person
@@ -1240,6 +1248,8 @@ private struct RecordsHomeView: View {
     let openItem = self.openItem
     NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
       records(openItem)
+        .onAppear { opening.listAppeared(compactColumn: horizontalSizeClass == .compact ? compactColumn : nil) }
+        .onDisappear { opening.listDisappeared() }
     } detail: {
       // The stack owns its inner links for this item. Width and grouping
       // changes keep the identity of an item the person opened; another root
