@@ -11,6 +11,7 @@ import org.levarac.beid.shared.event.EventJoinFailureReason
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -22,13 +23,6 @@ import kotlin.test.assertTrue
  * `joinEventStartsNeitherJoinNorSensingWhenTheRegistryLookupFails` → iOS `testStartSensingStartsNeitherJoinNorSensingWhenTheRegistryReadFails`.
  * `joinEventStartsNeitherJoinNorSensingWhileTheRegistryLookupIsPending` → iOS `testStartSensingStartsNeitherJoinNorSensingWhileTheRegistryReadIsPending`.
  * `aRefusedJoinLeavesNoRecordingAndNoRelay` → iOS `testARefusedJoinLeavesNoRecordingAndNoRelay` (same name on both).
- *
- * Four of this class's ten tests are paired above. The remaining six have no
- * counterpart that is obvious from the iOS names, and are deliberately left
- * unpaired rather than recorded as absent: naming a twin that exists stays true
- * on its own, while asserting that one does NOT exist is the construct that made
- * this comment stale in the first place. Check the iOS file rather than trusting
- * a list here.
  *
  * "Pending" is expressed by a registry that never answers, not by a timer:
  * that is exactly the state a slow or unreachable operator endpoint leaves the
@@ -615,6 +609,31 @@ class EventJoinCoordinatorRegistryGateTest {
 
         assertNoJoinAndNoSensing(engine, coordinator)
         assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+    }
+
+    @Test
+    fun detectionsOnlyAdvanceAnAdmittedSession() = runTest {
+        val engine = FakeEventJoinEngine()
+        val nearby = FakeNearbyEventRegistry()
+        val coordinator = coordinator(engine, FakeEventJoinRegistry(), nearby)
+
+        fun detect() = engine.emitDetection(enin = 6_000_000L, rpid = "aa", detectedDisplayId = "device-1")
+
+        detect()
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        assertNull(coordinator.liveRecordStatus.value.firstSightingAt)
+
+        joinPromotedVectorEvent(coordinator, engine, nearby)
+        assertIs<ScanPhase.Sensing>(assertIs<EventJoinUiState.Sensing>(coordinator.state.value).phase)
+        detect()
+        assertNotNull(coordinator.liveRecordStatus.value.firstSightingAt)
+
+        coordinator.leaveEvent()
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        assertNotNull(engine.onEvent)
+        detect()
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        assertNull(coordinator.liveRecordStatus.value.firstSightingAt)
     }
 
     @Test

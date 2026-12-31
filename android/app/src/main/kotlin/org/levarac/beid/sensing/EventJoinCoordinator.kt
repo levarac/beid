@@ -1157,13 +1157,10 @@ class EventJoinCoordinator internal constructor(
     }
 
     /**
-     * Mirrors iOS's `SensingCoordinator.handleDetection(enin:rpid:detectedDisplayId:)`.
-     * Runs the native counting bookkeeping unconditionally, then calls
-     * through to [applyPhaseDecision] regardless of [scanPhase] — `IDLE`/
-     * `SIGNAL_LOST` are not special-cased out here; `applyScanDetection`
-     * (beid#116) already reports those as no-ops via its result flags, and
-     * duplicating that "ignore" branch natively would be exactly the kind
-     * of re-derived transition AGENTS.md's ownership boundary forbids.
+     * Only an admitted session counts detections. [startSensing] leaves
+     * [ScanPhase.Idle] before publishing [EventJoinUiState.Sensing]. Within
+     * that session, [applyPhaseDecision] handles the current phase, including
+     * signal loss.
      */
     private fun handleDetection(
         enin: Long,
@@ -1211,6 +1208,7 @@ class EventJoinCoordinator internal constructor(
             is ScanPhase.Recording -> phase.session
             is ScanPhase.SignalLost -> phase.session
             ScanPhase.Sensing -> scanEventSession
+            // Exhaustive fallback. Detections outside a session return at the guard above.
             ScanPhase.Idle -> ScanEventSession(eventCode = UNKNOWN_EVENT_CODE)
         }
 

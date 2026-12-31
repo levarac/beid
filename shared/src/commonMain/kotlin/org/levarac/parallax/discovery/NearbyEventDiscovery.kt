@@ -74,28 +74,11 @@ public enum class NearbyEventRegistryResolutionResult {
  * observation, including a hostile one, can never lower a tier already
  * established for a hash.
  *
- * ## Which gate applies to which candidate
- *
- * The join / key-use / recording / relay gate is split by whether a candidate
- * has ever carried a v2 envelope, because the two kinds of candidate cannot be
- * held to the same bar:
- *
- * - **A candidate with a v2 envelope observed** ([RADIO_SELF_VERIFIED] or
- *   above) must reach [REGISTRY_VERIFIED]. [RADIO_SELF_VERIFIED] is never
- *   enough, and must never be presented to a user as "verified".
- * - **A candidate assembled from v1 `eventInfoHint` traffic alone** stays at
- *   [UNVERIFIED] forever, since nothing can raise it, and so keeps the
- *   pre-existing [NearbyEventRegistryStatus.REGISTERED_VIA_OPERATOR_LOOKUP]
- *   gate. Holding it to [REGISTRY_VERIFIED] would make it permanently unable
- *   to pass that operator-lookup gate and regress the shipped v1 join path.
- *   That gate is the typed-code path — `operatorLookupJoinEligibility` and
- *   `RegistryVerifiedJoinContext.fromOperatorLookup` — not the nearby-candidate
- *   path this state feeds, and the two answer different questions.
- *
- * This split is temporary by design. It exists only while v1 traffic is still
- * the common case; once organizers serve their own v2 containers, the v1
- * fallback retires and the single [REGISTRY_VERIFIED] bar applies to every
- * candidate. A host must not build anything on the v1 branch surviving.
+ * [nearbyCandidateJoinEligibility] requires [REGISTRY_VERIFIED] for every
+ * nearby join. A hint alone stays [UNVERIFIED] even after a successful
+ * operator lookup. A [RADIO_SELF_VERIFIED] envelope still needs registry
+ * agreement. A typed code follows [RegistryVerifiedJoinContext.fromOperatorLookup]
+ * independently of the nearby candidate's tier.
  */
 public enum class NearbyEventReceiverState {
     UNVERIFIED,
@@ -630,10 +613,12 @@ public fun recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
  * arrived for a session that has since been reset or expired all leave the
  * state untouched.
  *
- * Exposed separately from [completeNearbyEventRegistryResolutionFromHex]
- * because the two inputs arrive in either order: the registry resolution for a
- * hash starts on its first v1 hint and completes exactly once, so an envelope
- * that lands after that completion has no resolution callback left to ride on.
+ * This entry point is for future hosts that receive the agreement verdict
+ * separately after recording the envelope. If the definition is available,
+ * Android passes the verdict to [recordNearbyEventRadioSelfVerifiedEnvelope]
+ * and iOS uses [recordNearbyEventRadioSelfVerifiedEnvelopeFromHex]. Otherwise
+ * both pass it to [completeNearbyEventRegistryResolutionFromHex] when the
+ * registry answers.
  */
 public fun applyNearbyEventRegistryAgreementFromHex(
     store: NearbyEventDiscoveryStore,
