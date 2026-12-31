@@ -284,7 +284,8 @@ final class AppCoordinator: ObservableObject {
         pendingAccountSensingNavigationID = nil
         accountSheetUntilDismissed = true
       }
-      if oldValue, !accountSheetPresented {
+      // The same event stays open in Records across a visit to Account.
+      if oldValue, !accountSheetPresented, recordsRejoinGeneration != joinAttemptGeneration {
         cancelPendingJoinAttempt()
       }
     }
@@ -1121,6 +1122,7 @@ final class AppCoordinator: ObservableObject {
   /// so the latest attempt or cancellation from any of them should win, not
   /// just the latest within its own surface.
   private var joinAttemptGeneration = 0
+  private var recordsRejoinGeneration: Int?
 
   /// Result of a composed "resolve, then join" attempt below.
   /// `.superseded` means exactly that and nothing else: the attempt neither
@@ -1233,7 +1235,20 @@ final class AppCoordinator: ObservableObject {
     guard !Task.isCancelled else { return }
     joinAttemptGeneration += 1
     let generation = joinAttemptGeneration
+    if selectedHomeTab == .records && !accountSheetPresented {
+      recordsRejoinGeneration = generation
+    }
+    defer {
+      if recordsRejoinGeneration == generation { recordsRejoinGeneration = nil }
+    }
     let lookup = await lookUpCanonicalEventId(forCode: code)
+    // Keep the result in the Records task so Back or a new selection can
+    // still cancel it through the sheet's dismissal animation.
+    while recordsRejoinGeneration == generation && accountSheetUntilDismissed {
+      guard !Task.isCancelled, generation == joinAttemptGeneration else { return }
+      var dismissal = $accountSheetUntilDismissed.filter { !$0 }.values.makeAsyncIterator()
+      _ = await dismissal.next()
+    }
     guard !Task.isCancelled, generation == joinAttemptGeneration else { return }
     rejoinPastEvent(code: code, canonicalEventIdHex: lookup.eventIdHex, lookupErrorCode: lookup.errorCode)
   }
