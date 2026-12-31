@@ -76,7 +76,7 @@ struct VenueScannerScreen: View {
   let isFixture: Bool
   let onCancel: () -> Void
   let onScan: (String) -> Void
-  let onStartFailure: (String) -> Void
+  let onStartFailure: () -> Void
 
   var body: some View {
     NavigationStack {
@@ -126,7 +126,7 @@ struct VenueLinkScannerView: UIViewControllerRepresentable {
   /// the first one.
   let onScan: (String) -> Void
   /// Return to paste if scanning fails at startup or becomes unavailable later.
-  let onStartFailure: (String) -> Void
+  let onStartFailure: () -> Void
 
   func makeCoordinator() -> Coordinator {
     Coordinator(onScan: onScan, onStartFailure: onStartFailure)
@@ -153,9 +153,9 @@ struct VenueLinkScannerView: UIViewControllerRepresentable {
   @MainActor
   final class VenueLinkScannerHost: UIViewController {
     let scanner: DataScannerViewController
-    private let onStartFailure: (String) -> Void
+    private let onStartFailure: () -> Void
 
-    init(delegate: DataScannerViewControllerDelegate, onStartFailure: @escaping (String) -> Void) {
+    init(delegate: DataScannerViewControllerDelegate, onStartFailure: @escaping () -> Void) {
       self.onStartFailure = onStartFailure
       scanner = DataScannerViewController(
         recognizedDataTypes: [.barcode(symbologies: [.qr])],
@@ -186,10 +186,7 @@ struct VenueLinkScannerView: UIViewControllerRepresentable {
       do {
         try scanner.startScanning()
       } catch {
-        // Reported, not swallowed. The camera never appears either way; the
-        // difference is whether the operator is told to fall back to pasting or
-        // left looking at a black sheet deciding the device is broken.
-        onStartFailure(String(describing: error))
+        onStartFailure()
       }
     }
   }
@@ -197,27 +194,27 @@ struct VenueLinkScannerView: UIViewControllerRepresentable {
   @MainActor
   final class Coordinator: NSObject, DataScannerViewControllerDelegate {
     private let onScan: (String) -> Void
-    private let onStartFailure: (String) -> Void
+    private let onStartFailure: () -> Void
     /// One outcome per presentation. Without this the delegate fires again while
     /// the sheet is still dismissing, and the second link supersedes the first
     /// request the operator already saw start.
     private var hasDelivered = false
 
-    init(onScan: @escaping (String) -> Void, onStartFailure: @escaping (String) -> Void) {
+    init(onScan: @escaping (String) -> Void, onStartFailure: @escaping () -> Void) {
       self.onScan = onScan
       self.onStartFailure = onStartFailure
     }
 
-    func fail(_ description: String) {
+    func fail() {
       guard !hasDelivered else { return }
       hasDelivered = true
-      onStartFailure(description)
+      onStartFailure()
     }
 
     func dataScanner(
       _ scanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
     ) {
-      fail(String(describing: error))
+      fail()
     }
 
     func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {

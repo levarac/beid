@@ -281,10 +281,6 @@ final class VenueSignedServingViewModel: ObservableObject {
     didSet { updateIdleTimer() }
   }
 
-  /// Short enough that a venue phone is back soon after the network is, long
-  /// enough to stay at two registry checks a minute during an outage.
-  static let registryRecheckSeconds: Int64 = 30
-
   /// The event id the pasted link's own fragment named, published the moment the
   /// fragment decodes and before anything is fetched.
   ///
@@ -448,8 +444,9 @@ final class VenueSignedServingViewModel: ObservableObject {
     // A view model starts stopped; nothing is on the air until a permit is.
     radio = VenueRadioUpdate(state: .stopped)!
     storedSourceDescription = store.record?.sourceDescription
-    self.broadcasting.onState = { [weak self] update in
-      self?.handleRadioUpdate(update)
+    self.broadcasting.onState = { [weak self] update, installID in
+      guard let self, installID == self.activeInstallID else { return }
+      self.handleRadioUpdate(update)
     }
   }
 
@@ -462,6 +459,8 @@ final class VenueSignedServingViewModel: ObservableObject {
   /// Suppresses callbacks caused by our own clear. A `.stopped` update from
   /// the SDK while serving is otherwise an external loss of the radio.
   private var isClearingRadio = false
+
+  private var activeInstallID: UUID?
 
   /// True only for the duration of `installAndStart`.
   ///
@@ -515,13 +514,6 @@ final class VenueSignedServingViewModel: ObservableObject {
     // failure can also arrive after an explicit stop or onto a blocked
     // screen; there it must not overwrite a verdict the verifier issued or an
     // idle state the operator chose.
-    //
-    // The cost of this rule, stated because it is a real one: the port
-    // carries no request id, so a failure belonging to a PREVIOUS permit that
-    // arrives after a newer one installed will tear the newer one down. That
-    // is the over-eager direction, and it is the safe one — it ends in a
-    // visible `.radioRefused` the operator can retry from, never in bytes
-    // left on the air or a screen claiming to serve.
     guard case .serving = status else { return }
     guard !isHandlingRadioFailure else { return }
     isHandlingRadioFailure = true
@@ -1097,7 +1089,7 @@ final class VenueSignedServingViewModel: ObservableObject {
           return
         }
         status = .blocked(rejection)
-        scheduleRecheckIfNeeded(for: rejection, unreachable: unreachable, generation: lease)
+        scheduleRecheckIfNeeded(for: rejection, generation: lease)
         return
       case .permitted(let permit):
         workflow?.refused = false
@@ -1132,7 +1124,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       let rejection = VenueServingRejection(reason: .registryUnavailable)!
       workflow?.stage = .settled
       status = .blocked(rejection)
-      scheduleRecheckIfNeeded(for: rejection, unreachable: true, generation: generation)
+      scheduleRecheckIfNeeded(for: rejection, generation: generation)
       return
     }
     workflow?.stage = .parked
@@ -1144,35 +1136,24 @@ final class VenueSignedServingViewModel: ObservableObject {
     return now >= end
   }
 
-  /// `.notStarted` is the one rejection that names its own wake-up instant
-  /// (`recheckAtUnixSeconds`). Without arming a timer for it, a device
-  /// holding a not-yet-started pack never re-evaluates on its own and stays
-  /// blocked until some unrelated event (foreground, clock change) happens
-  /// to trigger a refresh (beid#530). An unreachable registry names none, so
-  /// a started broadcast gets a fixed one, or the pack's end when that is
-  /// earlier: `handleExpiry` ends the waiting there.
-  private func scheduleRecheckIfNeeded(for rejection: VenueServingRejection, unreachable: Bool, generation: UUID) {
-    let now: Int64
-    if case .available(let reading) = clock() {
-      now = reading
-    } else {
-      // The timer only measures the time between the two, so 30 seconds need no clock.
-      guard unreachable else { return }
-      now = 0
+  private func scheduleRecheckIfNeeded(for rejection: VenueServingRejection, generation: UUID) {
+    let now: Int64?
+    switch clock() {
+    case .available(let reading): now = reading
+    case .unavailable: now = nil
     }
-    let recheckAt: Int64
-    if unreachable {
-      let end = workflow?.receipt?.broadcastUntilUnixSeconds ?? .max
-      // Never at once: the check that failed has not returned yet.
-      recheckAt = max(now + 1, min(now + Self.registryRecheckSeconds, end))
-    } else {
-      guard rejection.reason == .notStarted, let named = rejection.recheckAtUnixSeconds else { return }
-      // The time can pass while the check runs. The next check then reads a later clock.
-      guard named > now || didRequestBroadcast else { return }
-      recheckAt = max(named, now + 1)
-    }
+    guard let wait = ExportedKotlinPackages.org.levarac.parallax.venue.venueRecheckWaitSeconds(
+      blockCode: rejection.reason.rawValue,
+      recheckAtUnixSeconds: rejection.recheckAtUnixSeconds,
+      broadcastWasStarted: didRequestBroadcast,
+      packWasRefused: workflow?.refused == true,
+      endsAtUnixSeconds: workflow?.receipt?.broadcastUntilUnixSeconds,
+      nowUnixSeconds: now
+    ) else { return }
+    // The timer measures an interval even when the clock is unavailable.
+    let start = now ?? 0
     recheckIsPlanned = true
-    expiry.schedule(stopAtUnixSeconds: recheckAt, now: now) { [weak self] in
+    expiry.schedule(stopAtUnixSeconds: start + wait, now: start) { [weak self] in
       await self?.handleExpiry(generation: generation)
     }
   }
@@ -1181,8 +1162,10 @@ final class VenueSignedServingViewModel: ObservableObject {
     pendingInstallFailure = nil
     isInstalling = true
     defer { isInstalling = false }
+    let installID = UUID()
+    activeInstallID = installID
     do {
-      try broadcasting.installAndStart(permit)
+      try broadcasting.installAndStart(permit, installID: installID)
     } catch {
       // Clear AGAIN. A rejected install retains the PREVIOUS container, so
       // without this the last event's signed bytes would stay live under a
@@ -1395,6 +1378,7 @@ final class VenueSignedServingViewModel: ObservableObject {
   private func clearRadio() {
     isClearingRadio = true
     broadcasting.clearAndStop()
+    activeInstallID = nil
     isClearingRadio = false
     servingPermitIdentity = nil
   }

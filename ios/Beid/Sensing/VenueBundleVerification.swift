@@ -225,10 +225,12 @@ protocol VenueBundleVerifying {
 /// protocol stays unchanged until the native effects/UI follow-up replaces it.
 @MainActor
 protocol VenueSignedContainerBroadcasting {
-  var onState: ((VenueRadioUpdate) -> Void)? { get set }
+  /// Echo the originating install ID, including for events delivered after a clear.
+  /// Only events unrelated to an install have no ID.
+  var onState: ((VenueRadioUpdate, UUID?) -> Void)? { get set }
   /// Clear BEFORE replacing. Barnard retains the old container when a new
   /// install throws. On failure clear again; do not leave earlier bytes live.
-  func installAndStart(_ permit: VenueServePermit) throws
+  func installAndStart(_ permit: VenueServePermit, installID: UUID) throws
   func clearAndStop()
 }
 

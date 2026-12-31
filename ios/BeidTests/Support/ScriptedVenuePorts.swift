@@ -40,9 +40,10 @@ final class ScriptedVenuePorts: VenueBundleVerifying, VenueSignedContainerBroadc
   /// those looked fully covered. A whole class of defect was unreachable by
   /// any test in this suite, not merely untested.
   var nextSynchronousStateDuringInstall: VenueRadioUpdate?
-  var onState: ((VenueRadioUpdate) -> Void)?
+  var onState: ((VenueRadioUpdate, UUID?) -> Void)?
   private(set) var calls: [Call] = []
   private(set) var installedPermit: VenueServePermit?
+  private var installID: UUID?
   private var nextRequestID = 0
   private var imports: [Int: CheckedContinuation<VenueImportResult, Never>] = [:]
   private var evaluations: [Int: CheckedContinuation<VenueServingDecision, Never>] = [:]
@@ -95,13 +96,14 @@ final class ScriptedVenuePorts: VenueBundleVerifying, VenueSignedContainerBroadc
     return true
   }
 
-  func installAndStart(_ permit: VenueServePermit) throws {
+  func installAndStart(_ permit: VenueServePermit, installID: UUID = UUID()) throws {
     record(.installing(container: permit.container, stopAtUnixSeconds: permit.stopAtUnixSeconds))
     if let failure = nextInstallFailure {
       nextInstallFailure = nil
       // Deliberately retain the prior payload, exactly as the real SDK does.
       throw failure
     }
+    self.installID = installID
     installedPermit = permit
     // Emitted here, after the container is installed and before returning,
     // because that is where barnard emits it: the envelope is configured
@@ -118,10 +120,15 @@ final class ScriptedVenuePorts: VenueBundleVerifying, VenueSignedContainerBroadc
     record(.clearing)
     installedPermit = nil
     emit(VenueRadioUpdate(state: .stopped)!)
+    installID = nil
+  }
+
+  func queuedUpdate(_ update: VenueRadioUpdate) -> () -> Void {
+    { [onState, installID] in onState?(update, installID) }
   }
 
   func emit(_ update: VenueRadioUpdate) {
-    onState?(update)
+    onState?(update, installID)
   }
 
   /// Await a recorded request without polling/sleeping. Recording occurs in

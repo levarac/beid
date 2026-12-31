@@ -37,18 +37,15 @@ class VenueFirstEninTest {
     }
 
     @Test
-    fun startOnAnEninBoundaryAnswersAsWithoutASchedule() {
+    fun startOnAnEninBoundaryServesImmediately() {
         val first = envelope(5_999_990, 6_000_002)
-        for (clock in listOf(1_799_996_999L, 1_799_997_000L, 1_799_997_299L)) {
-            val verified = first.takeIf { clock >= 1_799_997_000 }
-            val with = evaluate(FIXTURE_START, clock, verified)
-            val without = evaluateVenueCurrentLease(identity(FIXTURE_START, FIXTURE_END), listOf(verified), clock)
-            assertEquals(without.blockCode, with.blockCode, "at $clock")
-            assertEquals(without.recheckAtUnixSeconds, with.recheckAtUnixSeconds, "at $clock")
-            assertEquals(without.lease?.stopAtUnixSeconds, with.lease?.stopAtUnixSeconds, "at $clock")
-        }
         assertNotStarted(recheckAt = 1_799_997_000, evaluate(FIXTURE_START, 1_799_996_999))
-        assertEquals(1_799_997_300L, evaluate(FIXTURE_START, 1_799_997_000, first).lease?.stopAtUnixSeconds)
+        for (clock in listOf(1_799_997_000L, 1_799_997_299L)) {
+            val decision = evaluate(FIXTURE_START, clock, first)
+            assertNull(decision.blockCode)
+            assertNull(decision.recheckAtUnixSeconds)
+            assertEquals(1_799_997_300L, decision.lease?.stopAtUnixSeconds)
+        }
     }
 
     @Test
@@ -91,10 +88,17 @@ class VenueFirstEninTest {
     }
 
     @Test
-    fun withoutAScheduleTheAnswersStayAsTheyWere() {
+    fun startOnAMinuteBoundaryDependsOnTheVerifiedCadence() {
+        val minutes = assertNotNull(
+            verifyVenueBundleSchedule(
+                listOf(VenueVerifiedScheduling(29_999_951, 30_000_054, 30_000_054, 60, 29_999_951)),
+                MOVED_START, FIXTURE_END,
+            ).schedule,
+        )
         val moved = identity(MOVED_START, FIXTURE_END)
-        assertNotStarted(recheckAt = 1_799_997_060, evaluateVenueCurrentLease(moved, listOf(null), 1_799_997_059))
-        assertEquals("envelopeRejected", evaluateVenueCurrentLease(moved, listOf(null), 1_799_997_060).blockCode)
+        assertNotStarted(1_799_997_060, evaluateVenueCurrentLease(moved, listOf(null), 1_799_997_059, minutes))
+        assertEquals("envelopeRejected", evaluateVenueCurrentLease(moved, listOf(null), 1_799_997_060, minutes).blockCode)
+        assertNotStarted(1_799_997_300, evaluate(MOVED_START, 1_799_997_060))
     }
 
     private fun assertNotStarted(recheckAt: Long, decision: VenueCurrentLeaseDecision, message: String? = null) {
