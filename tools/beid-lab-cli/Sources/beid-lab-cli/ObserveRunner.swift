@@ -102,6 +102,8 @@ final class ObserveRunner: NSObject, CBCentralManagerDelegate {
         !reportedUnavailable
       {
         reportedUnavailable = true
+        let now = elapsed()
+        for outcome in ledger.closeOut(at: now) { report(outcome, reason: "interrupted") }
         finish(.bluetoothUnavailable, .unavailable, blocker, summary())
       }
       return
