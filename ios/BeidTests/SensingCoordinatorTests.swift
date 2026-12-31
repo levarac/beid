@@ -550,7 +550,8 @@ final class SensingCoordinatorTests: XCTestCase {
     // real on-device default path `SensingCoordinator`'s own production
     // `convenience init()` would use — the exact path an isolated test
     // coordinator must never read from.
-    BindingRecordStore().add(mismatchingRecord)
+    XCTAssertTrue(BindingRecordStore().add(mismatchingRecord))
+    XCTAssertNotNil(BindingRecordStore().record(forProofId: mismatchingRecord.proofId))
 
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("sensing-coordinator-binding-isolation-test-\(UUID().uuidString)", isDirectory: true)
