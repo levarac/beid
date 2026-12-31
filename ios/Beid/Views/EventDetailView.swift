@@ -191,6 +191,11 @@ struct EventDetailView: View {
     // The single event entry keeps the earliest session's existing UUID.
     // Its detail names that selected session; other sessions remain separate.
     if let anchor = sessions.first, proofStore.proof(withId: anchor.id) != nil {
+      let sigilInput = sensing.sigilInput(forProofId: anchor.id)
+      let artwork = SavedRecordArtwork(
+        proofStore: proofStore, proofID: anchor.id, input: sigilInput, placement: .eventDetailRow
+      )
+      let missingArtwork = sigilInput == nil ? artwork.accessibilitySummary : nil
       let state = SessionDisplay.proofState(hasSelfProof: sensing.selfProofRecord(forProofId: anchor.id) != nil)
       VStack(alignment: .leading, spacing: 0) {
         Text(String(localized: "record.event.count", defaultValue: "RECORDS · 1"))
@@ -202,10 +207,7 @@ struct EventDetailView: View {
           ItemDetailView(proof: anchor).onAppear(perform: onPersonUsesRecord)
         } label: {
           HStack(spacing: DS.Space.m) {
-            SavedRecordArtwork(
-              proofStore: proofStore, proofID: anchor.id,
-              input: sensing.sigilInput(forProofId: anchor.id), placement: .eventDetailRow
-            )
+            artwork
             VStack(alignment: .leading, spacing: DS.Space.xs) {
               Text("Record").beidTextStyle(DS.Font.Library.title15)
               Text(String(localized: "record.event.sessions", defaultValue: "SESSIONS · \(sessions.count)"))
@@ -223,6 +225,7 @@ struct EventDetailView: View {
         .accessibilityLabel(String(
           localized: "record.openEventRecord", defaultValue: "Open record, selected session 1, \(state)"
         ))
+        .modifier(OptionalAccessibilityValue(value: missingArtwork.map { Text(verbatim: $0) }))
         .accessibilityIdentifier("event-detail.proof.1")
         hairline
       }

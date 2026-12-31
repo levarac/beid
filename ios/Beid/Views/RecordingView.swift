@@ -153,7 +153,10 @@ struct SensingSealedView: View {
                         .frame(maxWidth: DS.Size.sensingSealedSigil)
                     }
                   } else {
-                    RecordSigilSlot(input: sigilInput, placement: .sensingSealed, isDeviceRecord: true)
+                    RecordSigilSlot(
+                      input: sigilInput, placement: .sensingSealed, isDeviceRecord: true,
+                      hasSealedRecord: snapshot.recordID != nil
+                    )
                   }
                 }
                 .frame(maxWidth: sideBySide ? nil : .infinity)

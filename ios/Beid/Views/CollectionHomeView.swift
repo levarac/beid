@@ -4,7 +4,7 @@
 import SwiftUI
 import UIKit
 
-private struct OptionalAccessibilityValue: ViewModifier {
+struct OptionalAccessibilityValue: ViewModifier {
   let value: Text?
 
   @ViewBuilder func body(content: Content) -> some View {
@@ -1370,11 +1370,10 @@ private struct RecordsHomeView: View {
   private func recordTile(_ proof: Proof, group: [Proof], isOpen: Bool) -> some View {
     let stoppedMarker = stoppedReportMarker(for: group)
     let sigilInput = sensing.sigilInput(forProofId: proof.id)
-    let artworkSummary = RecordSigilSlot.accessibilitySummary(
-      input: sigilInput,
-      placement: .recordsGrid,
-      isDeviceRecord: true
+    let artwork = SavedRecordArtwork(
+      proofStore: proofStore, proofID: proof.id, input: sigilInput, placement: .recordsGrid
     )
+    let artworkSummary = artwork.accessibilitySummary
     let accessibilityParts = [stoppedMarker, artworkSummary].compactMap { $0 }
     let accessibilityValue = accessibilityParts.isEmpty
       ? nil
@@ -1383,9 +1382,7 @@ private struct RecordsHomeView: View {
       select(.record(proof.id))
     } label: {
       VStack(alignment: .leading, spacing: DS.Space.s) {
-        SavedRecordArtwork(
-          proofStore: proofStore, proofID: proof.id, input: sigilInput, placement: .recordsGrid
-        )
+        artwork
         Text(verbatim: proof.eventName)
           .beidTextStyle(DS.Font.Library.title17)
           .fixedSize(horizontal: false, vertical: true)
@@ -1414,9 +1411,11 @@ private struct RecordsHomeView: View {
         let isOpen = self.isOpen(group.members, openItem)
         let stoppedMarker = stoppedReportMarker(for: group.members)
         let sigilInput = sensing.sigilInput(forProofId: proof.id)
-        let artworkSummary = RecordSigilSlot.accessibilitySummary(
-          input: sigilInput, placement: .homePastRow, isDeviceRecord: true
-        )
+        // The row opens an event. Its representative record can describe a
+        // pattern, but an empty ring says nothing about the other sessions.
+        let artworkSummary = sigilInput.flatMap {
+          RecordSigilSlot.accessibilitySummary(input: $0, placement: .homePastRow, isDeviceRecord: true)
+        }
         let sessionCaptionValue = String(
           localized: "home.past.sessionCaption",
           defaultValue: "\(proof.date.formatted(.dateTime.month(.abbreviated).day())) · \(group.members.count) sessions",
@@ -1445,6 +1444,7 @@ private struct RecordsHomeView: View {
           proofStore: proofStore, proofID: proof.id, input: sigilInput, placement: .homePastRow,
           rowSummary: stoppedMarker == nil ? artworkSummary : nil
         )
+        .accessibilityHidden(true, isEnabled: sigilInput == nil)
         Button {
           select(.event(proof.id))
         } label: {
