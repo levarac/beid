@@ -22,7 +22,7 @@ DIAGNOSTICS = (
 # Test-authored failures: assertions, XCTUnwrap, XCTFail (reported as
 # "failed - <message>"), expectation waits and execution-time limits.
 ASSERTION = re.compile(r"\b(?:XCTAssert\w*|XCTUnwrap|XCTFail|Asynchronous wait failed"
-                       r"|Test Case .* exceeded execution time allowance)\b|\A\s*failed\b")
+                       r"|Test Case .* exceeded execution time allowance)\b|\A\s*failed\b(?! to boot\b)")
 
 
 def classify(message, phase="test"):
@@ -43,10 +43,12 @@ def classify(message, phase="test"):
 
 
 def classify_boot(log):
-    if (any(classify(line, "simulator-boot")[0] == "A" for line in log.splitlines())
-            or re.search(r"uncaught exception|terminating process due to|CoreSimulator.*exception", log, re.I)
-            and re.search(r"devicePair", log, re.I)):
-        return "A", "simulator-boot"
+    for line in log.splitlines():
+        if classify(line, "simulator-boot")[0] == "A" or (
+            re.search(r"uncaught exception|terminating process due to|CoreSimulator.*exception", line, re.I)
+            and re.search(r"devicePair", line, re.I)
+        ):
+            return "A", "simulator-boot"
     return "unknown", "unclassified"
 
 

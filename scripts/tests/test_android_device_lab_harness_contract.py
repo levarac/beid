@@ -30,21 +30,27 @@ class AndroidDeviceLabHarnessContractTests(unittest.TestCase):
 
     def ready_is_control_dependent_on_success(self, role: str, source: str | None = None) -> bool:
         body = self.function_body(f"run{role.title()}", source)
+        if body.count(f'emitRunnerSignal("DEVICE_LAB_ROLE={role} READY")') != 1:
+            return False
         if role == "advertiser":
-            callback = 'event.name == "advertise_started"'
+            callback = (r'if\s*\(event\.name == "advertise_started"\)\s*\{\s*'
+                        r'advertisingConfirmed\.set\(true\)\s*startFinished\.countDown\(\)')
             guard = re.compile(
                 r"if \(!startFinished\.await\([^\n]+\) \|\| !advertisingConfirmed\.get\(\)\) \{"
                 r"[\s\S]*?fail\([^\n]+\)\s*\}\s*"
                 r'emitRunnerSignal\("DEVICE_LAB_ROLE=advertiser READY"\)',
             )
         else:
-            callback = 'event.name == "ble_discovery_result"'
+            callback = (r'if\s*\(event\.name == "ble_discovery_result"\s*&&\s*'
+                        r'advertisementSeen\.compareAndSet\(false, true\)\)\s*\{\s*scanObserved\.countDown\(\)')
             guard = re.compile(
                 r"if \(!scanObserved\.await\([^\n]+\) \|\| !advertisementSeen\.get\(\)\) \{"
                 r"[\s\S]*?fail\([^\n]+\)\s*\}\s*"
                 r'emitRunnerSignal\("DEVICE_LAB_ROLE=scanner READY"\)',
             )
-        return callback in body and guard.search(body) is not None
+        listener = r"harness\.radio\.onDebugEvent\s*=\s*\{\s*event\s*->\s*"
+        success = re.search(listener + callback, body)
+        return success is not None and guard.search(body, success.end()) is not None
 
     def test_ready_depends_on_confirmed_async_callbacks(self) -> None:
         self.assertTrue(self.ready_is_control_dependent_on_success("advertiser"))
@@ -53,6 +59,23 @@ class AndroidDeviceLabHarnessContractTests(unittest.TestCase):
             self.harness,
             re.compile(r"waitUntil\([^)]*\)\s*\{\s*harness\.engine\.getState\(\)\.is(?:Advertising|Scanning)"),
         )
+
+    def test_broken_confirmation_mutations(self):
+        for role, expression in (
+            ("advertiser", "advertisingConfirmed.set(true)"),
+            ("advertiser", "startFinished.countDown()"),
+            ("scanner", "advertisementSeen.compareAndSet(false, true)"),
+            ("scanner", "scanObserved.countDown()"),
+        ):
+            with self.subTest(expression=expression):
+                source = self.harness.replace(expression, "false")
+                self.assertFalse(self.ready_is_control_dependent_on_success(role, source))
+
+    def test_duplicate_ready_before_guard_is_rejected(self):
+        for role in ("advertiser", "scanner"):
+            ready = f'emitRunnerSignal("DEVICE_LAB_ROLE={role} READY")'
+            source = self.harness.replace("harness.radio.joinEvent(eventCode)", ready + "\n        harness.radio.joinEvent(eventCode)")
+            self.assertFalse(self.ready_is_control_dependent_on_success(role, source))
 
     def test_premature_ready_mutations_fail_the_oracle(self) -> None:
         for role, guard_start in (

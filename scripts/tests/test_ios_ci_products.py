@@ -44,7 +44,9 @@ class ProductArchiveTest(unittest.TestCase):
             self.assertTrue((destination / "Build/Products/Beid-link").is_symlink())
             self.assertTrue((destination / "Build/Products/Beid-link").stat().st_mode & 0o111)
             settings = plistlib.loads(run.read_bytes())
-            self.assertTrue(settings["TestHostPath"].startswith(str(destination)))
+            executable = destination / "Build/Products/Debug-iphonesimulator/Beid.app/Beid"
+            self.assertEqual(settings["TestHostPath"], str(executable))
+            self.assertTrue(executable.stat().st_mode & 0o111)
             self.assertTrue(settings["TestBundlePath"].startswith("__TESTROOT__/"))
             for field in ("xcode", "sdk", "arch"):
                 with self.subTest(field=field), self.assertRaises(ValueError):
@@ -70,8 +72,11 @@ class ProductArchiveTest(unittest.TestCase):
     def test_unsafe_tar_paths_and_links_are_rejected_before_extraction(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for index, (name, link) in enumerate((("../escape", None),
-                                                 ("Build/Products/outside", "../../../escape"))):
+            for index, (name, link, kind) in enumerate((
+                ("../escape", None, tarfile.REGTYPE),
+                ("Build/Products/outside", "../../../escape", tarfile.SYMTYPE),
+                ("Build/Products/copy", "manifest.json", tarfile.LNKTYPE),
+            )):
                 with self.subTest(name=name):
                     archive_path = root / f"bad-{index}.tar"
                     with tarfile.open(archive_path, "w") as archive:
@@ -81,9 +86,30 @@ class ProductArchiveTest(unittest.TestCase):
                         archive.addfile(metadata, io.BytesIO(data))
                         member = tarfile.TarInfo(name)
                         if link:
-                            member.type, member.linkname = tarfile.SYMTYPE, link
+                            member.type, member.linkname = kind, link
                         archive.addfile(member)
                     destination = root / f"dest-{index}"
                     with self.assertRaises(ValueError):
                         self.tool.unpack(archive_path, destination, root, "a" * 40, {})
                     self.assertFalse(destination.exists())
+
+    def test_hardlink_round_trip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            source, manifest = self.fixture(root)
+            products = source / "Build/Products"
+            (products / "copy").hardlink_to(products / "Debug-iphonesimulator/Beid.app/Beid")
+            archive = root / "products.tar"
+            self.tool.pack(source, manifest, archive, {}, root)
+            run = self.tool.unpack(archive, root / "out", root, "a" * 40, {})
+            self.assertEqual((run.parent / "copy").read_bytes(), b"executable")
+
+    def test_destination_under_old_checkout_is_not_rewritten(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            source, manifest = self.fixture(root)
+            archive = root / "products.tar"
+            self.tool.pack(source, manifest, archive, {}, root)
+            run = self.tool.unpack(archive, root / "out", root / "new", "a" * 40, {})
+            self.assertEqual(plistlib.loads(run.read_bytes())["TestHostPath"],
+                             str(run.parent / "Debug-iphonesimulator/Beid.app/Beid"))

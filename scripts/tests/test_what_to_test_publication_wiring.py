@@ -22,12 +22,13 @@ correctly named output.
 """
 
 import json
-import re
 import shutil
 import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from scripts.tests.workflow_yaml import named_step, workflow_data
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 POST_XCODEBUILD = REPO_ROOT / "ios/ci_scripts/ci_post_xcodebuild.sh"
@@ -161,11 +162,13 @@ def workflow_step_body(workflow: Path, step_name: str) -> str:
 
 
 def upload_step_input(workflow: Path, name: str) -> str:
-    match = re.search(rf"^          {name}: (.+)$", workflow.read_text(encoding="utf-8"),
-                      re.MULTILINE)
-    if match is None:
+    step = named_step(workflow_data(workflow.read_text(encoding="utf-8")), "deliver",
+                      "Upload AAB to Google Play internal testing")
+    if not step.get("uses", "").startswith("r0adkll/upload-google-play@"):
+        raise AssertionError("expected the Play upload action")
+    if name not in step.get("with", {}):
         raise AssertionError(f"the upload step has no {name} input")
-    return match.group(1).strip()
+    return step["with"][name]
 
 
 class GooglePlayPathTest(unittest.TestCase):
@@ -257,6 +260,10 @@ class EmiTestFlightPathTest(unittest.TestCase):
 
         self.assertIn("set -euo pipefail", text)
         self.assertNotIn("|| true", invocation)
+        self.assertRegex(invocation.strip().replace("\\\n", " "),
+                         r"^python3 scripts/gha/set_testflight_whats_new\.py\s+"
+                         r'--bundle-id "\$BEID_BUNDLE_ID"\s+--export-path "\$EXPORT_PATH"\s+'
+                         r'--repo-root "\$REPO_ROOT"$')
 
     def test_legacy_ios_delivery_has_no_actions_entrypoint(self) -> None:
         self.assertFalse(IOS_WORKFLOW.exists())

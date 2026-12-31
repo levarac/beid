@@ -25,7 +25,7 @@ from pathlib import Path
 
 DECLARED_RE = re.compile(r'implementation\("org\.levarac:barnard:([^"]+)"\)')
 MAVEN_LOCAL_RE = re.compile(r"\bmavenLocal\s*\(")
-FORCED_HEADER_RE = re.compile(r"^org\.levarac:barnard:\S+\s*\(forced\)\s*$")
+FORCED_HEADER_RE = re.compile(r"^org\.levarac:barnard:\S+\s*\(forced\)\s*$", re.I)
 TREE_CONTINUATION_RE = re.compile(r"^[\\+]---\s")
 
 # The "> Task :app:dependencyInsight" console output includes classpath-tree
@@ -85,6 +85,19 @@ def find_dependency_insight_section(log_text):
     return lines[start:end]
 
 
+def barnard_forced(section):
+    # --dependency barnard also matches other components containing that name.
+    barnard = False
+    for line in section:
+        if FORCED_HEADER_RE.match(line.strip()):
+            return True
+        if line and not line[0].isspace():
+            barnard = line.startswith("org.levarac:barnard:")
+        if barnard and re.match(r"^\s+-\s+Forced(?:\s*$|:)", line, re.I):
+            return True
+    return False
+
+
 def find_tree_entries(section_lines):
     """Return (requested, resolved) pairs from classpath-tree lines only."""
     entries = []
@@ -115,7 +128,7 @@ def main():
     log_text = args.dependency_insight_log.read_text(encoding="utf-8")
     section = find_dependency_insight_section(log_text)
 
-    if any(FORCED_HEADER_RE.match(line.strip()) for line in section):
+    if barnard_forced(section):
         raise SystemExit(
             "error: org.levarac:barnard resolution is forced (a "
             "resolutionStrategy.force override is active on this configuration) "

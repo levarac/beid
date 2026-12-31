@@ -25,6 +25,13 @@ TRACKED = (checker.PROJECT_YML, checker.CLI_PACKAGE, checker.CLI_RESOLVED)
 
 
 class ReadingTest(unittest.TestCase):
+    def test_later_package_cannot_supply_missing_pin(self):
+        with sandbox() as root:
+            (root / checker.PROJECT_YML).write_text(
+                "packages:\n  Barnard:\n    branch: main\n  Other:\n    exactVersion: 0.9.2\n")
+            with self.assertRaisesRegex(SystemExit, "no Barnard exactVersion"):
+                checker.project_pin(root)
+
     def test_reads_both_pins_from_the_real_tree(self):
         app = checker.project_pin(REPO_ROOT)
         cli = checker.cli_pin(REPO_ROOT)

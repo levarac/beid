@@ -65,8 +65,13 @@ class ProjectSettingsTest(unittest.TestCase):
 
     def test_git_height_survives_plist_regeneration(self):
         script = (IOS / "ci_scripts/ci_post_clone.sh").read_text()
-        self.assertLess(script.index("scripts/xcodegen_generate_checked.sh"),
-                        script.index("Add :BeidGitHeight"))
+        invocation = '"$CI_PRIMARY_REPOSITORY_PATH/scripts/xcodegen_generate_checked.sh"'
+        lines = [line.strip() for line in script.splitlines()]
+        self.assertIn(invocation, lines)
+        for command in ("Set", "Add"):
+            write = next(i for i, line in enumerate(lines)
+                         if f'PlistBuddy -c "{command} :BeidGitHeight ' in line)
+            self.assertLess(lines.index(invocation), write)
 
 
 class CloudTest(unittest.TestCase):

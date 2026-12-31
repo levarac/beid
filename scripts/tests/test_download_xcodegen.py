@@ -51,8 +51,9 @@ class DownloadXcodeGenTests(unittest.TestCase):
 
     def test_all_download_callers_use_the_verified_helper(self):
         paths = ["ios/ci_scripts/ci_post_clone.sh", "scripts/gha/build-and-upload-ios.sh",
-                 ".github/workflows/pr-ci-ios-macos.yml", ".github/workflows/main-ios-release-build.yml"]
+                 ".github/workflows/pr-ci-ios-macos.yml", ".github/workflows/main-ios-release-build.yml",
+                 ".github/workflows/main-ios-nightly.yml", ".github/workflows/ios-release-cache-seed.yml"]
         for name in paths:
             text = (ROOT / name).read_text()
-            self.assertIn("scripts/download_xcodegen.sh", text, name)
+            self.assertRegex(text, r'(?m)^\s*(?:"\$CI_PRIMARY_REPOSITORY_PATH/)?scripts/download_xcodegen\.sh"?\s', name)
             self.assertNotIn("github.com/yonaskolb/XcodeGen/releases/download", text, name)

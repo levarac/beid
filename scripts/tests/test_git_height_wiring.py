@@ -122,7 +122,7 @@ class AndroidGuardBehaviourTest(unittest.TestCase):
             env_file.touch()
             result = self._run_step(full, env_file)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("BEID_GIT_HEIGHT=6", env_file.read_text(encoding="utf-8"))
+            self.assertEqual(env_file.read_text(encoding="utf-8").splitlines(), ["BEID_GIT_HEIGHT=6"])
 
 
 class AndroidWiringTest(unittest.TestCase):

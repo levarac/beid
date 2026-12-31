@@ -238,10 +238,17 @@ def mask_source(text: str) -> str:
     n = len(text)
     i = 0
     state = "NORMAL"
+    interpolation = []
     while i < n:
         c = text[i]
         two = text[i : i + 2]
         three = text[i : i + 3]
+        if state in ("STRING_SINGLE", "STRING_TRIPLE") and two == "${":
+            interpolation.append(state)
+            state = "NORMAL"
+            out.append("##")
+            i += 2
+            continue
         if state == "NORMAL":
             if two == "//":
                 state = "LINE_COMMENT"
@@ -250,6 +257,7 @@ def mask_source(text: str) -> str:
                 continue
             if two == "/*":
                 state = "BLOCK_COMMENT"
+                depth = 1
                 out.append("  ")
                 i += 2
                 continue
@@ -268,7 +276,14 @@ def mask_source(text: str) -> str:
                 out.append("'")
                 i += 1
                 continue
-            out.append(c)
+            if interpolation:
+                if c == "{":
+                    interpolation.append("NORMAL")
+                elif c == "}":
+                    state = interpolation.pop()
+                out.append("\n" if c == "\n" else "#")
+            else:
+                out.append(c)
             i += 1
         elif state == "LINE_COMMENT":
             if c == "\n":
@@ -278,8 +293,10 @@ def mask_source(text: str) -> str:
                 out.append(" ")
             i += 1
         elif state == "BLOCK_COMMENT":
-            if two == "*/":
-                state = "NORMAL"
+            if two in ("/*", "*/"):
+                depth += 1 if two == "/*" else -1
+                if not depth:
+                    state = "NORMAL"
                 out.append("  ")
                 i += 2
                 continue
@@ -502,20 +519,21 @@ def restore_or_die(snapshot: FileSnapshot, backup_dir: Path):
         sys.exit(2)
 
 
-def parse_junit_results(xml_paths):
+def parse_junit_results(xml_paths, *, qualify=False):
     """Return {test_id: is_failed} for every <testcase> across the given files.
     test_id is "classname#name", unique enough within one Gradle test task."""
     results = {}
     for xml_path in xml_paths:
         try:
             root = ET.parse(xml_path).getroot()
-        except ET.ParseError as exc:
-            sys.stderr.write(f"warning: could not parse {xml_path}: {exc}\n")
-            continue
+        except (ET.ParseError, OSError) as exc:
+            raise ValueError(f"could not parse {xml_path}: {exc}") from exc
         for testcase in root.iter("testcase"):
             classname = testcase.get("classname", "?")
             name = testcase.get("name", "?")
             test_id = f"{classname}#{name}"
+            if qualify:
+                test_id = f"{xml_path.parent.relative_to(REPO_ROOT)}:{test_id}"
             failed = testcase.find("failure") is not None or testcase.find("error") is not None
             results[test_id] = failed
     return results
@@ -548,7 +566,11 @@ def run_tests(tasks, env, verbose=False):
     tail = result.stdout.splitlines()[-40:]
     if not xmls:
         return result.returncode, None, tail
-    return result.returncode, parse_junit_results(xmls), tail if result.returncode else None
+    try:
+        results = parse_junit_results(xmls, qualify=len(tasks) > 1)
+    except ValueError as exc:
+        return result.returncode, None, [*tail, str(exc)]
+    return result.returncode, results, tail if result.returncode else None
 
 
 def collect_targets(target: Path) -> list:
@@ -622,11 +644,11 @@ def main():
 
     print("Running baseline (unmutated) test pass to record pre-existing failures...")
     baseline_rc, baseline_results, baseline_tail = run_tests(tasks, env, args.verbose)
-    if baseline_results is None:
+    if not baseline_results or (baseline_rc != 0 and not any(baseline_results.values())):
         sys.exit(
-            "error: baseline test run produced no fresh JUnit XML for "
+            "error: baseline test run failed or produced no usable JUnit XML for "
             f"{tasks} -- cannot proceed (backups kept in {backup_dir}). "
-            "Gradle tail:\n" + "\n".join(baseline_tail)
+            "Gradle tail:\n" + "\n".join(baseline_tail or [])
         )
     baseline_failures = {t for t, failed in baseline_results.items() if failed}
     if baseline_failures:
