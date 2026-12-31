@@ -503,6 +503,26 @@ final class DiagnosticsQueueTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testRefusedRedirectKeepsTheOriginalDiagnosticsBatch() async throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    let attempted = expectation(description: "Upload returned a redirect")
+    var sent: Data?
+    let controller = DiagnosticsController(queue: queue, enroll: { try self.activeTrial() }) { bytes in
+      sent = bytes
+      attempted.fulfill()
+      return 307
+    }
+    try await controller.enable()
+    controller.record(.lifecycle(.foreground))
+    controller.flush()
+    await fulfillment(of: [attempted], timeout: 1)
+    let original = try XCTUnwrap(sent)
+    XCTAssertEqual(queue.nextBatch()?.body, original)
+    XCTAssertEqual(DiagnosticsQueue(directory: directory).nextBatch()?.body, original)
+    try controller.revoke()
+  }
+
   func testRevokedRunCannotBeReusedAcrossRestartsOrAfterAnotherRun() throws {
     let queue = DiagnosticsQueue(directory: directory)
     try queue.enable(code: firstCode)
@@ -736,6 +756,27 @@ final class DiagnosticsQueueTests: XCTestCase {
     restarted.record(.lifecycle(.background))
     let next = try XCTUnwrap(restarted.nextBatch())
     XCTAssertEqual(try events(next).first?["seq"] as? Int, 2)
+  }
+
+  func testRestoreIgnoresAnOutOfRangeWallClockAndKeepsTheNextBatch() throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    try queue.enable(code: firstCode)
+    queue.record(.lifecycle(.foreground))
+    let first = try XCTUnwrap(queue.nextBatch())
+    let url = directory.appendingPathComponent(first.id.uuidString.lowercased() + ".json")
+    var body = try json(first)
+    var clock = try XCTUnwrap(body["clock_sync"] as? [String: Any])
+    clock["wall_ms"] = Int64.min
+    body["clock_sync"] = clock
+    try JSONSerialization.data(withJSONObject: body).write(to: url)
+    queue.record(.lifecycle(.background))
+    queue.seal()
+
+    let restored = DiagnosticsQueue(directory: directory)
+    let next = try XCTUnwrap(restored.nextBatch())
+    XCTAssertEqual(try events(next).first?["seq"] as? Int, 2)
+    XCTAssertTrue(restored.removeBatch(next.id))
+    XCTAssertNil(restored.nextBatch())
   }
 
   func testSealedBatchExpires24HoursAfterTheFirstEvent() throws {

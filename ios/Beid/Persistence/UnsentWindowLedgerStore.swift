@@ -25,14 +25,17 @@ final class UnsentWindowLedgerStore {
   private static let persistenceLock = NSLock()
 
   private let fileURL: URL
+  private let readData: (URL) throws -> Data
   private let synchronizeStagedFile: (URL) throws -> Void
 
   init(
     fileURL: URL? = nil,
+    readData: @escaping (URL) throws -> Data = { try Data(contentsOf: $0) },
     synchronizeStagedFile: @escaping (URL) throws -> Void = UnsentWindowLedgerStore
       .defaultSynchronizeStagedFile
   ) throws {
     self.fileURL = fileURL ?? Self.defaultFileURL()
+    self.readData = readData
     self.synchronizeStagedFile = synchronizeStagedFile
     _ = try withPersistenceLock {
       try durableRevision()
@@ -160,10 +163,7 @@ final class UnsentWindowLedgerStore {
 
       let snapshotData = Data(snapshotText.utf8)
       if transition.persistenceRevision == currentRevision {
-        guard
-          let durableData = try? Data(contentsOf: fileURL),
-          durableData == snapshotData
-        else {
+        guard try readData(fileURL) == snapshotData else {
           throw UnsentWindowLedgerStoreError.sameRevisionConflict
         }
         return currentRevision
@@ -214,6 +214,7 @@ final class UnsentWindowLedgerStore {
     synchronizeStagedFile: @escaping (URL) throws -> Void
   ) {
     fileURL = unvalidatedFileURL
+    readData = { try Data(contentsOf: $0) }
     self.synchronizeStagedFile = synchronizeStagedFile
   }
 
@@ -241,7 +242,7 @@ final class UnsentWindowLedgerStore {
   private func decodedDurableSnapshot() throws
     -> BeidSharedKit.report.UnsentWindowLedgerLoadResult
   {
-    let data = try Data(contentsOf: fileURL)
+    let data = try readData(fileURL)
     guard let snapshotText = String(data: data, encoding: .utf8) else {
       throw UnsentWindowLedgerStoreError.invalidSnapshot
     }
