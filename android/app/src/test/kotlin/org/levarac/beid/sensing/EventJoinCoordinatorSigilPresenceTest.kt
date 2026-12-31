@@ -272,7 +272,7 @@ class EventJoinCoordinatorSigilPresenceTest {
         displayIds.forEach { assertFalse(text.contains(it), "the presence file must not carry a display id") }
 
         val otherFiles = directory.walkTopDown()
-            .filter { it.isFile && !it.canonicalPath.startsWith(presenceFile.parentFile.canonicalPath) }
+            .filter { it.isFile && it.canonicalFile != presenceFile.canonicalFile }
             .toList()
         assertTrue(otherFiles.isNotEmpty(), "precondition: the session wrote its other artifacts")
         for (file in otherFiles) {

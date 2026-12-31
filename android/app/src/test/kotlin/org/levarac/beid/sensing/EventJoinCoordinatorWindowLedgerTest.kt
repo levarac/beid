@@ -138,6 +138,44 @@ class EventJoinCoordinatorWindowLedgerTest {
 
     @Test
     fun aDisposedCoordinatorsLateLookupAnswerNeverReachesADefinitionRead() = runTest {
+        val engine = FakeEventJoinEngine()
+        var lookup: ((NearbyEventIdLookup) -> Unit)? = null
+        var definitionReads = 0
+        val registry = object : NearbyEventRegistry {
+            override fun resolveEventIdByCodeHash(
+                hashHex: String,
+                completion: (NearbyEventIdLookup) -> Unit,
+            ): NearbyEventRegistryRequest {
+                lookup = completion
+                return NearbyEventRegistryRequest {}
+            }
+
+            override fun resolveEventDefinition(
+                eventIdHex: String,
+                useTimeEpochSeconds: Long,
+                completion: (NearbyEventDefinitionVerification) -> Unit,
+            ): NearbyEventRegistryRequest {
+                definitionReads++
+                return NearbyEventRegistryRequest {}
+            }
+        }
+        val coordinator = coordinator(
+            engine, Files.createTempDirectory("window-late-lookup").toFile(),
+            WindowObservationRuntimeOwner(), nearbyRegistry = registry,
+        )
+        engine.emitHint("peripheral", "Event", NearbyEventPromotionFixture.EVENT_CODE_HASH_BYTES)
+        runCurrent()
+        val answer = requireNotNull(lookup)
+        assertEquals(0, definitionReads)
+        coordinator.dispose()
+
+        answer(NearbyEventIdLookup(true, NearbyEventPromotionFixture.EVENT_ID_HEX, null))
+        runCurrent()
+        assertEquals(0, definitionReads)
+    }
+
+    @Test
+    fun aDisposedCoordinatorsLateDefinitionAnswerLeavesItsReplacementSensing() = runTest {
         val directory = Files.createTempDirectory("window-late-context").toFile()
         val owner = WindowObservationRuntimeOwner(
             newWindowId = { java.util.UUID.fromString("00112233-4455-6677-8899-aabbccddeeff") },
@@ -168,8 +206,6 @@ class EventJoinCoordinatorWindowLedgerTest {
         // advanced its callback generation, so the answer is discarded before
         // it can reach any shared runtime state. The v2 direct-ID path starts
         // the definition read without the legacy code-hash lookup.
-        firstRegistry.completeLookup(NearbyEventIdLookup(true, NearbyEventPromotionFixture.EVENT_ID_HEX, null))
-        runCurrent()
         firstRegistry.completeDefinition(NearbyEventPromotionFixture.definition(DEFINITION_A, BLOCK_A))
         runCurrent()
 
@@ -232,7 +268,7 @@ class EventJoinCoordinatorWindowLedgerTest {
         directory: java.io.File,
         owner: WindowObservationRuntimeOwner,
         cryptography: FakeSensingCryptography = vectorCryptography(),
-        nearbyRegistry: FakeNearbyEventRegistry = FakeNearbyEventRegistry(),
+        nearbyRegistry: NearbyEventRegistry = FakeNearbyEventRegistry(),
     ): EventJoinCoordinator = EventJoinCoordinator(
         engine = engine,
         nearbyRegistry = nearbyRegistry,

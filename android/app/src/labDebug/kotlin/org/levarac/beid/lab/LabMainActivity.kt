@@ -1,6 +1,5 @@
 package org.levarac.beid.lab
 
-import android.os.Bundle
 import android.widget.TextView
 import org.levarac.beid.MainActivity
 import org.levarac.beid.persistence.SubmissionRecordStore
@@ -32,8 +31,7 @@ class LabMainActivity : MainActivity() {
             )
         }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    override fun startApp() {
         val identity = runCatching {
             LabControlIdentity(
                 runId = intent.getStringExtra("run_id").orEmpty(),
@@ -52,6 +50,7 @@ class LabMainActivity : MainActivity() {
             setContentView(TextView(this).apply { text = "Lab bootstrap refused: lab broker is not configured" })
             return
         }
+        super.startApp()
         val bootstrap = LabControlBootstrap(
             identity = identity,
             brokerUrl = brokerUrl,

@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.Collections
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -226,7 +227,7 @@ class EventJoinCoordinatorCheckpointSchedulingTest {
         val store = SessionCheckpointStore(SessionCheckpointStore.defaultDirectory(directory))
         val oldWriteEntered = CountDownLatch(1)
         val releaseOldWrite = CountDownLatch(1)
-        val flushStarted = CountDownLatch(1)
+        val flushThread = CompletableFuture<Thread>()
         val counts = Collections.synchronizedList(mutableListOf<Int>())
         val coordinator = recording(directory, engine) {
             if (it.aggregate.observationCount == 3) {
@@ -247,15 +248,22 @@ class EventJoinCoordinatorCheckpointSchedulingTest {
             assertTrue(oldWriteEntered.await(30, TimeUnit.SECONDS))
             // This callback must return while old checkpoint I/O is still blocked.
             engine.emitDetection(enin = 8, rpid = "four", detectedDisplayId = "four")
-            val flush = boundary.submit {
-                flushStarted.countDown()
+            val flush = boundary.submit<List<Int>> {
+                flushThread.complete(Thread.currentThread())
                 coordinator.checkpointSession()
+                counts.toList()
             }
-            assertTrue(flushStarted.await(30, TimeUnit.SECONDS))
+            // The boundary must reach the writer lock before we release the old write.
+            val caller = flushThread.get(30, TimeUnit.SECONDS)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!flush.isDone && caller.state != Thread.State.WAITING) {
+                check(System.nanoTime() < deadline) { "checkpointSession did not wait for the writer" }
+                Thread.sleep(1)
+            }
             assertFalse(flush.isDone, "onStop must wait for durable completion")
             releaseOldWrite.countDown()
             olderWrite.get(30, TimeUnit.SECONDS)
-            flush.get(30, TimeUnit.SECONDS)
+            assertEquals(listOf(3, 4), flush.get(30, TimeUnit.SECONDS), "both writes must be durable at return")
             val proofId = store.proofIds().single()
             assertEquals(listOf(3, 4), counts.toList(), "an older in-flight write must precede the boundary's latest write")
             assertEquals(4, store.load(proofId)?.aggregate?.observationCount)
