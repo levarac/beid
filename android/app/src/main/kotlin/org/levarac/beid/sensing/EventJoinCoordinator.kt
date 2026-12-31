@@ -390,12 +390,8 @@ class EventJoinCoordinator internal constructor(
     /** The relay verifier, configured on join and cleared on every stop. */
     private val relayVerifier = ParticipantRelayVerifier { relayGateState }
 
-    /**
-     * The gate's current joined event id, as the verifier would read it.
-     * Exposed for tests, mirroring iOS's property of the same shape; nothing
-     * in the app reads it.
-     */
-    internal val relayGateJoinedEventIdHexForTesting: String?
+    /** The joined event id in the snapshot read by the relay verifier. */
+    internal val publishedRelayGateJoinedEventIdHexForTesting: String?
         get() = relayGateState.joinedEventIdHex
 
     /** Repeating 30-second wake-up that runs the relay's lease decisions. */
@@ -1191,13 +1187,10 @@ class EventJoinCoordinator internal constructor(
     }
 
     /**
-     * Mirrors iOS's `SensingCoordinator.handleDetection(enin:rpid:detectedDisplayId:)`.
-     * Runs the native counting bookkeeping unconditionally, then calls
-     * through to [applyPhaseDecision] regardless of [scanPhase] — `IDLE`/
-     * `SIGNAL_LOST` are not special-cased out here; `applyScanDetection`
-     * (beid#116) already reports those as no-ops via its result flags, and
-     * duplicating that "ignore" branch natively would be exactly the kind
-     * of re-derived transition AGENTS.md's ownership boundary forbids.
+     * Only an admitted session counts detections. [startSensing] leaves
+     * [ScanPhase.Idle] before publishing [EventJoinUiState.Sensing]. Within
+     * that session, [applyPhaseDecision] handles the current phase, including
+     * signal loss.
      */
     private fun handleDetection(
         enin: Long,
@@ -1245,6 +1238,7 @@ class EventJoinCoordinator internal constructor(
             is ScanPhase.Recording -> phase.session
             is ScanPhase.SignalLost -> phase.session
             ScanPhase.Sensing -> scanEventSession
+            // Exhaustive fallback. Detections outside a session return at the guard above.
             ScanPhase.Idle -> ScanEventSession(eventCode = UNKNOWN_EVENT_CODE)
         }
 

@@ -138,7 +138,7 @@ struct ObservationDetailView: View {
           .padding(.top, DS.Space.l)
           if showsSessionRecordLink {
             NavigationLink { ItemDetailView(proof: proof) } label: {
-              BeidTextControlLabel("VIEW THIS SESSION'S RECORD", glyph: .trailing("→", announcing: "View this session's record"))
+              BeidTextControlLabel("View this session's record", glyph: .trailing("→", announcing: "View this session's record"))
             }
             .buttonStyle(.plain)
             .padding(.top, DS.Space.l)

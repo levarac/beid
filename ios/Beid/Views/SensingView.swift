@@ -943,7 +943,7 @@ struct SensingSessionSurface: View {
           AboutSensingView()
         } label: {
           BeidTextControlLabel(
-            showsFirstSensingHint || presentation == .detectingFirstTime ? "FIRST TIME? HOW THIS WORKS" : "HOW SENSING WORKS",
+            showsFirstSensingHint || presentation == .detectingFirstTime ? "First time? How this works" : "How sensing works",
             glyph: .trailing("→", announcing: "How sensing works"),
             labelColor: DS.Color.textPrimary
           )

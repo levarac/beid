@@ -326,7 +326,7 @@ struct ItemDetailView: View {
               keyValueRow(String(localized: "SIGNATURE"), value: presentation.signature)
               keyValueRow(String(localized: "WITH"), value: presentation.withValue)
               NavigationLink { WhatWeSendView().onAppear(perform: onPersonUsesRecord) } label: {
-                BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
+                BeidTextControlLabel("What we send", glyph: .trailing("→", announcing: "What we send"))
               }
               .buttonStyle(.plain)
               .accessibilityIdentifier("record.detail.what-we-send")

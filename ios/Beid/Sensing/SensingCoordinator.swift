@@ -1056,9 +1056,8 @@ final class SensingCoordinator: ObservableObject {
   /// only so a test need not spend thirty real seconds watching one tick.
   private let relayCadenceNanoseconds: UInt64
 
-  /// The gate's current event id, as the verifier would read it. Exposed so a
-  /// test can assert the gate stays shut for an event whose definition has not
-  /// been verified; nothing in the app reads it.
+  /// The stored id used for the next publication. The verifier reads the
+  /// last published id, exposed by `publishedJoinedEventIdHexForTesting`.
   var relayGateJoinedEventIdHexForTesting: String? { relayGateEventIdHex }
 
   /// The canonical event id the relay gate is open for, which is deliberately

@@ -2224,13 +2224,13 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   has no button. The code entry shows the messages of these two reasons as
   well. iOS ends such a join without a message.]**
 
-  **Opening (iOS).** From the admitted join until Done, this screen shows the opening
+  **Opening (iOS).** From the admitted join until `Keep sensing`, this screen shows the opening
   (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It
   has four stages in one view: "Looking for nearby devices"; "No devices
   nearby yet" after 60 seconds without a Record, with the text that another
   device nearby must have joined this event; "Record created" once the
   session's Record is stored; and "Record saved", which replaces the Stop
-  button with Done. The last stage begins 30 seconds after joining and at
+  button with `Keep sensing`. The last stage begins 30 seconds after joining and at
   least 8 seconds after the Record was created, whichever is later. Both times
   from joining count from the admitted join. While permissions and the event
   are still being checked, the waiting state of the live details is shown. It never
@@ -2244,8 +2244,8 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
     a condition was met, or that devices found each other.
   - The opening shows no seconds, no time left, no device count, no goal and
     no progress. The live details show the count, the elapsed time and the
-    windows after Done.
-  - Done returns to Now and does not stop sensing. Until the session stops,
+    windows after `Keep sensing`.
+  - `Keep sensing` returns to Now and does not stop sensing. While sensing is active,
     Now shows "RECORD SAVED" and "Still sensing", and offers `Stop sensing`,
     which opens the same confirmation. `Sensing details` then opens the live
     details.
@@ -2289,9 +2289,9 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   Apart from the end of the opening there is no timed or threshold-based
   transition, and there is no countdown anywhere. In the live details, show devices heard and elapsed time without a
   mutual count or an achievement state. Once the session's Record is stored,
-  Now and Sensing details say that it exists (RECORD CREATED, see "Now
-  guidance exception"); that states a fact about the Record, with no goal,
-  threshold or progress, and it does not change with the count. Radar nodes show devices heard in
+  the live Sensing details say "RECORD SAVED". The message on Now depends
+  on whether the opening has ended (see "Now guidance exception"). Neither
+  message changes with the count or shows a goal, threshold or progress. Radar nodes show devices heard in
   the last 300 seconds, refreshed once per second, with the caption
   "HEARD IN THE LAST 5 MINUTES" below the radar and the same time scope in
   its VoiceOver summary. Nodes sit on the three rings by signal
@@ -3778,6 +3778,13 @@ inventory evidence. Naming remains governed by §12.
 | 2026-12-25 | **The opening of a session ends on its own (iOS)** (maintainer decision): 30 seconds after joining, the Sensing screen changes to "Record saved" if the session's Record is stored, and Done returns to Now while sensing goes on. Before, the screen looked the same until Stop, so nothing told a person that they could stop watching. Only the display changes: detection, the five-minute signing windows and submissions are untouched. A Record that comes late is shown for 8 seconds first, and without a Record the screen says "No devices nearby yet" and does not finish. The rule against threshold-based transitions stays for everything else, and the opening shows no count, goal or time left (§9, §11, Now guidance exception) | Adopted — maintainer decision |
 | 2026-12-25 | **The opening draws devices being pulled onto rings (iOS)** (maintainer decision): the still radar of the opening is replaced by a field in which a device drifts at the rim, is pulled in along a spiral after it was heard for two seconds, and gets a dot on a new ring every ten seconds. A device heard for less time follows when its ring closes and stays hollow; a closed ring stops turning. Green marks the stored Record, not a fifth device, and the dark page turns light when the opening ends. The picture is not the Record's Sigil, which keeps one ring for each five-minute window (§9, §11) | Adopted — maintainer decision |
 
+**iOS note on the Record created mark (2026-12-27).** This amends the decision of
+2026-12-11 and the button named in the first decision of 2026-12-25. The live Sensing
+details now say "RECORD SAVED" once the Record is stored. The button at the
+end of the opening is now `Keep sensing`. It returns to Now, which shows
+"RECORD SAVED" and offers `Stop sensing` while sensing continues (see "Now
+guidance exception").
+
 ### D. Deprecated patterns
 
 > **Platform scope:** iOS-specific mechanism — Android counterpart named.
@@ -3834,7 +3841,8 @@ Record created. Once the session's Record is stored on this device
 (`SensingCoordinator.currentRecordIsStored`: the current Record ID is
 persisted in `ProofStore`; the recording phase alone does not qualify, and a
 Record held only in memory after a failed save does not qualify), the live
-panel on Now shows one row between the event name and the metrics: a
+panel on Now shows one row between the event name and the metrics. Before
+the opening ends, the row shows a
 `checkmark.circle.fill` symbol (hidden from accessibility), "RECORD CREATED"
 in `labelMono11`, then "Anything more adds to it." in `body13`. This is a
 narrow Now exception to §12's no-icons rule, for this one symbol. The
@@ -3843,13 +3851,13 @@ has no goal, threshold or progress. VoiceOver reads it as one element:
 "Record created. Devices heard from now on are added to it." Its entrance is
 one opacity fade (`DS.Motion.standard`), and there is no animation under
 Reduce Motion; there is no scale, repeat, haptic or sound. Sensing details
-show the same fact as text only, "RECORD CREATED · ANYTHING MORE ADDS TO IT"
+show the same fact as text only, "RECORD SAVED"
 (`labelMono10`, or `labelMono11` in a regular-width window), in the facts
 pane where the waiting caption sits, with no icon. Once the opening has ended
 (§11, Sensing detail), the same row on Now reads "RECORD SAVED" and "Still
 sensing. Keep beid open to keep adding nearby devices.", and `Stop sensing`
 stands below the instruction. While Bluetooth is off, the row reads "RECORD
-SAVED" alone, because nothing is being sensed.
+SAVED" alone and the instruction and `Stop sensing` are hidden.
 
 While sensing runs, Now says "Stay nearby. Keep the app open." before the
 Record is stored and "You can stop or keep sensing." once it is, and Sensing

@@ -377,7 +377,7 @@ private struct NowHomeView: View {
       }
       if !prominent
         && !nearby.cards.contains(where: { $0.joinActionEventCodeHashHex != nil }) {
-        BeidTextControl("HOW SENSING WORKS", glyph: .trailing("→", announcing: "How sensing works")) {
+        BeidTextControl("How sensing works", glyph: .trailing("→", announcing: "How sensing works")) {
           showAboutSensing = true
         }
         .accessibilityIdentifier("home.aboutSensing")
@@ -722,7 +722,7 @@ private struct NowHomeView: View {
           if let picture = coordinator.proofStore.firstRings(for: recordID) {
             stoppedPicture(picture)
           }
-          BeidTextControl("VIEW RECORD", glyph: .trailing("→", announcing: "View record")) {
+          BeidTextControl("View record", glyph: .trailing("→", announcing: "View record")) {
             coordinator.openProof(record)
           }
           .accessibilityIdentifier("home.saved.view-record")
@@ -731,7 +731,7 @@ private struct NowHomeView: View {
             .beidTextStyle(DS.Font.Library.body15)
             .foregroundStyle(secondary)
         }
-        BeidTextControl("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send")) {
+        BeidTextControl("What we send", glyph: .trailing("→", announcing: "What we send")) {
           showWhatWeSend = true
         }
         .accessibilityIdentifier("home.saved.what-was-sent")
@@ -808,7 +808,7 @@ private struct NowHomeView: View {
         }
         .overlay { Capsule().stroke(DS.Color.textPrimary, lineWidth: 1) }
         .accessibilityIdentifier("home.look-for-events")
-        BeidTextControl("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send")) {
+        BeidTextControl("What we send", glyph: .trailing("→", announcing: "What we send")) {
           showWhatWeSend = true
         }
         .accessibilityIdentifier("home.saved.what-was-sent")
@@ -1679,7 +1679,7 @@ private struct HomeClockWarning: View {
       }
       .padding(.top, DS.Space.m)
       .overlay(alignment: .topTrailing) {
-        BeidTextControl("FIX", glyph: .trailing("→", announcing: "Clock help")) {
+        BeidTextControl("Fix", glyph: .trailing("→", announcing: "Clock help")) {
           onFix(stateKey)
         }
         .padding(.top, DS.Space.m)
