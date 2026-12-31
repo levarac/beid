@@ -1070,6 +1070,31 @@ final class WindowDefinitionTests: XCTestCase {
     XCTAssertEqual(phone.store.pendingCaptures.count, 3)
   }
 
+  func testARecoveredDefinitionRestoresTheUnsentNoticeEvenIfTheReportCannotBeSaved() async throws {
+    let phone = try DefinitionPhone(for: self)
+    phone.registry.periods = [try DefinitionPeriod(2)]
+    let id = phone.closeWindow(at: windowStart)
+    try await phone.settle()
+    let later = Date() + BeidConfig.unsentNoticeGracePeriod + 1
+    XCTAssertFalse(phone.store.hasRecordsWaitingToSend(at: later, isSessionActive: false))
+
+    phone.registry.failure = "timeout"
+    try await phone.retry(at: windowStart + 600)
+    XCTAssertFalse(phone.store.hasRecordsWaitingToSend(at: later, isSessionActive: false))
+
+    // Block only the signed record. The pending capture can still be updated.
+    try FileManager.default.createDirectory(at: phone.fileURL, withIntermediateDirectories: false)
+    phone.registry.failure = nil
+    phone.registry.periods = [try DefinitionPeriod(1)]
+    try await phone.retry(at: windowStart + 1_200)
+    try FileManager.default.removeItem(at: phone.fileURL)
+    try phone.restart()
+
+    XCTAssertEqual(phone.store.pendingCaptures.map(\.id), [id])
+    XCTAssertNil(phone.store.pendingCaptures.first?.definitionUnavailableCode)
+    XCTAssertTrue(phone.store.hasRecordsWaitingToSend(at: later, isSessionActive: false))
+  }
+
   func testOnlyAMissingPeriodTakesAWindowOutOfTheUnsentNotice() async throws {
     let phone = try DefinitionPhone(for: self)
     phone.closeWindow(at: windowStart)

@@ -842,6 +842,14 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       Self.log.error("Deferred canonical submission whose definition Event ID did not match the requested Event ID")
       return
     }
+    // A matching definition ends the exemption even if signing or saving fails.
+    if capture.definitionUnavailableCode != nil {
+      do {
+        try store.clearCaptureDefinitionMismatch(id: capture.id)
+      } catch {
+        Self.log.error("Unable to clear a recovered definition mismatch")
+      }
+    }
     let definitionDigestHex = Data(
       bytesFromKotlinByteArray: definitionDigest.toByteArray()
     ).hexString
