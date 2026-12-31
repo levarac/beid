@@ -758,6 +758,27 @@ final class DiagnosticsQueueTests: XCTestCase {
     XCTAssertEqual(try events(next).first?["seq"] as? Int, 2)
   }
 
+  func testRestoreIgnoresAnOutOfRangeWallClockAndKeepsTheNextBatch() throws {
+    let queue = DiagnosticsQueue(directory: directory)
+    try queue.enable(code: firstCode)
+    queue.record(.lifecycle(.foreground))
+    let first = try XCTUnwrap(queue.nextBatch())
+    let url = directory.appendingPathComponent(first.id.uuidString.lowercased() + ".json")
+    var body = try json(first)
+    var clock = try XCTUnwrap(body["clock_sync"] as? [String: Any])
+    clock["wall_ms"] = Int64.min
+    body["clock_sync"] = clock
+    try JSONSerialization.data(withJSONObject: body).write(to: url)
+    queue.record(.lifecycle(.background))
+    queue.seal()
+
+    let restored = DiagnosticsQueue(directory: directory)
+    let next = try XCTUnwrap(restored.nextBatch())
+    XCTAssertEqual(try events(next).first?["seq"] as? Int, 2)
+    XCTAssertTrue(restored.removeBatch(next.id))
+    XCTAssertNil(restored.nextBatch())
+  }
+
   func testSealedBatchExpires24HoursAfterTheFirstEvent() throws {
     let start: Int64 = 1_800_000_000_000
     var wall = start
