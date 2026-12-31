@@ -86,6 +86,25 @@ class SubmissionOperatorQueuesTest {
     }
 
     @Test
+    fun repeatedFailuresGiveAnotherWindowATurnAtTheSameOperator() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + BACKOFF) }
+        phone.closeWindow(contextA)
+        repeat(2) {
+            time.moveTo(time.millis + BACKOFF)
+            waitUntil { time.pending == listOf(time.millis + BACKOFF) }
+        }
+        assertEquals(listOf(observation(FIRST)), serverA.sent())
+        serverA.unavailable = false
+        time.moveTo(START + 3 * BACKOFF)
+        waitUntil { accepted(SECOND) && accepted(FIRST) }
+        assertEquals(listOf(observation(FIRST), observation(SECOND), observation(FIRST)), serverA.sent())
+        assertEquals(3, serverA.getCount)
+    }
+
+    @Test
     fun laterReportsOfOneOperatorWaitUntilTheEarlierOneIsAccepted() {
         serverA.unavailable = true
         val phone = Phone()

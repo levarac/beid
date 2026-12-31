@@ -209,6 +209,10 @@ final class ReportSubmissionRetryController {
     return true
   }
 
+  func isRetry(operatorOrigin: String) -> Bool {
+    (operators[operatorOrigin]?.attempt ?? 0) > 1
+  }
+
   func canBeginAttempt(operatorOrigin: String, allowEarlyProbe: Bool = false) -> Bool {
     guard !isStopped else { return false }
     guard let deadline = operators[operatorOrigin]?.deadline else { return true }
@@ -461,6 +465,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   /// question about the definition of a window.
   private let wallClock: () -> Date
   private let allowInsecureLoopbackForTests: Bool
+  private var failedAttempts: [UUID: Int32] = [:]
   private var inFlight = Set<UUID>()
   /// Closed windows that wait for their definition, in the order of their closing.
   private var definitionQueue: [UnsignedWindow] = []
@@ -970,11 +975,18 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     if isDefinitionAnswerPending { shouldAskAgain = true }
     advanceDefinitionQueue()
     guard inFlight.isEmpty else { return }
-    let oldestFirst = store.pendingRecords.sorted {
+    let pending = store.pendingRecords.sorted {
+      let left = ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryRound(
+        failedAttempts: failedAttempts[$0.id] ?? 0
+      )
+      let right = ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryRound(
+        failedAttempts: failedAttempts[$1.id] ?? 0
+      )
+      if left != right { return left < right }
       if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
       return $0.id.uuidString < $1.id.uuidString
     }
-    for record in oldestFirst {
+    for record in pending {
       guard let origin = submissionOperatorOrigin(record.endpoint) else {
         Self.log.error("Skipped a persisted submission with invalid operator origin")
         continue
@@ -1010,6 +1022,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       } else {
         beginPost(
           for: record,
+          lookupFirst: failedAttempts[record.id] == nil && retryController.isRetry(operatorOrigin: origin),
           stored: stored,
           configuration: configuration
         )
@@ -1033,11 +1046,13 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
 
   private func retrySubmission(for record: ReportSubmissionRecord) {
     guard let origin = submissionOperatorOrigin(record.endpoint) else { return }
+    failedAttempts[record.id, default: 0] += 1
     retryController.retry(operatorOrigin: origin) { [weak self] in self?.submitPending() }
   }
 
   private func beginPost(
     for record: ReportSubmissionRecord,
+    lookupFirst: Bool,
     stored: ExportedKotlinPackages.org.levarac.parallax.submission.StoredObservationV1,
     configuration: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionOperatorConfiguration
   ) {
@@ -1049,11 +1064,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       retrySubmission(for: record)
       return
     }
-    post(
-      for: record,
-      stored: stored,
-      configuration: configuration
-    )
+    // Keep the same receipt probe when another record takes the retry slot.
+    if lookupFirst {
+      lookupReceipt(for: record, stored: stored, configuration: configuration)
+    } else {
+      post(for: record, stored: stored, configuration: configuration)
+    }
   }
 
   private func lookupReceipt(
@@ -1145,6 +1161,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         ).hexString,
         sentAt: sentAt
       )
+      failedAttempts.removeValue(forKey: record.id)
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
       shouldDrain = true
     } catch {
@@ -1182,6 +1199,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         for: record.id,
         code: result.errorCode ?? "submission_failed"
       )
+      failedAttempts.removeValue(forKey: record.id)
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
       shouldDrain = true
     } catch {

@@ -1240,12 +1240,12 @@ internal class WindowObservationAccumulator(
         nowEpochMilliseconds: Long,
     ): Boolean {
         val operators = operatorInput()
-        if (!hasOlderWaitingReport(ledger, submissionKey, operators)) return false
+        if (!hasOlderWaitingReport(ledger, submissionKey, operators, nowEpochMilliseconds)) return false
         applySubmissionResult {
             if (mayHaveBeenSent) {
                 markUnsentWindowSubmissionRetryable(it, submissionKey, nowEpochMilliseconds)
             } else {
-                putBackUnsentWindowSubmission(it, submissionKey, operators)
+                putBackUnsentWindowSubmission(it, submissionKey, operators, nowEpochMilliseconds)
             }
         }
         return true

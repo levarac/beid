@@ -16,6 +16,13 @@ import kotlin.math.pow
 private const val MAXIMUM_BACKOFF_ATTEMPT: Int = 9
 private const val MAXIMUM_BACKOFF_SECONDS: Double = 300.0
 
+/**
+ * Lower rounds go first, oldest first within a round. Keep the initial send
+ * and its first two retries together for short outages. Each further failure
+ * gives less frequently tried observations a turn at the next operator wakeup.
+ */
+public fun submissionRetryRound(failedAttempts: Int): Int = (failedAttempts - 2).coerceAtLeast(0)
+
 /** Whether a stored Observation is sent again after a failed send. */
 public enum class FailedSubmissionDisposition {
     /** Keep the stored Observation and send it again after a wait. */
