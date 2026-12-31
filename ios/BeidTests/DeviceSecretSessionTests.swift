@@ -2006,6 +2006,9 @@ private final class SessionJoinControl: EventJoinControlling {
   func startDiscoveryScan() {}
   func stopDiscoveryScan() {}
   func joinAndStart(_ context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext) {}
+  func resumeAutomaticOperation(
+    for context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+  ) {}
   func leaveJoinedEvent() {}
   func stopAutomaticOperation() {}
   func currentJoinedEventCode() -> String? { nil }

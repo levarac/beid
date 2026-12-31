@@ -556,7 +556,9 @@ final class AppCoordinator: ObservableObject {
       self.pendingAccountSensingNavigationID = nil
     }
     bluetoothStateObservation = bluetoothMonitor.$state.sink { [weak self] state in
-      guard let self, self.screen == .bluetoothDenied,
+      guard let self else { return }
+      self.sensingCoordinator.receiveBluetoothState(state)
+      guard self.screen == .bluetoothDenied,
         state == .granted || state == .poweredOff else { return }
       // @Published emits in willSet; use the delivered value, not the cached state.
       self.applyBluetoothState(state)

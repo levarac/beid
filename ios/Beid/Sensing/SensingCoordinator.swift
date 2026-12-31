@@ -310,6 +310,7 @@ final class SensingCoordinator: ObservableObject {
   @Published private(set) var phase: ScanPhase = .idle {
     didSet {
       guard phase == .idle else { return }
+      endParticipantRadioRecovery()
       endArrival()
       firstUploadNoticeDeferredForSession = false
       let shouldStopHomeDiscovery = stopHomeStandbyDiscoveryOnIdle == true
@@ -428,6 +429,12 @@ final class SensingCoordinator: ObservableObject {
   private var replayingDetections = false
   private var stoppedAtExpiry = false
   private var participantRadioStopped = false
+  private var radioContext: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext?
+  private var bluetoothState: BluetoothAuthorizationState = .notDetermined
+  private var radioRecovery: Task<Void, Never>?
+  private var radioReportedActive = false
+  private var radioRecoveryExhausted = false
+  @Published private(set) var isRadioPaused = false
   // Keep the callbacks waiting for their MainActor hop available to a wake
   // that runs first. Never call the engine or a callback under this lock.
   private struct RadioInbox: Sendable {
@@ -475,7 +482,7 @@ final class SensingCoordinator: ObservableObject {
 
   /// The opening replaces the live details until the person presses Keep sensing.
   var showsArrival: Bool {
-    guard arrival.joinedAt != nil, !arrival.isAcknowledged, joinRefusalReasonKey == nil else { return false }
+    guard !isRadioPaused, arrival.joinedAt != nil, !arrival.isAcknowledged, joinRefusalReasonKey == nil else { return false }
     #if DEBUG
     // Most UI tests are about the live details, which a person sees after Keep sensing.
     let arguments = ProcessInfo.processInfo.arguments
@@ -2321,6 +2328,9 @@ final class SensingCoordinator: ObservableObject {
       }
       isScanning = state.isScanning
       isAdvertising = state.isAdvertising
+      if let context = radioContext, state.eventCode == context.joinCode {
+        updateParticipantRadio(active: isScanning && isAdvertising && state.reasonCode != "advertise_failed")
+      }
       if homeStandbyDiscoveryRequested && !isScanning {
         startHomeStandbyDiscovery()
       }
@@ -2352,33 +2362,12 @@ final class SensingCoordinator: ObservableObject {
         additionalNamesOmitted: hint.additionalNamesOmitted,
         additionalEventsOmitted: hint.additionalEventsOmitted
       )
-    // The remaining cases are deliberately ignored, and they are named rather
-    // than swept up by `default:` so that this switch is exhaustive over
-    // `BarnardEvent`. Exhaustiveness is the point: with a `default:` here,
-    // deleting any one of the handled cases above compiles and silently stops
-    // handling that event, which is how beid#571's contract test could stay
-    // green with the `.eventInfoEnvelopeV2` case removed. Barnard is an SPM
-    // source dependency without library evolution, so the compiler treats this
-    // enum as frozen and needs no `@unknown default`.
-    //
-    // The cost, accepted on purpose: a barnard version that adds a case breaks
-    // this build. That is the intended prompt to decide what the new event
-    // means here, instead of dropping it without anyone noticing.
-    //
-    // Why each is ignored today: `.constraint` and `.error` are barnard's own
-    // diagnostics, which this app surfaces through its sensing state rather
-    // than by reacting per event, and reacting to them one at a time would
-    // duplicate that state machine.
-    //
-    // `.rssiUpdate` used to be in this list. It no longer is (beid#652): it
-    // is handled below, and it is handled by the same sibling function the
-    // `.detection` case calls, because it is the same kind of value — signal
-    // strength, used for display only, never for any decision. What has not
-    // changed is the part that mattered: no beid *decision* reads it. Being
-    // handled is not the same as being trusted, and nothing that records,
-    // signs, or submits may start reading it now that it has a home.
-    case .constraint, .error:
-      break
+    case .constraint(let constraint):
+      if constraint.code == "bluetooth_not_ready" { updateParticipantRadio(active: false) }
+    case .error(let error):
+      if error.code == "advertise_failed" || error.code == "gatt_service_add_failed" {
+        updateParticipantRadio(active: false)
+      }
     case .rssiUpdate(let update):
       recordDiagnostic(.rssiUpdated(rpid: update.rpid, rssi: update.rssi))
       receiveRadioSignalStrength(
@@ -3357,6 +3346,7 @@ final class SensingCoordinator: ObservableObject {
   /// Calls the Barnard SDK's leave API (`BarnardEngine.leaveEvent`) to clear
   /// whichever manual or nearby join code is current.
   func leaveEvent() {
+    if radioContext != nil { engine.stopAutomaticOperation() }
     clearRecordingPeriod()
     pendingDetections.withLock { $0 = RadioInbox() }
     clearOwnerKeyRetryDetections()
@@ -3756,6 +3746,7 @@ final class SensingCoordinator: ObservableObject {
       }
       guard !settlePeriodAndCheckExpiry() else { finishExpiredRecording(); return }
       pendingDetections.withLock { $0.acceptsDetections = true }
+      radioContext = context
       engine.joinAndStart(context)
       // Not at `.sensing`, which begins before the permissions and the registry read.
       arrival.join(at: sensingPresentationNow(Date()))
@@ -3781,7 +3772,71 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
+  func receiveBluetoothState(_ state: BluetoothAuthorizationState) {
+    guard bluetoothState != state else { return }
+    bluetoothState = state
+    guard radioContext != nil else { return }
+    if state == .granted {
+      updateParticipantRadio(active: false)
+    } else {
+      cancelRadioRecovery()
+      isRadioPaused = true
+      // Clear Barnard's deferred starts as well as any active transport.
+      engine.stopAutomaticOperation()
+    }
+  }
+
+  // The monitor and Barnard's two managers can report loss in any order.
+  // Only this task restarts the joined radio. An advertise_start report
+  // can still be followed by advertise_failed before the next check.
+  private func updateParticipantRadio(active: Bool) {
+    guard radioContext != nil, bluetoothState == .granted, !radioRecoveryExhausted else { return }
+    // A normal join reports its scan before it starts advertising.
+    if radioReportedActive && !active { isRadioPaused = true }
+    radioReportedActive = active
+    guard !active, radioRecovery == nil else { return }
+    radioRecovery = Task { @MainActor [weak self] in
+      let limit = 3
+      for attempt in 0...limit {
+        try? await Task.sleep(for: .milliseconds(attempt == 0 ? 200 : 500))
+        guard !Task.isCancelled, let self, let context = self.radioContext else { return }
+        guard !self.settlePeriodAndCheckExpiry() else { self.finishExpiredRecording(); return }
+        guard self.engine.currentJoinedEventCode() == context.joinCode else {
+          self.cancelRadioRecovery()
+          return
+        }
+        if self.radioReportedActive {
+          self.radioRecovery = nil
+          self.isRadioPaused = false
+          return
+        }
+        self.isRadioPaused = true
+        guard attempt < limit else {
+          self.radioRecoveryExhausted = true
+          self.radioRecovery = nil
+          self.engine.stopAutomaticOperation()
+          return
+        }
+        self.engine.resumeAutomaticOperation(for: context)
+      }
+    }
+  }
+
+  private func cancelRadioRecovery() {
+    radioRecovery?.cancel()
+    radioRecovery = nil
+    radioRecoveryExhausted = false
+  }
+
+  private func endParticipantRadioRecovery() {
+    cancelRadioRecovery()
+    radioContext = nil
+    radioReportedActive = false
+    isRadioPaused = false
+  }
+
   private func clearRecordingPeriod() {
+    endParticipantRadioRecovery()
     recordingPeriod = nil
     periodWake?.cancel()
     periodWake = nil
@@ -3808,6 +3863,7 @@ final class SensingCoordinator: ObservableObject {
   private func stopParticipantRadio() {
     guard !participantRadioStopped else { return }
     participantRadioStopped = true
+    endParticipantRadioRecovery()
     clearOwnerKeyRetryDetections()
     stopParticipantRelay()
     // Barnard delivers CoreBluetooth events on the main queue and stops

@@ -148,6 +148,9 @@ final class NearbyJoinUITestEngine: ObservableObject, EventJoinControlling, Part
     eventCode = context.joinCode
     receipt = "joins=\(joinCount) event=\(context.joinCode)"
   }
+  func resumeAutomaticOperation(
+    for context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+  ) {}
   func leaveJoinedEvent() { eventCode = nil }
   func stopAutomaticOperation() {}
   func currentJoinedEventCode() -> String? { eventCode }
