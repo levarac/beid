@@ -12,6 +12,7 @@ import os
 func makeIsolatedSensingCoordinator(
   for testCase: XCTestCase,
   sensingCryptography: any SensingCryptography = DeterministicSensingCryptography(),
+  selfProofCheckpointStore: SelfProofCheckpointStore? = nil,
   bindingRecordStore: BindingRecordStore? = nil,
   reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)? = nil,
   participantRelayControl: (any ParticipantRelayControlling)? = nil,
@@ -44,7 +45,7 @@ func makeIsolatedSensingCoordinator(
     selfProofStore: SelfProofStore(
       fileURL: directory.appendingPathComponent("self-proofs.json")
     ),
-    selfProofCheckpointStore: SelfProofCheckpointStore(
+    selfProofCheckpointStore: selfProofCheckpointStore ?? SelfProofCheckpointStore(
       fileURL: directory.appendingPathComponent("self-proof-checkpoint.json")
     ),
     bindingRecordStore: bindingRecordStore ?? BindingRecordStore(

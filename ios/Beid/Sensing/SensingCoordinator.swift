@@ -2832,6 +2832,8 @@ final class SensingCoordinator: ObservableObject {
       // occur later in the same window, after the parent Record is saved.
       if result.confirmedEvent || previousWindow != currentWindowId || selfProofCheckpointStore.isRetryDue {
         checkpointSelfProofStateIfNeeded()
+        // The proof checkpoint cancels the pending peer write. A new timer saves its own first batch.
+        if couldCloseByTimer { checkpointObservationWindow() }
       } else if !savedFirstPeerChange, (newPeer || deviceCountChanged), selfProofCheckpointStore.lastSaveError == nil {
         // Save the first change immediately. Later peers share a timer that a
         // steady stream of detections cannot push back.

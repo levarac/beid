@@ -862,9 +862,12 @@ private final class DefinitionPhone {
 /// beid#1120: a window is signed with the definition in force when it closed.
 @MainActor
 final class WindowDefinitionTests: XCTestCase {
-  private func openWindow(_ phone: DefinitionPhone) -> SensingCoordinator {
+  private func openWindow(
+    _ phone: DefinitionPhone, checkpointStore: SelfProofCheckpointStore? = nil
+  ) -> SensingCoordinator {
     let coordinator = makeIsolatedSensingCoordinator(
-      for: self, sensingCryptography: TestSensingCryptography(), reportSubmissionRuntime: phone.runtime,
+      for: self, sensingCryptography: TestSensingCryptography(),
+      selfProofCheckpointStore: checkpointStore, reportSubmissionRuntime: phone.runtime,
       eventJoinControl: RecordingEventJoinControl(),
       nearbyDiscoveryClock: { Int64(phone.time.clock * 1_000) },
       windowCloseScheduler: phone.time.scheduler
@@ -880,6 +883,27 @@ final class WindowDefinitionTests: XCTestCase {
       enin: firstEnin, rpid: "01" + String(format: "%032x", device),
       detectedDisplayId: DetectionFixture.displayId(device: device), reporterRpid: ownRpid
     )
+  }
+
+  func testSelfProofRetrySavesThePendingPeerAndTheTriggeringPeer() throws {
+    let phone = try DefinitionPhone(for: self)
+    let file = phone.fileURL.deletingLastPathComponent().appendingPathComponent("checkpoint.json")
+    let store = SelfProofCheckpointStore(fileURL: file, retryInterval: 0)
+    let live = openWindow(phone, checkpointStore: store)
+    hear(2, on: live)
+    hear(3, on: live)
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+    store.save(try XCTUnwrap(store.checkpoint))
+    XCTAssertTrue(store.isRetryDue)
+    try FileManager.default.removeItem(at: file)
+    hear(4, on: live)
+    XCTAssertNil(store.lastSaveError)
+    phone.time.advance(1)
+    XCTAssertEqual(phone.store.loadWindows().first?.peerRpids, [
+      "0100000000000000000000000000000001", "0100000000000000000000000000000002",
+      "0100000000000000000000000000000003", "0100000000000000000000000000000004"
+    ])
   }
 
   func testRelaunchBetweenWritesClosesOnlyTheLastDurablePeersOnce() async throws {
