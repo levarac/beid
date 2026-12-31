@@ -306,6 +306,8 @@ def run_android(args: argparse.Namespace) -> tuple[int, list[str]]:
                 if not fresh:
                     warnings.append(warning(f"no fresh JUnit XML for {task}"))
                 counts = parse_junit_files(fresh)
+                if fresh and counts.total == 0:
+                    warnings.append(warning(f"{task} ran 0 tests (empty JUnit results); not GREEN"))
                 warnings.extend(counts.warnings)
                 aggregate.add(counts)
         print(format_android_task_summary(task, outcome, counts))

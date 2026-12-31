@@ -344,4 +344,10 @@ class CommandPathTests(ModuleTest):
         self.assertEqual(result[0], 126)
         self.assertIn(str(raw_logs[0].resolve()), output.getvalue())
 
+    def test_empty_fresh_suite_warns(self):
+        result, _, _, _ = self.run_android_fixture(
+            0, "> Task :app:testDebugUnitTest\n", "<testsuite/>")
+        self.assertEqual(result[0], 0)
+        self.assertTrue(any("ran 0 tests" in message for message in result[1]))
+
 if __name__ == "__main__": unittest.main()
