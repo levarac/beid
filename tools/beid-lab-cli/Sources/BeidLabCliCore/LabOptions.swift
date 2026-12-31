@@ -249,6 +249,7 @@ public struct LabOptions: Equatable, Sendable {
       case "--timeout":
         options.timeoutSeconds = try positiveSeconds(flag)
       case "--log":
+        guard options.logPath == nil else { throw LabArgumentError.badValue(flag, "duplicate") }
         options.logPath = try value(for: flag)
       case "--event-id":
         let raw = try value(for: flag)
@@ -389,6 +390,7 @@ public struct LabOptions: Equatable, Sendable {
   /// malformed `--log` simply produces no log file.
   public static func logPathHint(_ arguments: [String]) -> String? {
     guard let flagIndex = arguments.firstIndex(of: "--log"),
+      flagIndex == arguments.lastIndex(of: "--log"),
       arguments.index(after: flagIndex) < arguments.endIndex
     else { return nil }
     return arguments[arguments.index(after: flagIndex)]
