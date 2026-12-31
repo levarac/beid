@@ -2,8 +2,27 @@
 // SPDX-License-Identifier: MIT
 
 import BeidSharedKit
+import VisionKit
 import XCTest
 @testable import Beid
+
+@MainActor
+final class VenueLinkScannerTests: XCTestCase {
+  func testLosingTheScannerReportsOneFailureAndNoLink() {
+    var failures: [String] = []
+    let view = VenueLinkScannerView(
+      onScan: { _ in XCTFail("Losing the camera cannot supply a link") },
+      onStartFailure: { failures.append($0) }
+    )
+    let delegate: any DataScannerViewControllerDelegate = view.makeCoordinator()
+    let scanner = DataScannerViewController(recognizedDataTypes: [.barcode()])
+
+    delegate.dataScanner(scanner, becameUnavailableWithError: .cameraRestricted)
+    delegate.dataScanner(scanner, becameUnavailableWithError: .unsupported)
+
+    XCTAssertEqual(failures, ["cameraRestricted"])
+  }
+}
 
 /// beid#597 — the venue screen's single input: a link whose fragment carries the
 /// handoff, pasted or scanned.
