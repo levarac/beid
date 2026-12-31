@@ -658,6 +658,21 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     XCTAssertEqual(record.eninEnd, 101)
   }
 
+  func testWrongSummaryTypePreservesCheckpointButWrongRangeDoesNot() throws {
+    let url = makeTemporaryDirectory().appendingPathComponent("checkpoint.json")
+    let checkpoint = SelfProofCheckpoint(
+      proofId: UUID(), eventCode: "RECOVERY", eninStart: 10, eninEnd: 11,
+      eventSigningPublicKey: Data([1, 2])
+    )
+    var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(checkpoint)) as? [String: Any])
+    fields["aggregateSnapshot"] = [1]
+    try JSONSerialization.data(withJSONObject: fields).write(to: url)
+    XCTAssertEqual(SelfProofCheckpointStore(fileURL: url).checkpoint, checkpoint)
+    fields["eninEnd"] = "bad"
+    try JSONSerialization.data(withJSONObject: fields).write(to: url)
+    XCTAssertNil(SelfProofCheckpointStore(fileURL: url).checkpoint)
+  }
+
   func testFirstWindowSurvivesRelaunchWithItsSummary() throws {
     try checkRecovery(afterWindows: 1)
   }
