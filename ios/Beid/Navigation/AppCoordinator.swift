@@ -1220,10 +1220,11 @@ final class AppCoordinator: ObservableObject {
   /// past event. `rejoinPastEvent` has no return value to discard on a
   /// superseded attempt; the guard here still prevents it from firing at all.
   func rejoinPastEventResolvingCanonicalId(code: String) async {
+    guard !Task.isCancelled else { return }
     joinAttemptGeneration += 1
     let generation = joinAttemptGeneration
     let lookup = await lookUpCanonicalEventId(forCode: code)
-    guard generation == joinAttemptGeneration else { return }
+    guard !Task.isCancelled, generation == joinAttemptGeneration else { return }
     rejoinPastEvent(code: code, canonicalEventIdHex: lookup.eventIdHex, lookupErrorCode: lookup.errorCode)
   }
 

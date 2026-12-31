@@ -9,6 +9,7 @@ import SwiftUI
 /// UUID links; report details with known windows live inside that session.
 struct EventDetailView: View {
   @StateObject private var sendingChoice = JoinObservationChoice()
+  @State private var rejoinTask: Task<Void, Never>?
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.onPersonUsesRecord) private var onPersonUsesRecord
@@ -73,7 +74,11 @@ struct EventDetailView: View {
             // This page owns the sheet, so it must be the person's first.
             onPersonUsesRecord()
             sendingChoice.ask(sensing) {
-              Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: eventCode) }
+              rejoinTask?.cancel()
+              rejoinTask = Task { @MainActor in
+                await coordinator.rejoinPastEventResolvingCanonicalId(code: eventCode)
+                if !Task.isCancelled { rejoinTask = nil }
+              }
             }
           }
           .disabled(!sensing.canSelectEventToJoin)
@@ -85,6 +90,12 @@ struct EventDetailView: View {
           .accessibilityIdentifier("event-detail.rejoin")
         }
       }
+    }
+    .onDisappear {
+      guard let task = rejoinTask else { return }
+      task.cancel()
+      rejoinTask = nil
+      sensing.endSendingDeferralIfIdle()
     }
     .accessibilityIdentifier("event-detail")
   }

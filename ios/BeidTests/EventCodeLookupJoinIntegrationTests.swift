@@ -280,6 +280,43 @@ final class EventCodeLookupJoinIntegrationTests: XCTestCase {
     XCTAssertNil(coordinator.sensingCoordinator.joinedCanonicalEventIdHex)
   }
 
+  func testCancelledPastEventRejoinIgnoresALateLookupAndStaysOnRecords() async {
+    let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
+    sensing.useDemoEventMode = false
+    let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil)
+    coordinator.selectedHomeTab = .records
+    let relay = ContinuationRelay()
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      .init(eventIdHex: await relay.suspend(), errorCode: nil)
+    }
+
+    let rejoin = Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: "past") }
+    await relay.waitUntilSuspended()
+    rejoin.cancel()
+    await relay.resume(returning: "0x" + String(repeating: "aa", count: 32))
+    await rejoin.value
+
+    XCTAssertNil(sensing.joinedEventCode)
+    XCTAssertNil(sensing.joinedCanonicalEventIdHex)
+    XCTAssertEqual(sensing.phase, .idle)
+    XCTAssertFalse(coordinator.scanPresented)
+    XCTAssertEqual(coordinator.selectedHomeTab, .records)
+  }
+
+  func testPastEventRejoinCancelledBeforeStartingDoesNotLookUpTheCode() async {
+    let coordinator = AppCoordinator(registryClient: nil)
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      XCTFail("A cancelled rejoin must not start a lookup")
+      return .noAnswer
+    }
+    let rejoin = Task { @MainActor in
+      await coordinator.rejoinPastEventResolvingCanonicalId(code: "past")
+    }
+    rejoin.cancel()
+    await rejoin.value
+    XCTAssertFalse(coordinator.scanPresented)
+  }
+
   func testDismissingAccountSheetWhileSuspendedCancelsPastEventRejoin() async {
     let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
     sensing.useDemoEventMode = false
