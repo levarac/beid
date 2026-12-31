@@ -644,11 +644,11 @@ def main():
 
     print("Running baseline (unmutated) test pass to record pre-existing failures...")
     baseline_rc, baseline_results, baseline_tail = run_tests(tasks, env, args.verbose)
-    if baseline_results is None:
+    if not baseline_results or (baseline_rc != 0 and not any(baseline_results.values())):
         sys.exit(
-            "error: baseline test run produced no fresh JUnit XML for "
+            "error: baseline test run failed or produced no usable JUnit XML for "
             f"{tasks} -- cannot proceed (backups kept in {backup_dir}). "
-            "Gradle tail:\n" + "\n".join(baseline_tail)
+            "Gradle tail:\n" + "\n".join(baseline_tail or [])
         )
     baseline_failures = {t for t, failed in baseline_results.items() if failed}
     if baseline_failures:

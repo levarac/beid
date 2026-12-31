@@ -192,5 +192,15 @@ class CurrentRunResultsTests(unittest.TestCase):
             _, results, _ = self.tool.run_tests([TASK, ":shared:testOther"], {})
         self.assertEqual(sorted(results.values()), [False, True])
 
+    def test_failed_baseline_with_green_xml_stops_before_mutation(self):
+        with mock.patch.object(self.tool, "run_tests", return_value=(1, {"case": False}, ["failed"])) as run, \
+                mock.patch.object(self.tool, "resolve_java_home", return_value="/fake/jdk"), \
+                mock.patch.object(self.tool, "note_if_dirty"), \
+                mock.patch.object(self.tool.tempfile, "mkdtemp", return_value=str(self.backups)), \
+                mock.patch.object(sys, "argv", self.argv):
+            with self.assertRaisesRegex(SystemExit, "baseline"):
+                self.tool.main()
+        run.assert_called_once()
+
 if __name__ == "__main__":
     unittest.main()
