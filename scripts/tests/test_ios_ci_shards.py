@@ -54,6 +54,11 @@ class ShardContractTest(unittest.TestCase):
         for bad in ({}, {**payload, "errors": ["unable to enumerate"]}):
             with self.assertRaises(ValueError):
                 self.tool.parse_enumeration(bad)
+        for index in (0, 1):
+            missing = copy.deepcopy(payload)
+            missing["values"][0]["children"].pop(index)
+            with self.assertRaisesRegex(ValueError, "empty or malformed"):
+                self.tool.parse_enumeration(missing)
         duplicate = copy.deepcopy(payload)
         duplicate["values"][0]["children"][1]["children"][0]["children"].append({"name": "testOne()"})
         with self.assertRaises(ValueError):
