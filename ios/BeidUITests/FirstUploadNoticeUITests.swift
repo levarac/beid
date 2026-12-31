@@ -298,6 +298,14 @@ final class FirstUploadNoticeUITests: XCTestCase {
   }
 
   func testBackgroundAndRelaunchKeepTheGateUntilContinue() async throws {
+    try await checkRelaunch(forceTimeout: false)
+  }
+
+  func testMissingReceiptAfterPostTimeoutAllowsOnlyTheOutstandingObservationToRetry() async throws {
+    try await checkRelaunch(forceTimeout: true)
+  }
+
+  private func checkRelaunch(forceTimeout: Bool) async throws {
     let (app, receiver) = try await launch()
     defer { receiver.stop() }
     let environment = app.launchEnvironment
@@ -308,23 +316,46 @@ final class FirstUploadNoticeUITests: XCTestCase {
     await assertQuiet(receiver)
 
     app.terminate()
+    receiver.begin(.relaunched)
     app.launchBeid()
     requireNotice(app)
     await assertQuiet(receiver)
-    continueNotice(app)
+    continueNotice(app, receiver: receiver)
     assertAccepted(app)
     XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
+
+    let first = FirstUploadWireSample.first
+    let firstPost = "continued POST /v1/observations " + first.id
+    XCTAssertEqual(receiver.requests, [firstPost])
+    let success = "POST /v1/observations attempt,POST /v1/observations 201"
+    XCTAssertEqual(app.staticTexts["firstUpload.fixture.state"].value as? String, success + "|" + first.id)
 
     app.terminate()
     let next = FirstUploadWireSample.second
     app.launchEnvironment = environment.merging([
       "BEID_FIRST_UPLOAD_UI_RECORD": next.id, "BEID_FIRST_UPLOAD_UI_OBSERVATION": next.hex
     ]) { _, new in new }
+    receiver.begin(.next, stallFirstConnection: forceTimeout)
     app.launchBeid()
     assertAccepted(app)
     XCTAssertFalse(app.buttons["firstUpload.continue"].exists)
-    // After consent a retry may look up a receipt. The two quiet checks above cover GETs before consent.
-    XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation, next.observation])
+    XCTAssertEqual(receiver.posts, [first.observation, next.observation])
+    let secondPost = "next POST /v1/observations " + next.id
+    let accepted = "|" + first.id + "," + next.id
+    let client = app.staticTexts["firstUpload.fixture.state"].value as? String
+    if !forceTimeout && receiver.gets == 0 {
+      XCTAssertEqual(client, success + accepted)
+      XCTAssertEqual(receiver.requests, [firstPost, secondPost])
+      XCTAssertEqual(receiver.gets, 0)
+    } else {
+      // A lookup needs a timed-out attempt for this launch, followed by an explicit missing receipt.
+      let lookup = "GET " + next.receiptPath
+      let retry = "POST /v1/observations attempt,POST /v1/observations timeout," +
+        "\(lookup) attempt,\(lookup) 404," + success
+      XCTAssertEqual(client, retry + accepted)
+      XCTAssertEqual(receiver.requests, [firstPost, "next \(lookup) " + next.id, secondPost])
+      XCTAssertEqual(receiver.gets, 1)
+    }
   }
 
   func testExistingModalsKeepTheirPresentationUntilDismissed() async throws {
@@ -421,10 +452,11 @@ final class FirstUploadNoticeUITests: XCTestCase {
     return notice
   }
 
-  private func continueNotice(_ app: XCUIApplication) {
+  private func continueNotice(_ app: XCUIApplication, receiver: FirstUploadLoopbackReceiver? = nil) {
     requireNotice(app)
     let button = app.buttons["firstUpload.continue"]
     button.assertHittable()
+    receiver?.begin(.continued)
     button.tap()
   }
 
@@ -463,6 +495,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     // The gate assertion is paired with a positive POST and verified receipt
     // in each case so a broken transport cannot make the silence pass alone.
     try? await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(receiver.requests, [])
     XCTAssertTrue(receiver.posts.isEmpty)
     XCTAssertEqual(receiver.gets, 0)
   }
@@ -494,10 +527,23 @@ private final class FirstUploadLoopbackReceiver: @unchecked Sendable {
   private let lock = NSLock()
   private var port: UInt16?
   private var postBodies: [Data] = []
-  private var getCount = 0
+  enum Phase: String { case initial, relaunched, continued, next }
+  private var phase = Phase.initial
+  private var history: [String] = []
+  private var stallNext = false
+  private var stalled: NWConnection?
 
-  var posts: [Data] { lock.withLock { postBodies } }
+  var requests: [String] { lock.withLock { history } }
+  private var getCount = 0
   var gets: Int { lock.withLock { getCount } }
+  var posts: [Data] { lock.withLock { postBodies } }
+
+  func begin(_ phase: Phase, stallFirstConnection: Bool = false) {
+    lock.withLock {
+      self.phase = phase
+      stallNext = stallFirstConnection
+    }
+  }
 
   init() throws {
     let parameters = NWParameters.tcp
@@ -516,7 +562,16 @@ private final class FirstUploadLoopbackReceiver: @unchecked Sendable {
         return
       }
       connection.start(queue: self.queue)
-      self.receive(on: connection, bytes: Data())
+      // Leave one connection unread so the client times out before the receiver gets a body.
+      let phase: Phase? = self.lock.withLock {
+        if self.stallNext {
+          self.stallNext = false
+          self.stalled = connection
+          return nil
+        }
+        return self.phase
+      }
+      if let phase { self.receive(on: connection, bytes: Data(), phase: phase) }
     }
     listener.start(queue: queue)
     for _ in 0..<200 {
@@ -526,7 +581,10 @@ private final class FirstUploadLoopbackReceiver: @unchecked Sendable {
     throw URLError(.cannotConnectToHost)
   }
 
-  func stop() { listener.cancel() }
+  func stop() {
+    listener.cancel()
+    lock.withLock { stalled }?.cancel()
+  }
 
   func waitForPosts(_ count: Int) async -> Bool {
     for _ in 0..<450 {
@@ -536,7 +594,7 @@ private final class FirstUploadLoopbackReceiver: @unchecked Sendable {
     return false
   }
 
-  private func receive(on connection: NWConnection, bytes: Data) {
+  private func receive(on connection: NWConnection, bytes: Data, phase: Phase) {
     connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) {
       [weak self] data, _, isComplete, error in
       guard let self, error == nil else {
@@ -546,13 +604,13 @@ private final class FirstUploadLoopbackReceiver: @unchecked Sendable {
       var buffer = bytes
       if let data { buffer.append(data) }
       guard buffer.count <= 65_536 else { connection.cancel(); return }
-      if self.respond(on: connection, bytes: buffer) { return }
+      if self.respond(on: connection, bytes: buffer, phase: phase) { return }
       if isComplete { connection.cancel(); return }
-      self.receive(on: connection, bytes: buffer)
+      self.receive(on: connection, bytes: buffer, phase: phase)
     }
   }
 
-  private func respond(on connection: NWConnection, bytes: Data) -> Bool {
+  private func respond(on connection: NWConnection, bytes: Data, phase: Phase) -> Bool {
     guard let end = bytes.range(of: Data([13, 10, 13, 10])) else { return false }
     let lines = String(decoding: bytes[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
     let parts = lines[0].split(separator: " ")
@@ -562,14 +620,16 @@ private final class FirstUploadLoopbackReceiver: @unchecked Sendable {
     guard (0...65_536).contains(length) else { connection.cancel(); return true }
     guard bytes.count >= end.upperBound + length else { return false }
     let body = Data(bytes[end.upperBound..<(end.upperBound + length)])
-    let receipt: Data?
-    if parts[0] == "POST", parts[1] == "/v1/observations" {
-      lock.withLock { postBodies.append(body) }
-      receipt = [FirstUploadWireSample.first, .second].first { $0.observation == body }?.receipt
-    } else {
-      if parts[0] == "GET" { lock.withLock { getCount += 1 } }
-      receipt = nil
+    let isPost = parts[0] == "POST" && parts[1] == "/v1/observations"
+    let sample = [FirstUploadWireSample.first, .second].first {
+      isPost ? $0.observation == body : parts[0] == "GET" && parts[1] == $0.receiptPath && body.isEmpty
     }
+    lock.withLock {
+      history.append("\(phase.rawValue) \(parts[0]) \(parts[1]) \(sample?.id ?? "unknown")")
+      if parts[0] == "GET" { getCount += 1 }
+      if isPost { postBodies.append(body) }
+    }
+    let receipt = isPost ? sample?.receipt : nil
     let payload = receipt ?? Data()
     let status = receipt == nil ? "404 Not Found" : "201 Created"
     let headers = "HTTP/1.1 \(status)\r\nContent-Type: application/vnd.levarac.acceptance-receipt+cose\r\n" +
@@ -583,6 +643,8 @@ private final class FirstUploadLoopbackReceiver: @unchecked Sendable {
 
 private struct FirstUploadWireSample: Sendable {
   let id: String
+  let digest: String
+  var receiptPath: String { "/v1/observations/\(digest)/acceptance" }
   let hex: String
   let receipt: Data
 
@@ -600,6 +662,7 @@ private struct FirstUploadWireSample: Sendable {
   // Both Observation and receipt signatures are checked by the reference codec.
   static let first = FirstUploadWireSample(
     id: "93600000-0000-4000-8000-000000000931",
+    digest: "55f93963b083f1abeb82bde9bdb8fa107fa8b4fe73852fc9ee50421597c4bc7e",
     hex:
     "d2845839a301382e0378286170706c69636174696f6e2f766e642e6c6576617261632e6f62736572766174696f6e2b63626f" +
     "7204485ef036280edf16eba0590117a801010250936000000000400080000000000009310378196c6576617261632e6d7574" +
@@ -619,6 +682,7 @@ private struct FirstUploadWireSample: Sendable {
   )
   static let second = FirstUploadWireSample(
     id: "93600000-0000-4000-8000-000000000932",
+    digest: "5202db463c840acb7b779cd6ceaf12ed11c983d01a6bbac0c78c83a95ba94947",
     hex:
     "d2845839a301382e0378286170706c69636174696f6e2f766e642e6c6576617261632e6f62736572766174696f6e2b63626f" +
     "7204485ef036280edf16eba0590117a801010250936000000000400080000000000009320378196c6576617261632e6d7574" +
