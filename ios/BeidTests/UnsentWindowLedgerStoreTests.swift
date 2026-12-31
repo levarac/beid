@@ -7,6 +7,37 @@ import XCTest
 @testable import Beid
 
 final class UnsentWindowLedgerStoreTests: XCTestCase {
+  func testRecoveredWindowsSurviveReopeningTheStore() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("beid-ledger-recovered-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let fileURL = directory.appendingPathComponent("ledger.snapshot")
+    let runtime = try UnsentWindowLedgerRuntime(
+      store: UnsentWindowLedgerStore(fileURL: fileURL),
+      ledgerInstanceIdHex: "000102030405060708090a0b0c0d0e0f"
+    )
+    try runtime.reconcileAfterRelaunch(persistedObservations: [("a", "ref-a"), ("b", "ref-b")])
+
+    let restored = try XCTUnwrap(try UnsentWindowLedgerStore(fileURL: fileURL).load())
+    XCTAssertEqual(restored.persistenceRevision, 2)
+    let prepared = BeidSharedKit.report.prepareNextUnsentWindowSubmission(
+      ledger: try XCTUnwrap(restored.ledger),
+      maximumWindowCount: 10,
+      nowEpochMilliseconds: 0
+    )
+    let submission = try XCTUnwrap(
+      BeidSharedKit.report.confirmUnsentWindowLedgerPersistence(
+        ledger: prepared.ledger,
+        revision: prepared.persistenceRevision
+      ).submission
+    )
+    XCTAssertEqual(submission.windowCount, 2)
+    XCTAssertEqual(submission.observationReferenceAt(index: 0), "ref-a")
+    XCTAssertEqual(submission.observationReferenceAt(index: 1), "ref-b")
+  }
+
   func testStrictStoreOpeningRejectsCorruptSnapshotAndLeavesBytesUntouched() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("beid-ledger-strict-corrupt-\(UUID().uuidString)", isDirectory: true)
