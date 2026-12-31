@@ -142,7 +142,7 @@ final class ObserveRunner: NSObject, CBCentralManagerDelegate {
       emitter.emit(.discovery, at: .debug, data: advertisementFields(advertisementData, id: id, rssi: rssi))
     }
     for outcome in ledger.observe(peripheral: id, at: now, rssi: rssi) {
-      report(outcome, reason: "advertisement")
+      report(outcome, reason: "quiet")
     }
   }
 

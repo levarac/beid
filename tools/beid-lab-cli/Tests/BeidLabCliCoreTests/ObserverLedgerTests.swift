@@ -8,6 +8,17 @@ import XCTest
 /// arrives to log. So the ledger's `lost` output is the measurement, and
 /// these tests are about that edge rather than about counting sightings.
 final class ObserverLedgerTests: XCTestCase {
+  func testReturnBeforeTheNextSweepClosesAndReopensTheInterval() {
+    var ledger = ObserverLedger(lostAfter: 0.5, repeatEvery: 5)
+    _ = ledger.observe(peripheral: "A", at: 0, rssi: -50)
+    XCTAssertEqual(ledger.observe(peripheral: "A", at: 0.8, rssi: -60), [
+      .lost(id: "A", lastSeenAt: 0, at: 0.8),
+      .firstSeen(id: "A", at: 0.8, rssi: -60),
+    ])
+    XCTAssertEqual(ledger.sweep(at: 1), [])
+    XCTAssertEqual(ledger.distinctPeripheralCount, 1)
+  }
+
   private func ledger() -> ObserverLedger {
     ObserverLedger(lostAfter: 10, repeatEvery: 5)
   }
