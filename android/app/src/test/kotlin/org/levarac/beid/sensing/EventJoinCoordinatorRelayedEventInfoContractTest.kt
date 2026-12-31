@@ -91,7 +91,7 @@ class EventJoinCoordinatorRelayedEventInfoContractTest {
         testScheduler.runCurrent()
 
         assertEquals(1, engine.joinEventCalls, "the relayed candidate was admitted exactly once")
-        assertEquals(NearbyEventPromotionFixture.EVENT_ID_HEX, coordinator.relayGateJoinedEventIdHexForTesting)
+        assertEquals(NearbyEventPromotionFixture.EVENT_ID_HEX, coordinator.publishedRelayGateJoinedEventIdHexForTesting)
 
         engine.emitDetection(enin = 1, rpid = "aa", detectedDisplayId = "device-1")
         engine.emitDetection(enin = 2, rpid = "bb", detectedDisplayId = "device-2")

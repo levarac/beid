@@ -631,7 +631,7 @@ class EventJoinCoordinatorRegistryGateTest {
         engine.emitDetection(enin = 3, rpid = "cc", detectedDisplayId = "device-3")
 
         assertNull(engine.configuredRelayVerifier, "an unverified event may not be relayed")
-        assertNull(coordinator.relayGateJoinedEventIdHexForTesting)
+        assertNull(coordinator.publishedRelayGateJoinedEventIdHexForTesting)
         assertTrue(
             coordinator.state.value !is EventJoinUiState.Sensing,
             "detections must not carry a refused join into a recording session",

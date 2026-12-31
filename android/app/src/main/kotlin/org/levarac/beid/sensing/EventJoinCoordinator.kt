@@ -387,12 +387,8 @@ class EventJoinCoordinator internal constructor(
     /** The relay verifier, configured on join and cleared on every stop. */
     private val relayVerifier = ParticipantRelayVerifier { relayGateState }
 
-    /**
-     * The gate's current joined event id, as the verifier would read it.
-     * Exposed for tests, mirroring iOS's property of the same shape; nothing
-     * in the app reads it.
-     */
-    internal val relayGateJoinedEventIdHexForTesting: String?
+    /** The joined event id in the snapshot read by the relay verifier. */
+    internal val publishedRelayGateJoinedEventIdHexForTesting: String?
         get() = relayGateState.joinedEventIdHex
 
     /** Repeating 30-second wake-up that runs the relay's lease decisions. */
