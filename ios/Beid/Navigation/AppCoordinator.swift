@@ -1213,9 +1213,9 @@ final class AppCoordinator: ObservableObject {
   func rejoinPastEventResolvingCanonicalId(code: String) async {
     joinAttemptGeneration += 1
     let generation = joinAttemptGeneration
-    let canonicalEventIdHex = await resolveCanonicalEventIdHex(forCode: code)
+    let lookup = await lookUpCanonicalEventId(forCode: code)
     guard generation == joinAttemptGeneration else { return }
-    rejoinPastEvent(code: code, canonicalEventIdHex: canonicalEventIdHex)
+    rejoinPastEvent(code: code, canonicalEventIdHex: lookup.eventIdHex, lookupErrorCode: lookup.errorCode)
   }
 
   /// Shared join attempt behind both `joinEvent(code:)` and
@@ -1276,9 +1276,11 @@ final class AppCoordinator: ObservableObject {
   /// under the old, platform-diverging rule. A failed attempt has no separate
   /// UI to report to, so it simply does nothing; a successful one finishes
   /// like every other code join (`startSensingAfterSuccessfulJoin`).
-  func rejoinPastEvent(code: String, canonicalEventIdHex: String? = nil) {
+  func rejoinPastEvent(code: String, canonicalEventIdHex: String? = nil, lookupErrorCode: String? = nil) {
     guard sensingCoordinator.canSelectEventToJoin else { return }
-    guard attemptJoinEvent(code: code, canonicalEventIdHex: canonicalEventIdHex) == nil else {
+    guard attemptJoinEvent(
+      code: code, canonicalEventIdHex: canonicalEventIdHex, lookupErrorCode: lookupErrorCode
+    ) == nil else {
       sensingCoordinator.endSendingDeferralIfIdle()
       return
     }

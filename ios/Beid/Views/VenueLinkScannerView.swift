@@ -125,17 +125,15 @@ struct VenueLinkScannerView: UIViewControllerRepresentable {
   /// a second frame cannot deliver a different link into a screen already acting on
   /// the first one.
   let onScan: (String) -> Void
-  /// Called when the scanner could not start. The sheet says so rather than
-  /// showing a black rectangle with a Cancel button, which is what a swallowed
-  /// `startScanning()` throw looks like to the person holding the iPad.
+  /// Return to paste if scanning fails at startup or becomes unavailable later.
   let onStartFailure: (String) -> Void
 
   func makeCoordinator() -> Coordinator {
-    Coordinator(onScan: onScan)
+    Coordinator(onScan: onScan, onStartFailure: onStartFailure)
   }
 
   func makeUIViewController(context: Context) -> VenueLinkScannerHost {
-    VenueLinkScannerHost(delegate: context.coordinator, onStartFailure: onStartFailure)
+    VenueLinkScannerHost(delegate: context.coordinator, onStartFailure: context.coordinator.fail)
   }
 
   func updateUIViewController(_ host: VenueLinkScannerHost, context: Context) {}
@@ -199,13 +197,27 @@ struct VenueLinkScannerView: UIViewControllerRepresentable {
   @MainActor
   final class Coordinator: NSObject, DataScannerViewControllerDelegate {
     private let onScan: (String) -> Void
-    /// One payload per presentation. Without this the delegate fires again while
+    private let onStartFailure: (String) -> Void
+    /// One outcome per presentation. Without this the delegate fires again while
     /// the sheet is still dismissing, and the second link supersedes the first
     /// request the operator already saw start.
     private var hasDelivered = false
 
-    init(onScan: @escaping (String) -> Void) {
+    init(onScan: @escaping (String) -> Void, onStartFailure: @escaping (String) -> Void) {
       self.onScan = onScan
+      self.onStartFailure = onStartFailure
+    }
+
+    func fail(_ description: String) {
+      guard !hasDelivered else { return }
+      hasDelivered = true
+      onStartFailure(description)
+    }
+
+    func dataScanner(
+      _ scanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
+    ) {
+      fail(String(describing: error))
     }
 
     func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {

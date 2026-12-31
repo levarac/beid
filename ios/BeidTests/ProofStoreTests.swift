@@ -183,6 +183,36 @@ final class ProofStoreTests: XCTestCase {
     XCTAssertNil(store.proof(withId: proof.id), "memory-only records cannot support a saved-record claim")
   }
 
+  func testOpeningAListedMemoryOnlyRecordDoesNotRequireASavedProof() throws {
+    let fileURL = makeTempFileURL()
+    try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    let store = ProofStore(fileURL: fileURL)
+    let proof = Proof(eventName: "Unsaved", date: Date(), peersVerified: 1)
+    XCTAssertFalse(store.add(proof))
+    let listed = EventGrouping.homeGroups(from: store.proofs, activeEventCode: nil).flatMap { $0 }
+    XCTAssertEqual(listed, [proof])
+
+    var opening = RecordsOpening()
+    for grouping in [RecordsOpening.Grouping.allRecords, .byEvent] {
+      let item: RecordsOpening.Item = grouping == .byEvent ? .event(proof.id) : .record(proof.id)
+      opening.open(item)
+      for wide in [false, true] {
+        let selected = opening.item(
+          in: listed.map(\.id), grouping: grouping, showsDetailBesideList: wide,
+          isStored: { store.hasPersistedProof(withId: $0) }
+        )
+        XCTAssertEqual(selected, item)
+        XCTAssertEqual(selected?.proof(in: store), proof)
+      }
+    }
+    XCTAssertNil(RecordsOpening().item(
+      in: listed.map(\.id), grouping: .allRecords, showsDetailBesideList: true,
+      isStored: { store.hasPersistedProof(withId: $0) }
+    ))
+    XCTAssertNil(store.proof(withId: proof.id))
+  }
+
   func testFailedAtomicWriteDoesNotPublishAnUnsavedProof() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
