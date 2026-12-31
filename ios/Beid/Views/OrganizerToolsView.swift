@@ -95,6 +95,7 @@ final class OrganizerToolsObjects: ObservableObject {
 /// no key (beid#432, beid#702). The single route here is the existing verified
 /// pack import and signed broadcast workflow.
 struct OrganizerToolsView: View {
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @StateObject private var tools: OrganizerToolsObjects
   @State private var showVenueBroadcast = false
   @Binding private var blocksSheetDismissal: Bool
@@ -137,22 +138,7 @@ struct OrganizerToolsView: View {
         Button {
           showVenueBroadcast = true
         } label: {
-          HStack(alignment: .center, spacing: DS.Space.s) {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-              Text(.SharedTexts.venueTitle)
-                .beidTextStyle(DS.Font.Library.title17)
-              Text("Check a saved pack or add a new one to broadcast.")
-                .beidTextStyle(DS.Font.Library.body13)
-                .foregroundStyle(DS.Color.textSecondary)
-            }
-            Spacer(minLength: DS.Space.s)
-            Text(statusLabel)
-              .beidTextStyle(DS.Font.Library.labelMono10)
-              .foregroundStyle(DS.Color.textSecondary)
-            Text(verbatim: "→")
-              .beidTextStyle(DS.Font.Library.labelMono11)
-              .accessibilityHidden(true)
-          }
+          venueBroadcastLabel
           .foregroundStyle(DS.Color.textPrimary)
           .frame(minHeight: DS.Size.listRowMinHeight)
           .contentShape(Rectangle())
@@ -185,6 +171,68 @@ struct OrganizerToolsView: View {
     }
     .toolbarBackground(DS.Color.surfaceCanvas, for: .navigationBar)
     .toolbarColorScheme(.light, for: .navigationBar)
+  }
+
+  /// The status stands beside the title. With larger text it moves below as
+  /// soon as the title and the status no longer fit on one line each, because
+  /// two narrow columns would break their words.
+  @ViewBuilder
+  private var venueBroadcastLabel: some View {
+    if dynamicTypeSize <= .large {
+      venueBroadcastRow
+    } else {
+      ViewThatFits(in: .horizontal) {
+        venueBroadcastRow
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+          venueBroadcastTitle
+          HStack(alignment: .center, spacing: DS.Space.s) {
+            venueBroadcastDetail
+            Spacer(minLength: DS.Space.s)
+            venueBroadcastArrow
+          }
+          // On two lines at most, a long word shrinks instead of breaking.
+          venueBroadcastStatus
+            .lineLimit(2)
+            .minimumScaleFactor(0.5)
+        }
+        .padding(.vertical, DS.Space.s)
+      }
+    }
+  }
+
+  private var venueBroadcastRow: some View {
+    HStack(alignment: .center, spacing: DS.Space.s) {
+      VStack(alignment: .leading, spacing: DS.Space.xs) {
+        venueBroadcastTitle
+        // The detail wraps, so its length must not decide which layout fits.
+        venueBroadcastDetail.frame(idealWidth: 0, alignment: .leading)
+      }
+      Spacer(minLength: DS.Space.s)
+      venueBroadcastStatus
+      venueBroadcastArrow
+    }
+  }
+
+  private var venueBroadcastTitle: some View {
+    Text(.SharedTexts.venueTitle).beidTextStyle(DS.Font.Library.title17)
+  }
+
+  private var venueBroadcastDetail: some View {
+    Text("Check a saved pack or add a new one to broadcast.")
+      .beidTextStyle(DS.Font.Library.body13)
+      .foregroundStyle(DS.Color.textSecondary)
+  }
+
+  private var venueBroadcastStatus: some View {
+    Text(statusLabel)
+      .beidTextStyle(DS.Font.Library.labelMono10)
+      .foregroundStyle(DS.Color.textSecondary)
+  }
+
+  private var venueBroadcastArrow: some View {
+    Text(verbatim: "→")
+      .beidTextStyle(DS.Font.Library.labelMono11)
+      .accessibilityHidden(true)
   }
 
   private var statusLabel: LocalizedStringResource {
