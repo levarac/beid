@@ -125,6 +125,27 @@ class SubmissionOperatorQueuesTest {
     }
 
     @Test
+    fun aWrongClockRecordCannotHideAnotherWaitForTheSameOperator() {
+        serverA.unavailable = true
+        serverA.retryAfter = "90"
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + 90_000L) }
+        earlier.closeWindow(contextA)
+        val phone = relaunchedAfterAnEarlierBuild(earlier) {
+            val records = SubmissionRecordStore(submissionRecordFile)
+            assertTrue(records.recordRetryAfter(SECOND, START + 365L * 24 * 3_600_000))
+        }
+        serverA.unavailable = false
+        phone.closeWindow(contextA)
+        waitUntil { time.pending.isNotEmpty() || serverA.postCount > 1 }
+        assertEquals(listOf(START + 90_000L), time.pending)
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+        time.moveTo(START + 90_000L)
+        waitUntil { accepted(THIRD) }
+    }
+
+    @Test
     fun aWaitFromBeforeClockCorrectionCannotDelayAnotherRetryAtTheSameOperator() {
         serverA.unavailable = true
         val phone = Phone()

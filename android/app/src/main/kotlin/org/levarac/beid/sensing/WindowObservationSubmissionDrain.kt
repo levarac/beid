@@ -96,11 +96,12 @@ internal class WindowObservationSubmissionDrain(
 
     // A held window no longer sets a ledger timer, but its operator's wait
     // still applies to any other window allowed to send to that origin.
-    private val operatorDeadlines = mutableMapOf<String, Long>().apply {
+    // Check each saved time against the clock at send time before taking the maximum.
+    private val operatorDeadlines = mutableMapOf<String, MutableList<Long>>().apply {
         for (record in submissionRecordStore.records) {
             val deadline = record.retryAfterEpochMilliseconds ?: continue
             val origin = record.submissionEndpoint?.let(::submissionOperatorOrigin) ?: continue
-            put(origin, maxOf(get(origin) ?: 0L, deadline))
+            getOrPut(origin) { mutableListOf() }.add(deadline)
         }
     }
 
@@ -370,7 +371,7 @@ internal class WindowObservationSubmissionDrain(
     ) {
         val now = nowEpochMilliseconds()
         val deadline = submissionOperatorOrigin(configuration.submissionEndpoint)?.let(operatorDeadlines::get)
-            ?.let { savedSubmissionWaitEpochMilliseconds(it, now) }
+            ?.maxOfOrNull { savedSubmissionWaitEpochMilliseconds(it, now) }
         if (deadline != null && now < deadline) {
             accumulator.completeSubmissionRetryable(submission.submissionKey, deadline)
             drain()
@@ -489,7 +490,7 @@ internal class WindowObservationSubmissionDrain(
             val deadline = submissionRetryAfterEpochMilliseconds(result, now)
             if (deadline > 0) {
                 val endpoint = submissionRecordStore.recordFor(windowId)?.submissionEndpoint
-                endpoint?.let(::submissionOperatorOrigin)?.let { operatorDeadlines[it] = deadline }
+                endpoint?.let(::submissionOperatorOrigin)?.let { operatorDeadlines[it] = mutableListOf(deadline) }
                 val saved = try {
                     submissionRecordStore.recordRetryAfter(windowId, deadline)
                 } catch (_: IOException) {
