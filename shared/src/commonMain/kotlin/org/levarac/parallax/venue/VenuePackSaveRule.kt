@@ -29,9 +29,6 @@ public enum class VenuePackSaveRule {
  *
  * The app keeps the file and writes it. It does not ask when nothing was downloaded.
  *
- * iOS does not call this function yet. It stores a pack that came from a link or a file whatever its
- * check says (#1245).
- *
  * @param canBroadcastNow whether the check gave a [VenueCurrentLeaseDecision.lease]. [code] then
  *   does not matter.
  * @param code why there is no lease: [VenueCurrentLeaseDecision.blockCode],
