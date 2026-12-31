@@ -169,6 +169,16 @@ class CurrentRunResultsTests(unittest.TestCase):
         self.assertEqual(report["killed"], 0)
         self.assertEqual(code, 1)
 
+    def test_broken_xml_invalidates_whole_run(self):
+        def write_results(*args, **kwargs):
+            self.write_xml(failed=True)
+            self.xml.with_name("TEST-Broken.xml").write_text("<testsuite>")
+            return subprocess.CompletedProcess([], 1, "tests failed")
+
+        with mock.patch.object(self.tool, "run", side_effect=write_results):
+            _, results, tail = self.tool.run_tests([TASK], {})
+        self.assertIsNone(results)
+        self.assertIn("TEST-Broken.xml", tail[-1])
 
 if __name__ == "__main__":
     unittest.main()

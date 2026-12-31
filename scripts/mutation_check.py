@@ -526,9 +526,8 @@ def parse_junit_results(xml_paths):
     for xml_path in xml_paths:
         try:
             root = ET.parse(xml_path).getroot()
-        except ET.ParseError as exc:
-            sys.stderr.write(f"warning: could not parse {xml_path}: {exc}\n")
-            continue
+        except (ET.ParseError, OSError) as exc:
+            raise ValueError(f"could not parse {xml_path}: {exc}") from exc
         for testcase in root.iter("testcase"):
             classname = testcase.get("classname", "?")
             name = testcase.get("name", "?")
@@ -565,7 +564,11 @@ def run_tests(tasks, env, verbose=False):
     tail = result.stdout.splitlines()[-40:]
     if not xmls:
         return result.returncode, None, tail
-    return result.returncode, parse_junit_results(xmls), tail if result.returncode else None
+    try:
+        results = parse_junit_results(xmls)
+    except ValueError as exc:
+        return result.returncode, None, [*tail, str(exc)]
+    return result.returncode, results, tail if result.returncode else None
 
 
 def collect_targets(target: Path) -> list:
