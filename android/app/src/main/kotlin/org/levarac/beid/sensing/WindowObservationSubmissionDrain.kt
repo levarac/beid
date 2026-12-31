@@ -14,9 +14,9 @@ import org.levarac.parallax.submission.StoredObservationV1
 import org.levarac.parallax.submission.SubmissionClient
 import org.levarac.parallax.submission.SubmissionOperatorConfiguration
 import org.levarac.parallax.submission.SubmissionResult
-import org.levarac.parallax.submission.createSubmissionOperatorConfigurationWithOperatorId
 import org.levarac.parallax.submission.failedSubmissionDisposition
 import org.levarac.parallax.submission.restoreStoredObservation
+import org.levarac.parallax.submission.restoreSubmissionOperatorConfiguration
 import org.levarac.parallax.submission.storedObservationDefinition
 import org.levarac.parallax.submission.submissionEstablishesSendTime
 
@@ -541,7 +541,7 @@ internal class WindowObservationSubmissionDrain(
     private fun restoreConfiguration(record: SubmissionRecord): SubmissionOperatorConfiguration? {
         val endpoint = record.submissionEndpoint ?: return null
         val receiptPublicKeyHex = record.receiptPublicKeyHex ?: return null
-        return createSubmissionOperatorConfigurationWithOperatorId(
+        return restoreSubmissionOperatorConfiguration(
             endpoint = endpoint,
             receiptPublicKeyHex = receiptPublicKeyHex,
             operatorIdHex = record.operatorIdHex,

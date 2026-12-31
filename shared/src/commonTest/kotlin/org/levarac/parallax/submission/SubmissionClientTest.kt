@@ -13,6 +13,46 @@ import kotlin.test.assertTrue
 
 class SubmissionClientTest {
     @Test
+    fun submissionAndLookupAppendPathsBeforeTheQueryAndOmitTheFragment() = runTest {
+        val base = operatorConfiguration()
+        for (endpoint in listOf(
+            "https://operator.example:8443/v1/observations?mode=full#fragment",
+            "https://operator.example:8443/?mode=full#fragment",
+            "https://operator.example:8443/v1/observations/?mode=full",
+        )) {
+            val configuration = SubmissionOperatorConfiguration(
+                endpoint, base.receiptPublicKey, base.operatorId, null, null, null, null,
+            )
+            val transport = FakeSubmissionTransport(SubmissionHttpResponse(404, ByteArray(0)))
+            val client = createSubmissionClientForTest(transport)
+            client.submitAndAwait(storedObservation(), configuration)
+            client.lookupReceiptAndAwait(storedObservation(), configuration)
+
+            assertEquals("https://operator.example:8443/v1/observations?mode=full", transport.requests[0].url)
+            assertEquals(
+                "https://operator.example:8443/v1/observations/" +
+                    "4893627cca8a089901f8c2a88cf2dc2143cd0ad02f9fd4879e745b88704dbff9/acceptance?mode=full",
+                transport.requests[1].url,
+            )
+        }
+    }
+
+    @Test
+    fun acceptsMixedCaseReceiptMediaTypeWithParameters() = runTest {
+        val transport = FakeSubmissionTransport(
+            SubmissionHttpResponse(
+                201,
+                ACCEPTANCE_RECEIPT_HEX.hexToBytes(),
+                headers = mapOf("content-type" to "Application/Vnd.Levarac.Acceptance-Receipt+COSE; v=1"),
+            ),
+        )
+        val result = createSubmissionClientForTest(transport).submitAndAwait(storedObservation(), operatorConfiguration())
+
+        assertTrue(result.isSuccess)
+        assertContentEquals(SIGNED_OBSERVATION_HEX.hexToBytes(), transport.requests.single().body)
+    }
+
+    @Test
     fun successfulPostSendsStoredBytesAndPersistsVerifiedReceiptResult() = runTest {
         val transport = FakeSubmissionTransport(
             SubmissionHttpResponse(201, ACCEPTANCE_RECEIPT_HEX.hexToBytes()),
