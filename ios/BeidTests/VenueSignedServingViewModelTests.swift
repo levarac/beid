@@ -2894,6 +2894,57 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     }
   }
 
+  func testNotStartedReplacementIsSavedWhenThePlannedCheckPermitsIt() async throws {
+    let fileURL = temporaryStoreURL()
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    store = VenuePublicArtifactStore(fileURL: fileURL)
+    let model = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(model)
+    await model.startBroadcasting()
+    XCTAssertTrue(model.didRequestBroadcast)
+
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.blocked(try rejection(.notStarted)))]
+    acquisition.replies = [.artifact(replacementArtifact)]
+    await model.supply(bundleSource: URL(string: "https://next.example/b")!,
+                       handoffSource: URL(string: "https://next.example/h")!, sourceDescription: "next")
+    XCTAssertEqual(expiry.scheduledStopAt, now + 60)
+    XCTAssertEqual(VenuePublicArtifactStore(fileURL: fileURL).record?.artifact, fixture.artifact)
+
+    clockReading = .available(unixSeconds: now + 60)
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await expiry.fireAndWait()
+
+    let restored = try XCTUnwrap(VenuePublicArtifactStore(fileURL: fileURL).record)
+    XCTAssertEqual(restored.artifact, replacementArtifact)
+    XCTAssertEqual(restored.sourceDescription, "next")
+  }
+
+  func testFinalRefusalClearsThePendingSaveForAReplacement() async throws {
+    let model = makeViewModel(requiresStartConfirmation: true)
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
+    await supply(model)
+    await model.startBroadcasting()
+    XCTAssertTrue(model.didRequestBroadcast)
+
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [
+      .immediate(.blocked(try rejection(.registryUnavailable))),
+      .immediate(.blocked(try rejection(.envelopeRejected))),
+      .immediate(.permitted(fixture.permit())),
+    ]
+    acquisition.replies = [.artifact(replacementArtifact)]
+    await model.supply(bundleSource: URL(string: "https://next.example/b")!,
+                       handoffSource: URL(string: "https://next.example/h")!, sourceDescription: "next")
+    await model.refresh()
+    XCTAssertEqual(model.status, .blocked(try rejection(.envelopeRejected)))
+    await model.refresh()
+    XCTAssertEqual(store.record?.artifact, fixture.artifact)
+  }
+
   func testStoredRecordHoldsOnlyPublicBytes() async throws {
     let viewModel = makeViewModel()
     ports.importReplies = [.immediate(.imported(fixture.imported()))]

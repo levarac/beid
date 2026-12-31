@@ -727,7 +727,12 @@ final class VenueSignedServingViewModel: ObservableObject {
     let rule = ExportedKotlinPackages.org.levarac.parallax.venue.venuePackSaveRule(
       canBroadcastNow: canBroadcastNow, code: code, broadcastWasStarted: pending.broadcastWasStarted)
     if rule == .NEVER {
-      workflow?.pendingSave = nil
+      // A started broadcast also protects its saved pack while a replacement
+      // waits. Only a refusal that holds without that protection is final.
+      if !pending.broadcastWasStarted || ExportedKotlinPackages.org.levarac.parallax.venue.venuePackSaveRule(
+        canBroadcastNow: false, code: code, broadcastWasStarted: false) == .NEVER {
+        workflow?.pendingSave = nil
+      }
       return
     }
     // A configured source must first prove it names the selected event.
