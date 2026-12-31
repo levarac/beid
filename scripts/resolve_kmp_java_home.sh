@@ -9,7 +9,7 @@ is_jdk_major() {
 
     version_line="$("$candidate/bin/java" -version 2>&1 | sed -n '1p')"
     case "$version_line" in
-        *\"$expected_major.*) return 0 ;;
+        *\"$expected_major.*|*\"$expected_major\"*) return 0 ;;
         *) return 1 ;;
     esac
 }

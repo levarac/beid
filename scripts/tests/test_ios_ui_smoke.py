@@ -231,3 +231,10 @@ class SmokeContractTest(unittest.TestCase):
                 cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), "mode=smoke")
+
+    def test_nested_swift_comments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "Flow.swift"
+            source.write_text('class FlowTests { /* outer /* inner */ func testGhost() {} */ '
+                              'let marker = "/*"\nfunc testOne() {} }')
+            self.assertEqual(self.tool.source_tests(source), [ONE])

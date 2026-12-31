@@ -37,7 +37,7 @@ def statements_for_every_test_task(build: str) -> str:
     Comments are removed. A nested block is reduced to `{}`, because its code may
     run too late to declare an input, as in `doFirst`, or not at all.
     """
-    code = TOKEN.sub(lambda token: " " if token[0].startswith(("//", "/*")) else token[0], build)
+    code = TOKEN.sub(lambda token: " " if token[0].startswith(("//", "/*", '"""')) else token[0], build)
     kept, depth, inside, start = [], 0, False, 0
     for token in TOKEN.finditer(code):
         if token[0] not in ("{", "}"):
@@ -130,6 +130,7 @@ class DeclarationRuleTest(unittest.TestCase):
         ]
         for name, build in {
             "removed": self.changed(declaration, ""),
+            "only in raw text": self.changed(declaration, 'val example = """' + declaration + '"""'),
             "commented out line by line":
                 self.changed(declaration, re.sub(r"(?m)^", "//", declaration.rstrip("\n")) + "\n"),
             "commented out as a block": self.changed(declaration, "/*\n" + declaration + "*/\n"),

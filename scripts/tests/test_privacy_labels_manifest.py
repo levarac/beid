@@ -81,6 +81,8 @@ def parse_labels(text: str) -> tuple[list[dict[str, object]], dict[str, str]]:
         keys, values = _tokens(row[KEY_COLUMN]), _tokens(row[VALUE_COLUMN])
         if len(keys) != 1 or len(values) != 1:
             raise AssertionError(f"one key and one value per row, got {row!r}")
+        if keys[0] in overall:
+            raise AssertionError(f"duplicate overall key: {keys[0]}")
         overall[keys[0]] = values[0]
     return collected, overall
 
@@ -221,6 +223,13 @@ class DisagreementIsReportedTest(unittest.TestCase):
         if edited == text:
             self.fail("the User ID row moved; update this test")
         self.assertTrue(differences(self.manifest, parse_labels(edited)))
+
+    def test_duplicate_tracking_declaration(self):
+        text = LABELS.read_text(encoding="utf-8")
+        tracking = next(line for line in text.splitlines() if "| `NSPrivacyTracking` |" in line)
+        edited = text.replace(tracking, tracking.replace("`false`", "`true`") + "\n" + tracking)
+        with self.assertRaisesRegex(AssertionError, "duplicate.*NSPrivacyTracking"):
+            parse_labels(edited)
 
     def test_a_missing_heading_is_an_error_not_an_empty_pass(self) -> None:
         with self.assertRaises(AssertionError):

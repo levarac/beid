@@ -54,6 +54,11 @@ class ShardContractTest(unittest.TestCase):
         for bad in ({}, {**payload, "errors": ["unable to enumerate"]}):
             with self.assertRaises(ValueError):
                 self.tool.parse_enumeration(bad)
+        for index in (0, 1):
+            missing = copy.deepcopy(payload)
+            missing["values"][0]["children"].pop(index)
+            with self.assertRaisesRegex(ValueError, "empty or malformed"):
+                self.tool.parse_enumeration(missing)
         duplicate = copy.deepcopy(payload)
         duplicate["values"][0]["children"][1]["children"][0]["children"].append({"name": "testOne()"})
         with self.assertRaises(ValueError):
@@ -110,6 +115,12 @@ class ShardContractTest(unittest.TestCase):
             enum.write_text(json.dumps(payload))
             result = subprocess.run(smoke_command, cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+            empty = root / "empty.txt"
+            empty.write_text("# no unit exclusions\n")
+            with mock.patch.object(self.tool, "UNIT_SKIPS", empty), \
+                    mock.patch.object(sys, "argv", smoke_command[2:]):
+                self.assertEqual(self.tool.main(), 0)
+            self.assertEqual(json.loads(manifest.read_text())["unit_skips"], [])
             del unit_suites[-3:]
             unit_suites.pop()
             enum.write_text(json.dumps(payload))

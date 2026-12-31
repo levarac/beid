@@ -179,6 +179,38 @@ class CurrentRunResultsTests(unittest.TestCase):
         self.assertEqual(report["killed"], 0)
         self.assertEqual(code, 1)
 
+    def test_broken_xml_invalidates_whole_run(self):
+        def write_results(*args, **kwargs):
+            self.write_xml(failed=True)
+            self.xml.with_name("TEST-Broken.xml").write_text("<testsuite>")
+            return subprocess.CompletedProcess([], 1, "tests failed")
+
+        with mock.patch.object(self.tool, "run", side_effect=write_results):
+            _, results, tail = self.tool.run_tests([TASK], {})
+        self.assertIsNone(results)
+        self.assertIn("TEST-Broken.xml", tail[-1])
+
+    def test_same_case_in_two_tasks(self):
+        def write_results(*args, **kwargs):
+            self.write_xml(failed=True)
+            other = self.xml.parent.parent / "testOther" / self.xml.name
+            other.parent.mkdir()
+            other.write_text('<testsuite><testcase classname="HttpDateTest" name="acceptsValidHeader"/></testsuite>')
+            return subprocess.CompletedProcess([], 1, "tests failed")
+
+        with mock.patch.object(self.tool, "run", side_effect=write_results):
+            _, results, _ = self.tool.run_tests([TASK, ":shared:testOther"], {})
+        self.assertEqual(sorted(results.values()), [False, True])
+
+    def test_failed_baseline_with_green_xml_stops_before_mutation(self):
+        with mock.patch.object(self.tool, "run_tests", return_value=(1, {"case": False}, ["failed"])) as run, \
+                mock.patch.object(self.tool, "resolve_java_home", return_value="/fake/jdk"), \
+                mock.patch.object(self.tool, "note_if_dirty"), \
+                mock.patch.object(self.tool.tempfile, "mkdtemp", return_value=str(self.backups)), \
+                mock.patch.object(sys, "argv", self.argv):
+            with self.assertRaisesRegex(SystemExit, "baseline"):
+                self.tool.main()
+        run.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()
