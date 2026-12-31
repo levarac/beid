@@ -220,13 +220,7 @@ internal class RegistryResolver(
                 blockHashHex = blockHashHex,
             )
             if (cached != null) {
-                val verifier = listOf(primary, secondary).firstOrNull { it.endpointId !in quarantined }
-                    ?: throw RegistryGatewayException(
-                        RegistryErrorCode.NO_ENDPOINT,
-                        retryable = false,
-                        message = "no registry RPC can verify the cached strict block",
-                    )
-                val canonicalBlock = retry {
+                val canonicalBlock = resolveBlockPin { verifier ->
                     verifier.resolveCanonicalBlockAtNumber(cached.cacheKey.blockNumber)
                 }
                 if (canonicalBlock.blockHashHex != blockHashHex) {
@@ -243,7 +237,7 @@ internal class RegistryResolver(
             }
         }
 
-        val resolvedPin = resolveBlockPin(pin)
+        val resolvedPin = resolveBlockPin { it.resolvePin(pin) }
         rejectConflictedBlock(eventIdHex, resolvedPin.blockHashHex)
         cache.findAtBlock(
             chainId = chainId,
@@ -327,11 +321,13 @@ internal class RegistryResolver(
             message = "registry cache observed conflicting metadata for the same block hash",
         )
 
-    private suspend fun resolveBlockPin(pin: RegistryReadPin): ResolvedBlockPin {
+    private suspend fun resolveBlockPin(
+        resolve: suspend (JsonRpcEthCallAdapter) -> ResolvedBlockPin,
+    ): ResolvedBlockPin {
         var primaryFailure: RegistryGatewayException? = null
         if (primary.endpointId !in quarantined) {
             try {
-                return retry { primary.resolvePin(pin) }
+                return retry { resolve(primary) }
             } catch (error: RegistryGatewayException) {
                 primaryFailure = error
                 if (!error.retryable && error.code in QUARANTINE_FAILURES) {
@@ -341,7 +337,7 @@ internal class RegistryResolver(
         }
         if (secondary.endpointId !in quarantined) {
             try {
-                return retry { secondary.resolvePin(pin) }
+                return retry { resolve(secondary) }
             } catch (error: RegistryGatewayException) {
                 if (!error.retryable && error.code in QUARANTINE_FAILURES) {
                     quarantined += secondary.endpointId
