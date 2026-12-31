@@ -3,6 +3,8 @@ package org.levarac.parallax.venue
 import org.levarac.parallax.registry.decodeHex
 import org.levarac.parallax.registry.definitionForUseTime
 
+private const val VENUE_CLOCK_FLOOR_UNIX_SECONDS = 1_756_944_000L // 2025-09-04 UTC
+
 /**
  * Scheduling facts taken from one SDK-verified B005 envelope.
  *
@@ -82,8 +84,7 @@ public class VenueCurrentLeaseDecision internal constructor(
  * correct rather than a loss of information — "not yet" is answered from the
  * definition record, not from an envelope.
  *
- * A null [clockUnixSeconds] is an unavailable clock reading, which is a block
- * rather than a reason to invent an ENIN.
+ * A missing [clockUnixSeconds] or a reading before 2025-09-04 UTC blocks serving.
  *
  * **How `expired` is reachable at all**, since a genuinely expired envelope
  * would simply fail `verify` and arrive as null: the caller re-presents the
@@ -191,7 +192,8 @@ private fun decideCurrentLease(
     schedule: VenueVerifiedSchedule?,
 ): VenueCurrentLeaseDecision {
     // 1. No clock reading is a block, never a reason to invent an ENIN.
-    val clock = clockUnixSeconds ?: return blockedBy("clockUnavailable")
+    val clock = clockUnixSeconds?.takeIf { it >= VENUE_CLOCK_FLOOR_UNIX_SECONDS }
+        ?: return blockedBy("clockUnavailable")
 
     // 2. The imported record must be the definition selected for this instant.
     // A future successor may already be anchored while the imported record is

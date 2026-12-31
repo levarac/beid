@@ -29,6 +29,14 @@ import org.levarac.parallax.venue.decodeVenueHandoff
 class VenueScheduleImportTest {
     @get:Rule val folder = TemporaryFolder()
 
+    @Test fun anImplausibleClockDoesNotScheduleTheEventStart() = runTest {
+        withImporter(full = true, now = 1_756_943_999) { importer, link ->
+            assertEquals(VenueImportOutcome.NotReady("clockUnavailable"), importer.import(link))
+            nowSeconds = { 1_756_944_000L }
+            assertEquals(VenueImportOutcome.NotReady("notStarted", 1_790_294_400), importer.import(link))
+        }
+    }
+
     @Test fun gapBundleIsRejectedAtImportEvenWhileItsCurrentLeaseVerifies() = runTest {
         withImporter(full = false, now = 1_800_000_000) { importer, link ->
             assertEquals(VenueImportOutcome.VerificationFailed(VenueImportFailure.DEFINITION_REJECTED), importer.import(link))
