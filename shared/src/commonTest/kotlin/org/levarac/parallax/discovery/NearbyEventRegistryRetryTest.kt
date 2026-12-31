@@ -30,6 +30,40 @@ import kotlin.test.assertTrue
 class NearbyEventRegistryRetryTest {
 
     @Test
+    fun aReorderedHintWithinTheLifetimeKeepsTheExistingRetry() {
+        val store = createNearbyEventDiscoveryStore()
+        recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, false, false, 301_000L)
+        failOnce(store, NearbyEventRegistryResolutionResult.LOOKUP_UNAVAILABLE, at = 301_000L)
+
+        recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, false, false, 300_999L)
+        assertNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        assertEquals(601_000L, store.snapshot.nextExpiryAtEpochMillis)
+    }
+
+    @Test
+    fun aLargeClockRollbackDropsTheSilentSourceAndItsRetry() {
+        val store = createNearbyEventDiscoveryStore()
+        recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, true, true, 3_601_000L)
+        failOnce(store, NearbyEventRegistryResolutionResult.LOOKUP_UNAVAILABLE, at = 3_601_000L)
+
+        val refreshed = refreshNearbyEventDiscovery(store, 1_000L)
+        assertEquals(0, refreshed.snapshot.candidateCount)
+        assertNull(refreshed.snapshot.nextRegistryRetryAtEpochMillis)
+        assertNull(refreshed.snapshot.nextExpiryAtEpochMillis)
+    }
+
+    @Test
+    fun aFreshHintAfterClockCorrectionDoesNotWaitForTheOldRetryTime() {
+        val store = createNearbyEventDiscoveryStore()
+        recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, false, false, 3_601_000L)
+        failOnce(store, NearbyEventRegistryResolutionResult.LOOKUP_UNAVAILABLE, at = 3_601_000L)
+
+        recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, false, false, 1_000L)
+        assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        assertEquals(301_000L, store.snapshot.nextExpiryAtEpochMillis)
+    }
+
+    @Test
     fun aResolverThatFailsTwiceThenSucceedsEndsWithTheEventIdPublished() {
         val store = createNearbyEventDiscoveryStore()
         recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, false, false, 0L)

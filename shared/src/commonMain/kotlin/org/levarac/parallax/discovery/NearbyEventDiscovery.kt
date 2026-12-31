@@ -1096,8 +1096,10 @@ private fun expireAt(store: NearbyEventDiscoveryStore, nowEpochMillis: Long): Bo
 }
 
 private fun hasExpired(observedAtEpochMillis: Long, nowEpochMillis: Long): Boolean =
-    nowEpochMillis >= observedAtEpochMillis &&
-        nowEpochMillis - observedAtEpochMillis >= DISCOVERY_TTL_MILLIS
+    // Allow reordered hints within one lifetime. A clock correction beyond
+    // that must not keep a source and its retry deadline alive for hours.
+    nowEpochMillis - observedAtEpochMillis >= DISCOVERY_TTL_MILLIS ||
+        observedAtEpochMillis - nowEpochMillis >= DISCOVERY_TTL_MILLIS
 
 private fun NearbyEventDiscoveryStore.buildSnapshot(): NearbyEventCandidates {
     val candidates = sources.values
