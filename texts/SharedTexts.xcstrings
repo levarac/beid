@@ -133,6 +133,30 @@
         }
       }
     },
+    "event_code_suggestion_explanation" : {
+      "comment" : "Below Paste code. Two or more devices are needed to try the practice event. This button refers to the one immediately below.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don't have a code? Try beid with two or more devices nearby. Tap this button on each one."
+          }
+        }
+      }
+    },
+    "event_code_suggestion_join" : {
+      "comment" : "Secondary button below the practice event explanation. It fills the code and starts the same join as a typed code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Join a practice event"
+          }
+        }
+      }
+    },
     "now_state_also_nearby" : {
       "comment" : "Label in capitals on the Now tab above every nearby event after the first.",
       "extractionState" : "manual",

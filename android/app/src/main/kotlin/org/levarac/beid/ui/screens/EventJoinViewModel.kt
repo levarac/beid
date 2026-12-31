@@ -3,6 +3,7 @@ package org.levarac.beid.ui.screens
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +27,7 @@ import org.levarac.beid.sensing.kind
 import org.levarac.beid.shared.clock.ClockPreflightState
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
+import org.levarac.beid.shared.event.SuggestedEvents
 import org.levarac.beid.shared.event.normalizedEventCodeOrNull
 import org.levarac.beid.shared.sensing.StopRequest
 import org.levarac.beid.shared.sensing.stopRequest
@@ -102,6 +104,7 @@ data class EventJoinScreenState(
     val stopScreenPresented: Boolean = false,
     /** A join waits for the answer to "Send observations?" (beid#951). */
     val asksToSendBeforeJoin: Boolean = false,
+    val offersPracticeEvent: Boolean = false,
 )
 
 /**
@@ -116,7 +119,11 @@ data class EventJoinScreenState(
 class EventJoinViewModel(
     private val session: EventJoinSession,
     private val clockPreflight: ClockPreflightController? = null,
+    loadSuggestedEvents: (suspend () -> SuggestedEvents)? = null,
+    private val epochSeconds: () -> Long = { Instant.now().epochSecond },
 ) : ViewModel() {
+    private var suggestedEvents: SuggestedEvents? = null
+
     /** The join that waits for the answer. It is kept here so that it survives a rotation. */
     private var joinAfterAnswer: Join? = null
     private val _uiState = MutableStateFlow(
@@ -139,6 +146,16 @@ class EventJoinViewModel(
     val joinStarted: Flow<Unit> = _joinStarted.receiveAsFlow()
 
     init {
+        // Only code entry supplies a reader. Its back stack entry owns this scope
+        // across rotations and cancels it when the entry is removed.
+        if (loadSuggestedEvents != null) {
+            viewModelScope.launch {
+                val events = loadSuggestedEvents()
+                suggestedEvents = events
+                val offered = events.eventCodeAt(epochSeconds()) != null
+                _uiState.update { it.copy(offersPracticeEvent = offered) }
+            }
+        }
         clockPreflight?.let { preflight ->
             viewModelScope.launch {
                 preflight.state.collect { state -> _uiState.update { it.copy(clockPreflight = state) } }
@@ -237,7 +254,22 @@ class EventJoinViewModel(
         _uiState.update { it.copy(eventCode = pasted, fieldError = null) }
     }
 
+    // The coordinator leaves rest synchronously, before Compose can disable either button.
+    private fun canSubmitCode(): Boolean = joinAfterAnswer == null && session.state.value.isAtRest()
+
+    fun joinPracticeEvent() {
+        if (!_uiState.value.offersPracticeEvent || !canSubmitCode()) return
+        val code = suggestedEvents?.eventCodeAt(epochSeconds())
+        if (code == null) {
+            _uiState.update { it.copy(offersPracticeEvent = false) }
+            return
+        }
+        onEventCodeChanged(code)
+        submit()
+    }
+
     fun submit() {
+        if (!canSubmitCode()) return
         val code = _uiState.value.eventCode
         val normalized = normalizedEventCodeOrNull(code)
         if (normalized == null) {
@@ -405,8 +437,10 @@ class EventJoinViewModel(
     class Factory(
         private val session: EventJoinSession,
         private val clockPreflight: ClockPreflightController? = null,
+        private val loadSuggestedEvents: (suspend () -> SuggestedEvents)? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = EventJoinViewModel(session, clockPreflight) as T
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+            EventJoinViewModel(session, clockPreflight, loadSuggestedEvents) as T
     }
 }

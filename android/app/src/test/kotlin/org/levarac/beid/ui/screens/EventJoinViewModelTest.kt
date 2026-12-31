@@ -6,6 +6,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,7 @@ import org.levarac.beid.sensing.TrustedDateSource
 import org.levarac.beid.shared.clock.ClockPreflightState
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
+import org.levarac.beid.shared.event.suggestedEventsFromJson
 
 /**
  * Unit tests for [EventJoinViewModel] against a [FakeEventJoinSession] — no
@@ -77,6 +79,64 @@ class EventJoinViewModelTest {
     @AfterTest
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun anUnavailableOrExpiredListLeavesManualEntryAlone() = runTest {
+        for (json in listOf(
+            "",
+            "<!DOCTYPE html>",
+            """{"version":1,"events":[]}""",
+            """{"version":1,"events":[{"code":"SAMPLE-ONE","startsAt":1000,"endsAt":2000}]}""",
+        )) {
+            val session = FakeEventJoinSession()
+            val model = EventJoinViewModel(
+                session,
+                loadSuggestedEvents = { suggestedEventsFromJson(json) },
+                epochSeconds = { 2000L },
+            )
+            model.onEventCodeChanged("TYPED-CODE")
+            runCurrent()
+            assertFalse(model.uiState.value.offersPracticeEvent)
+            assertNull(model.uiState.value.fieldError)
+            model.joinPracticeEvent()
+            assertEquals(emptyList(), session.joins)
+            model.submit()
+            assertEquals(listOf("typed-code"), session.joins)
+        }
+    }
+
+    @Test
+    fun practiceUsesTheEventRunningAtTheTapAndWaitsForOneSendingAnswer() = runTest {
+        val sending = ReportSending(File(folder.newFolder(), "report-sending-allowed-v2"), enabled = true)
+        val session = FakeEventJoinSession(reportSending = sending)
+        val events = suggestedEventsFromJson(
+            """{"version":1,"events":[
+                {"code":"FIRST","startsAt":1000,"endsAt":2000},
+                {"code":"SECOND","startsAt":2000,"endsAt":3000}
+            ]}""",
+        )
+        var now = 1500L
+        val model = EventJoinViewModel(session, loadSuggestedEvents = { events }, epochSeconds = { now })
+        runCurrent()
+        assertTrue(model.uiState.value.offersPracticeEvent)
+        assertEquals("", model.uiState.value.eventCode)
+        now = 2000L
+        model.joinPracticeEvent()
+        now = 3000L
+        model.joinPracticeEvent()
+        assertTrue(model.uiState.value.offersPracticeEvent)
+        assertTrue(model.uiState.value.asksToSendBeforeJoin)
+        assertEquals("second", model.uiState.value.eventCode)
+        assertEquals(emptyList(), session.joins)
+        model.answerBeforeJoin(true)
+        model.answerBeforeJoin(false)
+        // A second callback can run before the state collector has caught up.
+        session.emit(EventJoinUiState.RequestingPermission)
+        model.joinPracticeEvent()
+        model.submit()
+        assertTrue(model.uiState.value.offersPracticeEvent)
+        assertEquals(listOf("second"), session.joins)
     }
 
     @Test

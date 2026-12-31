@@ -13,7 +13,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
+import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.levarac.beid.navigation.AppNavHost
 import org.levarac.beid.registry.RegistryDependencies
 import org.levarac.beid.scenario.AndroidDataSource
@@ -26,10 +28,17 @@ import org.levarac.beid.sensing.EventJoinCoordinator
 import org.levarac.beid.sensing.ProofRecordingBridge
 import org.levarac.beid.sensing.EventJoinSessionViewModel
 import org.levarac.beid.sensing.EventJoinUiState
+import org.levarac.beid.shared.event.SuggestedEvents
+import org.levarac.beid.shared.event.fetchSuggestedEvents
 import org.levarac.beid.ui.screens.EventJoinContent
 import org.levarac.beid.ui.screens.RecordsScreen
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.levarac.parallax.registry.RegistryClient
+
+private suspend fun readSuggestedEvents(): SuggestedEvents = suspendCancellableCoroutine { continuation ->
+    val request = fetchSuggestedEvents { continuation.resume(it) }
+    continuation.invokeOnCancellation { request.cancel() }
+}
 
 /**
  * Without a foreground service Android may stop sensing once the screen turns
@@ -113,6 +122,7 @@ open class MainActivity : ComponentActivity() {
                     proofRecordStore = proofRecordStore,
                     sessionAggregateSnapshotStore = coordinator.sessionAggregateSnapshotStore,
                     sigilPresenceStore = coordinator.sigilPresenceStore,
+                    loadSuggestedEvents = ::readSuggestedEvents,
                 )
             }
         }

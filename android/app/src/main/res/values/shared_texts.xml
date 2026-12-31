@@ -12,6 +12,8 @@
     <string name="clock_preflight_retry">Check again</string>
     <string name="clock_preflight_undeterminable_body">beid couldn\'t compare the clock with the network, so event times can\'t be trusted yet. Check your connection, then try again.</string>
     <string name="clock_preflight_undeterminable_title">Couldn\'t check this device\'s clock</string>
+    <string name="event_code_suggestion_explanation">Don\'t have a code? Try beid with two or more devices nearby. Tap this button on each one.</string>
+    <string name="event_code_suggestion_join">Join a practice event</string>
     <string name="now_state_also_nearby">ALSO NEARBY</string>
     <string name="now_state_can_close">You can close the app.</string>
     <string name="now_state_candidate_checking">Checking event availability…</string>
