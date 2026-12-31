@@ -4,6 +4,10 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlin.math.roundToLong
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.levarac.beid.persistence.ClosedUnsignedWindowStore
 import org.levarac.beid.persistence.DurableFiles
 import org.levarac.beid.persistence.ReportProofLinkStore
@@ -152,6 +156,38 @@ internal class WindowObservationRuntime internal constructor(
     private val contextState: WindowObservationContextState,
     val reportSending: ReportSending,
 ) {
+    // Keep main-thread operations in order even when the coordinator changes during recovery.
+    private var waitingForRecovery: ArrayDeque<() -> Unit>? = null
+    @Volatile private var recoveryFinished = false
+
+    fun startRecovery(scope: CoroutineScope, dispatcher: CoroutineDispatcher) {
+        if (recoveryFinished || waitingForRecovery != null) return
+        waitingForRecovery = ArrayDeque()
+        scope.launch {
+            try {
+                withContext(dispatcher) {
+                    if (!recoveryFinished) recoverAfterRelaunch()
+                }
+            } catch (error: Exception) {
+                logWindowRecoveryFailure(error)
+            } finally {
+                flushWaitingOperations()
+            }
+        }
+    }
+
+    private fun flushWaitingOperations() {
+        val waiting = waitingForRecovery ?: return
+        waitingForRecovery = null
+        while (waiting.isNotEmpty()) waiting.removeFirst().invoke()
+    }
+
+    fun afterRecovery(action: () -> Unit) {
+        // Recovery can finish before its continuation reaches the main thread.
+        if (recoveryFinished) flushWaitingOperations()
+        waitingForRecovery?.addLast(action) ?: action()
+    }
+
     fun updateContext(context: WindowObservationContext?) {
         contextState.value = context
     }
@@ -174,8 +210,12 @@ internal class WindowObservationRuntime internal constructor(
      * anything left to find when that did not already happen.
      */
     fun recoverAfterRelaunch() {
-        accumulator.recoverAfterRelaunch()
-        submissionDrain.resumeAfterRestore()
+        try {
+            accumulator.recoverAfterRelaunch()
+            submissionDrain.resumeAfterRestore()
+        } finally {
+            recoveryFinished = true
+        }
     }
 
     /** The "on foreground resume" occasion; see [WindowObservationSubmissionDrain.start]. */
@@ -272,13 +312,13 @@ internal class WindowObservationRuntimeOwner(
             askForDefinitions = { definitionRequests?.ask() },
             sending = reportSending,
         )
-        reportSending.onAllowed = { drain.start() }
         return WindowObservationRuntime(
             accumulator = accumulator,
             submissionDrain = drain,
             contextState = contextState,
             reportSending = reportSending,
         ).also { runtime ->
+            reportSending.onAllowed = { runtime.afterRecovery { drain.start() } }
             activeFilesPath = filesPath
             activeRuntime = runtime
         }

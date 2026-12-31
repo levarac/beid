@@ -10,6 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.levarac.beid.persistence.BindingRecordStore
@@ -57,6 +58,31 @@ import org.levarac.parallax.observation.prepareMutualSensingObservation
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorWindowLedgerTest {
+    @Test
+    fun recoveryFinishesBeforeTheFirstLiveDraftIsWritten() = runTest {
+        val directory = Files.createTempDirectory("window-recovery").toFile()
+        val ledger = UnsentWindowLedgerStore.defaultFile(directory)
+        check(ledger.mkdirs())
+        val drafts = WindowObservationDraftStore(WindowObservationDraftStore.defaultFile(directory))
+        val engine = FakeEventJoinEngine()
+        val registry = FakeNearbyEventRegistry()
+        val cryptography = vectorCryptography()
+        val session = coordinator(engine, directory, WindowObservationRuntimeOwner(), cryptography, registry)
+        promoteVectorCandidate(engine, registry, DEFINITION_A, BLOCK_A)
+        check(ledger.delete())
+
+        session.joinNearbyEvent(NearbyEventPromotionFixture.EVENT_CODE_HASH)
+        engine.emitDetection(6_000_000L, RPID_ONE, "device-1", REPORTER_RPID)
+        assertIs<EventJoinUiState.Sensing>(session.state.value)
+        assertTrue(drafts.load() == null)
+        runCurrent()
+
+        assertEquals("0111111111111111111111111111111111", drafts.load()?.observedRpidAt(0))
+        assertFalse(cryptography.calls.any { it is FakeSensingCryptography.Call.SignWindowReport })
+        session.leaveEvent()
+        assertEquals(1, cryptography.calls.count { it is FakeSensingCryptography.Call.SignWindowReport })
+    }
+
     @Test
     fun composeSeesSendingBecomeAvailableAfterTheLedgerOpens() = runTest {
         val directory = Files.createTempDirectory("window-sending").toFile()
@@ -314,6 +340,7 @@ class EventJoinCoordinatorWindowLedgerTest {
         bindingRecordStore = BindingRecordStore(newTempRecordFile("binding-records")),
         ledgerFilesDir = directory,
         windowObservationRuntimeOwner = owner,
+        checkpointDispatcher = StandardTestDispatcher(testScheduler),
     )
 
     private fun vectorCryptography(): FakeSensingCryptography = FakeSensingCryptography(

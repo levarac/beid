@@ -180,7 +180,7 @@ class EventJoinCoordinator internal constructor(
     initialBluetoothPermissionState: BluetoothPermissionState = BluetoothPermissionState.NotDetermined,
     /** Re-reads the runtime permission for [refreshBluetoothPermissionState]; null keeps the cached answer. */
     private val readBluetoothPermissionState: (() -> BluetoothPermissionState)? = null,
-    checkpointDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val checkpointDispatcher: CoroutineDispatcher = Dispatchers.IO,
     checkpointPersistence: ((SessionCheckpoint) -> Unit)? = null,
     private val checkpointRuntimeOwner: SessionCheckpointRuntimeOwner = ProcessSessionCheckpointRuntimeOwner,
     private val eventConfirmThreshold: Int = BeidConfig.eventConfirmThreshold,
@@ -446,13 +446,7 @@ class EventJoinCoordinator internal constructor(
         windowAccumulator = runtime.accumulator
         windowObservationRuntime = runtime
         runtime.reportSending.follow(state)
-        coroutineScope.launch(Dispatchers.IO) {
-            try {
-                runtime.recoverAfterRelaunch()
-            } catch (error: Exception) {
-                logWindowRecoveryFailure(error)
-            }
-        }
+        runtime.startRecovery(coroutineScope, checkpointDispatcher)
     }
 
     /**
@@ -990,11 +984,19 @@ class EventJoinCoordinator internal constructor(
         reconcileRecordingPeriod(onResume = false)
     }
 
+    private fun withWindowAccumulator(action: WindowObservationAccumulator.() -> Unit) {
+        val accumulator = windowAccumulator ?: return
+        windowObservationRuntime?.afterRecovery { accumulator.action() } ?: accumulator.action()
+    }
+
     private fun openSessionWindows() {
         openWindowStorage()
         val context = admission?.windowContext ?: return
-        windowObservationRuntime?.beginEvent(context.eventCode)
-        windowObservationRuntime?.updateContext(context)
+        val runtime = windowObservationRuntime ?: return
+        runtime.afterRecovery {
+            runtime.beginEvent(context.eventCode)
+            runtime.updateContext(context)
+        }
     }
 
     private class Admission(var period: RecordingPeriod, joinedAt: Long, val windowContext: WindowObservationContext) {
@@ -1276,14 +1278,12 @@ class EventJoinCoordinator internal constructor(
                 }
             }
         }
-        windowAccumulator?.observe(
-            enin = enin,
-            rpid = rpid,
-            reporterRpid = reporterRpid,
-            recording = scanPhase is ScanPhase.Recording,
-            eventCode = engine.getCurrentEventCode(),
-            proofId = activeProofId,
-        )
+        val recording = scanPhase is ScanPhase.Recording
+        val eventCode = engine.getCurrentEventCode()
+        val proofId = activeProofId
+        withWindowAccumulator {
+            observe(enin, rpid, reporterRpid, recording, eventCode, proofId)
+        }
         _state.value = EventJoinUiState.Sensing(scanPhase)
     }
 
@@ -1394,7 +1394,7 @@ class EventJoinCoordinator internal constructor(
         // Dropping its owner is what stops its answer from joining an event
         // the user has already walked away from.
         joinVerificationOwner = null
-        windowAccumulator?.close()
+        withWindowAccumulator { close() }
         finalizeSelfProofIfNeeded()
         engine.leaveEvent()
         stopParticipantRelay()
@@ -1868,7 +1868,7 @@ class EventJoinCoordinator internal constructor(
             if (!disposed) reconcileSessionCheckpoints()
         }
         if (pendingWindowDirectory != null) openSessionWindows()
-        windowObservationRuntime?.drainPendingSubmissions()
+        windowObservationRuntime?.let { runtime -> runtime.afterRecovery { runtime.drainPendingSubmissions() } }
     }
 
     /**
