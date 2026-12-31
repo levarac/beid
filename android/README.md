@@ -155,10 +155,11 @@ that every iOS animation or artwork component is shared.
 
 ## Event participation and recording
 
-On the Now tab, `NowContent` shows nearby events and offers manual event-code
-entry. Each nearby card has its own Join button. Starting a session opens
-Sensing details. Now and Sensing details share the `EventJoinViewModel`
-owned by `HomeRoute`.
+While listening, `NowContent` shows a small control for entering an event code.
+After 30 seconds without a nearby event, code entry becomes the primary action.
+When an event is nearby, Now hides manual code entry and shows a Join button
+on each event card. Starting a session opens Sensing details. Now and Sensing
+details share the `EventJoinViewModel` owned by `HomeRoute`.
 
 Before starting a participant session, `EventJoinCoordinator` obtains a
 `RegistryVerifiedJoinContext` from the selected nearby candidate or the
@@ -221,9 +222,10 @@ reason to support API 24–25 shows up.
 
 After onboarding and Bluetooth checks, `HomeRoute` opens on Now. The bottom
 bar switches between Now and Records. Both tabs have Account in the top bar.
-Sensing details opens over Home. Back returns to Now, including after joining
-by event code. The former `event_join` route redirects to Home when Android
-restores navigation state.
+Sensing details opens over Home. After joining by event code, Back returns
+to Now. If `HomeRoute` reopens Sensing details for a pending stop screen
+while Records is selected, Back returns to Records. The former `event_join`
+route redirects to Home when Android restores navigation state.
 
 On the Records tab, `RecordsHomeRoute` observes `ProofRecordStore.recordsFlow`.
 It passes no active event code to the shared [grouping logic](../docs/decisions/shared-event-grouping.md),
