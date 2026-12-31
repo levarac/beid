@@ -363,7 +363,15 @@ final class ReportSubmissionStateQueryTests: XCTestCase {
     defer { observation.cancel() }
 
     XCTAssertEqual(coordinator.reportSendingState, .notAllowed, "not asked yet")
-    coordinator.resolveSendingChoiceAtJoin(allow: false)
+    let choice = JoinObservationChoice()
+    var lookups = 0
+    choice.ask(coordinator) { lookups += 1 }
+    XCTAssertTrue(choice.presented)
+    XCTAssertEqual(lookups, 0, "No lookup while the sending question is open")
+    choice.choose(false)
+    XCTAssertEqual(lookups, 0, "Wait for the sheet to dismiss")
+    choice.finish(coordinator)
+    XCTAssertEqual(lookups, 1)
     XCTAssertEqual(coordinator.reportSendingState, .notAllowed, "Not now")
     changes = 0
     coordinator.resolveSendingChoiceAtJoin(allow: true)
