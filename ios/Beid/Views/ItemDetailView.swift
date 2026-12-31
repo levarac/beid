@@ -472,8 +472,8 @@ private struct RecordSessionRoutes: View {
 /// these windows separate so they never change report ordinals or totals.
 struct RecordReports {
   let reports: [LinkedReport]
-  private let unsentEnins: Set<Int>
-  var unsentWindowCount: Int { unsentEnins.count }
+  private let unsentEnins: Set<Int>?
+  var unsentWindowCount: Int? { unsentEnins?.count }
   let finalWindowCount: Int
 
   @MainActor
@@ -481,27 +481,35 @@ struct RecordReports {
     for proof: Proof, submissionStore: ReportSubmissionStore,
     linkStore: ReportProofLinkStore, proofStore: ProofStore
   ) {
-    guard submissionStore.hasReadablePendingCaptures else { return nil }
     guard case .success(let linked) = ReportProofLinkPresentation.readReports(
       for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
     ), case .success(let windowIds) = linkStore.windowIds(forProofId: proof.id) else { return nil }
     reports = linked
+    // Signed reports remain readable even when the number of pending intervals is unknown.
+    guard submissionStore.hasReadablePendingCaptures else {
+      unsentEnins = nil
+      finalWindowCount = 0
+      return
+    }
     let pending = submissionStore.pendingCaptures.filter { capture in
       windowIds.contains(capture.id) &&
         EventGrouping.sameEvent(proof.eventCode, capture.eventCode) &&
         submissionStore.record(id: capture.id) == nil
     }
     // A background checkpoint can split one interval into several captures.
-    unsentEnins = Set(pending.filter { $0.definitionUnavailableCode != nil }.map(\.enin))
+    let unsent = Set(pending.filter { $0.definitionUnavailableCode != nil }.map(\.enin))
     let retryable = pending.filter { $0.definitionIsFinal != true }.map(\.enin)
-    finalWindowCount = unsentEnins.subtracting(retryable).count
+    unsentEnins = unsent
+    finalWindowCount = unsent.subtracting(retryable).count
   }
 
   static func marker(for sessions: [Self]) -> String? {
     let stopped = RecordSendingLadderPresentation.stoppedReportMarker(
       records: sessions.flatMap(\.reports).map(\.record)
     )
-    let count = Set(sessions.flatMap(\.unsentEnins)).count
+    let intervals = sessions.compactMap(\.unsentEnins)
+    guard intervals.count == sessions.count else { return stopped }
+    let count = Set(intervals.joined()).count
     let markers = [stopped, unsentWindowMarker(count)].compactMap { $0 }
     return markers.isEmpty ? nil : markers.joined(separator: "\n")
   }
@@ -566,7 +574,7 @@ struct RecordSendingLadderPresentation {
 
   init(
     hasSelfProof: Bool, records: [ReportSubmissionRecord]?,
-    unsentWindowCount: Int = 0, finalWindowCount: Int = 0,
+    unsentWindowCount: Int? = 0, finalWindowCount: Int = 0,
     signingDidNotComplete: Bool = false, hasSendingPermission: Bool = true
   ) {
     if signingDidNotComplete {
@@ -577,7 +585,7 @@ struct RecordSendingLadderPresentation {
       localStatus = String(localized: "Kept on this device, not signed")
     }
     showsDeliveryPlaceholder = records?.isEmpty == true && unsentWindowCount == 0
-    receiptPlaceholder = RecordReports.unsentWindowMarker(unsentWindowCount) ?? Self.noReceiptStatus
+    receiptPlaceholder = unsentWindowCount.flatMap(RecordReports.unsentWindowMarker) ?? Self.noReceiptStatus
     let records = records ?? []
     let received = records.filter { !$0.isTerminal && $0.submissionState == .accepted && $0.isReceiptStored }
     let allReceived = unsentWindowCount == 0 && !records.isEmpty && received.count == records.count
@@ -606,8 +614,8 @@ struct RecordSendingLadderPresentation {
         comment: "Delivery message for saved observation windows that closed outside the event's time."
       ))
     }
-    let waitingCount = unsentWindowCount - finalWindowCount
-    if waitingCount > 0 {
+    if let unsentWindowCount, unsentWindowCount > finalWindowCount {
+      let waitingCount = unsentWindowCount - finalWindowCount
       statuses.append(String(
         localized: "record.unsentWindows.waiting",
         defaultValue: "\(waitingCount) intervals are waiting for the event definition.",
@@ -637,11 +645,13 @@ private struct RecordEvidenceLadder: View {
     let session = RecordReports(
       for: proof, submissionStore: submissionStore, linkStore: linkStore, proofStore: proofStore
     )
-    let reports = session?.reports
+    let reports: [LinkedReport]? = session.flatMap { session in
+      session.reports.isEmpty && session.unsentWindowCount == nil ? nil : session.reports
+    }
     let presentation = RecordSendingLadderPresentation(
       hasSelfProof: hasSelfProof,
       records: reports?.map(\.record),
-      unsentWindowCount: session?.unsentWindowCount ?? 0,
+      unsentWindowCount: session?.unsentWindowCount,
       finalWindowCount: session?.finalWindowCount ?? 0,
       signingDidNotComplete: proofStore.proof(withId: proof.id)?.selfProofDiscardedForKeyChange
         ?? proof.selfProofDiscardedForKeyChange,

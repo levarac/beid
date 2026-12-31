@@ -363,7 +363,30 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     )
   }
 
-  func testUnreadablePendingCapturesMakeSessionUnavailableDespiteAcceptedReport() throws {
+  func testUnreadablePendingCapturesKeepStoppedReportsInSessionAndGroupMarkers() throws {
+    let stores = makeStores()
+    let proofs = seedThreeSessions(in: stores.proofs)
+    var stopped = makeRecord(id: 11, createdAt: 110)
+    stopped.terminalErrorCode = "local-error"
+    try stores.submissions.add(stopped)
+    try stores.links.add(windowId: stopped.id, proofId: proofs[0].id)
+    try addWindow(12, to: proofs[1], in: stores, isFinal: true)
+    let pendingURL = directory.appendingPathComponent("report-submissions.pending.json")
+    try Data("invalid".utf8).write(to: pendingURL)
+
+    let reopened = makeStores()
+    let first = try sessionReports(for: proofs[0], in: reopened)
+    let second = try sessionReports(for: proofs[1], in: reopened)
+    XCTAssertEqual(RecordReports.marker(for: [first]), "Submission stopped for 1 report")
+    XCTAssertNil(RecordReports.marker(for: [second]))
+    XCTAssertEqual(RecordReports.marker(for: [first, second]), "Submission stopped for 1 report")
+    let ladder = presentation(for: first)
+    XCTAssertEqual(ladder.deliveryStatus, "Submission stopped for 1 report. Your Record is kept on this device. This app can't resend stopped reports.")
+    XCTAssertTrue(ladder.additionalDeliveryStatuses.isEmpty)
+    XCTAssertFalse(presentation(for: second).showsDeliveryPlaceholder)
+  }
+
+  func testUnreadablePendingCapturesKeepSessionDeliveryUnconfirmedDespiteAcceptedReport() throws {
     let stores = makeStores()
     let proof = seedThreeSessions(in: stores.proofs)[0]
     var accepted = makeRecord(id: 11, createdAt: 110)
@@ -384,9 +407,14 @@ final class ReportProofLinkPresentationTests: XCTestCase {
     XCTAssertEqual(ReportProofLinkPresentation.reports(
       for: proof, submissionStore: reopened.submissions, linkStore: reopened.links, proofStore: reopened.proofs
     ), [LinkedReport(ordinal: 1, record: accepted)])
-    XCTAssertNil(RecordReports(
-      for: proof, submissionStore: reopened.submissions, linkStore: reopened.links, proofStore: reopened.proofs
-    ))
+    let session = try sessionReports(for: proof, in: reopened)
+    XCTAssertEqual(session.reports, [LinkedReport(ordinal: 1, record: accepted)])
+    XCTAssertNil(session.unsentWindowCount)
+    XCTAssertNil(RecordReports.marker(for: [session]))
+    let ladder = presentation(for: session)
+    XCTAssertEqual(ladder.rungs.map(\.reached), [true, false, false, false])
+    XCTAssertEqual(ladder.rungs[1].title, "DELIVERY TO EVENT OPERATOR")
+    XCTAssertNil(ladder.deliveryStatus)
   }
 
   func testUnreadableReportStoreShowsNoLinkedReports() throws {
