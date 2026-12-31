@@ -56,6 +56,14 @@ class SubmissionOperatorQueuesTest {
         serverB.stop()
     }
 
+    @Test
+    fun equivalentIpv6AddressesShareOneQueue() {
+        val origin = submissionOperatorOrigin("https://[2001:db8::1]/submit")
+        assertNotEquals(null, origin)
+        assertEquals(origin, submissionOperatorOrigin("https://[2001:0DB8:0:0:0:0:0:1]:443"))
+        assertNotEquals(origin, submissionOperatorOrigin("https://[2001:db8::2]"))
+    }
+
     /** The reproduction in the issue. */
     @Test
     fun aReportForAHealthyOperatorIsSentWhileAnotherOperatorIsUnavailable() {
