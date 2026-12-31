@@ -345,6 +345,43 @@ final class SensingStopFlowTests: XCTestCase {
     }
   }
 
+  func testBackgroundCheckpointIncludesTheQueuedPeerInTheOpenWindow() async throws {
+    let fixture = try await registeredFixture()
+    let now = fixture.clock.millis / 1_000
+    fixture.detect(at: now, device: 0)
+    let window = try XCTUnwrap(fixture.sensing.currentWindowIdForTesting)
+    fixture.enqueueDetection(at: now, device: 1)
+
+    // Stay on the main actor so the scheduled delivery cannot run before the save.
+    fixture.sensing.checkpointOpenWindowForBackgrounding()
+
+    let reports = WindowReportStore(fileURL: fixture.directory.appendingPathComponent("windows.json")).reports
+    XCTAssertEqual(reports.map(\.id), [window])
+    XCTAssertEqual(reports.first?.peerCount, 2)
+    XCTAssertEqual(fixture.runtime.captures, 1)
+    XCTAssertEqual(fixture.runtime.capturedPeers.count, 2)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 0)
+    await Task.yield()
+    XCTAssertNil(fixture.sensing.currentWindowIdForTesting)
+  }
+
+  func testBackgroundCheckpointAtExpiryIncludesOnlyInPeriodSamples() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    fixture.enqueueDetection(at: last, device: 0)
+    fixture.enqueueDetection(at: last + 1, device: 1)
+    fixture.clock.millis = (last + 1) * 1_000
+
+    fixture.sensing.checkpointOpenWindowForBackgrounding()
+
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertTrue(saved.periodEnded)
+    XCTAssertEqual(saved.detectedDeviceCount, 1)
+    XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(last)))
+    XCTAssertEqual(fixture.runtime.captures, 1)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
+  }
+
   func testManualStopDrainsQueuedSamplesAndOnlyTheSavedRangeUsesTheEarliestTimestamp() async throws {
     let fixture = try await registeredFixture()
     let start = fixture.clock.last - 86_400
@@ -1559,6 +1596,7 @@ private final class StopNoticeRuntime: WindowReportSubmissionRuntimeProtocol {
   var onNextSubmit: ((StopNoticeRuntime) -> Void)?
   private(set) var submits = 0
   private(set) var captures = 0
+  private(set) var capturedPeers: Set<String> = []
   private(set) var acknowledgedEvents: [String] = []
 
   func captureAndQueueWindow(
@@ -1566,6 +1604,7 @@ private final class StopNoticeRuntime: WindowReportSubmissionRuntimeProtocol {
     reporterRpid: String?, participantCommitment: Data?, eventSigningPublicKey: Data?
   ) {
     captures += 1
+    capturedPeers = peerRpids
     let callback = onNextCapture
     onNextCapture = nil
     callback?(self)
@@ -1621,6 +1660,17 @@ private final class StopNoticeBoundaryFixture {
   let clock = Clock()
   let registry = FakeEventJoinRegistry()
   let relay = RecordingParticipantRelayControl()
+
+  func enqueueDetection(at second: Int64, device: Int) {
+    sensing.enqueueRadioDetection { sensing in
+      let enin = Int(second / 300)
+      sensing.receiveRadioDetection(
+        enin: enin, rpid: DetectionFixture.rotatingRpid(device: device, enin: enin),
+        detectedDisplayId: DetectionFixture.displayId(device: device),
+        reporterRpid: "reporter", rssi: -60, observedAt: Date(timeIntervalSince1970: Double(second))
+      )
+    }
+  }
 
   func detect(at second: Int64, device: Int) {
     let enin = Int(second / 300)
