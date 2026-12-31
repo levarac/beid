@@ -422,19 +422,75 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
     XCTAssertNil(SelfProofCheckpointStore(fileURL: checkpointURL).checkpoint)
   }
 
-  func testFinalizationFailureKeepsCheckpointAndDoesNotReturnASavedRecord() throws {
-    let directory = makeTemporaryDirectory()
-    let selfProofURL = directory.appendingPathComponent("self-proofs.json")
-    let checkpointURL = directory.appendingPathComponent("checkpoint.json")
-    let store = SelfProofStore(fileURL: selfProofURL,
-                              writeData: { _, _ in throw CocoaError(.fileWriteNoPermission) })
-    let sensing = recoveryCoordinator(directory: directory, store: store, checkpointURL: checkpointURL)
+  private func startSavedRecording(_ sensing: SensingCoordinator, parents: ProofStore) throws -> UUID {
+    sensing.onProofCollected = { proof in XCTAssertTrue(parents.add(proof)) }
     sensing.useDemoEventMode = false
     sensing.startSensing(eventCode: "EXAMPLE-STOP")
     for index in 0..<BeidConfig.eventConfirmThreshold {
       sensing.handleDetection(enin: 1, rpid: "peer-\(index)",
                               detectedDisplayId: DetectionFixture.displayId(device: index))
     }
+    let id = try XCTUnwrap(sensing.currentProofID)
+    XCTAssertTrue(parents.hasPersistedProof(withId: id))
+    XCTAssertNil(sensing.eventSigningKeyFailure)
+    return id
+  }
+
+  func testCheckpointWriteFailureKeepsSavedRecordAndRecordingActive() throws {
+    let directory = makeTemporaryDirectory()
+    let parentURL = directory.appendingPathComponent("proofs.json")
+    let parents = ProofStore(fileURL: parentURL)
+    let input = directory.appendingPathComponent("checkpoint.json")
+    let signatures = directory.appendingPathComponent("signatures.json")
+    let sensing = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                                      checkpointURL: input, proofStore: parents)
+    let id = try startSavedRecording(sensing, parents: parents)
+    XCTAssertEqual(SelfProofCheckpointStore(fileURL: input).checkpoint?.proofId, id)
+    let sessions = directory.appendingPathComponent("checkpoint.sessions", isDirectory: false)
+    try FileManager.default.moveItem(at: sessions, to: directory.appendingPathComponent("previous"))
+    try Data().write(to: sessions)
+
+    sensing.handleDetection(enin: 2, rpid: "peer-next", detectedDisplayId: DetectionFixture.displayId(device: 0))
+
+    guard case .recording = sensing.phase else { return XCTFail("Recording stopped") }
+    XCTAssertEqual(sensing.currentProofID, id)
+    XCTAssertTrue(ProofStore(fileURL: parentURL).hasPersistedProof(withId: id))
+    XCTAssertEqual(sensing.eventSigningKeyFailure, .discardFailed)
+  }
+
+  func testCheckpointClearFailureKeepsSavedRecordAndSignature() throws {
+    let directory = makeTemporaryDirectory()
+    let parentURL = directory.appendingPathComponent("proofs.json")
+    let parents = ProofStore(fileURL: parentURL)
+    let signatures = directory.appendingPathComponent("signatures.json")
+    let input = directory.appendingPathComponent("checkpoint.json")
+    let checkpoints = SelfProofCheckpointStore(fileURL: input, removeFile: { _ in
+      throw CocoaError(.fileWriteNoPermission)
+    })
+    let sensing = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
+                                      checkpointURL: input, checkpointStore: checkpoints, proofStore: parents)
+    let id = try startSavedRecording(sensing, parents: parents)
+
+    XCTAssertNil(sensing.stopSensing())
+
+    XCTAssertTrue(ProofStore(fileURL: parentURL).hasPersistedProof(withId: id))
+    XCTAssertNotNil(SelfProofStore(fileURL: signatures).record(forProofId: id))
+    XCTAssertEqual(checkpoints.checkpoint?.proofId, id)
+    XCTAssertEqual(sensing.eventSigningKeyFailure, .discardFailed)
+  }
+
+  func testFinalizationFailureKeepsCheckpointAndDoesNotReturnASavedRecord() throws {
+    let directory = makeTemporaryDirectory()
+    let selfProofURL = directory.appendingPathComponent("self-proofs.json")
+    let checkpointURL = directory.appendingPathComponent("checkpoint.json")
+    let store = SelfProofStore(fileURL: selfProofURL,
+                              writeData: { _, _ in throw CocoaError(.fileWriteNoPermission) })
+    let parents = ProofStore(fileURL: directory.appendingPathComponent("proofs.json"))
+    let sensing = recoveryCoordinator(directory: directory, store: store, checkpointURL: checkpointURL,
+                                      proofStore: parents)
+    let id = try startSavedRecording(sensing, parents: parents)
+    parents.resetForUITesting()
+    XCTAssertFalse(parents.hasPersistedProof(withId: id))
     XCTAssertNil(sensing.stopSensing())
     XCTAssertNotNil(store.lastPersistenceError)
     XCTAssertEqual(sensing.eventSigningKeyFailure?.title, "Record not saved")

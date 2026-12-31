@@ -6219,7 +6219,8 @@ final class SensingCoordinator: ObservableObject {
   }
 
   private func recordSaveFailure(for proofId: UUID) {
-    recordEventSigningKeyFailure(proofId == activeProofId ? .currentRecordingSaveFailed : .discardFailed)
+    let missingActiveRecord = proofId == activeProofId && proofStore?.hasPersistedProof(withId: proofId) == false
+    recordEventSigningKeyFailure(missingActiveRecord ? .currentRecordingSaveFailed : .discardFailed)
   }
 
   private func persistSelfProofRecord(
