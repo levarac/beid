@@ -825,7 +825,12 @@ final class FlatScreenshotTourD: XCTestCase {
   }
 
   func testShot_14f3_CameraCouldNotStart() {
-    assertVenueFrame("14f3", outcome: "Camera could not start")
+    openVenue(frame: "14f3")
+    attachScreenshot("14f3")
+    assertVenueControls()
+    XCTAssertTrue(app.staticTexts["The camera could not start. Paste the link instead."].exists)
+    XCTAssertFalse(app.staticTexts["CAMERA COULD NOT START"].exists)
+    XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'AVCaptureSession'")).firstMatch.exists)
     XCTContext.runActivity(named: "Check that the camera startup error offers no Settings link") { _ in
       XCTAssertFalse(openSettingsControl.exists)
     }
