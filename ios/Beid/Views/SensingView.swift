@@ -1143,8 +1143,6 @@ struct SensingMetricsView: View {
 /// rightmost slot is the current wall-clock window (live) or the last
 /// observed window (sealed Record, which has no clock) and is the white one.
 struct SensingWindowBars: View {
-  static let slotCount = 6
-
   let aggregate: BeidSharedKit.aggregation.SessionAggregate?
   /// The presentation clock. Nil only for the sealed view, where the last
   /// observed window ends the bars.
@@ -1165,33 +1163,9 @@ struct SensingWindowBars: View {
     )
   }
 
-  /// Device count per slot, oldest first. Nil marks a window with no
-  /// detection. Exactly `slotCount` entries.
-  static func slotCounts(peerCountsByWindow: [Int64: Int], endWindowIndex: Int64) -> [Int?] {
-    (0..<slotCount).map { slot in
-      peerCountsByWindow[endWindowIndex - Int64(slotCount - 1 - slot)]
-    }
-  }
-
-  static func barHeight(peerCount: Int?) -> CGFloat {
-    guard let peerCount, peerCount > 0 else { return DS.Space.xs }
-    return min(40, DS.Space.m + CGFloat(peerCount - 1) * 2)
-  }
-
-  static func barColor(peerCount: Int?, isCurrent: Bool) -> Color {
-    if isCurrent { return DS.Color.labelOnActionPrimary }
-    return (peerCount ?? 0) > 0 ? DS.Color.textSecondaryOnInk : DS.Color.strokeHairlineOnInk
-  }
-
-  private var peerCountsByWindow: [Int64: Int] {
-    guard let aggregate else { return [:] }
-    var counts: [Int64: Int] = [:]
-    for index in 0..<Int(aggregate.windowCount) {
-      if let window = aggregate.windowAt(index: Int32(index)) {
-        counts[Int64(window.windowIndex)] = Int(window.peerCount)
-      }
-    }
-    return counts
+  static func barColor(_ tone: BeidSharedKit.sensing.SessionWindowBarTone) -> Color {
+    if tone == .CURRENT { return DS.Color.labelOnActionPrimary }
+    return tone == .HEARD ? DS.Color.textSecondaryOnInk : DS.Color.strokeHairlineOnInk
   }
 
   private var firstWindowIndex: Int64? {
@@ -1209,21 +1183,27 @@ struct SensingWindowBars: View {
     )
   }
 
-  var slotPeerCounts: [Int?] {
-    endWindowIndex.map { Self.slotCounts(peerCountsByWindow: peerCountsByWindow, endWindowIndex: $0) }
-      ?? Array(repeating: nil, count: Self.slotCount)
+  var bars: BeidSharedKit.sensing.SessionWindowBars {
+    BeidSharedKit.sensing.sessionWindowBars(
+      aggregate: aggregate, currentWindowIndex: endWindowIndex,
+      eninSeconds: ClockPreflightController.barnardEngineEninSeconds
+    )
   }
 
-  /// VoiceOver summary of the row, oldest window first. A window of the
-  /// session without a detection is read as zero, a slot from before the
-  /// session is left out. Nil while the session has no window.
+  var slotPeerCounts: [Int?] {
+    let bars = bars
+    return (0..<bars.barCount).map { index in
+      bars.barAt(index: index)?.peerCount.map { Int($0) }
+    }
+  }
+
   static func accessibilitySummary(
-    slots: [Int?], firstWindowIndex: Int64?, endWindowIndex: Int64?, endsSession: Bool,
-    startTime: String?, endTime: String?
+    bars: BeidSharedKit.sensing.SessionWindowBars, endsSession: Bool, startTime: String?, endTime: String?
   ) -> String? {
-    guard let firstWindowIndex, let endWindowIndex, firstWindowIndex <= endWindowIndex else { return nil }
-    let sessionSlots = Int(min(Int64(slots.count), endWindowIndex - firstWindowIndex + 1))
-    let counts = slots.suffix(sessionSlots).map { ($0 ?? 0).formatted() }.joined(separator: ", ")
+    guard bars.spokenWindowCount > 0 else { return nil }
+    let counts = (0..<bars.spokenWindowCount).compactMap { index in
+      bars.spokenPeerCountAt(index: index)?.formatted()
+    }.joined(separator: ", ")
     var sentences = [
       endsSession
         ? String(
@@ -1251,15 +1231,19 @@ struct SensingWindowBars: View {
   }
 
   /// Clock time under the oldest slot, when it is known.
-  private var startTime: String? {
+  private func startTime(for bars: BeidSharedKit.sensing.SessionWindowBars) -> String? {
+    guard let oldest = bars.oldestWindowStart else { return nil }
+    guard demoCurrentWindowIndex != nil || sealedDemo else {
+      return Date(timeIntervalSince1970: TimeInterval(oldest)).formatted(date: .omitted, time: .shortened)
+    }
     guard let end = endWindowIndex else { return nil }
     return SensingWindowTimeline.oldestStart(
       end: end,
       firstObserved: firstWindowIndex,
       firstSighting: firstSightingAt,
-      isDemo: demoCurrentWindowIndex != nil || sealedDemo,
+      isDemo: true,
       windowSeconds: TimeInterval(ClockPreflightController.barnardEngineEninSeconds),
-      slotCount: Self.slotCount
+      slotCount: Int(bars.barCount)
     )?.formatted(date: .omitted, time: .shortened)
   }
 
@@ -1269,24 +1253,25 @@ struct SensingWindowBars: View {
   }
 
   var body: some View {
-    let end = endWindowIndex
-    let slots = slotPeerCounts
+    let bars = bars
+    let startTime = startTime(for: bars)
     let summary = Self.accessibilitySummary(
-      slots: slots, firstWindowIndex: firstWindowIndex, endWindowIndex: end, endsSession: endsSession,
-      startTime: startTime, endTime: endTime
+      bars: bars, endsSession: endsSession, startTime: startTime, endTime: endTime
     )
     VStack(spacing: DS.Space.s) {
       GeometryReader { geometry in
         let barGap = DS.Size.observationChartBarGap
         HStack(alignment: .bottom, spacing: barGap) {
-          ForEach(0..<Self.slotCount, id: \.self) { slot in
-            Rectangle()
-              .fill(Self.barColor(peerCount: slots[slot], isCurrent: slot == Self.slotCount - 1 && end != nil))
-              .frame(
-                width: max(0, (geometry.size.width - barGap * CGFloat(Self.slotCount - 1))
-                  / CGFloat(Self.slotCount)),
-                height: Self.barHeight(peerCount: slots[slot])
-              )
+          ForEach(0..<Int(bars.barCount), id: \.self) { slot in
+            if let bar = bars.barAt(index: Int32(slot)) {
+              Rectangle()
+                .fill(Self.barColor(bar.tone))
+                .frame(
+                  width: max(0, (geometry.size.width - barGap * CGFloat(bars.barCount - 1))
+                    / CGFloat(bars.barCount)),
+                  height: CGFloat(bar.height)
+                )
+            }
           }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
@@ -1314,11 +1299,6 @@ struct SensingWindowBars: View {
     .accessibilityLabel(Text(verbatim: summary ?? ""))
     .accessibilityIdentifier("sensing.window-bars")
     .accessibilityHidden(summary == nil)
-  }
-
-  static func oldestWindowStart(endWindowIndex: Int64) -> Date {
-    let seconds = TimeInterval(ClockPreflightController.barnardEngineEninSeconds)
-    return Date(timeIntervalSince1970: TimeInterval(endWindowIndex - Int64(slotCount - 1)) * seconds)
   }
 }
 
