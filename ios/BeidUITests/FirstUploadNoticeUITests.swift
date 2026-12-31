@@ -374,7 +374,7 @@ final class FirstUploadNoticeUITests: XCTestCase {
     XCTAssertEqual(client, retry)
     XCTAssertEqual(gets, 1)
     // A real timeout may leave a readable body. A deliberately stalled connection never does.
-    if phase == "continued" && !stalled && posts.count == 2 {
+    if !stalled && posts.count == 2 {
       XCTAssertTrue(requests == [post, get, post] || requests == [get, post, post], "\(requests)")
       XCTAssertEqual(posts, [sample.observation, sample.observation])
     } else {
