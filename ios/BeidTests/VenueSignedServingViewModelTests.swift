@@ -3231,6 +3231,30 @@ extension VenueSignedServingViewModelTests {
     }
   }
 
+  func testTwoClockChangesDuringSelectionSaveOnlyWhenTheStoreIsEmpty() async throws {
+    for hasPrevious in [false, true] {
+      resetOwnershipHarness()
+      let fileURL = temporaryStoreURL()
+      defer { try? FileManager.default.removeItem(at: fileURL) }
+      store = VenuePublicArtifactStore(fileURL: fileURL)
+      if hasPrevious { seedStoredArtifact() }
+      let model = makeViewModel()
+      let pending = await startPending(.evaluation, model: model)
+      ports.evaluationReplies = [.deferred]
+      await model.systemClockDidChange()
+      finishPending(.evaluation, success: true)
+      await ports.waitForCallCount(4)
+      await model.systemClockDidChange()
+      let second = try XCTUnwrap(ports.pendingEvaluationIDs.first)
+      XCTAssertTrue(ports.completeEvaluation(id: second, with: .permitted(fixture.permit())))
+      await pending.value
+
+      XCTAssertNil(ports.installedPermit)
+      let restored = try XCTUnwrap(VenuePublicArtifactStore(fileURL: fileURL).record)
+      XCTAssertEqual(restored.artifact, hasPrevious ? fixture.artifact : replacementArtifact)
+    }
+  }
+
   func testW18RepeatedStalePermitsConsumeAtMostOneImmediateRetry() async throws {
     let model = makeViewModel()
     clockReading = .available(unixSeconds: VenueServingContractFixture.exclusiveStopUnixSeconds)

@@ -1126,9 +1126,9 @@ final class VenueSignedServingViewModel: ObservableObject {
         return
       }
     }
+    // Neither answer was usable. This counts as an unfinished check.
+    saveSelection(canBroadcastNow: false, code: nil)
     if wantsBroadcasting, didRequestBroadcast, workflow?.refused == false, !packHasEnded {
-      // Neither answer could be used, because the clock changed during both.
-      // That says nothing about the pack, so it counts as no answer.
       let rejection = VenueServingRejection(reason: .registryUnavailable)!
       workflow?.stage = .settled
       status = .blocked(rejection)
