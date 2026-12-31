@@ -9,6 +9,8 @@ import Foundation
 struct RecordingWindowSaves: Hashable, Codable {
   static let launchID = UUID()
   var openLaunchID: UUID?
+  // Without an explicit local-only marker a report cannot prove a capture was saved.
+  var localReportsOnly: Bool?
   private(set) var saved: Set<UUID> = []
   private(set) var failed: Set<UUID> = []
   private(set) var enins: [UUID: Int]?

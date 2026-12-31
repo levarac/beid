@@ -1922,6 +1922,7 @@ final class SensingCoordinator: ObservableObject {
       }
 
       self.windowReportStore = recoveredWindowReportStore
+      self.reconcileWindowSaves()
       self.unsentWindowLedgerRuntime = recoveredRuntime
       self.selfProofCheckpointStore = SelfProofCheckpointStore(fileURL: selfProofCheckpointFileURL)
       if let loadFailure {
@@ -2233,8 +2234,8 @@ final class SensingCoordinator: ObservableObject {
     self.reportSubmissionRuntime?.onSigningKeyChange = { [weak self] eventCode, reason in
       self?.recordSigningKeyChange(forEventCode: eventCode, reason: reason)
     }
-    reconcileWindowSaves()
     if !deferCheckpointRecovery {
+      reconcileWindowSaves()
       rebuildSelfProofDiscardNotices()
       reconcileSelfProofCheckpointIfNeeded()
     }
@@ -5306,7 +5307,9 @@ final class SensingCoordinator: ObservableObject {
     // Write the first open marker with the parent itself. A kill can precede
     // the first checkpoint. Demo sessions never open native report windows.
     if currentWindowId != nil {
-      proof.windowSaves = RecordingWindowSaves(openLaunchID: RecordingWindowSaves.launchID)
+      proof.windowSaves = RecordingWindowSaves(
+        openLaunchID: RecordingWindowSaves.launchID, localReportsOnly: reportSubmissionRuntime == nil
+      )
     }
     onProofCollected?(proof)
     arrival.createRecord(at: sensingPresentationNow(Date()))
@@ -6011,13 +6014,16 @@ final class SensingCoordinator: ObservableObject {
   }
 
   // Capture and notice writes are independent. On relaunch repair a stale
-  // failure only from a durable capture with the same ID. Legacy writes
-  // cannot repair missing raw inputs in a submission-enabled installation.
+  // failure from the store that owned the recording, even if submission
+  // has been enabled or disabled since then.
   private func reconcileWindowSaves() {
-    guard let proofStore, let reportSubmissionRuntime else { return }
+    guard let proofStore else { return }
     for proof in proofStore.proofs {
       guard let saves = proof.windowSaves else { continue }
-      let recovered = saves.failed.filter { reportSubmissionRuntime.hasSavedWindow(id: $0) }
+      let recovered = saves.failed.filter { id in
+        if saves.localReportsOnly == true { return windowReportStore.report(id: id) != nil }
+        return reportSubmissionRuntime?.hasSavedWindow(id: id) == true
+      }
       guard !recovered.isEmpty else { continue }
       proofStore.updateWindowSaves(for: proof.id) { current in
         for id in recovered { current.record(id, saved: true) }
@@ -6029,8 +6035,9 @@ final class SensingCoordinator: ObservableObject {
     while let report = windowReportRedeliveryBuffer.reports.first {
       do {
         let observationReference = try windowReportStore.add(report)
-        if reportSubmissionRuntime == nil, let proofStore,
-           let owner = proofStore.proofs.first(where: { $0.windowSaves?.failed.contains(report.id) == true }) {
+        if let proofStore,
+           let owner = proofStore.proofs.first(where: { $0.windowSaves?.failed.contains(report.id) == true }),
+           owner.windowSaves?.localReportsOnly == true {
           proofStore.updateWindowSaves(for: owner.id) { $0.record(report.id, saved: true) }
         }
         if let unsentWindowLedgerRuntime {
