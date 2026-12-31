@@ -842,6 +842,14 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       Self.log.error("Deferred canonical submission whose definition Event ID did not match the requested Event ID")
       return
     }
+    // A matching definition ends the exemption even if signing or saving fails.
+    if capture.definitionUnavailableCode != nil {
+      do {
+        try store.clearCaptureDefinitionMismatch(id: capture.id)
+      } catch {
+        Self.log.error("Unable to clear a recovered definition mismatch")
+      }
+    }
     let definitionDigestHex = Data(
       bytesFromKotlinByteArray: definitionDigest.toByteArray()
     ).hexString
@@ -1023,6 +1031,11 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     stop()
   }
 
+  private func retrySubmission(for record: ReportSubmissionRecord) {
+    guard let origin = submissionOperatorOrigin(record.endpoint) else { return }
+    retryController.retry(operatorOrigin: origin) { [weak self] in self?.submitPending() }
+  }
+
   private func beginPost(
     for record: ReportSubmissionRecord,
     stored: ExportedKotlinPackages.org.levarac.parallax.submission.StoredObservationV1,
@@ -1033,7 +1046,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     } catch {
       inFlight.remove(record.id)
       Self.log.error("Unable to persist SUBMITTING state: \(String(describing: error), privacy: .public)")
-      retryController.schedulePendingRetry()
+      retrySubmission(for: record)
       return
     }
     post(
@@ -1136,7 +1149,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       shouldDrain = true
     } catch {
       Self.log.error("Unable to persist verified AcceptanceReceipt: \(String(describing: error), privacy: .public)")
-      retryController.schedulePendingRetry()
+      retrySubmission(for: record)
     }
   }
 
@@ -1160,9 +1173,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       } catch {
         Self.log.error("Unable to persist waiting-notice metadata")
       }
-      if let origin = submissionOperatorOrigin(record.endpoint) {
-        retryController.retry(operatorOrigin: origin) { [weak self] in self?.submitPending() }
-      }
+      retrySubmission(for: record)
       shouldDrain = true
       return
     }
@@ -1175,7 +1186,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       shouldDrain = true
     } catch {
       Self.log.error("Unable to persist terminal submission failure: \(String(describing: error), privacy: .public)")
-      retryController.schedulePendingRetry()
+      retrySubmission(for: record)
     }
   }
 
@@ -1183,7 +1194,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     for record: ReportSubmissionRecord
   ) -> ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionOperatorConfiguration? {
     ExportedKotlinPackages.org.levarac.parallax.submission
-      .createSubmissionOperatorConfigurationWithOperatorId(
+      .restoreSubmissionOperatorConfiguration(
         endpoint: record.endpoint,
         receiptPublicKeyHex: record.receiptPublicKeyHex,
         operatorIdHex: record.operatorIdHex,

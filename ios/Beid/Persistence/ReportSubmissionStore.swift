@@ -467,6 +467,17 @@ final class ReportSubmissionStore: ObservableObject {
     pendingCaptures = updated
   }
 
+  func clearCaptureDefinitionMismatch(id: UUID) throws {
+    try ensureWritable()
+    guard let index = pendingCaptures.firstIndex(where: { $0.id == id }),
+          pendingCaptures[index].definitionIsFinal != true,
+          pendingCaptures[index].definitionUnavailableCode != nil else { return }
+    var updated = pendingCaptures
+    updated[index].definitionUnavailableCode = nil
+    try persistPendingCaptures(updated)
+    pendingCaptures = updated
+  }
+
   func removePendingCapture(id: UUID) throws {
     try ensureWritable()
     guard let index = pendingCaptures.firstIndex(where: { $0.id == id }) else { return }
