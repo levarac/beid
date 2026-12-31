@@ -18,4 +18,9 @@ class BeidConfigTest {
     fun eventConfirmThresholdIsOne() {
         assertEquals(1, BeidConfig.eventConfirmThreshold)
     }
+
+    @Test
+    fun theAppCanSendObservations() {
+        assertEquals(true, BeidConfig.observationSendingEnabled)
+    }
 }

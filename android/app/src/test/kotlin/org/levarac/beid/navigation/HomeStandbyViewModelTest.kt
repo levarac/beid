@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.setMain
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.NearbyEventCard
 import org.levarac.beid.sensing.ScanPhase
+import org.levarac.beid.sensing.ScanStopResult
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.shared.event.HomeStandbyCodeEntryStyle
 import org.levarac.beid.ui.screens.FakeEventJoinSession
@@ -107,6 +108,7 @@ class HomeStandbyViewModelTest {
 
     @Test
     fun codeEntryStartsCompactAndBecomesPrimaryAtThirtySeconds() = standbyTest { viewModel, _ ->
+        assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, viewModel.presentation.value.codeEntryStyle)
         enable(viewModel)
         assertEquals(HomeStandbyCodeEntryStyle.COMPACT, viewModel.presentation.value.codeEntryStyle)
         advanceTimeBy(29_000)
@@ -395,5 +397,39 @@ class HomeStandbyViewModelTest {
         store.clear()
         assertEquals(1, session.nearbyEventDiscoveryStopCalls)
         assertFalse(viewModel.discoveryActive)
+    }
+
+    private val stopped = ScanStopResult.Stopped(recordId = null, eventName = null)
+
+    /** The hold is read when the gate is evaluated: nothing is collected between the Stop and the return to Now. */
+    @Test
+    fun returningToNowAfterAStopNeverStartsDiscovery() {
+        standbyTest(FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing))) { viewModel, session ->
+            viewModel.onTabSelected(HomeTab.Now)
+            session.stopWith(stopped)
+            viewModel.onRootResumedChanged(true)
+            assertEquals(0, session.nearbyEventDiscoveryStartCalls)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(0, session.nearbyEventDiscoveryStartCalls)
+            assertFalse(viewModel.presentation.value.listening)
+            assertEquals(HomeStandbyCodeEntryStyle.HIDDEN, viewModel.presentation.value.codeEntryStyle)
+        }
+    }
+
+    @Test
+    fun releasingTheHoldStartsDiscoveryAndANewWait() {
+        standbyTest(FakeEventJoinSession(initialScanStopResult = stopped)) { viewModel, session ->
+            enable(viewModel)
+            advanceTimeBy(60_000)
+            assertEquals(0, session.nearbyEventDiscoveryStartCalls)
+            session.clearScanStopResult()
+            runCurrent()
+            assertEquals(1, session.nearbyEventDiscoveryStartCalls)
+            assertEquals(
+                NowStandbyPresentation(listening = true, codeEntryStyle = HomeStandbyCodeEntryStyle.COMPACT),
+                viewModel.presentation.value,
+            )
+        }
     }
 }

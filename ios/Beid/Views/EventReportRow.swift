@@ -20,7 +20,7 @@ enum SessionDisplay {
     let windows = Int(aggregate.windowCount)
     return String(
       localized: "eventDetail.session.measurements",
-      defaultValue: "\(devices) devices · \(windows) windows",
+      defaultValue: "\(devices) devices · \(windows) intervals",
       comment: "Session's independently pluralized sensed-device and observation-window counts, read only from its persisted aggregate snapshot."
     )
   }

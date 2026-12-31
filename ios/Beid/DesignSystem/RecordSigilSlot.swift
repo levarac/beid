@@ -103,6 +103,17 @@ struct RecordSigilSlot: View {
     return .sigil(input)
   }
 
+  /// How much sensing one drawn ring stands for. A long Record puts several
+  /// signing windows on one ring. Nil when no Sigil with rings is drawn.
+  static func minutesPerRing(input: BeidSharedKit.sigil.SigilInput?, placement: RecordSigilPlacement) -> Int? {
+    guard case let .sigil(input) = artwork(for: input) else { return nil }
+    let layout = BeidSharedKit.sigil.layoutSigil(
+      input: input, size: Double(placement.size), ground: placement.sigilGround
+    )
+    guard layout.isSuccess, !layout.isMini else { return nil }
+    return Int(layout.windowsPerRing) * Int(ClockPreflightController.barnardEngineEninSeconds) / 60
+  }
+
   /// Accessibility text for the exact Sigil layout drawn by a placement.
   /// A neutral ring and an unsuccessful layout have no artwork to describe.
   static func accessibilitySummary(

@@ -311,6 +311,40 @@ final class SensingStopFlowTests: XCTestCase {
     XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
   }
 
+  func testOnlyAConfirmedStopIsReportedAsConfirmed() async throws {
+    let trial = try XCTUnwrap(DiagnosticsTrial(
+      runID: "11111111-1111-4111-8111-111111111111", keyHex: String(repeating: "ab", count: 32)
+    ))
+    for periodEnds in [true, false] {
+      let fixture = try await registeredFixture()
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let queue = DiagnosticsQueue(directory: directory)
+      let diagnostics = DiagnosticsController(queue: queue, enroll: {
+        let now = DiagnosticsTimestamp.now()
+        return DiagnosticsEnrollment(
+          trial: trial, started: now.wall - 60_000, ended: now.wall + 60_000, uploadUntil: now.wall + 120_000,
+          sample: .init(sampledAt: now, offset: 0, uncertainty: 0)
+        )
+      }) { _ in 202 }
+      try await diagnostics.enable()
+      fixture.sensing.diagnostics = diagnostics
+      fixture.detect(at: fixture.clock.last - 3_840, device: 0)
+      fixture.app.requestScanClose()
+      if periodEnds {
+        fixture.clock.millis = (fixture.clock.last + 1) * 1_000
+        fixture.sensing.reconcileRecordingPeriod()
+      } else {
+        fixture.app.confirmStopSensing()
+      }
+      XCTAssertEqual(try XCTUnwrap(fixture.app.sealedSnapshot).periodEnded, periodEnds)
+      let report = String(decoding: try XCTUnwrap(queue.nextBatch()).body, as: UTF8.self)
+      XCTAssertTrue(report.contains("stop_requested"))
+      XCTAssertEqual(report.contains("stop_confirmed"), !periodEnds)
+      try diagnostics.revoke()
+    }
+  }
+
   func testManualStopDrainsQueuedSamplesAndOnlyTheSavedRangeUsesTheEarliestTimestamp() async throws {
     let fixture = try await registeredFixture()
     let start = fixture.clock.last - 86_400
@@ -1490,8 +1524,7 @@ final class SensingStopFlowTests: XCTestCase {
   }
 
   private func fixtureArtifacts(_ fixture: StopOutcomeUITestFixture) throws -> [String: Data] {
-    let urls = try FileManager.default.contentsOfDirectory(at: fixture.directory, includingPropertiesForKeys: nil)
-    return try Dictionary(uniqueKeysWithValues: urls.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+    try stopArtifacts(in: fixture.directory)
   }
 
   private func makeCoordinator(sensingCoordinator: SensingCoordinator? = nil,
@@ -1647,15 +1680,29 @@ private final class StopNoticeBoundaryFixture {
   }
 
   func effects() throws -> Effects {
-    let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
     return Effects(
-      files: try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, try Data(contentsOf: $0)) }),
+      files: try stopArtifacts(in: directory),
       cryptoCalls: crypto.calls, windowSignAttempts: windowSigner?.attempts ?? [],
       windowSignThrows: windowSigner?.throwsCount ?? 0,
       recordWrites: writes.count, submits: runtime.submits, captures: runtime.captures,
       acknowledgements: runtime.acknowledgedEvents, engineStops: engine.stopAutomaticOperationCallCount
     )
   }
+}
+
+private func stopArtifacts(in directory: URL) throws -> [String: Data] {
+  // A stop can leave an attachment directory next to the Record. Compare
+  // every file, including the picture, across subsequent UI actions.
+  var files: [String: Data] = [:]
+  for path in try FileManager.default.subpathsOfDirectory(atPath: directory.path) {
+    let item = directory.appendingPathComponent(path)
+    if try item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+      files[path + "/"] = Data()
+    } else {
+      files[path] = try Data(contentsOf: item)
+    }
+  }
+  return files
 }
 
 /// Selectively fails only the legacy WINDOW operation; all self-proof and key

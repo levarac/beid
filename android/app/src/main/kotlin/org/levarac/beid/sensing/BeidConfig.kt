@@ -7,9 +7,11 @@ import org.levarac.beid.shared.sensing.defaultEventConfirmThreshold
  * iOS can override the shared value in DEBUG.
  */
 object BeidConfig {
-    // The first Android release keeps observations local, even on upgrade.
-    // Before enabling delivery, require fresh consent covering any stored reports.
-    internal const val observationSendingEnabled = false
+    /**
+     * Whether this build can send observations at all. It still sends nothing
+     * before the person allows it, see [ReportSending].
+     */
+    internal const val observationSendingEnabled = true
 
     val eventConfirmThreshold: Int = defaultEventConfirmThreshold
 

@@ -18,6 +18,7 @@ import org.levarac.parallax.submission.createSubmissionOperatorConfigurationWith
 import org.levarac.parallax.submission.failedSubmissionDisposition
 import org.levarac.parallax.submission.restoreStoredObservation
 import org.levarac.parallax.submission.storedObservationDefinition
+import org.levarac.parallax.submission.submissionEstablishesSendTime
 
 /** Preserves whether a registry lookup produced usable evidence, failed transiently, or failed closed. */
 internal sealed interface SubmissionConfigurationResolution {
@@ -143,6 +144,7 @@ internal class WindowObservationSubmissionDrain(
     /** [hasAsked] keeps one occasion from asking twice. */
     private fun startNextReport(hasAsked: Boolean) {
         if (closed) return
+        synchronized(accumulator) { sending.earlierObservationsExist(accumulator.hasEarlierReports()) }
         val now = nowEpochMilliseconds()
         if (!sending.isAllowed) {
             if (accumulator.hasReportToStart(now)) sending.reportWaits() else planRetry(now)
@@ -219,6 +221,12 @@ internal class WindowObservationSubmissionDrain(
         }
         val digestHex = checkNotNull(submission.observationReferenceAt(0)) {
             "A submission with maximumWindowCount=1 must name its one observation reference"
+        }
+        // Every report passes here, also one that an earlier build left in
+        // flight. A held one asks neither the registry nor the operator.
+        if (accumulator.putBackHeldReport(submission.submissionKey, nowEpochMilliseconds())) {
+            drain()
+            return
         }
         if (!persistSubmissionRecord(submission.submissionKey, windowId, "observation_digest") {
                 submissionRecordStore.recordObservationDigest(windowId, digestHex)
@@ -353,13 +361,13 @@ internal class WindowObservationSubmissionDrain(
         // retry attempt this same process minted after a prior failure —
         // must look up before posting again.
         val lookupFirst = origin == SubmissionEmissionOrigin.UNCONFIRMED || submission.attempt > 1
-        val hasStarted = sending.whileAllowed {
+        val hasStarted = sending.whileAllowed(isFromEarlierBuild(windowId)) {
             if (lookupFirst) {
                 client.lookupReceipt(stored, configuration) { result ->
                     onLookupResult(result, submission, windowId, stored, configuration)
                 }
             } else {
-                client.submit(stored, configuration) { result -> onSubmitResult(result, submission, windowId) }
+                post(stored, configuration, submission, windowId)
             }
         }
         if (!hasStarted) waitForPermission(submission.submissionKey)
@@ -374,14 +382,15 @@ internal class WindowObservationSubmissionDrain(
     ) {
         val receipt = result.receipt
         if (result.isSuccess && receipt != null) {
-            acceptAndContinue(receipt, submission, windowId)
+            // The receipt says nothing about when a POST delivered the report.
+            acceptAndContinue(receipt, submission, windowId, sentAtEpochMilliseconds = null)
             return
         }
         if (result.errorCode == "receipt_not_found") {
             // The only condition that permits sending the same bytes again —
             // beid#525's crash-safety requirement.
-            val hasStarted = sending.whileAllowed {
-                client.submit(stored, configuration) { submitResult -> onSubmitResult(submitResult, submission, windowId) }
+            val hasStarted = sending.whileAllowed(isFromEarlierBuild(windowId)) {
+                post(stored, configuration, submission, windowId)
             }
             // The permission has ended during the lookup.
             if (!hasStarted) waitForPermission(submission.submissionKey)
@@ -390,7 +399,28 @@ internal class WindowObservationSubmissionDrain(
         dispatchFailure(result, submission, windowId)
     }
 
-    private fun onSubmitResult(result: SubmissionResult, submission: UnsentWindowSubmission, windowId: String) {
+    private fun isFromEarlierBuild(windowId: String): Boolean =
+        submissionRecordStore.recordFor(windowId)?.openedByAskingBuild != true
+
+    /** Every POST starts here, so that each one has its own time, read just before it (beid#1138). */
+    private fun post(
+        stored: StoredObservationV1,
+        configuration: SubmissionOperatorConfiguration,
+        submission: UnsentWindowSubmission,
+        windowId: String,
+    ) {
+        val postedAtEpochMilliseconds = nowEpochMilliseconds()
+        client.submit(stored, configuration) { result ->
+            onSubmitResult(result, submission, windowId, postedAtEpochMilliseconds)
+        }
+    }
+
+    private fun onSubmitResult(
+        result: SubmissionResult,
+        submission: UnsentWindowSubmission,
+        windowId: String,
+        postedAtEpochMilliseconds: Long,
+    ) {
         val receipt = result.receipt
         if (result.isSuccess && receipt != null) {
             if (!receiptPersistenceGate()) {
@@ -399,16 +429,30 @@ internal class WindowObservationSubmissionDrain(
                 // exactly as durably IN_FLIGHT as it already was.
                 return
             }
-            acceptAndContinue(receipt, submission, windowId)
+            acceptAndContinue(
+                receipt,
+                submission,
+                windowId,
+                sentAtEpochMilliseconds = postedAtEpochMilliseconds.takeIf { submissionEstablishesSendTime(result) },
+            )
             return
         }
         dispatchFailure(result, submission, windowId)
     }
 
     /** Persists the receipt's exact bytes FIRST, then tells the ledger — beid#525's ordering requirement. */
-    private fun acceptAndContinue(receipt: AcceptanceReceipt, submission: UnsentWindowSubmission, windowId: String) {
+    private fun acceptAndContinue(
+        receipt: AcceptanceReceipt,
+        submission: UnsentWindowSubmission,
+        windowId: String,
+        sentAtEpochMilliseconds: Long?,
+    ) {
         if (!persistSubmissionRecord(submission.submissionKey, windowId, "acceptance") {
-            submissionRecordStore.recordAcceptance(windowId, receipt.signedBytes.toByteArray().toLowercaseHex())
+            submissionRecordStore.recordAcceptance(
+                windowId,
+                receipt.signedBytes.toByteArray().toLowercaseHex(),
+                sentAtEpochMilliseconds,
+            )
         }) return
         accumulator.completeSubmissionAcceptance(submission.submissionKey, acceptanceReceiptReference = windowId)
         drain()

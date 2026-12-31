@@ -1,6 +1,30 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "record.opening.title": {
+      "comment": "The drawing of the first moments of sensing.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First moments"
+          }
+        }
+      }
+    },
+    "record.opening.history": {
+      "comment": "The pattern for the five-minute intervals in this Record.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History"
+          }
+        }
+      }
+    },
     "sensing.arrival.looking.title": {
       "comment": "Heading on the Sensing screen after joining an event, before any other device has been heard.",
       "extractionState": "manual",
@@ -38,13 +62,13 @@
       }
     },
     "sensing.arrival.nobody.body": {
-      "comment": "Below 'No devices nearby yet'. beid is the app's name.",
+      "comment": "Below 'No devices nearby yet'. It is shown at every event, not only the practice event. The other device must have joined the same event.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Move closer to others who have beid open. Sensing continues."
+            "value": "You need another device nearby that has joined this event. Sensing continues."
           }
         }
       }
@@ -104,7 +128,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Done"
+            "value": "Keep sensing"
           }
         }
       }
@@ -561,7 +585,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Devices heard in each five-minute window, oldest first: %@. The last number is the current window."
+            "value": "Devices heard in each five-minute interval, oldest first: %@. The last number is the current interval."
           }
         }
       }
@@ -573,7 +597,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Devices heard in each five-minute window, oldest first: %@. The last number is the last window of the session."
+            "value": "Devices heard in each five-minute interval, oldest first: %@. The last number is the last interval of the session."
           }
         }
       }
@@ -862,12 +886,24 @@
         }
       }
     },
+    "record.sigil.minutesPerRing": {
+      "comment": "Below the picture of a saved Record. The number is always 5 or a multiple of 5. The rings on the Sensing screen are different: they follow every 10 seconds.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each ring covers %lld minutes of sensing."
+          }
+        }
+      }
+    },
     "record.selectedWindow": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "WINDOW %lld"
+            "value": "INTERVAL %lld"
           }
         }
       }
@@ -1108,22 +1144,22 @@
         }
       }
     },
-    "EVENT WINDOWS ON THIS DEVICE": {
+    "EVENT INTERVALS ON THIS DEVICE": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "EVENT WINDOWS ON THIS DEVICE"
+            "value": "EVENT INTERVALS ON THIS DEVICE"
           }
         }
       }
     },
-    "EVENT COUNT-ONLY WINDOWS": {
+    "EVENT COUNT-ONLY INTERVALS": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "EVENT COUNT-ONLY WINDOWS"
+            "value": "EVENT COUNT-ONLY INTERVALS"
           }
         }
       }
@@ -1188,22 +1224,25 @@
         }
       }
     },
-    "Artwork is not available for this window.": {
+    "Artwork is not available for this interval.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Artwork is not available for this window."
+            "value": "Artwork is not available for this interval."
           }
         }
       }
     },
-    "WINDOW DURATION": {
+    "DEVICES IN THIS INTERVAL": {
+      "comment": "Number of distinct devices heard in the selected observation window."
+    },
+    "INTERVAL DURATION": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "WINDOW DURATION"
+            "value": "INTERVAL DURATION"
           }
         }
       }
@@ -1218,32 +1257,32 @@
         }
       }
     },
-    "REPORTS FOR SELECTED WINDOW": {
+    "REPORTS FOR SELECTED INTERVAL": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "REPORTS FOR SELECTED WINDOW"
+            "value": "REPORTS FOR SELECTED INTERVAL"
           }
         }
       }
     },
-    "Report information is not available for this window.": {
+    "Report information is not available for this interval.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Report information is not available for this window."
+            "value": "Report information is not available for this interval."
           }
         }
       }
     },
-    "The observation window is unavailable for these reports.": {
+    "The observation interval is unavailable for these reports.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The observation window is unavailable for these reports."
+            "value": "The observation interval is unavailable for these reports."
           }
         }
       }
@@ -1328,13 +1367,13 @@
         }
       }
     },
-    "PEERS PER OBSERVED WINDOW": {
+    "PEERS PER OBSERVED INTERVAL": {
       "comment": "Heading for the Observation Detail bar chart. Each bar is a window with at least one recorded observation; gaps are not zero-filled.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "PEERS PER OBSERVED WINDOW"
+            "value": "PEERS PER OBSERVED INTERVAL"
           }
         }
       }
@@ -1350,13 +1389,13 @@
         }
       }
     },
-    "WINDOWS": {
+    "INTERVALS": {
       "comment": "Number of windows containing recorded observations in this session, not elapsed time windows.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "WINDOWS"
+            "value": "INTERVALS"
           }
         }
       }
@@ -1378,7 +1417,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Observed window %1$lld; peer count %2$lld"
+            "value": "Observed interval %1$lld; peer count %2$lld"
           }
         }
       }
@@ -1389,7 +1428,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Observed window %1$lld; peer count %2$lld; preceding unobserved window count %3$lld"
+            "value": "Observed interval %1$lld; peer count %2$lld; preceding unobserved interval count %3$lld"
           }
         }
       }
@@ -1422,7 +1461,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld mutual · window %2$lld"
+            "value": "%1$lld mutual · intervals: %2$lld"
           }
         }
       }
@@ -1433,7 +1472,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld mutual, %2$lld detected, window %3$lld"
+            "value": "%1$lld mutual, %2$lld detected, interval count %3$lld"
           }
         }
       }
@@ -2552,16 +2591,27 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld window recorded"
+                  "value": "%lld interval recorded"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld windows recorded"
+                  "value": "%lld intervals recorded"
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "sigil.recordAccessibilitySummary": {
+      "comment": "VoiceOver summary of a device record. The numbers count devices heard and observed windows. Mutual confirmation is unavailable.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devices heard: %1$lld. Intervals: %2$lld. Mutual check not available yet."
           }
         }
       }
@@ -2572,7 +2622,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld mutual, %2$lld detected, window %3$lld"
+            "value": "%1$lld mutual, %2$lld detected, interval count %3$lld"
           }
         }
       }
@@ -3205,13 +3255,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld window"
+                  "value": "%lld interval"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld windows"
+                  "value": "%lld intervals"
                 }
               }
             }
@@ -3244,12 +3294,18 @@
     "Share diagnostics": {
       "comment": "Account switch for sending optional diagnostics to Levarac."
     },
-    "Sharing is optional and starts off. Levarac compares reports from devices with sharing on to understand what those devices observed over Bluetooth.": {},
-    "When you turn sharing on or reopen beid, it asks Levarac for the current hour’s key. It asks again each hour while open and may retry about every 30 seconds while reports are paused. Everyone sharing in the same one-hour period gets the same key. Periods start on the hour in UTC. Levarac can use it to match temporary names to the Bluetooth IDs it receives. Levarac schedules the key for deletion 24 hours after the period ends. Cloudflare backups can restore it for up to 30 more days.": {},
-    "Beid sends a diagnostic ID, temporary names for its own Bluetooth IDs and when each is valid, and temporary names for nearby devices’ Bluetooth IDs, even if those devices have sharing off. It reports when you join or leave an event, when scanning or broadcasting starts or stops, and when you tap Stop. Reports include when nearby devices appear or disappear, signal strength, Bluetooth read results, and details about relays, recording and the radar.": {},
-    "Beid also sends the device model, system version, app build and version of its code, how far the device clock is off and how certain that estimate is, whether the app is in use or in the background, and counts of missed events. While diagnostics are active, beid asks the observation operator for the time every few minutes, even outside events. This can also happen during background Bluetooth activity. The operator sees your IP address. Cloudflare handles your IP address when you connect.": {},
-    "Sharing continues until you turn it off. Each hourly period uses new diagnostic IDs and temporary names. The app stops starting uploads for that period when it ends. It clears unsent reports at the end of the hour if it is running, or when you next open it. It also discards reports over 24 hours old when it checks the queue. Public observations from the same event may link reports across hours.": {},
-    "Turning sharing off clears pending reports and your diagnostic ID from this device. If sharing was active in the current period, turning it back on takes effect in the next period. For each period you shared in, beid keeps a hash of the period ID on this device for at least a day. Beid checks for expired hashes to remove when it registers for a later period. Until then the hashes can reveal which hours you shared in. A report already being sent may still arrive. Levarac schedules reports for deletion 90 days after receiving them.": {},
+    "Sharing is optional and starts off. Reports help Levarac find and fix sensing problems.": {
+      "comment": "Disclosure on Share diagnostics: optional, off by default, and the purpose."
+    },
+    "Reports include an ID that changes hourly, your device model and software versions, Bluetooth activity, and actions such as joining an event or tapping Stop. They also include nearby beid devices, even Android devices and devices with sharing off.": {
+      "comment": "Disclosure on Share diagnostics: what a report includes, and that nearby devices are included."
+    },
+    "Levarac can match reports to event observations. It may also be able to tell that reports from different events came from the same device.": {
+      "comment": "Disclosure on Share diagnostics: reports can be matched to observations and linked across events."
+    },
+    "Sharing stays on across events and restarts until you turn it off. Turning it off clears unsent reports from this device. A report on its way may still arrive. Levarac keeps reports it already received and schedules them for deletion 90 days after receipt. Deletion can take longer.": {
+      "comment": "Disclosure on Share diagnostics: how long sharing lasts, what turning it off does, and retention."
+    },
     "account.diagnostics.off": {
       "comment": "Account status when diagnostics sharing is turned off.",
       "localizations": {
@@ -3321,11 +3377,11 @@
     "A short value computed from the event’s signed details, so the record can be checked against the event you joined.": {},
     "A random record ID": {},
     "A new random value for each record, so each record can be told apart.": {},
-    "The time window": {},
-    "The five-minute window this record covers, and the time this device closed that window. A window usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background.": {},
+    "The time interval": {},
+    "The five-minute interval this record covers, and the time this device closed that interval. An interval usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background.": {},
     "The rotating IDs of the devices near you": {},
     "Each device announces an ID that changes every five minutes. It is not a name, an account, or a device serial.": {},
-    "Your own rotating ID for that window": {},
+    "Your own rotating ID for that interval": {},
     "The same kind of ID, so the devices around you can be matched with this record.": {},
     "A commitment for this event": {},
     "A one-way value made from keys on this device and a random value that beid does not keep or send. It does not include your wallet address.": {},
@@ -3546,13 +3602,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg window"
+                      "value": "%arg interval"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg windows"
+                      "value": "%arg intervals"
                     }
                   }
                 }
@@ -4464,6 +4520,42 @@
         }
       }
     },
+    "DEVICE HEARD": {
+      "comment": "Session count label for one device.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DEVICE HEARD"
+          }
+        }
+      }
+    },
+    "TOTAL DEVICE HEARD": {
+      "comment": "Session count label for one device.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TOTAL DEVICE HEARD"
+          }
+        }
+      }
+    },
+    "TOTAL DEVICES HEARD": {
+      "comment": "Session count label for zero or several devices.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TOTAL DEVICES HEARD"
+          }
+        }
+      }
+    },
     "DEVICES HEARD": {
       "comment": "Number of nearby devices this device has observed, not a mutual count.",
       "localizations": {
@@ -4576,17 +4668,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Record created. Devices heard from now on are added to it."
-          }
-        }
-      }
-    },
-    "RECORD CREATED · ANYTHING MORE ADDS TO IT": {
-      "comment": "Sensing details, in the facts pane once this session's Record is stored. Text only; the claim stops at devices observing each other.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "RECORD CREATED · ANYTHING MORE ADDS TO IT"
           }
         }
       }
@@ -4991,6 +5072,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Paste event code"
+          }
+        }
+      }
+    },
+    "eventCode.suggestion.explanation": {
+      "comment": "Shown below the event code field, only while a published public event is running, for someone who has no code. One device alone records nothing, so it says that two or more are needed. 'This button' is eventCode.suggestion.join, right below.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don't have a code? Try beid with two or more devices nearby. Tap this button on each one."
+          }
+        }
+      }
+    },
+    "eventCode.suggestion.join": {
+      "comment": "Button below eventCode.suggestion.explanation. It enters the code of the published event and joins it, like Join event with a typed code.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Join a practice event"
           }
         }
       }

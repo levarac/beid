@@ -4,25 +4,32 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import org.levarac.beid.navigation.isAtRest
 import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
+import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.sensing.ScanSessionMetrics
+import org.levarac.beid.sensing.ScanStopResult
+import org.levarac.beid.sensing.kind
 import org.levarac.beid.shared.clock.ClockPreflightState
 import org.levarac.beid.shared.event.EventJoinFailureReason
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
 import org.levarac.beid.shared.event.normalizedEventCodeOrNull
+import org.levarac.beid.shared.sensing.StopRequest
+import org.levarac.beid.shared.sensing.stopRequest
+import org.levarac.beid.shared.sensing.stopStillApplies
 
 /**
  * Field-level validation error shown inline under the event-code field,
@@ -43,8 +50,23 @@ sealed class EventJoinFieldError {
     data class JoinFailed(val reason: EventJoinFailureReason) : EventJoinFieldError()
 }
 
-/** Identity held by 05e while the live session continues sensing. */
-data class ScanStopConfirmation(val proofId: UUID, val event: ScanEventSession)
+/**
+ * The open question "Stop sensing?" and the session it was asked about, which goes on meanwhile.
+ * [hasRecord] is what was true when it was asked, so its text does not change while it is read.
+ */
+data class ScanStopConfirmation(val proofId: UUID?, val event: ScanEventSession, val hasRecord: Boolean)
+
+/**
+ * What the live Sensing panel shows of the running session besides its phase and
+ * its radar. [evaluateMetrics] replays every observation of the session, so only
+ * the panel calls it, off the main thread and at most once per second.
+ */
+data class LiveSession(
+    val record: LiveRecordStatus = LiveRecordStatus(),
+    val evaluateMetrics: () -> ScanSessionMetrics = noMetrics,
+)
+
+private val noMetrics = { ScanSessionMetrics() }
 
 /** Everything [org.levarac.beid.ui.screens.EventJoinScreen] needs to render, combined into one flow. */
 data class EventJoinScreenState(
@@ -53,18 +75,33 @@ data class EventJoinScreenState(
     val sessionState: EventJoinUiState = EventJoinUiState.Idle,
     val nearbyEventCards: List<org.levarac.beid.sensing.NearbyEventCard> = emptyList(),
     val selectedNearbyEventHashHex: String? = null,
+    /**
+     * The verified name of the nearby event whose join is running (iOS
+     * `nowEventRegistration`). Null for a join by code, for an event without a
+     * verified name, and at rest.
+     */
+    val joiningEventName: String? = null,
+    /**
+     * The verified name of the nearby event whose join was refused, until the
+     * next join. Null whenever [joiningEventName] was, so a code is never named.
+     */
+    val refusedEventName: String? = null,
     val searchOutcome: NearbyEventSearchOutcome = NearbyEventSearchOutcome.SEARCHING,
     /** See [org.levarac.beid.sensing.EventJoinSession.nearbyEventsOmitted]. */
     val nearbyEventsOmitted: Boolean = false,
-    /** Observable presentation mirror of [EventJoinSession.recordingCeremonyShown]. */
-    val recordingCeremonyShown: Boolean = false,
     /**
      * beid#464's device-clock preflight. `null` until the first check has an
      * answer; the notice renders only the two states the participant must be told.
      */
     val clockPreflight: ClockPreflightState? = null,
     val stopConfirmation: ScanStopConfirmation? = null,
-    val scanSessionMetrics: ScanSessionMetrics = ScanSessionMetrics(),
+    val liveSession: LiveSession = LiveSession(),
+    /** See [EventJoinSession.scanStopResult]. */
+    val scanStopResult: ScanStopResult? = null,
+    /** Whether the stop screen for [scanStopResult] is still up. Always changes in one step with it. */
+    val stopScreenPresented: Boolean = false,
+    /** A join waits for the answer to "Send observations?" (beid#951). */
+    val asksToSendBeforeJoin: Boolean = false,
 )
 
 /**
@@ -79,16 +116,27 @@ data class EventJoinScreenState(
 class EventJoinViewModel(
     private val session: EventJoinSession,
     private val clockPreflight: ClockPreflightController? = null,
-    private val metricsDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
-    private var stopMetricsJob: Job? = null
+    /** The join that waits for the answer. It is kept here so that it survives a rotation. */
+    private var joinAfterAnswer: Join? = null
     private val _uiState = MutableStateFlow(
         EventJoinScreenState(
             sessionState = session.state.value,
-            recordingCeremonyShown = session.recordingCeremonyShown,
+            liveSession = LiveSession(session.liveRecordStatus.value, session.scanSessionMetrics.value),
+            // An older result is known, but its stop screen has had its turn.
+            scanStopResult = session.scanStopResult.value,
         ),
     )
     val uiState: StateFlow<EventJoinScreenState> = _uiState.asStateFlow()
+
+    private val _joinStarted = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * One value for each nearby join handed to the session, taken by the first
+     * collector: Home opens Sensing details on it. A tap whose candidate is
+     * gone sends nothing, and a Home built again finds nothing left to open.
+     */
+    val joinStarted: Flow<Unit> = _joinStarted.receiveAsFlow()
 
     init {
         clockPreflight?.let { preflight ->
@@ -98,28 +146,40 @@ class EventJoinViewModel(
             viewModelScope.launch { preflight.check() }
         }
         viewModelScope.launch {
+            // The code entry opens with its own view model: a refusal from before is not about its code.
+            var earlierRefusal = session.state.value as? EventJoinUiState.JoinFailed
             session.state.collect { sessionState ->
+                if (sessionState != earlierRefusal) earlierRefusal = null
                 _uiState.update {
-                    val confirmation = it.stopConfirmation?.takeIf { pending ->
-                        pending.proofId == session.currentProofId &&
-                            pending.event == recordedEvent(sessionState)
-                    }
                     it.copy(
                         sessionState = sessionState,
-                        stopConfirmation = confirmation,
-                        scanSessionMetrics = if (confirmation == null) ScanSessionMetrics() else it.scanSessionMetrics,
+                        joiningEventName = it.joiningEventName.takeUnless { sessionState.isAtRest() },
+                        refusedEventName = (it.joiningEventName ?: it.refusedEventName).takeIf { sessionState.isRefusedJoin() },
+                        stopConfirmation = it.stopConfirmation?.takeIf { asked -> asked.stillApplies(sessionState) },
                         // A refusal is surfaced under the field, where the code
                         // that caused it is still on screen and still editable.
                         // Any other state clears it: leaving the error visible
                         // through the next attempt would attach last attempt's
                         // explanation to this attempt's code.
-                        fieldError = (sessionState as? EventJoinUiState.JoinFailed)
+                        fieldError = (sessionState as? EventJoinUiState.JoinFailed)?.takeIf { earlierRefusal == null }
                             ?.let { failed -> EventJoinFieldError.JoinFailed(failed.reason) },
                     )
                 }
-                if (_uiState.value.stopConfirmation == null) {
-                    stopMetricsJob?.cancel()
-                    stopMetricsJob = null
+            }
+        }
+        viewModelScope.launch {
+            combine(session.liveRecordStatus, session.scanSessionMetrics, ::LiveSession).collect { live ->
+                _uiState.update { it.copy(liveSession = live) }
+            }
+        }
+        viewModelScope.launch {
+            session.scanStopResult.collect { result ->
+                _uiState.update {
+                    if (it.scanStopResult == result) {
+                        it
+                    } else {
+                        it.copy(scanStopResult = result, stopScreenPresented = result.presentsStopScreen())
+                    }
                 }
             }
         }
@@ -184,8 +244,7 @@ class EventJoinViewModel(
             _uiState.update { it.copy(fieldError = EventJoinFieldError.EmptyCode) }
             return
         }
-        _uiState.update { it.copy(fieldError = null) }
-        session.joinEvent(normalized)
+        askThenJoin(Join.WithCode(normalized))
     }
 
     fun openAppSettings() = session.openAppSettings()
@@ -198,14 +257,69 @@ class EventJoinViewModel(
      * there and in `shared/`, never by what this list happened to show.
      */
     fun joinNearbyEvent(eventCodeHashHex: String) {
-        _uiState.value.nearbyEventCards
+        val card = _uiState.value.nearbyEventCards
             .firstOrNull { it.eventCodeHashHex == eventCodeHashHex }
             ?: return
-        _uiState.update { it.copy(selectedNearbyEventHashHex = eventCodeHashHex) }
-        // Re-read the preflight at the moment of joining: shared re-measures an
-        // expired cache and catches a clock changed since the screen opened.
-        clockPreflight?.let { preflight -> viewModelScope.launch { preflight.check() } }
-        session.joinNearbyEvent(eventCodeHashHex)
+        askThenJoin(Join.Nearby(eventCodeHashHex, card.verifiedEventName))
+    }
+
+    /**
+     * iOS `JoinObservationChoice.ask`: joins at once when there is nothing to
+     * ask. Otherwise the join waits for [answerBeforeJoin], and another Join
+     * tap does nothing until then.
+     */
+    private fun askThenJoin(join: Join) {
+        if (joinAfterAnswer != null) return
+        val sending = session.reportSending
+        if (sending == null || !sending.isEnabled || sending.isAllowed) {
+            perform(join)
+            return
+        }
+        joinAfterAnswer = join
+        _uiState.update { it.copy(asksToSendBeforeJoin = true) }
+    }
+
+    /**
+     * Joining does not depend on the answer. The session is called also when
+     * the card has gone meanwhile: it checks the candidate again and explains a
+     * refusal, and only its end lifts a "no" given here.
+     */
+    fun answerBeforeJoin(allows: Boolean) {
+        val join = joinAfterAnswer ?: return
+        joinAfterAnswer = null
+        _uiState.update { it.copy(asksToSendBeforeJoin = false) }
+        session.reportSending?.answerAtJoin(allows)
+        perform(join)
+    }
+
+    /** The only place that starts a join from the app's screens. */
+    private fun perform(join: Join) {
+        when (join) {
+            is Join.WithCode -> {
+                _uiState.update { it.copy(fieldError = null) }
+                session.joinEvent(join.normalizedCode)
+            }
+
+            is Join.Nearby -> {
+                _uiState.update { it.copy(selectedNearbyEventHashHex = join.eventCodeHashHex) }
+                // Re-read the preflight at the moment of joining: shared re-measures an
+                // expired cache and catches a clock changed since the screen opened.
+                clockPreflight?.let { preflight -> viewModelScope.launch { preflight.check() } }
+                val wasAtRest = session.state.value.isAtRest()
+                session.joinNearbyEvent(join.eventCodeHashHex)
+                // The session may ignore or refuse the join at once; its name must not wait for the next one.
+                if (wasAtRest) {
+                    val state = session.state.value
+                    _uiState.update {
+                        it.copy(
+                            joiningEventName = join.verifiedEventName.takeUnless { state.isAtRest() },
+                            refusedEventName = join.verifiedEventName.takeIf { state.isRefusedJoin() },
+                        )
+                    }
+                }
+                _joinStarted.trySend(Unit)
+            }
+        }
     }
 
     /** The notice's "Check again": always measures, even with a valid cache. */
@@ -217,36 +331,22 @@ class EventJoinViewModel(
 
     fun resumeSensing() = session.resumeSensing()
 
-    /** Scan Close mirrors iOS 05e and is the only participant UI route that ends a live session. */
+    /** The Stop button, the only way for a person to end a live session. Shared code decides whether it asks first. */
     fun requestScanClose() {
         if (_uiState.value.stopConfirmation != null) return
+        val phase = session.state.value.scanPhase()
         val proofId = session.currentProofId
-        val event = recordedEvent(session.state.value)
-        if (event == null || proofId == null || !session.hasStoredProof(proofId)) {
+        val request = stopRequest(phase.kind(), proofId?.toString())
+        val event = phase.eventSession()
+        if (request == StopRequest.STOP_NOW || event == null) {
             session.leaveEvent()
             return
         }
-        val confirmation = ScanStopConfirmation(proofId, event)
-        // Like iOS SensingStopConfirmView before its aggregate is known: show
-        // zero counts and omit "since" until the first metrics arrive. Opening
-        // the confirmation never waits for the full observation replay.
-        _uiState.update { it.copy(stopConfirmation = confirmation, scanSessionMetrics = ScanSessionMetrics()) }
-        stopMetricsJob = viewModelScope.launch {
-            // StateFlow conflates detections while withContext suspends this
-            // collector: only the in-flight replay and the latest snapshot
-            // can be evaluated, rather than a queue of full-history replays.
-            session.scanSessionMetrics.collect { evaluate ->
-                val metrics = withContext(metricsDispatcher) { evaluate() }
-                _uiState.update {
-                    if (it.stopConfirmation === confirmation &&
-                        session.currentProofId == confirmation.proofId &&
-                        recordedEvent(session.state.value) == confirmation.event
-                    ) it.copy(scanSessionMetrics = metrics) else it
-                }
-            }
-        }
+        val confirmation = ScanStopConfirmation(proofId, event, hasRecord = request == StopRequest.ASK_WITH_RECORD)
+        _uiState.update { it.copy(stopConfirmation = confirmation) }
     }
 
+    /** Cancel in the question. The session goes on unchanged. */
     fun keepSensing() {
         clearStopConfirmation()
     }
@@ -255,28 +355,51 @@ class EventJoinViewModel(
         val snapshot = _uiState.value.stopConfirmation ?: return
         // Consume before finalizing: even a callback retained by a second tap is harmless.
         clearStopConfirmation()
-        if (session.currentProofId != snapshot.proofId || !session.hasStoredProof(snapshot.proofId) ||
-            recordedEvent(session.state.value) != snapshot.event
-        ) return
-        session.leaveEvent()
+        if (snapshot.stillApplies(session.state.value)) session.leaveEvent()
+    }
+
+    fun clearScanStopResult() = session.clearScanStopResult()
+
+    /** Done on the stop screen: it goes away, and what it told stays available to Now. */
+    fun finishStopScreen() {
+        session.finishStopScreen()
+        val result = session.scanStopResult.value
+        _uiState.update { it.copy(scanStopResult = result, stopScreenPresented = false) }
+    }
+
+    private fun ScanStopResult?.presentsStopScreen(): Boolean = when (this) {
+        is ScanStopResult.Sealed, is ScanStopResult.NoRecordSaved -> true
+        is ScanStopResult.Stopped, null -> false
     }
 
     private fun clearStopConfirmation() {
-        stopMetricsJob?.cancel()
-        stopMetricsJob = null
-        _uiState.update { it.copy(stopConfirmation = null, scanSessionMetrics = ScanSessionMetrics()) }
+        _uiState.update { it.copy(stopConfirmation = null) }
     }
 
-    private fun recordedEvent(state: EventJoinUiState): ScanEventSession? =
-        when (val phase = (state as? EventJoinUiState.Sensing)?.phase) {
-            is ScanPhase.Recording -> phase.session
-            is ScanPhase.SignalLost -> phase.session
-            else -> null
-        }
+    /** Reads the Record from the session at this moment: the state of the screen can be older. */
+    private fun ScanStopConfirmation.stillApplies(state: EventJoinUiState): Boolean {
+        val phase = state.scanPhase()
+        return stopStillApplies(
+            askedEventId = event.eventCode,
+            askedRecordId = proofId?.toString(),
+            currentPhase = phase.kind(),
+            currentEventId = phase.eventSession()?.eventCode,
+            currentRecordId = session.currentProofId?.toString(),
+        )
+    }
 
-    fun markRecordingCeremonyShown() {
-        session.markRecordingCeremonyShown()
-        _uiState.update { it.copy(recordingCeremonyShown = true) }
+    private fun EventJoinUiState.scanPhase(): ScanPhase = (this as? EventJoinUiState.Sensing)?.phase ?: ScanPhase.Idle
+
+    private fun ScanPhase.eventSession(): ScanEventSession? = when (this) {
+        ScanPhase.Idle, ScanPhase.Sensing -> null
+        is ScanPhase.EventFound -> session
+        is ScanPhase.Recording -> session
+        is ScanPhase.SignalLost -> session
+    }
+
+    private sealed interface Join {
+        data class WithCode(val normalizedCode: String) : Join
+        data class Nearby(val eventCodeHashHex: String, val verifiedEventName: String?) : Join
     }
 
     class Factory(

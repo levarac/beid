@@ -45,7 +45,9 @@ final class RecordingBindingSheetUITests: XCTestCase {
     XCTAssertEqual(app.buttons["scan.stop-sensing"].label, "Stop sensing")
     XCTAssertGreaterThanOrEqual(app.buttons["scan.stop-sensing"].frame.height, 44)
     XCTAssertFalse(app.staticTexts["MUTUAL"].exists)
-    XCTAssertTrue(app.staticTexts["DEVICES HEARD"].exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+      format: "label IN %@", ["DEVICE HEARD", "DEVICES HEARD"] as NSArray
+    )).firstMatch.exists)
     XCTAssertTrue(app.staticTexts["ELAPSED"].exists)
     XCTAssertFalse(app.descendants(matching: .any)["scan.sealed"].exists)
     app.buttons["scan.stop-sensing"].tap()
@@ -334,7 +336,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
     reachRecording()
     let detailMark = app.staticTexts["scan.record-created"]
     XCTAssertTrue(detailMark.waitForExistence(timeout: UITestWait.timeout))
-    XCTAssertEqual(detailMark.label, "RECORD CREATED · ANYTHING MORE ADDS TO IT")
+    XCTAssertEqual(detailMark.label, "RECORD SAVED")
     XCTAssertTrue(app.staticTexts[SensingVisualOracle.recordCreatedGuidanceTitle].exists)
 
     app.navigationBars.buttons.firstMatch.tap()
@@ -346,20 +348,10 @@ final class RecordingBindingSheetUITests: XCTestCase {
     XCTAssertFalse(app.staticTexts["Stay nearby. Keep the app open."].exists)
   }
 
-  /// The opening ends on its own with the saved Record. Done returns to Now,
+  /// The opening ends on its own with the saved Record. Keep sensing returns to Now,
   /// where the same session is still sensing and can be stopped.
   func testOpeningEndsWithTheSavedRecordWhileSensingGoesOn() {
-    app.launchArguments = [
-      "-beid-ui-test", "-beid-threshold-override", "1",
-      "-beid-sensing-arrival", "-beid-sensing-finish-after", "20"
-    ]
-    app.launchBeid()
-    app.buttons["Continue"].assertHittable()
-    app.buttons["Continue"].tap()
-    app.buttons["bluetooth.permission.continue"].assertHittable()
-    app.buttons["bluetooth.permission.continue"].tap()
-    app.buttons["home.demo.join"].assertHittable()
-    app.buttons["home.demo.join"].tap()
+    joinOpeningFixture()
 
     arrivalTitle("Record created").assertExists()
     app.buttons["scan.stop-sensing"].assertHittable()
@@ -369,6 +361,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
 
     let done = app.buttons["scan.arrival.done"]
     done.assertHittable()
+    XCTAssertEqual(done.label, "Keep sensing")
     arrivalTitle("Record saved").assertExists()
     XCTAssertFalse(app.buttons["scan.stop-sensing"].exists)
     keepScreenshot("opening-record-saved")
@@ -384,10 +377,152 @@ final class RecordingBindingSheetUITests: XCTestCase {
     let alert = app.alerts["Stop sensing?"]
     alert.assertExists()
     alert.buttons["Cancel"].tap()
-    // After Done the same screen shows the live details.
+    // After Keep sensing the same screen shows the live details.
     app.staticTexts["ELAPSED"].assertExists()
     app.buttons["scan.stop-sensing"].assertHittable()
     XCTAssertFalse(app.staticTexts["scan.arrival.title"].exists)
+  }
+
+  func testFinishedOpeningPictureReturnsInDetailsAndOnNowAfterStop() {
+    joinOpeningFixture()
+    let done = app.buttons["scan.arrival.done"]
+    done.assertHittable()
+    let picture = app.descendants(matching: .any)["firstRings.picture"]
+    XCTAssertEqual(done.label, "Keep sensing")
+    let finishedPicture = picture.waitForExistence(timeout: 5)
+    keepScreenshot("first-rings-finished")
+    done.tap()
+
+    let now = app.scrollViews["home.now"]
+    let details = app.buttons["home.open-details"]
+    details.scrollToHittable(in: app, within: now)
+    details.tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    // This fixture hears three devices. The single-device demo uses the singular.
+    app.staticTexts["DEVICES HEARD"].assertExists()
+    XCTAssertEqual(app.staticTexts["scan.record-created"].label, "RECORD SAVED")
+    app.staticTexts["ELAPSED"].assertExists()
+    XCTAssertFalse(app.staticTexts["HEARD IN THE LAST 5 MINUTES"].exists,
+                   "Reopening a finished session should replace the signal bands with its opening picture")
+    XCTAssertTrue(finishedPicture, "The saved opening must show its picture before Keep sensing")
+    picture.assertExists()
+    let size = app.windows.firstMatch.frame.size
+    if UIDevice.current.userInterfaceIdiom == .phone, size.width <= 375, size.height <= 667, size.width < size.height {
+      SensingVisualOracle.assertInitialMetrics(
+        in: app, test: self, name: "first-rings-reopened", includeStatusAndBars: true
+      )
+    } else {
+      keepScreenshot("first-rings-reopened")
+    }
+
+    let session = app.scrollViews["scan.sensing-session"]
+    if UIDevice.current.userInterfaceIdiom == .phone, size.width < size.height {
+      let bars = session.descendants(matching: .any)["sensing.window-bars"]
+      bars.assertExists()
+      let cover = picture.frame
+      XCTAssertGreaterThan(cover.width, 0)
+      XCTAssertGreaterThan(cover.height, 0)
+      XCTAssertGreaterThan(bars.frame.height, 0)
+      XCTAssertLessThanOrEqual(bars.frame.maxY, cover.minY, "Live readings must precede the opening picture")
+      if size.height >= 812 {
+        let viewport = app.visibleScrollFrame(for: session.frame)
+        XCTAssertTrue(viewport.contains(cover), "The full opening picture must fit before scrolling")
+        XCTAssertLessThanOrEqual(cover.maxY, app.buttons["scan.stop-sensing"].frame.minY)
+      }
+    }
+
+    let caption = assertFirstMomentsCaption(above: picture)
+    if UIDevice.current.userInterfaceIdiom == .phone, size.width < size.height {
+      let bars = session.descendants(matching: .any)["sensing.window-bars"]
+      XCTAssertLessThanOrEqual(bars.frame.maxY, caption.frame.minY)
+    }
+
+    // Only scroll after checking the initial viewport. Short phones can scroll to the picture.
+    if UIDevice.current.userInterfaceIdiom == .phone,
+       !app.visibleScrollFrame(for: session.frame).contains(picture.frame) {
+      picture.scrollToHittable(in: app, within: session)
+      keepScreenshot("first-rings-reopened-picture")
+    }
+
+    confirmStop()
+    let stopped = app.staticTexts["home.stopped.title"]
+    let sealed = app.staticTexts[SensingVisualOracle.savedCaption].assertExistsOrTransition(
+      to: stopped, from: app.buttons["scan.stop-sensing"],
+      failureContext: "Expected a sealed Record or a return to Now with an unsigned Record"
+    )
+    if sealed {
+      app.buttons["Done"].assertHittable()
+      picture.assertExists()
+      assertFirstMomentsCaption(above: picture)
+      keepScreenshot("first-rings-sealed")
+      app.buttons["Done"].tap()
+    }
+    stopped.assertExists()
+    now.descendants(matching: .any)["firstRings.picture"].assertExists()
+    assertFirstMomentsCaption(above: picture)
+    keepScreenshot("first-rings-stopped")
+    if sealed, UIDevice.current.userInterfaceIdiom == .phone, size.width < size.height, size.height >= 812 {
+      assertSavedActionsAboveTabBar()
+    }
+    checkSavedOpeningRecord(sealed: sealed)
+  }
+
+  @discardableResult
+  private func assertFirstMomentsCaption(above picture: XCUIElement) -> XCUIElement {
+    let caption = app.staticTexts["firstRings.caption"]
+    caption.assertExists()
+    XCTAssertEqual(caption.label.lowercased(), "first moments")
+    XCTAssertGreaterThan(caption.frame.height, 0)
+    XCTAssertLessThanOrEqual(caption.frame.maxY, picture.frame.minY)
+    return caption
+  }
+
+  /// Check the resting frame before scrollToHittable can move the controls.
+  private func assertSavedActionsAboveTabBar() {
+    let bar = app.tabBars.firstMatch
+    bar.assertExists()
+    XCTAssertGreaterThan(bar.frame.height, 0)
+    for id in ["home.saved.view-record", "home.look-for-events"] {
+      let action = app.buttons[id]
+      action.assertExists()
+      XCTAssertGreaterThan(action.frame.height, 0)
+      XCTAssertLessThanOrEqual(action.frame.maxY, bar.frame.minY, "\(id) must clear the tab bar before scrolling")
+    }
+  }
+
+  private func checkSavedOpeningRecord(sealed: Bool) {
+    let viewRecord = app.buttons["home.saved.view-record"]
+    viewRecord.scrollToHittable(in: app, within: app.scrollViews["home.now"])
+    viewRecord.tap()
+    let detail = app.scrollViews["proof.detail.content"]
+    detail.assertExists()
+    detail.descendants(matching: .any)["firstRings.picture"].assertExists()
+    if !sealed {
+      detail.staticTexts.matching(identifier: "NOT AVAILABLE").firstMatch.assertExists()
+    }
+    let record = detail.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Record ID ")).firstMatch
+    record.assertExists()
+    let id = String(record.label.dropFirst("Record ID ".count))
+    keepScreenshot("first-rings-detail")
+    app.popRecordsDetail(leaving: detail)
+    app.tabButton("Records").tap()
+    app.scrollViews["records.grid"].assertExists()
+    app.buttons["records.record." + id].assertHittable()
+    keepScreenshot("first-rings-records")
+  }
+
+  private func joinOpeningFixture() {
+    app.launchArguments = [
+      "-beid-ui-test", "-beid-threshold-override", "1",
+      "-beid-sensing-arrival", "-beid-sensing-finish-after", "20"
+    ]
+    app.launchBeid()
+    app.buttons["Continue"].assertHittable()
+    app.buttons["Continue"].tap()
+    app.buttons["bluetooth.permission.continue"].assertHittable()
+    app.buttons["bluetooth.permission.continue"].tap()
+    app.buttons["home.demo.join"].assertHittable()
+    app.buttons["home.demo.join"].tap()
   }
 
   /// The Record stays saved while Bluetooth is off, but nothing is sensed.
@@ -395,6 +530,14 @@ final class RecordingBindingSheetUITests: XCTestCase {
     reachRecording(extraArguments: [
       "-beid-bluetooth-off-while-recording", "-beid-sensing-finish-after", "1"
     ])
+    // Check the live panel before leaving it. Now has its own status.
+    keepScreenshot("details-recording-bluetooth-off")
+    app.staticTexts["BLUETOOTH OFF · SENSING PAUSED"].assertExists()
+    XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", "SENSING")).firstMatch.exists)
+    XCTAssertTrue(app.staticTexts["scan.record-created"].exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+      format: "label IN %@", ["DEVICE HEARD", "DEVICES HEARD"] as NSArray
+    )).firstMatch.exists)
     app.navigationBars.buttons.firstMatch.tap()
     app.staticTexts["SENSING PAUSED"].assertExists()
     let saved = app.descendants(matching: .any).matching(NSPredicate(
@@ -425,12 +568,42 @@ final class RecordingBindingSheetUITests: XCTestCase {
 
     let done = app.buttons["scan.arrival.done"]
     XCTAssertTrue(done.waitForExistence(timeout: 60))
+    XCTAssertEqual(done.label, "Keep sensing")
     arrivalTitle("Record saved").assertExists()
     keepScreenshot("opening-record-saved-largest-text")
     assertEnds(body, above: done)
     keepScreenshot("opening-record-saved-largest-text-end")
     done.tap()
     app.descendants(matching: .any)["home.record-created"].assertExists()
+    checkLargestTextThroughStop()
+  }
+
+  private func checkLargestTextThroughStop() {
+    let now = app.scrollViews["home.now"]
+    let details = app.buttons["home.open-details"]
+    details.scrollToHittable(in: app, within: now)
+    details.tap()
+    app.buttons["scan.stop-sensing"].assertHittable()
+    let picture = app.descendants(matching: .any)["firstRings.picture"]
+    picture.assertExists()
+    let caption = assertFirstMomentsCaption(above: picture)
+    caption.scrollToHittable(in: app, within: app.scrollViews["scan.sensing-session"])
+    keepScreenshot("first-rings-live-largest-text")
+    confirmStop()
+    let stopped = app.staticTexts["home.stopped.title"]
+    let sealed = app.staticTexts[SensingVisualOracle.savedCaption].assertExistsOrTransition(
+      to: stopped, from: app.buttons["scan.stop-sensing"],
+      failureContext: "Expected the saved page or Now after stopping"
+    )
+    if sealed {
+      assertFirstMomentsCaption(above: picture).scrollToHittable(in: app)
+      keepScreenshot("first-rings-sealed-largest-text")
+      app.buttons["Done"].tap()
+    }
+    stopped.assertExists()
+    assertFirstMomentsCaption(above: picture).scrollToHittable(in: app, within: now)
+    keepScreenshot("first-rings-stopped-largest-text")
+    app.buttons["home.saved.view-record"].scrollToHittable(in: app, within: now)
   }
 
   /// Scrolls to the last line of a text and checks that the button below the
@@ -477,13 +650,15 @@ enum SensingVisualOracle {
   static func assertInitialMetrics(
     in app: XCUIApplication, test: XCTestCase, name: String,
     expected: (heard: String, elapsed: String)? = nil, screenshot: XCUIScreenshot? = nil,
+    includeStatusAndBars: Bool = false,
     file: StaticString = #filePath, line: UInt = #line
   ) {
     // Capture before querying/touching the metrics; no scroll-to-hittable or element screenshot.
     let image = screenshot ?? XCUIScreen.main.screenshot()
     attach(image, named: "\(name)-initial-viewport", to: test)
     let window = app.windows.firstMatch.frame
-    let labels = ["DEVICES HEARD", "ELAPSED"]
+    let singular = expected.map { $0.heard == "1" } ?? app.staticTexts["DEVICE HEARD"].exists
+    let labels = [singular ? "DEVICE HEARD" : "DEVICES HEARD", "ELAPSED"]
     let scrolls = scrollViews(in: app, holding: labels[0], window: window).map(\.frame)
     let viewport = unobscuredRect(in: app, scrolls: scrolls, window: window)
     let texts = app.staticTexts.allElementsBoundByIndex
@@ -515,6 +690,20 @@ enum SensingVisualOracle {
       }
       resolved += [value.frame, labelFrame]
     }
+    if includeStatusAndBars {
+      let session = app.scrollViews["scan.sensing-session"]
+      let status = session.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Sensing")).firstMatch
+      // The six slots and their time labels form one accessibility element.
+      let bars = session.descendants(matching: .any)["sensing.window-bars"]
+      for (name, element) in [("status", status), ("window bars", bars)] {
+        guard element.exists, usable(element.frame) else {
+          setupErrors.append("Missing or empty \(name)")
+          continue
+        }
+        frames[name] = rect(element.frame)
+        resolved.append(element.frame)
+      }
+    }
     if !usable(window) || window.width >= window.height || scrolls.count != 1 || !usable(viewport) {
       setupErrors.append("Expected one nonempty portrait window/scroll viewport")
     }
@@ -526,7 +715,7 @@ enum SensingVisualOracle {
         .filter(\.exists).map { ["label": $0.label, "frame": rect($0.frame)] },
       "raster_review": "PARENT_REVIEW_REQUIRED; no automatic text recognition"
     ], named: "\(name)-initial-frames", to: test)
-    guard setupErrors.isEmpty, resolved.count == 4 else {
+    guard setupErrors.isEmpty, resolved.count == (includeStatusAndBars ? 6 : 4) else {
       XCTFail("SETUP_FAILURE: \(setupErrors.joined(separator: "; "))", file: file, line: line)
       return
     }
@@ -682,6 +871,19 @@ enum SensingVisualOracle {
     test.add(attachment)
   }
 
+  static func assertOpeningMark(
+    _ screenshot: XCUIScreenshot, window: CGRect, below top: CGFloat, above bottom: CGFloat,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    guard let pixels = Pixels(screenshot, window: window) else {
+      return XCTFail("Missing portrait screen pixels", file: file, line: line)
+    }
+    // Stay clear of both the text and the button. Even the smallest field
+    // draws this device with a white disc more than 20 points across.
+    XCTAssertTrue(pixels.hasCenterMark(below: top + 4, above: bottom - 4),
+                  "The waiting picture must fit above Stop", file: file, line: line)
+  }
+
   /// Same sRGB CGContext decoding technique as SingleAppearanceUITests; no appearance driver or sleeps.
   private struct Pixels {
     let width: Int
@@ -743,6 +945,18 @@ enum SensingVisualOracle {
       let core = foreground[min(foreground.count - 1, foreground.count * 95 / 100)]
       return Sample(crop: crop, background: tile, foreground: core, contrast: (core + 0.05) / (tile + 0.05),
                     brightCounts: bands, minimumBright: max(6, Int(crop.width * crop.height / 6 * 0.005)))
+    }
+
+    func hasCenterMark(below top: CGFloat, above bottom: CGFloat) -> Bool {
+      let scale = CGFloat(width) / window.width
+      let first = max(0, Int((top - window.minY) * scale))
+      let last = min(height, Int((bottom - window.minY) * scale))
+      guard last > first else { return false }
+      let offset = Int(4 * scale)
+      let bright = (first..<last).filter { y in
+        luminance(width / 2 - offset, y) >= 0.8 && luminance(width / 2 + offset, y) >= 0.8
+      }
+      return bright.count >= Int(12 * scale)
     }
 
     private func luminance(_ x: Int, _ y: Int) -> Double {

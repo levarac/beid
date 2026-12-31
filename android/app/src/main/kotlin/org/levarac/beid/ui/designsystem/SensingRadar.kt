@@ -23,9 +23,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.sin
 import org.levarac.beid.R
+import org.levarac.beid.shared.sensing.RadarRing
+import org.levarac.beid.shared.sensing.radarRing
 import org.levarac.beid.ui.pluralText
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.levarac.beid.ui.theme.BeidOpacity
@@ -72,17 +73,6 @@ data class SensingRadarEdge(
 
 data class SensingRadarLayout(val nodes: List<SensingRadarNode>, val edges: List<SensingRadarEdge>)
 
-/**
- * Provisional signal mapping, as on iOS: Figma fixes the drawing dimensions
- * ([BeidSize]); real-device observation must settle these dBm anchors.
- */
-private object SensingRadarMetrics {
-    const val CORE_CLEARANCE = 14.0
-    const val OUTER_INSET = 12.0
-    const val STRONG_SIGNAL_DBM = -40.0
-    const val WEAK_SIGNAL_DBM = -100.0
-}
-
 /** Pure projection for the renderer and the geometry tests. */
 object SensingRadarProjection {
     private const val FNV_OFFSET_BASIS: ULong = 0xcbf29ce484222325uL
@@ -95,29 +85,6 @@ object SensingRadarProjection {
         val scale = scale(size)
         return listOf(BeidSize.radarRingInner, BeidSize.radarRingMiddle, BeidSize.radarRingOuter)
             .map { it.value.toDouble() * scale }
-    }
-
-    /**
-     * Draws progress only for an observed window, using its actual clock
-     * boundary so a late first detection does not start a new five minutes.
-     * Null without an observed window, for a non-positive [windowDuration], or
-     * when [secondsSince1970] lies outside that window; otherwise grows
-     * linearly from the inner ring's diameter to the outer ring's, in the
-     * field's dp space (iOS release/1.1.0).
-     */
-    fun recordedWindowMarkDiameter(
-        observedWindowIndex: Long?,
-        secondsSince1970: Double,
-        windowDuration: Double,
-        size: Double,
-    ): Double? {
-        if (observedWindowIndex == null || windowDuration <= 0) return null
-        val elapsed = secondsSince1970 - observedWindowIndex.toDouble() * windowDuration
-        if (elapsed < 0 || elapsed > windowDuration) return null
-        val scale = scale(size)
-        val inner = BeidSize.radarRingInner.value.toDouble() * scale
-        val outer = BeidSize.radarRingOuter.value.toDouble() * scale
-        return inner + (outer - inner) * (elapsed / windowDuration)
     }
 
     /**
@@ -136,21 +103,14 @@ object SensingRadarProjection {
     /** Whole degrees, 0 pointing up, clockwise. */
     fun angleDegrees(peerId: String): Int = (stablePeerHash(peerId) % 360uL).toInt()
 
-    /**
-     * Stronger measured signals sit nearer the core; an unmeasured peer sits
-     * outermost. 0 dBm, a positive value and any non-finite value are treated
-     * as unmeasured, so a malformed producer cannot turn a never-measured
-     * sentinel into a claim of proximity.
-     */
+    /** The radius of the ring that shared [radarRing] names for this signal. Nodes never sit between rings. */
     fun radius(signalDbm: Double?, size: Double): Double {
-        val scale = scale(size)
-        val inner = (BeidSize.radarCoreSeparation.value / 2 + SensingRadarMetrics.CORE_CLEARANCE) * scale
-        val outer = max(inner, size / 2 - SensingRadarMetrics.OUTER_INSET * scale)
-        if (signalDbm == null || !signalDbm.isFinite() || signalDbm >= 0) return outer
-        val fraction = ((SensingRadarMetrics.STRONG_SIGNAL_DBM - signalDbm) /
-            (SensingRadarMetrics.STRONG_SIGNAL_DBM - SensingRadarMetrics.WEAK_SIGNAL_DBM))
-            .coerceIn(0.0, 1.0)
-        return inner + (outer - inner) * fraction
+        val (inner, middle, outer) = ringDiameters(size)
+        return when (radarRing(signalDbm)) {
+            RadarRing.INNER -> inner
+            RadarRing.MIDDLE -> middle
+            RadarRing.OUTER -> outer
+        } / 2
     }
 
     fun project(peers: List<SensingRadarPeer>, size: Double, showsEdges: Boolean = true): SensingRadarLayout {
@@ -197,9 +157,6 @@ object SensingRadarProjection {
  * [mutualDeviceCount] and [observedWindowCount] come from the session
  * aggregate; neither changes node styling, and (iOS release/1.1.0) neither is
  * spoken. The field defaults to the Figma 05 diameter.
- * [recordedWindowMarkDiameter], when non-null, strokes a hairline progress
- * circle of that diameter (see
- * [SensingRadarProjection.recordedWindowMarkDiameter]).
  */
 object SensingRadar {
     /** iOS `accessibilityIdentifier("sensing.radar")`. */
@@ -225,7 +182,6 @@ object SensingRadar {
         modifier: Modifier = Modifier,
         showsEdges: Boolean = true,
         size: Dp = BeidSize.radarField,
-        recordedWindowMarkDiameter: Dp? = null,
     ) {
         val field = size.value.toDouble()
         val projection = remember(peers, field, showsEdges) { SensingRadarProjection.project(peers, field, showsEdges) }
@@ -258,15 +214,7 @@ object SensingRadar {
                 rings.forEach { diameter ->
                     drawCircle(colors.strokeHairlineOnInk, diameter.toFloat() / 2, center, style = Stroke(hairline))
                 }
-                // iOS order: rings, recorded-window mark, edges, core, nodes.
-                if (recordedWindowMarkDiameter != null) {
-                    drawCircle(
-                        colors.labelOnActionPrimary,
-                        recordedWindowMarkDiameter.value / 2,
-                        center,
-                        style = Stroke(hairline),
-                    )
-                }
+                // iOS order: rings, edges, core, nodes.
                 if (projection.edges.isNotEmpty()) {
                     points.forEach { point -> drawLine(colors.strokeHairlineOnInk, center, point, hairline) }
                 }

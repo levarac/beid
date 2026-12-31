@@ -12,10 +12,12 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasScrollToKeyAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.isHeading
@@ -45,12 +47,14 @@ import org.levarac.beid.persistence.ProofRecord
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.NearbyEventCard
+import org.levarac.beid.sensing.ScanEventSession
 import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.ui.screens.AccountScreenTestTags
 import org.levarac.beid.ui.screens.EventJoinScreenTestTags
 import org.levarac.beid.ui.screens.FakeEventJoinSession
 import org.levarac.beid.ui.screens.HomeScreenTestTags
 import org.levarac.beid.ui.screens.NowScreenTestTags
+import org.levarac.beid.ui.screens.NowStateTestTags
 import org.levarac.beid.ui.screens.RecordDetailScreenTestTags
 import org.levarac.beid.ui.screens.RecordsHomeScreenTestTags
 import org.levarac.beid.ui.screens.TodaySummaryScreenTestTags
@@ -115,11 +119,17 @@ class CollectionHomeTest {
         compose.waitForIdle()
     }
     /**
-     * The entry gains emphasis at 30 seconds. The tests here check it at 31, because the
+     * The main button, not the small control that Now shows from the start of
+     * listening. It comes at 30 seconds. The tests here check it at 31, because the
      * wait can start a moment after the clock they move; the timer is then one
      * second behind. `HomeStandbyViewModelTest` and `HomeStandbyStateTest`
      * check the exact limit.
      */
+    private fun codeButton() = compose.onNode(
+        hasTestTag(NowScreenTestTags.ENTER_CODE) and hasText(context.getString(R.string.now_state_enter_code)),
+    )
+
+    /** Event-code entry in either of its two forms. */
     private fun codeEntry() = compose.onNodeWithTag(NowScreenTestTags.ENTER_CODE)
 
     @Test fun launchLandsOnNowAndStartsOnlyDiscovery() {
@@ -127,7 +137,7 @@ class CollectionHomeTest {
         launch(session)
         home()
         compose.onNodeWithTag(HomeScreenTestTags.NOW_TAB).assertIsSelected()
-        compose.onNodeWithTag(NowScreenTestTags.TITLE).assertIsDisplayed()
+        compose.onHeading(context.getString(R.string.now_state_headline_event_nearby)).assertIsDisplayed()
         compose.onNodeWithTag(EventJoinScreenTestTags.nearbyEventCard(card.eventCodeHashHex))
             .performScrollTo().assertIsDisplayed()
         assertEquals(1, session.nearbyEventDiscoveryStartCalls)
@@ -137,10 +147,11 @@ class CollectionHomeTest {
     @Test fun aCandidateJoinsOnlyThroughItsJoinTap() {
         val session = FakeEventJoinSession(nearbyEventCards = listOf(card, second))
         launch(session)
+        // Join is inside the card, so a tap at the card's center could land on it.
         compose.onNodeWithTag(EventJoinScreenTestTags.nearbyEventCard(card.eventCodeHashHex))
-            .performScrollTo().performClick()
+            .performScrollTo().assertHasNoClickAction()
         assertNull(session.joinedNearbyEventCodeHashHex)
-        compose.onNodeWithTag(NowScreenTestTags.ALSO_NEARBY).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.now_state_also_nearby)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag(EventJoinScreenTestTags.nearbyEventJoin(second.eventCodeHashHex))
             .performScrollTo().performClick()
         assertEquals(second.eventCodeHashHex, session.joinedNearbyEventCodeHashHex)
@@ -181,7 +192,7 @@ class CollectionHomeTest {
     }
 
     // Callers need native text metrics. Legacy graphics measure this label as 17 dp even at 2x.
-    private fun visibleCodeEntry() = codeEntry().performScrollTo().assertIsDisplayed()
+    private fun compactCodeEntry() = codeEntry().performScrollTo().assertIsDisplayed()
         .assertContentDescriptionEquals("Enter event code")
         .assertWidthIsAtLeast(48.dp)
         .assertHeightIsAtLeast(48.dp)
@@ -189,7 +200,7 @@ class CollectionHomeTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun codeEntryOpensImmediatelyAtLargeTextSize() {
         launch(FakeEventJoinSession(), fontScale = 2f)
-        visibleCodeEntry().performClick()
+        compactCodeEntry().performClick()
         compose.onNodeWithTag(EventJoinScreenTestTags.PASTE_BUTTON).performScrollTo().assertIsDisplayed()
     }
 
@@ -197,13 +208,14 @@ class CollectionHomeTest {
     @Test fun codeEntryStaysAvailableAsTheTimerPassesThirtySeconds() {
         launch(FakeEventJoinSession(), fontScale = 2f)
         home()
-        visibleCodeEntry()
+        compactCodeEntry()
         idleFor(29)
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING_ELAPSED).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag(NowStateTestTags.ELAPSED).performScrollTo().assertIsDisplayed()
             .assert(hasText("0:28") or hasText("0:29"))
-        visibleCodeEntry()
+        compactCodeEntry()
+        codeButton().assertDoesNotExist()
         idleFor(2)
-        visibleCodeEntry().performClick()
+        codeButton().performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithTag(EventJoinScreenTestTags.PASTE_BUTTON).performScrollTo().assertIsDisplayed()
     }
 
@@ -215,9 +227,9 @@ class CollectionHomeTest {
         idleFor(5)
         compose.onNodeWithTag(HomeScreenTestTags.NOW_TAB).performClick()
         idleFor(29)
-        visibleCodeEntry()
+        compactCodeEntry()
         idleFor(2)
-        codeEntry().performScrollTo().assertIsDisplayed()
+        codeButton().performScrollTo().assertIsDisplayed()
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -225,22 +237,22 @@ class CollectionHomeTest {
         val session = FakeEventJoinSession()
         launch(session)
         idleFor(31)
-        codeEntry().performScrollTo().assertIsDisplayed()
+        codeButton().performScrollTo().assertIsDisplayed()
         compose.runOnIdle { session.emitNearbyEventCards(listOf(card)) }
         codeEntry().assertDoesNotExist()
         compose.runOnIdle { session.emitNearbyEventCards(emptyList()) }
         idleFor(29)
-        visibleCodeEntry()
+        compactCodeEntry()
         idleFor(2)
-        codeEntry().performScrollTo().assertIsDisplayed()
+        codeButton().performScrollTo().assertIsDisplayed()
     }
 
-    /** iOS `joinEventFromHomeResolvingCanonicalId`: a code that starts sensing returns to Now. */
-    @Test fun nowCodeEntrySubmitsThroughTheExistingFlowAndReturnsToNowOnceSensing() {
+    /** iOS `startSensingAfterSuccessfulJoin`: a code that starts sensing opens Sensing details over Now. */
+    @Test fun nowCodeEntrySubmitsThroughTheExistingFlowAndOpensDetailsOverNowOnceSensing() {
         val session = FakeEventJoinSession()
         launch(session)
         idleFor(31)
-        codeEntry().performScrollTo().performClick()
+        codeButton().performScrollTo().performClick()
         compose.onNodeWithTag(EventJoinScreenTestTags.PASTE_BUTTON).assertIsDisplayed()
         compose.runOnIdle {
             context.getSystemService(android.content.ClipboardManager::class.java)
@@ -250,33 +262,39 @@ class CollectionHomeTest {
         compose.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).performClick()
         assertEquals("sample-event", session.joinedCode)
         compose.runOnIdle { session.emit(EventJoinUiState.Sensing(ScanPhase.Sensing)) }
+        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS).assertIsDisplayed()
+        compose.onNodeWithTag("scan.stop-sensing").assertIsDisplayed()
+        back()
         home()
-        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.scan_close)).assertIsDisplayed()
+        compose.onHeading(context.getString(R.string.now_state_headline_joining)).assertIsDisplayed()
     }
 
-    @Test fun anActiveSessionKeepsItsScreensOnNowAndCloseReturnsToDiscovery() {
+    @Test fun anActiveSessionReplacesDiscoveryOnNowUntilItIsStoppedFromDetails() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing))
         launch(session)
-        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).assertIsDisplayed()
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertDoesNotExist()
+        compose.onHeading(context.getString(R.string.now_state_headline_joining)).assertIsDisplayed()
+        compose.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertDoesNotExist()
         assertEquals(0, session.nearbyEventDiscoveryStartCalls)
-        compose.onNodeWithText(context.getString(R.string.scan_close)).performClick()
+        compose.onNodeWithText(context.getString(R.string.now_state_open_details)).performScrollTo().performClick()
+        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS).assertIsDisplayed()
+        compose.tapStop()
         assertEquals(1, session.leaveEventCallCount)
         compose.runOnIdle { session.emit(EventJoinUiState.Idle) }
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertIsDisplayed()
+        // This session publishes no stop result, so the page closes and nothing holds discovery.
+        home()
+        compose.onNodeWithTag(NowStateTestTags.STATUS).assertIsDisplayed()
         assertEquals(1, session.nearbyEventDiscoveryStartCalls)
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun turningBluetoothOffWithdrawsCodeEntryWhileListening() {
         launch(FakeEventJoinSession())
-        visibleCodeEntry()
+        compactCodeEntry()
         radioOff()
         codeEntry().assertDoesNotExist()
     }
 
-    @Test fun bluetoothOffReplacesDiscoveryAtRestAndClosesTheGate() {
+    @Test fun bluetoothOffReplacesTheListeningCardAndClosesTheGate() {
         val session = FakeEventJoinSession(nearbyEventCards = listOf(card))
         launch(session)
         home()
@@ -285,8 +303,9 @@ class CollectionHomeTest {
         compose.onNodeWithTag(NowScreenTestTags.BLUETOOTH_OFF).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.now_bluetooth_off_label)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.now_bluetooth_off_tile_title)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag(NowScreenTestTags.LISTENING).assertDoesNotExist()
-        compose.onNodeWithTag(EventJoinScreenTestTags.nearbyEventCard(card.eventCodeHashHex)).assertDoesNotExist()
+        compose.onNodeWithTag(NowStateTestTags.STATUS).assertDoesNotExist()
+        // As on iOS, the radio does not hide an event that the session still lists.
+        compose.onNodeWithTag(EventJoinScreenTestTags.nearbyEventCard(card.eventCodeHashHex)).assertExists()
         assertEquals(1, session.nearbyEventDiscoveryStopCalls)
         idleFor(60)
         codeEntry().assertDoesNotExist()
@@ -310,14 +329,16 @@ class CollectionHomeTest {
     }
 
     @Test fun bluetoothOffSitsAboveAnActiveSession() {
-        val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing))
+        // Not while joining: as on iOS, a join has no detections to lose yet.
+        val recording = ScanPhase.Recording(ScanEventSession("ABC123"), peersVerified = 3)
+        val session = FakeEventJoinSession(EventJoinUiState.Sensing(recording))
         launch(session)
         radioOff()
         compose.onNodeWithTag(NowScreenTestTags.BLUETOOTH_OFF).assertIsDisplayed()
-        compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag(NowStateTestTags.metric("total")).performScrollTo().assertIsDisplayed()
         val blockY = compose.onNodeWithTag(NowScreenTestTags.BLUETOOTH_OFF).fetchSemanticsNode().positionInRoot.y
-        val pillY = compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS_PILL).fetchSemanticsNode().positionInRoot.y
-        assertTrue(blockY < pillY, "The block sits above the session: $blockY vs $pillY")
+        val sessionY = compose.onNodeWithTag(NowStateTestTags.metric("total")).fetchSemanticsNode().positionInRoot.y
+        assertTrue(blockY < sessionY, "The block sits above the session: $blockY vs $sessionY")
         assertEquals(0, session.leaveEventCallCount, "the radio never ends a joined session")
         assertEquals(0, session.nearbyEventDiscoveryStopCalls)
     }

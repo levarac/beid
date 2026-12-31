@@ -37,9 +37,11 @@ import org.levarac.beid.ui.theme.BeidTheme
  */
 object BeidStatusPill {
     /**
-     * [Neutral]/[Sealed] added for [org.levarac.beid.ui.screens.RecordsScreen]'s
-     * three-state signature-status pill (beid#121: not-yet-signed / self-proof
-     * recorded / bound). [Active] doubles as "self-proof recorded".
+     * [Neutral] and [Sealed] have no counterpart in iOS's `State`.
+     * [org.levarac.beid.ui.screens.RecordsScreen]'s two-state signature-status
+     * pill (beid#121) uses [Neutral] for "not yet signed" and [Active] for
+     * "self-proof recorded". [org.levarac.beid.ui.screens.TodaySummaryScreen]
+     * uses [Sealed] for reports the operator has received.
      *
      * Dot colors follow DESIGN.md §5's #628 mapping: [Active] (iOS
      * `.sensingAutomatically`) takes `statusOn`; [Paused] (iOS `.sensingPaused`,

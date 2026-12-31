@@ -2,6 +2,9 @@ package org.levarac.beid.ui.screens
 
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -63,6 +66,17 @@ class RecordDetailScreenTest {
     private val notYetAvailableText get() = context.getString(R.string.record_detail_not_yet_available)
 
     @Test
+    fun onlyASingleDeviceIsCountedInTheSingular() {
+        var count by mutableStateOf(0)
+        composeTestRule.setContent { BeidAppTheme { RecordDetailScreen(record = record(peersVerified = count)) } }
+        for ((shown, label) in listOf(0 to "Devices heard", 1 to "Device heard", 2 to "Devices heard")) {
+            count = shown
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithText(label).assertExists()
+        }
+    }
+
+    @Test
     fun rendersEventCodeAndDevicesSensedFromTheRecord() {
         val record = record(eventCode = "DEVCON-SEA", peersVerified = 5)
 
@@ -75,7 +89,7 @@ class RecordDetailScreenTest {
     }
 
     @Test
-    fun selfProofAndBindingRowsShowNotYetAvailableWhenAbsent() {
+    fun selfProofRowShowsNotYetAvailableWhenAbsent() {
         val record = record(hasSelfProof = false, hasBinding = false)
 
         composeTestRule.setContent {
@@ -83,8 +97,6 @@ class RecordDetailScreenTest {
         }
 
         composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.SELF_PROOF_VALUE)
-            .assertTextEquals(notYetAvailableText)
-        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.BINDING_VALUE)
             .assertTextEquals(notYetAvailableText)
     }
 
@@ -97,18 +109,19 @@ class RecordDetailScreenTest {
         }
 
         composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.SELF_PROOF_VALUE).assertTextEquals(recordedText)
-        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.BINDING_VALUE).assertTextEquals(notYetAvailableText)
     }
 
     @Test
-    fun bindingRowShowsRecordedOnceABindingExists() {
-        val record = record(hasSelfProof = true, hasBinding = true)
+    fun aStoredBindingIsNotShownAndDoesNotCountAsADeviceSignature() {
+        val record = record(hasSelfProof = false, hasBinding = true)
 
         composeTestRule.setContent {
             BeidAppTheme { RecordDetailScreen(record = record) }
         }
 
-        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.BINDING_VALUE).assertTextEquals(recordedText)
+        composeTestRule.onNodeWithTag(RecordDetailScreenTestTags.SELF_PROOF_VALUE)
+            .assertTextEquals(notYetAvailableText)
+        composeTestRule.onNodeWithText("binding", substring = true, ignoreCase = true).assertDoesNotExist()
     }
 
     /**
@@ -154,7 +167,7 @@ class RecordDetailScreenTest {
 
     @Test
     @Config(sdk = [34], qualifiers = "w320dp-h240dp")
-    fun allFiveRowsRemainReachableByScrollingAtLargeFontInAShortWindow() {
+    fun allFourRowsRemainReachableByScrollingAtLargeFontInAShortWindow() {
         composeTestRule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(
@@ -165,13 +178,12 @@ class RecordDetailScreenTest {
         }
 
         listOf(
-            R.string.record_detail_devices_sensed_label,
-            R.string.record_detail_self_proof_label,
-            R.string.record_detail_binding_label,
-            R.string.record_detail_mutual_confirmation_label,
-            R.string.record_detail_time_band_buildup_label,
-        ).forEach { labelRes ->
-            composeTestRule.onNodeWithText(context.getString(labelRes))
+            "Devices heard",
+            context.getString(R.string.record_detail_self_proof_label),
+            context.getString(R.string.record_detail_mutual_confirmation_label),
+            context.getString(R.string.record_detail_time_band_buildup_label),
+        ).forEach { label ->
+            composeTestRule.onNodeWithText(label)
                 .performScrollTo()
                 .assertIsDisplayed()
         }

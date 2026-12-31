@@ -11,9 +11,9 @@ import Foundation
 ///
 /// A Mac running this is an additional participant, not a substitute for a
 /// phone. beid's own confirmation threshold counts distinct devices
-/// (`shared/.../sensing/EventConfirmThreshold.kt`), so two Macs in the room
-/// reduce how many phones a phone needs to see — which is the point — but the
-/// four-device gate in beid#218 is unaffected.
+/// (`shared/.../sensing/EventConfirmThreshold.kt`) and is 1, so one Mac on the
+/// same event is enough for a lone phone to start recording — which is the
+/// point — but the four-device gate in beid#218 is unaffected.
 ///
 /// ## The event-code gate decides whether any of this is visible
 ///
