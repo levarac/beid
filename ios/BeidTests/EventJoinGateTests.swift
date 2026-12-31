@@ -1000,6 +1000,18 @@ final class SensingRadioRecoveryTests: XCTestCase {
     XCTAssertFalse(sensing.showsArrival)
   }
 
+  func testAdvertisingFailureOnOrdinaryJoinKeepsScanningWithoutRecovery() async throws {
+    try await join()
+    let stops = engine.stopAutomaticOperationCallCount
+    engine.emitAdvertisingFailure()
+    try await waitUntil { !self.sensing.isAdvertising }
+    try await Task.sleep(for: .milliseconds(350))
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, stops)
+    XCTAssertTrue(sensing.isScanning)
+    XCTAssertFalse(sensing.isRadioPaused)
+  }
+
   func testPowerReturnsAwayFromDetailsWithoutAnotherJoin() async throws {
     try await join()
     app.selectedHomeTab = .records
@@ -1107,6 +1119,7 @@ final class SensingRadioRecoveryTests: XCTestCase {
       engine?.emitAdvertisingFailure()
     }
     try await interrupt()
+    let stops = engine.stopAutomaticOperationCallCount
     monitor.receiveAuthorizationState(.granted)
     try await waitUntil { self.engine.resumedCodes.count == 3 }
     try await Task.sleep(for: .milliseconds(650))
@@ -1115,5 +1128,7 @@ final class SensingRadioRecoveryTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(650))
     XCTAssertEqual(engine.resumedCodes.count, 3)
     XCTAssertFalse(sensing.showsArrival)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, stops)
+    XCTAssertTrue(sensing.isScanning)
   }
 }

@@ -2329,6 +2329,11 @@ final class SensingCoordinator: ObservableObject {
       isScanning = state.isScanning
       isAdvertising = state.isAdvertising
       if let context = radioContext, state.eventCode == context.joinCode {
+        // Barnard may report the outage before the monitor does. An
+        // unsuccessful advertise_start alone is not a power loss.
+        if radioReportedActive && (!isScanning || state.reasonCode == "advertise_stop") {
+          isRadioPaused = true
+        }
         updateParticipantRadio(active: isScanning && isAdvertising && state.reasonCode != "advertise_failed")
       }
       if homeStandbyDiscoveryRequested && !isScanning {
@@ -3781,6 +3786,7 @@ final class SensingCoordinator: ObservableObject {
     } else {
       cancelRadioRecovery()
       isRadioPaused = true
+      radioReportedActive = false
       // Clear Barnard's deferred starts as well as any active transport.
       engine.stopAutomaticOperation()
     }
@@ -3791,10 +3797,8 @@ final class SensingCoordinator: ObservableObject {
   // can still be followed by advertise_failed before the next check.
   private func updateParticipantRadio(active: Bool) {
     guard radioContext != nil, bluetoothState == .granted, !radioRecoveryExhausted else { return }
-    // A normal join reports its scan before it starts advertising.
-    if radioReportedActive && !active { isRadioPaused = true }
     radioReportedActive = active
-    guard !active, radioRecovery == nil else { return }
+    guard isRadioPaused, !active, radioRecovery == nil else { return }
     radioRecovery = Task { @MainActor [weak self] in
       let limit = 3
       for attempt in 0...limit {
@@ -3810,11 +3814,10 @@ final class SensingCoordinator: ObservableObject {
           self.isRadioPaused = false
           return
         }
-        self.isRadioPaused = true
         guard attempt < limit else {
           self.radioRecoveryExhausted = true
           self.radioRecovery = nil
-          self.engine.stopAutomaticOperation()
+          // A working scan can still record detections without advertising.
           return
         }
         self.engine.resumeAutomaticOperation(for: context)
