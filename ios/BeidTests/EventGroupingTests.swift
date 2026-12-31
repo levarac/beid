@@ -303,7 +303,9 @@ final class RecordsOpeningTests: XCTestCase {
   @MainActor
   func testPoppingASessionCanPreferTheSidebarWhileTheEventStillCoversTheList() {
     var opening = RecordsOpening()
+    opening.listAppeared(compactColumn: .sidebar)
     opening.open(.event(middle))
+    opening.listDisappeared()
     let lookup = Task { @MainActor in }
     opening.trackRejoin(lookup) { XCTFail("The event is still open") }
 
