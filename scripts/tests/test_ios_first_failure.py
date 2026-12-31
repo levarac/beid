@@ -28,3 +28,7 @@ class FirstFailureTests(unittest.TestCase):
             self.assertEqual(summarize(summary)[0]["class"], "unknown")
         rows = summarize({"testFailures": [{"testName": "one", "failureText": "App event loop idle notification not received"}, {"testName": "two", "failureText": "XCTAssertTrue failed"}]})
         self.assertEqual([(r["test"], r["class"]) for r in rows], [("one", "B"), ("two", "unknown")])
+
+    def test_lowercase_boot_failure(self):
+        self.assertEqual(classify("failed to boot the device", "simulator-boot"), ("A", "simulator-boot"))
+        self.assertEqual(classify("failed - Failed to boot the device", "simulator-boot")[0], "unknown")

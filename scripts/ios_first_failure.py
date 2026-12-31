@@ -22,7 +22,7 @@ DIAGNOSTICS = (
 # Test-authored failures: assertions, XCTUnwrap, XCTFail (reported as
 # "failed - <message>"), expectation waits and execution-time limits.
 ASSERTION = re.compile(r"\b(?:XCTAssert\w*|XCTUnwrap|XCTFail|Asynchronous wait failed"
-                       r"|Test Case .* exceeded execution time allowance)\b|\A\s*failed\b")
+                       r"|Test Case .* exceeded execution time allowance)\b|\A\s*failed\b(?! to boot\b)")
 
 
 def classify(message, phase="test"):
