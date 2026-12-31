@@ -105,7 +105,7 @@ def execution_steps(job):
     for step in job.get("steps", []):
         block = step.get("run", "")
         for line in shell_command_lines(block):
-            if not re.match(r"^\s*(?:xcrun\s+)?xcodebuild\s", line):
+            if not re.match(r"^\s*(?:env\s+(?:(?:-i|-u\s+\w+|\w+=\S+)\s+)*)?(?:xcrun\s+)?xcodebuild\s", line):
                 continue
             args = shlex.split(line)
             if "-enumerate-tests" in args or not {"test", "test-without-building"}.intersection(args):
@@ -498,3 +498,9 @@ class FullSuiteRoutingTests(unittest.TestCase):
                 self.assertEqual(full_executions(self.workflows, event, nightly_run=run), expected)
                 held = replace(event, image=HELD_IMAGE)
                 self.assertEqual(full_executions(self.workflows, held, nightly_run=run), [])
+
+    def test_env_wrapped_execution(self):
+        for prefix in ("env", "env A=1 xcrun", "env -u SDKROOT"):
+            step = {"run": f"{prefix} xcodebuild test -scheme Beid"}
+            self.assertEqual(list(execution_steps({"steps": [step]})), [step])
+        self.assertEqual(list(execution_steps({"steps": [{"run": "env echo xcodebuild test"}]})), [])
