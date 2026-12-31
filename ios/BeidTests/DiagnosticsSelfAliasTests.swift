@@ -191,14 +191,26 @@ final class DiagnosticsSelfAliasTests: XCTestCase {
         rotationStartedAt: date(start), rotationEndsAt: date(start + 300_000)
       ))
       controller.flush()
-      for _ in 0..<20 { await Task.yield() }
-      XCTAssertTrue(uploads.isEmpty, "Sending a future interval could authorize a match after opt-out")
+      let alias = try XCTUnwrap(queue.nextBatch(throughUTC: .max))
+      // An ordinary batch queued behind the alias must go out first.
+      XCTAssertTrue(controller.record(.lifecycle(.joined)))
+      let ordinary = try XCTUnwrap(queue.nextBatch())
+      controller.flush()
+      let delivered = try await SubmissionTestWait.until { queue.nextBatch(sealingDraft: false) == nil }
+      XCTAssertTrue(delivered)
+      XCTAssertEqual(uploads, [ordinary.body])
+      XCTAssertEqual(queue.nextBatch(throughUTC: .max)?.id, alias.id)
       if revokeEarly { try controller.revoke() }
       clock.value = .init(wall: start + 300_200, monotonic: 300_200)
       controller.flush()
-      for _ in 0..<20 where uploads.isEmpty { await Task.yield() }
-      XCTAssertEqual(uploads.count, revokeEarly ? 0 : 1)
-      if revokeEarly { XCTAssertFalse(queue.hasSealedBatch) }
+      if revokeEarly {
+        XCTAssertFalse(queue.hasSealedBatch)
+        XCTAssertEqual(uploads, [ordinary.body])
+      } else {
+        let drained = try await SubmissionTestWait.until { !queue.hasSealedBatch }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(uploads, [ordinary.body, alias.body])
+      }
     }
   }
 
