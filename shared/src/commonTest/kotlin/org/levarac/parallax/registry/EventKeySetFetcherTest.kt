@@ -46,6 +46,7 @@ class EventKeySetFetcherTest {
         val expectedDigest = EventDefinitionCborCodec.eventKeySetDigest(expectedKeySet).toPrefixedHex()
         val transport = RecordingRegistryTransport(
             RegistryHttpResponse(statusCode = 200, body = "", bodyBytes = substitutedKeySet),
+            RegistryHttpResponse(statusCode = 200, body = "", bodyBytes = expectedKeySet),
         )
         val fetcher = EventKeySetFetcher(
             template = requireNotNull(createEventKeySetUrlTemplate("https://keys.example/{keySetDigest}")),
@@ -57,6 +58,8 @@ class EventKeySetFetcherTest {
         }
         assertEquals(DefinitionFetchError.KEY_SET_HASH_MISMATCH, error.reason)
         assertEquals(1, transport.requests.size)
+        assertContentEquals(expectedKeySet, fetcher.fetch(expectedDigest))
+        assertEquals(2, transport.requests.size)
     }
 
     @Test
