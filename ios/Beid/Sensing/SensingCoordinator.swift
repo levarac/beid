@@ -263,6 +263,11 @@ final class SensingCoordinator: ObservableObject {
     }
   }
   @Published private(set) var firstUploadNoticeRequested = false
+  @Published var windowSaveFailed = false
+
+  func retryWindowSaves() {
+    reportSubmissionRuntime?.retryWindowSaves()
+  }
   private var firstUploadNoticeDeferredForSession = false
   var canConfigureReportSending: Bool { reportSubmissionRuntime != nil }
 
@@ -2221,6 +2226,9 @@ final class SensingCoordinator: ObservableObject {
       }
     }
     reconcileSigningKeyChangeAcknowledgements()
+    self.reportSubmissionRuntime?.onWindowSaveFailure = { [weak self] failed in
+      self?.windowSaveFailed = failed
+    }
     self.reportSubmissionRuntime?.onFirstUploadNoticeRequired = { [weak self] in
       guard let self, !self.firstUploadNoticeDeferredForSession else { return }
       self.firstUploadNoticeRequested = true

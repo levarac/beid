@@ -861,6 +861,37 @@ private final class DefinitionPhone {
 /// beid#1120: a window is signed with the definition in force when it closed.
 @MainActor
 final class WindowDefinitionTests: XCTestCase {
+  func testFailedCaptureKeepsTheOriginalClosingWhileAnotherWindowIsSaved() throws {
+    let phone = try DefinitionPhone(for: self)
+    let pending = phone.fileURL.deletingPathExtension().appendingPathExtension("pending.json")
+    try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: false)
+    let first = phone.closeWindow(at: windowStart + 330)
+    XCTAssertTrue(phone.store.pendingCaptures.isEmpty)
+    phone.time.advance(10)
+    try FileManager.default.removeItem(at: pending)
+    let second = phone.closeWindow(at: windowStart + 630)
+    XCTAssertNotNil(phone.store.pendingCaptures.first { $0.id == second })
+    phone.time.advance(10)
+    let captures = ReportSubmissionStore(fileURL: phone.fileURL).pendingCaptures
+    let restored = try XCTUnwrap(captures.first { $0.id == first })
+    XCTAssertEqual(restored.finalizedAt, 1_800_000_330)
+    XCTAssertEqual(restored.peerRpids, ["0100000000000000000000000000000001"])
+    XCTAssertEqual(Set(captures.map(\.id)), [first, second])
+    XCTAssertEqual(captures.count, 2)
+  }
+
+  func testRepeatedWriteFailureStopsTheTimerButRetainsTheWindowForForeground() throws {
+    let phone = try DefinitionPhone(for: self)
+    let pending = phone.fileURL.deletingPathExtension().appendingPathExtension("pending.json")
+    try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: false)
+    let id = phone.closeWindow(at: windowStart + 330)
+    phone.time.advance(100)
+    XCTAssertEqual(phone.time.scheduler.entries.count, 3)
+    try FileManager.default.removeItem(at: pending)
+    phone.runtime.submitPendingOnNaturalTrigger()
+    XCTAssertEqual(phone.store.pendingCaptures.map(\.id), [id])
+  }
+
   func testStoredSignatureMustFallInsideItsDefinitionBeforeRequestingUpload() async throws {
     let phone = try DefinitionPhone(for: self)
     let period = try DefinitionPeriod(1)

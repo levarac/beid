@@ -281,6 +281,8 @@ final class ReportSubmissionRetryController {
 @MainActor
 protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
   var hasSendingPermission: Bool { get }
+  var onWindowSaveFailure: ((Bool) -> Void)? { get set }
+  func retryWindowSaves()
   var onFirstUploadNoticeRequired: (() -> Void)? { get set }
   func continueAfterFirstUploadNotice()
   func allowSendingAtJoin()
@@ -321,6 +323,11 @@ protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
 
 extension WindowReportSubmissionRuntimeProtocol {
   var hasSendingPermission: Bool { true }
+  var onWindowSaveFailure: ((Bool) -> Void)? {
+    get { nil }
+    set {}
+  }
+  func retryWindowSaves() {}
   var onFirstUploadNoticeRequired: (() -> Void)? {
     get { nil }
     set {}
@@ -457,6 +464,10 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   private let store: ReportSubmissionStore
   private let client: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionClient
   private let retryController: ReportSubmissionRetryController
+  private let retryScheduler: any ReportSubmissionRetryScheduler
+  private var unsaved: [UUID: ReportSubmissionCapture] = [:]
+  private var saveTimers: [UUID: any ReportSubmissionRetryCancellation] = [:]
+  var onWindowSaveFailure: ((Bool) -> Void)?
   /// The phone's date and time: the signed closing time, and the time of a
   /// question about the definition of a window.
   private let wallClock: () -> Date
@@ -524,6 +535,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     }
     self.client = client
     self.wallClock = wallClock
+    self.retryScheduler = retryScheduler
     self.retryController = ReportSubmissionRetryController(scheduler: retryScheduler, now: now, jitter: retryJitter)
     self.allowInsecureLoopbackForTests = allowInsecureLoopbackForTests
     self.hasViewedFirstUploadNotice = hasViewedFirstUploadNotice
@@ -608,7 +620,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
 
     // A closing is repeated when only its legacy signature was missing. The
     // window keeps its first capture, with the time at which it closed.
-    guard !store.hasClosedWindow(id: id) else {
+    guard unsaved[id] == nil, !store.hasClosedWindow(id: id) else {
       submitPendingOnNaturalTrigger()
       return
     }
@@ -627,14 +639,38 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       eventSigningPublicKey: eventSigningPublicKey,
       finalizedAt: wallClock().timeIntervalSince1970
     )
+    activeSessionCaptureIds.insert(id)
+    if saveCapture(capture) { submitPendingOnNaturalTrigger() }
+  }
+
+  /// Freeze the inputs at the first close. Each window has its own retry
+  /// budget, so an older failure cannot block a newer window.
+  private func saveCapture(_ capture: ReportSubmissionCapture, retries: Int = 3) -> Bool {
+    let id = capture.id
     do {
-      try store.addPendingCapture(capture)
+      if !store.hasClosedWindow(id: id) { try store.addPendingCapture(capture) }
+      if unsaved.removeValue(forKey: id) != nil, unsaved.isEmpty { onWindowSaveFailure?(false) }
+      return true
     } catch {
-      Self.log.error("Unable to persist raw close-window capture: \(String(describing: error), privacy: .public)")
-      return
+      if unsaved.updateValue(capture, forKey: id) == nil { onWindowSaveFailure?(true) }
+      if retries > 0 {
+        saveTimers[id] = retryScheduler.schedule(after: 10) { [weak self] in
+          guard let self, !self.retryController.isStopped, self.unsaved[id] != nil else { return }
+          self.saveTimers[id] = nil
+          if self.saveCapture(capture, retries: retries - 1) { self.submitPending() }
+        }
+      }
+      return false
     }
-    activeSessionCaptureIds.insert(capture.id)
-    submitPendingOnNaturalTrigger()
+  }
+
+  func retryWindowSaves() {
+    guard !retryController.isStopped else { return }
+    for capture in unsaved.values {
+      saveTimers.removeValue(forKey: capture.id)?.cancel()
+      _ = saveCapture(capture)
+    }
+    submitPending()
   }
 
   private func processPendingCapture(_ capture: ReportSubmissionCapture) {
@@ -950,6 +986,10 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   }
 
   func submitPendingOnNaturalTrigger() {
+    guard !retryController.isStopped else { return }
+    for capture in unsaved.values where saveTimers[capture.id] == nil {
+      _ = saveCapture(capture, retries: 0)
+    }
     submitPending(allowEarlyProbe: true)
   }
 
@@ -1021,6 +1061,8 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   func stop() {
     guard !retryController.isStopped else { return }
     retryController.stop()
+    for timer in saveTimers.values { timer.cancel() }
+    saveTimers.removeAll()
     client.close()
     inFlight.removeAll()
     definitionQueue.removeAll()

@@ -85,13 +85,20 @@ private struct FirstUploadNoticePresenter: ViewModifier {
 
   func body(content: Content) -> some View {
     content.sheet(isPresented: Binding(
-      get: { canPresent && sensingCoordinator.firstUploadNoticeRequested },
+      get: { canPresent && !sensingCoordinator.windowSaveFailed && sensingCoordinator.firstUploadNoticeRequested },
       set: { if !$0 && canPresent { sensingCoordinator.dismissFirstUploadNotice() } }
     )) {
       FirstUploadNoticeView(joining: false) { allow in
         if allow { sensingCoordinator.continueAfterFirstUploadNotice() }
         else { sensingCoordinator.dismissFirstUploadNotice() }
       }
+    }
+    .alert("Not saved", isPresented: Binding(
+      get: { canPresent && sensingCoordinator.windowSaveFailed },
+      set: { if !$0 { sensingCoordinator.windowSaveFailed = false } }
+    )) {
+      Button("Try again") { sensingCoordinator.retryWindowSaves() }
+      Button("Close", role: .cancel) {}
     }
   }
 }
