@@ -3,6 +3,7 @@ package org.levarac.beid.persistence
 import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import org.levarac.beid.shared.report.ClosedUnsignedWindow
 import org.levarac.beid.shared.report.decodeClosedUnsignedWindow
 import org.levarac.beid.shared.report.encodeClosedUnsignedWindow
@@ -45,11 +46,16 @@ internal class ClosedUnsignedWindowStore(private val directory: File) {
     }
 
     /** Every readable window, the one that closed first at the front. */
-    fun loadAll(): List<ClosedUnsignedWindow> =
-        directory.listFiles().orEmpty()
+    fun loadAll(): List<ClosedUnsignedWindow> {
+        val files = directory.listFiles() ?: run {
+            if (Files.notExists(directory.toPath())) return emptyList()
+            throw IOException("Unable to list closed windows")
+        }
+        return files
             .filter { it.isFile && it.name.endsWith(SUFFIX) }
             .mapNotNull { load(it.name.removeSuffix(SUFFIX)) }
             .sortedWith(compareBy({ it.observedAtEpochSeconds }, { it.draft.windowId }))
+    }
 
     fun remove(windowId: String) {
         val file = fileFor(windowId)

@@ -1517,8 +1517,13 @@ internal class WindowObservationAccumulator(
      * the reconcile pass that follows.
      */
     private fun removeClosedWindowsWithArtifact() {
-        closedWindowStore.loadAll()
-            .filter { durableArtifactDigestFor(it.draft.windowId) != null }
+        val windows = try {
+            closedWindowStore.loadAll()
+        } catch (error: IOException) {
+            logRuntimeDiagnostic("closed_window outcome=cleanup_deferred type=${error.javaClass.simpleName}")
+            return
+        }
+        windows.filter { durableArtifactDigestFor(it.draft.windowId) != null }
             .forEach { removeFinishedWindow(it.draft.windowId) }
     }
 

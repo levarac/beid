@@ -1,9 +1,11 @@
 package org.levarac.beid.persistence
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import org.levarac.beid.shared.report.ClosedUnsignedWindow
@@ -14,6 +16,13 @@ import org.levarac.beid.shared.report.finalClosedUnsignedWindow
 class ClosedUnsignedWindowStoreTest {
     private val directory: File = Files.createTempDirectory("closed-windows").toFile().resolve("store")
     private val store = ClosedUnsignedWindowStore(directory)
+
+    @Test
+    fun aFailedDirectoryListingIsNotAnEmptyStore() {
+        directory.writeText("not a directory")
+        assertFailsWith<IOException> { store.loadAll() }
+        assertEquals("not a directory", directory.readText())
+    }
 
     @Test
     fun windowsComeBackInTheOrderOfTheirClosing() {
