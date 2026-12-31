@@ -603,6 +603,14 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertEqual(server.postBodies, expected, "the oldest failed record is retried before the serial drain")
     XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).records.count, 3)
     XCTAssertTrue(ReportSubmissionStore(fileURL: fileURL).records.allSatisfy { $0.acceptanceReceiptHex != nil })
+
+    // A lookup of the oldest observation must not return the last POST's receipt.
+    let oldest = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first { $0.id == records[0].id })
+    let receipt = try XCTUnwrap(oldest.acceptanceReceiptHex)
+    let lookup = endpoint.appendingPathComponent("v1/observations/\(oldest.observationDigestHex)/acceptance")
+    let (body, response) = try await URLSession.shared.data(from: lookup)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    XCTAssertEqual(body, try XCTUnwrap(Data(hexEncoded: receipt)))
   }
 
   private let eventIdHex = String(repeating: "11", count: 32)
