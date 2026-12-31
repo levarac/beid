@@ -1,5 +1,6 @@
 package org.levarac.parallax.submission
 
+import org.levarac.beid.shared.clock.parseHttpDateEpochSeconds
 import kotlin.math.min
 import kotlin.math.pow
 
@@ -15,6 +16,56 @@ import kotlin.math.pow
 
 private const val MAXIMUM_BACKOFF_ATTEMPT: Int = 9
 private const val MAXIMUM_BACKOFF_SECONDS: Double = 300.0
+
+/** One bad header must not stop sending for good. */
+private const val MAXIMUM_OPERATOR_WAIT_MILLISECONDS: Long = 3_600_000L
+private const val CLOCK_STEP_TOLERANCE_MILLISECONDS: Long = 5_000L
+
+/**
+ * Lower rounds go first, oldest first within a round. Keep the initial send
+ * and its first two retries together for short outages. Each further failure
+ * gives less frequently tried observations a turn at the next operator wakeup.
+ */
+public fun submissionRetryRound(failedAttempts: Int): Int = (failedAttempts - 2).coerceAtLeast(0)
+
+/** The operator's earliest permitted request time, at most one hour away, or zero for no further wait. */
+public fun submissionRetryAfterEpochMilliseconds(result: SubmissionResult, nowEpochMilliseconds: Long): Long {
+    val value = result.retryAfter?.trim()?.takeIf { it.isNotEmpty() } ?: return 0L
+    val now = nowEpochMilliseconds.coerceAtLeast(0L)
+    val limit = now + MAXIMUM_OPERATOR_WAIT_MILLISECONDS
+    if (value.all { it in '0'..'9' }) {
+        val seconds = value.toLongOrNull() ?: return limit
+        if (seconds == 0L) return 0L
+        return if (seconds >= MAXIMUM_OPERATOR_WAIT_MILLISECONDS / 1_000L) limit else now + seconds * 1_000L
+    }
+    val deadline = (parseHttpDateEpochSeconds(value) ?: return 0L) * 1_000L
+    return if (deadline > now) minOf(deadline, limit) else 0L
+}
+
+/**
+ * Cap a saved wait after a small backward clock step. A deadline farther
+ * beyond the cap indicates a wrong clock at save time and is ignored.
+ */
+public fun savedSubmissionWaitEpochMilliseconds(deadline: Long, nowEpochMilliseconds: Long): Long {
+    val now = nowEpochMilliseconds.coerceAtLeast(0L)
+    if (deadline <= now) return deadline
+    val remaining = deadline - now
+    return when {
+        remaining <= MAXIMUM_OPERATOR_WAIT_MILLISECONDS -> deadline
+        remaining <= MAXIMUM_OPERATOR_WAIT_MILLISECONDS + CLOCK_STEP_TOLERANCE_MILLISECONDS ->
+            now + MAXIMUM_OPERATOR_WAIT_MILLISECONDS
+        else -> 0L
+    }
+}
+
+/** Keep the longer wait without rounding the host's clock readings. */
+private fun <T : Comparable<T>> laterDeadline(local: T, operator: T): T = maxOf(local, operator)
+
+public fun submissionRetryDeadline(localDeadline: Double, operatorDeadline: Double): Double =
+    laterDeadline(localDeadline, operatorDeadline)
+
+public fun submissionRetryDeadlineMillis(localDeadline: Long, operatorDeadline: Long): Long =
+    laterDeadline(localDeadline, operatorDeadline)
 
 /** Whether a stored Observation is sent again after a failed send. */
 public enum class FailedSubmissionDisposition {

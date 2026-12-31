@@ -36,6 +36,33 @@ class UnsentWindowLedgerOperatorSelectionTest {
     }
 
     @Test
+    fun repeatedFailuresYieldAtTheOperatorDeadlineAndKeepTheOriginalReport() {
+        val operators = operators("a" to "A", "b" to "A")
+        var ledger = closed("a", "b")
+        val first = start(ledger, operators)
+        ledger = waiting(first, NOW + 1)
+        ledger = waiting(start(ledger, operators, NOW + 1), NOW + 2)
+        ledger = waiting(start(ledger, operators, NOW + 2), NOW + 3)
+        assertNothingStarts(ledger, operators, NOW + 2, "the operator is still waiting")
+        val next = start(ledger, operators, NOW + 3)
+        assertEquals("b", next.windowId)
+        assertEquals(1, next.submission.attempt)
+        val retry = start(accepted(next), operators, NOW + 3)
+        assertEquals(first.submission.submissionKey, retry.submission.submissionKey)
+        assertEquals(4, retry.submission.attempt)
+    }
+
+    @Test
+    fun aWaitSavedWithAClockFarAheadDoesNotStopSending() {
+        val operators = operators("a" to "A")
+        val aYear = 365L * 24 * 3_600_000
+        val first = start(closed("a"), operators)
+        val ledger = waiting(first, NOW + aYear + 1)
+        val retry = start(ledger, operators, NOW)
+        assertEquals(first.submission.submissionKey, retry.submission.submissionKey)
+    }
+
+    @Test
     fun aStoppedReportReleasesTheNextWindowOfItsOperator() {
         val operators = operators("a1" to "A", "a2" to "A")
         val retried = start(waiting(start(closed("a1", "a2"), operators), NOW + 1L), operators, NOW + 1L)

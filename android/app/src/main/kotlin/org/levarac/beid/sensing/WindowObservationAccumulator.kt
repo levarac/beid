@@ -1223,8 +1223,8 @@ internal class WindowObservationAccumulator(
 
     /** The earliest time a waiting report can start, or `null` while a report is in flight or none waits. */
     @Synchronized
-    internal fun retryNotBeforeEpochMilliseconds(): Long? =
-        sharedRetryNotBeforeEpochMilliseconds(ledger, operatorInput())
+    internal fun retryNotBeforeEpochMilliseconds(nowEpochMilliseconds: Long = nowEpochMillis()): Long? =
+        sharedRetryNotBeforeEpochMilliseconds(ledger, operatorInput(), nowEpochMilliseconds)
 
     /**
      * Puts [submissionKey] back when an older report of its operator waits;
@@ -1245,12 +1245,12 @@ internal class WindowObservationAccumulator(
         nowEpochMilliseconds: Long,
     ): Boolean {
         val operators = operatorInput()
-        if (!hasOlderWaitingReport(ledger, submissionKey, operators)) return false
+        if (!hasOlderWaitingReport(ledger, submissionKey, operators, nowEpochMilliseconds)) return false
         applySubmissionResult {
             if (mayHaveBeenSent) {
                 markUnsentWindowSubmissionRetryable(it, submissionKey, nowEpochMilliseconds)
             } else {
-                putBackUnsentWindowSubmission(it, submissionKey, operators)
+                putBackUnsentWindowSubmission(it, submissionKey, operators, nowEpochMilliseconds)
             }
         }
         return true

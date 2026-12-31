@@ -142,7 +142,8 @@ final class DefaultReportSubmissionRetryScheduler: ReportSubmissionRetrySchedule
   ) -> any ReportSubmissionRetryCancellation {
     ReportSubmissionRetryTask(Task { @MainActor in
       do {
-        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        // The controller checks the deadline again after each wakeup.
+        try await Task.sleep(nanoseconds: UInt64(min(delay, 86_400) * 1_000_000_000))
       } catch {
         return
       }
@@ -178,6 +179,15 @@ final class ReportSubmissionRetryController {
   private struct OperatorRetry {
     var attempt: Int32 = 0
     var deadline: TimeInterval?
+    var operatorDeadline: TimeInterval = 0
+
+    var wakeup: TimeInterval? {
+      deadline.map {
+        ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryDeadline(
+          localDeadline: $0, operatorDeadline: operatorDeadline
+        )
+      }
+    }
   }
 
   private var operators: [String: OperatorRetry] = [:]
@@ -209,9 +219,24 @@ final class ReportSubmissionRetryController {
     return true
   }
 
+  func waitForOperator(_ origin: String, seconds: TimeInterval, action: @escaping @MainActor () -> Void) {
+    guard !isStopped, seconds > 0 else { return }
+    var state = operators[origin] ?? OperatorRetry()
+    state.operatorDeadline = max(state.operatorDeadline, now() + seconds)
+    state.deadline = state.operatorDeadline
+    operators[origin] = state
+    retryAction = action
+  }
+
+  func isRetry(operatorOrigin: String) -> Bool {
+    (operators[operatorOrigin]?.attempt ?? 0) > 1
+  }
+
   func canBeginAttempt(operatorOrigin: String, allowEarlyProbe: Bool = false) -> Bool {
     guard !isStopped else { return false }
-    guard let deadline = operators[operatorOrigin]?.deadline else { return true }
+    guard let state = operators[operatorOrigin] else { return true }
+    guard now() >= state.operatorDeadline else { return false }
+    guard let deadline = state.deadline else { return true }
     return allowEarlyProbe || now() >= deadline
   }
 
@@ -234,7 +259,7 @@ final class ReportSubmissionRetryController {
 
   func schedulePendingRetry() {
     guard !isStopped else { return }
-    guard let deadline = operators.values.compactMap(\.deadline).min(), let action = retryAction else {
+    guard let deadline = operators.values.compactMap(\.wakeup).min(), let action = retryAction else {
       cancelScheduledRetry()
       return
     }
@@ -461,6 +486,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   /// question about the definition of a window.
   private let wallClock: () -> Date
   private let allowInsecureLoopbackForTests: Bool
+  private var failedAttempts: [UUID: Int32] = [:]
   private var inFlight = Set<UUID>()
   /// Closed windows that wait for their definition, in the order of their closing.
   private var definitionQueue: [UnsignedWindow] = []
@@ -529,6 +555,22 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     self.hasViewedFirstUploadNotice = hasViewedFirstUploadNotice
     self.markFirstUploadNoticeViewed = markFirstUploadNoticeViewed
     self.clearSendingPermission = clearSendingPermission
+    for record in store.pendingRecords {
+      if let deadline = record.retryAfterEpochMilliseconds {
+        waitForOperator(
+          of: record,
+          until: ExportedKotlinPackages.org.levarac.parallax.submission.savedSubmissionWaitEpochMilliseconds(
+            deadline: deadline, nowEpochMilliseconds: Int64(wallClock().timeIntervalSince1970 * 1_000)
+          )
+        )
+      }
+    }
+  }
+
+  private func waitForOperator(of record: ReportSubmissionRecord, until deadline: Int64) {
+    guard let origin = submissionOperatorOrigin(record.endpoint) else { return }
+    let remaining = Double(deadline) / 1_000 - wallClock().timeIntervalSince1970
+    retryController.waitForOperator(origin, seconds: remaining) { [weak self] in self?.submitPending() }
   }
 
   static func makeIfEnabled(
@@ -970,11 +1012,18 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     if isDefinitionAnswerPending { shouldAskAgain = true }
     advanceDefinitionQueue()
     guard inFlight.isEmpty else { return }
-    let oldestFirst = store.pendingRecords.sorted {
+    let pending = store.pendingRecords.sorted {
+      let left = ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryRound(
+        failedAttempts: failedAttempts[$0.id] ?? 0
+      )
+      let right = ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryRound(
+        failedAttempts: failedAttempts[$1.id] ?? 0
+      )
+      if left != right { return left < right }
       if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
       return $0.id.uuidString < $1.id.uuidString
     }
-    for record in oldestFirst {
+    for record in pending {
       guard let origin = submissionOperatorOrigin(record.endpoint) else {
         Self.log.error("Skipped a persisted submission with invalid operator origin")
         continue
@@ -1010,6 +1059,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       } else {
         beginPost(
           for: record,
+          lookupFirst: failedAttempts[record.id] == nil && retryController.isRetry(operatorOrigin: origin),
           stored: stored,
           configuration: configuration
         )
@@ -1033,11 +1083,13 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
 
   private func retrySubmission(for record: ReportSubmissionRecord) {
     guard let origin = submissionOperatorOrigin(record.endpoint) else { return }
+    failedAttempts[record.id, default: 0] += 1
     retryController.retry(operatorOrigin: origin) { [weak self] in self?.submitPending() }
   }
 
   private func beginPost(
     for record: ReportSubmissionRecord,
+    lookupFirst: Bool,
     stored: ExportedKotlinPackages.org.levarac.parallax.submission.StoredObservationV1,
     configuration: ExportedKotlinPackages.org.levarac.parallax.submission.SubmissionOperatorConfiguration
   ) {
@@ -1049,11 +1101,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       retrySubmission(for: record)
       return
     }
-    post(
-      for: record,
-      stored: stored,
-      configuration: configuration
-    )
+    // Keep the same receipt probe when another record takes the retry slot.
+    if lookupFirst {
+      lookupReceipt(for: record, stored: stored, configuration: configuration)
+    } else {
+      post(for: record, stored: stored, configuration: configuration)
+    }
   }
 
   private func lookupReceipt(
@@ -1145,6 +1198,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         ).hexString,
         sentAt: sentAt
       )
+      failedAttempts.removeValue(forKey: record.id)
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
       shouldDrain = true
     } catch {
@@ -1168,8 +1222,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       errorCode: result.errorCode
     )
     if disposition == .RETRY {
+      let deadline = ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryAfterEpochMilliseconds(
+        result: result, nowEpochMilliseconds: Int64((wallClock().timeIntervalSince1970 * 1_000).rounded(.up))
+      )
+      if deadline > 0 { waitForOperator(of: record, until: deadline) }
       do {
-        try store.markRetryableSendFailure(for: record.id)
+        try store.markRetryableSendFailure(for: record.id, retryAfterEpochMilliseconds: deadline > 0 ? deadline : nil)
       } catch {
         Self.log.error("Unable to persist waiting-notice metadata")
       }
@@ -1182,6 +1240,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
         for: record.id,
         code: result.errorCode ?? "submission_failed"
       )
+      failedAttempts.removeValue(forKey: record.id)
       if let origin = submissionOperatorOrigin(record.endpoint) { retryController.finish(operatorOrigin: origin) }
       shouldDrain = true
     } catch {

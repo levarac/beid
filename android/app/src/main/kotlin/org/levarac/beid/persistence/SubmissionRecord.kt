@@ -66,6 +66,7 @@ internal data class SubmissionRecord(
     val observationDigestHex: String? = null,
     val sentAtEpochMilliseconds: Long? = null,
     val openedByAskingBuild: Boolean = false,
+    val retryAfterEpochMilliseconds: Long? = null,
 ) {
     init {
         require((submissionEndpoint == null) == (unresolvedReason != null)) {
