@@ -892,7 +892,7 @@ final class EventJoinGateTests: XCTestCase {
 
   // MARK: - Demo mode stays outside the gate
 
-  /// Demo mode never reaches Barnard and is the App Review path. It must not
+  /// Debug demo mode never reaches Barnard. It must not
   /// ask for permissions, read the registry, or join.
   func testDemoModeNeitherRequestsPermissionsNorReadsTheRegistry() async {
     let engine = RecordingEventJoinControl()
@@ -907,8 +907,14 @@ final class EventJoinGateTests: XCTestCase {
 
     coordinator.startSensing()
     await settle()
-
+    #if DEBUG
+    XCTAssertTrue(coordinator.useDemoEventMode)
+    XCTAssertNotEqual(coordinator.phase, .idle)
     XCTAssertEqual(engine.requestJoinPermissionsCallCount, 0)
+    #else
+    XCTAssertFalse(coordinator.useDemoEventMode)
+    XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
+    #endif
     XCTAssertTrue(registry.requestedEventIdHexes.isEmpty)
     XCTAssertFalse(engine.didJoin)
   }
