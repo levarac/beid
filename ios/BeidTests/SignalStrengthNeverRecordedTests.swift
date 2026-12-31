@@ -382,6 +382,7 @@ private struct ContainmentSession {
   /// after the session there is nothing left to read.
   let measuredBeforeReset: [String: NodeSignalStrength]
   let phaseBeforeReset: ScanPhase
+  let checkpointBeforeReset: Data
   let signedPayloads: [SignedWindowPayload]
   let reports: [WindowReport]
   let selfProofs: [SelfProofRecord]
@@ -562,6 +563,7 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       measuredBeforeReset[node.displayId] = coordinator.signalStrength(forNodeId: node.displayId)
     }
     let phaseBeforeReset = coordinator.phase
+    let checkpointBeforeReset = try Data(contentsOf: directory.appendingPathComponent("self-proof-checkpoint.json"))
 
     coordinator.reset()
 
@@ -580,6 +582,7 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       sortedRpidsByEnin: sortedRpidsByEnin,
       measuredBeforeReset: measuredBeforeReset,
       phaseBeforeReset: phaseBeforeReset,
+      checkpointBeforeReset: checkpointBeforeReset,
       signedPayloads: signedPayloads,
       reports: windowReportStore.reports,
       selfProofs: selfProofStore.records,
@@ -902,14 +905,22 @@ final class SignalStrengthNeverRecordedTests: XCTestCase {
       assertNoSignalStrengthKey(in: keys, artifact: name)
     }
 
-    // The self-proof checkpoint is deliberately NOT required to exist:
-    // `finalizeSelfProofIfNeeded()` clears it once the real record is
-    // written. It is still searched when present, because a crash-gap
-    // checkpoint is as much a durable record as anything else here.
-    if FileManager.default.fileExists(atPath: session.selfProofCheckpointURL.path),
-       let data = try? Data(contentsOf: session.selfProofCheckpointURL),
-       let text = String(data: data, encoding: .utf8) {
-      assertNoProbeText(in: text, artifact: "self-proof-checkpoint.json", session: session)
+    // Successful finalization removes the live checkpoint.
+    let checkpoint = try RecordSchemaEnvelope.decodeRecord(SelfProofCheckpoint.self, from: session.checkpointBeforeReset)
+    XCTAssertEqual(checkpoint.proofId, session.selfProofs.first?.proofId)
+    let snapshot = try XCTUnwrap(checkpoint.aggregateSnapshot)
+    assertNoProbeText(in: snapshot, artifact: "checkpoint aggregate", session: session)
+    assertNoProbeText(in: hexDecodedCorpus(of: snapshot), artifact: "hex-decoded checkpoint aggregate", session: session)
+    assertNoSignalStrengthKey(in: tabSeparatedFieldNames(in: snapshot), artifact: "checkpoint aggregate")
+
+    var checkpoints = [session.checkpointBeforeReset]
+    if FileManager.default.fileExists(atPath: session.selfProofCheckpointURL.path) {
+      checkpoints.append(try Data(contentsOf: session.selfProofCheckpointURL))
+    }
+    for bytes in checkpoints {
+      let object = try JSONSerialization.jsonObject(with: bytes)
+      assertNoSignalStrengthKey(in: allJSONKeys(in: object), artifact: "self-proof-checkpoint.json")
+      assertNoProbeText(in: String(decoding: bytes, as: UTF8.self), artifact: "self-proof-checkpoint.json", session: session)
     }
   }
 
