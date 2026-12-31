@@ -9,7 +9,7 @@ import SwiftUI
 /// UUID links; report details with known windows live inside that session.
 struct EventDetailView: View {
   @StateObject private var sendingChoice = JoinObservationChoice()
-  @State private var rejoinTask: Task<Void, Never>?
+  private let rejoin: (String) -> Void
   @EnvironmentObject private var coordinator: AppCoordinator
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.onPersonUsesRecord) private var onPersonUsesRecord
@@ -22,9 +22,11 @@ struct EventDetailView: View {
     representative: Proof,
     sensing: SensingCoordinator,
     proofStore: ProofStore,
-    submissionStore: ReportSubmissionStore
+    submissionStore: ReportSubmissionStore,
+    rejoin: @escaping (String) -> Void
   ) {
     self.representative = representative
+    self.rejoin = rejoin
     self.sensing = sensing
     self.proofStore = proofStore
     self._submissionStore = ObservedObject(wrappedValue: submissionStore)
@@ -73,13 +75,7 @@ struct EventDetailView: View {
           Button("Rejoin", systemImage: "arrow.clockwise") {
             // This page owns the sheet, so it must be the person's first.
             onPersonUsesRecord()
-            sendingChoice.ask(sensing) {
-              rejoinTask?.cancel()
-              rejoinTask = Task { @MainActor in
-                await coordinator.rejoinPastEventResolvingCanonicalId(code: eventCode)
-                if !Task.isCancelled { rejoinTask = nil }
-              }
-            }
+            sendingChoice.ask(sensing) { rejoin(eventCode) }
           }
           .disabled(!sensing.canSelectEventToJoin)
           .accessibilityLabel(String(
@@ -90,12 +86,6 @@ struct EventDetailView: View {
           .accessibilityIdentifier("event-detail.rejoin")
         }
       }
-    }
-    .onDisappear {
-      guard let task = rejoinTask else { return }
-      task.cancel()
-      rejoinTask = nil
-      sensing.endSendingDeferralIfIdle()
     }
     .accessibilityIdentifier("event-detail")
   }

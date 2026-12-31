@@ -1080,7 +1080,7 @@ private struct OpenRowMark: ViewModifier {
 /// Which record or event stands open in Records, and who opened it (beid#1158).
 /// The app's own choice is never stored: it follows the list, the grouping and
 /// the width, so it cannot outlive a change in any of them.
-struct RecordsOpening: Equatable {
+struct RecordsOpening {
   enum Grouping: Hashable {
     case allRecords, byEvent
   }
@@ -1108,6 +1108,7 @@ struct RecordsOpening: Equatable {
   }
 
   private var choice = Choice.app
+  private var rejoin: (task: Task<Void, Never>, onCancel: () -> Void)?
 
   var isLeftToApp: Bool { choice == .app }
 
@@ -1127,14 +1128,41 @@ struct RecordsOpening: Equatable {
     }
   }
 
-  mutating func open(_ item: Item) { choice = .person(item) }
+  mutating func trackRejoin(_ task: Task<Void, Never>, onCancel: @escaping () -> Void) {
+    rejoin?.task.cancel()
+    rejoin = (task, onCancel)
+  }
 
-  mutating func close() { choice = .closedByPerson }
+  mutating func finishRejoin() { rejoin = nil }
+
+  private mutating func cancelRejoin() {
+    guard let rejoin else { return }
+    self.rejoin = nil
+    rejoin.task.cancel()
+    rejoin.onCancel()
+  }
+
+  mutating func open(_ item: Item) {
+    if choice != .person(item) { cancelRejoin() }
+    choice = .person(item)
+  }
+
+  mutating func close() {
+    cancelRejoin()
+    choice = .closedByPerson
+  }
+
+  // Only a transition within compact width represents Back. In regular
+  // width the preferred compact column is just a hint for the next resize.
+  mutating func compactColumnChanged(from old: NavigationSplitViewColumn?, to new: NavigationSplitViewColumn?) {
+    if old == .detail && new == .sidebar { cancelRejoin() }
+  }
 
   /// Leaving the tab ends a close. An opened record stays, unless the person
   /// had already gone back from it to a list that fills the window. Decided
   /// here because the window can have another width when they come back.
   mutating func leaveTab(showsOnlyList: Bool) {
+    cancelRejoin()
     if choice == .closedByPerson || showsOnlyList { choice = .app }
   }
 }
@@ -1227,9 +1255,15 @@ private struct RecordsHomeView: View {
       })
     }
     .navigationSplitViewStyle(.balanced)
+    #if DEBUG
+    .safeAreaInset(edge: .bottom, spacing: 0) { RecordsRejoinFixtureControl() }
+    #endif
     .onChange(of: coordinator.selectedHomeTab) { left, _ in
       guard left == .records else { return }
       opening.leaveTab(showsOnlyList: !showsDetailBesideList && compactColumn == .sidebar)
+    }
+    .onChange(of: horizontalSizeClass == .compact ? compactColumn : nil) { old, new in
+      opening.compactColumnChanged(from: old, to: new)
     }
     // Widening shows the person's record again, so narrowing must keep it,
     // also after they had gone back from it to the list.
@@ -1329,7 +1363,7 @@ private struct RecordsHomeView: View {
           HomeRecordDetail(proof: proof)
         case .event:
           EventDetailView(representative: proof, sensing: sensing, proofStore: proofStore,
-                          submissionStore: coordinator.reportSubmissionStore)
+                          submissionStore: coordinator.reportSubmissionStore, rejoin: rejoin)
         }
       }
       .toolbar {
@@ -1364,6 +1398,14 @@ private struct RecordsHomeView: View {
       }
       .beidScreenBackground(DS.Color.surfaceCanvas)
     }
+  }
+
+  private func rejoin(code: String) {
+    let task = Task { @MainActor in
+      await coordinator.rejoinPastEventResolvingCanonicalId(code: code)
+      if !Task.isCancelled { opening.finishRejoin() }
+    }
+    opening.trackRejoin(task, onCancel: sensing.endSendingDeferralIfIdle)
   }
 
   private func select(_ item: RecordsOpening.Item) {
