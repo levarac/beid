@@ -183,8 +183,8 @@ struct WhatWeSendView: View {
           )
           SensingExplainerRule()
           SensingExplainerDetail(
-            title: "The time window",
-            detail: "The five-minute window this record covers, and the time this device closed that window. A window usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background."
+            title: "The time interval",
+            detail: "The five-minute interval this record covers, and the time this device closed that interval. An interval usually closes within about 30 seconds after its five minutes end, or earlier when the session ends or beid goes to the background."
           )
           SensingExplainerRule()
           SensingExplainerDetail(
@@ -193,7 +193,7 @@ struct WhatWeSendView: View {
           )
           SensingExplainerRule()
           SensingExplainerDetail(
-            title: "Your own rotating ID for that window",
+            title: "Your own rotating ID for that interval",
             detail: "The same kind of ID, so the devices around you can be matched with this record."
           )
           SensingExplainerRule()

@@ -31,9 +31,15 @@ internal class VenueSession(
         val Factory = viewModelFactory {
             initializer {
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-                val radio = BarnardVenueRadio(checkNotNull(this[APPLICATION_KEY]))
+                val application = checkNotNull(this[APPLICATION_KEY])
+                val radio = BarnardVenueRadio(application)
                 val registryClient = RegistryDependencies.createClient()
-                val controller = VenueController(SharedVenuePackImporter(registryClient), radio, scope)
+                val controller = VenueController(
+                    SharedVenuePackImporter(registryClient), radio, scope,
+                    openStore = {
+                        VenuePublicArtifactStore.shared(VenuePublicArtifactStore.defaultFile(application.filesDir))
+                    },
+                )
                 VenueSession(scope, radio, controller, registryClient)
             }
         }

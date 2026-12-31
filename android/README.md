@@ -163,13 +163,21 @@ operator lookup and verified event definition. It checks the owner key,
 then calls `engine.joinAndStart(context)`; an arbitrary event code is not
 passed directly to the radio.
 
-`EventJoinScreen` renders `ScanFlowScreen` for the active session. That
-router includes Sensing, Event Found, Recording, and Signal Lost bodies;
-these are embedded in the participation screen rather than separate
-navigation destinations. Recording has a one-time entrance display. Signal
+During a session, Now shows a card about it. The card opens Sensing details
+(`SensingDetailsRoute`), a page of its own, where `ScanFlowScreen` draws
+Sensing, Event Found, Recording, and Signal Lost in one live panel. Signal
 Lost is reached only through a Debug-only simulation control: real signal-loss
 detection is not built, so release builds never enter that state, and nothing
 here establishes radio loss detection or recovery evidence.
+
+The `Stop sensing` button stays below the content of that page. It asks first,
+except while nothing has been heard yet. A Stop then shows "Record saved" or
+"Record not saved" on the same page, or closes it when no Record was due. If
+the page was left before the result came, Now opens it again.
+
+A refused join keeps that page open and says why (`CantJoinScreen`). "Enter
+event code instead" opens the code entry over it; a join from there replaces
+both pages with one Sensing details page.
 
 `ProofRecordingBridge` writes the collected records used by Records and
 record detail. Separately, `WindowObservationAccumulator` opens and closes
@@ -184,12 +192,15 @@ bridge. Configuration changes retain that owner, proof identity and running radi
 `onCleared` disposes the coordinator on a real finish. Explicit leave still ends the
 recording, and process death still uses durable checkpoint recovery (beid#742).
 The owner is constructed with the Application, never an Activity. Each new
-`MainActivity` attaches itself as Barnard's permission host and constructs its own
-wallet binding flow and Compose subscriptions. Destruction cancels that wallet flow,
-removes its coordinator callback and clears Barnard's Activity reference without
-stopping sensing. `onRequestPermissionsResult` on the new Activity is forwarded to
-the same retained engine. The permission UI callback is rebound by the new Compose
-root; a result arriving before that attachment is delivered once it reattaches.
+`MainActivity` attaches itself as Barnard's permission host and sets up its own
+Compose subscriptions. Destruction clears Barnard's Activity reference without
+stopping sensing. Nothing in the app creates the wallet connector or its binding flow
+(`sensing/WalletConnector.kt`). That code is kept for 2.0, but it cannot open the
+MetaMask app until the MetaMask SDK's entries, which `AndroidManifest.xml` removes, are
+back in the manifest. `onRequestPermissionsResult` on the new Activity is
+forwarded to the same retained engine. The permission UI callback is rebound by the
+new Compose root; a result arriving before that attachment is delivered once it
+reattaches.
 This is an Android lifecycle fix; iOS is intentionally
 untouched. It does not provide a foreground service or background recording guarantee.
 

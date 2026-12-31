@@ -1,3 +1,4 @@
+import com.android.build.api.artifact.SingleArtifact
 import java.util.Properties
 
 plugins {
@@ -170,6 +171,23 @@ android {
     // Share the signed import fixtures with iOS and track them as JVM test inputs.
     sourceSets.getByName("test").resources.srcDir("../../ios/BeidTests/Fixtures/venue-bundle-conformance")
 
+}
+
+/** Passes a merged manifest to MergedManifestTest. As a task input it is built first, and a change reruns the tests. */
+class MergedManifestArgument(
+    @get:Input val buildType: String,
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) val manifest: Provider<RegularFile>,
+) : CommandLineArgumentProvider {
+    override fun asArguments() = listOf("-Dbeid.mergedManifest.$buildType=${manifest.get().asFile.absolutePath}")
+}
+
+androidComponents {
+    listOf("debug", "release").forEach { buildType ->
+        onVariants(selector().withBuildType(buildType)) { variant ->
+            val argument = MergedManifestArgument(buildType, variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+            tasks.withType<Test>().configureEach { jvmArgumentProviders.add(argument) }
+        }
+    }
 }
 
 tasks.withType<Test>().configureEach {

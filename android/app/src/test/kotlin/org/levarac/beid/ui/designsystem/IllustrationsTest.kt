@@ -44,30 +44,4 @@ class IllustrationsTest {
 
         composeTestRule.onNodeWithTag("welcome_mark").assertIsDisplayed()
     }
-
-    @Test
-    fun encounterFieldPulseGlyphComposesInsideItsContainer() {
-        composeTestRule.setContent {
-            BeidAppTheme {
-                Box(modifier = Modifier.size(72.dp).testTag("encounter_field_pulse")) {
-                    EncounterFieldPulseGlyph()
-                }
-            }
-        }
-
-        composeTestRule.onNodeWithTag("encounter_field_pulse").assertIsDisplayed()
-    }
-
-    @Test
-    fun proofSealMarkGlyphComposesInsideItsContainer() {
-        composeTestRule.setContent {
-            BeidAppTheme {
-                Box(modifier = Modifier.size(72.dp).testTag("proof_seal_mark")) {
-                    ProofSealMarkGlyph()
-                }
-            }
-        }
-
-        composeTestRule.onNodeWithTag("proof_seal_mark").assertIsDisplayed()
-    }
 }

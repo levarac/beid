@@ -61,7 +61,7 @@ class VenueVisibilityTest {
         compose.runOnIdle { wait!!.complete(Unit) }
         assertTrue(keepsScreenOn(), "during a broadcast")
 
-        outcome = VenueImportOutcome.VerificationFailed
+        outcome = VenueImportOutcome.VerificationFailed(null)
         compose.runOnIdle { expiry.advanceTo(1_790_294_700) }
         assertTrue(keepsScreenOn(), "while the next check is planned")
 

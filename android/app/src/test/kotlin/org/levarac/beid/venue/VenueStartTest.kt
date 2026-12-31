@@ -83,7 +83,7 @@ class VenueStartTest {
         val radio = VenueTestRadio()
         val controller = VenueController(VenuePackImporter { link ->
             imports += link
-            if (link == "first") VenueImportOutcome.Ready(first) else VenueImportOutcome.VerificationFailed
+            if (link == "first") VenueImportOutcome.Ready(first) else VenueImportOutcome.VerificationFailed(null)
         }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("first")
         runCurrent()
@@ -188,7 +188,7 @@ class VenueStartTest {
         val radio = VenueTestRadio()
         val controller = VenueController(VenuePackImporter { link ->
             imports += link
-            if (link == "first") VenueImportOutcome.Ready(first) else VenueImportOutcome.VerificationFailed
+            if (link == "first") VenueImportOutcome.Ready(first) else VenueImportOutcome.VerificationFailed(null)
         }, radio, this, clock = venueTestClock(), expiry = VenueTestExpiry())
         controller.useLink("first")
         runCurrent()

@@ -31,6 +31,8 @@ internal fun beidMaterialColorScheme(colors: BeidColorScheme): ColorScheme = lig
     surface = colors.surfaceCanvas,
     onSurface = colors.textPrimary,
     onSurfaceVariant = colors.textSecondary,
+    // The container of `AlertDialog`; no other component of this app reads it.
+    surfaceContainerHigh = colors.surfaceCanvas,
     primary = colors.actionPrimary,
     onPrimary = colors.labelOnActionPrimary,
     outline = colors.strokeHairline,

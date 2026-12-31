@@ -1,5 +1,6 @@
 package org.levarac.beid.venue
 
+import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
@@ -17,6 +18,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.levarac.parallax.venue.decodeVenueBundle
 import org.levarac.parallax.venue.decodeVenueHandoffLinkBytes
 import org.levarac.parallax.registry.createSepoliaRegistryClientWithRpcEndpoints
@@ -24,9 +27,11 @@ import org.levarac.parallax.venue.decodeVenueHandoff
 
 /** Uses the exact signed gap/full-schedule artifacts and registry recordings used on iOS. */
 class VenueScheduleImportTest {
+    @get:Rule val folder = TemporaryFolder()
+
     @Test fun gapBundleIsRejectedAtImportEvenWhileItsCurrentLeaseVerifies() = runTest {
         withImporter(full = false, now = 1_800_000_000) { importer, link ->
-            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(link))
+            assertEquals(VenueImportOutcome.VerificationFailed(VenueImportFailure.DEFINITION_REJECTED), importer.import(link))
         }
     }
 
@@ -36,6 +41,15 @@ class VenueScheduleImportTest {
             assertEquals("996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94", pack.eventIdHex)
             assertEquals(1_790_294_400L, pack.startAtUnixSeconds)
             assertEquals(1_790_294_700L, pack.stopAtUnixSeconds)
+            assertEquals(
+                VenuePackDetails(
+                    registrarHex = "0xdf6986bbadd189309d52d437851c10e47ca02e20",
+                    bundleDigestHex = "060042290e515f7bfdad6d9d82b45ded2fb18e26d8aa8c6d0afddce9be2bb59c",
+                    relayHopCount = 0,
+                    scheduleEndsAtUnixSeconds = 1_790_466_900,
+                ),
+                pack.details,
+            )
         }
     }
 
@@ -57,7 +71,7 @@ class VenueScheduleImportTest {
         withImporter(full = true, now = 1_790_294_401) { _, link ->
             val importer = SharedVenuePackImporter(null, VenueBundleAcquirer { fixture("full-schedule.venue-bundle.hex") })
             assertEquals(VenueImportOutcome.LinkPackMismatch, importer.import(linkWithAlteredDigest(link)))
-            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(link))
+            assertEquals(VenueImportOutcome.VerificationFailed(VenueImportFailure.REGISTRY_UNAVAILABLE), importer.import(link))
         }
     }
 
@@ -67,7 +81,7 @@ class VenueScheduleImportTest {
             assertEquals(0, registryRequests.get())
 
             // The agreeing pair does ask the registry, so the zero above is not a dead counter.
-            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(link))
+            assertEquals(VenueImportOutcome.VerificationFailed(VenueImportFailure.REGISTRY_UNAVAILABLE), importer.import(link))
             assertTrue(registryRequests.get() > 0)
         }
     }
@@ -79,7 +93,7 @@ class VenueScheduleImportTest {
             val handoff = onAnotherChain(requireNotNull(decodeVenueHandoffLinkBytes(link)))
             val original = requireNotNull(decodeVenueHandoff(handoff)).bundleDigest.toByteArray()
             val agreeing = linkFor(handoff.replacingFirst(original, digest))
-            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(agreeing))
+            assertEquals(VenueImportOutcome.VerificationFailed(VenueImportFailure.UNSUPPORTED_DEPLOYMENT), importer.import(agreeing))
             assertEquals(0, registryRequests.get())
         }
     }
@@ -92,6 +106,89 @@ class VenueScheduleImportTest {
             settle(controller)
             assertEquals(0, radio.starts)
             kotlin.test.assertNotNull(controller.state.value.pack)
+        }
+    }
+
+    @Test fun savedPackThatFailsNamesTheReason() = runTest {
+        val good = fixture("full-schedule.venue-bundle.hex")
+        withImporter(full = true, now = 1_790_294_401, outage = true) { importer, link ->
+            assertEquals(
+                VenueImportOutcome.VerificationFailed(VenueImportFailure.REGISTRY_UNAVAILABLE), importer.importSaved(link, good) {},
+            )
+            assertEquals(
+                VenueImportOutcome.VerificationFailed(VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS),
+                importer.importSaved(link, byteArrayOf(1)) {},
+            )
+        }
+        // The registry knows the event, but not with this definition.
+        withImporter(full = false, now = 1_790_294_401) { importer, _ ->
+            assertEquals(
+                VenueImportOutcome.VerificationFailed(VenueImportFailure.ANCHORED_RECORD_MISSING),
+                importer.importSaved(linkFor(fixture("full-schedule.venue-handoff.hex")), good) {},
+            )
+        }
+    }
+
+    @Test fun savedPackIsCheckedAndStartedWithTheRegistryAndWithoutADownload() = runTest {
+        withSavedPack { controller, radio ->
+            packServerIsDown = true
+            controller.checkSavedPack()
+            settle(controller)
+            assertEquals(VenueNotice.CHECKED, controller.state.value.message)
+            assertEquals(
+                "996ab4d7cd0785199b715e6ff004f41ef740ead3b3363602ce1cb14b812d1f94", controller.state.value.linkEventIdHex,
+            )
+            val requests = registryRequests.get()
+            assertTrue(requests > 0)
+
+            controller.start()
+            settle(controller)
+
+            assertTrue(controller.state.value.isBroadcasting)
+            assertEquals(1, radio.starts)
+            assertTrue(registryRequests.get() > requests)
+            assertEquals(0, packDownloads.get())
+        }
+    }
+
+    @Test fun savedPackIsNotTrustedWhenTheRegistryDoesNotAnswer() = runTest {
+        withSavedPack { controller, radio ->
+            registryIsDown = true
+            controller.checkSavedPack()
+            settle(controller)
+            assertEquals(VenueNotice.VERIFICATION_FAILED, controller.state.value.message)
+
+            controller.start()
+            settle(controller)
+            assertEquals(0, radio.starts)
+        }
+    }
+
+    @Test fun savedBytesThatChangedNoLongerMatchTheirLink() = runTest {
+        withSavedPack(change = ::onAnotherChain) { controller, _ ->
+            controller.checkSavedPack()
+            settle(controller)
+            assertEquals(VenueNotice.LINK_PACK_MISMATCH, controller.state.value.message)
+            assertNull(controller.state.value.pack)
+        }
+    }
+
+    /** Runs [check] on a device that saved the full schedule earlier, after [change]. */
+    private suspend fun TestScope.withSavedPack(
+        change: (ByteArray) -> ByteArray = { it },
+        check: suspend (VenueController, VenueTestRadio) -> Unit,
+    ) {
+        val expiry = VenueTestExpiry(1_790_294_401)
+        withImporter(full = true, now = 1_790_294_401) { importer, link ->
+            val bundle = change(fixture("full-schedule.venue-bundle.hex"))
+            val store = VenuePublicArtifactStore(File(folder.root, "saved.json"))
+            store.store(VenuePublicArtifactRecord(bundle, link, "venue.example", 1_790_000_000_000))
+            val radio = VenueTestRadio()
+            val controller = VenueController(
+                importer, radio, this, expiry.clock, expiry, openStore = { store }, fileWork = Dispatchers.Unconfined,
+            )
+            check(controller, radio)
+            controller.dispose()
         }
     }
 
@@ -212,7 +309,10 @@ class VenueScheduleImportTest {
         withImporter(full = true, now = 1_790_466_900, bundle = bundle) { importer, link ->
             val handoff = requireNotNull(decodeVenueHandoffLinkBytes(link))
             val original = requireNotNull(decodeVenueHandoff(handoff)).bundleDigest.toByteArray()
-            assertEquals(VenueImportOutcome.VerificationFailed, importer.import(linkFor(handoff.replacingFirst(original, digest))))
+            assertEquals(
+                VenueImportOutcome.VerificationFailed(VenueImportFailure.DEFINITION_REJECTED),
+                importer.import(linkFor(handoff.replacingFirst(original, digest))),
+            )
         }
     }
 

@@ -38,6 +38,19 @@ final class RecordSigilPresentationTests: XCTestCase {
     }
   }
 
+  func testARingStandsForFiveMinutesUntilALongRecordSharesRings() {
+    func minutes(_ windows: Int32, _ placement: RecordSigilPlacement = .proofDetail) -> Int? {
+      RecordSigilSlot.minutesPerRing(
+        input: BeidSharedKit.sigil.createSigilInput(windowCount: windows), placement: placement)
+    }
+    XCTAssertEqual(minutes(1), 5)
+    XCTAssertEqual(minutes(12), 5)
+    XCTAssertEqual(minutes(13), 10)
+    XCTAssertEqual(minutes(25), 15)
+    XCTAssertNil(minutes(1, .reportDetailRow), "a mini draws no rings")
+    XCTAssertNil(RecordSigilSlot.minutesPerRing(input: nil, placement: .proofDetail))
+  }
+
   func testTheRowPlacementsAreMinisAndTheRestAreFull() {
     let input = BeidSharedKit.sigil.createSigilInput(windowCount: 1)
     for placement in RecordSigilPlacement.allCases {
@@ -62,7 +75,7 @@ final class RecordSigilPresentationTests: XCTestCase {
       )
       XCTAssertEqual(
         SigilDrawing.recordAccessibilitySummary(for: layout),
-        "Devices heard: 1. Window 3. Mutual check not available yet.",
+        "Devices heard: 1. Intervals: 3. Mutual check not available yet.",
         "\(placement) must retain measured information without claiming mutuality"
       )
     }
@@ -222,7 +235,7 @@ final class RecordSigilPresentationTests: XCTestCase {
     XCTAssertEqual(full.windowCount, aggregate.windowCount)
     XCTAssertEqual(
       SigilDrawing.accessibilitySummary(for: full),
-      "0 mutual, \(aggregate.deviceCount) detected, window \(aggregate.windowCount)"
+      "0 mutual, \(aggregate.deviceCount) detected, interval count \(aggregate.windowCount)"
     )
     XCTAssertFalse(SigilDrawing.isAccessibilityHidden(for: full))
 

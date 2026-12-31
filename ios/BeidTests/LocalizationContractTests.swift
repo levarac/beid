@@ -31,10 +31,6 @@ final class LocalizationContractTests: XCTestCase {
 
   func testSharedRecordAccessibilityText() {
     XCTAssertEqual(String(localized: .SharedTexts.recordsHomeRecordAccessibility("Expo")), "Record for Expo")
-    XCTAssertEqual(
-      String(localized: .SharedTexts.sigilRecordAccessibilitySummary(3, 7)),
-      "Devices heard: 3. Window 7. Mutual check not available yet."
-    )
   }
 
   private func typeName<T>(of value: T) -> String {

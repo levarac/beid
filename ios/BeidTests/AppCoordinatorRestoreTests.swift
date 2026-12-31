@@ -141,6 +141,7 @@ final class AppCoordinatorRestoreTests: XCTestCase {
     await coordinator.requestBluetoothPermission().value
 
     XCTAssertEqual(coordinator.screen, .bluetoothDenied)
+    XCTAssertFalse(coordinator.canTurnOffDiagnostics)
   }
 
   func testUndeterminedBluetoothPermissionDoesNotAdvance() async {
@@ -153,6 +154,7 @@ final class AppCoordinatorRestoreTests: XCTestCase {
     await coordinator.requestBluetoothPermission().value
 
     XCTAssertEqual(coordinator.screen, .bluetoothPermission)
+    XCTAssertFalse(coordinator.canTurnOffDiagnostics)
     XCTAssertFalse(defaults.bool(forKey: "beid.hasCompletedOnboarding"))
   }
 
@@ -166,6 +168,7 @@ final class AppCoordinatorRestoreTests: XCTestCase {
     await coordinator.requestBluetoothPermission().value
 
     XCTAssertEqual(coordinator.screen, .home)
+    XCTAssertTrue(coordinator.canTurnOffDiagnostics)
   }
 }
 
@@ -214,6 +217,7 @@ final class BluetoothDeniedCallbackTests: XCTestCase {
     XCTAssertEqual(published, [.poweredOff])
     XCTAssertEqual(monitor.state, .poweredOff)
     XCTAssertEqual(coordinator.screen, .bluetoothOff, "An authorized but off radio must use the existing Bluetooth-off route")
+    XCTAssertFalse(coordinator.canTurnOffDiagnostics)
   }
 
   func testRepeatedDeniedCallbacksKeepDeniedGuidance() async throws {

@@ -1,5 +1,6 @@
 package org.levarac.beid.ui.screens
 
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -7,9 +8,27 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.BluetoothPermissionState
+import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.NearbyEventCard
+import org.levarac.beid.sensing.ScanSessionMetrics
+import org.levarac.beid.sensing.ScanStopResult
+import org.levarac.beid.sensing.SealedSession
+import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.sensing.SensingRadarPeerSignal
 import org.levarac.beid.shared.event.NearbyEventSearchOutcome
+
+/** A sealed Stop of a session with three devices, heard from 09:41 to 10:20 UTC. It evaluates to no windows. */
+internal fun sealedStop(recordId: UUID, eventName: String?, eventCode: String = "ABC123") = ScanStopResult.Sealed(
+    recordId,
+    eventName,
+    SealedSession(
+        eventCode = eventCode,
+        detectedDeviceCount = 3,
+        firstDetectionAt = Instant.parse("2026-12-23T09:41:00Z"),
+        lastDetectionAt = Instant.parse("2026-12-23T10:20:00Z"),
+        evaluateMetrics = { ScanSessionMetrics() },
+    ),
+)
 
 /** Shared test double for [EventJoinSession] — no real `Activity`/`BarnardEngine` involved. */
 internal class FakeEventJoinSession(
@@ -18,7 +37,12 @@ internal class FakeEventJoinSession(
     nearbyEventsOmitted: Boolean = false,
     initialBluetoothPermissionState: BluetoothPermissionState = BluetoothPermissionState.Granted,
     override val currentProofId: UUID? = null,
+    initialScanStopResult: ScanStopResult? = null,
+    override val reportSending: ReportSending? = null,
 ) : EventJoinSession {
+    /** Every join the session was asked for, in order. */
+    val joins = mutableListOf<String>()
+
     private val mutableState = MutableStateFlow(initial)
     override val state: StateFlow<EventJoinUiState> = mutableState.asStateFlow()
     private val mutableNearbyEventCards = MutableStateFlow(nearbyEventCards)
@@ -30,6 +54,48 @@ internal class FakeEventJoinSession(
     override val nearbyEventsOmitted: StateFlow<Boolean> = mutableNearbyEventsOmitted.asStateFlow()
     private val mutableRadarPeers = MutableStateFlow<List<SensingRadarPeerSignal>>(emptyList())
     override val radarPeers: StateFlow<List<SensingRadarPeerSignal>> = mutableRadarPeers.asStateFlow()
+
+    private val mutableScanStopResult = MutableStateFlow(initialScanStopResult)
+    override val scanStopResult: StateFlow<ScanStopResult?> = mutableScanStopResult.asStateFlow()
+
+    /** What [finishStopScreen] leaves; the current result unless a test says its Record is gone. */
+    var resultAfterFinishing: ScanStopResult? = null
+
+    override fun clearScanStopResult() {
+        mutableScanStopResult.value = null
+    }
+
+    var finishStopScreenCalls: Int = 0
+        private set
+
+    override fun finishStopScreen() {
+        finishStopScreenCalls += 1
+        resultAfterFinishing?.let { mutableScanStopResult.value = it }
+    }
+
+    fun emitScanStopResult(result: ScanStopResult?) {
+        mutableScanStopResult.value = result
+    }
+
+    /** An explicit Stop in the coordinator's order: what it left behind, and then Idle. */
+    fun stopWith(result: ScanStopResult) {
+        emitScanStopResult(result)
+        emit(EventJoinUiState.Idle)
+    }
+
+    private val mutableLiveRecordStatus = MutableStateFlow(LiveRecordStatus())
+    override val liveRecordStatus: StateFlow<LiveRecordStatus> = mutableLiveRecordStatus.asStateFlow()
+
+    fun emitLiveRecordStatus(status: LiveRecordStatus) {
+        mutableLiveRecordStatus.value = status
+    }
+
+    private val mutableScanSessionMetrics = MutableStateFlow({ ScanSessionMetrics() })
+    override val scanSessionMetrics: StateFlow<() -> ScanSessionMetrics> = mutableScanSessionMetrics.asStateFlow()
+
+    fun emitScanSessionMetrics(evaluate: () -> ScanSessionMetrics) {
+        mutableScanSessionMetrics.value = evaluate
+    }
 
     /** Settable so a test can change the runtime answer the next refresh reads. */
     override var bluetoothPermissionState: BluetoothPermissionState = initialBluetoothPermissionState
@@ -59,16 +125,20 @@ internal class FakeEventJoinSession(
         private set
     var leaveEventCallCount: Int = 0
         private set
-    override var recordingCeremonyShown: Boolean = false
-        private set
 
     override fun joinEvent(code: String) {
         joinedCode = code
+        joins += code
     }
 
     override fun joinNearbyEvent(eventCodeHashHex: String) {
         joinedNearbyEventCodeHashHex = eventCodeHashHex
+        joins += eventCodeHashHex
+        stateOnNearbyJoin?.let(::emit)
     }
+
+    /** The state a nearby join puts the session in; null leaves it as it is, like a join the session ignores. */
+    var stateOnNearbyJoin: EventJoinUiState? = null
 
     override fun openAppSettings() {
         openedAppSettings = true
@@ -100,12 +170,6 @@ internal class FakeEventJoinSession(
 
     override fun leaveEvent() {
         leaveEventCallCount += 1
-    }
-
-    override fun hasStoredProof(proofId: UUID): Boolean = proofId == currentProofId
-
-    override fun markRecordingCeremonyShown() {
-        recordingCeremonyShown = true
     }
 
     fun emit(next: EventJoinUiState) {

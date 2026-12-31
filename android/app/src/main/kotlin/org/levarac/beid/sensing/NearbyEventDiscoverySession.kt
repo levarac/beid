@@ -517,6 +517,7 @@ internal class NearbyEventDiscoverySession(
                                 .takeIf { joinable },
                             eventCodeHashHex = candidate.eventCodeHashHex,
                             verification = cardVerification(joinable, candidate.registryStatus),
+                            verifiedEventName = candidate.radioVerifiedEventName.takeIf { joinable },
                         ),
                     )
                 }

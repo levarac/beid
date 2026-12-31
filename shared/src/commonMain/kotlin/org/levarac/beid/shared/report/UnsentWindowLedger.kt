@@ -69,12 +69,20 @@ public class UnsentWindowObservationRecoveryInput internal constructor(
 }
 
 /**
- * Names the operator of each window for one selection. The ledger does not
- * store operators, so the caller builds this anew every time.
+ * Names the operator of each window for one selection, and which windows may
+ * start at all. The ledger stores neither, so the caller builds this anew every
+ * time.
  */
 public class UnsentWindowOperatorInput internal constructor(
     internal val operatorKeys: MutableMap<String, String> = mutableMapOf(),
-)
+    internal var holdsByDefault: Boolean = false,
+    internal val allowedWindowIds: MutableSet<String> = mutableSetOf(),
+) {
+    internal fun holds(windowId: String): Boolean = holdsByDefault && windowId !in allowedWindowIds
+
+    /** A report goes out as a whole, so one held window holds all of it. */
+    internal fun holds(report: LedgerReport): Boolean = report.windowIds.any(::holds)
+}
 
 internal data class LedgerState(
     val ledgerInstanceIdHex: String,
@@ -344,6 +352,50 @@ public fun addUnsentWindowOperator(
     return true
 }
 
+/**
+ * From here on, [operatorInput] holds every window that [allowUnsentWindow] does
+ * not name, also one the caller knows nothing about (beid#951).
+ *
+ * A held window and its report do not start, and hold back nothing else. They
+ * stay in the ledger as they are, and start in their old order once an input no
+ * longer holds them.
+ */
+public fun holdUnsentWindowsByDefault(operatorInput: UnsentWindowOperatorInput) {
+    operatorInput.holdsByDefault = true
+}
+
+/** Lets one window start in spite of [holdUnsentWindowsByDefault]. `false` when [windowId] is empty or too long. */
+public fun allowUnsentWindow(operatorInput: UnsentWindowOperatorInput, windowId: String): Boolean {
+    if (!windowId.isValidLedgerTextField()) return false
+    operatorInput.allowedWindowIds += windowId
+    return true
+}
+
+/**
+ * Whether [operatorInput] holds a window that would otherwise be sent now or
+ * later. An open window, an accepted one and a stopped one do not count.
+ */
+public fun hasHeldUnsentWindows(ledger: UnsentWindowLedger, operatorInput: UnsentWindowOperatorInput): Boolean {
+    val reports = ledger.state.reports.associateBy { it.submissionKey }
+    return ledger.state.windows.any { window ->
+        val report = reports[window.reportKey]
+        window.closedRevision != null &&
+            operatorInput.holds(window.windowId) &&
+            (report == null || (report.status != LedgerReportStatus.ACKNOWLEDGED && !report.isStopped))
+    }
+}
+
+/**
+ * Whether [operatorInput] holds the report, so that nothing may be sent or
+ * asked for it. An in-flight one that a process left behind is put back with
+ * [markUnsentWindowSubmissionRetryable], which keeps its attempts.
+ */
+public fun isUnsentWindowSubmissionHeld(
+    ledger: UnsentWindowLedger,
+    submissionKey: String,
+    operatorInput: UnsentWindowOperatorInput,
+): Boolean = ledger.state.reports.any { it.submissionKey == submissionKey && operatorInput.holds(it) }
+
 /** Selects as if all windows had the same operator. */
 public fun prepareNextUnsentWindowSubmission(
     ledger: UnsentWindowLedger,
@@ -372,6 +424,8 @@ public fun prepareNextUnsentWindowSubmission(
  * healthy one from ever being reached.
  *
  * When the ledger has no room for a new report, a due report still starts.
+ *
+ * What [operatorInput] holds is left out, see [holdUnsentWindowsByDefault].
  */
 public fun prepareNextUnsentWindowSubmission(
     ledger: UnsentWindowLedger,
@@ -416,13 +470,13 @@ private val CLOSING_ORDER: Comparator<LedgerWindow> =
 
 private class WaitingReport(val report: LedgerReport, val firstWindow: LedgerWindow)
 
-/** The oldest waiting report of each operator. Only this one can be the next retry of its operator. */
+/** The oldest waiting report of each operator that is not held. Only this one can be the next retry of its operator. */
 private fun LedgerState.oldestWaitingReports(
     operatorInput: UnsentWindowOperatorInput,
 ): Map<String?, WaitingReport> {
     val windowsById = windows.associateBy { it.windowId }
     return reports
-        .filter { it.isWaitingToRetry }
+        .filter { it.isWaitingToRetry && !operatorInput.holds(it) }
         .map { WaitingReport(it, windowsById.getValue(it.windowIds.first())) }
         .groupBy { operatorInput.operatorKeys[it.firstWindow.windowId] }
         .mapValues { (_, waiting) ->
@@ -445,6 +499,7 @@ private fun UnsentWindowLedger.startNewReport(
         closedRevision != null &&
             closedRevision <= state.durableRevision &&
             window.reportKey == null &&
+            !operatorInput.holds(window.windowId) &&
             !window.isBehind(oldestWaiting[operatorKeys[window.windowId]])
     }
     val first = candidates.minWithOrNull(CLOSING_ORDER) ?: return null
@@ -766,9 +821,9 @@ public fun retryNotBeforeEpochMilliseconds(ledger: UnsentWindowLedger): Long? =
     retryNotBeforeEpochMilliseconds(ledger, createUnsentWindowOperatorInput())
 
 /**
- * Returns the earliest time at which a waiting report can start. A report
- * behind an older one of its operator does not count, because its own time
- * starts nothing. `null` when none waits, and also while a report is in
+ * Returns the earliest time at which a waiting report can start. A held report
+ * and one behind an older one of its operator do not count, because their own
+ * time starts nothing. `null` when none waits, and also while a report is in
  * flight: nothing can start before its result, and the caller asks again then.
  */
 public fun retryNotBeforeEpochMilliseconds(
