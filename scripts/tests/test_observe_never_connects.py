@@ -5,6 +5,7 @@ quietly checks nothing looks exactly like a guard that passes. So these cover
 both directions: the real source is clean today, and a planted call is caught.
 """
 import contextlib
+import io
 import importlib.util
 import sys
 import tempfile
@@ -124,15 +125,21 @@ class MainTest(unittest.TestCase):
 
     def test_a_planted_call_in_a_copy_of_the_tree_fails(self):
         with tempfile.TemporaryDirectory() as sandbox:
-            for relative in checker.OBSERVE_SOURCES:
-                source = REPO_ROOT / relative
-                target = Path(sandbox) / relative
+            root = Path(sandbox)
+            for relative in (*checker.OBSERVE_SOURCES, checker.SCAN_POLICY_SOURCE):
+                target = root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(
-                    source.read_text(encoding="utf-8") + "\n// planted\nx.connect(p)\n",
-                    encoding="utf-8",
-                )
-            self.assertEqual(1, self._run(Path(sandbox)))
+                target.write_bytes((REPO_ROOT / relative).read_bytes())
+            self.assertEqual(0, self._run(root))
+            for relative in checker.OBSERVE_SOURCES:
+                target = root / relative
+                original = target.read_text()
+                target.write_text(original + "\n// planted\nx.connect(p)\n")
+                with contextlib.redirect_stderr(io.StringIO()) as errors:
+                    self.assertEqual(1, self._run(root))
+                self.assertIn(f"{relative}:", errors.getvalue())
+                self.assertIn("connect(", errors.getvalue())
+                target.write_text(original)
 
     def _run(self, root):
         argv = sys.argv
