@@ -201,7 +201,7 @@ private fun decideCurrentLease(
                 .contentEquals(identity.bundle.definitionDigest.toByteArray())
     } ?: return blockedBy("staleDefinition")
     val selectedRecord = definitionForUseTime(identity.registryContext, clock)
-    if (selectedRecord != null && selectedRecord.sequence != importedRecord.sequence) {
+    if (selectedRecord != null && selectedRecord.sequence > importedRecord.sequence) {
         return blockedBy("staleDefinition")
     }
     val record = importedRecord
