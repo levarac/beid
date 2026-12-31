@@ -269,7 +269,10 @@ internal class NearbyEventDiscoverySession(
         )
         if (!update.acceptedHint) {
             // An envelope can expire between verification and this callback.
-            if (update.changed) publishAndSchedule(update.snapshot)
+            if (update.changed) {
+                publishAndSchedule(update.snapshot)
+                resolveUnresolvedCandidates(update.snapshot)
+            }
             return
         }
         emitJoinStageDiagnostic(

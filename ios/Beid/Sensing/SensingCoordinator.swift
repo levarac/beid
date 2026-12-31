@@ -4740,7 +4740,10 @@ final class SensingCoordinator: ObservableObject {
       )
     guard update.acceptedHint else {
       // A relay can expire between verification and this callback.
-      if update.changed { publishNearbyEventDiscovery(update.snapshot, asOf: observedAt) }
+      if update.changed {
+        publishNearbyEventDiscovery(update.snapshot, asOf: observedAt)
+        resolveNearbyCandidates(update.snapshot)
+      }
       return
     }
     emitJoinStageDiagnostic(

@@ -1943,6 +1943,38 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertTrue(registry.requestedEventIdHexes.isEmpty)
   }
 
+  func testExpiredRelayStartsAnotherCandidatesDueRegistryRetryBeforeTheTimerFires() async throws {
+    var now: Int64 = 150_000
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .readFails(errorCode: nil)
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinRegistry: registry, nearbyDiscoveryClock: { now },
+      joinDiagnosticLog: { lines.append($0) }
+    )
+    defer { coordinator.reset() }
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "silent", eventDisplayName: "Example event",
+      eventCodeHash: Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc]),
+      rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+      verifiedEventIdHex: "0x" + String(repeating: "01", count: 32),
+      registryAgreement: { _ in true }
+    )
+    try await waitForRegistryResolution(attempt: 1, diagnostics: { lines })
+    XCTAssertEqual(coordinator.nearbyEventCandidates.nextRegistryRetryAtEpochMillis, 155_000)
+
+    now = 155_000
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "relay", eventDisplayName: "Expired event",
+      eventCodeHash: Data(repeating: 2, count: 8), rawContainer: Data([4]),
+      relayHopCount: 1, relayExpiresAtEnin: 5, eninSeconds: 30,
+      registryAgreement: { _ in true }
+    )
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 1)
+    XCTAssertEqual(lines.filter { $0.contains("stage=registry_resolution outcome=started attempt=2 ") }.count, 1)
+  }
+
   func testRetryDueAtAnEninBoundaryStartsAtThatBoundaryAndRemainsUnverified() async throws {
     let boundary: Int64 = 1_800_000_000_000
     var now = boundary - 5_000
