@@ -227,10 +227,11 @@ class SubmissionClientTest {
             submissionRetryAfterEpochMilliseconds(client.submitAndAwait(stored, configuration), now)
         assertEquals(91_234L, deadline())
         val lookup = client.lookupReceiptAndAwait(stored, configuration)
-        assertEquals(784_111_777_000L, submissionRetryAfterEpochMilliseconds(lookup, 1_234L))
+        assertEquals(784_111_777_000L, submissionRetryAfterEpochMilliseconds(lookup, 784_111_700_000L))
+        assertEquals(3_601_234L, submissionRetryAfterEpochMilliseconds(lookup, 1_234L))
         assertEquals(0L, deadline())
         assertEquals(0L, deadline())
-        assertEquals(9_223_372_036_854_775_806L, deadline())
+        assertEquals(3_601_234L, deadline())
         assertEquals(0L, deadline())
         assertEquals(0L, deadline(784_111_777_001L))
     }

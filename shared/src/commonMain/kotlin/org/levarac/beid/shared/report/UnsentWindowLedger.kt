@@ -1,5 +1,6 @@
 package org.levarac.beid.shared.report
 
+import org.levarac.parallax.submission.savedSubmissionWaitEpochMilliseconds
 import org.levarac.parallax.submission.submissionRetryRound
 
 /**
@@ -446,7 +447,7 @@ public fun prepareNextUnsentWindowSubmission(
         return ledger.failure("invalid_retry_state")
     }
 
-    val nextWaiting = ledger.state.nextWaitingReports(operatorInput)
+    val nextWaiting = ledger.state.nextWaitingReports(operatorInput, nowEpochMilliseconds)
     val newReport = ledger.startNewReport(maximumWindowCount, operatorInput, nextWaiting, nowEpochMilliseconds)
     if (newReport != null && newReport.isSuccess) {
         return newReport
@@ -473,13 +474,17 @@ private class WaitingReport(val report: LedgerReport, val firstWindow: LedgerWin
 /** Changing whose turn it is must never shorten the wait for an operator. */
 private fun LedgerState.nextWaitingReports(
     operatorInput: UnsentWindowOperatorInput,
+    nowEpochMilliseconds: Long? = null,
 ): Map<String?, WaitingReport> {
     val windowsById = windows.associateBy { it.windowId }
     return reports
         .filter { it.isWaitingToRetry && !operatorInput.holds(it) }
         .groupBy { operatorInput.operatorKeys[it.windowIds.first()] }
         .mapValues { (_, waiting) ->
-            val deadline = waiting.maxOf { checkNotNull(it.retryNotBeforeEpochMilliseconds) }
+            val deadline = waiting.maxOf {
+                val saved = checkNotNull(it.retryNotBeforeEpochMilliseconds)
+                if (nowEpochMilliseconds == null) saved else savedSubmissionWaitEpochMilliseconds(saved, nowEpochMilliseconds)
+            }
             waiting.map { WaitingReport(it, windowsById.getValue(it.windowIds.first()), deadline) }
                 .minWith(compareBy<WaitingReport> { it.round }.thenBy(CLOSING_ORDER) { it.firstWindow })
         }
@@ -580,7 +585,7 @@ public fun hasOlderWaitingReport(
 ): Boolean {
     val report = ledger.state.reports.firstOrNull { it.submissionKey == submissionKey } ?: return false
     val firstWindow = ledger.state.windows.first { it.windowId == report.windowIds.first() }
-    val nextWaiting = ledger.state.nextWaitingReports(operatorInput)
+    val nextWaiting = ledger.state.nextWaitingReports(operatorInput, nowEpochMilliseconds)
     return firstWindow.isBehind(nextWaiting[operatorInput.operatorKeys[firstWindow.windowId]], nowEpochMilliseconds)
 }
 

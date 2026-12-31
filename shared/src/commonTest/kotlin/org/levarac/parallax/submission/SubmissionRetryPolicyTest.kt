@@ -15,6 +15,14 @@ class SubmissionRetryPolicyTest {
     }
 
     @Test
+    fun savedWaitBeyondTheLongestWaitIsDropped() {
+        assertEquals(3_601_000L, savedSubmissionWaitEpochMilliseconds(3_601_000L, 1_000L))
+        assertEquals(0L, savedSubmissionWaitEpochMilliseconds(3_601_001L, 1_000L))
+        assertEquals(500L, savedSubmissionWaitEpochMilliseconds(500L, 1_000L))
+        assertEquals(0L, savedSubmissionWaitEpochMilliseconds(Long.MAX_VALUE, -1L))
+    }
+
+    @Test
     fun attemptCountGrowsByOneAndStopsAtNine() {
         val counted = generateSequence(0) { nextSubmissionRetryAttempt(it) }.drop(1).take(12).toList()
         assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9), counted)

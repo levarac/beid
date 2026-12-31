@@ -19,6 +19,7 @@ import org.levarac.parallax.submission.restoreStoredObservation
 import org.levarac.parallax.submission.restoreSubmissionOperatorConfiguration
 import org.levarac.parallax.submission.storedObservationDefinition
 import org.levarac.parallax.submission.submissionEstablishesSendTime
+import org.levarac.parallax.submission.savedSubmissionWaitEpochMilliseconds
 import org.levarac.parallax.submission.submissionRetryAfterEpochMilliseconds
 import org.levarac.parallax.submission.submissionRetryDeadlineMillis
 
@@ -367,8 +368,10 @@ internal class WindowObservationSubmissionDrain(
         stored: StoredObservationV1,
         configuration: SubmissionOperatorConfiguration,
     ) {
+        val now = nowEpochMilliseconds()
         val deadline = submissionOperatorOrigin(configuration.submissionEndpoint)?.let(operatorDeadlines::get)
-        if (deadline != null && nowEpochMilliseconds() < deadline) {
+            ?.let { savedSubmissionWaitEpochMilliseconds(it, now) }
+        if (deadline != null && now < deadline) {
             accumulator.completeSubmissionRetryable(submission.submissionKey, deadline)
             drain()
             return

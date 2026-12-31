@@ -53,6 +53,16 @@ class UnsentWindowLedgerOperatorSelectionTest {
     }
 
     @Test
+    fun aWaitSavedWithAClockFarAheadDoesNotStopSending() {
+        val operators = operators("a" to "A")
+        val aYear = 365L * 24 * 3_600_000
+        val first = start(closed("a"), operators)
+        val ledger = waiting(first, NOW + aYear + 1)
+        val retry = start(ledger, operators, NOW)
+        assertEquals(first.submission.submissionKey, retry.submission.submissionKey)
+    }
+
+    @Test
     fun aStoppedReportReleasesTheNextWindowOfItsOperator() {
         val operators = operators("a1" to "A", "a2" to "A")
         val retried = start(waiting(start(closed("a1", "a2"), operators), NOW + 1L), operators, NOW + 1L)

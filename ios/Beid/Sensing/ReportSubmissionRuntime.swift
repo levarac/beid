@@ -557,7 +557,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     self.clearSendingPermission = clearSendingPermission
     for record in store.pendingRecords {
       if let deadline = record.retryAfterEpochMilliseconds {
-        waitForOperator(of: record, until: deadline)
+        waitForOperator(
+          of: record,
+          until: ExportedKotlinPackages.org.levarac.parallax.submission.savedSubmissionWaitEpochMilliseconds(
+            deadline: deadline, nowEpochMilliseconds: Int64(wallClock().timeIntervalSince1970 * 1_000)
+          )
+        )
       }
     }
   }

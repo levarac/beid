@@ -17,6 +17,9 @@ import kotlin.math.pow
 private const val MAXIMUM_BACKOFF_ATTEMPT: Int = 9
 private const val MAXIMUM_BACKOFF_SECONDS: Double = 300.0
 
+/** One bad header must not stop sending for good. */
+private const val MAXIMUM_OPERATOR_WAIT_MILLISECONDS: Long = 3_600_000L
+
 /**
  * Lower rounds go first, oldest first within a round. Keep the initial send
  * and its first two retries together for short outages. Each further failure
@@ -24,22 +27,27 @@ private const val MAXIMUM_BACKOFF_SECONDS: Double = 300.0
  */
 public fun submissionRetryRound(failedAttempts: Int): Int = (failedAttempts - 2).coerceAtLeast(0)
 
-/**
- * The operator's earliest permitted request time, or zero for no further wait.
- * Keep even an oversized delay finite: the ledger reserves Long.MAX_VALUE for
- * reports that must never be sent again.
- */
+/** The operator's earliest permitted request time, at most one hour away, or zero for no further wait. */
 public fun submissionRetryAfterEpochMilliseconds(result: SubmissionResult, nowEpochMilliseconds: Long): Long {
     val value = result.retryAfter?.trim()?.takeIf { it.isNotEmpty() } ?: return 0L
+    val now = nowEpochMilliseconds.coerceAtLeast(0L)
+    val limit = now + MAXIMUM_OPERATOR_WAIT_MILLISECONDS
     if (value.all { it in '0'..'9' }) {
-        val seconds = value.toLongOrNull() ?: return Long.MAX_VALUE - 1
+        val seconds = value.toLongOrNull() ?: return limit
         if (seconds == 0L) return 0L
-        val now = nowEpochMilliseconds.coerceAtLeast(0L)
-        if (seconds > (Long.MAX_VALUE - 1 - now) / 1_000L) return Long.MAX_VALUE - 1
-        return now + seconds * 1_000L
+        return if (seconds >= MAXIMUM_OPERATOR_WAIT_MILLISECONDS / 1_000L) limit else now + seconds * 1_000L
     }
     val deadline = (parseHttpDateEpochSeconds(value) ?: return 0L) * 1_000L
-    return if (deadline > nowEpochMilliseconds) deadline else 0L
+    return if (deadline > now) minOf(deadline, limit) else 0L
+}
+
+/**
+ * A saved wait, or zero when it ends later than any wait that can be set now.
+ * That happens when the device clock was ahead at the time of saving.
+ */
+public fun savedSubmissionWaitEpochMilliseconds(deadline: Long, nowEpochMilliseconds: Long): Long {
+    val now = nowEpochMilliseconds.coerceAtLeast(0L)
+    return if (deadline > now && deadline - now > MAXIMUM_OPERATOR_WAIT_MILLISECONDS) 0L else deadline
 }
 
 /** Keep the longer wait without rounding the host's clock readings. */
