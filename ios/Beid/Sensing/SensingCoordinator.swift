@@ -5880,6 +5880,7 @@ final class SensingCoordinator: ObservableObject {
     closeWindow(enin: enin, eventCode: eventCode, onExplainingAlert: onExplainingAlert)
   }
 
+  /// Draining queued detections can finish an expired recording first.
   /// Checkpoints (does not end) an in-progress session when the app
   /// backgrounds — called from `ScanFlowView`'s existing `scenePhase`
   /// observer (`docs/specs/session-end-finalization.md` §3.4). Closes
@@ -5905,6 +5906,9 @@ final class SensingCoordinator: ObservableObject {
   /// (so the next detection starts a genuinely new window), but signs and
   /// persists nothing.
   func checkpointOpenWindowForBackgrounding() {
+    if pendingDetections.withLock({ !$0.callbacks.isEmpty }) {
+      drainRadioDetections()
+    }
     if windowCheckpointTimer != nil || selfProofCheckpointStore.lastSaveError != nil {
       checkpointSelfProofStateIfNeeded()
     }
