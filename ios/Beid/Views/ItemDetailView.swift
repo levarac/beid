@@ -155,6 +155,11 @@ struct SavedRecordArtwork: View {
   let placement: RecordSigilPlacement
   var rowSummary: String? = nil
 
+  var accessibilitySummary: String? {
+    if input == nil, proofStore.firstRings(for: proofID) != nil { return nil }
+    return RecordSigilSlot.accessibilitySummary(input: input, placement: placement, isDeviceRecord: true)
+  }
+
   var body: some View {
     if let picture = proofStore.firstRings(for: proofID) {
       let artwork = RecordCover(picture: picture, side: placement.size)

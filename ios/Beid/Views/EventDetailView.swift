@@ -197,6 +197,11 @@ struct EventDetailView: View {
       let state = stored
         ? SessionDisplay.proofState(hasSelfProof: sensing.selfProofRecord(forProofId: anchor.id) != nil)
         : String(localized: "Not saved")
+      let sigilInput = sensing.sigilInput(forProofId: anchor.id)
+      let artwork = SavedRecordArtwork(
+        proofStore: proofStore, proofID: anchor.id, input: sigilInput, placement: .eventDetailRow
+      )
+      let missingArtwork = stored && sigilInput == nil ? artwork.accessibilitySummary : nil
       VStack(alignment: .leading, spacing: 0) {
         Text(String(localized: "record.event.count", defaultValue: "RECORDS · 1"))
           .beidTextStyle(DS.Font.Library.labelMono10)
@@ -207,10 +212,7 @@ struct EventDetailView: View {
           ItemDetailView(proof: anchor).onAppear(perform: onPersonUsesRecord)
         } label: {
           HStack(spacing: DS.Space.m) {
-            SavedRecordArtwork(
-              proofStore: proofStore, proofID: anchor.id,
-              input: sensing.sigilInput(forProofId: anchor.id), placement: .eventDetailRow
-            )
+            artwork
             VStack(alignment: .leading, spacing: DS.Space.xs) {
               Text("Record").beidTextStyle(DS.Font.Library.title15)
               if !stored { Text(verbatim: state).beidTextStyle(DS.Font.Library.labelMono10) }
@@ -229,6 +231,7 @@ struct EventDetailView: View {
         .accessibilityLabel(String(
           localized: "record.openEventRecord", defaultValue: "Open record, selected session 1, \(state)"
         ))
+        .modifier(OptionalAccessibilityValue(value: missingArtwork.map { Text(verbatim: $0) }))
         .accessibilityIdentifier("event-detail.proof.1")
         hairline
       }
