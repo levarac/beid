@@ -21,9 +21,6 @@ private const val VENUE_RECHECK_WAIT_SECONDS = 30L
  * The app keeps the timer, the check and the radio. It ends the wait when the
  * operator stops the broadcast.
  *
- * iOS decides the same in `VenueSignedServingViewModel.scheduleRecheckIfNeeded`
- * and does not call this function yet.
- *
  * @param blockCode [VenueCurrentLeaseDecision.blockCode], `registryUnavailable`
  *   when the check got no answer, or null when the pack was refused without a code.
  * @param recheckAtUnixSeconds [VenueCurrentLeaseDecision.recheckAtUnixSeconds].

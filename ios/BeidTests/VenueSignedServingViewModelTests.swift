@@ -854,6 +854,33 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     assertServing(viewModel, .checking)
   }
 
+  func testClockRollbackResumesBroadcastAtTheFirstCompleteEnin() async throws {
+    let waiting = try XCTUnwrap(VenueServingRejection(reason: .notStarted, recheckAtUnixSeconds: 1_800_000_000))
+    let viewModel = await startBroadcast(then: [.immediate(.blocked(waiting)), .immediate(.permitted(fixture.permit()))])
+
+    clockReading = .available(unixSeconds: 1_799_999_750)
+    await viewModel.systemClockDidChange()
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertEqual(viewModel.status, .blocked(waiting))
+    XCTAssertTrue(viewModel.isInterrupted)
+    XCTAssertEqual(expiry.scheduledStopAt, 1_800_000_000)
+
+    clockReading = .available(unixSeconds: 1_800_000_000)
+    await expiry.fireAndWait()
+    XCTAssertEqual(ports.installedPermit?.startAtUnixSeconds, 1_800_000_000)
+    XCTAssertFalse(viewModel.isInterrupted)
+  }
+
+  func testRecheckTimerUsesTheSharedWait() throws {
+    let source = try SharedOwnershipSource("Beid/Sensing/VenueSignedServingViewModel.swift")
+    let timer = try source.declaration("func scheduleRecheckIfNeeded(")
+    XCTAssertTrue(timer.contains("guard let wait = ExportedKotlinPackages.org.levarac.parallax.venue.venueRecheckWaitSeconds("))
+    XCTAssertTrue(timer.contains("expiry.schedule(stopAtUnixSeconds: start + wait, now: start)"))
+    XCTAssertFalse(source.code.contains("registryRecheckSeconds"))
+    XCTAssertFalse(timer.contains("max("))
+    XCTAssertFalse(timer.contains("min("))
+  }
+
   func testAStartTimeThatPassesDuringTheCheckIsCheckedAgain() async throws {
     let (viewModel, running) = try await interrupt(.checking, idleTimer: ScriptedIdleTimer())
     let passed = try XCTUnwrap(VenueServingRejection(reason: .notStarted, recheckAtUnixSeconds: now + 299))
