@@ -305,7 +305,11 @@ final class FirstUploadNoticeUITests: XCTestCase {
     try await checkRelaunch(forceTimeout: true)
   }
 
-  private func checkRelaunch(forceTimeout: Bool) async throws {
+  func testFirstObservationRecoversWhenTheReceiverMissesTheInitialPost() async throws {
+    try await checkRelaunch(forceTimeout: false, stallFirstPost: true)
+  }
+
+  private func checkRelaunch(forceTimeout: Bool, stallFirstPost: Bool = false) async throws {
     let (app, receiver) = try await launch()
     defer { receiver.stop() }
     let environment = app.launchEnvironment
@@ -320,15 +324,16 @@ final class FirstUploadNoticeUITests: XCTestCase {
     app.launchBeid()
     requireNotice(app)
     await assertQuiet(receiver)
-    continueNotice(app, receiver: receiver)
+    continueNotice(app, receiver: receiver, stallFirstPost: stallFirstPost)
     assertAccepted(app)
-    XCTAssertEqual(receiver.posts, [FirstUploadWireSample.first.observation])
-
     let first = FirstUploadWireSample.first
-    let firstPost = "continued POST /v1/observations " + first.id
-    XCTAssertEqual(receiver.requests, [firstPost])
-    let success = "POST /v1/observations attempt,POST /v1/observations 201"
-    XCTAssertEqual(app.staticTexts["firstUpload.fixture.state"].value as? String, success + "|" + first.id)
+    let firstRequests = receiver.requests
+    let firstPosts = receiver.posts
+    let firstGets = receiver.gets
+    assertDelivery(
+      app, sample: first, phase: "continued", stalled: stallFirstPost, accepted: first.id,
+      requests: firstRequests, posts: firstPosts, gets: firstGets
+    )
 
     app.terminate()
     let next = FirstUploadWireSample.second
@@ -339,22 +344,42 @@ final class FirstUploadNoticeUITests: XCTestCase {
     app.launchBeid()
     assertAccepted(app)
     XCTAssertFalse(app.buttons["firstUpload.continue"].exists)
-    XCTAssertEqual(receiver.posts, [first.observation, next.observation])
-    let secondPost = "next POST /v1/observations " + next.id
-    let accepted = "|" + first.id + "," + next.id
+    XCTAssertEqual(Array(receiver.requests.prefix(firstRequests.count)), firstRequests)
+    XCTAssertEqual(Array(receiver.posts.prefix(firstPosts.count)), firstPosts)
+    assertDelivery(
+      app, sample: next, phase: "next", stalled: forceTimeout, accepted: first.id + "," + next.id,
+      requests: Array(receiver.requests.dropFirst(firstRequests.count)),
+      posts: Array(receiver.posts.dropFirst(firstPosts.count)), gets: receiver.gets - firstGets
+    )
+  }
+
+  private func assertDelivery(
+    _ app: XCUIApplication, sample: FirstUploadWireSample, phase: String, stalled: Bool,
+    accepted: String, requests: [String], posts: [Data], gets: Int
+  ) {
+    let post = "\(phase) POST /v1/observations \(sample.id)"
+    let success = "POST /v1/observations attempt,POST /v1/observations 201|" + accepted
     let client = app.staticTexts["firstUpload.fixture.state"].value as? String
-    if !forceTimeout && receiver.gets == 0 {
-      XCTAssertEqual(client, success + accepted)
-      XCTAssertEqual(receiver.requests, [firstPost, secondPost])
-      XCTAssertEqual(receiver.gets, 0)
+    if !stalled && gets == 0 {
+      XCTAssertEqual(client, success)
+      XCTAssertEqual(requests, [post])
+      XCTAssertEqual(posts, [sample.observation])
+      return
+    }
+
+    let lookup = "GET " + sample.receiptPath
+    let get = "\(phase) \(lookup) \(sample.id)"
+    let retry = "POST /v1/observations attempt,POST /v1/observations timeout," +
+      "\(lookup) attempt,\(lookup) 404," + success
+    XCTAssertEqual(client, retry)
+    XCTAssertEqual(gets, 1)
+    // A real timeout may leave a readable body. A deliberately stalled connection never does.
+    if phase == "continued" && !stalled && posts.count == 2 {
+      XCTAssertTrue(requests == [post, get, post] || requests == [get, post, post], "\(requests)")
+      XCTAssertEqual(posts, [sample.observation, sample.observation])
     } else {
-      // A lookup needs a timed-out attempt for this launch, followed by an explicit missing receipt.
-      let lookup = "GET " + next.receiptPath
-      let retry = "POST /v1/observations attempt,POST /v1/observations timeout," +
-        "\(lookup) attempt,\(lookup) 404," + success
-      XCTAssertEqual(client, retry + accepted)
-      XCTAssertEqual(receiver.requests, [firstPost, "next \(lookup) " + next.id, secondPost])
-      XCTAssertEqual(receiver.gets, 1)
+      XCTAssertEqual(requests, [get, post])
+      XCTAssertEqual(posts, [sample.observation])
     }
   }
 
@@ -452,11 +477,13 @@ final class FirstUploadNoticeUITests: XCTestCase {
     return notice
   }
 
-  private func continueNotice(_ app: XCUIApplication, receiver: FirstUploadLoopbackReceiver? = nil) {
+  private func continueNotice(
+    _ app: XCUIApplication, receiver: FirstUploadLoopbackReceiver? = nil, stallFirstPost: Bool = false
+  ) {
     requireNotice(app)
     let button = app.buttons["firstUpload.continue"]
     button.assertHittable()
-    receiver?.begin(.continued)
+    receiver?.begin(.continued, stallFirstConnection: stallFirstPost)
     button.tap()
   }
 
