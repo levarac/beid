@@ -44,6 +44,15 @@ import kotlin.test.assertTrue
  * failure class and its silence during deletion testing says nothing about it.
  */
 class VenueCurrentLeaseTest {
+    private val schedule = assertNotNull(
+        verifyVenueBundleSchedule(
+            listOf(
+                venueLeaseScheduling(verifiedAtEnin = 5_999_990),
+                venueLeaseScheduling(validFromEnin = 6_000_002, relayExpiresAtEnin = 6_000_010, verifiedAtEnin = 6_000_002),
+            ),
+            1_799_997_000, 1_800_003_299,
+        ).schedule,
+    )
 
     @Test
     fun currentLeaseStopsAtTheNextEninBoundaryNotTheSignedRelayExpiry() {
@@ -221,10 +230,16 @@ class VenueCurrentLeaseTest {
             ).schedule,
         )
 
-        val withoutSchedule = evaluateVenueCurrentLease(identity, listOf(null), 1_799_997_059)
-        assertNull(withoutSchedule.lease)
-        assertEquals("notStarted", withoutSchedule.blockCode)
-        assertEquals(1_799_997_060L, withoutSchedule.recheckAtUnixSeconds)
+        val minutes = assertNotNull(
+            verifyVenueBundleSchedule(
+                listOf(VenueVerifiedScheduling(29_999_951, 30_000_054, 30_000_054, 60, 29_999_951)),
+                next.validFrom, next.validUntil,
+            ).schedule,
+        )
+        val aligned = evaluateVenueCurrentLease(identity, listOf(null), 1_799_997_059, minutes)
+        assertNull(aligned.lease)
+        assertEquals("notStarted", aligned.blockCode)
+        assertEquals(1_799_997_060L, aligned.recheckAtUnixSeconds)
         val withSchedule = evaluateVenueCurrentLease(identity, listOf(null), 1_799_997_059, schedule)
         assertNull(withSchedule.lease)
         assertEquals("notStarted", withSchedule.blockCode)
@@ -252,6 +267,7 @@ class VenueCurrentLeaseTest {
             venueLeaseIdentity(context = context),
             listOf(venueLeaseScheduling()),
             successor.validFrom,
+            schedule,
         )
 
         assertNull(decision.lease)
@@ -317,7 +333,7 @@ class VenueCurrentLeaseTest {
         candidates: List<VenueVerifiedScheduling?>,
         clockSeconds: Long? = venueLeaseClockSeconds(),
     ): VenueCurrentLeaseDecision =
-        evaluateVenueCurrentLease(venueLeaseIdentity(), candidates, clockSeconds)
+        evaluateVenueCurrentLease(venueLeaseIdentity(), candidates, clockSeconds, schedule)
 
     /** One scenario per shared-produced block code, named so a failure says which. */
     private fun blockingScenarios(): List<Pair<String, VenueCurrentLeaseDecision>> = listOf(
@@ -349,11 +365,15 @@ class VenueCurrentLeaseTest {
 
     private fun staleDefinitionDecision(): VenueCurrentLeaseDecision {
         val (context, _) = futureSuccessorContext()
-        return evaluateVenueCurrentLease(venueLeaseIdentity(context = context), listOf(venueLeaseScheduling()), venueLeaseClockSeconds())
+        return evaluateVenueCurrentLease(
+            venueLeaseIdentity(context = context), listOf(venueLeaseScheduling()), venueLeaseClockSeconds(), schedule,
+        )
     }
 
     private fun supersededDefinitionDecision(): VenueCurrentLeaseDecision {
         val (context, successor) = futureSuccessorContext()
-        return evaluateVenueCurrentLease(venueLeaseIdentity(context = context), listOf(venueLeaseScheduling()), successor.validFrom)
+        return evaluateVenueCurrentLease(
+            venueLeaseIdentity(context = context), listOf(venueLeaseScheduling()), successor.validFrom, schedule,
+        )
     }
 }
