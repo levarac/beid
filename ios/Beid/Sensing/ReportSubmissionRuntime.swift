@@ -142,7 +142,8 @@ final class DefaultReportSubmissionRetryScheduler: ReportSubmissionRetrySchedule
   ) -> any ReportSubmissionRetryCancellation {
     ReportSubmissionRetryTask(Task { @MainActor in
       do {
-        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        // The controller checks the deadline again after each wakeup.
+        try await Task.sleep(nanoseconds: UInt64(min(delay, 86_400) * 1_000_000_000))
       } catch {
         return
       }
@@ -178,6 +179,15 @@ final class ReportSubmissionRetryController {
   private struct OperatorRetry {
     var attempt: Int32 = 0
     var deadline: TimeInterval?
+    var operatorDeadline: TimeInterval = 0
+
+    var wakeup: TimeInterval? {
+      deadline.map {
+        ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryDeadline(
+          localDeadline: $0, operatorDeadline: operatorDeadline
+        )
+      }
+    }
   }
 
   private var operators: [String: OperatorRetry] = [:]
@@ -209,13 +219,24 @@ final class ReportSubmissionRetryController {
     return true
   }
 
+  func waitForOperator(_ origin: String, seconds: TimeInterval, action: @escaping @MainActor () -> Void) {
+    guard !isStopped, seconds > 0 else { return }
+    var state = operators[origin] ?? OperatorRetry()
+    state.operatorDeadline = max(state.operatorDeadline, now() + seconds)
+    state.deadline = state.operatorDeadline
+    operators[origin] = state
+    retryAction = action
+  }
+
   func isRetry(operatorOrigin: String) -> Bool {
     (operators[operatorOrigin]?.attempt ?? 0) > 1
   }
 
   func canBeginAttempt(operatorOrigin: String, allowEarlyProbe: Bool = false) -> Bool {
     guard !isStopped else { return false }
-    guard let deadline = operators[operatorOrigin]?.deadline else { return true }
+    guard let state = operators[operatorOrigin] else { return true }
+    guard now() >= state.operatorDeadline else { return false }
+    guard let deadline = state.deadline else { return true }
     return allowEarlyProbe || now() >= deadline
   }
 
@@ -238,7 +259,7 @@ final class ReportSubmissionRetryController {
 
   func schedulePendingRetry() {
     guard !isStopped else { return }
-    guard let deadline = operators.values.compactMap(\.deadline).min(), let action = retryAction else {
+    guard let deadline = operators.values.compactMap(\.wakeup).min(), let action = retryAction else {
       cancelScheduledRetry()
       return
     }
@@ -534,6 +555,17 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     self.hasViewedFirstUploadNotice = hasViewedFirstUploadNotice
     self.markFirstUploadNoticeViewed = markFirstUploadNoticeViewed
     self.clearSendingPermission = clearSendingPermission
+    for record in store.pendingRecords {
+      if let deadline = record.retryAfterEpochMilliseconds {
+        waitForOperator(of: record, until: deadline)
+      }
+    }
+  }
+
+  private func waitForOperator(of record: ReportSubmissionRecord, until deadline: Int64) {
+    guard let origin = submissionOperatorOrigin(record.endpoint) else { return }
+    let remaining = Double(deadline) / 1_000 - wallClock().timeIntervalSince1970
+    retryController.waitForOperator(origin, seconds: remaining) { [weak self] in self?.submitPending() }
   }
 
   static func makeIfEnabled(
@@ -1185,8 +1217,12 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       errorCode: result.errorCode
     )
     if disposition == .RETRY {
+      let deadline = ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryAfterEpochMilliseconds(
+        result: result, nowEpochMilliseconds: Int64((wallClock().timeIntervalSince1970 * 1_000).rounded(.up))
+      )
+      if deadline > 0 { waitForOperator(of: record, until: deadline) }
       do {
-        try store.markRetryableSendFailure(for: record.id)
+        try store.markRetryableSendFailure(for: record.id, retryAfterEpochMilliseconds: deadline > 0 ? deadline : nil)
       } catch {
         Self.log.error("Unable to persist waiting-notice metadata")
       }

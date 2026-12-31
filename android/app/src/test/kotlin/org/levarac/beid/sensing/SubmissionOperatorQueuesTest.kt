@@ -86,6 +86,45 @@ class SubmissionOperatorQueuesTest {
     }
 
     @Test
+    fun operatorWaitCoversLookupsAndNewReportsButLeavesOtherOperatorsFree() {
+        serverA.unavailable = true
+        serverA.retryAfter = "90"
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { time.planned == 1 }
+        assertEquals(listOf(START + 90_000L), time.pending)
+        phone.closeWindow(contextA)
+        phone.closeWindow(contextB)
+        waitUntil { accepted(THIRD) && time.pending == listOf(START + 90_000L) }
+        time.moveTo(START + 89_999L)
+        phone.drain.start()
+        assertEquals(listOf(1, 0, 1, 0), contacts())
+        time.moveTo(START + 90_000L)
+        waitUntil { serverA.getCount == 1 && time.pending == listOf(START + 180_000L) }
+        serverA.unavailable = false
+        time.moveTo(START + 180_000L)
+        waitUntil { accepted(FIRST) && accepted(SECOND) }
+    }
+
+    @Test
+    fun holdingAnEarlierWindowDoesNotLiftTheOperatorWait() {
+        serverA.unavailable = true
+        serverA.retryAfter = "90"
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { time.planned == 1 }
+        val phone = relaunchedAfterAnEarlierBuild(earlier)
+        serverA.unavailable = false
+        phone.closeWindow(contextA)
+        waitUntil { time.pending.isNotEmpty() || serverA.postCount > 1 }
+        assertEquals(listOf(START + 90_000L), time.pending)
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+        time.moveTo(START + 90_000L)
+        waitUntil { accepted(SECOND) }
+        assertFalse(accepted(FIRST))
+    }
+
+    @Test
     fun repeatedFailuresGiveAnotherWindowATurnAtTheSameOperator() {
         serverA.unavailable = true
         val phone = Phone()

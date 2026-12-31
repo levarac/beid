@@ -7,6 +7,14 @@ import kotlin.test.assertFailsWith
 /** Expected values are literals, so a changed production constant turns these red. */
 class SubmissionRetryPolicyTest {
     @Test
+    fun operatorWaitNeverShortensTheLocalDelay() {
+        assertEquals(1.625, submissionRetryDeadline(1.625, 1.0))
+        assertEquals(90.0, submissionRetryDeadline(1.625, 90.0))
+        assertEquals(30_000L, submissionRetryDeadlineMillis(30_000L, 1_000L))
+        assertEquals(90_000L, submissionRetryDeadlineMillis(30_000L, 90_000L))
+    }
+
+    @Test
     fun attemptCountGrowsByOneAndStopsAtNine() {
         val counted = generateSequence(0) { nextSubmissionRetryAttempt(it) }.drop(1).take(12).toList()
         assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9), counted)

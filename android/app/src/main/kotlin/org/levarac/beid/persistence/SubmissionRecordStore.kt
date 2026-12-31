@@ -88,6 +88,12 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             transform = { it.copy(observationDigestHex = observationDigestHex) },
         )
 
+    fun recordRetryAfter(windowId: String, deadline: Long): Boolean =
+        store.updateRecord(
+            predicate = { it.windowId == windowId },
+            transform = { it.copy(retryAfterEpochMilliseconds = deadline) },
+        )
+
     /** Records why automatic submission stopped for [windowId] — diagnosis only, never a merge gate for retry. */
     fun recordTerminalFailure(windowId: String, errorCode: String): Boolean =
         store.updateRecord(
@@ -146,6 +152,7 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             put("terminalErrorCode", record.terminalErrorCode)
             put("observationDigestHex", record.observationDigestHex)
             put("sentAtEpochMilliseconds", record.sentAtEpochMilliseconds)
+            record.retryAfterEpochMilliseconds?.let { put("retryAfterEpochMilliseconds", it) }
             put("openedByAskingBuild", record.openedByAskingBuild)
         }
 
@@ -163,6 +170,7 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             terminalErrorCode = json.stringOrNull("terminalErrorCode"),
             observationDigestHex = json.stringOrNull("observationDigestHex"),
             sentAtEpochMilliseconds = json.longOrNull("sentAtEpochMilliseconds"),
+            retryAfterEpochMilliseconds = json.longOrNull("retryAfterEpochMilliseconds"),
             openedByAskingBuild = json["openedByAskingBuild"]?.jsonPrimitive?.boolean ?: false,
         )
 

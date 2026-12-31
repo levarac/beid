@@ -109,6 +109,7 @@ public class SubmissionClient internal constructor(
     ): SubmissionResult {
         return try {
             val response = transport.execute(request)
+            val retryAfter = response.headers.entries.firstOrNull { it.key.equals("Retry-After", true) }?.value
             when {
                 response.statusCode in successStatuses -> {
                     requireResponseContentType(response.headers, ACCEPTANCE_RECEIPT_MEDIA_TYPE)
@@ -131,6 +132,7 @@ public class SubmissionClient internal constructor(
                     statusCode = response.statusCode,
                     code = SubmissionErrorCode.RATE_LIMITED,
                     retryable = true,
+                    retryAfter = retryAfter,
                     message = "operator rate limit exceeded",
                 )
 
@@ -138,6 +140,7 @@ public class SubmissionClient internal constructor(
                     statusCode = response.statusCode,
                     code = SubmissionErrorCode.SERVER_ERROR,
                     retryable = true,
+                    retryAfter = retryAfter,
                     message = "operator service is temporarily unavailable",
                 )
 
@@ -205,6 +208,7 @@ public class SubmissionClient internal constructor(
         code: SubmissionErrorCode,
         retryable: Boolean,
         message: String,
+        retryAfter: String? = null,
     ): SubmissionResult = SubmissionResult(
         isSuccess = false,
         receipt = null,
@@ -212,6 +216,7 @@ public class SubmissionClient internal constructor(
         isRetryable = retryable,
         errorCode = code.wireName,
         errorMessage = message,
+        retryAfter = retryAfter,
     )
 }
 

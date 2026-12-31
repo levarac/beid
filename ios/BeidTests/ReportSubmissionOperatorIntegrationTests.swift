@@ -641,6 +641,49 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
 
   }
 
+  func testOperatorWaitSurvivesForegroundAndRelaunch() async throws {
+    let server = try StubOperatorServer(
+      eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+      signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey,
+      retryAfter: "90", transientPostFailures: 1
+    )
+    defer { server.stop() }
+    let endpoint = try await server.start()
+    let directory = try makeIsolatedDirectory(named: "beid-operator-wait")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    _ = try seedPendingRecords(count: 2, endpoint: endpoint, fileURL: fileURL)
+    let scheduler = ManualReportSubmissionRetryScheduler()
+    func launch() throws -> ReportSubmissionRuntime {
+      try XCTUnwrap(makeRuntime(
+        endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+        cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true,
+        retryScheduler: scheduler, now: { scheduler.now },
+        wallClock: { Date(timeIntervalSince1970: 1_800_000_000 + scheduler.now) }
+      ))
+    }
+    let first = try launch()
+    first.submitPending()
+    try await waitForSubmissionIdle(first) { server.timeoutDiagnostics }
+    XCTAssertEqual(scheduler.entries.last?.deadline, 90)
+    first.submitPendingOnNaturalTrigger()
+    XCTAssertEqual(first.activeSubmissionCountForTesting, 0)
+    first.stop()
+    scheduler.advance(by: 30)
+    let restored = try launch()
+    defer { restored.stop() }
+    restored.submitPendingOnNaturalTrigger()
+    XCTAssertEqual(restored.activeSubmissionCountForTesting, 0)
+    XCTAssertEqual(scheduler.entries.last?.deadline, 90)
+    scheduler.advance(by: 59)
+    XCTAssertEqual(server.getCount, 0)
+    XCTAssertEqual(server.postCount, 1)
+    scheduler.advance(by: 1)
+    try await waitForSubmissionIdle(restored) { server.timeoutDiagnostics }
+    XCTAssertEqual(server.getCount, 1)
+    XCTAssertEqual(server.postCount, 3)
+  }
+
   func testRepeatedFailuresGiveAnotherRecordATurnWithoutExtraRequests() async throws {
     let server = try StubOperatorServer(
       eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
@@ -1365,6 +1408,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     useDefaultProvider: Bool = true,
     retryScheduler: (any ReportSubmissionRetryScheduler)? = nil,
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    wallClock: @escaping () -> Date = { Date() },
     retryJitter: @escaping () -> Double = { 1 },
     hasViewedFirstUploadNotice: (() -> Bool)? = { true },
     markFirstUploadNoticeViewed: (() -> Void)? = {},
@@ -1412,6 +1456,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
       fileURL: fileURL,
       retryScheduler: retryScheduler,
       now: now,
+      wallClock: wallClock,
       retryJitter: retryJitter,
       markFirstUploadNoticeViewed: markFirstUploadNoticeViewed,
       noticeDefaults: noticeDefaults,

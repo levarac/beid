@@ -63,6 +63,34 @@ final class SubmissionRetryOwnershipTests: XCTestCase {
     }
   }
 
+  func testQueueUsesSharedRoundsAndOperatorDeadlines() throws {
+    let source = try SharedOwnershipSource(runtimePath)
+    let selection = try source.declaration("private func submitPending(allowEarlyProbe:")
+    XCTAssertTrue(selection.contains(try SharedOwnershipSource.normalized("""
+      let left = ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryRound(
+        failedAttempts: failedAttempts[$0.id] ?? 0
+      )
+      let right = ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryRound(
+        failedAttempts: failedAttempts[$1.id] ?? 0
+      )
+      if left != right { return left < right }
+      """)))
+    XCTAssertEqual(
+      try source.declaration("var wakeup: TimeInterval?"),
+      try SharedOwnershipSource.normalized("""
+        var wakeup: TimeInterval? {
+          deadline.map {
+            ExportedKotlinPackages.org.levarac.parallax.submission.submissionRetryDeadline(
+              localDeadline: $0, operatorDeadline: operatorDeadline
+            )
+          }
+        }
+        """)
+    )
+    XCTAssertTrue(try source.declaration("func schedulePendingRetry()").contains(#"operators.values.compactMap(\.wakeup).min()"#))
+    XCTAssertEqual(source.occurrences(of: "submissionRetryAfterEpochMilliseconds("), 1)
+  }
+
   func testFailedSendIsClassifiedOnlyByShared() throws {
     let source = try SharedOwnershipSource(runtimePath)
     let body = try source.declaration("private func finishFailedSubmission(")

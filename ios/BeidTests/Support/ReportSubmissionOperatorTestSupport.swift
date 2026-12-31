@@ -196,6 +196,7 @@ final class StubOperatorServer {
   private var connectionCount = 0
   private var receivedByteCount = 0
   private var requestCount = 0
+  private let retryAfter: String?
   private let transientPostFailures: Int
   private let terminalPostFailures: Int
   private let terminalStatus: Int
@@ -403,6 +404,7 @@ final class StubOperatorServer {
     eventId: Data,
     signingPrivateKey: [UInt8],
     signingPublicKey: Data,
+    retryAfter: String? = nil,
     transientPostFailures: Int = 0,
     holdResponses: Bool = false,
     holdSuccessfulPostResponses: Bool = false,
@@ -414,6 +416,7 @@ final class StubOperatorServer {
     self.eventId = eventId
     self.signingPrivateKey = signingPrivateKey
     self.signingPublicKey = signingPublicKey
+    self.retryAfter = retryAfter
     self.transientPostFailures = transientPostFailures
     self.terminalPostFailures = terminalPostFailures
     self.terminalStatus = terminalStatus
@@ -641,6 +644,9 @@ final class StubOperatorServer {
     }
 
     var headers = "HTTP/1.1 \(response.status) \(response.status == 200 || response.status == 201 ? "OK" : "Not Found")\r\n"
+    if response.status == 503, let retryAfter {
+      headers += "Retry-After: \(retryAfter)\r\n"
+    }
     if let contentType = response.contentType {
       headers += "Content-Type: \(contentType)\r\n"
     }

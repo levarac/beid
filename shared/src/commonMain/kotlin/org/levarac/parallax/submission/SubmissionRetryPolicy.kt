@@ -1,5 +1,6 @@
 package org.levarac.parallax.submission
 
+import org.levarac.beid.shared.clock.parseHttpDateEpochSeconds
 import kotlin.math.min
 import kotlin.math.pow
 
@@ -22,6 +23,33 @@ private const val MAXIMUM_BACKOFF_SECONDS: Double = 300.0
  * gives less frequently tried observations a turn at the next operator wakeup.
  */
 public fun submissionRetryRound(failedAttempts: Int): Int = (failedAttempts - 2).coerceAtLeast(0)
+
+/**
+ * The operator's earliest permitted request time, or zero for no further wait.
+ * Keep even an oversized delay finite: the ledger reserves Long.MAX_VALUE for
+ * reports that must never be sent again.
+ */
+public fun submissionRetryAfterEpochMilliseconds(result: SubmissionResult, nowEpochMilliseconds: Long): Long {
+    val value = result.retryAfter?.trim()?.takeIf { it.isNotEmpty() } ?: return 0L
+    if (value.all { it in '0'..'9' }) {
+        val seconds = value.toLongOrNull() ?: return Long.MAX_VALUE - 1
+        if (seconds == 0L) return 0L
+        val now = nowEpochMilliseconds.coerceAtLeast(0L)
+        if (seconds > (Long.MAX_VALUE - 1 - now) / 1_000L) return Long.MAX_VALUE - 1
+        return now + seconds * 1_000L
+    }
+    val deadline = (parseHttpDateEpochSeconds(value) ?: return 0L) * 1_000L
+    return if (deadline > nowEpochMilliseconds) deadline else 0L
+}
+
+/** Keep the longer wait without rounding the host's clock readings. */
+private fun <T : Comparable<T>> laterDeadline(local: T, operator: T): T = maxOf(local, operator)
+
+public fun submissionRetryDeadline(localDeadline: Double, operatorDeadline: Double): Double =
+    laterDeadline(localDeadline, operatorDeadline)
+
+public fun submissionRetryDeadlineMillis(localDeadline: Long, operatorDeadline: Long): Long =
+    laterDeadline(localDeadline, operatorDeadline)
 
 /** Whether a stored Observation is sent again after a failed send. */
 public enum class FailedSubmissionDisposition {

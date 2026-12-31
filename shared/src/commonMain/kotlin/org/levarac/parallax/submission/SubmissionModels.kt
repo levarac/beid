@@ -56,6 +56,7 @@ public class SubmissionResult internal constructor(
     public val isRetryable: Boolean,
     public val errorCode: String?,
     public val errorMessage: String?,
+    internal val retryAfter: String? = null,
 )
 
 public class SubmissionRequest internal constructor(private val cancelJob: () -> Unit) {
