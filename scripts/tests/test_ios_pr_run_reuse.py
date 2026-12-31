@@ -184,6 +184,17 @@ class PreviousRunTests(unittest.TestCase):
     def test_full_mode_requires_real_full_lanes_and_a_passing_source_ledger(self):
         self.record(self.old, "full")
         self.assertEqual(self.resolve("full")["mode"], "full")
+        jobs = self.jobs[self.old]
+        gate = next(job for job in jobs if job["name"] == "iOS simulator")
+        with mock.patch.dict(gate, conclusion="failure"):
+            self.assertIsNone(self.resolve("full"))
+        with mock.patch.dict(gate["steps"][0], conclusion="failure"):
+            self.assertIsNone(self.resolve("full"))
+        with mock.patch.dict(gate, steps=[]):
+            self.assertIsNone(self.resolve("full"))
+        jobs.remove(gate)
+        self.assertIsNone(self.resolve("full"))
+        self.record(self.old, "full")
         self.jobs[self.old][-1]["conclusion"] = "failure"
         self.assertIsNone(self.resolve("full"))
         self.jobs[self.old].pop()
