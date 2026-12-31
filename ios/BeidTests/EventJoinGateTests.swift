@@ -964,7 +964,7 @@ final class SensingRadioRecoveryTests: XCTestCase {
   private var app: AppCoordinator!
   private var sensing: SensingCoordinator { app.sensingCoordinator }
 
-  private func beginJoin() async throws {
+  private func beginJoin(losingPowerFirst: Bool = false) async throws {
     let id = "0x" + String(repeating: "a", count: 64)
     engine.permissionOutcome = .granted
     registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(eventIdHex: id, nowEpochSeconds: now))
@@ -980,6 +980,10 @@ final class SensingRadioRecoveryTests: XCTestCase {
                          bluetoothMonitor: monitor)
     XCTAssertTrue(coordinator.joinEvent("sample-event", canonicalEventIdHex: id))
     coordinator.startSensing()
+    if losingPowerFirst {
+      XCTAssertFalse(engine.didJoin)
+      monitor.receiveAuthorizationState(.poweredOff)
+    }
     try await waitUntil { self.engine.didJoin }
   }
 
@@ -1028,6 +1032,15 @@ final class SensingRadioRecoveryTests: XCTestCase {
     engine.emitState(isScanning: true, isAdvertising: true)
     try await waitUntil { self.sensing.isAdvertising }
     XCTAssertFalse(sensing.isRadioPaused)
+  }
+
+  func testPowerLostBeforeTheJoinCompletesStillResumes() async throws {
+    try await beginJoin(losingPowerFirst: true)
+    XCTAssertTrue(sensing.isRadioPaused)
+    monitor.receiveAuthorizationState(.granted)
+    try await waitUntil { self.engine.resumedCodes.count == 1 }
+    engine.emitState(isScanning: true, isAdvertising: true)
+    try await waitUntil { !self.sensing.isRadioPaused }
   }
 
   func testPowerReturnsAwayFromDetailsWithoutAnotherJoin() async throws {
