@@ -538,9 +538,9 @@ public fun layoutSigil(input: SigilInput, size: Double, ground: SigilGround): Si
  * Sigil ever shown, so a Proof would stop looking like itself. A process-seeded
  * hash (Swift `String.hashValue` / `Hasher`, SE-0206; the precedent is
  * ios/Beid/Models/Proof.swift `deterministicSeed`) is forbidden for the same
- * reason. The literal vectors in SigilLayoutTest ARE the contract: any other
- * implementation, for example an Android port that does not call this module,
- * is expected to reproduce those vectors, not to re-derive the hash.
+ * reason. The literal vectors in SigilLayoutTest ARE the contract for
+ * [sigilBaseAngleDegrees], used by both radar projections and by the Sigil
+ * layout before separating peers.
  */
 internal fun sigilPeerHash(peerKey: String): ULong {
     var hash = FNV_OFFSET_BASIS
@@ -550,7 +550,7 @@ internal fun sigilPeerHash(peerKey: String): ULong {
     return hash
 }
 
-internal fun sigilBaseAngleDegrees(peerKey: String): Int =
+public fun sigilBaseAngleDegrees(peerKey: String): Int =
     (sigilPeerHash(peerKey) % DEGREES_PER_TURN.toULong()).toInt()
 
 /** Circular peer order before separation: base angle, full hash, then key. */

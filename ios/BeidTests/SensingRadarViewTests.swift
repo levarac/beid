@@ -17,13 +17,20 @@ final class SensingRadarViewTests: XCTestCase {
     XCTAssertEqual(projection.nodes.map(\.isDimmed), [false, true])
   }
 
+  func testProjectionUsesSharedBaseAngle() throws {
+    let source = try SharedOwnershipSource("Beid/Views/SensingRadarView.swift")
+    let project = try source.declaration("static func project(")
+    XCTAssertTrue(project.contains("let angle = Int(BeidSharedKit.sigil.sigilBaseAngleDegrees(peerKey: peer.id))"))
+    XCTAssertFalse(source.code.contains("stablePeerHash"))
+    XCTAssertFalse(source.code.contains("0xcbf29ce484222325"))
+  }
+
   func testHashMatchesFrozenSigilVectors() {
-    XCTAssertEqual(SensingRadarProjection.stablePeerHash("peer-a"), 0xb1df888881737297)
-    XCTAssertEqual(SensingRadarProjection.stablePeerHash("a"), 0xaf63dc4c8601ec8c)
-    XCTAssertEqual(SensingRadarProjection.stablePeerHash("日本語"), 0xee9ee2b5c854ef87)
-    XCTAssertEqual(SensingRadarProjection.angleDegrees(for: "peer-a"), 71)
-    XCTAssertEqual(SensingRadarProjection.angleDegrees(for: "peer-b"), 162)
-    XCTAssertEqual(SensingRadarProjection.angleDegrees(for: "peer-c"), 253)
+    let peers = ["peer-a", "peer-b", "peer-c", "a", "日本語", "k103", "k216", ""].map {
+      SensingRadarPeer(id: $0, signalStrength: .unmeasured)
+    }
+    let nodes = SensingRadarProjection.project(peers, size: size).nodes
+    XCTAssertEqual(nodes.map(\.angleDegrees), [71, 162, 253, 196, 111, 0, 359, 77])
   }
 
   func testRingPathsMatchMeasuredFigmaDiameters() {

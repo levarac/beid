@@ -27,6 +27,7 @@ import kotlin.math.sin
 import org.levarac.beid.R
 import org.levarac.beid.shared.sensing.RadarRing
 import org.levarac.beid.shared.sensing.radarRing
+import org.levarac.beid.shared.sigil.sigilBaseAngleDegrees
 import org.levarac.beid.ui.pluralText
 import org.levarac.beid.ui.theme.BeidAppTheme
 import org.levarac.beid.ui.theme.BeidOpacity
@@ -75,9 +76,6 @@ data class SensingRadarLayout(val nodes: List<SensingRadarNode>, val edges: List
 
 /** Pure projection for the renderer and the geometry tests. */
 object SensingRadarProjection {
-    private const val FNV_OFFSET_BASIS: ULong = 0xcbf29ce484222325uL
-    private const val FNV_PRIME: ULong = 0x100000001b3uL
-
     fun scale(size: Double): Double = size / BeidSize.radarField.value
 
     /** The three ring-path diameters, scaled with the field. At 362 they are 133.22, 233.12 and 333.04. */
@@ -86,22 +84,6 @@ object SensingRadarProjection {
         return listOf(BeidSize.radarRingInner, BeidSize.radarRingMiddle, BeidSize.radarRingOuter)
             .map { it.value.toDouble() * scale }
     }
-
-    /**
-     * FNV-1a 64 over UTF-8, mirroring shared's internal `sigilPeerHash`
-     * (SigilLayout.kt) exactly as iOS does. Cross-checked against shared's
-     * public `SigilPeerAngle.baseAngleDegrees` by SensingRadarProjectionTest.
-     */
-    fun stablePeerHash(peerId: String): ULong {
-        var hash = FNV_OFFSET_BASIS
-        for (byte in peerId.encodeToByteArray()) {
-            hash = (hash xor byte.toUByte().toULong()) * FNV_PRIME
-        }
-        return hash
-    }
-
-    /** Whole degrees, 0 pointing up, clockwise. */
-    fun angleDegrees(peerId: String): Int = (stablePeerHash(peerId) % 360uL).toInt()
 
     /** The radius of the ring that shared [radarRing] names for this signal. Nodes never sit between rings. */
     fun radius(signalDbm: Double?, size: Double): Double {
@@ -116,7 +98,7 @@ object SensingRadarProjection {
     fun project(peers: List<SensingRadarPeer>, size: Double, showsEdges: Boolean = true): SensingRadarLayout {
         val center = size / 2
         val nodes = peers.map { peer ->
-            val angle = angleDegrees(peer.id)
+            val angle = sigilBaseAngleDegrees(peer.id)
             val radians = angle * PI / 180
             val radius = radius(peer.signalDbm, size)
             SensingRadarNode(

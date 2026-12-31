@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BeidSharedKit
 import Foundation
 import SwiftUI
 
@@ -52,21 +53,6 @@ enum SensingRadarProjection {
       .map { $0 * scale }
   }
 
-  /// FNV-1a 64 over UTF-8, matching `sigilPeerHash` in shared's
-  /// `SigilLayout.kt`. Swift's `hashValue` is process-seeded and would rotate
-  /// every peer between launches. The caller must pass a stable normalized ID.
-  static func stablePeerHash(_ peerID: String) -> UInt64 {
-    var hash: UInt64 = 0xcbf29ce484222325
-    for byte in peerID.utf8 {
-      hash = (hash ^ UInt64(byte)) &* 0x100000001b3
-    }
-    return hash
-  }
-
-  static func angleDegrees(for peerID: String) -> Int {
-    Int(stablePeerHash(peerID) % 360)
-  }
-
   /// Nodes sit exactly on one of the three hairline rings, chosen by signal
   /// band: the stronger third of the strong..weak display range lands on the
   /// inner ring, the middle third on the middle ring, and the weaker third on
@@ -92,7 +78,7 @@ enum SensingRadarProjection {
   ) {
     let center = CGPoint(x: size / 2, y: size / 2)
     let nodes = peers.map { peer in
-      let angle = angleDegrees(for: peer.id)
+      let angle = Int(BeidSharedKit.sigil.sigilBaseAngleDegrees(peerKey: peer.id))
       let radians = Double(angle) * .pi / 180
       let radius = radius(for: peer.signalStrength, size: size)
       return SensingRadarNode(

@@ -11,6 +11,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.levarac.beid.methodReferences
 import org.levarac.beid.shared.sigil.SigilGround
 import org.levarac.beid.shared.sigil.addSigilPresence
 import org.levarac.beid.shared.sigil.createSigilInput
@@ -20,11 +21,6 @@ import org.levarac.beid.ui.theme.BeidSize
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/**
- * Port of iOS `SensingRadarViewTests` (release/1.1.0), plus the
- * Android-only cross-check of the mirrored FNV-1a angle against shared's
- * public `layoutSigil` output.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SensingRadarProjectionTest {
@@ -59,19 +55,22 @@ class SensingRadarProjectionTest {
     }
 
     @Test
-    fun hashMatchesFrozenSigilVectors() {
-        assertEquals(0xb1df888881737297uL, SensingRadarProjection.stablePeerHash("peer-a"))
-        assertEquals(0xaf63dc4c8601ec8cuL, SensingRadarProjection.stablePeerHash("a"))
-        assertEquals(0xee9ee2b5c854ef87uL, SensingRadarProjection.stablePeerHash("日本語"))
-        assertEquals(71, SensingRadarProjection.angleDegrees("peer-a"))
-        assertEquals(162, SensingRadarProjection.angleDegrees("peer-b"))
-        assertEquals(253, SensingRadarProjection.angleDegrees("peer-c"))
+    fun projectionUsesSharedBaseAngle() {
+        val calls = methodReferences(
+            checkNotNull(SensingRadarProjection::class.java.getResourceAsStream("SensingRadarProjection.class")),
+        )
+        assertTrue(("org/levarac/beid/shared/sigil/SigilLayoutKt" to "sigilBaseAngleDegrees") in calls)
+        assertFalse(calls.any { it.second == "stablePeerHash" })
     }
 
-    /**
-     * The mirror must agree with shared's own (internal) `sigilPeerHash`, read
-     * through its public output: a single-peer layout's base angle.
-     */
+    @Test
+    fun hashMatchesFrozenSigilVectors() {
+        val peers = listOf("peer-a", "peer-b", "peer-c", "a", "日本語", "k103", "k216", "")
+            .map { SensingRadarPeer(it, null) }
+        val nodes = SensingRadarProjection.project(peers, size).nodes
+        assertEquals(listOf(71, 162, 253, 196, 111, 0, 359, 77), nodes.map { it.angleDegrees })
+    }
+
     @Test
     fun angleAgreesWithSharedSigilBaseAngle() {
         val ids = listOf(
@@ -84,7 +83,8 @@ class SensingRadarProjectionTest {
             val layout = layoutSigil(input, 200.0, SigilGround.NONE)
             assertTrue(id, layout.isSuccess)
             assertEquals(1, layout.peerCount)
-            assertEquals(id, layout.peerAt(0)!!.baseAngleDegrees, SensingRadarProjection.angleDegrees(id))
+            val node = SensingRadarProjection.project(listOf(SensingRadarPeer(id, null)), size).nodes.single()
+            assertEquals(id, layout.peerAt(0)!!.baseAngleDegrees, node.angleDegrees)
         }
     }
 
