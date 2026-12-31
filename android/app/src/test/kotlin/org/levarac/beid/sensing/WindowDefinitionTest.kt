@@ -81,6 +81,26 @@ class WindowDefinitionTest {
     // Criterion 1
 
     @Test
+    fun oneUnreadableWindowDoesNotBlockTheOthersOrLoseItsOwnRetry() {
+        registry.error = "timeout"
+        val phone = Phone()
+        phone.closeWindowAt(CLOSING)
+        phone.closeWindowAt(CLOSING + 300)
+        val first = closedWindowFolder.resolve("${window(1)}.snapshot")
+        check(first.setReadable(false))
+        try {
+            registry.error = null
+            phone.drain.start()
+            assertSigned(window(2), CLOSING + 300, definition2)
+            assertTrue(first.isFile)
+        } finally {
+            check(first.setReadable(true))
+        }
+        phone.drain.start()
+        assertSigned(window(1), CLOSING, definition2)
+    }
+
+    @Test
     fun aTriggerDuringAFailedQuestionStillStartsAnotherPass() {
         val phone = Phone()
         registry.beforeQuestion = {
