@@ -32,3 +32,9 @@ class FirstFailureTests(unittest.TestCase):
     def test_lowercase_boot_failure(self):
         self.assertEqual(classify("failed to boot the device", "simulator-boot"), ("A", "simulator-boot"))
         self.assertEqual(classify("failed - Failed to boot the device", "simulator-boot")[0], "unknown")
+
+    def test_device_pair_exception_requires_related_evidence(self):
+        from scripts.ios_first_failure import classify_boot
+
+        self.assertEqual(classify_boot("devicePair ready\nuncaught exception in another service")[0], "unknown")
+        self.assertEqual(classify_boot("uncaught exception accessing devicePair")[0], "A")
