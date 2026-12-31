@@ -81,6 +81,19 @@ class WindowDefinitionTest {
     // Criterion 1
 
     @Test
+    fun aTriggerDuringAFailedQuestionStillStartsAnotherPass() {
+        val phone = Phone()
+        registry.beforeQuestion = {
+            registry.beforeQuestion = null
+            phone.drain.start()
+            throw IOException("question failed")
+        }
+        phone.closeWindowAt(CLOSING)
+        assertEquals(listOf(CLOSING, CLOSING), registry.asked)
+        assertSigned(window(1), CLOSING, definition2)
+    }
+
+    @Test
     fun aWindowInThePeriodOfTheJoinIsSignedAndSentWithTheRegistryDown() {
         registry.error = "timeout"
         val phone = Phone()
@@ -917,6 +930,7 @@ class WindowDefinitionTest {
         /** Questions for these times get no answer. */
         var unanswered: LongRange? = null
         var definitions: List<SubmissionOperatorConfiguration> = listOf(definition1, definition2, definition3)
+        var beforeQuestion: (() -> Unit)? = null
         var holdsAnswers = false
         val asked = CopyOnWriteArrayList<Long>()
 
@@ -938,6 +952,7 @@ class WindowDefinitionTest {
         ) {
             assertEquals(EVENT_ID, eventIdHex)
             asked += observedAtEpochSeconds
+            beforeQuestion?.invoke()
             val answer = {
                 val (configuration, code) = answerFor(observedAtEpochSeconds)
                 completion(configuration, code)
