@@ -1558,6 +1558,7 @@ class EventJoinCoordinator internal constructor(
                             lastDetectionMillis = checkpoint.lastDetectionMillis))
                     } else {
                         it.updateSignatureState(proofId, true, binding != null,
+                            minimumPeersVerified = checkpoint.aggregate.deviceCount,
                             eventName = checkpoint.eventName, eventIdHex = checkpoint.eventIdHex,
                             firstDetectionMillis = checkpoint.firstDetectionMillis,
                             lastDetectionMillis = checkpoint.lastDetectionMillis)
