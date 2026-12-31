@@ -131,7 +131,7 @@ final class SensingStopFlowTests: XCTestCase {
     let signatures = fixture.signingCallCount
     app.scanRouteDidDisappear(oldRouteID)
     XCTAssertFalse(app.canPresentRootEventSigningKeyFailure)
-    XCTAssertEqual(fixture.sensingCoordinator.eventSigningKeyFailure, .discardFailed)
+    XCTAssertEqual(fixture.sensingCoordinator.eventSigningKeyFailure?.title, "Record not saved")
     app.scanRouteDidDisappear(newRouteID)
     XCTAssertTrue(app.canPresentRootEventSigningKeyFailure)
     XCTAssertEqual(fixture.recordWriteCount, writes)
@@ -790,7 +790,7 @@ final class SensingStopFlowTests: XCTestCase {
     fixture.app.confirmStopSensing()
     XCTAssertEqual(try fixture.effects(), stopped)
     fixture.sensing.dismissEventSigningKeyFailure()
-    XCTAssertEqual(fixture.sensing.eventSigningKeyFailure, .discardFailed,
+    XCTAssertEqual(fixture.sensing.eventSigningKeyFailure?.title, "Record not saved",
                    "The current finalization's existing explanation survives the earlier notice")
     fixture.sensing.dismissEventSigningKeyFailure()
     let acknowledged = try fixture.effects()
@@ -830,14 +830,19 @@ final class SensingStopFlowTests: XCTestCase {
 
   func testCurrentFinalizationFailureStillExplainsStopWhenNoticeValueAlreadyMatches() async throws {
     let fixture = try makeNoticeBoundaryFixture()
-    _ = try await prepareNoticeRecording(fixture)
-    fixture.app.requestScanClose()
+    _ = try prepareRealWindowRecording(fixture)
     fixture.proofStore.resetForUITesting()
-    fixture.runtime.onEventSigningKeyFailure?(.discardFailed)
+    fixture.sensing.handleDetection(
+      enin: 8, rpid: DetectionFixture.rotatingRpid(device: 0, enin: 8),
+      detectedDisplayId: DetectionFixture.displayId(device: 0)
+    )
+    let failure = try XCTUnwrap(fixture.sensing.eventSigningKeyFailure)
+    XCTAssertEqual(failure.title, "Record not saved")
+    fixture.app.requestScanClose()
 
     fixture.app.confirmStopSensing()
 
-    XCTAssertEqual(fixture.sensing.eventSigningKeyFailure, .discardFailed)
+    XCTAssertEqual(fixture.sensing.eventSigningKeyFailure, failure)
     XCTAssertNil(fixture.app.stopOutcome, "An unchanged enum value does not mean no current failure occurred")
     XCTAssertNil(fixture.app.sealedSnapshot)
     XCTAssertFalse(fixture.app.scanPresented)
@@ -1098,7 +1103,9 @@ final class SensingStopFlowTests: XCTestCase {
     app.requestScanClose()
     app.confirmStopSensing()
 
-    XCTAssertEqual(fixture.sensingCoordinator.eventSigningKeyFailure, .discardFailed)
+    let failure = try XCTUnwrap(fixture.sensingCoordinator.eventSigningKeyFailure)
+    XCTAssertEqual(failure.title, "Record not saved")
+    XCTAssertEqual(failure.message, "Your Record could not be saved for this session. Return to Now to join again.")
     XCTAssertNil(fixture.proofStore.proof(withId: proofID))
     XCTAssertNotNil(fixture.selfProofStore.record(forProofId: proofID), "Preserve independently saved signature bytes")
     XCTAssertNotNil(fixture.sensingCoordinator.sessionAggregateSnapshot(forProofId: proofID))
@@ -1109,7 +1116,7 @@ final class SensingStopFlowTests: XCTestCase {
     let writes = fixture.recordWriteCount
     let signatures = fixture.signingCallCount
     app.confirmStopSensing()
-    XCTAssertEqual(fixture.sensingCoordinator.eventSigningKeyFailure, .discardFailed)
+    XCTAssertEqual(fixture.sensingCoordinator.eventSigningKeyFailure, failure)
     XCTAssertEqual(fixture.signingCallCount, signatures)
     XCTAssertEqual(fixture.recordWriteCount, writes)
     XCTAssertEqual(try fixtureArtifacts(fixture), artifacts, "Preserve signed and unsigned files byte for byte")
@@ -1407,7 +1414,7 @@ final class SensingStopFlowTests: XCTestCase {
 
     XCTAssertNil(coordinator.sensingCoordinator.currentProofID)
     XCTAssertEqual(coordinator.sensingCoordinator.phase, .idle)
-    XCTAssertEqual(coordinator.sensingCoordinator.eventSigningKeyFailure, .discardFailed)
+    XCTAssertEqual(coordinator.sensingCoordinator.eventSigningKeyFailure?.title, "Record not saved")
     XCTAssertNil(coordinator.stopOutcome)
   }
 

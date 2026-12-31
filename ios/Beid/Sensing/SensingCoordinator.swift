@@ -780,17 +780,29 @@ final class SensingCoordinator: ObservableObject {
     demoInterpreterIsParked ? demoInterpreterCursor : nil
   }
 
-  /// The number of ENIN windows locally signed and stored for one event
-  /// (beid#137's Transparency screen, "Recorded on device" row —
-  /// `docs/specs/visibility-aggregation-ui.md` §5.1). Filters
-  /// `WindowReportStore.reports` by `eventCode`, which is `WindowReport`'s
-  /// own stable per-event field — not the shared unsent-window ledger,
-  /// which has no event scoping (`openWindow` takes only an opaque UUID)
-  /// and never drains today (no report-submission path exists yet), so a
-  /// ledger-derived count would be lifetime-cumulative across every
-  /// session ever run rather than scoped to this event.
+  /// A canonical capture can outlive a failed legacy signature. Conversely,
+  /// the legacy summary alone cannot replace the peers of a failed capture.
+  /// Combine captures across recordings before checking for incomplete intervals.
+  private func recordedWindowCount(_ reports: [WindowReport], matching: (String?) -> Bool) -> Int {
+    var enins: [UUID: Int] = [:]
+    for report in reports where matching(report.eventCode) {
+      enins[report.id] = report.enin
+    }
+    var saved = Set(enins.keys)
+    var failed = Set<UUID>()
+    for proof in proofStore?.proofs ?? [] where matching(proof.eventCode) {
+      guard let saves = proof.windowSaves else { continue }
+      saved.formUnion(saves.saved)
+      failed.formUnion(saves.failed)
+      if let intervals = saves.enins {
+        enins.merge(intervals) { _, capture in capture }
+      }
+    }
+    return RecordingWindowSaves(saved: saved, failed: failed, enins: enins).intervalCounts.saved
+  }
+
   func recordedWindowCount(forEventCode eventCode: String) -> Int {
-    windowReportStore.reports.filter { $0.eventCode == eventCode }.count
+    recordedWindowCount(windowReportStore.reports) { $0 == eventCode }
   }
 
   /// Display metadata for an already-linked UUID; absence is never an ENIN guess.
@@ -806,7 +818,7 @@ final class SensingCoordinator: ObservableObject {
 
   func availableRecordedWindowCount(forEventCode eventCode: String) -> Int? {
     guard !isLedgerLoading, let reports = try? windowReportStore.persistedReportsForLedgerRecovery() else { return nil }
-    return reports.filter { EventGrouping.sameEvent($0.eventCode, eventCode) }.count
+    return recordedWindowCount(reports) { EventGrouping.sameEvent($0, eventCode) }
   }
 
   /// beid#292's Transparency screen ("Sent"/"Acceptance receipt" rows): the
@@ -1944,6 +1956,7 @@ final class SensingCoordinator: ObservableObject {
       }
 
       self.windowReportStore = recoveredWindowReportStore
+      self.reconcileWindowSaves()
       self.unsentWindowLedgerRuntime = recoveredRuntime
       self.selfProofCheckpointStore = SelfProofCheckpointStore(fileURL: selfProofCheckpointFileURL)
       if let loadFailure {
@@ -2266,6 +2279,7 @@ final class SensingCoordinator: ObservableObject {
       self?.recordSigningKeyChange(forEventCode: eventCode, reason: reason)
     }
     if !deferCheckpointRecovery {
+      reconcileWindowSaves()
       rebuildSelfProofDiscardNotices()
       reconcileSelfProofCheckpointIfNeeded()
     }
@@ -4312,6 +4326,9 @@ final class SensingCoordinator: ObservableObject {
     joinRefusalReasonKey = nil
     activeCommit = nil
     activeEventSigningPublicKey = nil
+    if let activeProofId {
+      proofStore?.updateWindowSaves(for: activeProofId) { $0.openLaunchID = nil }
+    }
     activeProofId = nil
     pendingBindingMessage = nil
     bindingState = .none
@@ -5454,7 +5471,14 @@ final class SensingCoordinator: ObservableObject {
     phase = .recording(event: event, peersVerified: peersVerified)
     let proofId = UUID()
     activeProofId = proofId
-    let proof = Proof(id: proofId, eventName: event.name, date: Date(), peersVerified: peersVerified, eventCode: event.id)
+    var proof = Proof(id: proofId, eventName: event.name, date: Date(), peersVerified: peersVerified, eventCode: event.id)
+    // Write the first open marker with the parent itself. A kill can precede
+    // the first checkpoint. Demo sessions never open native report windows.
+    if currentWindowId != nil {
+      proof.windowSaves = RecordingWindowSaves(
+        openLaunchID: RecordingWindowSaves.launchID, localReportsOnly: reportSubmissionRuntime == nil
+      )
+    }
     onProofCollected?(proof)
     arrival.createRecord(at: sensingPresentationNow(Date()))
     scheduleArrivalFinish()
@@ -5839,6 +5863,9 @@ final class SensingCoordinator: ObservableObject {
     recordDiagnostic(.windowOpened(enin))
     let windowId = UUID()
     currentWindowId = windowId
+    if let activeProofId {
+      proofStore?.updateWindowSaves(for: activeProofId) { $0.openLaunchID = RecordingWindowSaves.launchID }
+    }
     currentWindowEnin = enin
     // The clock can move back, so the newest window is not always the highest.
     // Barnard refuses a self-proof whose start is above its end.
@@ -6092,6 +6119,19 @@ final class SensingCoordinator: ObservableObject {
       eventSigningPublicKey: activeEventSigningPublicKey
     )
 
+    // The local legacy report cannot restore the peer IDs of a failed
+    // capture. When submission is disabled it is the only report we write.
+    defer {
+      if let activeProofId {
+        let saved = reportSubmissionRuntime?.hasSavedWindow(id: currentWindowId)
+          ?? (windowReportStore.report(id: currentWindowId) != nil)
+        proofStore?.updateWindowSaves(for: activeProofId) {
+          $0.record(currentWindowId, saved: saved, enin: enin)
+          $0.openLaunchID = nil
+        }
+      }
+    }
+
     let observationReference: String
     if let currentWindowObservationReference {
       observationReference = currentWindowObservationReference
@@ -6171,10 +6211,33 @@ final class SensingCoordinator: ObservableObject {
     clearCurrentWindowState()
   }
 
+  // Capture and notice writes are independent. On relaunch repair a stale
+  // failure from the store that owned the recording, even if submission
+  // has been enabled or disabled since then.
+  private func reconcileWindowSaves() {
+    guard let proofStore else { return }
+    for proof in proofStore.proofs {
+      guard let saves = proof.windowSaves else { continue }
+      let recovered = saves.failed.filter { id in
+        if saves.localReportsOnly == true { return windowReportStore.report(id: id) != nil }
+        return reportSubmissionRuntime?.hasSavedWindow(id: id) == true
+      }
+      guard !recovered.isEmpty else { continue }
+      proofStore.updateWindowSaves(for: proof.id) { current in
+        for id in recovered { current.record(id, saved: true) }
+      }
+    }
+  }
+
   private func redeliverPendingWindowReports() {
     while let report = windowReportRedeliveryBuffer.reports.first {
       do {
         let observationReference = try windowReportStore.add(report)
+        if let proofStore,
+           let owner = proofStore.proofs.first(where: { $0.windowSaves?.failed.contains(report.id) == true }),
+           owner.windowSaves?.localReportsOnly == true {
+          proofStore.updateWindowSaves(for: owner.id) { $0.record(report.id, saved: true) }
+        }
         if let unsentWindowLedgerRuntime {
           try unsentWindowLedgerRuntime.closeWindow(
             windowId: report.id.uuidString.lowercased(),
@@ -6345,6 +6408,11 @@ final class SensingCoordinator: ObservableObject {
     return result
   }
 
+  private func recordSaveFailure(for proofId: UUID) {
+    let missingActiveRecord = proofId == activeProofId && proofStore?.hasPersistedProof(withId: proofId) == false
+    recordEventSigningKeyFailure(missingActiveRecord ? .currentRecordingSaveFailed : .discardFailed)
+  }
+
   private func persistSelfProofRecord(
     _ record: SelfProofRecord, recoveredFrom source: URL? = nil, onExplainingAlert: () -> Void = {}
   ) -> SelfProofRecord? {
@@ -6355,7 +6423,7 @@ final class SensingCoordinator: ObservableObject {
       try selfProofCheckpointStore.clearDurably(for: record.proofId, recoveredFrom: source)
       return record
     } catch {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: record.proofId)
       onExplainingAlert()
       return nil
     }
@@ -6377,7 +6445,7 @@ final class SensingCoordinator: ObservableObject {
         onExplainingAlert()
       }
     } catch {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: proofId)
       onExplainingAlert()
     }
   }
@@ -6492,7 +6560,7 @@ final class SensingCoordinator: ObservableObject {
       return
     }
     if let proofStore, !proofStore.hasPersistedProof(withId: proofId) {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: proofId)
       onExplainingAlert()
       return
     }
@@ -6512,7 +6580,7 @@ final class SensingCoordinator: ObservableObject {
       Self.ledgerLog.error("Unable to save self-proof checkpoint: \(String(describing: type(of: error)), privacy: .public)")
     }
     if !saved {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: proofId)
       onExplainingAlert()
     }
   }
@@ -6534,7 +6602,10 @@ final class SensingCoordinator: ObservableObject {
                               stage: "admission", outcome: "waiting_storage_load")
       return false
     }
-    proofStore?.reloadAfterReadFailure()
+    if proofStore?.hasReadableProofs == false {
+      proofStore?.reloadAfterReadFailure()
+      reconcileWindowSaves()
+    }
     guard !selfProofStore.isPersistenceSuspended else {
       refuseSessionAdmissionForStorage(retry: retry)
       return false

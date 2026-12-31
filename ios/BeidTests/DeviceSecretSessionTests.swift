@@ -292,7 +292,11 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertFalse(parents.hasPersistedProof(withId: proofId))
     XCTAssertNil(parents.proof(withId: proofId))
     XCTAssertNil(SelfProofCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")).checkpoint)
-    XCTAssertEqual(coordinator.eventSigningKeyFailure, .discardFailed)
+    XCTAssertEqual(coordinator.eventSigningKeyFailure?.title, "Record not saved")
+    XCTAssertEqual(
+      coordinator.eventSigningKeyFailure?.message,
+      "Your Record could not be saved for this session. Return to Now to join again."
+    )
   }
 
   func testCheckpointAcknowledgementFailureIsShownBeforePendingNotice() throws {
@@ -1411,6 +1415,7 @@ final class DeviceSecretSessionTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: checkpointURL), original)
     XCTAssertNotNil(records.lastPersistenceError)
     XCTAssertEqual(coordinator.eventSigningKeyFailure, .discardFailed)
+    XCTAssertEqual(coordinator.eventSigningKeyFailure?.title, "Earlier record update failed")
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "NEXT")
 

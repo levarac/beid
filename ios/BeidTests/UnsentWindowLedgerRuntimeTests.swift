@@ -704,7 +704,12 @@ final class UnsentWindowLedgerRuntimeTests: XCTestCase {
   }
 
   func testReportWriteFailureAtStopStillTearsDownAndRedeliversOnLaterDetection() throws {
-    let fixture = try makeRecoverableReportFailureFixture(named: "report-failure-stop")
+    let parents = temporaryDirectory(named: "redelivery-records")
+    defer { try? FileManager.default.removeItem(at: parents) }
+    let url = parents.appendingPathComponent("proofs.json")
+    let proofs = ProofStore(fileURL: url)
+    let fixture = try makeRecoverableReportFailureFixture(named: "report-failure-stop", proofs: proofs)
+    fixture.coordinator.onProofCollected = { proofs.add($0) }
     defer { try? FileManager.default.removeItem(at: fixture.directory) }
     fixture.coordinator.startSensing(eventCode: "TEST-REPORT-FAILURE-STOP")
 
@@ -731,6 +736,8 @@ final class UnsentWindowLedgerRuntimeTests: XCTestCase {
     XCTAssertEqual(fixture.coordinator.phase, .idle)
     XCTAssertNil(fixture.coordinator.currentWindowIdForTesting)
     XCTAssertTrue(fixture.reportStore.reports.isEmpty)
+    let original = try XCTUnwrap(proofs.proofs.first)
+    XCTAssertEqual(original.windowSaves?.failed, [stoppedWindowId])
 
     try fixture.restoreReportWrites()
     fixture.coordinator.startSensing(eventCode: "TEST-REPORT-FAILURE-STOP-LATER")
@@ -751,6 +758,69 @@ final class UnsentWindowLedgerRuntimeTests: XCTestCase {
     )
     XCTAssertTrue(duplicateClose.isSuccess)
     XCTAssertFalse(duplicateClose.changed, "the later detection must redeliver the parked report")
+    let restored = try XCTUnwrap(ProofStore(fileURL: url).proof(withId: original.id)?.windowSaves)
+    XCTAssertEqual(restored.saved, [stoppedWindowId])
+    XCTAssertTrue(restored.failed.isEmpty)
+    XCTAssertEqual(fixture.coordinator.recordedWindowCount(forEventCode: report.eventCode), 1)
+  }
+
+  func testRelaunchCountsRedeliveredLocalReportWhenProofWriteFailed() async throws {
+    try await checkRedeliveryAfterRelaunch(submitting: false, relaunchSubmitting: false)
+    try await checkRedeliveryAfterRelaunch(submitting: false, relaunchSubmitting: true)
+  }
+
+  func testDisablingSubmissionDoesNotReplaceMissingCaptureWithLocalReport() async throws {
+    try await checkRedeliveryAfterRelaunch(submitting: true, relaunchSubmitting: false)
+  }
+
+  private func checkRedeliveryAfterRelaunch(submitting: Bool, relaunchSubmitting: Bool) async throws {
+    let directory = temporaryDirectory(named: "redelivery-proofs")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("proofs.json")
+    var blocked = false
+    let proofs = ProofStore(fileURL: url, writeData: { data, destination in
+      if blocked { throw CocoaError(.fileWriteOutOfSpace) }
+      try data.write(to: destination, options: .atomic)
+    })
+    let fixture = try makeRecoverableReportFailureFixture(
+      named: "redelivery", proofs: proofs, runtime: submitting ? ColdLaunchSubmissionRuntimeSpy() : nil
+    )
+    defer { try? FileManager.default.removeItem(at: fixture.directory) }
+    let coordinator = fixture.coordinator
+    coordinator.onProofCollected = { proofs.add($0) }
+    coordinator.startSensing(eventCode: "TEST-REDELIVERY")
+    for peer in 0..<BeidConfig.eventConfirmThreshold {
+      coordinator.handleDetection(
+        enin: 1, rpid: "peer-\(peer)", detectedDisplayId: DetectionFixture.displayId(device: peer)
+      )
+    }
+    let id = try XCTUnwrap(coordinator.currentWindowIdForTesting)
+    try fixture.blockReportWrites()
+    coordinator.stopSensing()
+    try fixture.restoreReportWrites()
+    blocked = true
+    coordinator.redeliverPendingWindowReportsForTesting()
+    let report = try XCTUnwrap(WindowReportStore(fileURL: fixture.reportFileURL).report(id: id))
+    let restarted = ProofStore(fileURL: url)
+    XCTAssertEqual(restarted.proofs.first?.windowSaves?.failed, [id])
+
+    let launch = SensingCoordinator(
+      loadingFromDirectory: fixture.reportParentURL,
+      sensingCryptography: DeterministicSensingCryptography(),
+      reportSubmissionRuntime: relaunchSubmitting ? ColdLaunchSubmissionRuntimeSpy() : nil,
+      proofStore: restarted
+    )
+    await launch.waitForLedgerLoadToFinish()
+    let saves = try XCTUnwrap(ProofStore(fileURL: url).proofs.first?.windowSaves)
+    if submitting {
+      XCTAssertEqual(saves.failed, [id])
+      XCTAssertTrue(saves.saved.isEmpty)
+      XCTAssertEqual(launch.availableRecordedWindowCount(forEventCode: report.eventCode), 0)
+    } else {
+      XCTAssertEqual(saves.saved, [id])
+      XCTAssertTrue(saves.failed.isEmpty)
+      XCTAssertEqual(launch.availableRecordedWindowCount(forEventCode: report.eventCode), 1)
+    }
   }
 
   func testReportWriteFailureUntilProcessDeathDiscardsOpenWindowWithoutOrphanSubmission() throws {
@@ -1298,7 +1368,7 @@ final class UnsentWindowLedgerRuntimeTests: XCTestCase {
   }
 
   private func makeRecoverableReportFailureFixture(
-    named name: String
+    named name: String, proofs: ProofStore? = nil, runtime: (any WindowReportSubmissionRuntimeProtocol)? = nil
   ) throws -> RecoverableReportFailureFixture {
     let directory = temporaryDirectory(named: name)
     let reportParentURL = directory.appendingPathComponent("report-parent", isDirectory: true)
@@ -1325,7 +1395,7 @@ final class UnsentWindowLedgerRuntimeTests: XCTestCase {
         store: ledgerStore,
         ledgerInstanceIdHex: "000102030405060708090a0b0c0d0e0f"
       ),
-      sensingCryptography: DeterministicSensingCryptography()
+      sensingCryptography: DeterministicSensingCryptography(), reportSubmissionRuntime: runtime, proofStore: proofs
     )
     coordinator.useDemoEventMode = false
     return RecoverableReportFailureFixture(
