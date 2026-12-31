@@ -111,16 +111,24 @@ class ReportSendingTest {
 
     @Test
     fun aFailedDeletionOfThePermissionIsReportedAndLeavesNoAgreement() {
-        makeUndeletable(permission)
-        val sending = launch()
+        val undeletable = object : File(permission.path) {
+            override fun delete(): Boolean = false
+        }
+        val sending = ReportSending(undeletable, enabled = true)
+        sending.answer(allows = true)
         sending.allowEarlierObservations()
         assertTrue(sending.isEarlierAllowed)
+        assertTrue(agreement.isFile)
 
         assertFalse(sending.withdraw())
 
         assertFalse(sending.isAllowed)
+        assertFalse(sending.isEarlierAllowed)
+        assertTrue(permission.isFile)
         assertFalse(agreement.exists())
-        assertFalse(launch().isEarlierAllowed)
+        val relaunched = launch()
+        assertTrue(relaunched.isAllowed)
+        assertFalse(relaunched.isEarlierAllowed)
     }
 
     @Test

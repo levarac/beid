@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -481,14 +482,19 @@ class SubmissionOperatorQueuesTest {
         val starting = CountDownLatch(1)
         val goOn = CountDownLatch(1)
         val request = thread { sending.whileAllowed { starting.countDown(); goOn.await() } }
-        starting.await()
-        val withdrawal = thread { sending.withdraw() }
-
-        waitUntil { withdrawal.state == Thread.State.BLOCKED }
-        assertTrue(sending.choice.value.isAllowed, "the withdrawal waits for the request that is starting")
-        goOn.countDown()
-        request.join()
-        withdrawal.join()
+        val withdrawal = thread(start = false) { sending.withdraw() }
+        try {
+            assertTrue(starting.await(5, TimeUnit.SECONDS), "request never started")
+            withdrawal.start()
+            waitUntil { withdrawal.state == Thread.State.BLOCKED }
+            assertTrue(sending.choice.value.isAllowed, "the withdrawal waits for the request that is starting")
+        } finally {
+            goOn.countDown()
+            request.join(5_000)
+            withdrawal.join(5_000)
+        }
+        assertFalse(request.isAlive)
+        assertFalse(withdrawal.isAlive)
 
         assertFalse(sending.whileAllowed { error("must not start") })
     }

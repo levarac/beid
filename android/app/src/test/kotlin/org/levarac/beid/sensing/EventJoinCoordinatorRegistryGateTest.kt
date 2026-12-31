@@ -673,10 +673,12 @@ class EventJoinCoordinatorRegistryGateTest {
         val coordinator = coordinator(engine, registry)
         coordinator.joinEvent("ABANDONED-EVENT")
         runCurrent()
+        assertEquals(1, registry.lookupRequests)
 
         coordinator.leaveEvent()
         registry.completeHeldLookup()
         runCurrent()
+        assertEquals(0, registry.definitionRequests, "a late lookup must not start a definition read")
         registry.completeHeldDefinition()
         runCurrent()
 

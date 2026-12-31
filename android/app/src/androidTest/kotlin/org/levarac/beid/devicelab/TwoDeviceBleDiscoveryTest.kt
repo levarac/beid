@@ -83,7 +83,18 @@ class TwoDeviceBleDiscoveryTest {
             }
         } finally {
             activeHarness?.let { harness ->
-                activityRule.scenario.onActivity { harness.coordinator.dispose() }
+                activityRule.scenario.onActivity {
+                    try {
+                        harness.coordinator.dispose()
+                    } finally {
+                        harness.radio.dispose()
+                    }
+                    val state = harness.radio.getState()
+                    check(!state.isScanning && !state.isAdvertising) { "Device-lab radio still active" }
+                    check(harness.radio.onEvent == null && harness.radio.onDebugEvent == null) {
+                        "Device-lab radio retained its callbacks"
+                    }
+                }
             }
         }
     }

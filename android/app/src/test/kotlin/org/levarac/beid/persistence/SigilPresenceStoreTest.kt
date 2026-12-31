@@ -226,7 +226,10 @@ class SigilPresenceStoreTest {
         store.persist(session, observations, UUID.randomUUID())
         val bytes = file.readText()
         listOf("d0000001", "d0000002", "r1", "r2", "r3").forEach {
-            assertFalse(bytes.contains("\"$it\"") || bytes.contains("\t$it"), "found $it in the presence file")
+            assertFalse(
+                bytes.contains("\"$it\"") || bytes.contains("\t$it") || bytes.contains("\\t$it"),
+                "found $it in the presence file",
+            )
         }
         assertFalse(bytes.contains("d000000"))
     }
