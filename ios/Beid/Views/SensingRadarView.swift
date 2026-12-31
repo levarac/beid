@@ -29,13 +29,9 @@ struct SensingRadarEdge: Equatable {
   let to: CGPoint
 }
 
-/// Provisional signal mapping; Figma fixes the drawing dimensions in DS.Size,
-/// while real-device observation must settle these dBm display anchors.
 private enum SensingRadarMetrics {
   static let coreClearance: CGFloat = 14
   static let outerInset: CGFloat = 12
-  static let strongSignalDbm = -40.0
-  static let weakSignalDbm = -100.0
 }
 
 /// Pure, small projection for the SwiftUI renderer and geometry tests.
@@ -63,13 +59,14 @@ enum SensingRadarProjection {
   /// hardware-verified calibration, and the bands are display only.
   static func radius(for signal: NodeSignalStrength, size: CGFloat) -> CGFloat {
     let diameters = ringDiameters(size: size)
-    guard case let .measured(dBm) = signal, dBm.isFinite, dBm < 0 else {
-      return diameters[2] / 2
+    let signalDbm: Double?
+    switch signal {
+    case .unmeasured: signalDbm = nil
+    case .measured(let dBm): signalDbm = dBm
     }
-    let fraction = (SensingRadarMetrics.strongSignalDbm - dBm)
-      / (SensingRadarMetrics.strongSignalDbm - SensingRadarMetrics.weakSignalDbm)
-    if fraction < 1.0 / 3.0 { return diameters[0] / 2 }
-    if fraction < 2.0 / 3.0 { return diameters[1] / 2 }
+    let ring = BeidSharedKit.sensing.radarRing(signalDbm: signalDbm)
+    if ring == .INNER { return diameters[0] / 2 }
+    if ring == .MIDDLE { return diameters[1] / 2 }
     return diameters[2] / 2
   }
 

@@ -1706,7 +1706,7 @@ final class AppCoordinator: ObservableObject {
     case .eventFound(let event), .recording(let event, _), .signalLost(let event, _):
       scanPresented = true
       finalizeStop(
-        SensingStopConfirmSnapshot(proofID: sensingCoordinator.currentProofID, event: event),
+        askedSessionID: event.sessionID, askedProofID: sensingCoordinator.currentProofID,
         periodEnded: true
       )
     }
@@ -1719,18 +1719,18 @@ final class AppCoordinator: ObservableObject {
     guard sealedSnapshot == nil,
       stopConfirmSnapshot == nil, stopOutcome == nil else { return }
     sensingCoordinator.recordDiagnostic(.lifecycle(.stopRequested))
-    let event: EventSession
-    switch sensingCoordinator.phase {
-    case .eventFound(let currentEvent), .recording(let currentEvent, _), .signalLost(let currentEvent, _):
-      event = currentEvent
-    case .idle, .sensing:
+    let proofID = sensingCoordinator.currentProofID
+    let request = BeidSharedKit.sensing.stopRequest(
+      currentPhase: sensingCoordinator.currentPhaseKind, currentRecordId: proofID?.uuidString
+    )
+    if request == .STOP_NOW {
       // With no detection at the tap, Stop is final. Radio shutdown must not create an unseen Record.
       resetAndDismissScan()
       return
     }
+    guard let event = sensingCoordinator.currentEventSession else { return }
     stopConfirmSnapshot = SensingStopConfirmSnapshot(
-      proofID: sensingCoordinator.currentProofID,
-      event: event
+      proofID: proofID, event: event, hasRecord: request == .ASK_WITH_RECORD
     )
     selectedHomeTab = .now
     scanPresented = true
@@ -1750,22 +1750,25 @@ final class AppCoordinator: ObservableObject {
     guard let snapshot = stopConfirmSnapshot else { return }
     stopConfirmSnapshot = nil
     guard sensingCoordinator.prepareForManualStop() else { return }
-    finalizeStop(snapshot, periodEnded: false)
+    finalizeStop(askedSessionID: snapshot.event.sessionID, askedProofID: snapshot.proofID, periodEnded: false)
   }
 
-  private func finalizeStop(_ snapshot: SensingStopConfirmSnapshot, periodEnded: Bool) {
-    let event: EventSession
-    switch sensingCoordinator.phase {
-    case .eventFound(let currentEvent), .recording(let currentEvent, _), .signalLost(let currentEvent, _):
-      event = currentEvent
-    case .idle, .sensing:
-      homeDiscoveryHeldAfterStop = true
-      stoppedSessionRecordID = nil
-      scanPresented = false
+  private func finalizeStop(askedSessionID: UUID, askedProofID: UUID?, periodEnded: Bool) {
+    let event = sensingCoordinator.currentEventSession
+    guard BeidSharedKit.sensing.stopStillApplies(
+      askedEventId: askedSessionID.uuidString,
+      askedRecordId: askedProofID?.uuidString,
+      currentPhase: sensingCoordinator.currentPhaseKind,
+      currentEventId: event?.sessionID.uuidString,
+      currentRecordId: sensingCoordinator.currentProofID?.uuidString
+    ), let event else {
+      if event == nil {
+        homeDiscoveryHeldAfterStop = true
+        stoppedSessionRecordID = nil
+        scanPresented = false
+      }
       return
     }
-    guard event.sessionID == snapshot.event.sessionID else { return }
-    if let expectedID = snapshot.proofID, sensingCoordinator.currentProofID != expectedID { return }
     if !periodEnded, !sensingCoordinator.stopRadioForConfirmedStop() { return }
     let proofID = sensingCoordinator.currentProofID
     if !periodEnded { sensingCoordinator.recordDiagnostic(.lifecycle(.stopConfirmed)) }
@@ -1823,9 +1826,15 @@ final class AppCoordinator: ObservableObject {
   static func stopPresentation(
     attemptedRecordID: UUID?, signedRecordID: UUID?, storedRecordID: UUID?, hasExplainingAlert: Bool
   ) -> StopPresentation {
-    guard !hasExplainingAlert, let attemptedRecordID else { return .dismiss }
-    guard storedRecordID == attemptedRecordID else { return .noRecordSaved }
-    return signedRecordID == attemptedRecordID ? .sealed : .dismiss
+    let outcome = BeidSharedKit.sensing.stopOutcome(
+      attemptedRecordId: attemptedRecordID?.uuidString,
+      signedRecordId: signedRecordID?.uuidString,
+      storedRecordId: storedRecordID?.uuidString,
+      hasExplainingAlert: hasExplainingAlert
+    )
+    if outcome == .SEALED { return .sealed }
+    if outcome == .NO_RECORD_SAVED { return .noRecordSaved }
+    return .dismiss
   }
 
   func dismissStopOutcome() {
