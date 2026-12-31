@@ -269,6 +269,7 @@ fun AppNavHost(
                     )[EventJoinViewModel::class.java]
                 }
                 SensingDetailsRoute(
+                    bluetoothOff = radioOff,
                     viewModel = viewModel,
                     session = session,
                     // Named, so a second call after the page has gone pops nothing else.
@@ -368,6 +369,7 @@ fun AppNavHost(
                     proofRecordStore,
                     sessionAggregateSnapshotStore,
                     recordId = UUID.fromString(recordIdArg),
+                    opening = session.opening,
                     onRecordNotFound = { navController.popBackStack() },
                     sigilPresenceStore = sigilPresenceStore,
                 )

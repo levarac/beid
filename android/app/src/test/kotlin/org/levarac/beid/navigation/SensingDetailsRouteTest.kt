@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -34,6 +35,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import org.levarac.beid.sensing.SensingOpening
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -101,6 +104,82 @@ class SensingDetailsRouteTest {
     private fun status() = compose.onNodeWithTag(EventJoinScreenTestTags.PHASE_STATUS)
     private fun backArrow() = compose.onNodeWithTag(SensingDetailsTestTags.BACK).performClick()
     private fun systemBack() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+    @Config(qualifiers = "en-rUS-w640dp-h320dp-land")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun openingControlsStayOutsideTheScrollAtMaximumTextAndKeepSensingReturnsToNow() {
+        RuntimeEnvironment.setFontScale(2f)
+        compose.activityRule.scenario.recreate()
+        val app = fixture(recording)
+        app.storeRecord()
+        app.fake.emitLiveRecordStatus(LiveRecordStatus(Instant.EPOCH, true))
+        var elapsed = 0L
+        val arrival = SensingOpening(TestScope().backgroundScope, { elapsed }, null, { true })
+        arrival.join(0)
+        arrival.hear("a", 0)
+        arrival.record(app.recordId, true)
+        val session = object : EventJoinSession by app.session { override val opening = arrival }
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { app.App(session) }
+        app.openDetails()
+        compose.onNodeWithText("Record created", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag(ScanPanelTestTags.ELAPSED).assertDoesNotExist()
+        stopButton().assertIsDisplayed()
+        compose.onNode(hasTestTag("scan.stop-sensing") and hasAnyAncestor(hasScrollAction())).assertDoesNotExist()
+        compose.runOnIdle { elapsed = 29_999 }
+        restoration.emulateSavedInstanceStateRestore()
+        stopButton().assertIsDisplayed()
+        compose.runOnIdle {
+            elapsed = 30_000
+            arrival.refresh()
+        }
+        compose.onNodeWithText("Keep sensing").assertIsDisplayed()
+        compose.onNode(hasTestTag("scan.arrival.done") and hasAnyAncestor(hasScrollAction())).assertDoesNotExist()
+        compose.onNodeWithContentDescription("First moments").assertExists()
+        compose.onNodeWithTag("scan.arrival.done").performClick()
+        assertEquals(0, app.fake.leaveEventCallCount)
+        compose.onNodeWithContentDescription("Record saved. Still sensing. Keep beid open to keep adding nearby devices.")
+            .assertExists()
+        app.openDetails()
+        compose.onHeading("FIRST MOMENTS").assert(hasContentDescription("First moments"))
+        compose.onNodeWithTag(ScanPanelTestTags.ELAPSED).assertExists()
+        backArrow()
+        compose.onNodeWithContentDescription("Stop sensing").performScrollTo().performClick()
+        compose.stopQuestion().assertIsDisplayed()
+        compose.onNodeWithTag("scan.stop-confirm.cancel").performClick()
+        assertEquals(0, app.fake.leaveEventCallCount)
+        app.radioOff()
+        compose.onNodeWithContentDescription("Record saved").assertExists()
+        compose.onNodeWithContentDescription("Stop sensing").assertDoesNotExist()
+        compose.onNodeWithText("Still sensing. Keep beid open to keep adding nearby devices.", useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
+    @Test fun samePictureOnStopNowAndRecordDetail() {
+        val app = fixture(recording)
+        app.storeRecord()
+        app.stopResult = sealedStop(app.recordId, "Nearby gathering")
+        val arrival = SensingOpening(TestScope().backgroundScope, { 100L }, null, { false })
+        arrival.join(0)
+        arrival.hear("a", 0)
+        arrival.record(app.recordId, true)
+        val session = object : EventJoinSession by app.session {
+            override val opening = arrival
+            override fun leaveEvent() {
+                arrival.stop(app.recordId)
+                arrival.reset()
+                app.session.leaveEvent()
+            }
+        }
+        compose.setContent { app.App(session) }
+        app.stopFromDetails()
+        compose.onNodeWithTag("firstRings.picture").assert(hasContentDescription("First moments"))
+        compose.onNodeWithText("Done").performClick()
+        compose.onHeading("FIRST MOMENTS").assert(hasContentDescription("First moments"))
+        compose.onNodeWithText("View record").performScrollTo().performClick()
+        compose.onNodeWithTag("firstRings.picture").assert(hasContentDescription("First moments"))
+        compose.onHeading("FIRST MOMENTS").assert(hasContentDescription("First moments"))
+    }
 
     // region Opening
 

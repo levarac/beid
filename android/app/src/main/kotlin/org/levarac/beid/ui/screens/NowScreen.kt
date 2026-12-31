@@ -40,6 +40,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.delay
 import org.levarac.beid.R
+import org.levarac.beid.shared.sensing.ArrivalFrame
 import org.levarac.beid.navigation.LocalOpenAboutSensing
 import org.levarac.beid.navigation.NowStandbyPresentation
 import org.levarac.beid.navigation.isAtRest
@@ -109,6 +110,9 @@ fun NowContent(
     modifier: Modifier = Modifier,
     onRetryClockPreflight: () -> Unit = {},
     liveRecord: LiveRecordStatus = LiveRecordStatus(),
+    recordFinished: Boolean = false,
+    onStop: () -> Unit = {},
+    picture: ArrivalFrame? = null,
     stopRecord: ProofRecord? = null,
     onViewRecord: (UUID) -> Unit = {},
     onLookForEvents: () -> Unit = {},
@@ -176,6 +180,8 @@ fun NowContent(
                     state = now,
                     eventName = joinedEvent.displayName,
                     recordCreated = liveRecord.recordIsStored,
+                    recordFinished = liveRecord.recordIsStored && recordFinished,
+                    onStop = onStop,
                     metrics = nowMetrics(sessionState, liveRecord.firstSightingAt, radarPeers, radarPeerLastHeardAtMillis),
                     onOpenDetails = onOpenDetails,
                     bluetoothWarning = bluetoothWarning,
@@ -188,12 +194,14 @@ fun NowContent(
             )
             // Android has no "What we send" screen yet, so neither state links to it.
             NowStateKind.STOPPED -> NowStateStoppedContent(
+                picture = picture,
                 onViewRecord = stopRecord?.let { record -> { onViewRecord(record.id) } },
                 onWhatWeSend = null,
                 onLookForEvents = onLookForEvents,
             )
             NowStateKind.SAVED -> if (stopRecord != null) {
                 NowStateSavedContent(
+                    picture = picture,
                     eventName = stopRecord.eventName ?: stopRecord.eventCode,
                     onViewRecord = { onViewRecord(stopRecord.id) },
                     onLookForEvents = onLookForEvents,
@@ -254,7 +262,7 @@ private fun EventJoinUiState.nowPhase(): ScanPhaseKind = when {
     else -> ScanPhaseKind.SENSING
 }
 
-private fun EventJoinUiState.joinedEvent(): ScanEventSession? =
+internal fun EventJoinUiState.joinedEvent(): ScanEventSession? =
     when (val phase = (this as? EventJoinUiState.Sensing)?.phase) {
         is ScanPhase.EventFound -> phase.session
         is ScanPhase.Recording -> phase.session

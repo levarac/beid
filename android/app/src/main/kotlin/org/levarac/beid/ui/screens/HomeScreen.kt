@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.levarac.beid.BuildConfig
 import org.levarac.beid.R
+import org.levarac.beid.shared.sensing.ArrivalStage
 import org.levarac.beid.navigation.HomeStandbyViewModel
 import org.levarac.beid.navigation.HomeTab
 import org.levarac.beid.persistence.ProofRecordStore
@@ -165,7 +166,16 @@ fun HomeRoute(
         onSelectTab = onSelectTab,
         onOpenAccount = onOpenAccount,
         nowContent = { contentModifier ->
+            val arrival = session.opening?.state?.collectAsState()?.value
+            if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED) {
+                uiState.stopConfirmation?.let {
+                    StopSensingQuestion(it, onStop = viewModel::confirmStopSensing, onCancel = viewModel::keepSensing)
+                }
+            }
             NowContent(
+                recordFinished = arrival?.stage == ArrivalStage.FINISHED,
+                onStop = viewModel::requestScanClose,
+                picture = firstMomentsFor(session.opening, stopRecord?.id),
                 state = uiState,
                 standby = standby,
                 bluetoothOff = bluetoothOff,

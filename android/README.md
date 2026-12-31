@@ -164,13 +164,17 @@ then calls `engine.joinAndStart(context)`; an arbitrary event code is not
 passed directly to the radio.
 
 During a session, Now shows a card about it. The card opens Sensing details
-(`SensingDetailsRoute`), a page of its own, where `ScanFlowScreen` draws
-Sensing, Event Found, Recording, and Signal Lost in one live panel. Signal
+(`SensingDetailsRoute`). After admission the opening shows the first
+moments on rings. Keep sensing returns to Now and leaves the session
+running. Reopening details then shows the live panel (`ScanFlowScreen`).
+The panel also takes over while Bluetooth is off or the signal is lost. Signal
 Lost is reached only through a Debug-only simulation control: real signal-loss
 detection is not built, so release builds never enter that state, and nothing
 here establishes radio loss detection or recovery evidence.
 
-The `Stop sensing` button stays below the content of that page. It asks first,
+The `Stop sensing` button stays below the scrolling content until the opening
+finishes. It is also available on Now after the opening while recording,
+and on the live details page. It asks first,
 except while nothing has been heard yet. A Stop then shows "Record saved" or
 "Record not saved" on the same page, or closes it when no Record was due. If
 the page was left before the result came, Now opens it again.

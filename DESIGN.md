@@ -1614,26 +1614,22 @@ Rules:
   Android's system motion-reduction setting
   (`Settings.Global.ANIMATOR_DURATION_SCALE` / the "Remove animations"
   accessibility setting) is the platform analogue to iOS's Reduce Motion.
-  Not read or honored anywhere in the current Android codebase — a real
-  gap, not a naming gap.]**
+  The opening checks `ValueAnimator.areAnimatorsEnabled()` and places
+  dots without travel when animations are off.]**
 - SHOULD: Haptics only at meaningful commits: event found (light), the
   session's Record stored for the first time while the opening is on screen
   (success, once), proof sealed (success). The end of the opening (§11) has
   none. FORBIDDEN: haptics on every phase change of
   `ScanPhase`. **[Android counterpart: `HapticFeedback`/
   `LocalHapticFeedback.current.performHapticFeedback(...)`, same
-  restraint rule. No haptic call exists anywhere in the current Android
-  codebase — not yet exercised, so the FORBIDDEN clause has no current
-  violation to point at either.]**
+  restraint rule. The opening gives one confirmation when the Record
+  is first stored while the screen is visible.]**
 - FORBIDDEN: `repeatForever` animations on screens other than `SensingView`,
   and continuous motion anywhere but there and in the opening of a session,
   `SensingGravityView`
   (ambient motion is the Encounter Field motif's privilege, nobody else's).
-  **[iOS-only as written for now: no Android screen has an ambient/looping
-  animation at all today (no `SensingView` counterpart exists — §11), so
-  there is currently nothing on Android for this FORBIDDEN clause to
-  either permit or forbid. The Android counterpart mechanism, when a
-  sensing-phase screen lands, would be `rememberInfiniteTransition`.]**
+  **[Android: only the resumed opening samples the moving field. The
+  session clock keeps counting after the person leaves the screen.]**
 
 ## 10. Component Inventory
 
@@ -2202,8 +2198,7 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   most 600dp on every width, because the side-by-side iPad layout (#894) is
   not ported; the Sigil takes the width of the panel where that is less than
   300dp; a session that ends with the event's period closes the page without
-  a screen, and the text “The event period has ended.” does not exist; and
-  there is no opening.]**
+  a screen, and the text “The event period has ended.” does not exist.]**
 
   **[Android counterpart of "Can't join" (`CantJoinScreen.kt`): the same
   heading, "Why", titles and `Enter event code instead` as iOS's
@@ -2224,18 +2219,20 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   has no button. The code entry shows the messages of these two reasons as
   well. iOS ends such a join without a message.]**
 
-  **Opening (iOS).** From the admitted join until Done, this screen shows the opening
-  (`ios/Beid/Views/SensingArrivalView.swift`) instead of the live details. It
+  **Opening (iOS and Android).** From the admitted join until `Keep sensing`,
+  this screen shows the opening (`SensingArrivalView.swift` and
+  `SensingArrivalScreen.kt`) instead of the live details. It
   has four stages in one view: "Looking for nearby devices"; "No devices
   nearby yet" after 60 seconds without a Record, with the text that another
   device nearby must have joined this event; "Record created" once the
   session's Record is stored; and "Record saved", which replaces the Stop
-  button with Done. The last stage begins 30 seconds after joining and at
+  button with `Keep sensing`. The last stage begins 30 seconds after joining and at
   least 8 seconds after the Record was created, whichever is later. Both times
   from joining count from the admitted join. While permissions and the event
   are still being checked, the waiting state of the live details is shown. It never
   begins without a stored Record, so a failed save or an empty room does not
-  reach it. The three durations are in `BeidConfig` and are provisional until
+  reach it. The durations live in `BeidConfig` on iOS and shared `SensingArrival`
+  on Android. They are provisional until
   the time from joining to the first detection is measured on devices.
   - The end of the opening changes the display only. Sensing, signing windows
     and submissions go on. The app cannot know whether other devices heard
@@ -2244,12 +2241,12 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
     a condition was met, or that devices found each other.
   - The opening shows no seconds, no time left, no device count, no goal and
     no progress. The live details show the count, the elapsed time and the
-    windows after Done.
-  - Done returns to Now and does not stop sensing. Until the session stops,
+    windows after `Keep sensing`.
+  - `Keep sensing` returns to Now and does not stop sensing. Until the session stops,
     Now shows "RECORD SAVED" and "Still sensing", and offers `Stop sensing`,
     which opens the same confirmation. `Sensing details` then opens the live
     details.
-  - The drawing (`ios/Beid/Views/SensingGravityView.swift`) has this device
+  - The drawing (`SensingGravityView.swift` and `SensingArrivalScreen.kt`) has this device
     in the middle. A device that is heard drifts at the rim as a hollow dot.
     When it has been heard for two seconds, it is pulled in: it travels along
     a spiral with a tail, never straight to the centre, and fills as it goes.
@@ -2278,11 +2275,12 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
     the motion eases to rest, and the page turns to the light ground with the
     same drawing in black. The drawing holds at most 24 devices.
   - Under Reduce Motion dots appear in place, nothing turns, and the page
-    changes with a fade. The drawing is hidden from VoiceOver, which announces
-    each stage after the first one once.
+    changes with a fade. The moving drawing is hidden from VoiceOver and TalkBack.
+    Announce changes of stage once.
   - Below the Sigil, Record detail says how many minutes one of its rings
     covers: 5, or more when a long Record puts several windows on one ring.
-  - The three rings in the live details are another picture: their number is
+  - When there is no saved opening (§12), the three rings in the live
+    details are another picture: their number is
     fixed, and a device sits nearer to the middle when its signal is stronger.
   - With Bluetooth off the live details stay on screen instead.
 
@@ -2322,8 +2320,8 @@ The app's navigation shape (all real, from `ios/Beid/Navigation/`):
   tones of the bars (`sessionWindowBars`). Android's live panel
   (`ScanFlowScreens.kt`) leaves out what it has no data or no use for: the
   venue, which its session does not carry; the identity check row, because it
-  has no such state to retry; the large iPad panel (#1199); the opening, which
-  is iOS only; and the first-time wording of the "How sensing works" link. On
+  has no such state to retry; the large iPad panel (#1199);
+  and the first-time wording of the "How sensing works" link. On
   Android a number of the panel stays on one line at every width: a wide one
   takes room from the other, and they stack when both do not fit. The lines
   about a stored Record appear there without the fade that iOS uses.
@@ -2823,11 +2821,7 @@ scrolls it with them.
 > "SF Symbols" in that always-available sense is Android's own bundled
 > vector icon set (`androidx.compose.material.icons` / Material Symbols),
 > used for the same left-column tier — not a claim about which specific
-> icons are wired into any given screen today. As of this writing, no
-> `material-icons` artifact is on `:app`'s Gradle classpath and no custom
-> drawable/illustration assets exist under `android/app/src/main/res` —
-> current facts, not a permanent state; do not restate them without
-> re-checking.
+> icons are wired into any given screen today.
 >
 > **Flat 2b (2026-09-22):** the no-icons rule below binds iOS now. The
 > parity principle above describes the superseded policy; Android is not
@@ -2838,7 +2832,7 @@ scrolls it with them.
 toolbars and Now / Records tabs (the 1.1 screen specification).**
 
 - MUST: Use text and existing Sigil artwork for app content. Exceptions
-  include the Bluetooth illustrations below, the optional decorative symbol
+  include First moments and the Bluetooth illustrations below, the optional decorative symbol
   in `BeidEmptyState` (§10) and the Now symbols (§17).
   In-content text controls use uppercase DM Mono (§6): `COPY`, `PASTE`,
   `OPEN →`, `ENTER EVENT CODE`. Native Bluetooth actions follow §10.
@@ -2848,6 +2842,16 @@ toolbars and Now / Records tabs (the 1.1 screen specification).**
   like Use this link and Check for pack update.
   Each row has a separate arrow. Sensing details uses `title16` with a
   decorative `chevron.forward`.
+- **First moments (iOS and Android).** Keep the settled opening (§11) on
+  this device with this session's stored Record. An early Stop settles
+  only what has already happened. Show the same drawing when Sensing
+  opens again, on Record saved, on Now after Stop and in Record detail.
+  Give both the heading and the image the accessible name "First moments".
+  The Record's Sigil describes the whole session and belongs under "History"
+  when shown alongside the opening. With no readable picture, keep the
+  previous layout. A failed write must never interrupt recording or signing.
+  Android saves only drawing geometry and the Record reference in a local
+  file excluded from backup and transfer. Neither app sends the drawing.
 - **Record event-name disclosure.** The native SwiftUI `DisclosureGroup`
   keeps its system chevron and sentence-case `Event name` title as an
   exception to the uppercase DM Mono control rule.
@@ -3869,10 +3873,6 @@ Android follows this exception, except for these differences:
   not fit in one row.
 - "What we send" has no Android screen yet, so no state links to it.
 - "Sensing continues" waits for beid#975.
-- Android has no opening of a session (§11), so the Record row on Now stays
-  "RECORD CREATED" with "Anything more adds to it.", and Now has no "Stop
-  sensing" control. Sensing details already say "RECORD SAVED" for the same
-  Record, so the two pages use different words until beid#1312.
 - Android has no signal that an event's period has ended, so no card says "This
   event is no longer available."
 

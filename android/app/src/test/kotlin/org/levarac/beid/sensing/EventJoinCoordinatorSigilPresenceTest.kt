@@ -275,6 +275,7 @@ class EventJoinCoordinatorSigilPresenceTest {
             .filter { it.isFile && !it.canonicalPath.startsWith(presenceFile.parentFile.canonicalPath) }
             .toList()
         assertTrue(otherFiles.isNotEmpty(), "precondition: the session wrote its other artifacts")
+        assertTrue(otherFiles.any { it.parentFile.name == "first-rings-v1" }, "precondition: the drawing is one of them")
         for (file in otherFiles) {
             val bytes = file.readBytes()
             val asText = String(bytes, Charsets.UTF_8).lowercase()

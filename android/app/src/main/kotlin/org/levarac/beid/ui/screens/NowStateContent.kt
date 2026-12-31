@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import org.levarac.beid.R
+import org.levarac.beid.shared.sensing.ArrivalFrame
 import org.levarac.beid.shared.nowstate.NowCardRole
 import org.levarac.beid.shared.nowstate.NowState
 import org.levarac.beid.shared.nowstate.NowStateKind
@@ -156,6 +157,8 @@ internal fun NowStateLiveContent(
     state: NowState,
     eventName: String,
     recordCreated: Boolean,
+    recordFinished: Boolean = false,
+    onStop: () -> Unit = {},
     metrics: NowStateMetrics,
     onOpenDetails: () -> Unit,
     modifier: Modifier = Modifier,
@@ -183,7 +186,7 @@ internal fun NowStateLiveContent(
                     dimsSymbol = paused,
                 )
                 NowStateTitle(eventName, isHeading = true)
-                RecordCreatedRow(visible = recordCreated, style = style)
+                RecordCreatedRow(recordCreated, style, recordFinished, paused)
                 NowStateMetricGroup(
                     metrics = if (state.kind == NowStateKind.RECORDING) metrics else metrics.copy(recentDevices = null),
                     style = style,
@@ -203,6 +206,10 @@ internal fun NowStateLiveContent(
                 body = stringResource(R.string.now_state_live_body),
             )
         }
+        if (recordFinished && !paused && !signalLost) {
+            val stop = stringResource(R.string.sensing_stop_action)
+            NowTextControl(label = stop, accessibilityLabel = stop, onClick = onStop)
+        }
     }
 }
 
@@ -215,11 +222,15 @@ internal fun NowStateLiveContent(
  * there. A row that is already due when the view first appears does not fade.
  */
 @Composable
-private fun RecordCreatedRow(visible: Boolean, style: NowStateCardStyle) {
+private fun RecordCreatedRow(visible: Boolean, style: NowStateCardStyle, finished: Boolean, paused: Boolean) {
     // iOS `DS.Motion.standard`: a 0.35 s critically damped spring; this is the nearest named stiffness.
     val fade = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
     AnimatedVisibility(visible = visible, enter = fadeIn(fade), exit = fadeOut(fade)) {
-        val spoken = stringResource(R.string.now_state_record_created_accessibility)
+        val spoken = stringResource(when {
+            !finished -> R.string.now_state_record_created_accessibility
+            paused -> R.string.sensing_saved_title
+            else -> R.string.home_record_saved_accessibility
+        })
         Column(
             modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
                 contentDescription = spoken
@@ -228,12 +239,12 @@ private fun RecordCreatedRow(visible: Boolean, style: NowStateCardStyle) {
             verticalArrangement = Arrangement.spacedBy(BeidSpacing.xs),
         ) {
             NowStateStatusLabel(
-                text = stringResource(R.string.now_state_record_created),
+                text = stringResource(if (finished) R.string.now_state_record_saved else R.string.now_state_record_created),
                 symbol = NowStateSymbol.Check,
                 style = style,
             )
-            NowStyledText(
-                text = stringResource(R.string.now_state_record_created_body),
+            if (!finished || !paused) NowStyledText(
+                text = stringResource(if (finished) R.string.home_record_saved_body else R.string.now_state_record_created_body),
                 style = BeidFont.Library.body13,
                 color = style.secondary(BeidTheme.colors),
             )
@@ -291,9 +302,11 @@ internal fun NowStateStoppedContent(
     onWhatWeSend: (() -> Unit)?,
     onLookForEvents: () -> Unit,
     modifier: Modifier = Modifier,
+    picture: ArrivalFrame? = null,
 ) {
     NowStateColumn(modifier) {
         NowStateHeadline(NowStateKind.STOPPED)
+        if (picture != null) FirstMoments(picture)
         Text(
             text = stringResource(
                 if (onViewRecord != null) {
@@ -326,6 +339,7 @@ internal fun NowStateSavedContent(
     onLookForEvents: () -> Unit,
     onWhatWeSend: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    picture: ArrivalFrame? = null,
 ) {
     NowStateColumn(modifier) {
         NowStateHeadline(NowStateKind.SAVED)
@@ -345,6 +359,7 @@ internal fun NowStateSavedContent(
                 )
             }
         }
+        if (picture != null) FirstMoments(picture)
         NowStateTitle(stringResource(R.string.now_state_can_close))
         NowStatePrimaryButton(stringResource(R.string.now_state_view_record), onViewRecord)
         // The inverse tone is made for ink grounds; on the page it needs an outline to be seen.

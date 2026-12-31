@@ -12,6 +12,8 @@
     <string name="clock_preflight_retry">Check again</string>
     <string name="clock_preflight_undeterminable_body">beid couldn\'t compare the clock with the network, so event times can\'t be trusted yet. Check your connection, then try again.</string>
     <string name="clock_preflight_undeterminable_title">Couldn\'t check this device\'s clock</string>
+    <string name="home_record_saved_accessibility">Record saved. Still sensing. Keep beid open to keep adding nearby devices.</string>
+    <string name="home_record_saved_body">Still sensing. Keep beid open to keep adding nearby devices.</string>
     <string name="now_state_also_nearby">ALSO NEARBY</string>
     <string name="now_state_can_close">You can close the app.</string>
     <string name="now_state_candidate_checking">Checking event availability…</string>
@@ -71,6 +73,8 @@
     <string name="now_state_what_we_send_accessibility">What we send</string>
     <string name="now_state_what_we_send_link">WHAT WE SEND</string>
     <string name="record_explainer">A Record lets you revisit what this device observed during a sensing session at an event.</string>
+    <string name="record_opening_history">History</string>
+    <string name="record_opening_title">First moments</string>
     <string name="records_home_empty">Saved records appear here after sensing.</string>
     <string name="records_home_record_accessibility">Record for %1$s</string>
     <string name="records_title">Records</string>
@@ -105,6 +109,13 @@
     <string name="send_observations_scope">With your permission, beid sends saved and future Bluetooth observations to each event’s operator so others can check which devices detected each other. This applies to all events on this device.</string>
     <string name="send_observations_switch">Send observations</string>
     <string name="send_observations_title">Send observations?</string>
+    <string name="sensing_arrival_created_body">Adding devices nearby.</string>
+    <string name="sensing_arrival_created_title">Record created</string>
+    <string name="sensing_arrival_done">Keep sensing</string>
+    <string name="sensing_arrival_finished_body">You don\'t need to watch the screen. Keep beid open to keep adding nearby devices.</string>
+    <string name="sensing_arrival_looking_title">Looking for nearby devices</string>
+    <string name="sensing_arrival_nobody_body">You need another device nearby that has joined this event. Sensing continues.</string>
+    <string name="sensing_arrival_nobody_title">No devices nearby yet</string>
     <string name="sensing_details_cannot_join_enter_code">Enter event code instead</string>
     <string name="sensing_details_cannot_join_key_title">Recording unavailable</string>
     <string name="sensing_details_cannot_join_mismatch_title">Code mismatch</string>

@@ -151,6 +151,7 @@ private val emptyScanSessionMetrics = MutableStateFlow<() -> ScanSessionMetrics>
  * by `MainActivity`, not a ViewModel concern.
  */
 interface EventJoinSession {
+    val opening: SensingOpening? get() = null
     val state: StateFlow<EventJoinUiState>
 
     /** The permission to send observations (beid#951); `null` in a session that sends nothing. */

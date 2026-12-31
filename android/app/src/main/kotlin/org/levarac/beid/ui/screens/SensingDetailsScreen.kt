@@ -1,6 +1,7 @@
 package org.levarac.beid.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -38,6 +39,9 @@ import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.flow.first
 import org.levarac.beid.BuildConfig
 import org.levarac.beid.R
+import org.levarac.beid.sensing.ScanPhase
+import org.levarac.beid.shared.sensing.ArrivalStage
+import org.levarac.beid.shared.sensing.ArrivalFrame
 import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.EventJoinSession
 import org.levarac.beid.sensing.EventJoinUiState
@@ -75,6 +79,7 @@ fun SensingDetailsRoute(
     onOpenEventCodeEntry: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     showSimulateSignalLost: Boolean = BuildConfig.DEBUG,
+    bluetoothOff: Boolean = false,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val radarPeers by session.radarPeers.collectAsState()
@@ -104,7 +109,18 @@ fun SensingDetailsRoute(
     BackHandler(enabled = uiState.stopScreenPresented, onBack = finishStopScreen)
 
     val sessionState = uiState.sessionState
+    val opening = session.opening
+    val arrival = opening?.state?.collectAsState()?.value
+    val stage = arrival?.stage?.takeIf {
+        !arrival.acknowledged && !bluetoothOff && stopScreen == null &&
+            sessionState is EventJoinUiState.Sensing && sessionState.phase !is ScanPhase.SignalLost
+    }
+    val keepSensing: (() -> Unit)? = if (stage == ArrivalStage.FINISHED && uiState.stopConfirmation == null) {
+        { opening?.acknowledge(); onClose() }
+    } else null
     SensingDetailsPage(
+        dark = stage != null && stage != ArrivalStage.FINISHED,
+        onKeep = keepSensing,
         title = when {
             stopScreen is ScanStopResult.Sealed -> stringResource(R.string.sensing_saved_title)
             stopScreen is ScanStopResult.NoRecordSaved -> stringResource(R.string.sensing_not_saved_title)
@@ -115,15 +131,23 @@ fun SensingDetailsRoute(
         onStop = viewModel::requestScanClose.takeIf { stopScreen == null && sessionState is EventJoinUiState.Sensing },
         onDone = finishStopScreen.takeIf { stopScreen is ScanStopResult.Sealed },
     ) { contentModifier ->
-        when (stopScreen) {
+        if (stage != null) {
+            val event = sessionState.joinedEvent()
+            SensingArrivalScreen(opening, stage, event?.eventName ?: event?.eventCode, contentModifier)
+            uiState.stopConfirmation?.let {
+                StopSensingQuestion(it, onStop = viewModel::confirmStopSensing, onCancel = viewModel::keepSensing)
+            }
+        } else when (stopScreen) {
             is ScanStopResult.Sealed -> RecordSavedScreen(
                 result = stopScreen,
+                picture = firstMomentsFor(opening, stopScreen.recordId),
                 sigilInput = remember(session, stopScreen.recordId) { session.sigilInput(stopScreen.recordId) },
                 modifier = contentModifier,
             )
             is ScanStopResult.NoRecordSaved -> RecordNotSavedScreen(onBackToNow = finishStopScreen, modifier = contentModifier)
             is ScanStopResult.Stopped, null -> SensingDetailsContent(
                 state = uiState,
+                picture = firstMomentsFor(opening, session.currentProofId),
                 onOpenSettings = viewModel::openAppSettings,
                 onOpenEventCodeEntry = onOpenEventCodeEntry,
                 onOpenBluetoothSettings = onOpenBluetoothSettings,
@@ -144,6 +168,8 @@ fun SensingDetailsRoute(
 @Composable
 private fun SensingDetailsPage(
     title: String,
+    dark: Boolean,
+    onKeep: (() -> Unit)?,
     onBack: () -> Unit,
     /** Null while there is no session to stop. */
     onStop: (() -> Unit)?,
@@ -152,16 +178,18 @@ private fun SensingDetailsPage(
     content: @Composable (Modifier) -> Unit,
 ) {
     val colors = BeidTheme.colors
+    val ground by animateColorAsState(if (dark) colors.actionPrimary else colors.surfaceCanvas, label = "Opening")
+    val ink = if (dark) colors.labelOnActionPrimary else colors.textPrimary
     Scaffold(
         modifier = Modifier.testTag(SensingDetailsTestTags.ROOT),
-        containerColor = colors.surfaceCanvas,
+        containerColor = ground,
         topBar = {
             TopAppBar(
                 title = { Text(title, Modifier.semantics { heading() }) },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = colors.surfaceCanvas,
-                    navigationIconContentColor = colors.textPrimary,
-                    titleContentColor = colors.textPrimary,
+                    containerColor = ground,
+                    navigationIconContentColor = ink,
+                    titleContentColor = ink,
                 ),
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag(SensingDetailsTestTags.BACK)) {
@@ -180,7 +208,7 @@ private fun SensingDetailsPage(
                 },
             )
         },
-        bottomBar = { if (onStop != null) StopSensingBar(onStop) },
+        bottomBar = { if (onStop != null) StopSensingBar(onStop, dark, onKeep) },
     ) { innerPadding ->
         content(Modifier.padding(innerPadding).consumeWindowInsets(innerPadding))
     }
@@ -197,6 +225,7 @@ private fun SensingDetailsPage(
 @Composable
 internal fun SensingDetailsContent(
     state: EventJoinScreenState,
+    picture: ArrivalFrame? = null,
     onOpenSettings: () -> Unit,
     onSimulateSignalLost: () -> Unit,
     onResumeSensing: () -> Unit,
@@ -238,6 +267,7 @@ internal fun SensingDetailsContent(
             ScanFlowScreen(
                 phase = sessionState.phase,
                 liveSession = state.liveSession,
+                picture = picture,
                 showSimulateSignalLost = showSimulateSignalLost,
                 onSimulateSignalLost = onSimulateSignalLost,
                 onResumeSensing = onResumeSensing,

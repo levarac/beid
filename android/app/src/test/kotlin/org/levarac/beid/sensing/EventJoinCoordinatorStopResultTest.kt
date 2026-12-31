@@ -19,6 +19,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.levarac.barnard.BarnardPermissionResult
+import org.levarac.beid.shared.sensing.ArrivalStage
+import org.levarac.beid.persistence.FirstRingsStore
 import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.ProofRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
@@ -31,6 +33,7 @@ import org.levarac.beid.wireProofRecording
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorStopResultTest {
+    @get:org.junit.Rule val pictures = org.junit.rules.TemporaryFolder()
     private val recordFile = newTempRecordFile("proof-records")
     private val records = ProofRecordStore(recordFile)
     private val selfProofs = SelfProofRecordStore(newTempRecordFile("self-proofs"))
@@ -39,6 +42,52 @@ class EventJoinCoordinatorStopResultTest {
 
     /** Moves the wall clock without running any timer, as a sleeping phone does. */
     private var clockJumpMillis = 0L
+
+    @Test fun admissionStartsTheOpeningAndItSettlesWithoutAView() = runTest {
+        val engine = FakeEventJoinEngine(permissionResult = null)
+        val coordinator = coordinator(engine)
+        joinPromotedVectorEvent(coordinator, engine, nearbyRegistry)
+        advanceTimeBy(75_000)
+        assertNull(coordinator.opening.state.value)
+        engine.completePermissionRequest(FakeEventJoinEngine.GRANTED)
+        assertEquals(ArrivalStage.LOOKING, coordinator.opening.state.value?.stage)
+        engine.detect(1)
+        val id = assertNotNull(coordinator.currentProofId)
+        clockJumpMillis = -5_000
+        advanceTimeBy(2_000)
+        coordinator.handleSignalStrength(-50, "device-1", 1)
+        advanceTimeBy(27_999)
+        assertEquals(ArrivalStage.CREATED, coordinator.opening.state.value?.stage)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(ArrivalStage.FINISHED, coordinator.opening.state.value?.stage)
+        val frame = assertNotNull(coordinator.opening.picture.value).second
+        assertFalse(frame.dots.single().hollow)
+        assertEquals(3, frame.rings.size)
+        assertEquals(frame, coordinator.opening.load(id))
+        coordinator.opening.acknowledge()
+        engine.detect(2)
+        assertEquals(id, coordinator.currentProofId)
+        assertEquals(2, records.records.single().peersVerified)
+        coordinator.leaveEvent()
+        assertNull(coordinator.opening.state.value)
+        assertEquals(frame, coordinator.opening.load(id))
+        assertSealed(id, coordinator)
+    }
+
+    @Test fun aFailedPictureDoesNotPreventARecordOrItsSignature() = runTest {
+        val engine = FakeEventJoinEngine()
+        val coordinator = joinedCoordinator(engine)
+        File(pictures.root, "first-rings-v1").writeText("blocked")
+        engine.detect(1)
+        val id = assertNotNull(coordinator.currentProofId)
+        coordinator.leaveEvent()
+        runCurrent()
+        assertSealed(id, coordinator)
+        assertEquals(id, selfProofs.records.single().proofId)
+        assertNull(coordinator.opening.load(id))
+        assertEquals(1, coordinator.opening.picture.value?.second?.rings?.size)
+    }
 
     // MARK: - each result
 
@@ -79,6 +128,7 @@ class EventJoinCoordinatorStopResultTest {
         assertEquals(1, selfProofs.records.size, "the signature alone must not count as a saved Record")
         assertEquals(ScanStopResult.NoRecordSaved(EVENT_NAME), coordinator.scanStopResult.value)
         assertNull(coordinator.scanStopResult.value?.recordId)
+        assertNull(coordinator.opening.picture.value)
     }
 
     /** The return value of the finalizer is null here, although the signature is stored. */
@@ -509,6 +559,9 @@ class EventJoinCoordinatorStopResultTest {
         joinRegistry = joinRegistry,
         nowEpochMillis = { NearbyEventPromotionFixture.VECTOR_NOW_EPOCH_MILLIS + testScheduler.currentTime + clockJumpMillis },
         coroutineScope = backgroundScope,
+        openingClock = { testScheduler.currentTime },
+        firstRingsStore = FirstRingsStore(pictures.root),
+        pictureDispatcher = UnconfinedTestDispatcher(testScheduler),
         sensingCryptography = cryptography,
         selfProofRecordStore = selfProofs,
         bindingRecordStore = BindingRecordStore(newTempRecordFile("binding-records")),
