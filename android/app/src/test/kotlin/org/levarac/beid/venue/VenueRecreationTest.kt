@@ -141,7 +141,7 @@ class VenueRecreationTest {
     @Test
     fun plannedCheckStillRunsAfterTheRotation() {
         broadcast()
-        outcome = VenueImportOutcome.VerificationFailed
+        outcome = VenueImportOutcome.VerificationFailed(null)
         passTo(1_790_294_700)
         assertEquals(1_790_294_730, expiry.armedFor)
 

@@ -1,24 +1,33 @@
 package org.levarac.beid.ui.screens
 
+import java.io.File
+import java.util.UUID
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.EventJoinSession
+import org.levarac.beid.sensing.ReportSending
 import org.levarac.beid.sensing.ScanEventSession
+import org.levarac.beid.sensing.LiveRecordStatus
 import org.levarac.beid.sensing.ScanSessionMetrics
+import org.levarac.beid.sensing.ScanStopResult
 import org.levarac.beid.sensing.NearbyEventCard
 import org.levarac.beid.sensing.ScanPhase
 import org.levarac.beid.sensing.TrustedDateSource
@@ -32,36 +41,32 @@ import org.levarac.beid.shared.event.NearbyEventSearchOutcome
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinViewModelTest {
+    @get:Rule val folder = TemporaryFolder()
     private val testDispatcher = StandardTestDispatcher()
 
+    /** The panel evaluates, not the view model: a detection only replaces the evaluator in the state. */
     @Test
-    fun metricsAreEvaluatedOnlyWhileStopConfirmationIsVisible() = runTest {
+    fun theLiveSessionFollowsTheRecordAndItsEvaluatorWithoutEvaluating() = runTest {
         var reads = 0
-        val metrics = MutableStateFlow<() -> ScanSessionMetrics>({ reads++; ScanSessionMetrics(windowCount = 1) })
-        val fake = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(ScanEventSession("ABC123"), 3)))
+        val first = { reads++; ScanSessionMetrics() }
+        val second = { reads++; ScanSessionMetrics() }
+        val metrics = MutableStateFlow<() -> ScanSessionMetrics>(first)
+        val record = MutableStateFlow(LiveRecordStatus())
+        val fake = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Sensing))
         val session = object : EventJoinSession by fake {
-            override val currentProofId = java.util.UUID.randomUUID()
-            override fun hasStoredProof(proofId: java.util.UUID) = proofId == currentProofId
             override val scanSessionMetrics = metrics
+            override val liveRecordStatus = record
         }
-        val model = EventJoinViewModel(session, metricsDispatcher = testDispatcher)
+        val model = EventJoinViewModel(session)
         testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(LiveSession(LiveRecordStatus(), first), model.uiState.value.liveSession)
+
+        val heard = LiveRecordStatus(java.time.Instant.ofEpochSecond(1_000), recordIsStored = true)
+        metrics.value = second
+        record.value = heard
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(LiveSession(heard, second), model.uiState.value.liveSession)
         assertEquals(0, reads)
-        model.requestScanClose()
-        assertEquals(0, reads, "opening must return before evaluating the aggregate")
-        assertEquals(ScanSessionMetrics(), model.uiState.value.scanSessionMetrics)
-        testDispatcher.scheduler.advanceUntilIdle()
-        assertEquals(1, reads)
-        assertEquals(1, model.uiState.value.scanSessionMetrics.windowCount)
-        metrics.value = { reads++; ScanSessionMetrics(windowCount = 2) }
-        testDispatcher.scheduler.advanceUntilIdle()
-        assertEquals(2, reads)
-        assertEquals(2, model.uiState.value.scanSessionMetrics.windowCount)
-        model.keepSensing()
-        metrics.value = { reads++; ScanSessionMetrics(windowCount = 3) }
-        testDispatcher.scheduler.advanceUntilIdle()
-        assertEquals(2, reads)
-        assertEquals(0, fake.leaveEventCallCount)
     }
 
     @BeforeTest
@@ -176,19 +181,6 @@ class EventJoinViewModelTest {
         viewModel.resumeSensing()
 
         assertTrue(session.sensingResumed)
-    }
-
-    @Test
-    fun markingRecordingCeremonyShownUpdatesObservableUiState() {
-        val session = FakeEventJoinSession()
-        val viewModel = EventJoinViewModel(session)
-
-        assertFalse(viewModel.uiState.value.recordingCeremonyShown)
-
-        viewModel.markRecordingCeremonyShown()
-
-        assertTrue(session.recordingCeremonyShown)
-        assertTrue(viewModel.uiState.value.recordingCeremonyShown)
     }
 
     @Test
@@ -391,12 +383,37 @@ class EventJoinViewModelTest {
         }
     }
 
+    /** The code entry has its own view model, and another join may have been refused before it opened. */
+    @Test
+    fun aRefusalFromBeforeTheViewModelIsNoFieldErrorAndTheNextOneIs() = runTest {
+        for (reason in listOf(EventJoinFailureReason.EVENT_NOT_FOUND, EventJoinFailureReason.NETWORK_REQUIRED)) {
+            val session = FakeEventJoinSession(EventJoinUiState.JoinFailed(EventJoinFailureReason.EVENT_NOT_FOUND))
+            val viewModel = EventJoinViewModel(session)
+            testDispatcher.scheduler.advanceUntilIdle()
+            assertNull(viewModel.uiState.value.fieldError)
+
+            viewModel.onEventCodeChanged("sample-event")
+            viewModel.submit()
+            session.emit(EventJoinUiState.VerifyingRegistry)
+            testDispatcher.scheduler.advanceUntilIdle()
+            session.emit(EventJoinUiState.JoinFailed(reason))
+            testDispatcher.scheduler.advanceUntilIdle()
+            assertEquals(EventJoinFieldError.JoinFailed(reason), viewModel.uiState.value.fieldError)
+        }
+    }
+
     /** A refusal must not stay on screen once the session has moved on. */
     @Test
     fun leavingTheFailedStateClearsTheFieldError() = runTest {
-        val session = FakeEventJoinSession(EventJoinUiState.JoinFailed(EventJoinFailureReason.EVENT_NOT_FOUND))
+        val session = FakeEventJoinSession()
         val viewModel = EventJoinViewModel(session)
         testDispatcher.scheduler.advanceUntilIdle()
+        session.emit(EventJoinUiState.JoinFailed(EventJoinFailureReason.EVENT_NOT_FOUND))
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(
+            EventJoinFieldError.JoinFailed(EventJoinFailureReason.EVENT_NOT_FOUND),
+            viewModel.uiState.value.fieldError,
+        )
 
         session.emit(EventJoinUiState.VerifyingRegistry)
         testDispatcher.scheduler.advanceUntilIdle()
@@ -450,6 +467,145 @@ class EventJoinViewModelTest {
     }
 
     @Test
+    fun joinStartedIsSentOnceAndOnlyForAJoinHandedToTheSession() = runTest {
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(joinableCard))
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.runCurrent()
+        var starts = 0
+        // runCurrent: advanceUntilIdle does not wait for work in backgroundScope.
+        fun collectStarts() = backgroundScope.launch(testDispatcher) {
+            viewModel.joinStarted.collect {
+                assertEquals(JOINABLE_HASH, session.joinedNearbyEventCodeHashHex, "sent after the session has the join")
+                starts++
+            }
+        }
+        val home = collectStarts()
+
+        viewModel.joinNearbyEvent("0000000000000000")
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(0, starts, "that candidate is gone")
+
+        viewModel.joinNearbyEvent(JOINABLE_HASH)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(1, starts)
+
+        // Home built again after Back or a configuration change.
+        home.cancel()
+        collectStarts()
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun joinStartedWaitsForTheAnswerWhateverItIs() = runTest {
+        for (allows in listOf(true, false)) {
+            val sending = ReportSending(File(folder.newFolder(), "report-sending-allowed-v2"), enabled = true)
+            val session = FakeEventJoinSession(nearbyEventCards = listOf(joinableCard), reportSending = sending)
+            val viewModel = EventJoinViewModel(session)
+            var starts = 0
+            backgroundScope.launch(testDispatcher) { viewModel.joinStarted.collect { starts++ } }
+            // The ViewModel has the nearby events only after its collectors ran.
+            testDispatcher.scheduler.runCurrent()
+
+            viewModel.joinNearbyEvent(JOINABLE_HASH)
+            testDispatcher.scheduler.runCurrent()
+            assertTrue(viewModel.uiState.value.asksToSendBeforeJoin)
+            assertEquals(0, starts, "the question is still open")
+
+            viewModel.answerBeforeJoin(allows)
+            testDispatcher.scheduler.runCurrent()
+            assertEquals(1, starts, "answer: $allows")
+        }
+    }
+
+    private val namedCard get() = joinableCard.copy(beaconDisplayName = "Announced name", verifiedEventName = "Verified name")
+
+    @Test
+    fun aNearbyJoinHoldsTheVerifiedNameUntilItEnds() = runTest {
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(namedCard))
+        session.stateOnNearbyJoin = EventJoinUiState.RequestingPermission
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+        fun name(state: EventJoinUiState? = null): String? {
+            state?.let(session::emit)
+            testDispatcher.scheduler.advanceUntilIdle()
+            return viewModel.uiState.value.joiningEventName
+        }
+
+        viewModel.joinNearbyEvent(JOINABLE_HASH)
+        assertEquals("Verified name", name())
+        assertEquals("Verified name", name(EventJoinUiState.VerifyingRegistry))
+        session.emitNearbyEventCards(emptyList())
+        assertEquals("Verified name", name(), "the card may go while the join runs")
+        assertNull(name(EventJoinUiState.JoinFailed(EventJoinFailureReason.NETWORK_REQUIRED)))
+        assertNull(name(EventJoinUiState.VerifyingRegistry), "the next join, by code")
+    }
+
+    private val networkRequired = EventJoinUiState.JoinFailed(EventJoinFailureReason.NETWORK_REQUIRED)
+
+    @Test
+    fun aRefusedNearbyJoinKeepsItsVerifiedNameUntilTheNextJoinOrIdle() = runTest {
+        for (next in listOf(EventJoinUiState.VerifyingRegistry, EventJoinUiState.Idle)) {
+            val session = FakeEventJoinSession(nearbyEventCards = listOf(namedCard))
+            session.stateOnNearbyJoin = EventJoinUiState.RequestingPermission
+            val viewModel = EventJoinViewModel(session)
+            testDispatcher.scheduler.advanceUntilIdle()
+            fun name(state: EventJoinUiState): String? {
+                session.emit(state)
+                testDispatcher.scheduler.advanceUntilIdle()
+                return viewModel.uiState.value.refusedEventName
+            }
+
+            viewModel.joinNearbyEvent(JOINABLE_HASH)
+            assertNull(name(EventJoinUiState.VerifyingRegistry), "not refused yet")
+            assertEquals("Verified name", name(networkRequired))
+            assertNull(name(next), "$next")
+            assertNull(name(EventJoinUiState.JoinFailed(EventJoinFailureReason.EVENT_NOT_FOUND)), "after $next, by code")
+        }
+    }
+
+    /** As when the permission is there and the phone cannot take part: the answer comes within the call. */
+    @Test
+    fun aNearbyJoinRefusedAtOnceHasItsOwnNameAndNotTheLastOne() = runTest {
+        val unnamed = namedCard.copy(eventCodeHashHex = "2222222222222222", verifiedEventName = null)
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(namedCard, unnamed))
+        session.stateOnNearbyJoin = EventJoinUiState.PermissionDenied
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        for ((hash, expected) in listOf(JOINABLE_HASH to "Verified name", "2222222222222222" to null)) {
+            viewModel.joinNearbyEvent(hash)
+            testDispatcher.scheduler.advanceUntilIdle()
+            assertEquals(expected, viewModel.uiState.value.refusedEventName)
+            assertNull(viewModel.uiState.value.joiningEventName)
+        }
+    }
+
+    @Test
+    fun aNearbyJoinWithoutAVerifiedNameHasNone() = runTest {
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(namedCard.copy(verifiedEventName = null)))
+        session.stateOnNearbyJoin = EventJoinUiState.RequestingPermission
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.joinNearbyEvent(JOINABLE_HASH)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertNull(viewModel.uiState.value.joiningEventName)
+    }
+
+    @Test
+    fun aJoinTheSessionIgnoresLeavesNoNameForTheNextOne() = runTest {
+        val session = FakeEventJoinSession(nearbyEventCards = listOf(namedCard))
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.joinNearbyEvent(JOINABLE_HASH)
+        session.emit(EventJoinUiState.VerifyingRegistry)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertNull(viewModel.uiState.value.joiningEventName)
+    }
+
+    @Test
     fun joiningANearbyEventChecksTheDeviceClockAgain() = runTest {
         val source = CountingDateSource()
         val clocks = FakeClocks()
@@ -500,6 +656,98 @@ class EventJoinViewModelTest {
         assertEquals(2, source.fetches)
     }
 
+    // MARK: - what a Stop left behind
+
+    @Test
+    fun aSealedRecordAndAMissingRecordPresentTheStopScreenAndAnOrdinaryStopDoesNot() = runTest {
+        val session = FakeEventJoinSession()
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertStop(viewModel, null, presented = false)
+
+        for ((result, presented) in listOf(
+            SEALED to true,
+            ScanStopResult.Stopped(RECORD_ID, "Evening Gathering") to false,
+            ScanStopResult.NoRecordSaved("Evening Gathering") to true,
+            ScanStopResult.Stopped(null, null) to false,
+        )) {
+            session.emitScanStopResult(result)
+            testDispatcher.scheduler.advanceUntilIdle()
+            assertStop(viewModel, result, presented)
+        }
+    }
+
+    @Test
+    fun theResultAndItsPresentationAlwaysChangeTogether() = runTest(testDispatcher) {
+        val session = FakeEventJoinSession()
+        val viewModel = EventJoinViewModel(session)
+        val seen = mutableListOf<Pair<ScanStopResult?, Boolean>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { seen += it.scanStopResult to it.stopScreenPresented }
+        }
+        runCurrent()
+
+        session.emitScanStopResult(SEALED)
+        runCurrent()
+        viewModel.clearScanStopResult()
+        runCurrent()
+
+        assertEquals(
+            listOf<Pair<ScanStopResult?, Boolean>>(null to false, SEALED to true, null to false),
+            seen.filterIndexed { index, state -> index == 0 || seen[index - 1] != state },
+        )
+    }
+
+    @Test
+    fun aNewViewModelMirrorsAnOldResultWithoutPresentingItAgain() = runTest {
+        val session = FakeEventJoinSession(initialScanStopResult = SEALED)
+
+        val viewModel = EventJoinViewModel(session)
+        assertStop(viewModel, SEALED, presented = false)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertStop(viewModel, SEALED, presented = false)
+
+        val next = ScanStopResult.NoRecordSaved("Next Event")
+        session.emitScanStopResult(next)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertStop(viewModel, next, presented = true)
+    }
+
+    @Test
+    fun finishingTheStopScreenHidesItAndKeepsTheResult() = runTest {
+        val session = FakeEventJoinSession()
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+        session.emitScanStopResult(SEALED)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertStop(viewModel, SEALED, presented = true)
+
+        viewModel.finishStopScreen()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertStop(viewModel, SEALED, presented = false)
+    }
+
+    @Test
+    fun finishingTheStopScreenOfARecordThatIsGoneShowsTheOrdinaryStop() = runTest {
+        val session = FakeEventJoinSession()
+        val viewModel = EventJoinViewModel(session)
+        testDispatcher.scheduler.advanceUntilIdle()
+        session.emitScanStopResult(SEALED)
+        testDispatcher.scheduler.advanceUntilIdle()
+        session.resultAfterFinishing = ScanStopResult.Stopped(null, "Evening Gathering")
+
+        viewModel.finishStopScreen()
+        assertStop(viewModel, ScanStopResult.Stopped(null, "Evening Gathering"), presented = false)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertStop(viewModel, ScanStopResult.Stopped(null, "Evening Gathering"), presented = false)
+    }
+
+    private fun assertStop(viewModel: EventJoinViewModel, result: ScanStopResult?, presented: Boolean) {
+        assertEquals(result, viewModel.uiState.value.scanStopResult)
+        assertEquals(presented, viewModel.uiState.value.stopScreenPresented, "presented for $result")
+    }
+
     private val joinableCard = NearbyEventCard(
         beaconDisplayName = "Beacon name",
         eventIdHex = "0x0123456789abcdef",
@@ -509,6 +757,8 @@ class EventJoinViewModelTest {
     )
 
     private companion object {
+        val RECORD_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000001")
+        val SEALED = sealedStop(RECORD_ID, "Evening Gathering")
         const val JOINABLE_HASH = "1111111111111111"
         const val SERVER_DATE = "Wed, 16 Sep 2026 11:58:53 GMT"
         const val SERVER_MILLIS = 1_789_559_933_000L

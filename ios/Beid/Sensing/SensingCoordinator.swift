@@ -5,6 +5,7 @@ import Barnard
 import BarnardCore
 import BeidSharedKit
 import Foundation
+import UIKit
 import os
 
 struct WindowReportRedeliveryBuffer {
@@ -467,12 +468,16 @@ final class SensingCoordinator: ObservableObject {
   /// How the Sensing screen presents the first minute of this session.
   @Published private(set) var arrival = SensingArrival()
   private var arrivalFinish: Task<Void, Never>?
+  private(set) var arrivalField = SensingGravityFieldModel()
+  @Published private(set) var firstRingsPicture: FirstRingsPicture?
+  private var firstRingsSaved = false
+  private var drawingOrdinals: [String: String] = [:]
 
-  /// The opening replaces the live details until the person presses Done.
+  /// The opening replaces the live details until the person presses Keep sensing.
   var showsArrival: Bool {
     guard arrival.joinedAt != nil, !arrival.isAcknowledged, joinRefusalReasonKey == nil else { return false }
     #if DEBUG
-    // Most UI tests are about the live details, which a person sees after Done.
+    // Most UI tests are about the live details, which a person sees after Keep sensing.
     let arguments = ProcessInfo.processInfo.arguments
     if arguments.contains("-beid-ui-test"), !arguments.contains("-beid-sensing-arrival") { return false }
     #endif
@@ -486,26 +491,61 @@ final class SensingCoordinator: ObservableObject {
 
   /// Also called when a later detection updates the Record, because a save
   /// that failed at first may have succeeded since.
-  func finishArrivalIfDue(at now: Date = Date()) {
+  func finishArrivalIfDue(at now: Date? = nil) {
     var updated = arrival
-    updated.finishIfDue(at: now, recordIsStored: currentRecordIsStored)
-    if updated != arrival { arrival = updated }
+    let instant = now ?? sensingPresentationNow(Date())
+    updated.finishIfDue(at: instant, recordIsStored: currentRecordIsStored)
+    guard updated != arrival else { return }
+    arrival = updated
+    drawingOrdinals.removeAll()
+    firstRingsPicture = freezeFirstRings(at: instant)
+  }
+
+  /// The same field a mounted canvas advances. Stop also reaches here when
+  /// there was never a frame, or the continuous-clock task has not run yet.
+  private func freezeFirstRings(at now: Date) -> FirstRingsPicture? {
+    guard let activeProofId, let proofStore, currentRecordIsStored,
+          let start = arrival.joinedAt, let finish = arrival.finishDate else { return nil }
+    var picture = firstRingsPicture
+    if picture == nil {
+      let still = arrivalField.lastIsStill ?? UIAccessibility.isReduceMotionEnabled
+      var field = arrivalField.field(for: arrival, at: now, recordIsStored: true, isStill: still)
+      if !arrival.isFinished, now < finish {
+        field.settleForStop(
+          at: now.timeIntervalSince(start), finish: finish.timeIntervalSince(start),
+          heard: arrival.devices, isStill: still
+        )
+      }
+      picture = FirstRingsPicture(field: field)
+    }
+    // Keep the frozen value available for the sealed screen even if the
+    // optional attachment failed. Stop can retry that write once.
+    if let picture, !firstRingsSaved {
+      firstRingsSaved = proofStore.saveFirstRings(picture, for: activeProofId)
+    }
+    return picture
   }
 
   private func scheduleArrivalFinish() {
     arrivalFinish?.cancel()
     guard let finishDate = arrival.finishDate else { return }
+    let delay = max(0, finishDate.timeIntervalSince(sensingPresentationNow(Date())))
     arrivalFinish = Task { [weak self] in
       // The continuous clock keeps counting while the app is suspended.
-      try? await Task.sleep(for: .seconds(max(0, finishDate.timeIntervalSinceNow)), clock: .continuous)
+      try? await Task.sleep(for: .seconds(delay), clock: .continuous)
       guard !Task.isCancelled else { return }
-      self?.finishArrivalIfDue(at: max(Date(), finishDate))
+      guard let self else { return }
+      self.finishArrivalIfDue(at: max(self.sensingPresentationNow(Date()), finishDate))
     }
   }
 
   private func endArrival() {
     arrivalFinish?.cancel()
     arrivalFinish = nil
+    drawingOrdinals.removeAll()
+    arrivalField = SensingGravityFieldModel()
+    firstRingsPicture = nil
+    firstRingsSaved = false
     arrival = SensingArrival()
   }
 
@@ -546,8 +586,24 @@ final class SensingCoordinator: ObservableObject {
       return sensingScreenshotNow
     }
     #endif
+    #if DEBUG && targetEnvironment(simulator)
+    return liveNow.addingTimeInterval(demoControlClockOffset)
+    #else
     return liveNow
+    #endif
   }
+
+  #if DEBUG && targetEnvironment(simulator)
+  /// State of the control described in `SensingDemoControl`. The event is nil
+  /// unless a controlled session runs.
+  private var demoControlClockOffset: TimeInterval = 0
+  private var demoControlEvent: EventSession?
+  private var demoControlStartedAt: Date?
+  /// Set before `startSensing`, so the session waits for the control instead of
+  /// playing a scripted scenario.
+  var demoControlOwnsDemo = false
+  var demoControlEventToJoin: EventSession?
+  #endif
 
   #if DEBUG
   private var sensingScreenshotNow: Date?
@@ -841,10 +897,12 @@ final class SensingCoordinator: ObservableObject {
           arguments.contains("-beid-event-detail-frame-08") ||
           arguments.contains("-beid-event-detail-frame-08c") ||
           arguments.contains("-beid-observation-frame-11") else { return }
+    // Thirteen windows no longer fit on rings of one window each.
+    let windowCount = arguments.contains("-beid-long-session-fixture") ? 13 : 3
     let input = BeidSharedKit.aggregation.createAggregationObservationInput()
     for index in 0..<deviceCount {
       _ = BeidSharedKit.aggregation.addAggregationObservation(
-        input: input, windowIndex: windowIndex + Int64(index % 3),
+        input: input, windowIndex: windowIndex + Int64(index % windowCount),
         peerKey: "fixture-peer-\(proofId)-\(index)",
         displayId: "fixture-device-\(index)", mutual: false
       )
@@ -1123,6 +1181,21 @@ final class SensingCoordinator: ObservableObject {
   /// why the whole raw detection is queued rather than only its
   /// store-touching calls.
   private var queuedDetectionsWhileLoading:
+    [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?)] = []
+  // Pin the public identities at the first failed read, before any subsequent
+  // success can change what the coordinator regards as its current owner.
+  private struct PendingDetectionIdentity {
+    let eventCode: String
+    let eventIdHex: String?
+    let signingKey: Data
+    let owner: Data?
+  }
+  private var lastResolvedOwnerPublicKey: Data?
+  private var pendingDetectionIdentity: PendingDetectionIdentity?
+  /// Detections admitted while the first event-found transition is waiting on
+  /// an owner key. Kept raw so a successful explicit key retry can run the
+  /// normal reducer and persistence path exactly once.
+  private var queuedDetectionsWhileOwnerKeyUnavailable:
     [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?)] = []
   /// Signal-strength samples `handleSignalStrength` deferred while
   /// `isLedgerLoading` was `true`. A separate queue on purpose (beid#652):
@@ -1876,11 +1949,11 @@ final class SensingCoordinator: ObservableObject {
   /// device diagnostics, and the same facts are latched as one user-facing
   /// notice (beid#311). The notice stays queryable until acknowledged; this
   /// slice deliberately adds no restoration operation.
-  private func logOwnerKeyRegenerationSignalsIfNeeded() {
+  private func logOwnerKeyRegenerationSignalsIfNeeded(resolvedOwnerPublicKey: Data? = nil) {
     // Resolve the owner key before reading Signal A. Quarantine happens
     // during that resolution, so reading `quarantinedOwnerKeySeedKey` first
     // can miss the event that this very startup check triggers.
-    guard let activeOwnerPublicKey = resolvedOwnerPublicKey() else { return }
+    guard let activeOwnerPublicKey = resolvedOwnerPublicKey ?? self.resolvedOwnerPublicKey() else { return }
     let mismatchDetected = OwnerKeyRegenerationDetector.ownerPublicKeyMismatchDetected(
       activeOwnerPublicKey: activeOwnerPublicKey,
       selfProofRecords: selfProofStore.records,
@@ -1910,6 +1983,7 @@ final class SensingCoordinator: ObservableObject {
   private func resolvedOwnerPublicKey() -> Data? {
     do {
       let key = try sensingCryptography.ownerPublicKey()
+      lastResolvedOwnerPublicKey = key
       ownerKeyOperationFailure = nil
       return key
     } catch {
@@ -1920,8 +1994,27 @@ final class SensingCoordinator: ObservableObject {
   }
 
   func retryOwnerKeyOperation() {
-    guard resolvedOwnerPublicKey() != nil else { return }
-    logOwnerKeyRegenerationSignalsIfNeeded()
+    if !queuedDetectionsWhileOwnerKeyUnavailable.isEmpty && settlePeriodAndCheckExpiry() {
+      clearOwnerKeyRetryDetections()
+      finishExpiredRecording()
+      return
+    }
+    guard let ownerPublicKey = resolvedOwnerPublicKey() else { return }
+    logOwnerKeyRegenerationSignalsIfNeeded(resolvedOwnerPublicKey: ownerPublicKey)
+    guard case .sensing = phase, !queuedDetectionsWhileOwnerKeyUnavailable.isEmpty else { return }
+    let eventCode = pendingEventCode ?? engine.currentJoinedEventCode() ?? "Unknown Event"
+    let session = EventSession(
+      id: eventCode,
+      name: pendingEventName ?? eventCode,
+      venue: nil,
+      canonicalEventIdHex: pendingCanonicalEventIdHex
+    )
+    guard canReplayDetections(for: session, owner: ownerPublicKey) else {
+      clearOwnerKeyRetryDetections()
+      return
+    }
+    guard beginEventFoundSessionState(session, ownerPublicKey: ownerPublicKey) else { return }
+    replayOwnerKeyRetryDetections(for: session)
   }
 
   func acknowledgeOwnerKeyRestorationNotice() {
@@ -2425,6 +2518,9 @@ final class SensingCoordinator: ObservableObject {
     // Admission uses the radio timestamp. A wake can deliver an in-period
     // sample after the deadline. Finish only after counting that sample.
     let expired = settlePeriodAndCheckExpiry()
+    // The live callback keeps its original timestamp rule. Expired sessions
+    // cannot recover earlier callbacks held for a key retry.
+    if expired { clearOwnerKeyRetryDetections() }
     defer {
       if expired && !isLedgerLoading && !replayingDetections { finishExpiredRecording() }
     }
@@ -2471,16 +2567,27 @@ final class SensingCoordinator: ObservableObject {
         venue: nil,
         canonicalEventIdHex: pendingCanonicalEventIdHex
       )
-      guard beginEventFoundSessionState(session) else { return }
-      observe(
+      guard beginEventFoundSessionState(session) else {
+        if !expired, !participantRadioStopped, ownerKeyOperationFailure != nil {
+          enqueueOwnerKeyRetryDetection(
+            enin: enin,
+            rpid: rpid,
+            detectedDisplayId: detectedDisplayId,
+            reporterRpid: reporterRpid,
+            observedAt: observedAt
+          )
+        }
+        return
+      }
+      replayOwnerKeyRetryDetections(for: session)
+      processAdmittedDetection(
         enin: enin,
         rpid: rpid,
         detectedDisplayId: detectedDisplayId,
         reporterRpid: reporterRpid,
         observedAt: observedAt,
-        for: session
+        for: currentEventSession ?? session
       )
-      rememberSighting(at: observedAt)
     case .eventFound(let session):
       observe(
         enin: enin,
@@ -2512,6 +2619,109 @@ final class SensingCoordinator: ObservableObject {
       // two phases as "ignored") is not duplicated here.
       break
     }
+  }
+
+  private func clearOwnerKeyRetryDetections() {
+    queuedDetectionsWhileOwnerKeyUnavailable.removeAll(keepingCapacity: false)
+    pendingDetectionIdentity = nil
+  }
+
+  private func canReplayDetections(for session: EventSession, owner: Data) -> Bool {
+    guard let identity = pendingDetectionIdentity,
+      identity.eventCode == session.id, identity.eventIdHex == session.canonicalEventIdHex,
+      identity.signingKey == activeEventSigningPublicKey else { return false }
+    if let previous = identity.owner { return previous == owner }
+
+    // Startup may itself have failed to read the owner. An inaccessible
+    // history must never stand in for an empty one.
+    guard !selfProofStore.isPersistenceSuspended, selfProofStore.quarantinedFileURL == nil,
+      !bindingRecordStore.isPersistenceSuspended, bindingRecordStore.quarantinedFileURL == nil,
+      quarantinedOwnerKeySeedKey == nil else { return false }
+    if !selfProofStore.records.isEmpty || !bindingRecordStore.records.isEmpty {
+      return !OwnerKeyRegenerationDetector.ownerPublicKeyMismatchDetected(
+        activeOwnerPublicKey: owner,
+        selfProofRecords: selfProofStore.records,
+        bindingRecords: bindingRecordStore.records
+      )
+    }
+    guard let proofStore, proofStore.hasReadableProofs, !proofStore.isPersistenceSuspended,
+      proofStore.quarantinedFileURL == nil else { return false }
+    return proofStore.proofs.isEmpty
+  }
+
+  private func enqueueOwnerKeyRetryDetection(
+    enin: Int,
+    rpid: String,
+    detectedDisplayId: String?,
+    reporterRpid: String?,
+    observedAt: Date?
+  ) {
+    guard let code = pendingEventCode, let key = activeEventSigningPublicKey else { return }
+    if let identity = pendingDetectionIdentity,
+      identity.eventCode != code || identity.eventIdHex != pendingCanonicalEventIdHex || identity.signingKey != key {
+      clearOwnerKeyRetryDetections()
+    }
+    if pendingDetectionIdentity == nil {
+      let previous = lastResolvedOwnerPublicKey ?? ownerKeyRestorationIdentityFingerprint
+        ?? ownerKeyRestorationAcknowledgementDefaults.data(forKey: Self.acknowledgedOwnerKeyRestorationIdentityKey)
+      pendingDetectionIdentity = PendingDetectionIdentity(
+        eventCode: code, eventIdHex: pendingCanonicalEventIdHex, signingKey: key, owner: previous
+      )
+    }
+    guard !queuedDetectionsWhileOwnerKeyUnavailable.contains(where: {
+      $0.enin == enin && $0.rpid == rpid
+        && $0.detectedDisplayId == detectedDisplayId
+        && $0.reporterRpid == reporterRpid
+        && $0.observedAt == observedAt
+    }) else {
+      return
+    }
+    queuedDetectionsWhileOwnerKeyUnavailable.append(
+      (
+        enin: enin,
+        rpid: rpid,
+        detectedDisplayId: detectedDisplayId,
+        reporterRpid: reporterRpid,
+        observedAt: observedAt
+      )
+    )
+  }
+
+  private func replayOwnerKeyRetryDetections(for session: EventSession) {
+    guard !queuedDetectionsWhileOwnerKeyUnavailable.isEmpty else { return }
+    let queued = queuedDetectionsWhileOwnerKeyUnavailable
+    clearOwnerKeyRetryDetections()
+    var latestSession = session
+    for detection in queued {
+      latestSession = currentEventSession ?? latestSession
+      processAdmittedDetection(
+        enin: detection.enin,
+        rpid: detection.rpid,
+        detectedDisplayId: detection.detectedDisplayId,
+        reporterRpid: detection.reporterRpid,
+        observedAt: detection.observedAt,
+        for: latestSession
+      )
+    }
+  }
+
+  private func processAdmittedDetection(
+    enin: Int,
+    rpid: String,
+    detectedDisplayId: String?,
+    reporterRpid: String?,
+    observedAt: Date?,
+    for session: EventSession
+  ) {
+    observe(
+      enin: enin,
+      rpid: rpid,
+      detectedDisplayId: detectedDisplayId,
+      reporterRpid: reporterRpid,
+      observedAt: observedAt,
+      for: session
+    )
+    rememberSighting(at: observedAt)
   }
 
   private func rememberSighting(at timestamp: Date?) {
@@ -3050,6 +3260,16 @@ final class SensingCoordinator: ObservableObject {
     // Reordered callbacks must not make a recently heard device expire early.
     if let previous = detectedLastHeardAt[id], previous >= timestamp { return }
     detectedLastHeardAt[id] = timestamp
+    // The device-to-ordinal mapping stays here. The drawing receives only
+    // a slot local to this opening and needs no random identifier.
+    if arrival.joinedAt != nil, !arrival.isFinished,
+       drawingOrdinals[id] != nil || drawingOrdinals.count < SensingArrival.deviceLimit {
+      let ordinal = drawingOrdinals[id] ?? String(drawingOrdinals.count)
+      drawingOrdinals[id] = ordinal
+      var updated = arrival
+      updated.hear(ordinal, at: timestamp)
+      if updated != arrival { arrival = updated }
+    }
     if let diagnosticRpid, !useDemoEventMode {
       diagnostics?.recordLastDetection(displayID: id, rpid: diagnosticRpid, timestamp: timestamp, reason: reason)
     }
@@ -3139,6 +3359,7 @@ final class SensingCoordinator: ObservableObject {
   func leaveEvent() {
     clearRecordingPeriod()
     pendingDetections.withLock { $0 = RadioInbox() }
+    clearOwnerKeyRetryDetections()
     firstUploadNoticeDeferredForSession = false
     sensingNavigationRequestID = nil
     if joinedEventCode != nil { recordDiagnostic(.lifecycle(.left)) }
@@ -3241,6 +3462,13 @@ final class SensingCoordinator: ObservableObject {
       }
       #if DEBUG
       selectedScenario = AdaptiveLayoutUITestFixture.extending(selectedScenario)
+      #endif
+      #if DEBUG && targetEnvironment(simulator)
+      if demoControlOwnsDemo {
+        selectedScenario = DemoScenario(identifier: "controlled", event: demoControlEventToJoin ?? .demoSample, steps: [])
+        demoControlEvent = selectedScenario.event
+        demoControlStartedAt = sensingPresentationNow(Date())
+      }
       #endif
       runDemoScenario(selectedScenario, stepDelayNanos: demoStepDelayNanos, stopRoute: nil,
                       navigationRequestID: navigationRequestID)
@@ -3530,7 +3758,7 @@ final class SensingCoordinator: ObservableObject {
       pendingDetections.withLock { $0.acceptsDetections = true }
       engine.joinAndStart(context)
       // Not at `.sensing`, which begins before the permissions and the registry read.
-      arrival.join(at: Date())
+      arrival.join(at: sensingPresentationNow(Date()))
       recordDiagnostic(.lifecycle(.joined))
       // The relay gate opens here, from the capability the gate just admitted,
       // in the same shape as Android's `EventJoinCoordinator.beginVerifiedJoin`
@@ -3580,6 +3808,7 @@ final class SensingCoordinator: ObservableObject {
   private func stopParticipantRadio() {
     guard !participantRadioStopped else { return }
     participantRadioStopped = true
+    clearOwnerKeyRetryDetections()
     stopParticipantRelay()
     // Barnard delivers CoreBluetooth events on the main queue and stops
     // scanning and advertising synchronously. Include callbacks delivered
@@ -3791,6 +4020,7 @@ final class SensingCoordinator: ObservableObject {
   struct StopResult {
     var selfProof: SelfProofRecord? = nil
     var hasExplainingAlert = false
+    var firstRingsPicture: FirstRingsPicture?
   }
 
   func stopSensingWithResult() -> StopResult {
@@ -3833,6 +4063,9 @@ final class SensingCoordinator: ObservableObject {
     if resumeParkedDemoScenarioIfNeeded() {
       return
     }
+    #if DEBUG && targetEnvironment(simulator)
+    if demoControlOwnsDemo { return }
+    #endif
     if useDemoEventMode {
       continueDemoRecording(event: event, stepDelayNanos: demoStepDelayNanos)
     }
@@ -3852,6 +4085,7 @@ final class SensingCoordinator: ObservableObject {
     #if DEBUG
     if AdaptiveLayoutUITestFixture.isEnabled() { adaptiveContinuityMetrics.stops += 1 }
     #endif
+    let stoppedAt = sensingPresentationNow(Date())
     var result = finalizeSelfProofIfNeeded()
     persistSessionAggregateSnapshotIfNeeded()
     persistSigilPresenceIfNeeded()
@@ -3872,6 +4106,7 @@ final class SensingCoordinator: ObservableObject {
       // path still keeps the existing engine join in place.
       engine.leaveJoinedEvent()
     }
+    result.firstRingsPicture = freezeFirstRings(at: stoppedAt)
     resetSessionState()
     // The final submission check still belongs to the session being stopped.
     reportSubmissionRuntime?.submitPending()
@@ -3886,6 +4121,7 @@ final class SensingCoordinator: ObservableObject {
       stoppedAtExpiry = false
       participantRadioStopped = false
       pendingDetections.withLock { $0 = RadioInbox() }
+      clearOwnerKeyRetryDetections()
     }
     detectionSpan = nil
     if !keepingNavigationRequest { sensingNavigationRequestID = nil }
@@ -5053,7 +5289,7 @@ final class SensingCoordinator: ObservableObject {
   /// mode (`runDemoSequence`, beid#189, whose first synthesized device
   /// drives the same transition through the same shared reducer via
   /// `applyPhaseDecision`).
-  private func beginEventFoundSessionState(_ session: EventSession) -> Bool {
+  private func beginEventFoundSessionState(_ session: EventSession, ownerPublicKey: Data? = nil) -> Bool {
     let navigationRequestID = sensingNavigationRequestID
     guard prepareForSessionAdmission(retry: { [weak self] in
       self?.startSensing(eventCode: session.id, eventIdHex: session.canonicalEventIdHex,
@@ -5063,7 +5299,20 @@ final class SensingCoordinator: ObservableObject {
     resetSessionState(keepingNavigationRequest: true, keepingPeriod: true)
     guard let eventSigningKey = capturedPublicKey ?? resolvedEventSigningPublicKey(eventCode: session.id) else { return false }
     activeEventSigningPublicKey = eventSigningKey
-    guard let ownerKey = resolvedOwnerPublicKey() else { return false }
+    guard let ownerKey = ownerPublicKey ?? resolvedOwnerPublicKey() else {
+      // The reset above clears pending admission metadata. Retain the exact
+      // admitted event so a later owner-key retry replays against this session.
+      pendingEventCode = session.id
+      pendingEventName = session.name
+      pendingCanonicalEventIdHex = session.canonicalEventIdHex
+      return false
+    }
+    // A fresh callback can start a new recording even if older detections
+    // belong to another identity. Only the retained callbacks are discarded.
+    if ownerPublicKey == nil, pendingDetectionIdentity != nil, !canReplayDetections(for: session, owner: ownerKey) {
+      clearOwnerKeyRetryDetections()
+      logOwnerKeyRegenerationSignalsIfNeeded(resolvedOwnerPublicKey: ownerKey)
+    }
     let salt = Data(randomSource.randomBytes(count: 16))
     activeCommit = EventCommitment.compute(eventSigningKey: eventSigningKey, ownerKey: ownerKey, salt: salt)
     return true
@@ -5079,7 +5328,7 @@ final class SensingCoordinator: ObservableObject {
     activeProofId = proofId
     let proof = Proof(id: proofId, eventName: event.name, date: Date(), peersVerified: peersVerified, eventCode: event.id)
     onProofCollected?(proof)
-    arrival.createRecord(at: Date())
+    arrival.createRecord(at: sensingPresentationNow(Date()))
     scheduleArrivalFinish()
     bindingState = .pendingConnect(event)
   }
@@ -5602,6 +5851,7 @@ final class SensingCoordinator: ObservableObject {
   /// (so the next detection starts a genuinely new window), but signs and
   /// persists nothing.
   func checkpointOpenWindowForBackgrounding() {
+    defer { finishArrivalIfDue() }
     redeliverPendingWindowReports()
     guard let enin = currentWindowEnin, let eventCode = currentSessionEventCode else {
       reportSubmissionRuntime?.submitPending()
@@ -6340,7 +6590,7 @@ final class SensingCoordinator: ObservableObject {
     guard beginEventFoundSessionState(session) else { return }
     phase = Self.payloadlessNativePhase(BeidSharedKit.sensing.scanPhaseAfterStartSensing())
 
-    arrival.join(at: Date())
+    arrival.join(at: sensingPresentationNow(Date()))
 
     let resolvedScenario = scenario.replacingEvent(session)
     demoInterpreterScenario = resolvedScenario
@@ -6692,3 +6942,47 @@ private extension Data {
     self = Data(bytes)
   }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+/// What `SensingDemoControl` may do to a session. A detection takes the path of
+/// the scripted demo, so it opens no window and no report is made from it.
+extension SensingCoordinator {
+  /// Hears one device once. Returns false when no session can hear it.
+  @discardableResult
+  func demoControlHear(_ id: String, rssi: Int) -> Bool {
+    guard useDemoEventMode, let event = demoControlEvent else { return false }
+    switch phase {
+    case .sensing, .eventFound, .recording: break
+    case .idle, .signalLost: return false
+    }
+    // Use the presentation clock so a controlled demo can show elapsed
+    // time without changing the date stored on a Record.
+    let heardAt = sensingPresentationNow(Date())
+    if firstSightingAt == nil { firstSightingAt = heardAt }
+    let changed = observeOneDemoDevice(displayId: id, rpid: id, enin: demoWindowEnin)
+    applyPhaseDecision(
+      coPresentDeviceCount: demoWindowRpids.count, distinctDeviceCountChanged: changed,
+      for: event, startIdentityVerification: false
+    )
+    handleSignalStrength(rssi: rssi, detectedDisplayId: id, at: heardAt)
+    return true
+  }
+
+  /// Moves the clock of the screen forward. The wall clock, and with it the
+  /// date on the Record, stays as it is.
+  func demoControlAdvanceClock(by seconds: TimeInterval) {
+    objectWillChange.send()
+    demoControlClockOffset += max(0, seconds)
+    demoControlFollowClock()
+    scheduleArrivalFinish()
+    finishArrivalIfDue()
+  }
+
+  /// Starts the next window when the clock of the screen has passed it.
+  func demoControlFollowClock() {
+    guard phase != .idle, let demoControlStartedAt else { return }
+    let elapsed = sensingPresentationNow(Date()).timeIntervalSince(demoControlStartedAt)
+    while demoWindowEnin < Int(elapsed / 300) { advanceDemoWindow() }
+  }
+}
+#endif

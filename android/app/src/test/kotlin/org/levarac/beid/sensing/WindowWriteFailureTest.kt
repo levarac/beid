@@ -500,6 +500,7 @@ class WindowWriteFailureTest {
             ledgerInstanceId = { "000102030405060708090a0b0c0d0e0f" },
             onWindowClosed = { drainTriggers++ },
             reportProofLinkStore = null,
+            asksBeforeSending = true,
         )
     }
 

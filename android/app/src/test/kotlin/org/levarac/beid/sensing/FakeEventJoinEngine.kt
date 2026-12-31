@@ -22,10 +22,11 @@ import org.levarac.parallax.discovery.RegistryVerifiedJoinContext
  * test only ever needed [emitHint]).
  */
 internal class FakeEventJoinEngine(
-    private var permissionResult: BarnardPermissionResult? = GRANTED,
+    var permissionResult: BarnardPermissionResult? = GRANTED,
 ) : EventJoinEngine {
     override var onEvent: ((BarnardEvent) -> Unit)? = null
     var engineState = EventJoinEngineState(isScanning = false, isAdvertising = false)
+    override var isBluetoothOn = true
     var startScanCalls = 0
     var stopScanCalls = 0
     var startAutoCalls = 0
@@ -228,6 +229,8 @@ internal class FakeEventJoinEngine(
     }
 
     companion object {
+        /** No permission is missing, and Barnard still cannot advertise: Bluetooth is off, or the phone lacks it. */
+        val CANNOT_ADVERTISE get() = BarnardPermissionResult.Granted(GRANTED.status.copy(canAdvertise = false))
         val GRANTED = BarnardPermissionResult.Granted(
             BarnardPermissionStatus(
                 platform = "android",

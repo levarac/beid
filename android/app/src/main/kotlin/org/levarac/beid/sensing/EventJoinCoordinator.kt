@@ -48,7 +48,9 @@ import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.persistence.SessionAggregateSnapshotStore
 import org.levarac.beid.persistence.SigilPresenceStore
 import org.levarac.beid.persistence.SigilPresenceStoreException
+import org.levarac.beid.shared.sensing.StopOutcome
 import org.levarac.beid.shared.sensing.normalizedDisplayIdOrNull
+import org.levarac.beid.shared.sensing.stopOutcome
 import org.levarac.beid.shared.sigil.SigilInput
 import org.levarac.beid.persistence.SessionCheckpoint
 import org.levarac.beid.persistence.SessionCheckpointStore
@@ -85,6 +87,9 @@ sealed class EventJoinUiState {
     data object VerifyingRegistry : EventJoinUiState()
     data class Sensing(val phase: ScanPhase) : EventJoinUiState()
     data object PermissionDenied : EventJoinUiState()
+
+    /** Nothing was joined although no permission is missing: the phone cannot use Bluetooth as a join needs it. */
+    data class BluetoothUnavailable(val reason: BluetoothUnavailableReason) : EventJoinUiState()
     data class OwnerKeyUnavailable(val reason: OwnerKeyStorageFailure) : EventJoinUiState()
     /**
      * Nothing was joined, and [reason] says what a participant can do about it
@@ -93,6 +98,13 @@ sealed class EventJoinUiState {
      * the surface knows a join failed and does not yet know why.
      */
     data class JoinFailed(val reason: EventJoinFailureReason) : EventJoinUiState()
+}
+
+enum class BluetoothUnavailableReason {
+    TURNED_OFF,
+
+    /** The radio is on, but this phone cannot both scan and advertise. */
+    NOT_SUPPORTED,
 }
 
 /**
@@ -108,9 +120,17 @@ sealed class EventJoinUiState {
  * caller/lifecycle failure, never a permission denial, so it maps to
  * [EventJoinUiState.JoinFailed] rather than [EventJoinUiState.PermissionDenied]
  * (see issue #127).
+ *
+ * Barnard also reports a phone as unable to advertise while Bluetooth is off,
+ * so only a missing permission is a denial. [isBluetoothOn] must be read when
+ * the result arrives: an older "on" would call the phone itself unsuitable.
  */
-fun mapPermissionResultToState(result: BarnardPermissionResult): EventJoinUiState = when (result) {
-    is BarnardPermissionResult.Granted -> EventJoinUiState.PermissionDenied
+fun mapPermissionResultToState(result: BarnardPermissionResult, isBluetoothOn: Boolean): EventJoinUiState = when (result) {
+    is BarnardPermissionResult.Granted -> when {
+        result.status.missingPermissions.isNotEmpty() -> EventJoinUiState.PermissionDenied
+        !isBluetoothOn -> EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)
+        else -> EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.NOT_SUPPORTED)
+    }
     // UNKNOWN, not a guess: an SDK caller/lifecycle failure is neither a
     // network problem nor anything about the event, and the honest
     // classification for it is that none of the named reasons apply.
@@ -424,9 +444,23 @@ class EventJoinCoordinator internal constructor(
     private var firstSightingAt: java.time.Instant? = null
 
     override val currentProofId: UUID? get() = activeProofId
-    override fun hasStoredProof(proofId: UUID): Boolean = proofRecordStore?.recordForId(proofId) != null
+    private fun hasStoredProof(proofId: UUID): Boolean = proofRecordStore?.recordForId(proofId) != null
     private val _scanSessionMetrics = MutableStateFlow<() -> ScanSessionMetrics>({ ScanSessionMetrics() })
     override val scanSessionMetrics: StateFlow<() -> ScanSessionMetrics> = _scanSessionMetrics.asStateFlow()
+
+    private val _liveRecordStatus = MutableStateFlow(LiveRecordStatus())
+    override val liveRecordStatus: StateFlow<LiveRecordStatus> = _liveRecordStatus.asStateFlow()
+    private val _scanStopResult = MutableStateFlow<ScanStopResult?>(null)
+    override val scanStopResult: StateFlow<ScanStopResult?> = _scanStopResult.asStateFlow()
+
+    override fun clearScanStopResult() {
+        _scanStopResult.value = null
+    }
+
+    override fun finishStopScreen() {
+        val sealed = _scanStopResult.value as? ScanStopResult.Sealed ?: return
+        if (!hasStoredProof(sealed.recordId)) _scanStopResult.value = ScanStopResult.Stopped(null, sealed.eventName)
+    }
 
     /** Wallet connect+binding lifecycle for the currently recording event — see [EventBindingState]. */
     private val _bindingState = MutableStateFlow<EventBindingState>(EventBindingState.None)
@@ -527,14 +561,6 @@ class EventJoinCoordinator internal constructor(
      */
     var onProofSignatureStateChanged: ((proofId: UUID, hasSelfProof: Boolean, hasBinding: Boolean) -> Unit)? = null
 
-    /** See [EventJoinSession.recordingCeremonyShown]. Reset in [resetSessionState], never by [resumeSensing]. */
-    override var recordingCeremonyShown: Boolean = false
-        private set
-
-    override fun markRecordingCeremonyShown() {
-        recordingCeremonyShown = true
-    }
-
     init {
         engine.onEvent = ::handleBarnardEvent
         // Definitions are written before the snapshot that reflects them is
@@ -620,7 +646,7 @@ class EventJoinCoordinator internal constructor(
      */
     override fun joinEvent(code: String) {
         if (!canBeginJoin()) return
-        _state.value = EventJoinUiState.RequestingPermission
+        leaveRestForJoin()
         engine.requestPermissions { result ->
             if (disposed || scanPhase != ScanPhase.Idle || _state.value != EventJoinUiState.RequestingPermission) {
                 return@requestPermissions
@@ -629,9 +655,18 @@ class EventJoinCoordinator internal constructor(
                 verifyThenJoin(eventCode = code)
             } else {
                 stopParticipantRelay()
-                endSession(mapPermissionResultToState(result))
+                endSession(mapPermissionResultToState(result, engine.isBluetoothOn))
             }
         }
+    }
+
+    /**
+     * The state leaves rest before the last result is cleared. In the other
+     * order Home would see "at rest, nothing stopped" and start discovery again.
+     */
+    private fun leaveRestForJoin() {
+        _state.value = EventJoinUiState.RequestingPermission
+        clearScanStopResult()
     }
 
     /** Every way out of a join or a session. A "no" to sending ends with it (beid#951). */
@@ -659,7 +694,7 @@ class EventJoinCoordinator internal constructor(
      */
     override fun joinNearbyEvent(eventCodeHashHex: String) {
         if (!canBeginJoin()) return
-        _state.value = EventJoinUiState.RequestingPermission
+        leaveRestForJoin()
         engine.requestPermissions { result ->
             if (disposed || scanPhase != ScanPhase.Idle || _state.value != EventJoinUiState.RequestingPermission) {
                 return@requestPermissions
@@ -701,7 +736,7 @@ class EventJoinCoordinator internal constructor(
                 admission?.takeUnless { it.stopped }?.let { readCoverage(it, nowEpochMillis()) }
             } else {
                 stopParticipantRelay()
-                endSession(mapPermissionResultToState(result))
+                endSession(mapPermissionResultToState(result, engine.isBluetoothOn))
             }
         }
     }
@@ -938,6 +973,8 @@ class EventJoinCoordinator internal constructor(
     private class Admission(var period: RecordingPeriod, joinedAt: Long) {
         var nextRead = period.nextReadAfterJoin(joinedAt)
         var stopped = false
+        /** A Stop that finds the period over leaves the close to the expiry job, which then answers it. */
+        var stopRequested = false
         var wake: Job? = null
     }
 
@@ -987,7 +1024,7 @@ class EventJoinCoordinator internal constructor(
             // posted before the radio stopped enter the record before sealing it.
             coroutineScope.launch {
                 kotlinx.coroutines.yield()
-                if (admission === owner) finishLeaving()
+                if (admission === owner) finishLeaving(owner.stopRequested)
             }
             return
         }
@@ -1174,12 +1211,7 @@ class EventJoinCoordinator internal constructor(
         normalizedDisplayIdOrNull(detectedDisplayId)?.let { radarLastHeard.remember(it, observedAtMillis) }
         publishRadarPeers()
         val aggregateSnapshot = aggregationRuntime.snapshotAggregate()
-        val since = firstSightingAt
-        val detected = accounting.distinctDeviceCount
-        _scanSessionMetrics.value = {
-            val aggregate = aggregateSnapshot()
-            ScanSessionMetrics(since, aggregate.mutualDeviceCount, detected, aggregate.windowCount)
-        }
+        _scanSessionMetrics.value = { ScanSessionMetrics(aggregateSnapshot()) }
 
         val session = when (val phase = scanPhase) {
             is ScanPhase.EventFound -> phase.session
@@ -1199,6 +1231,11 @@ class EventJoinCoordinator internal constructor(
             eventConfirmThreshold = eventConfirmThreshold,
         )
         onPhaseDecided(previousPhase)
+        // Read again each time: a failed first save is retried at a later detection.
+        _liveRecordStatus.value = LiveRecordStatus(
+            firstSightingAt = firstSightingAt,
+            recordIsStored = activeProofId?.let(::hasStoredProof) ?: false,
+        )
         // The proof identity and range can change even when the aggregate is full.
         val checkpointChanged = observationAccepted || previousProofId != activeProofId ||
             previousSpan == null || previousSpan.first != span.first || previousSpan.last != span.last ||
@@ -1301,12 +1338,24 @@ class EventJoinCoordinator internal constructor(
      */
     override fun leaveEvent() {
         if (disposed) return
+        admission?.stopRequested = true
         if (stopIfExpired()) return
-        finishLeaving()
+        finishLeaving(stopRequested = true)
     }
 
-    private fun finishLeaving() {
+    /** Every close of a session. Only one that a Stop asked for publishes a [scanStopResult]. */
+    private fun finishLeaving(stopRequested: Boolean) {
         clearAdmission()
+        val stateAtStop = _state.value
+        val attemptedRecordId = activeProofId
+        // The reset below clears all of this, and the result comes after it.
+        val endedSession = SealedSession(
+            eventCode = scanEventSession.eventCode,
+            detectedDeviceCount = accounting.distinctDeviceCount,
+            firstDetectionAt = detectionSpan?.first?.let(::instantOfSeconds),
+            lastDetectionAt = detectionSpan?.last?.let(::instantOfSeconds),
+            evaluateMetrics = _scanSessionMetrics.value,
+        )
         onBindingAttemptInvalidated?.invoke()
         // A verification still in flight belongs to the session being left.
         // Dropping its owner is what stops its answer from joining an event
@@ -1331,7 +1380,40 @@ class EventJoinCoordinator internal constructor(
         endRescueEntryCountdown()
         scanPhase = applyStopSensing()
         resetSessionState()
+        // Before the state, so that whoever sees Idle also sees what the Stop left.
+        if (stopRequested) when (stateAtStop) {
+            is EventJoinUiState.Sensing ->
+                _scanStopResult.value = scanStopResultFor(attemptedRecordId, scanEventSession.eventName, endedSession)
+            // No event is joined yet; `scanEventSession` still holds the one before.
+            EventJoinUiState.RequestingPermission, EventJoinUiState.VerifyingRegistry ->
+                _scanStopResult.value = ScanStopResult.Stopped(recordId = null, eventName = null)
+            EventJoinUiState.Idle, EventJoinUiState.PermissionDenied, is EventJoinUiState.BluetoothUnavailable,
+            is EventJoinUiState.JoinFailed, is EventJoinUiState.OwnerKeyUnavailable,
+            -> Unit
+        }
         endSession(EventJoinUiState.Idle)
+    }
+
+    private fun instantOfSeconds(seconds: Double): Instant = Instant.ofEpochMilli(Math.round(seconds * 1000))
+
+    /**
+     * Reads both stores after finalizing. The return value of
+     * [finalizeSelfProofIfNeeded] would not do: it is `null` when the self-proof
+     * was stored but a later save step failed.
+     */
+    private fun scanStopResultFor(attemptedRecordId: UUID?, eventName: String?, endedSession: SealedSession): ScanStopResult {
+        val storedRecordId = attemptedRecordId?.takeIf(::hasStoredProof)
+        val outcome = stopOutcome(
+            attemptedRecordId = attemptedRecordId?.toString(),
+            signedRecordId = attemptedRecordId?.let { selfProofRecordStore.recordForProofId(it)?.proofId }?.toString(),
+            storedRecordId = storedRecordId?.toString(),
+            hasExplainingAlert = false,
+        )
+        return when (outcome) {
+            StopOutcome.SEALED -> ScanStopResult.Sealed(checkNotNull(storedRecordId), eventName, endedSession)
+            StopOutcome.NO_RECORD_SAVED -> ScanStopResult.NoRecordSaved(eventName)
+            StopOutcome.STOPPED -> ScanStopResult.Stopped(storedRecordId, eventName)
+        }
     }
 
     /**
@@ -1618,6 +1700,7 @@ class EventJoinCoordinator internal constructor(
         firstSightingAt = null
         detectionSpan = null
         _scanSessionMetrics.value = { ScanSessionMetrics() }
+        _liveRecordStatus.value = LiveRecordStatus()
         accounting.reset()
         aggregationRuntime = AggregationRuntime()
         sigilPresence = SigilPresenceRuntime(aggregationRuntime, sigilPresenceTokenSource)
@@ -1632,7 +1715,6 @@ class EventJoinCoordinator internal constructor(
         activeProofId = null
         bindingState = EventBindingState.None
         pendingBindingMessage = null
-        recordingCeremonyShown = false
     }
 
     // MARK: - Wallet connect+binding (mirrors iOS's `SensingCoordinator`
@@ -1828,9 +1910,18 @@ class EventJoinCoordinator internal constructor(
      * EventFound / Recording / SignalLost, and its transport is Barnard's.
      * Stopping also withdraws the rescue countdown, so a dead radio is never
      * reported as "no joinable event nearby".
+     *
+     * A radio that is on also withdraws a refusal that says it is off. That
+     * comes before the comparison, because the join reads the radio itself and
+     * can find it off before the host reports it here. The refusal has already
+     * ended the session, so only the state changes.
      */
     override fun onBluetoothRadioChanged(isOn: Boolean) {
-        if (disposed || isOn == bluetoothRadioOn) return
+        if (disposed) return
+        if (isOn && _state.value == EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)) {
+            _state.value = EventJoinUiState.Idle
+        }
+        if (isOn == bluetoothRadioOn) return
         bluetoothRadioOn = isOn
         if (!isOn) {
             val standbyActive = discoveryOnlyScanOwned || nearbyDiscoveryStartedAtEpochMillis != null
@@ -1962,7 +2053,7 @@ class EventJoinCoordinator internal constructor(
         // The ViewModel can be cleared while the expiry job yields to queued
         // detections. Consume only that pending close before releasing its stores.
         val pendingExpiry = admission?.stopped == true
-        if (pendingExpiry) finishLeaving() else clearAdmission()
+        if (pendingExpiry) finishLeaving(stopRequested = false) else clearAdmission()
         bluetoothPermissionResultHandler = null
         undeliveredBluetoothPermissionResult = null
         joinVerificationOwner = null

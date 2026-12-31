@@ -3,6 +3,7 @@ package org.levarac.beid.venue
 import java.util.Base64
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import org.levarac.parallax.venue.decodeVenueHandoffLink
 import org.levarac.parallax.venue.decodeVenueHandoffLinkBytes
@@ -50,6 +51,19 @@ class SharedVenuePackImporterTest {
         val subject = SharedVenuePackImporter(null, VenueBundleAcquirer { fetched += it; null })
         assertEquals(VenueImportOutcome.FetchFailed, subject.import(link))
         assertEquals(listOf(url), fetched)
+    }
+
+    /** The host is shown to the operator. The rest of the address can carry a password or a token. */
+    @Test
+    fun fetchedBytesAreHandedOutWithOnlyTheHostTheyCameFrom() = runTest {
+        val progress = mutableListOf<VenueImportProgress>()
+        val subject = SharedVenuePackImporter(null, VenueBundleAcquirer { byteArrayOf(9, 8) })
+
+        val outcome = subject.import(linkWithUrl("https://user:secret@my_packs.example:8443/path?token=1")) { progress += it }
+
+        assertEquals(VenueImportOutcome.VerificationFailed(VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS), outcome)
+        assertEquals(listOf(null, "my_packs.example"), progress.map { it.fetched?.host })
+        assertContentEquals(byteArrayOf(9, 8), progress.last().fetched?.bytes)
     }
 
     private fun linkWithUrl(url: String): String {

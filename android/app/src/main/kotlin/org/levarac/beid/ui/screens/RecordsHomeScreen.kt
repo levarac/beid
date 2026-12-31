@@ -164,12 +164,12 @@ fun RecordsHomeScreen(
 }
 
 /**
- * Two columns, one at accessibility text sizes — iOS's
+ * From this font scale on, screens use their layout for large text — iOS's
  * `dynamicTypeSize.isAccessibilitySize`. iOS's first accessibility size
  * scales body text by about 1.65×, so Android's 1.8× and 2.0× font scales
  * get one column and 1.5× keeps two.
  */
-private const val SingleColumnFontScale = 1.65f
+internal const val AccessibilityFontScale = 1.65f
 
 @Composable
 private fun AttendanceGrid(
@@ -177,7 +177,7 @@ private fun AttendanceGrid(
     onOpenRecord: (UUID) -> Unit,
     sigilInput: (UUID) -> SigilInput?,
 ) {
-    val columns = if (LocalDensity.current.fontScale >= SingleColumnFontScale) 1 else 2
+    val columns = if (LocalDensity.current.fontScale >= AccessibilityFontScale) 1 else 2
     Column(verticalArrangement = Arrangement.spacedBy(BeidSpacing.l)) {
         groups.chunked(columns).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(BeidSpacing.l)) {
@@ -375,7 +375,7 @@ private val MinHitTarget: Dp = BeidSpacing.xxl
  * wrapped one fills the width, leading-aligned, as in SwiftUI.
  */
 @Composable
-private fun EmptyBlock(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun EmptyBlock(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val stroke = BeidTheme.colors.strokeEmptyState
     Box(
         modifier = modifier

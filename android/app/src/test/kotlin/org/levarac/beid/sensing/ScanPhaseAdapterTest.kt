@@ -127,6 +127,28 @@ class ScanPhaseAdapterTest {
         }
     }
 
+    /**
+     * The same rule through the real [ScanDeviceAccounting]: its counters, not
+     * literals, must keep one peer with a rotating rpid at one device.
+     */
+    @Test
+    fun oneLingeringPeerCountedByTheRealAccountingNeverGetsPastEventFound() {
+        val accounting = ScanDeviceAccounting()
+        var phase: ScanPhase = ScanPhase.Sensing
+        for (window in 1L..8L) {
+            val changed = accounting.record(enin = window, rpid = "rpid-$window", detectedDisplayId = "device-1")
+            phase = applyPhaseDecision(
+                currentPhase = phase,
+                session = ScanEventSession(eventCode = "ABC123"),
+                coPresentDeviceCount = accounting.coPresentDeviceCount,
+                distinctDeviceCount = accounting.distinctDeviceCount,
+                distinctDeviceCountChanged = changed,
+                eventConfirmThreshold = 3,
+            )
+            assertEquals(ScanPhase.EventFound(ScanEventSession(eventCode = "ABC123")), phase, "window $window")
+        }
+    }
+
     // MARK: - RECORDING updates, never re-confirms
 
     @Test

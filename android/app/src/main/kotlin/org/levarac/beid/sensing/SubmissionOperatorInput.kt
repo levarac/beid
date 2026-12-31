@@ -4,7 +4,9 @@ import java.net.URI
 import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.shared.report.UnsentWindowOperatorInput
 import org.levarac.beid.shared.report.addUnsentWindowOperator
+import org.levarac.beid.shared.report.allowUnsentWindow
 import org.levarac.beid.shared.report.createUnsentWindowOperatorInput
+import org.levarac.beid.shared.report.holdUnsentWindowsByDefault
 
 /**
  * Names the operator of every window that is not yet accepted or stopped, for
@@ -30,8 +32,19 @@ import org.levarac.beid.shared.report.createUnsentWindowOperatorInput
  *
  * A window without a record gets no key. The ledger lets such windows wait
  * for each other.
+ *
+ * With [holdsEarlierWindows], only windows of builds that ask for the
+ * permission may start (beid#951). A window without a record is held as well:
+ * nothing shows which build opened it. This leaves one limit: this build can
+ * also leave a window without a record, when it is interrupted between the
+ * draft and the record, or when the record write fails. Such a window is then
+ * held and shown as one from an earlier version, although it is not, but
+ * nothing is sent by mistake.
  */
-internal fun submissionOperatorInput(records: List<SubmissionRecord>): UnsentWindowOperatorInput {
+internal fun submissionOperatorInput(
+    records: List<SubmissionRecord>,
+    holdsEarlierWindows: Boolean,
+): UnsentWindowOperatorInput {
     val unfinished = records.filter { it.acceptanceReceiptHex == null && it.terminalErrorCode == null }
     val definitionsToLookUp = unfinished.filter { it.submissionEndpoint == null }.map { it.definition }.toSet()
     val endpointsByDefinition = mutableMapOf<Pair<String, String?>, String>()
@@ -47,6 +60,10 @@ internal fun submissionOperatorInput(records: List<SubmissionRecord>): UnsentWin
         val key = originsByEndpoint[record.submissionEndpoint ?: endpointsByDefinition[record.definition]]
             ?: "definition:${record.eventIdHex}:${record.eventDefinitionDigestHex}"
         addUnsentWindowOperator(input, record.windowId, key)
+    }
+    if (holdsEarlierWindows) {
+        holdUnsentWindowsByDefault(input)
+        records.forEach { if (it.openedByAskingBuild) allowUnsentWindow(input, it.windowId) }
     }
     return input
 }

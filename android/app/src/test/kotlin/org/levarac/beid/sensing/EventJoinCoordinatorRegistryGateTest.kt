@@ -190,14 +190,22 @@ class EventJoinCoordinatorRegistryGateTest {
     fun detectionTimeFiltersTheRecordWithoutMovingTheLiveClockBackwards() = runTest {
         val engine = FakeEventJoinEngine()
         val coordinator = coordinator(engine, PeriodRegistry(64_800L), nowEpochMillis = { 64_800_999L })
+        val rows = org.levarac.beid.persistence.ProofRecordStore(newTempRecordFile("live-clock-records"))
+        org.levarac.beid.wireProofRecording(coordinator, ProofRecordingBridge(rows))
         coordinator.joinEvent("community-meetup")
         runCurrent()
         engine.emitDetection(1, "aa", "device-1", timestampMs = 64_800_999L)
         engine.emitDetection(1, "bb", "device-2", timestampMs = 64_801_000L)
         engine.emitDetection(1, "cc", "device-3", timestampMs = 64_800_001L)
         val metrics = coordinator.scanSessionMetrics.value()
-        assertEquals(2, metrics.detectedDeviceCount)
-        assertEquals(java.time.Instant.ofEpochMilli(64_800_999L), metrics.firstSightingAt)
+        assertEquals(java.time.Instant.ofEpochMilli(64_800_999L), coordinator.liveRecordStatus.value.firstSightingAt)
+        val window = metrics.aggregate!!.windowAt(0)!!
+        assertEquals(1, metrics.aggregate!!.windowCount)
+        assertEquals(1L, window.windowIndex)
+        assertEquals(2, window.peerCount)
+
+        coordinator.leaveEvent()
+        assertEquals(2, assertIs<ScanStopResult.Sealed>(coordinator.scanStopResult.value).session.detectedDeviceCount)
     }
 
     /** The typed code routes the lookup; only the verified canonical ID reaches Barnard. */

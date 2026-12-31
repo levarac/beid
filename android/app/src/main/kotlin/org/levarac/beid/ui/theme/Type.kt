@@ -277,11 +277,10 @@ internal val BeidTypography = Typography(
     // Only caller VenueScreen's pending-pack line, which has no iOS
     // counterpart; title15 keeps titleSmall a bold step below titleMedium.
     titleSmall = BeidFont.Library.title15.textStyle,
-    // SensingStopConfirmScreen's event name; iOS SensingStopConfirmView
-    // uses display46.
+    // No caller; the Library's display46, so no slot falls back to
+    // Material's system face.
     displayMedium = BeidFont.Library.display46.textStyle,
-    // SensingStopConfirmScreen's figures; iOS SensingStopConfirmView uses
-    // displayNumber40.
+    // No caller; the Library's displayNumber40, for the same reason.
     displaySmall = BeidFont.Library.displayNumber40.textStyle,
     // No caller; the largest Library style (iOS Home "Events"), so no slot
     // falls back to Material's system face.

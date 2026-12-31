@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -30,10 +31,12 @@ import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.levarac.beid.navigation.HomeTab
 import org.levarac.beid.R
 import org.levarac.beid.scenario.AndroidDemoScenario
 import org.levarac.beid.scenario.snapshot
 import org.levarac.beid.persistence.ProofRecordStore
+import org.levarac.beid.sensing.BluetoothUnavailableReason
 import org.levarac.beid.sensing.ClockPreflightController
 import org.levarac.beid.sensing.EventJoinUiState
 import org.levarac.beid.sensing.NearbyEventCard
@@ -107,13 +110,13 @@ class EventJoinScreenTest {
             }
         }
 
-        // The Recording radar (beid#722) sits above the metric row; scroll Now to it.
+        // The radar sits above the numbers; scroll Now to them.
         composeTestRule.onNodeWithText("40").performScrollTo().assertIsDisplayed()
     }
 
     /**
      * beid#363 + iOS #795: the scenario/preview path renders the same Now
-     * candidates production does — the first under FOUND NEARBY, the rest
+     * candidates production does — the first on its own, the rest
      * under ALSO NEARBY — and leaves an unverified candidate's JOIN disabled. Drives [EventJoinContent] with a hand-built state rather
      * than an [EventJoinViewModel], which is exactly what a DEBUG
      * launch-argument scenario and a Compose preview do.
@@ -147,12 +150,11 @@ class EventJoinScreenTest {
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.NEARBY_EVENT_LIST).assertExists()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_found_nearby)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_choose_event)).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Verified beacon").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checked).uppercase()).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag(NowScreenTestTags.ALSO_NEARBY).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_also_nearby)).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Unverified beacon").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checking).uppercase())
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_candidate_checking))
             .performScrollTo().assertIsDisplayed()
 
         // No card selects or joins on its own: the candidate itself is not a
@@ -174,8 +176,8 @@ class EventJoinScreenTest {
 
     /**
      * beid#584: a card that failed verification and a card whose read has not
-     * returned yet must not read the same. Now uses iOS #795's "Checking event
-     * registration…" for the pending case; the two failure states keep the
+     * returned yet must not read the same. Now uses iOS's "Checking event
+     * availability…" for the pending case; the two failure states keep the
      * existing sentences, which iOS has no counterpart for. The Pixel held "Checking" and
      * "Waiting for event verification" for over an hour on a candidate whose
      * every registry read had failed, which is how a settled failure passed
@@ -222,12 +224,11 @@ class EventJoinScreenTest {
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         listOf(
-            R.string.now_registration_checking,
+            R.string.now_state_candidate_checking,
             R.string.event_join_verification_retrying,
             R.string.event_join_verification_not_registered,
         ).forEach { copy ->
-            // Label/Mono 10 is an uppercase Library style.
-            composeTestRule.onNodeWithText(context.getString(copy).uppercase())
+            composeTestRule.onNodeWithText(context.getString(copy))
                 .performScrollTo()
                 .assertIsDisplayed()
         }
@@ -269,10 +270,9 @@ class EventJoinScreenTest {
         }
 
         // Robolectric's default graphics mode does not measure glyph widths,
-        // so a plain Text's width says nothing here; the status line is
+        // so a plain Text's width says nothing here; the event name is
         // asserted present and the JOIN target is asserted by its height.
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checked).uppercase())
+        composeTestRule.onNodeWithText("A long nearby event name")
             .performScrollTo()
             .assertIsDisplayed()
         val join = composeTestRule.onNodeWithTag(EventJoinScreenTestTags.nearbyEventJoin(hash))
@@ -286,8 +286,8 @@ class EventJoinScreenTest {
     /**
      * beid#363: the legacy event-code text input is gone from the
      * scenario/preview path — an empty candidate list shows Now's listening
-     * strip and DO THIS NOW tile, not a manual-entry surface. The scenario
-     * path has no standby gate, so it never offers ENTER EVENT CODE.
+     * card and its instruction, not a manual-entry surface. The scenario
+     * path has no standby gate, so it never offers event-code entry.
      */
     @Test
     fun scenarioPathWithNoNearbyCandidatesShowsSearchingCopyAndNoEventCodeEntry() {
@@ -305,9 +305,9 @@ class EventJoinScreenTest {
         }
 
         val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.home_now_title)).assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_listening)).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_standby_tile_title)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_headline_listening)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_listening)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_keep_open_head_to_venue)).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag(NowScreenTestTags.ENTER_CODE).assertDoesNotExist()
         composeTestRule.onNodeWithText(context.getString(R.string.event_join_code_label)).assertDoesNotExist()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertDoesNotExist()
@@ -334,7 +334,10 @@ class EventJoinScreenTest {
                 HomeRoute(
                     session = FakeEventJoinSession(),
                     proofRecordStore = ProofRecordStore(File(tempFolder.root, "records.json")),
+                    selectedTab = HomeTab.Now,
+                    onSelectTab = {},
                     onOpenAccount = {},
+                    onOpenSensingDetails = {},
                     onOpenEventCodeEntry = {},
                     onOpenRecord = {},
                     onOpenToday = {},
@@ -400,8 +403,8 @@ class EventJoinScreenTest {
         composeTestRule.setContent { BeidAppTheme { EventJoinScreen(viewModel, onOpenAccount = {}, onOpenManualEventCode = {}) } }
 
         val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_listening)).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_found_nearby)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_listening)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.now_state_choose_event)).assertDoesNotExist()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SUBMIT_BUTTON).assertDoesNotExist()
     }
 
@@ -426,11 +429,10 @@ class EventJoinScreenTest {
             }
         }
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).performClick()
         assertEquals(1, accountOpened)
-        composeTestRule.onNodeWithText(context.getString(R.string.now_registration_checked).uppercase()).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.now_join_action).uppercase()).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.nearbyEventJoin(hash)).performScrollTo().assertIsEnabled()
+        composeTestRule.onNodeWithText("Join").assertIsDisplayed()
     }
 
     @Test
@@ -445,13 +447,13 @@ class EventJoinScreenTest {
         }
 
         val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_sensing_message)).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertDoesNotExist()
+        composeTestRule.onNodeWithText(context.getString(R.string.scan_sensing_message)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.SIMULATE_SIGNAL_LOST_BUTTON).assertDoesNotExist()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.RESUME_BUTTON).assertDoesNotExist()
     }
 
     @Test
-    fun eventFoundPhaseRendersItsOwnTitleAndMessage() {
+    fun eventFoundPhaseRendersTheEventAndItsInstruction() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.EventFound(session1)))
         val viewModel = EventJoinViewModel(session)
 
@@ -461,17 +463,15 @@ class EventJoinScreenTest {
             }
         }
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_event_found_title)).assertIsDisplayed()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_event_found_message)).assertIsDisplayed()
+        composeTestRule.onNodeWithText("ABC123").assertIsDisplayed()
+        composeTestRule.onNodeWithText(
+            "Keep the app open nearby to help devices observe each other and keep signed records.",
+        ).performScrollTo().assertIsDisplayed()
     }
 
     @Test
     fun recordingPhaseRendersPeersVerifiedAndASimulateSignalLostControl() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(session1, peersVerified = 2)))
-        // This test covers the Recording steady state; the entrance ceremony itself
-        // (shown/skipped, dwell timing) is covered by ScanFlowScreensTest.
-        session.markRecordingCeremonyShown()
         val viewModel = EventJoinViewModel(session)
 
         composeTestRule.setContent {
@@ -480,9 +480,7 @@ class EventJoinScreenTest {
             }
         }
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_recording_ceremony_title)).assertDoesNotExist()
-        // The Recording radar (beid#722) sits above the metric row; scroll Now to it.
+        // The radar sits above the numbers; scroll Now to them.
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("2").assertIsDisplayed()
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.ACCOUNT_ENTRY).assertIsDisplayed()
@@ -495,12 +493,11 @@ class EventJoinScreenTest {
     }
 
     // Pins only that the flag threads EventJoinScreen -> EventJoinContent ->
-    // ScanFlowScreen -> RecordingScreen; unit tests run the debug variant, so
+    // ScanFlowScreen; unit tests run the debug variant, so
     // release behavior (BuildConfig.DEBUG = false) is not proven here (beid#651).
     @Test
     fun recordingPhaseOmitsSimulateSignalLostControlWhenDisabled() {
         val session = FakeEventJoinSession(EventJoinUiState.Sensing(ScanPhase.Recording(session1, peersVerified = 2)))
-        session.markRecordingCeremonyShown()
         val viewModel = EventJoinViewModel(session)
 
         composeTestRule.setContent {
@@ -545,9 +542,8 @@ class EventJoinScreenTest {
             }
         }
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        composeTestRule.onNodeWithText(context.getString(R.string.scan_signal_lost_title)).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).assertIsDisplayed()
+        composeTestRule.onNodeWithText("SIGNAL LOST").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.PEERS_VERIFIED_ROW).performScrollTo().assertIsDisplayed()
 
         composeTestRule.onNodeWithTag(EventJoinScreenTestTags.RESUME_BUTTON)
             .performScrollTo()
@@ -637,7 +633,6 @@ class EventJoinScreenTest {
             ),
         )
         session.joinNearbyEvent(firstEventId)
-        session.markRecordingCeremonyShown()
         val viewModel = EventJoinViewModel(session)
 
         composeTestRule.setContent { BeidAppTheme { EventJoinScreen(viewModel, onOpenAccount = {}, onOpenManualEventCode = {}) } }
@@ -761,6 +756,40 @@ class EventJoinScreenTest {
         composeTestRule
             .onNodeWithText(context.getString(R.string.event_join_error_network_required))
             .assertIsDisplayed()
+    }
+
+    private fun showCodeEntry(sessionState: EventJoinUiState, onOpenBluetoothSettings: () -> Unit = {}) =
+        composeTestRule.setContent {
+            BeidAppTheme {
+                ManualEventCodeContent(
+                    state = EventJoinScreenState(eventCode = "sample-event", sessionState = sessionState),
+                    onEventCodeChanged = {},
+                    onSubmit = {},
+                    onOpenBluetoothSettings = onOpenBluetoothSettings,
+                )
+            }
+        }
+
+    @Test
+    fun theCodeEntrySaysThatBluetoothIsOffAndOpensItsSettings() {
+        var opened = 0
+        showCodeEntry(EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.TURNED_OFF)) { opened++ }
+
+        composeTestRule.onNodeWithText("Turn on Bluetooth, then join again.").performScrollTo().assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeTestRule.onNodeWithTag(EventJoinScreenTestTags.FIELD_ERROR).assertDoesNotExist()
+        composeTestRule.onNodeWithText("Open Settings").performScrollTo().performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun theCodeEntrySaysThatThePhoneCannotTakePartWithoutSettings() {
+        showCodeEntry(EventJoinUiState.BluetoothUnavailable(BluetoothUnavailableReason.NOT_SUPPORTED))
+
+        composeTestRule
+            .onNodeWithText("beid needs a phone that can send Bluetooth signals to nearby devices, and this one can't.")
+            .performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Open Settings").assertDoesNotExist()
     }
 
     /**

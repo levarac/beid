@@ -537,7 +537,20 @@ private struct FirstSensingHintKey: EnvironmentKey {
   static let defaultValue = false
 }
 
+enum SensingPause: Equatable {
+  case poweredOff, denied
+
+  var title: LocalizedStringResource {
+    switch self {
+    case .poweredOff: "BLUETOOTH OFF · SENSING PAUSED"
+    case .denied: "SENSING PAUSED"
+    }
+  }
+}
+
 extension EnvironmentValues {
+  @Entry var sensingPause: SensingPause? = nil
+
   var showsFirstSensingHint: Bool {
     get { self[FirstSensingHintKey.self] }
     set { self[FirstSensingHintKey.self] = newValue }
@@ -545,6 +558,7 @@ extension EnvironmentValues {
 }
 
 struct SensingSessionSurface: View {
+  @Environment(\.sensingPause) private var pause
   @Environment(\.showsFirstSensingHint) private var showsFirstSensingHint
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -631,7 +645,8 @@ struct SensingSessionSurface: View {
               VStack(alignment: .leading, spacing: DS.Space.m) {
                 livePanel {
                   laidOutPanes(
-                    at: now, contentWidth: contentWidth, sideBySide: arrangement != .stacked, panelSize: panelSize
+                    at: now, contentWidth: contentWidth, viewportHeight: geometry.size.height,
+                    sideBySide: arrangement != .stacked, panelSize: panelSize
                   )
                 }
                 supportingColumn(at: now)
@@ -652,20 +667,39 @@ struct SensingSessionSurface: View {
     return false
   }
 
+  private var statusDot: Color {
+    if pause != nil { return NowStateCard.sensing.style.secondary }
+    return presentation == .signalLost ? DS.Color.statusPending : DS.Color.statusOn
+  }
+
+  private var statusTitle: LocalizedStringResource {
+    if let pause { return pause.title }
+    return presentation == .signalLost ? "Signal lost" : "Sensing"
+  }
+
+  private var panelSpacing: CGFloat { sensing.firstRingsPicture == nil ? DS.Space.m : DS.Space.s }
+
   private func livePanel<Content: View>(@ViewBuilder panes: () -> Content) -> some View {
     BeidLiveSessionPanel {
-      VStack(alignment: .leading, spacing: DS.Space.m) {
+      VStack(alignment: .leading, spacing: panelSpacing) {
         // Both arrangements give the header the same width, so this height
         // is valid for choosing between them without feeding back.
-        VStack(alignment: .leading, spacing: DS.Space.m) {
+        VStack(alignment: .leading, spacing: panelSpacing) {
           HStack(spacing: DS.Space.s) {
             Circle()
-              .fill(presentation == .signalLost ? DS.Color.statusPending : DS.Color.statusOn)
+              .fill(statusDot)
               .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
               .accessibilityHidden(true)
-            Text(presentation == .signalLost ? LocalizedStringKey("Signal lost") : LocalizedStringKey("Sensing"))
+            Text(statusTitle)
               .beidTextStyle(DS.Font.Library.labelMono11)
               .foregroundStyle(DS.Color.textSecondaryOnInk)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          if pause == .poweredOff {
+            Text("Turn it on in Settings > Bluetooth.")
+              .beidTextStyle(DS.Font.Library.body13)
+              .foregroundStyle(DS.Color.textSecondaryOnInk)
+              .fixedSize(horizontal: false, vertical: true)
           }
           if presentation == .steady || presentation == .waiting || presentation == .signalLost {
             eventHeading
@@ -686,18 +720,31 @@ struct SensingSessionSurface: View {
     .accessibilityIdentifier("scan.live-panel")
   }
 
-  private func laidOutPanes(
-    at now: Date, contentWidth: CGFloat, sideBySide: Bool, panelSize: SensingPanelSize
+  @ViewBuilder private func laidOutPanes(
+    at now: Date, contentWidth: CGFloat, viewportHeight: CGFloat, sideBySide: Bool, panelSize: SensingPanelSize
   ) -> some View {
-    let layout = sideBySide
-      ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
-      : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.m))
-    let paneWidth = sideBySide ? (contentWidth - DS.Space.l) / 2 : contentWidth
-    return layout {
-      radarPane(at: now, width: paneWidth, field: panelSize.radarField)
-        .frame(width: paneWidth)
-      factsPane(at: now, panelSize: panelSize)
-        .frame(width: paneWidth, alignment: .leading)
+    if !sideBySide, let picture = sensing.firstRingsPicture {
+      // The viewport already excludes Stop. Reserve the top page margin,
+      // panel insets, measured event header and its gap before fitting the cover.
+      let chrome = 3 * DS.Space.m + (panelHeaderHeight ?? 0) + panelSpacing
+      FirstMomentsStack(height: viewportHeight - chrome, maximumSide: panelSize.radarField) {
+        factsPane(at: now, panelSize: panelSize)
+          .frame(width: contentWidth, alignment: .leading)
+        FirstMomentsCaption(palette: .sensing)
+        FirstRingsView(picture: picture, palette: .sensing)
+      }
+      .frame(width: contentWidth)
+    } else {
+      let layout = sideBySide
+        ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.l))
+        : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.m))
+      let paneWidth = sideBySide ? (contentWidth - DS.Space.l) / 2 : contentWidth
+      layout {
+        radarPane(at: now, width: paneWidth, field: panelSize.radarField)
+          .frame(width: paneWidth)
+        factsPane(at: now, panelSize: panelSize)
+          .frame(width: paneWidth, alignment: .leading)
+      }
     }
   }
 
@@ -725,7 +772,21 @@ struct SensingSessionSurface: View {
     .arrangementViewStyle(.split.axes(.horizontal))
   }
 
-  private func radarPane(at now: Date, width: CGFloat, field: CGFloat) -> some View {
+  @ViewBuilder private func radarPane(at now: Date, width: CGFloat, field: CGFloat) -> some View {
+    if let picture = sensing.firstRingsPicture {
+      let side = min(field, width)
+      VStack(spacing: DS.Space.s) {
+        FirstMomentsCaption(palette: .sensing)
+        FirstRingsView(picture: picture, palette: .sensing)
+          .frame(width: side, height: side)
+      }
+      .frame(maxWidth: .infinity)
+    } else {
+      liveRadar(at: now, width: width, field: field)
+    }
+  }
+
+  private func liveRadar(at now: Date, width: CGFloat, field: CGFloat) -> some View {
     VStack(spacing: DS.Space.m) {
       let peers = sensing.radarPeers(at: now)
       let visible = Set(peers.map(\.id))
@@ -753,8 +814,8 @@ struct SensingSessionSurface: View {
 
   private func factsPane(at now: Date, panelSize: SensingPanelSize) -> some View {
     let labels = SensingPanelLabels.resolve(isRegularWidth: horizontalSizeClass == .regular)
-    return VStack(alignment: .leading, spacing: DS.Space.m) {
-      if presentation == .waiting {
+    return VStack(alignment: .leading, spacing: panelSpacing) {
+      if presentation == .waiting && pause == nil {
         Text("LOOKING FOR PEERS · STAY NEARBY")
           .beidTextStyle(labels.caption)
           .foregroundStyle(DS.Color.textSecondaryOnInk)
@@ -763,7 +824,7 @@ struct SensingSessionSurface: View {
       }
       Group {
         if showsRecordCreated {
-          Text("RECORD CREATED · ANYTHING MORE ADDS TO IT")
+          Text("home.record-saved.title")
             .beidTextStyle(labels.caption)
             .foregroundStyle(DS.Color.textSecondaryOnInk)
             .fixedSize(horizontal: false, vertical: true)
@@ -839,7 +900,7 @@ struct SensingSessionSurface: View {
   private func metrics(at now: Date, panelSize: SensingPanelSize, labels: SensingPanelLabels) -> some View {
     let elapsed = sensing.firstSightingAt.map { now.timeIntervalSince($0) } ?? 0
     let items = [
-      SensingMetric(value: String(sensing.devicesVerified), label: "DEVICES HEARD"),
+      SensingMetric.devicesHeard(sensing.devicesVerified),
       SensingMetric(value: ElapsedTimeFormat.minutesSeconds(elapsed), label: "ELAPSED")
     ]
     return SensingMetricsView(
@@ -897,6 +958,42 @@ struct SensingSessionSurface: View {
     }
   }
 
+}
+
+/// Keep the readings first at every height. Short viewports scroll to the
+/// drawing when it would otherwise shrink below a Record thumbnail.
+private struct FirstMomentsStack: Layout {
+  let height: CGFloat
+  let maximumSide: CGFloat
+
+  private func measure(_ width: CGFloat, _ views: Subviews) -> (facts: CGFloat, caption: CGFloat, side: CGFloat) {
+    let column = ProposedViewSize(width: width, height: nil)
+    let facts = views[0].sizeThatFits(column).height
+    let caption = views[1].sizeThatFits(column).height
+    let room = height - facts - caption - 2 * DS.Space.s
+    let full = min(maximumSide, width)
+    let side = room >= min(full, DS.Size.recordsGridSigil) ? min(room, full) : full
+    return (facts, caption, side)
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? maximumSide
+    let space = measure(width, subviews)
+    return CGSize(width: width, height: space.facts + space.caption + space.side + 2 * DS.Space.s)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let space = measure(bounds.width, subviews)
+    let caption = bounds.minY + space.facts + DS.Space.s
+    let top = caption + space.caption + DS.Space.s
+    let column = ProposedViewSize(width: bounds.width, height: nil)
+    subviews[0].place(at: bounds.origin, proposal: column)
+    subviews[1].place(at: CGPoint(x: bounds.midX, y: caption), anchor: .top, proposal: column)
+    subviews[2].place(
+      at: CGPoint(x: bounds.midX, y: top), anchor: .top,
+      proposal: ProposedViewSize(width: space.side, height: space.side)
+    )
+  }
 }
 
 /// How large the live Sensing panel, its radar and its two numbers are. They
@@ -997,6 +1094,16 @@ struct SensingMetric: Identifiable {
   let value: String
   let label: LocalizedStringResource
   var id: String { label.key }
+
+  static func devicesHeard(_ count: Int, total: Bool = false) -> Self {
+    let label: LocalizedStringResource
+    if total {
+      label = count == 1 ? "TOTAL DEVICE HEARD" : "TOTAL DEVICES HEARD"
+    } else {
+      label = count == 1 ? "DEVICE HEARD" : "DEVICES HEARD"
+    }
+    return Self(value: String(count), label: label)
+  }
 }
 
 struct SensingMetricsView: View {
@@ -1122,12 +1229,12 @@ struct SensingWindowBars: View {
         ? String(
           localized: "sensing.windowBars.accessibility.saved",
           defaultValue:
-            "Devices heard in each five-minute window, oldest first: \(counts). The last number is the last window of the session."
+            "Devices heard in each five-minute interval, oldest first: \(counts). The last number is the last interval of the session."
         )
         : String(
           localized: "sensing.windowBars.accessibility.live",
           defaultValue:
-            "Devices heard in each five-minute window, oldest first: \(counts). The last number is the current window."
+            "Devices heard in each five-minute interval, oldest first: \(counts). The last number is the current interval."
         )
     ]
     if let startTime {
