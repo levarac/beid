@@ -31,11 +31,9 @@ fun mapOnboardingPermissionResult(result: BarnardPermissionResult): BluetoothPer
 
 /** Reads the current runtime permission set for a restored onboarding flow. */
 fun currentBluetoothPermissionState(context: Context): BluetoothPermissionState {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-        return BluetoothPermissionState.Granted
-    }
-
-    val requiredPermissions = listOf(
+    val requiredPermissions = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    } else listOf(
         Manifest.permission.BLUETOOTH_SCAN,
         Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.BLUETOOTH_ADVERTISE,
