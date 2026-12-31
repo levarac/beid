@@ -1226,11 +1226,28 @@ final class WindowSaveNoticeTests: XCTestCase {
     XCTAssertEqual(resumed.intervalCounts.saved, 0)
     XCTAssertEqual(resumed.intervalCounts.failed, 1)
     XCTAssertFalse(WindowSaveNotice.messages(for: resumed).isEmpty)
+    XCTAssertEqual(coordinator.recordedWindowCount(forEventCode: "WINDOW-DEFINITION"), 0)
+    XCTAssertEqual(coordinator.availableRecordedWindowCount(forEventCode: "WINDOW-DEFINITION"), 0)
 
     var retried = resumed
     retried.record(first, saved: true)
     XCTAssertEqual(retried.intervalCounts.saved, 1)
     XCTAssertTrue(WindowSaveNotice.messages(for: retried).isEmpty)
+  }
+
+  func testEventTotalCountsTwoSavedCapturesInOneIntervalOnce() throws {
+    let phone = try DefinitionPhone(for: self)
+    let proofs = ProofStore(fileURL: phone.fileURL.deletingLastPathComponent().appendingPathComponent("proofs.json"))
+    let coordinator = start(phone, proofs: proofs)
+    coordinator.checkpointOpenWindowForBackgrounding()
+    detect(coordinator, enin: firstEnin, peer: 1)
+    coordinator.checkpointOpenWindowForBackgrounding()
+
+    let saves = try XCTUnwrap(proofs.proofs.first?.windowSaves)
+    XCTAssertEqual(saves.saved.count, 2)
+    XCTAssertEqual(saves.intervalCounts.saved, 1)
+    XCTAssertEqual(coordinator.recordedWindowCount(forEventCode: "WINDOW-DEFINITION"), 1)
+    XCTAssertEqual(coordinator.availableRecordedWindowCount(forEventCode: "WINDOW-DEFINITION"), 1)
   }
 
   func testEventTotalIncludesRawOnlyAndExcludesLegacyOnly() throws {

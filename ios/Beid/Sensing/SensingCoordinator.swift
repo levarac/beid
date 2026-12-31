@@ -770,15 +770,23 @@ final class SensingCoordinator: ObservableObject {
 
   /// A canonical capture can outlive a failed legacy signature. Conversely,
   /// the legacy summary alone cannot replace the peers of a failed capture.
-  /// Count each ID once, preserving the two callers' event matching rules.
+  /// Combine captures across recordings before checking for incomplete intervals.
   private func recordedWindowCount(_ reports: [WindowReport], matching: (String?) -> Bool) -> Int {
-    var ids = Set(reports.filter { matching($0.eventCode) }.map(\.id))
+    var enins: [UUID: Int] = [:]
+    for report in reports where matching(report.eventCode) {
+      enins[report.id] = report.enin
+    }
+    var saved = Set(enins.keys)
+    var failed = Set<UUID>()
     for proof in proofStore?.proofs ?? [] where matching(proof.eventCode) {
       guard let saves = proof.windowSaves else { continue }
-      ids.subtract(saves.failed)
-      ids.formUnion(saves.saved)
+      saved.formUnion(saves.saved)
+      failed.formUnion(saves.failed)
+      if let intervals = saves.enins {
+        enins.merge(intervals) { _, capture in capture }
+      }
     }
-    return ids.count
+    return RecordingWindowSaves(saved: saved, failed: failed, enins: enins).intervalCounts.saved
   }
 
   func recordedWindowCount(forEventCode eventCode: String) -> Int {
