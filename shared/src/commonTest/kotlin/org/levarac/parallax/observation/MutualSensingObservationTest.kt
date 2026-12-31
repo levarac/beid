@@ -177,6 +177,8 @@ class MutualSensingObservationTest {
         val callerRpidBytes = source.observedRpids!!.first().toByteArray()
         val callerRpids = mutableListOf<ImmutableBytes>(ImmutableBytes(callerRpidBytes))
         val captured = source.copy(observedRpids = callerRpids)
+        assertEquals(captured, captured.copy())
+        assertEquals(captured.hashCode(), captured.copy().hashCode())
         val before = (prepareMutualSensingObservation(captured) as ObservationPreparationResult.Eligible)
             .prepared.observationCbor.toByteArray()
 
@@ -205,6 +207,8 @@ class MutualSensingObservationTest {
             rpidClaim = source.rpidClaim,
             participantCommitment = null,
         )
+        assertEquals(payload, payload.copy())
+        assertEquals(payload.hashCode(), payload.copy().hashCode())
         val before = payload.encodeCanonicalBytesForTest()
 
         callerRpids.clear()
