@@ -139,6 +139,7 @@ final class NearbyJoinUITestEngine: ObservableObject, EventJoinControlling, Part
   private var joinCount = 0
   private var eventCode: String?
   var onEvent: ((BarnardEvent) -> Void)?
+  var onDebugEvent: ((BarnardDebugEvent) -> Void)?
 
   func requestJoinPermissions(_ completion: @escaping (Bool, Bool) -> Void) { completion(true, true) }
   func startDiscoveryScan() {}

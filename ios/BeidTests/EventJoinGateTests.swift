@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import BeidSharedKit
+import CoreBluetooth
 import XCTest
 @testable import Beid
 
@@ -963,7 +964,7 @@ final class SensingRadioRecoveryTests: XCTestCase {
   private var app: AppCoordinator!
   private var sensing: SensingCoordinator { app.sensingCoordinator }
 
-  private func join() async throws {
+  private func beginJoin() async throws {
     let id = "0x" + String(repeating: "a", count: 64)
     engine.permissionOutcome = .granted
     registry.answer = .resolves(FakeEventJoinRegistry.admittingResolution(eventIdHex: id, nowEpochSeconds: now))
@@ -980,6 +981,10 @@ final class SensingRadioRecoveryTests: XCTestCase {
     XCTAssertTrue(coordinator.joinEvent("sample-event", canonicalEventIdHex: id))
     coordinator.startSensing()
     try await waitUntil { self.engine.didJoin }
+  }
+
+  private func join() async throws {
+    try await beginJoin()
     engine.emitState(isScanning: true, isAdvertising: true)
     try await waitUntil { self.sensing.isScanning && self.sensing.isAdvertising }
     XCTAssertTrue(sensing.showsArrival)
@@ -998,6 +1003,31 @@ final class SensingRadioRecoveryTests: XCTestCase {
     engine.emitState(isScanning: false)
     try await waitUntil { !self.sensing.isScanning && !self.sensing.isAdvertising }
     XCTAssertFalse(sensing.showsArrival)
+  }
+
+  func testAdvertisingFailureOnOrdinaryJoinKeepsScanningWithoutRecovery() async throws {
+    try await join()
+    let stops = engine.stopAutomaticOperationCallCount
+    engine.emitAdvertisingFailure()
+    try await waitUntil { !self.sensing.isAdvertising }
+    try await Task.sleep(for: .milliseconds(350))
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, stops)
+    XCTAssertTrue(sensing.isScanning)
+    XCTAssertFalse(sensing.isRadioPaused)
+  }
+
+  func testSlowInitialAdvertisingNeverPausesSensing() async throws {
+    try await beginJoin()
+    engine.emitState(isScanning: true)
+    try await waitUntil { self.sensing.isScanning }
+    try await Task.sleep(for: .milliseconds(350))
+    XCTAssertFalse(sensing.isRadioPaused)
+    XCTAssertTrue(sensing.showsArrival)
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    engine.emitState(isScanning: true, isAdvertising: true)
+    try await waitUntil { self.sensing.isAdvertising }
+    XCTAssertFalse(sensing.isRadioPaused)
   }
 
   func testPowerReturnsAwayFromDetailsWithoutAnotherJoin() async throws {
@@ -1030,6 +1060,16 @@ final class SensingRadioRecoveryTests: XCTestCase {
     XCTAssertTrue(engine.resumedCodes.isEmpty)
   }
 
+  func testResumeRebuildsGattWithTheSameVerifiedCodeBeforeStarting() throws {
+    let adapter = try SharedOwnershipSource("Beid/Sensing/EventJoinControlling.swift")
+      .declaration("extension BarnardEngine: EventJoinControlling {")
+    let resume = try XCTUnwrap(adapter.range(of: "func resumeAutomaticOperation("))
+    let body = try XCTUnwrap(adapter[resume.upperBound...].components(separatedBy: "func leaveJoinedEvent(").first)
+    XCTAssertTrue(body.contains("getCurrentEventCode() == context.joinCode"))
+    XCTAssertTrue(body.contains("joinAndStart(context)"))
+    XCTAssertTrue(adapter.contains("joinEvent(context.joinCode) startAuto()"))
+  }
+
   func testResetWaitsForPowerThenRestarts() async throws {
     try await join()
     try await interrupt(.notDetermined)
@@ -1037,6 +1077,50 @@ final class SensingRadioRecoveryTests: XCTestCase {
     XCTAssertTrue(engine.resumedCodes.isEmpty)
     monitor.receiveAuthorizationState(.granted)
     try await waitUntil { self.engine.resumedCodes.count == 1 }
+  }
+
+  func testWaitsForBothManagersAfterResetEvenWhenMonitorReturnsEarly() async throws {
+    try await join()
+    let joinedAt = sensing.arrival.joinedAt
+    try await interrupt(.notDetermined)
+    engine.emitManagerState("central_state", .poweredOff)
+    engine.emitManagerState("peripheral_state", .resetting)
+    monitor.receiveAuthorizationState(.granted)
+    engine.emitManagerState("central_state", .poweredOn)
+    try await Task.sleep(for: .seconds(2))
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    XCTAssertTrue(sensing.isRadioPaused)
+    engine.emitManagerState("peripheral_state", .poweredOn)
+    try await waitUntil { self.engine.resumedCodes.count == 1 }
+    engine.emitState(isScanning: true, isAdvertising: true)
+    try await waitUntil { !self.sensing.isRadioPaused }
+    XCTAssertEqual(sensing.arrival.joinedAt, joinedAt)
+    XCTAssertEqual(engine.resumedCodes, [String(repeating: "a", count: 64)])
+    XCTAssertEqual(engine.joinedCodes.count, 1)
+  }
+
+  func testStopWhileWaitingForPeripheralPowerCancelsResume() async throws {
+    try await join()
+    try await interrupt()
+    engine.emitManagerState("peripheral_state", .poweredOff)
+    monitor.receiveAuthorizationState(.granted)
+    try await Task.sleep(for: .milliseconds(350))
+    app.requestScanClose()
+    engine.emitManagerState("peripheral_state", .poweredOn)
+    try await Task.sleep(for: .milliseconds(350))
+    XCTAssertTrue(engine.resumedCodes.isEmpty)
+    XCTAssertNil(engine.currentEventCode)
+  }
+
+  func testSilentManagersGetOneLaterAttempt() async throws {
+    try await join()
+    try await interrupt()
+    monitor.receiveAuthorizationState(.granted)
+    try await Task.sleep(for: .seconds(2))
+    XCTAssertEqual(engine.resumedCodes.count, 2)
+    engine.onResume = { [weak engine] in engine?.emitState(isScanning: true, isAdvertising: true) }
+    try await waitUntil { self.engine.resumedCodes.count == 3 }
+    try await waitUntil { !self.sensing.isRadioPaused }
   }
 
   func testRadioLossAfterPowerNotificationAlsoRestarts() async throws {
@@ -1097,6 +1181,7 @@ final class SensingRadioRecoveryTests: XCTestCase {
       engine?.emitAdvertisingFailure()
     }
     try await interrupt()
+    let stops = engine.stopAutomaticOperationCallCount
     monitor.receiveAuthorizationState(.granted)
     try await waitUntil { self.engine.resumedCodes.count == 3 }
     try await Task.sleep(for: .milliseconds(650))
@@ -1105,5 +1190,7 @@ final class SensingRadioRecoveryTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(650))
     XCTAssertEqual(engine.resumedCodes.count, 3)
     XCTAssertFalse(sensing.showsArrival)
+    XCTAssertEqual(engine.stopAutomaticOperationCallCount, stops)
+    XCTAssertTrue(sensing.isScanning)
   }
 }

@@ -48,6 +48,7 @@ protocol EventJoinControlling: AnyObject {
   /// Barnard's event stream. Satisfied by `BarnardEngine`'s own stored
   /// property, so production wiring is unchanged.
   var onEvent: ((BarnardEvent) -> Void)? { get set }
+  var onDebugEvent: ((BarnardDebugEvent) -> Void)? { get set }
 
   /// Asks for the radio permissions sensing needs, and reports the only two
   /// fields this app reads.
@@ -193,7 +194,9 @@ extension BarnardEngine: EventJoinControlling {
   ) {
     let permission = getPermissionStatus()
     guard permission.canScan, permission.canAdvertise, getCurrentEventCode() == context.joinCode else { return }
-    startAuto()
+    // A reset can clear CoreBluetooth's services while Barnard still holds
+    // the characteristic. Reapply the same code to rebuild the GATT database.
+    joinAndStart(context)
   }
 
   func leaveJoinedEvent() {

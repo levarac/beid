@@ -3,6 +3,7 @@
 
 @testable import Barnard
 import BeidSharedKit
+import CoreBluetooth
 import Foundation
 @testable import Beid
 
@@ -61,6 +62,12 @@ final class RecordingEventJoinControl: EventJoinControlling, @unchecked Sendable
   }
 
   var onEvent: ((BarnardEvent) -> Void)?
+  var onDebugEvent: ((BarnardDebugEvent) -> Void)?
+
+  func emitManagerState(_ name: String, _ state: CBManagerState) {
+    onDebugEvent?(BarnardDebugEvent(timestamp: Date(), level: "info", name: name,
+                                    data: ["state": state.rawValue]))
+  }
 
   var permissionOutcome: PermissionOutcome = .neverAnswers
 

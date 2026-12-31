@@ -2002,6 +2002,7 @@ private struct SessionOwnerKeyStorage: OwnerKeySeedResolving {
 
 private final class SessionJoinControl: EventJoinControlling {
   var onEvent: ((Barnard.BarnardEvent) -> Void)?
+  var onDebugEvent: ((Barnard.BarnardDebugEvent) -> Void)?
   func requestJoinPermissions(_ completion: @escaping (Bool, Bool) -> Void) {}
   func startDiscoveryScan() {}
   func stopDiscoveryScan() {}
