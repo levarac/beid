@@ -1813,6 +1813,55 @@ final class VenueSignedServingViewModelTests: XCTestCase {
     }
   }
 
+  func testOnlyTheCurrentRadioFailureEndsAReinstalledPermit() async throws {
+    let model = makeViewModel()
+    let permit = fixture.permit()
+    ports.importReplies = [.immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(permit)), .immediate(.permitted(permit))]
+    await supply(model)
+    XCTAssertTrue(ports.installedPermit === permit)
+    let previous = try XCTUnwrap(ports.onState)
+
+    // The same permit can be installed twice, with two different radios.
+    await model.refresh()
+    XCTAssertEqual(installCalls.count, 2)
+    let current = try XCTUnwrap(ports.onState)
+    let failure = try XCTUnwrap(VenueRadioUpdate(state: .failed, failure: .advertiseFailed))
+    let clears = clearCalls.count
+    previous(failure)
+    guard case .serving = model.status else { return XCTFail("The replacement must keep serving") }
+    XCTAssertNotEqual(model.radio.state, .failed)
+    XCTAssertTrue(ports.installedPermit === permit)
+    XCTAssertTrue(expiry.isScheduled)
+    XCTAssertEqual(clearCalls.count, clears)
+
+    current(failure)
+    XCTAssertEqual(model.status, .radioRefused(.advertiseFailed))
+    XCTAssertEqual(model.radio, failure)
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertFalse(expiry.isScheduled)
+    XCTAssertEqual(clearCalls.count, clears + 1)
+  }
+
+  func testLateRadioFailurePreservesStopAndVerificationRefusal() async throws {
+    let model = makeViewModel()
+    ports.importReplies = [.immediate(.imported(fixture.imported())), .immediate(.imported(fixture.imported()))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit())), .immediate(.blocked(try rejection(.expired)))]
+    await supply(model)
+    XCTAssertNotNil(ports.installedPermit)
+    let previous = try XCTUnwrap(ports.onState)
+    let failure = try XCTUnwrap(VenueRadioUpdate(state: .failed, failure: .advertiseFailed))
+
+    model.stop()
+    previous(failure)
+    XCTAssertEqual(model.status, .idle)
+    await supply(model)
+    previous(failure)
+    XCTAssertEqual(model.status, .blocked(try rejection(.expired)))
+    XCTAssertNil(ports.installedPermit)
+    XCTAssertFalse(expiry.isScheduled)
+  }
+
   /// A radio that dies AFTER a successful install must stop the serving
   /// state, not leave the screen claiming to serve.
   ///
