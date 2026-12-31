@@ -317,6 +317,70 @@ final class EventCodeLookupJoinIntegrationTests: XCTestCase {
     XCTAssertFalse(coordinator.scanPresented)
   }
 
+  func testRecordsRejoinSurvivesAnAccountVisitDuringLookup() async {
+    let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
+    sensing.useDemoEventMode = false
+    let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil)
+    coordinator.screen = .home
+    coordinator.selectedHomeTab = .records
+    let relay = ContinuationRelay()
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      .init(eventIdHex: await relay.suspend(), errorCode: nil)
+    }
+
+    let rejoin = Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: "past") }
+    await relay.waitUntilSuspended()
+    coordinator.accountSheetPresented = true
+    coordinator.accountSheetPresented = false
+    coordinator.accountSheetUntilDismissed = false
+    let eventID = "0x" + String(repeating: "aa", count: 32)
+    await relay.resume(returning: eventID)
+    await rejoin.value
+
+    XCTAssertEqual(sensing.joinedCanonicalEventIdHex, eventID)
+    XCTAssertEqual(coordinator.selectedHomeTab, .now)
+    XCTAssertTrue(coordinator.scanPresented)
+    _ = sensing.stopSensing()
+  }
+
+  func testRecordsRejoinWaitsForAccountDismissalAndStillHonorsCancellation() async {
+    for cancel in [false, true] {
+      let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
+      sensing.useDemoEventMode = false
+      let resolved = expectation(description: "Lookup finished behind Account")
+      let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil, joinDiagnosticLog: {
+        if $0.contains("stage=registry_lookup outcome=success") { resolved.fulfill() }
+      })
+      coordinator.screen = .home
+      coordinator.selectedHomeTab = .records
+      let relay = ContinuationRelay()
+      coordinator.resolveCanonicalEventIdHexOverride = { _ in
+        .init(eventIdHex: await relay.suspend(), errorCode: nil)
+      }
+
+      let rejoin = Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: "past") }
+      await relay.waitUntilSuspended()
+      coordinator.accountSheetPresented = true
+      await relay.resume(returning: "0x" + String(repeating: "aa", count: 32))
+      await fulfillment(of: [resolved], timeout: 5)
+
+      XCTAssertTrue(coordinator.accountSheetPresented)
+      XCTAssertEqual(coordinator.selectedHomeTab, .records)
+      XCTAssertFalse(coordinator.scanPresented)
+      XCTAssertNil(sensing.joinedEventCode)
+      coordinator.accountSheetPresented = false
+      XCTAssertFalse(coordinator.scanPresented)
+      if cancel { rejoin.cancel() }
+      coordinator.accountSheetUntilDismissed = false
+      await rejoin.value
+
+      XCTAssertEqual(coordinator.scanPresented, !cancel)
+      XCTAssertEqual(sensing.joinedEventCode, cancel ? nil : "past")
+      XCTAssertEqual(coordinator.selectedHomeTab, cancel ? .records : .now)
+      _ = sensing.stopSensing()
+    }
+  }
+
   func testDismissingAccountSheetWhileSuspendedCancelsPastEventRejoin() async {
     let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
     sensing.useDemoEventMode = false
