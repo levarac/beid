@@ -344,9 +344,24 @@ def selection_arguments(mode: str, tests: list[str]) -> list[str]:
 def source_tests(source_root: Path, bundle="BeidUITests") -> list[str]:
     """Bind each method to its Swift class, ignoring comments and string literals."""
     available = set()
-    tokens = re.compile(r'//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\])*"', re.S)
+    tokens = re.compile(r'//[^\n]*|/\*|""".*?"""|"(?:\\.|[^"\\])*"', re.S)
     for path in ([source_root] if source_root.is_file() else source_root.rglob("*.swift")):
-        text = tokens.sub("", path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        pieces = []
+        offset = 0
+        while token := tokens.search(source, offset):
+            pieces.append(source[offset:token.start()])
+            offset = token.end()
+            if token[0] == "/*":
+                depth = 1
+                for marker in re.compile(r"/\*|\*/").finditer(source, offset):
+                    depth += 1 if marker[0] == "/*" else -1
+                    if not depth:
+                        offset = marker.end()
+                        break
+                else:
+                    raise ValueError(f"unterminated comment in {path}")
+        text = " ".join([*pieces, source[offset:]])
         for match in re.finditer(r"\b(?:class|extension)\s+(\w+)[^{]*\{", text):
             start = match.end()
             depth, end = 1, start
