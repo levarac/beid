@@ -144,8 +144,9 @@ class AndroidKeystoreOwnerKeyStorageTest {
         val name = "wrong-type-owner-${UUID.randomUUID()}"
         val file = java.io.File(context.applicationInfo.dataDir, "shared_prefs/$name.xml")
         file.parentFile!!.mkdirs()
-        file.writeText("<map><int name=beid.ownerKeySeed value=1 /></map>")
+        file.writeText("""<map><int name="beid.ownerKeySeed" value="1" /></map>""")
         val loaded = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        assertEquals(1, loaded.getInt(SEED_KEY, 0))
         val brokenStore = AndroidKeystoreOwnerKeyStorage(
             loaded,
             protector,
