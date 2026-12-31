@@ -647,6 +647,10 @@ final class ReportSubmissionStore: ObservableObject {
     )
   }
 
+  #if DEBUG
+  var beforeWriteForTesting: (() throws -> Void)?
+  #endif
+
   private func persistEncoded<Value: Encodable>(
     _ value: Value,
     to destinationURL: URL,
@@ -666,6 +670,9 @@ final class ReportSubmissionStore: ObservableObject {
         try? FileManager.default.removeItem(at: stagedURL)
       }
     }
+    #if DEBUG
+    try beforeWriteForTesting?()
+    #endif
     try data.write(to: stagedURL)
     let handle = try FileHandle(forWritingTo: stagedURL)
     try handle.synchronize()

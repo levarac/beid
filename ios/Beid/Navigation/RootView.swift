@@ -93,13 +93,6 @@ private struct FirstUploadNoticePresenter: ViewModifier {
         else { sensingCoordinator.dismissFirstUploadNotice() }
       }
     }
-    .alert("Not saved", isPresented: Binding(
-      get: { canPresent && sensingCoordinator.windowSaveFailed },
-      set: { if !$0 { sensingCoordinator.windowSaveFailed = false } }
-    )) {
-      Button("Try again") { sensingCoordinator.retryWindowSaves() }
-      Button("Close", role: .cancel) {}
-    }
   }
 }
 
@@ -335,6 +328,13 @@ struct EventSigningKeyFailurePresenter: ViewModifier {
         message: Text(verbatim: failure.message),
         dismissButton: .default(Text(String(localized: "eventSigningKeyFailure.dismiss", defaultValue: "Close")))
       )
+    }
+    .alert("Not saved", isPresented: Binding(
+      get: { isActive && presented == nil && sensingCoordinator.windowSaveFailed },
+      set: { if isActive && !$0 { sensingCoordinator.windowSaveFailed = false } }
+    )) {
+      Button("Try again") { sensingCoordinator.retryWindowSaves() }
+      Button("Close", role: .cancel) {}
     }
   }
 }

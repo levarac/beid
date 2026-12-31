@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import BeidSharedKit
+import Combine
 import Foundation
 import XCTest
 @testable import Beid
@@ -960,6 +961,22 @@ final class WindowDefinitionTests: XCTestCase {
     XCTAssertTrue(phone.registry.askedTimes.isEmpty)
   }
 
+  func testOpenWindowInheritsThePendingCapturesProtectionAndBackupSetting() throws {
+    let phone = try DefinitionPhone(for: self)
+    let live = openWindow(phone)
+    let id = try XCTUnwrap(live.currentWindowIdForTesting)
+    let base = phone.fileURL.deletingPathExtension()
+    let file = base.appendingPathExtension("windows").appendingPathComponent(id.uuidString + ".json")
+    let pending = base.appendingPathExtension("pending.json")
+    let backup = try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    let protection = try FileManager.default.attributesOfItem(atPath: file.path)[.protectionKey] as? FileProtectionType
+    live.checkpointOpenWindowForBackgrounding()
+    XCTAssertEqual(try pending.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, backup)
+    XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: pending.path)[.protectionKey] as? FileProtectionType,
+                   protection)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+  }
+
   func testUnreadableQueueRetainsANewCloseAcrossRestart() throws {
     let phone = try DefinitionPhone(for: self)
     let pending = phone.fileURL.deletingPathExtension().appendingPathExtension("pending.json")
@@ -993,6 +1010,34 @@ final class WindowDefinitionTests: XCTestCase {
     XCTAssertEqual(captures.count, 2)
   }
 
+  #if DEBUG
+  func testFullDiskRetainsTheFirstCloseEvenIfTheWindowClosesAgain() throws {
+    let phone = try DefinitionPhone(for: self)
+    let coordinator = makeIsolatedSensingCoordinator(for: self, reportSubmissionRuntime: phone.runtime)
+    var changes = 0
+    let subscription = coordinator.objectWillChange.sink { _ in changes += 1 }
+    defer { subscription.cancel() }
+    phone.store.beforeWriteForTesting = { throw CocoaError(.fileWriteOutOfSpace) }
+    let id = phone.closeWindow(at: windowStart + 10)
+    XCTAssertEqual(changes, 1)
+    XCTAssertTrue(phone.store.pendingCaptures.isEmpty)
+    phone.store.beforeWriteForTesting = nil
+    phone.time.offset += 5
+    phone.runtime.captureAndQueueWindow(
+      id: id, eventCode: "WINDOW-DEFINITION", eventIdHex: String(repeating: "11", count: 32),
+      enin: firstEnin, peerRpids: ["01" + String(format: "%032x", 9)],
+      reporterRpid: ownRpid, participantCommitment: nil,
+      eventSigningPublicKey: TestSensingCryptography().eventSigningPublicKey(eventCode: "WINDOW-DEFINITION")
+    )
+    phone.time.advance(10)
+    XCTAssertEqual(changes, 2)
+    let durable = ReportSubmissionStore(fileURL: phone.fileURL)
+    XCTAssertEqual(durable.pendingCaptures.map(\.id), [id])
+    XCTAssertEqual(durable.pendingCaptures.first?.finalizedAt, 1_800_000_010)
+    XCTAssertEqual(durable.pendingCaptures.first?.peerRpids, ["0100000000000000000000000000000001"])
+  }
+  #endif
+
   func testRepeatedWriteFailureStopsTheTimerButRetainsTheWindowForForeground() throws {
     let phone = try DefinitionPhone(for: self)
     let pending = phone.fileURL.deletingPathExtension().appendingPathExtension("pending.json")
@@ -1016,6 +1061,7 @@ final class WindowDefinitionTests: XCTestCase {
     for lowerBound in [period.validUntil, nil, period.validFrom] {
       var edited = records
       edited[0]["validFrom"] = lowerBound
+      if lowerBound == nil { edited[0]["validUntil"] = nil }
       try JSONSerialization.data(withJSONObject: edited).write(to: phone.fileURL)
       try phone.restart()
       var notices = 0
