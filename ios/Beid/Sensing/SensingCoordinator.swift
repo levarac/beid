@@ -2793,7 +2793,7 @@ final class SensingCoordinator: ObservableObject {
     if result.resultingPhase == .RECORDING {
       // Include the detection that opened the window. Confirmation may also
       // occur later in the same window, after the parent Record is saved.
-      if result.confirmedEvent || previousWindow != currentWindowId {
+      if result.confirmedEvent || previousWindow != currentWindowId || selfProofCheckpointStore.isRetryDue {
         checkpointSelfProofStateIfNeeded()
       }
       ensureLedgerWindowOpen()
@@ -5764,6 +5764,9 @@ final class SensingCoordinator: ObservableObject {
         self.waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: completedAt)
         return
       }
+      if self.selfProofCheckpointStore.lastSaveError != nil {
+        self.checkpointSelfProofStateIfNeeded()
+      }
       self.closeWindow(enin: enin, eventCode: eventCode)
     }
   }
@@ -5834,6 +5837,9 @@ final class SensingCoordinator: ObservableObject {
   /// (so the next detection starts a genuinely new window), but signs and
   /// persists nothing.
   func checkpointOpenWindowForBackgrounding() {
+    if selfProofCheckpointStore.lastSaveError != nil {
+      checkpointSelfProofStateIfNeeded()
+    }
     defer { finishArrivalIfDue() }
     redeliverPendingWindowReports()
     guard let enin = currentWindowEnin, let eventCode = currentSessionEventCode else {
@@ -6325,6 +6331,9 @@ final class SensingCoordinator: ObservableObject {
         }
       )
     )
+    if let error = selfProofCheckpointStore.lastSaveError {
+      Self.ledgerLog.error("Unable to save self-proof checkpoint: \(String(describing: type(of: error)), privacy: .public)")
+    }
   }
 
   /// A new session must not replace the only recovery input for an older one.
