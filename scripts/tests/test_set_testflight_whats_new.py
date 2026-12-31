@@ -178,6 +178,20 @@ class BuildNumberDiscoveryTest(unittest.TestCase):
             self.assertEqual(value, "77")
             self.assertIn("DistributionSummary.plist", provenance)
 
+    def test_an_embedded_framework_does_not_hide_the_app_build(self) -> None:
+        with TemporaryDirectory() as tmp:
+            export = Path(tmp)
+            app = {
+                "versionNumber": "1.0", "buildNumber": "77",
+                "embeddedBinaries": [{"versionNumber": "9.9", "buildNumber": "3"}],
+            }
+            with (export / "DistributionSummary.plist").open("wb") as handle:
+                plistlib.dump({"Beid.ipa": [app]}, handle)
+
+            value, marketing, _ = writer.discover_build_number(export)
+
+            self.assertEqual((value, marketing), ("77", "1.0"))
+
     def test_the_ipa_is_the_second_reading_when_no_summary_exists(self) -> None:
         with TemporaryDirectory() as tmp:
             export = self._export_with_ipa(Path(tmp), "91")

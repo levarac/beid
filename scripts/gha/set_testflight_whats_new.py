@@ -172,8 +172,10 @@ def _summary_builds(node: Any) -> Iterator[Tuple[str, str]]:
         version = node.get("versionNumber")
         if isinstance(build, str) and build.strip() and isinstance(version, str) and version.strip():
             yield build.strip(), version.strip()
-        for child in node.values():
-            yield from _summary_builds(child)
+        for key, child in node.items():
+            # Embedded frameworks carry their own version and build.
+            if key != "embeddedBinaries":
+                yield from _summary_builds(child)
     elif isinstance(node, list):
         for child in node:
             yield from _summary_builds(child)
