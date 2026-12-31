@@ -332,7 +332,12 @@ internal class WindowObservationSubmissionDrain(
         windowId: String,
         digestHex: String,
     ): StoredObservationV1? {
-        val storedBytes = accumulator.loadStoredObservationBytes(windowId, digestHex)
+        val storedBytes = try {
+            accumulator.loadStoredObservationBytes(windowId, digestHex)
+        } catch (_: IOException) {
+            waitAndContinue(submission.submissionKey)
+            return null
+        }
         if (storedBytes == null) {
             hold(submission.submissionKey, windowId, "missing durable observation bytes for window $windowId")
             return null
