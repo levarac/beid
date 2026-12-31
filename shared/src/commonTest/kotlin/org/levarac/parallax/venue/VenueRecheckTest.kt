@@ -89,6 +89,17 @@ class VenueRecheckTest {
     }
 
     @Test
+    fun onlyAnUnavailableOrMismatchedRegistrySourceGetsAnotherIdentityCheck() {
+        for (code in listOf("registry_unavailable", "registry_source_mismatch")) {
+            assertEquals(30L, wait(code), code)
+            assertNull(wait(code, refused = true), code)
+        }
+        for (code in listOf("definition_not_registered", "invalid_definition", "deployment_mismatch", "handoff_mismatch")) {
+            assertNull(wait(code), code)
+        }
+    }
+
+    @Test
     fun noOtherCodeIsCheckedAgain() {
         for (code in listOf("clockUnavailable", "staleDefinition", "expired", "noCurrentEnvelope", "envelopeRejected", "unknown", null)) {
             assertNull(wait(code), "$code")

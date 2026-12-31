@@ -393,6 +393,8 @@ class VenueControllerTest {
         val failures = listOf(
             VenueImportOutcome.FetchFailed,
             VenueImportOutcome.VerificationFailed(null),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.REGISTRY_UNAVAILABLE),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.REGISTRY_SOURCE_MISMATCH),
             VenueImportOutcome.NotReady("registryUnavailable"),
         )
         for (failure in failures) {
@@ -466,6 +468,11 @@ class VenueControllerTest {
     @Test
     fun answersThatAnotherCheckCannotChangeEndTheChecks() {
         val answers = listOf(
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.DEFINITION_REJECTED),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.ANCHORED_RECORD_MISSING),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.GATED_EVENT_UNSUPPORTED),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.UNSUPPORTED_DEPLOYMENT),
             VenueImportOutcome.LinkPackMismatch,
             VenueImportOutcome.NotReady("expired"),
             VenueImportOutcome.NotReady("noCurrentEnvelope"),
@@ -476,6 +483,7 @@ class VenueControllerTest {
             setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
             setup.failAtTheStopTime(answer)
 
+            assertEquals(VenueRefusal(answer, LINK_A, endedBroadcast = true), setup.state.refusal)
             assertNull(setup.expiry.armedFor, "$answer")
             assertFalse(setup.state.isInterrupted)
             assertEquals(VenueNotice.EXPIRED, setup.state.message)
