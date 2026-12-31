@@ -3023,7 +3023,7 @@ final class SensingCoordinator: ObservableObject {
   /// native-owned associated data (`EventSession`/`peersVerified`) — the
   /// conversion half of the adapter contract for every call into
   /// `BeidSharedKit.sensing`.
-  private var currentPhaseKind: BeidSharedKit.sensing.ScanPhaseKind {
+  var currentPhaseKind: BeidSharedKit.sensing.ScanPhaseKind {
     switch phase {
     case .idle: return .IDLE
     case .sensing: return .SENSING
@@ -5334,7 +5334,7 @@ final class SensingCoordinator: ObservableObject {
   // the message/signing/persistence side so the view only ever handles the
   // wallet connector's `connect()`/`requestPersonalSign(messageHex:)` calls.
 
-  private var currentEventSession: EventSession? {
+  var currentEventSession: EventSession? {
     switch phase {
     case .eventFound(let event), .recording(let event, _), .signalLost(let event, _):
       return event
