@@ -97,6 +97,14 @@ final class EventJoinGateTests: XCTestCase {
     ])
   }
 
+  private func expectedDiagnostics(_ debugLines: [String]) -> [String] {
+    #if DEBUG
+    return debugLines
+    #else
+    return []
+    #endif
+  }
+
   func testManualJoinLogsEachPermissionRefusalWithoutReadingTheRegistry() async {
     for (canScan, canAdvertise) in [(false, false), (false, true), (true, false)] {
       let engine = RecordingEventJoinControl()
@@ -115,9 +123,9 @@ final class EventJoinGateTests: XCTestCase {
       XCTAssertEqual(coordinator.phase, .idle)
       XCTAssertFalse(engine.didJoin)
       XCTAssertTrue(registry.requestedEventIdHexes.isEmpty)
-      XCTAssertEqual(lines, [
+      XCTAssertEqual(lines, expectedDiagnostics([
         diagnostic("admission", "rejected_permission_denied", attempt: "none")
-      ])
+      ]))
     }
   }
 
@@ -135,15 +143,17 @@ final class EventJoinGateTests: XCTestCase {
     coordinator.joinEvent("private-join-code", canonicalEventIdHex: canonicalEventIdHex)
     coordinator.startSensing()
     await settle()
-    XCTAssertEqual(lines, [diagnostic("registry_resolution", "started")])
+    XCTAssertTrue(registry.isHoldingRead)
+    XCTAssertEqual(lines, expectedDiagnostics([diagnostic("registry_resolution", "started")]))
 
     registry.answerHeldReadAsFailure()
     await settle()
-    XCTAssertEqual(lines, [
+    XCTAssertEqual(coordinator.joinRefusal, .registryReadFailed)
+    XCTAssertEqual(lines, expectedDiagnostics([
       diagnostic("registry_resolution", "started"),
       diagnostic("registry_resolution", "rejected_unknown"),
       diagnostic("admission", "rejected_registry_read_failed", attempt: "none")
-    ])
+    ]))
   }
 
   func testSuccessfulManualRegistryReadAndAdmissionAreBothLogged() async {
@@ -160,11 +170,12 @@ final class EventJoinGateTests: XCTestCase {
     coordinator.joinEvent("ethtokyo2026", canonicalEventIdHex: canonicalEventIdHex)
     coordinator.startSensing()
     await settle()
-    XCTAssertEqual(lines, [
+    XCTAssertTrue(engine.didJoin)
+    XCTAssertEqual(lines, expectedDiagnostics([
       diagnostic("registry_resolution", "started"),
       diagnostic("registry_resolution", "success"),
       diagnostic("admission", "admitted", attempt: "none")
-    ])
+    ]))
   }
 
   private func diagnostic(_ stage: String, _ outcome: String, attempt: String = "1") -> String {
@@ -223,10 +234,10 @@ final class EventJoinGateTests: XCTestCase {
     XCTAssertEqual(coordinator.joinRefusal, .noRegistryConfigured)
     XCTAssertFalse(engine.didJoin, "no registry means nothing was verified, so nothing may join")
     XCTAssertNil(relay.verifier, "a refused join must leave the relay disarmed")
-    XCTAssertEqual(lines, [
+    XCTAssertEqual(lines, expectedDiagnostics([
       diagnostic("registry_resolution", "rejected_no_registry", attempt: "none"),
       diagnostic("admission", "rejected_no_registry_configured", attempt: "none")
-    ])
+    ]))
   }
 
   func testRefusedJoinWritesAnAdmissionDiagnostic() {
@@ -240,12 +251,13 @@ final class EventJoinGateTests: XCTestCase {
       .refuse(.noRegistryConfigured, "No registry configured; refusing to join.")
     )
 
+    XCTAssertEqual(coordinator.joinRefusal, .noRegistryConfigured)
     XCTAssertEqual(
       lines,
-      [
+      expectedDiagnostics([
         "join_stage event_id=unknown stage=admission outcome=rejected_no_registry_configured " +
           "attempt=none retry_at_epoch_ms=none"
-      ]
+      ])
     )
   }
 
@@ -351,12 +363,12 @@ final class EventJoinGateTests: XCTestCase {
     XCTAssertTrue(registry.requestedEventIdHexes.isEmpty, "there is no id to ask about")
     XCTAssertFalse(engine.didJoin)
     XCTAssertEqual(coordinator.joinRefusal, .noCanonicalEventId)
-    XCTAssertEqual(lines, [
+    XCTAssertEqual(lines, expectedDiagnostics([
       "join_stage event_id=unknown stage=registry_resolution outcome=rejected_no_canonical_event_id " +
         "attempt=none retry_at_epoch_ms=none",
       "join_stage event_id=unknown stage=admission outcome=rejected_no_canonical_event_id " +
         "attempt=none retry_at_epoch_ms=none"
-    ])
+    ]))
   }
 
   /// gh#101. The event code used to fall back to the literal
