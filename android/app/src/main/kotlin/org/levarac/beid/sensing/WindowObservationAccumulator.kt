@@ -1405,6 +1405,7 @@ internal class WindowObservationAccumulator(
      */
     private fun restoreDurableDraftEvidence() {
         val draft = draftStore.load() ?: return
+        if (draft.windowId == openedWindowId?.toString()) return
         // Runs before either exit below, not duplicated at each one: a
         // durable draft with no `SubmissionRecord` at all (not merely an
         // unresolved one) is possible at more than one point in this
@@ -1524,6 +1525,7 @@ internal class WindowObservationAccumulator(
 
     private fun reconcileDurableArtifactsAfterRelaunch() {
         val recoveryInput = createUnsentWindowObservationRecoveryInput()
+        recoveryInput.liveWindowId = openedWindowId?.toString()
         var previousWindowId: String? = null
         observationDirectory.listFiles().orEmpty()
             .filter { it.isFile && it.extension == "cose" }

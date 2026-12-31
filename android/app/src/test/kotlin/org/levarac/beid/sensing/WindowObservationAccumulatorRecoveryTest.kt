@@ -38,6 +38,24 @@ import org.levarac.beid.shared.report.openUnsentWindow
  * reverse.
  */
 class WindowObservationAccumulatorRecoveryTest {
+    @Test
+    fun lateRecoveryLeavesTheLiveDraftAndItsLedgerRowOpen() {
+        val directory = Files.createTempDirectory("window-live-draft").toFile()
+        val cryptography = VectorCryptography()
+        val accumulator = openAccumulator(directory, cryptography)
+        accumulator.observe(ENIN, RPID_TWO, REPORTER_RPID, recording = true)
+        accumulator.observe(ENIN, RPID_ONE, REPORTER_RPID, recording = true)
+
+        accumulator.recoverAfterRelaunch()
+
+        assertNull(cryptography.signedBytes)
+        assertTrue(draftFile(directory).exists())
+        assertTrue(artifacts(directory).isEmpty())
+        assertTrue(accumulator.close())
+        assertEquals(1, artifacts(directory).size)
+        assertFalse(draftFile(directory).exists())
+    }
+
     /**
      * Acceptance 1. The relaunched accumulator is built from storage alone —
      * a different instance, different stores, `context` permanently null, and
