@@ -46,6 +46,14 @@ import kotlin.test.assertTrue
 class VenueCurrentLeaseTest {
 
     @Test
+    fun clockBeforeTheFloorBlocksServing() {
+        val early = evaluate(clockSeconds = 1_756_943_999L)
+        assertEquals("clockUnavailable", early.blockCode)
+        assertNull(early.recheckAtUnixSeconds)
+        assertEquals("notStarted", evaluate(clockSeconds = 1_756_944_000L).blockCode)
+    }
+
+    @Test
     fun currentLeaseStopsAtTheNextEninBoundaryNotTheSignedRelayExpiry() {
         val decision = evaluate()
         val lease = assertNotNull(decision.lease, "expected a lease, blocked with ${decision.blockCode}")

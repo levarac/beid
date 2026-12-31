@@ -120,8 +120,6 @@ internal class WindowDefinitionRequests(
         if (startsOver) executor.execute(::step)
     }
 
-    private fun endPass() = synchronized(lock) { running = false }
-
     /**
      * The windows stay as they are and the next occasion tries again. This
      * runs at every start of the app, so nothing here may end the process.
@@ -130,7 +128,7 @@ internal class WindowDefinitionRequests(
         try {
             action()
         } catch (error: Exception) {
-            endPass()
+            endUnreachablePass()
             logRuntimeDiagnostic("window_definition outcome=pass_ended type=${error.javaClass.simpleName}")
         }
     }

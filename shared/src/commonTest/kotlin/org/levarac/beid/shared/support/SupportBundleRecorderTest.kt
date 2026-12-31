@@ -1,7 +1,11 @@
 package org.levarac.beid.shared.support
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -55,6 +59,18 @@ class SupportBundleRecorderTest {
     }
 
     @Test
+    fun detectsAnEscapedMarkerEvenInsideANestedValue() {
+        val json = Json.parseToJsonElement("""{"entries":[{"value":"prefix \"injected\":true"}]}""")
+        assertTrue(json.containsMarker("\"injected\":true"))
+    }
+
+    private fun JsonElement.containsMarker(marker: String): Boolean = when (this) {
+        is JsonPrimitive -> content.contains(marker)
+        is JsonArray -> any { it.containsMarker(marker) }
+        is JsonObject -> any { (key, value) -> key.contains(marker) || value.containsMarker(marker) }
+    }
+
+    @Test
     fun actualOutputRejectsSyntheticSecretsAndRawRpidValuesAtEveryStringInput() {
         val markers = listOf("synthetic-private-key-DO-NOT-EXPORT", "a1b2c3d4e5f60718293a4b5c6d7e8f90ab",
             "a1b2c3d4", "7e8f90ab", "obLD1OX2BxgpOktcbX6PkKs=",
@@ -67,6 +83,7 @@ class SupportBundleRecorderTest {
             val bytes = recorder.exportJson(SupportPlatform.ANDROID, marker, marker, marker).encodeToByteArray()
             val output = bytes.decodeToString()
             assertFalse(output.contains(marker))
+            assertFalse(Json.parseToJsonElement(output).containsMarker(marker))
             assertEquals("unknown", Json.parseToJsonElement(output).jsonObject.getValue("appVersion").jsonPrimitive.content)
             assertEquals(JsonNull, Json.parseToJsonElement(output).jsonObject.getValue("gitHeight"))
             assertTrue(output.contains("UNKNOWN"))

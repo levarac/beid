@@ -163,11 +163,12 @@ class VenueScreenTextTest {
         for ((answer, said) in mapOf(
             VenueScreenHarness.unreachable to "The event record could not be reached. $checks",
             NotReady("registryUnavailable") to "The event record could not be reached. $checks",
-            // Repeated too, but the record was reached, or nothing is known about it.
+            VerificationFailed(VenueImportFailure.REGISTRY_SOURCE_MISMATCH) to
+                "This pack came from a different event record than the one this app is set up for. $checks",
             VerificationFailed(VenueImportFailure.ANCHORED_RECORD_MISSING) to
                 "This event isn't in the event registration list. $checks",
-            VerificationFailed(VenueImportFailure.DEFINITION_REJECTED) to
-                "This pack's signature or event details did not check out. $checks",
+            VerificationFailed(VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS) to
+                "This pack could not be read. $checks",
             VerificationFailed(null) to "The pack could not be verified. $checks",
             NotReady("notStarted", 1_790_295_000) to "Broadcasting stopped. It continues by itself at " +
                 "Fri, 09/25, 12:10 AM UTC. Keep this screen open.",
@@ -175,6 +176,7 @@ class VenueScreenTextTest {
             venue.broadcast().interrupt(answer)
             assertTrue(venue.state.isInterrupted, "precondition: $answer")
             assertEquals("Broadcast interrupted. $said", message(), "$answer")
+            assertEquals(listOf("venue-check-again", "venue-stop"), venue.footer(), "$answer")
             assertEquals("Bluetooth stopped.", venue.said("venue-bluetooth"))
             assertFalse(venue.exists("venue-permit-end") || venue.exists("venue-remaining"))
             venue.on { stop() }
@@ -237,6 +239,16 @@ class VenueScreenTextTest {
     @Test fun anAnswerThatEndsABroadcastSaysSo() {
         venue.show()
         for ((answer, said) in mapOf(
+            VerificationFailed(VenueImportFailure.DEFINITION_REJECTED) to
+                "Pack rejected. This pack's signature or event details did not check out.",
+            VerificationFailed(VenueImportFailure.GATED_EVENT_UNSUPPORTED) to
+                "Pack rejected. This event needs an entry code. Broadcasting those is not supported yet.",
+            VerificationFailed(VenueImportFailure.UNSUPPORTED_DEPLOYMENT) to
+                "Pack rejected. This pack is for a network this app does not support.",
+            VerificationFailed(VenueImportFailure.HANDOFF_MISMATCH) to
+                "Pack rejected. The link and the pack do not agree. Ask the organizer for a current link.",
+            VenueImportOutcome.LinkPackMismatch to
+                "Pack rejected. The link and the pack do not agree. Ask the organizer for a current link.",
             NotReady("expired") to "Lease ended. The lease ended. Broadcasting stopped. Load a current pack.",
             NotReady("noCurrentEnvelope") to
                 "No valid announcements. No valid announcements remain. Broadcasting stopped. Load a current pack.",
@@ -248,10 +260,14 @@ class VenueScreenTextTest {
             venue.broadcast().interrupt(answer)
             assertFalse(venue.state.isInterrupted, "precondition: $answer")
             assertEquals(said, message(), "$answer")
-            assertEquals(listOf("venue-check-saved"), venue.footer())
+            assertEquals("Bluetooth stopped.", venue.said("venue-bluetooth"))
+            assertFalse(venue.exists("venue-permit-end") || venue.exists("venue-remaining"))
+            assertEquals(listOf("venue-check-saved"), venue.footer(), "$answer")
+            compose.onNodeWithText("Check saved pack").assertIsDisplayed()
 
             // The same answer to a later check ends no broadcast.
             venue.click("venue-check-saved")
+            assertEquals("check saved $VENUE_LINK", venue.importer.log.last())
             assertEquals(refusals[answer], message(), "$answer")
             venue.expiry.setClock(1_790_294_400)
         }
@@ -259,12 +275,16 @@ class VenueScreenTextTest {
 
     @Test fun anUnreachableRecordAtTheEndOfTheEventIsTheEndOfTheLease() {
         venue.show()
-        venue.load(answer = Ready(venueTestPack().copy(validUntilUnixSeconds = 1_790_294_720))).on { start() }
-        venue.interrupt()
-        assertTrue(venue.state.isInterrupted, "precondition")
-        venue.passTo(1_790_294_721)
-        assertFalse(venue.state.isInterrupted, "precondition: the event is over")
-        assertEquals("Lease ended. The lease ended. Broadcasting stopped. Load a current pack.", message())
+        for (answer in listOf(VenueScreenHarness.unreachable, VerificationFailed(VenueImportFailure.ANCHORED_RECORD_MISSING))) {
+            venue.load(answer = Ready(venueTestPack().copy(validUntilUnixSeconds = 1_790_294_720))).on { start() }
+            venue.interrupt(answer)
+            assertTrue(venue.state.isInterrupted, "precondition: $answer")
+            venue.passTo(1_790_294_721)
+            assertFalse(venue.state.isInterrupted, "precondition: the event is over")
+            assertEquals("Lease ended. The lease ended. Broadcasting stopped. Load a current pack.", message())
+            assertEquals(listOf("venue-check-saved"), venue.footer(), "$answer")
+            venue.expiry.setClock(1_790_294_400)
+        }
     }
 
     @Test fun aFailedStartAndAnEndedBroadcastAreNotTheSame() {

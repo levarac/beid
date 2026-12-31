@@ -899,10 +899,15 @@ internal class WindowObservationAccumulator(
         return digest
     }
 
+    private fun readableClosedWindows(): List<ClosedUnsignedWindow> =
+        closedWindowStore.loadAll { error ->
+            logRuntimeDiagnostic("closed_window outcome=read_deferred type=${error.javaClass.simpleName}")
+        }
+
     /** The closed windows that can still be signed, the one that closed first at the front. */
     @Synchronized
     internal fun closedUnsignedWindowIds(): List<String> =
-        closedWindowStore.loadAll().filter { it.finalReason == null }.map { it.draft.windowId }
+        readableClosedWindows().filter { it.finalReason == null }.map { it.draft.windowId }
 
     /**
      * Signs one stored window if a known definition covers its closing time.
@@ -1517,8 +1522,13 @@ internal class WindowObservationAccumulator(
      * the reconcile pass that follows.
      */
     private fun removeClosedWindowsWithArtifact() {
-        closedWindowStore.loadAll()
-            .filter { durableArtifactDigestFor(it.draft.windowId) != null }
+        val windows = try {
+            readableClosedWindows()
+        } catch (error: IOException) {
+            logRuntimeDiagnostic("closed_window outcome=cleanup_deferred type=${error.javaClass.simpleName}")
+            return
+        }
+        windows.filter { durableArtifactDigestFor(it.draft.windowId) != null }
             .forEach { removeFinishedWindow(it.draft.windowId) }
     }
 

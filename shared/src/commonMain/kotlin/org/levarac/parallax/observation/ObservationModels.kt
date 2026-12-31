@@ -1,6 +1,10 @@
 package org.levarac.parallax.observation
 
-private class ReadOnlyList<T>(values: List<T>) : List<T> by values.toList()
+private class ReadOnlyList<T>(values: List<T>) : AbstractList<T>() {
+    private val snapshot = values.toList()
+    override val size: Int get() = snapshot.size
+    override fun get(index: Int): T = snapshot[index]
+}
 
 private fun <T> readOnlySnapshot(values: List<T>): List<T> = ReadOnlyList(values)
 

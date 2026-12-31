@@ -60,6 +60,17 @@ def declares_parallax_repo(build: str) -> bool:
 
 
 class SharedBuildFileTest(unittest.TestCase):
+    def test_comparison_tracks_the_checkout_at_the_same_path(self) -> None:
+        build = SHARED_GRADLE.read_text()
+        self.assertIn('inputs.property("parallaxCheckout", checkoutHead)', statements_for_every_test_task(build))
+        self.assertIn('dir("../../parallax")', build)
+        self.assertIn('commandLine("git", "-C", checkout, "rev-parse", "--show-toplevel", "HEAD^{commit}")', build)
+        self.assertIn('}.standardOutput.asText', build)
+
+    def test_an_empty_override_is_distinct_from_an_absent_one(self) -> None:
+        code = statements_for_every_test_task(SHARED_GRADLE.read_text())
+        self.assertIn('inputs.property("parallaxRepoConfigured", providers.environmentVariable("PARALLAX_REPO").isPresent)', code)
+
     def test_every_test_task_declares_parallax_repo_as_an_input(self) -> None:
         self.assertTrue(
             declares_parallax_repo(SHARED_GRADLE.read_text(encoding="utf-8")),

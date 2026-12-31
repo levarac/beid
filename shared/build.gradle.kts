@@ -99,6 +99,19 @@ tasks.withType<Test>().configureEach {
         providers.environmentVariable("PARALLAX_REPO").orElse(""),
     )
 
+    inputs.property("parallaxRepoConfigured", providers.environmentVariable("PARALLAX_REPO").isPresent)
+
+    // The comparison reads committed blobs. Track the checkout even when it is
+    // discovered by convention. A missing checkout leaves the verdict to the test.
+    val checkout = providers.environmentVariable("PARALLAX_REPO").orNull
+        ?: layout.projectDirectory.dir("../../parallax").asFile.canonicalPath
+    val checkoutHead = providers.exec {
+        workingDir(layout.projectDirectory)
+        commandLine("git", "-C", checkout, "rev-parse", "--show-toplevel", "HEAD^{commit}")
+        isIgnoreExitValue = true
+    }.standardOutput.asText
+    inputs.property("parallaxCheckout", checkoutHead)
+
     // A skip that prints nothing is indistinguishable from a test that passed
     // (beid#403). The cross-repo comparison skips on every machine without a
     // Parallax checkout -- CI included -- and until now the only trace was a

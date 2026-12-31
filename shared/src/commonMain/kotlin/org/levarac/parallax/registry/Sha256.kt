@@ -85,7 +85,9 @@ internal object Sha256 {
 
     private fun smallSigma1(value: Int): Int = value.rotateRight(17) xor value.rotateRight(19) xor (value ushr 10)
 
-    private const val MAX_INPUT_BYTES: Int = 512 * 1_024
+    // The definition limit applies before the ASCII domain prefix is added.
+    private val MAX_INPUT_BYTES: Int =
+        MAX_EVENT_DEFINITION_PAYLOAD_BYTES + EventDefinitionCborCodec.DEFINITION_DIGEST_DOMAIN.length
 
     private val INITIAL_STATE = intArrayOf(
         0x6a09e667,
