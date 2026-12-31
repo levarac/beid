@@ -30,14 +30,25 @@ final class SelfProofCheckpointStore: ObservableObject {
   /// A transient failure leaves the latest range available for the next save.
   private(set) var lastSaveError: Error?
 
+  /// Detections can arrive many times a second. While the disk stays full, they
+  /// must not each encode and write the checkpoint again.
+  var isRetryDue: Bool {
+    guard let lastFailureUptime else { return false }
+    return ProcessInfo.processInfo.systemUptime - lastFailureUptime >= retryInterval
+  }
+
+  private var lastFailureUptime: TimeInterval?
+  private let retryInterval: TimeInterval
   private let fileURL: URL
   private let removeFile: (URL) throws -> Void
 
   init(
     fileURL: URL? = nil,
+    retryInterval: TimeInterval = 10,
     removeFile: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
   ) {
     self.fileURL = fileURL ?? Self.defaultFileURL()
+    self.retryInterval = retryInterval
     self.removeFile = removeFile
     load()
   }
@@ -57,8 +68,10 @@ final class SelfProofCheckpointStore: ObservableObject {
       let data = try RecordSchemaEnvelope.encodeRecord(checkpoint)
       try data.write(to: fileURL, options: .atomic)
       lastSaveError = nil
+      lastFailureUptime = nil
     } catch {
       lastSaveError = error
+      lastFailureUptime = ProcessInfo.processInfo.systemUptime
     }
   }
 
@@ -70,6 +83,7 @@ final class SelfProofCheckpointStore: ObservableObject {
     guard checkpoint != nil else { return }
     checkpoint = nil
     lastSaveError = nil
+    lastFailureUptime = nil
     if !isPersistenceSuspended { try? FileManager.default.removeItem(at: fileURL) }
   }
 
@@ -83,6 +97,7 @@ final class SelfProofCheckpointStore: ObservableObject {
     }
     checkpoint = nil
     lastSaveError = nil
+    lastFailureUptime = nil
   }
 
   private func load() {

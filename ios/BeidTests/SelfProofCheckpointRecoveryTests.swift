@@ -606,21 +606,25 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
   }
 
   func testFailedRotationRetriesOnDetectionInTheSameWindow() throws {
-    try checkRotationRetry(background: false)
+    try checkRotationRetry(background: false, retryInterval: 0)
+  }
+
+  func testFailedRotationIsNotWrittenAgainOnEveryDetection() throws {
+    try checkRotationRetry(background: false, retryInterval: 3_600)
   }
 
   func testFailedRotationRetriesWhenBackgroundedWithoutAnotherDetection() throws {
     try checkRotationRetry(background: true)
   }
 
-  private func checkRotationRetry(background: Bool) throws {
+  private func checkRotationRetry(background: Bool, retryInterval: TimeInterval = 3_600) throws {
     let directory = makeTemporaryDirectory()
     let folder = directory.appendingPathComponent("checkpoints", isDirectory: true)
     let moved = directory.appendingPathComponent("offline", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     let url = folder.appendingPathComponent("checkpoint.json")
     let signatures = directory.appendingPathComponent("signatures.json")
-    let store = SelfProofCheckpointStore(fileURL: url)
+    let store = SelfProofCheckpointStore(fileURL: url, retryInterval: retryInterval)
     let live = recoveryCoordinator(directory: directory, store: SelfProofStore(fileURL: signatures),
                                    checkpointURL: url, checkpointStore: store)
     live.useDemoEventMode = false
@@ -641,6 +645,10 @@ final class SelfProofCheckpointRecoveryTests: XCTestCase {
       live.checkpointOpenWindowForBackgrounding()
     } else {
       live.handleDetection(enin: 101, rpid: "later", detectedDisplayId: DetectionFixture.displayId(device: 11))
+      if retryInterval > 0 {
+        XCTAssertEqual(SelfProofCheckpointStore(fileURL: url).checkpoint?.eninEnd, 100)
+        live.checkpointOpenWindowForBackgrounding()
+      }
     }
     XCTAssertEqual(SelfProofCheckpointStore(fileURL: url).checkpoint?.eninEnd, 101)
     XCTAssertEqual(live.currentProofID, id)

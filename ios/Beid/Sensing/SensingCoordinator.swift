@@ -2793,7 +2793,7 @@ final class SensingCoordinator: ObservableObject {
     if result.resultingPhase == .RECORDING {
       // Include the detection that opened the window. Confirmation may also
       // occur later in the same window, after the parent Record is saved.
-      if result.confirmedEvent || previousWindow != currentWindowId || selfProofCheckpointStore.lastSaveError != nil {
+      if result.confirmedEvent || previousWindow != currentWindowId || selfProofCheckpointStore.isRetryDue {
         checkpointSelfProofStateIfNeeded()
       }
       ensureLedgerWindowOpen()
