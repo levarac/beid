@@ -2259,6 +2259,9 @@ final class SensingCoordinator: ObservableObject {
     self.reportSubmissionRuntime?.onWindowSaveFailure = { [weak self] failed in
       self?.windowSaveFailed = failed
     }
+    self.reportSubmissionRuntime?.onLateWindowSave = { [weak self] in
+      self?.reconcileWindowSaves()
+    }
     self.reportSubmissionRuntime?.onFirstUploadNoticeRequired = { [weak self] in
       guard let self, !self.firstUploadNoticeDeferredForSession else { return }
       self.firstUploadNoticeRequested = true

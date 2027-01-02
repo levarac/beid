@@ -307,6 +307,8 @@ final class ReportSubmissionRetryController {
 protocol WindowReportSubmissionRuntimeProtocol: AnyObject {
   var hasSendingPermission: Bool { get }
   var onWindowSaveFailure: ((Bool) -> Void)? { get set }
+  /// A window whose first save failed, or which was still open at the last exit, is now saved.
+  var onLateWindowSave: (() -> Void)? { get set }
   func retryWindowSaves()
   func checkpointWindow(_ capture: ReportSubmissionCapture) -> Bool
   var onFirstUploadNoticeRequired: (() -> Void)? { get set }
@@ -352,6 +354,10 @@ extension WindowReportSubmissionRuntimeProtocol {
   func hasSavedWindow(id: UUID) -> Bool { false }
   var hasSendingPermission: Bool { true }
   var onWindowSaveFailure: ((Bool) -> Void)? {
+    get { nil }
+    set {}
+  }
+  var onLateWindowSave: (() -> Void)? {
     get { nil }
     set {}
   }
@@ -499,6 +505,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
   private var unsaved: [UUID: ReportSubmissionCapture] = [:]
   private var saveTimers: [UUID: any ReportSubmissionRetryCancellation] = [:]
   var onWindowSaveFailure: ((Bool) -> Void)?
+  var onLateWindowSave: (() -> Void)?
   /// The phone's date and time: the signed closing time, and the time of a
   /// question about the definition of a window.
   private let wallClock: () -> Date
@@ -721,7 +728,7 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
       if store.hasClosedWindow(id: capture.id) {
         store.removeWindow(id: capture.id)
       } else if capture.finalizedAt <= now {
-        _ = saveCapture(capture)
+        if saveCapture(capture) { onLateWindowSave?() }
       } else {
         recoveredWindows.append(capture)
       }
@@ -740,7 +747,10 @@ final class ReportSubmissionRuntime: WindowReportSubmissionRuntimeProtocol {
     do {
       if !store.hasClosedWindow(id: id) { try store.addPendingCapture(capture) }
       store.removeWindow(id: id)
-      if unsaved.removeValue(forKey: id) != nil, unsaved.isEmpty { onWindowSaveFailure?(false) }
+      if unsaved.removeValue(forKey: id) != nil {
+        onLateWindowSave?()
+        if unsaved.isEmpty { onWindowSaveFailure?(false) }
+      }
       return true
     } catch {
       if unsaved.updateValue(capture, forKey: id) == nil {
