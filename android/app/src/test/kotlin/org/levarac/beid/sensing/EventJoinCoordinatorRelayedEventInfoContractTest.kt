@@ -174,7 +174,7 @@ class EventJoinCoordinatorRelayedEventInfoContractTest {
         assertEquals(0, coordinator.nearbyEventCandidates.value.candidateCount)
         assertEquals(stateBefore, coordinator.state.value)
         assertEquals(recordsBefore, proofRecordStore.records)
-        assertEquals(NearbyEventPromotionFixture.EVENT_ID_HEX, coordinator.relayGateJoinedEventIdHexForTesting)
+        assertEquals(NearbyEventPromotionFixture.EVENT_ID_HEX, coordinator.publishedRelayGateJoinedEventIdHexForTesting)
     }
 
     private fun relayedCopy(): ByteArray =
