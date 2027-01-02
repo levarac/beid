@@ -1,10 +1,11 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BeidSharedKit
 import SwiftUI
 import UIKit
 
-private struct OptionalAccessibilityValue: ViewModifier {
+struct OptionalAccessibilityValue: ViewModifier {
   let value: Text?
 
   @ViewBuilder func body(content: Content) -> some View {
@@ -18,6 +19,7 @@ private struct OptionalAccessibilityValue: ViewModifier {
 
 private struct StoppedGroupAccessibilityLabel: ViewModifier {
   let status: String?
+  let isStored: Bool
   let artworkSummary: String?
   let eventName: String
   let sessionCaption: String
@@ -25,9 +27,10 @@ private struct StoppedGroupAccessibilityLabel: ViewModifier {
 
   @ViewBuilder func body(content: Content) -> some View {
     if let status {
-      let parts = [status, artworkSummary, eventName, sessionCaption].compactMap { $0 }
+      let parts = [isStored ? status : nil, artworkSummary, eventName, sessionCaption].compactMap { $0 }
       content
         .accessibilityLabel(Text(verbatim: parts.joined(separator: ", ")))
+        .modifier(OptionalAccessibilityValue(value: isStored ? nil : Text(verbatim: status)))
         .accessibilityIdentifier(accessibilityIdentifier)
     } else {
       content
@@ -152,13 +155,6 @@ private struct NowHomeView: View {
   @State private var didAdvanceNowCaptureClock = false
   #endif
 
-  private var activeEvent: EventSession? {
-    switch sensing.phase {
-    case .eventFound(let event), .recording(let event, _), .signalLost(let event, _): return event
-    case .idle, .sensing: return nil
-    }
-  }
-
   private var isIdle: Bool {
     if case .idle = sensing.phase { return true }
     return false
@@ -197,20 +193,7 @@ private struct NowHomeView: View {
                   .accessibilityIdentifier("home.pending-fixture.accept")
               }
               #endif
-              if let event = activeEvent {
-                activeSummary(event: event, now: context.date)
-              } else if isIdle, let saved = coordinator.sealedSnapshot,
-                        let recordID = saved.recordID, coordinator.proofStore.proof(withId: recordID) != nil {
-                savedSummary(saved)
-              } else if isIdle && coordinator.homeDiscoveryHeldAfterStop {
-                stoppedWithoutRecordSummary
-              } else if isIdle && sensing.isAdvertising {
-                continuingSummary
-              } else if !isIdle {
-                joiningSummary
-              } else {
-                standbyContent
-              }
+              nowContent(now: context.date)
               #if DEBUG
               if coordinator.isHomeStandbyFixture && !isNowCaptureFixture { standbyFixtureControls }
               if coordinator.stopOutcomeUITestFixture != nil {
@@ -325,23 +308,54 @@ private struct NowHomeView: View {
     )
   }
 
-  private var standbyContent: some View {
+  @ViewBuilder
+  private func nowContent(now: Date) -> some View {
+    let saved = isIdle ? coordinator.sealedSnapshot : nil
+    let codeStyle = coordinator.homeStandby.codeEntryStyle(at: coordinator.homeStandbyNow)
+    let state = BeidSharedKit.nowstate.resolveNowState(
+      phase: sensing.currentPhaseKind,
+      isBluetoothOff: coordinator.homeBluetoothIsOff,
+      offersCodeEntry: codeStyle == .PRIMARY,
+      hasJoinableCandidate: isIdle && nearby.cards.contains { $0.joinActionEventCodeHashHex != nil },
+      hasSavedRecord: saved?.recordID.flatMap { coordinator.proofStore.proof(withId: $0) } != nil,
+      isStopped: coordinator.homeDiscoveryHeldAfterStop,
+      isAdvertising: sensing.isAdvertising,
+      isRadioPaused: sensing.isRadioPaused
+    )
+    if state.kind == .SAVED, let saved {
+      savedSummary(saved)
+    } else if state.kind == .STOPPED {
+      stoppedWithoutRecordSummary
+    } else if state.kind == .SENSING_CONTINUES || state.kind == .SENSING_CONTINUES_PAUSED {
+      continuingSummary(state)
+    } else if state.kind == .JOINING {
+      joiningSummary
+    } else if state.kind == .EVENT_FOUND || state.kind == .RECORDING
+      || state.kind == .RECORDING_PAUSED || state.kind == .SIGNAL_LOST {
+      if let event = sensing.currentEventSession {
+        activeSummary(event: event, now: now, state: state)
+      }
+    } else {
+      standbyContent(state, compactCodeEntry: codeStyle == .COMPACT)
+    }
+  }
+
+  private func standbyContent(_ state: BeidSharedKit.nowstate.NowState, compactCodeEntry: Bool) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.l) {
       HomeClockWarning(preflight: coordinator.clockPreflight) { stateKey in
         clockInstructionsForNetwork = stateKey != "overTolerance"
         showsClockInstructions = true
       }
-      let codeStyle = coordinator.homeStandby.codeEntryStyle(at: coordinator.homeStandbyNow)
-      let prominent = codeStyle == .PRIMARY
-      let hasJoinable = nearby.cards.contains { $0.joinActionEventCodeHashHex != nil }
+      let prominent = state.kind == .NOT_FOUND_YET
+      let hasJoinable = state.card == .FOUND_OR_JOINING
       stateHeading(
         prominent
           ? "Not found yet."
-          : (hasJoinable
+          : (state.kind == .EVENT_NEARBY
             ? "Event found."
-            : (coordinator.homeBluetoothIsOff ? "Listening paused." : "Listening."))
+            : (state.kind == .LISTENING_PAUSED ? "Listening paused." : "Listening."))
       )
-      if coordinator.homeBluetoothIsOff {
+      if state.showsBluetoothWarning {
         bluetoothWarning
       } else if !hasJoinable {
         listeningStrip(prominent: prominent)
@@ -358,11 +372,11 @@ private struct NowHomeView: View {
           codeEntryButton(prominent: true)
         } else if hasJoinable {
           Text("Choose your event to join.").beidTextStyle(DS.Font.Library.title19)
-        } else if coordinator.homeBluetoothIsOff {
+        } else if state.showsBluetoothWarning {
           Text("Keep the app open and head to the venue.").beidTextStyle(DS.Font.Library.title19)
         } else {
           instructionTile(title: "Keep the app open and head to the venue.", body: "beid listens for nearby events over Bluetooth. Tap Join when your event appears.")
-          if codeStyle == .COMPACT {
+          if compactCodeEntry {
             codeEntryButton(prominent: false)
           }
         }
@@ -373,9 +387,8 @@ private struct NowHomeView: View {
           .beidTextStyle(DS.Font.Library.body13)
           .foregroundStyle(DS.Color.textSecondary)
       }
-      if !prominent
-        && !nearby.cards.contains(where: { $0.joinActionEventCodeHashHex != nil }) {
-        BeidTextControl("HOW SENSING WORKS", glyph: .trailing("→", announcing: "How sensing works")) {
+      if !prominent && !hasJoinable {
+        BeidTextControl("How sensing works", glyph: .trailing("→", announcing: "How sensing works")) {
           showAboutSensing = true
         }
         .accessibilityIdentifier("home.aboutSensing")
@@ -530,13 +543,13 @@ private struct NowHomeView: View {
     .background(DS.Color.textPrimary, in: RoundedRectangle(cornerRadius: DS.Radius.nowCard))
   }
 
-  private var continuingSummary: some View {
+  private func continuingSummary(_ state: BeidSharedKit.nowstate.NowState) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.l) {
-      stateHeading(coordinator.homeBluetoothIsOff ? "Sensing paused." : "Sensing.")
-      if coordinator.homeBluetoothIsOff { bluetoothWarning }
+      stateHeading(state.kind == .SENSING_CONTINUES_PAUSED ? "Sensing paused." : "Sensing.")
+      if state.showsBluetoothWarning { bluetoothWarning }
       BeidLiveSessionPanel {
         VStack(alignment: .leading, spacing: DS.Space.m) {
-          if coordinator.homeBluetoothIsOff {
+          if state.kind == .SENSING_CONTINUES_PAUSED {
             HStack {
               Image(systemName: "circle.fill")
                 .foregroundStyle(DS.Color.textSecondaryOnInk)
@@ -554,7 +567,7 @@ private struct NowHomeView: View {
         }
       }
       .accessibilityIdentifier("home.live-panel")
-      if !coordinator.homeBluetoothIsOff {
+      if state.kind == .SENSING_CONTINUES {
         instructionTile(title: "now.keep-open.title", body: "Nearby devices can keep observing each other.")
       }
     }
@@ -581,16 +594,13 @@ private struct NowHomeView: View {
     .foregroundStyle(foreground)
   }
 
-  private func activeSummary(event: EventSession, now: Date) -> some View {
-    VStack(alignment: .leading, spacing: DS.Space.l) {
-      stateHeading(activeHeadline)
-      if coordinator.homeBluetoothIsOff {
-        switch sensing.phase {
-        case .idle: EmptyView()
-        case .sensing, .eventFound, .recording, .signalLost: bluetoothWarning
-        }
-      }
-      if case .eventFound = sensing.phase {
+  private func activeSummary(event: EventSession, now: Date, state: BeidSharedKit.nowstate.NowState) -> some View {
+    let isRecordingPaused = state.isRecordingPaused
+    let activePanelState: NowStateCard = state.card == .SIGNAL_LOST ? .signalLost : .sensing
+    return VStack(alignment: .leading, spacing: DS.Space.l) {
+      stateHeading(activeHeadline(state))
+      if state.showsBluetoothWarning { bluetoothWarning }
+      if state.kind == .EVENT_FOUND {
         outlinedJoiningCard {
           VStack(alignment: .leading, spacing: DS.Space.m) {
             Label("JOINING", systemImage: "diamond.fill")
@@ -605,10 +615,10 @@ private struct NowHomeView: View {
         BeidLiveSessionPanel(state: activePanelState) {
         VStack(alignment: .leading, spacing: DS.Space.m) {
           HStack {
-            Image(systemName: activeStatusSymbol)
+            Image(systemName: state.kind == .SIGNAL_LOST ? "exclamationmark.triangle.fill" : "circle.fill")
               .foregroundStyle(isRecordingPaused ? panel.secondary : panel.foreground)
               .accessibilityHidden(true)
-            Text(activeStatusTitle).beidTextStyle(DS.Font.Library.labelMono11)
+            Text(activeStatusTitle(state)).beidTextStyle(DS.Font.Library.labelMono11)
           }
           .foregroundStyle(panel.foreground)
           Text(verbatim: event.name)
@@ -616,36 +626,36 @@ private struct NowHomeView: View {
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
           Group {
-            if recordCreated { recordCreatedMark(panel: panel) }
+            if recordCreated { recordCreatedMark(panel: panel, isRecordingPaused: isRecordingPaused) }
           }
           .animation(reduceMotion ? nil : DS.Motion.standard, value: recordCreated)
           let metricLayout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.l))
             : AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.xl))
           metricLayout {
-            if case .recording = sensing.phase, !isRecordingPaused,
+            if state.kind == .RECORDING,
                let recent = sensing.recentlyDetectedDeviceCount(at: sensing.sensingPresentationNow(now)) {
-              metric(value: "\(recent)", label: "LAST 5 MINUTES")
+              metric(panel: panel, value: "\(recent)", label: "LAST 5 MINUTES")
             }
             if let total = activeTotalCount {
               let heard = SensingMetric.devicesHeard(total, total: true)
-              metric(value: heard.value, label: heard.label)
+              metric(panel: panel, value: heard.value, label: heard.label)
             }
-            metric(value: elapsedString(sensing.firstSightingAt.map {
+            metric(panel: panel, value: elapsedString(sensing.firstSightingAt.map {
               sensing.sensingPresentationNow(now).timeIntervalSince($0)
             } ?? 0), label: "ELAPSED")
           }
-          if case .recording = sensing.phase { openDetails }
+          if state.card == .SENSING { openDetails }
         }
       }
       .accessibilityIdentifier("home.live-panel")
       }
-      if case .signalLost = sensing.phase {
+      if state.kind == .SIGNAL_LOST {
         Text("Move closer, then open sensing details to try again.")
           .beidTextStyle(DS.Font.Library.title19)
         BeidPrimaryButton("Open details to try again") { coordinator.scanPresented = true }
           .accessibilityIdentifier("home.open-details")
-      } else if case .eventFound = sensing.phase {
+      } else if state.kind == .EVENT_FOUND {
         instructionTile(title: "Stay where you are.", body: "beid is starting sensing for the event you chose.")
       } else if !isRecordingPaused {
         instructionTile(
@@ -670,7 +680,7 @@ private struct NowHomeView: View {
   /// The opening of this session is over. Sensing itself goes on.
   private var recordFinished: Bool { recordCreated && sensing.arrival.isFinished }
 
-  private func recordCreatedMark(panel: NowStateCardStyle) -> some View {
+  private func recordCreatedMark(panel: NowStateCardStyle, isRecordingPaused: Bool) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.xs) {
       HStack {
         Image(systemName: "checkmark.circle.fill")
@@ -689,11 +699,11 @@ private struct NowHomeView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .transition(.opacity)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(recordMarkAccessibilityLabel)
+    .accessibilityLabel(recordMarkAccessibilityLabel(isRecordingPaused: isRecordingPaused))
     .accessibilityIdentifier("home.record-created")
   }
 
-  private var recordMarkAccessibilityLabel: LocalizedStringKey {
+  private func recordMarkAccessibilityLabel(isRecordingPaused: Bool) -> LocalizedStringKey {
     guard recordFinished else { return "Record created. Devices heard from now on are added to it." }
     return isRecordingPaused ? "Record saved" : "home.record-saved.accessibility"
   }
@@ -719,7 +729,7 @@ private struct NowHomeView: View {
           if let picture = coordinator.proofStore.firstRings(for: recordID) {
             stoppedPicture(picture)
           }
-          BeidTextControl("VIEW RECORD", glyph: .trailing("→", announcing: "View record")) {
+          BeidTextControl("View record", glyph: .trailing("→", announcing: "View record")) {
             coordinator.openProof(record)
           }
           .accessibilityIdentifier("home.saved.view-record")
@@ -728,7 +738,7 @@ private struct NowHomeView: View {
             .beidTextStyle(DS.Font.Library.body15)
             .foregroundStyle(secondary)
         }
-        BeidTextControl("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send")) {
+        BeidTextControl("What we send", glyph: .trailing("→", announcing: "What we send")) {
           showWhatWeSend = true
         }
         .accessibilityIdentifier("home.saved.what-was-sent")
@@ -754,10 +764,10 @@ private struct NowHomeView: View {
       let drawing = FirstRingsView(picture: picture)
         .aspectRatio(1, contentMode: .fit)
         .frame(maxWidth: DS.Size.liveSessionRadarField)
-      if horizontalSizeClass == .compact && !dynamicTypeSize.isAccessibilitySize {
-        // Use the viewport between the bars. Reserve both actions and their
-        // gaps, then give the drawing up to a third of the remaining height.
-        // On very short screens keep a legible thumbnail and allow scrolling.
+      if !dynamicTypeSize.isAccessibilitySize {
+        // Use the viewport between the bars even in a wide window. Reserve
+        // both actions and their gaps, then give the drawing up to a third
+        // of the remaining height. Keep a legible thumbnail on short screens.
         drawing.containerRelativeFrame(.vertical) { height, _ in
           let actions = 2 * DS.Size.primaryButtonMinHeight + 3 * DS.Space.l
           let side = max(DS.Size.recordsGridSigil, (height - actions) / 3)
@@ -805,7 +815,7 @@ private struct NowHomeView: View {
         }
         .overlay { Capsule().stroke(DS.Color.textPrimary, lineWidth: 1) }
         .accessibilityIdentifier("home.look-for-events")
-        BeidTextControl("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send")) {
+        BeidTextControl("What we send", glyph: .trailing("→", announcing: "What we send")) {
           showWhatWeSend = true
         }
         .accessibilityIdentifier("home.saved.what-was-sent")
@@ -816,23 +826,19 @@ private struct NowHomeView: View {
     }
   }
 
-  private func metric(value: String, label: LocalizedStringResource) -> some View {
+  private func metric(panel: NowStateCardStyle, value: String, label: LocalizedStringResource) -> some View {
     VStack(alignment: .leading, spacing: DS.Space.xs) {
       Text(verbatim: value).beidTextStyle(DS.Font.Library.displayNumber40)
-      Text(label).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(activePanelState.style.foreground)
+      Text(label).beidTextStyle(DS.Font.Library.labelMono10).foregroundStyle(panel.foreground)
         .fixedSize(horizontal: false, vertical: true)
     }
   }
 
-  private var isRecordingPaused: Bool {
-    if case .recording = sensing.phase { return coordinator.homeBluetoothIsOff }
-    return false
-  }
-
-  private var activeStatusTitle: LocalizedStringKey {
-    if isRecordingPaused { return "SENSING PAUSED" }
-    if case .signalLost = sensing.phase { return "Signal lost" }
-    if case .eventFound = sensing.phase { return "Joining" }
+  private func activeStatusTitle(_ state: BeidSharedKit.nowstate.NowState) -> LocalizedStringKey {
+    let kind = state.kind
+    if state.isRecordingPaused { return "SENSING PAUSED" }
+    if kind == .SIGNAL_LOST { return "Signal lost" }
+    if kind == .EVENT_FOUND { return "Joining" }
     return "Sensing"
   }
 
@@ -844,21 +850,11 @@ private struct NowHomeView: View {
     }
   }
 
-  /// Signal loss fills the live panel with amber; every other live state keeps ink.
-  private var activePanelState: NowStateCard {
-    if case .signalLost = sensing.phase { return .signalLost }
-    return .sensing
-  }
-
-  private var activeStatusSymbol: String {
-    if case .signalLost = sensing.phase { return "exclamationmark.triangle.fill" }
-    return "circle.fill"
-  }
-
-  private var activeHeadline: LocalizedStringKey {
-    if isRecordingPaused { return "Sensing paused." }
-    if case .signalLost = sensing.phase { return "Signal lost." }
-    if case .eventFound = sensing.phase { return "Joining." }
+  private func activeHeadline(_ state: BeidSharedKit.nowstate.NowState) -> LocalizedStringKey {
+    let kind = state.kind
+    if state.isRecordingPaused { return "Sensing paused." }
+    if kind == .SIGNAL_LOST { return "Signal lost." }
+    if kind == .EVENT_FOUND { return "Joining." }
     return "Sensing."
   }
 
@@ -1078,7 +1074,7 @@ private struct OpenRowMark: ViewModifier {
 /// Which record or event stands open in Records, and who opened it (beid#1158).
 /// The app's own choice is never stored: it follows the list, the grouping and
 /// the width, so it cannot outlive a change in any of them.
-struct RecordsOpening: Equatable {
+struct RecordsOpening {
   enum Grouping: Hashable {
     case allRecords, byEvent
   }
@@ -1086,6 +1082,11 @@ struct RecordsOpening: Equatable {
   enum Item: Hashable {
     case record(UUID)
     case event(UUID)
+
+    @MainActor
+    func proof(in store: ProofStore) -> Proof? {
+      store.proofs.first { $0.id == proofID }
+    }
 
     var proofID: UUID {
       switch self {
@@ -1101,30 +1102,69 @@ struct RecordsOpening: Equatable {
   }
 
   private var choice = Choice.app
+  private var listIsVisible = false
+  private var rejoin: (task: Task<Void, Never>, onCancel: () -> Void)?
 
   var isLeftToApp: Bool { choice == .app }
 
-  /// `records` are the stored records in the list's order, newest first.
-  func item(in records: [UUID], grouping: Grouping, showsDetailBesideList: Bool) -> Item? {
+  /// A person can open any listed record. Only automatic selection requires a saved record.
+  func item(
+    in records: [UUID], grouping: Grouping, showsDetailBesideList: Bool,
+    isStored: (UUID) -> Bool = { _ in true }
+  ) -> Item? {
     switch choice {
     case .closedByPerson:
       return nil
     case .person(let item) where records.contains(item.proofID):
       return item
     case .app, .person:
-      guard showsDetailBesideList, let newest = records.first else { return nil }
+      guard showsDetailBesideList, let newest = records.first(where: isStored) else { return nil }
       return grouping == .byEvent ? .event(newest) : .record(newest)
     }
   }
 
-  mutating func open(_ item: Item) { choice = .person(item) }
+  mutating func trackRejoin(_ task: Task<Void, Never>, onCancel: @escaping () -> Void) {
+    rejoin?.task.cancel()
+    rejoin = (task, onCancel)
+  }
 
-  mutating func close() { choice = .closedByPerson }
+  mutating func finishRejoin() { rejoin = nil }
+
+  private mutating func cancelRejoin() {
+    guard let rejoin else { return }
+    self.rejoin = nil
+    rejoin.task.cancel()
+    rejoin.onCancel()
+  }
+
+  mutating func open(_ item: Item) {
+    if choice != .person(item) { cancelRejoin() }
+    choice = .person(item)
+  }
+
+  mutating func close() {
+    cancelRejoin()
+    choice = .closedByPerson
+  }
+
+  // Popping an inner page can change the preferred column while the event
+  // still covers the list. Back needs both signals, in either order.
+  mutating func listAppeared(compactColumn: NavigationSplitViewColumn?) {
+    listIsVisible = true
+    if compactColumn == .sidebar { cancelRejoin() }
+  }
+
+  mutating func listDisappeared() { listIsVisible = false }
+
+  mutating func compactColumnChanged(from old: NavigationSplitViewColumn?, to new: NavigationSplitViewColumn?) {
+    if listIsVisible && old == .detail && new == .sidebar { cancelRejoin() }
+  }
 
   /// Leaving the tab ends a close. An opened record stays, unless the person
   /// had already gone back from it to a list that fills the window. Decided
   /// here because the window can have another width when they come back.
   mutating func leaveTab(showsOnlyList: Bool) {
+    cancelRejoin()
     if choice == .closedByPerson || showsOnlyList { choice = .app }
   }
 }
@@ -1185,8 +1225,10 @@ private struct RecordsHomeView: View {
   }
   private var openItem: RecordsOpening.Item? { itemShown(besideList: showsDetailBesideList) }
   private func itemShown(besideList: Bool) -> RecordsOpening.Item? {
-    let stored = eventGroups.flatMap(\.members).map(\.id).filter { proofStore.hasPersistedProof(withId: $0) }
-    return opening.item(in: stored, grouping: grouping, showsDetailBesideList: besideList)
+    opening.item(
+      in: eventGroups.flatMap(\.members).map(\.id), grouping: grouping, showsDetailBesideList: besideList,
+      isStored: { proofStore.hasPersistedProof(withId: $0) }
+    )
   }
   private var columns: [GridItem] {
     let minimum = horizontalSizeClass == .regular
@@ -1200,6 +1242,8 @@ private struct RecordsHomeView: View {
     let openItem = self.openItem
     NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
       records(openItem)
+        .onAppear { opening.listAppeared(compactColumn: horizontalSizeClass == .compact ? compactColumn : nil) }
+        .onDisappear { opening.listDisappeared() }
     } detail: {
       // The stack owns its inner links for this item. Width and grouping
       // changes keep the identity of an item the person opened; another root
@@ -1215,9 +1259,15 @@ private struct RecordsHomeView: View {
       })
     }
     .navigationSplitViewStyle(.balanced)
+    #if DEBUG
+    .safeAreaInset(edge: .bottom, spacing: 0) { RecordsRejoinFixtureControl() }
+    #endif
     .onChange(of: coordinator.selectedHomeTab) { left, _ in
       guard left == .records else { return }
       opening.leaveTab(showsOnlyList: !showsDetailBesideList && compactColumn == .sidebar)
+    }
+    .onChange(of: horizontalSizeClass == .compact ? compactColumn : nil) { old, new in
+      opening.compactColumnChanged(from: old, to: new)
     }
     // Widening shows the person's record again, so narrowing must keep it,
     // also after they had gone back from it to the list.
@@ -1310,14 +1360,14 @@ private struct RecordsHomeView: View {
   }
 
   @ViewBuilder private func detail(_ openItem: RecordsOpening.Item?) -> some View {
-    if let openItem, let proof = proofStore.proof(withId: openItem.proofID) {
+    if let openItem, let proof = openItem.proof(in: proofStore) {
       Group {
         switch openItem {
         case .record:
           HomeRecordDetail(proof: proof)
         case .event:
           EventDetailView(representative: proof, sensing: sensing, proofStore: proofStore,
-                          submissionStore: coordinator.reportSubmissionStore)
+                          submissionStore: coordinator.reportSubmissionStore, rejoin: rejoin)
         }
       }
       .toolbar {
@@ -1354,6 +1404,14 @@ private struct RecordsHomeView: View {
     }
   }
 
+  private func rejoin(code: String) {
+    let task = Task { @MainActor in
+      await coordinator.rejoinPastEventResolvingCanonicalId(code: code)
+      if !Task.isCancelled { opening.finishRejoin() }
+    }
+    opening.trackRejoin(task, onCancel: sensing.endSendingDeferralIfIdle)
+  }
+
   private func select(_ item: RecordsOpening.Item) {
     opening.open(item)
     compactColumn = .detail
@@ -1368,14 +1426,13 @@ private struct RecordsHomeView: View {
   }
 
   private func recordTile(_ proof: Proof, group: [Proof], isOpen: Bool) -> some View {
-    let stoppedMarker = stoppedReportMarker(for: group)
+    let marker = recordMarker(for: proof, group: group)
     let sigilInput = sensing.sigilInput(forProofId: proof.id)
-    let artworkSummary = RecordSigilSlot.accessibilitySummary(
-      input: sigilInput,
-      placement: .recordsGrid,
-      isDeviceRecord: true
+    let artwork = SavedRecordArtwork(
+      proofStore: proofStore, proofID: proof.id, input: sigilInput, placement: .recordsGrid
     )
-    let accessibilityParts = [stoppedMarker, artworkSummary].compactMap { $0 }
+    let artworkSummary = proofStore.hasPersistedProof(withId: proof.id) ? artwork.accessibilitySummary : nil
+    let accessibilityParts = [marker, artworkSummary].compactMap { $0 }
     let accessibilityValue = accessibilityParts.isEmpty
       ? nil
       : Text(verbatim: accessibilityParts.joined(separator: ", "))
@@ -1383,14 +1440,12 @@ private struct RecordsHomeView: View {
       select(.record(proof.id))
     } label: {
       VStack(alignment: .leading, spacing: DS.Space.s) {
-        SavedRecordArtwork(
-          proofStore: proofStore, proofID: proof.id, input: sigilInput, placement: .recordsGrid
-        )
+        artwork
         Text(verbatim: proof.eventName)
           .beidTextStyle(DS.Font.Library.title17)
           .fixedSize(horizontal: false, vertical: true)
-        if let stoppedMarker {
-          Text(verbatim: stoppedMarker)
+        if let marker {
+          Text(verbatim: marker)
             .beidTextStyle(DS.Font.Library.labelMono10Tight)
             .foregroundStyle(DS.Color.textPrimary)
             .fixedSize(horizontal: false, vertical: true)
@@ -1412,11 +1467,14 @@ private struct RecordsHomeView: View {
       ForEach(eventGroups) { group in
         let proof = group.representative
         let isOpen = self.isOpen(group.members, openItem)
-        let stoppedMarker = stoppedReportMarker(for: group.members)
+        let anchor = EventGrouping.orderedSessions(for: proof, in: group.members).first ?? proof
+        let marker = recordMarker(for: anchor, group: group.members)
         let sigilInput = sensing.sigilInput(forProofId: proof.id)
-        let artworkSummary = RecordSigilSlot.accessibilitySummary(
-          input: sigilInput, placement: .homePastRow, isDeviceRecord: true
-        )
+        // The row opens an event. Its representative record can describe a
+        // pattern, but an empty ring says nothing about the other sessions.
+        let artworkSummary = sigilInput.flatMap {
+          RecordSigilSlot.accessibilitySummary(input: $0, placement: .homePastRow, isDeviceRecord: true)
+        }
         let sessionCaptionValue = String(
           localized: "home.past.sessionCaption",
           defaultValue: "\(proof.date.formatted(.dateTime.month(.abbreviated).day())) · \(group.members.count) sessions",
@@ -1431,8 +1489,8 @@ private struct RecordsHomeView: View {
             .beidTextStyle(DS.Font.Library.labelMono10)
             .foregroundStyle(DS.Color.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
-          if let stoppedMarker {
-            Text(verbatim: stoppedMarker)
+          if let marker {
+            Text(verbatim: marker)
               .beidTextStyle(DS.Font.Library.labelMono10Tight)
               .foregroundStyle(DS.Color.textPrimary)
               .fixedSize(horizontal: false, vertical: true)
@@ -1443,8 +1501,9 @@ private struct RecordsHomeView: View {
           .accessibilityHidden(true)
         let sigil = SavedRecordArtwork(
           proofStore: proofStore, proofID: proof.id, input: sigilInput, placement: .homePastRow,
-          rowSummary: stoppedMarker == nil ? artworkSummary : nil
+          rowSummary: marker == nil ? artworkSummary : nil
         )
+        .accessibilityHidden(true, isEnabled: sigilInput == nil)
         Button {
           select(.event(proof.id))
         } label: {
@@ -1475,7 +1534,8 @@ private struct RecordsHomeView: View {
         }
         .buttonStyle(.plain)
         .modifier(StoppedGroupAccessibilityLabel(
-          status: stoppedMarker,
+          status: marker,
+          isStored: proofStore.hasPersistedProof(withId: anchor.id),
           artworkSummary: artworkSummary,
           eventName: proof.eventName,
           sessionCaption: sessionCaptionValue,
@@ -1489,22 +1549,23 @@ private struct RecordsHomeView: View {
     }
   }
 
+  private func recordMarker(for proof: Proof, group: [Proof]) -> String? {
+    guard proofStore.hasPersistedProof(withId: proof.id) else { return String(localized: "Not saved") }
+    return stoppedReportMarker(for: group)
+  }
+
   /// Reads only reports explicitly linked to these Proof IDs. Unreadable
   /// link or submission state omits the marker instead of inferring a zero.
   private func stoppedReportMarker(for proofs: [Proof]) -> String? {
-    var linkedRecords: [UUID: ReportSubmissionRecord] = [:]
+    var sessions: [RecordReports] = []
     for proof in proofs {
-      guard case .success(let reports) = ReportProofLinkPresentation.readReports(
+      guard let session = RecordReports(
         for: proof, submissionStore: submissionStore,
         linkStore: linkStore, proofStore: proofStore
       ) else { return nil }
-      for report in reports {
-        if report.record.isTerminal || linkedRecords[report.record.id] == nil {
-          linkedRecords[report.record.id] = report.record
-        }
-      }
+      sessions.append(session)
     }
-    return RecordSendingLadderPresentation.stoppedReportMarker(records: Array(linkedRecords.values))
+    return RecordReports.marker(for: sessions)
   }
 }
 
@@ -1606,7 +1667,7 @@ private struct HomeClockWarning: View {
       }
       .padding(.top, DS.Space.m)
       .overlay(alignment: .topTrailing) {
-        BeidTextControl("FIX", glyph: .trailing("→", announcing: "Clock help")) {
+        BeidTextControl("Fix", glyph: .trailing("→", announcing: "Clock help")) {
           onFix(stateKey)
         }
         .padding(.top, DS.Space.m)

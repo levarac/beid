@@ -62,6 +62,28 @@ private final class RecordingRegistryLookup {
 
 @MainActor
 final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
+  func testStoredDefinitionEndpointWithQueryAndFragmentReachesTheSendingPermissionCheck() throws {
+    let endpoint = try XCTUnwrap(URL(string: "https://operator.example:8443/v1/observations"))
+    let directory = try makeIsolatedDirectory(named: "beid-restore-endpoint")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    _ = try seedPendingRecords(
+      count: 1, endpoint: endpoint, fileURL: fileURL, endpointSuffix: "?mode=full#fragment"
+    )
+    let runtime = try XCTUnwrap(makeRuntime(
+      endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+      cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true,
+      hasViewedFirstUploadNotice: { false }
+    ))
+    defer { runtime.stop() }
+    var notices = 0
+    runtime.onFirstUploadNoticeRequired = { notices += 1 }
+
+    runtime.submitPending()
+    XCTAssertEqual(notices, 1)
+    XCTAssertEqual(runtime.activeSubmissionCountForTesting, 0)
+  }
+
   func testSavedReportDoesNotBeginSubmissionBeforeFirstUploadNotice() async throws {
     let server = try StubOperatorServer(
       eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
@@ -159,6 +181,43 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertEqual(server.postBodies.first, Data(hexEncoded: record.signedObservationHex))
   }
 
+  func testLegacyRecordReachesOperatorAndExcludedSubmittingRecordOnlyChecksReceipt() async throws {
+    let server = try StubOperatorServer(
+      eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+      signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey,
+      terminalPostFailures: 1, terminalStatus: 422
+    )
+    defer { server.stop() }
+    let endpoint = try await server.start()
+    let directory = try makeIsolatedDirectory(named: "beid-stored-bounds")
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let records = try seedPendingRecords(count: 2, endpoint: endpoint, fileURL: fileURL)
+    _ = try ReportSubmissionStore(fileURL: fileURL).markSubmitting(for: records[1].id)
+    var rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [[String: Any]])
+    for index in rows.indices {
+      if rows[index]["id"] as? String == records[0].id.uuidString {
+        rows[index]["validFrom"] = nil
+        rows[index]["validUntil"] = nil
+      } else {
+        rows[index]["validUntil"] = 1_791_323_999
+      }
+    }
+    try JSONSerialization.data(withJSONObject: rows).write(to: fileURL)
+    let runtime = try XCTUnwrap(makeRuntime(
+      endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+      cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true
+    ))
+    defer { runtime.stop() }
+    runtime.submitPending()
+    try await waitForSubmissionIdle(runtime, diagnostics: { server.timeoutDiagnostics })
+    let store = ReportSubmissionStore(fileURL: fileURL)
+    XCTAssertEqual(server.postBodies, [try XCTUnwrap(Data(hexEncoded: records[0].signedObservationHex))])
+    XCTAssertEqual(server.getCount, 1)
+    XCTAssertEqual(store.records.first { $0.id == records[0].id }?.terminalErrorCode, "rejected")
+    XCTAssertEqual(store.records.first { $0.id == records[1].id }?.terminalErrorCode, "invalid_configuration")
+    XCTAssertTrue(store.pendingRecords.isEmpty)
+  }
+
   func testSubmittingRecoveryWaitsForFirstUploadNotice() async throws {
     let server = try StubOperatorServer(
       eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
@@ -249,6 +308,64 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertFalse(coordinator.firstUploadNoticeRequested)
     coordinator.retryPendingSubmissionsOnForeground()
     XCTAssertTrue(coordinator.firstUploadNoticeRequested, "A later natural trigger may ask again")
+  }
+
+  func testSingleOriginRetriesAfterStoreWriteFailuresWithoutAnotherTrigger() async throws {
+    for boundary in ["submitting", "receipt", "terminal"] {
+      let server = try StubOperatorServer(
+        eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+        signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey,
+        holdResponses: boundary != "submitting",
+        terminalPostFailures: boundary == "terminal" ? 2 : 0,
+        terminalStatus: 400
+      )
+      defer { server.stop() }
+      let endpoint = try await server.start()
+      let directory = try makeIsolatedDirectory(named: "beid-single-origin-\(boundary)")
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let fileURL = directory.appendingPathComponent("report-submissions.json")
+      let backup = directory.appendingPathComponent("preserved.json")
+      _ = try seedPendingRecords(count: 1, endpoint: endpoint, fileURL: fileURL)
+      let scheduler = ManualReportSubmissionRetryScheduler()
+      let runtime = try XCTUnwrap(makeRuntime(
+        endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+        cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true,
+        retryScheduler: scheduler, now: { scheduler.now }
+      ))
+      defer { runtime.stop() }
+      if boundary != "submitting" {
+        runtime.submitPending()
+        try await server.waitFor(postCount: 1, whileSubmitting: runtime)
+      }
+      try FileManager.default.moveItem(at: fileURL, to: backup)
+      try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: false)
+      if boundary == "submitting" {
+        runtime.submitPending()
+      } else {
+        server.releaseResponses()
+      }
+      try await waitForSubmissionIdle(runtime) { server.timeoutDiagnostics }
+      XCTAssertEqual(scheduler.entries.map(\.deadline), [2], boundary)
+      if boundary == "submitting" {
+        scheduler.advance(by: 2)
+        XCTAssertEqual(server.postCount, 0)
+        XCTAssertEqual(scheduler.entries.map(\.deadline), [2, 6])
+      }
+
+      try FileManager.default.removeItem(at: fileURL)
+      try FileManager.default.moveItem(at: backup, to: fileURL)
+      scheduler.advance(by: boundary == "submitting" ? 4 : 2)
+      try await waitForSubmissionIdle(runtime) { server.timeoutDiagnostics }
+      let record = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first)
+      if boundary == "terminal" {
+        XCTAssertEqual(record.terminalErrorCode, "http_error")
+      } else {
+        XCTAssertEqual(record.submissionState, .accepted)
+      }
+      XCTAssertEqual(server.postCount, boundary == "terminal" ? 2 : 1)
+      XCTAssertEqual(server.getCount, boundary == "submitting" ? 0 : 1)
+      XCTAssertTrue(scheduler.entries.allSatisfy(\.cancelled))
+    }
   }
 
   func testStoreWriteFailuresRearmAnotherOriginsPendingRetry() async throws {
@@ -561,6 +678,108 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
 
   }
 
+  func testOperatorWaitSurvivesForegroundAndRelaunch() async throws {
+    let server = try StubOperatorServer(
+      eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+      signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey,
+      retryAfter: "90", transientPostFailures: 1
+    )
+    defer { server.stop() }
+    let endpoint = try await server.start()
+    let directory = try makeIsolatedDirectory(named: "beid-operator-wait")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    _ = try seedPendingRecords(count: 2, endpoint: endpoint, fileURL: fileURL)
+    let scheduler = ManualReportSubmissionRetryScheduler()
+    func launch() throws -> ReportSubmissionRuntime {
+      try XCTUnwrap(makeRuntime(
+        endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+        cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true,
+        retryScheduler: scheduler, now: { scheduler.now },
+        wallClock: { Date(timeIntervalSince1970: 1_800_000_000 + scheduler.now) }
+      ))
+    }
+    let first = try launch()
+    first.submitPending()
+    try await waitForSubmissionIdle(first) { server.timeoutDiagnostics }
+    XCTAssertEqual(scheduler.entries.last?.deadline, 90)
+    first.submitPendingOnNaturalTrigger()
+    XCTAssertEqual(first.activeSubmissionCountForTesting, 0)
+    first.stop()
+    scheduler.advance(by: 30)
+    let restored = try launch()
+    defer { restored.stop() }
+    restored.submitPendingOnNaturalTrigger()
+    XCTAssertEqual(restored.activeSubmissionCountForTesting, 0)
+    XCTAssertEqual(scheduler.entries.last?.deadline, 90)
+    scheduler.advance(by: 59)
+    XCTAssertEqual(server.getCount, 0)
+    XCTAssertEqual(server.postCount, 1)
+    scheduler.advance(by: 1)
+    try await waitForSubmissionIdle(restored) { server.timeoutDiagnostics }
+    XCTAssertEqual(server.getCount, 1)
+    XCTAssertEqual(server.postCount, 3)
+  }
+
+  func testRestoringAWaitSavedAYearAheadDoesNotBlockSubmission() async throws {
+    let server = try StubOperatorServer(
+      eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+      signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey
+    )
+    defer { server.stop() }
+    let endpoint = try await server.start()
+    let directory = try makeIsolatedDirectory(named: "beid-clock-correction")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let records = try seedPendingRecords(count: 1, endpoint: endpoint, fileURL: fileURL)
+    try ReportSubmissionStore(fileURL: fileURL).markRetryableSendFailure(
+      for: records[0].id, retryAfterEpochMilliseconds: 1_831_536_090_000
+    )
+    let scheduler = ManualReportSubmissionRetryScheduler()
+    let runtime = try XCTUnwrap(makeRuntime(
+      endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+      cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true,
+      retryScheduler: scheduler, now: { scheduler.now },
+      wallClock: { Date(timeIntervalSince1970: 1_800_000_000) }
+    ))
+    defer { runtime.stop() }
+    runtime.submitPending()
+    try await waitForSubmissionIdle(runtime) { server.timeoutDiagnostics }
+    XCTAssertEqual(server.postCount, 1)
+    XCTAssertTrue(ReportSubmissionStore(fileURL: fileURL).pendingRecords.isEmpty)
+  }
+
+  func testRepeatedFailuresGiveAnotherRecordATurnWithoutExtraRequests() async throws {
+    let server = try StubOperatorServer(
+      eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
+      signingPrivateKey: receiptPrivateKey, signingPublicKey: receiptPublicKey,
+      transientPostFailures: 4
+    )
+    defer { server.stop() }
+    let endpoint = try await server.start()
+    let directory = try makeIsolatedDirectory(named: "beid-retry-order")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("report-submissions.json")
+    let records = try seedPendingRecords(count: 2, endpoint: endpoint, fileURL: fileURL)
+    let scheduler = ManualReportSubmissionRetryScheduler()
+    let runtime = try XCTUnwrap(makeRuntime(
+      endpoint: endpoint, receiptPublicKeyHex: receiptKeyHex,
+      cryptography: TestSensingCryptography(), fileURL: fileURL, enabled: true,
+      retryScheduler: scheduler, now: { scheduler.now }
+    ))
+    defer { runtime.stop() }
+    runtime.submitPending()
+    for delay in [2.0, 4, 8] {
+      try await waitForSubmissionIdle(runtime) { server.timeoutDiagnostics }
+      scheduler.advance(by: delay)
+    }
+    try await waitForSubmissionIdle(runtime) { server.timeoutDiagnostics }
+    let bodies = try records.map { try XCTUnwrap(Data(hexEncoded: $0.signedObservationHex)) }
+    XCTAssertEqual(server.postBodies, [bodies[0], bodies[0], bodies[0], bodies[1]])
+    XCTAssertEqual(server.getCount, 3)
+    XCTAssertEqual(server.maximumInFlight, 1)
+  }
+
   func testRecoveryDrainsThreeRecordsOldestFirstWithOnlyOneInFlight() async throws {
     let server = try StubOperatorServer(
       eventId: XCTUnwrap(Data(hexEncoded: eventIdHex)),
@@ -603,6 +822,14 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     XCTAssertEqual(server.postBodies, expected, "the oldest failed record is retried before the serial drain")
     XCTAssertEqual(ReportSubmissionStore(fileURL: fileURL).records.count, 3)
     XCTAssertTrue(ReportSubmissionStore(fileURL: fileURL).records.allSatisfy { $0.acceptanceReceiptHex != nil })
+
+    // A lookup of the oldest observation must not return the last POST's receipt.
+    let oldest = try XCTUnwrap(ReportSubmissionStore(fileURL: fileURL).records.first { $0.id == records[0].id })
+    let receipt = try XCTUnwrap(oldest.acceptanceReceiptHex)
+    let lookup = endpoint.appendingPathComponent("v1/observations/\(oldest.observationDigestHex)/acceptance")
+    let (body, response) = try await URLSession.shared.data(from: lookup)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    XCTAssertEqual(body, try XCTUnwrap(Data(hexEncoded: receipt)))
   }
 
   private let eventIdHex = String(repeating: "11", count: 32)
@@ -1254,6 +1481,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
     useDefaultProvider: Bool = true,
     retryScheduler: (any ReportSubmissionRetryScheduler)? = nil,
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    wallClock: @escaping () -> Date = { Date() },
     retryJitter: @escaping () -> Double = { 1 },
     hasViewedFirstUploadNotice: (() -> Bool)? = { true },
     markFirstUploadNoticeViewed: (() -> Void)? = {},
@@ -1301,6 +1529,7 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
       fileURL: fileURL,
       retryScheduler: retryScheduler,
       now: now,
+      wallClock: wallClock,
       retryJitter: retryJitter,
       markFirstUploadNoticeViewed: markFirstUploadNoticeViewed,
       noticeDefaults: noticeDefaults,
@@ -1459,7 +1688,9 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
   /// the runtime, the operator and receipt verification for real.
   private static var seededObservations: [String: (signedHex: String, digestHex: String)] = [:]
 
-  private func seedPendingRecords(count: Int, endpoint: URL, fileURL: URL, creationOffset: Int = 0) throws -> [ReportSubmissionRecord] {
+  private func seedPendingRecords(
+    count: Int, endpoint: URL, fileURL: URL, creationOffset: Int = 0, endpointSuffix: String = ""
+  ) throws -> [ReportSubmissionRecord] {
     let cryptography = TestSensingCryptography()
     let configuration = try makeConfiguration(endpoint: endpoint)
     let records = try (0..<count).map { index in
@@ -1502,8 +1733,9 @@ final class ReportSubmissionOperatorIntegrationTests: XCTestCase {
         observation = seeded
       }
       return ReportSubmissionRecord(
-        id: id, eventCode: eventCode, endpoint: endpoint.absoluteString, receiptPublicKeyHex: receiptKeyHex,
-        eventIdHex: eventIdHex, eventDefinitionDigestHex: definitionDigestHex, validFrom: nil, validUntil: nil,
+        id: id, eventCode: eventCode, endpoint: endpoint.absoluteString + endpointSuffix,
+        receiptPublicKeyHex: receiptKeyHex,
+        eventIdHex: eventIdHex, eventDefinitionDigestHex: definitionDigestHex, validFrom: 0, validUntil: 4_102_444_800,
         signedObservationHex: observation.signedHex,
         observationDigestHex: observation.digestHex,
         operatorIdHex: Data(bytesFromKotlinByteArray: configuration.operatorId.toByteArray()).hexString,

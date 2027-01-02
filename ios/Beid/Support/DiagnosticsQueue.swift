@@ -474,6 +474,7 @@ final class DiagnosticsQueue {
         json["batch_id"] as? String == id.uuidString.lowercased(),
         json["debug_id"] as? String == debugID.uuidString.lowercased(),
         let clock = json["clock_sync"] as? [String: Any], let wall = clock["wall_ms"] as? Int64,
+        (0...9_007_199_254_740_991).contains(wall),
         let events = json["events"] as? [[String: Any]],
         let first = events.first?["seq"] as? Int64,
         let dropped = json["dropped_events"] as? Int64

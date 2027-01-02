@@ -861,8 +861,8 @@
             "result": "blocked"
           },
           {
-            "reason": "notStarted",
-            "recheckAtUnixSeconds": 1790294400,
+            "reason": "clockUnavailable",
+            "recheckAtUnixSeconds": null,
             "result": "blocked"
           },
           {
@@ -936,12 +936,12 @@
             "verificationScope": "currentLeaseOnly"
           },
           {
-            "reason": "envelopeRejected",
+            "reason": "noCurrentEnvelope",
             "recheckAtUnixSeconds": null,
             "result": "blocked"
           },
           {
-            "reason": "envelopeRejected",
+            "reason": "noCurrentEnvelope",
             "recheckAtUnixSeconds": null,
             "result": "blocked"
           },

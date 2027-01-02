@@ -85,7 +85,7 @@ private struct FirstUploadNoticePresenter: ViewModifier {
 
   func body(content: Content) -> some View {
     content.sheet(isPresented: Binding(
-      get: { canPresent && sensingCoordinator.firstUploadNoticeRequested },
+      get: { canPresent && !sensingCoordinator.windowSaveFailed && sensingCoordinator.firstUploadNoticeRequested },
       set: { if !$0 && canPresent { sensingCoordinator.dismissFirstUploadNotice() } }
     )) {
       FirstUploadNoticeView(joining: false) { allow in
@@ -328,6 +328,13 @@ struct EventSigningKeyFailurePresenter: ViewModifier {
         message: Text(verbatim: failure.message),
         dismissButton: .default(Text(String(localized: "eventSigningKeyFailure.dismiss", defaultValue: "Close")))
       )
+    }
+    .alert("Not saved", isPresented: Binding(
+      get: { isActive && presented == nil && sensingCoordinator.windowSaveFailed },
+      set: { if isActive && !$0 { sensingCoordinator.windowSaveFailed = false } }
+    )) {
+      Button("Try again") { sensingCoordinator.retryWindowSaves() }
+      Button("Close", role: .cancel) {}
     }
   }
 }

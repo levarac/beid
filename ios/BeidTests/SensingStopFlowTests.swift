@@ -7,6 +7,21 @@ import os
 
 @MainActor
 final class SensingStopFlowTests: XCTestCase {
+  func testClosingRefusedScanClearsRefusalBeforeAnotherJoin() {
+    let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
+    let app = makeCoordinator(sensingCoordinator: sensing)
+    app.scanPresented = true
+    sensing.applyJoinGateDecision(.refuse(.registryReadFailed, "Lookup failed"))
+    XCTAssertEqual(sensing.joinRefusal, .registryReadFailed)
+    XCTAssertNotNil(sensing.joinRefusalReasonKey)
+
+    app.finishScan()
+
+    XCTAssertFalse(app.scanPresented)
+    XCTAssertNil(sensing.joinRefusal)
+    XCTAssertNil(sensing.joinRefusalReasonKey)
+  }
+
   func testConfirmedStopDoesNotRestartDiscoveryAfterReturningToNow() async {
     let engine = RecordingEventJoinControl()
     let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: engine)
@@ -116,7 +131,7 @@ final class SensingStopFlowTests: XCTestCase {
     let signatures = fixture.signingCallCount
     app.scanRouteDidDisappear(oldRouteID)
     XCTAssertFalse(app.canPresentRootEventSigningKeyFailure)
-    XCTAssertEqual(fixture.sensingCoordinator.eventSigningKeyFailure, .discardFailed)
+    XCTAssertEqual(fixture.sensingCoordinator.eventSigningKeyFailure?.title, "Record not saved")
     app.scanRouteDidDisappear(newRouteID)
     XCTAssertTrue(app.canPresentRootEventSigningKeyFailure)
     XCTAssertEqual(fixture.recordWriteCount, writes)
@@ -343,6 +358,43 @@ final class SensingStopFlowTests: XCTestCase {
       XCTAssertEqual(report.contains("stop_confirmed"), !periodEnds)
       try diagnostics.revoke()
     }
+  }
+
+  func testBackgroundCheckpointIncludesTheQueuedPeerInTheOpenWindow() async throws {
+    let fixture = try await registeredFixture()
+    let now = fixture.clock.millis / 1_000
+    fixture.detect(at: now, device: 0)
+    let window = try XCTUnwrap(fixture.sensing.currentWindowIdForTesting)
+    fixture.enqueueDetection(at: now, device: 1)
+
+    // Stay on the main actor so the scheduled delivery cannot run before the save.
+    fixture.sensing.checkpointOpenWindowForBackgrounding()
+
+    let reports = WindowReportStore(fileURL: fixture.directory.appendingPathComponent("windows.json")).reports
+    XCTAssertEqual(reports.map(\.id), [window])
+    XCTAssertEqual(reports.first?.peerCount, 2)
+    XCTAssertEqual(fixture.runtime.captures, 1)
+    XCTAssertEqual(fixture.runtime.capturedPeers.count, 2)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 0)
+    await Task.yield()
+    XCTAssertNil(fixture.sensing.currentWindowIdForTesting)
+  }
+
+  func testBackgroundCheckpointAtExpiryIncludesOnlyInPeriodSamples() async throws {
+    let fixture = try await registeredFixture()
+    let last = fixture.clock.last
+    fixture.enqueueDetection(at: last, device: 0)
+    fixture.enqueueDetection(at: last + 1, device: 1)
+    fixture.clock.millis = (last + 1) * 1_000
+
+    fixture.sensing.checkpointOpenWindowForBackgrounding()
+
+    let saved = try XCTUnwrap(fixture.app.sealedSnapshot)
+    XCTAssertTrue(saved.periodEnded)
+    XCTAssertEqual(saved.detectedDeviceCount, 1)
+    XCTAssertEqual(saved.sealedAt, Date(timeIntervalSince1970: Double(last)))
+    XCTAssertEqual(fixture.runtime.captures, 1)
+    XCTAssertEqual(fixture.engine.stopAutomaticOperationCallCount, 1)
   }
 
   func testManualStopDrainsQueuedSamplesAndOnlyTheSavedRangeUsesTheEarliestTimestamp() async throws {
@@ -738,7 +790,7 @@ final class SensingStopFlowTests: XCTestCase {
     fixture.app.confirmStopSensing()
     XCTAssertEqual(try fixture.effects(), stopped)
     fixture.sensing.dismissEventSigningKeyFailure()
-    XCTAssertEqual(fixture.sensing.eventSigningKeyFailure, .discardFailed,
+    XCTAssertEqual(fixture.sensing.eventSigningKeyFailure?.title, "Record not saved",
                    "The current finalization's existing explanation survives the earlier notice")
     fixture.sensing.dismissEventSigningKeyFailure()
     let acknowledged = try fixture.effects()
@@ -778,14 +830,19 @@ final class SensingStopFlowTests: XCTestCase {
 
   func testCurrentFinalizationFailureStillExplainsStopWhenNoticeValueAlreadyMatches() async throws {
     let fixture = try makeNoticeBoundaryFixture()
-    _ = try await prepareNoticeRecording(fixture)
-    fixture.app.requestScanClose()
+    _ = try prepareRealWindowRecording(fixture)
     fixture.proofStore.resetForUITesting()
-    fixture.runtime.onEventSigningKeyFailure?(.discardFailed)
+    fixture.sensing.handleDetection(
+      enin: 8, rpid: DetectionFixture.rotatingRpid(device: 0, enin: 8),
+      detectedDisplayId: DetectionFixture.displayId(device: 0)
+    )
+    let failure = try XCTUnwrap(fixture.sensing.eventSigningKeyFailure)
+    XCTAssertEqual(failure.title, "Record not saved")
+    fixture.app.requestScanClose()
 
     fixture.app.confirmStopSensing()
 
-    XCTAssertEqual(fixture.sensing.eventSigningKeyFailure, .discardFailed)
+    XCTAssertEqual(fixture.sensing.eventSigningKeyFailure, failure)
     XCTAssertNil(fixture.app.stopOutcome, "An unchanged enum value does not mean no current failure occurred")
     XCTAssertNil(fixture.app.sealedSnapshot)
     XCTAssertFalse(fixture.app.scanPresented)
@@ -1046,7 +1103,9 @@ final class SensingStopFlowTests: XCTestCase {
     app.requestScanClose()
     app.confirmStopSensing()
 
-    XCTAssertEqual(fixture.sensingCoordinator.eventSigningKeyFailure, .discardFailed)
+    let failure = try XCTUnwrap(fixture.sensingCoordinator.eventSigningKeyFailure)
+    XCTAssertEqual(failure.title, "Record not saved")
+    XCTAssertEqual(failure.message, "Your Record could not be saved for this session. Return to Now to join again.")
     XCTAssertNil(fixture.proofStore.proof(withId: proofID))
     XCTAssertNotNil(fixture.selfProofStore.record(forProofId: proofID), "Preserve independently saved signature bytes")
     XCTAssertNotNil(fixture.sensingCoordinator.sessionAggregateSnapshot(forProofId: proofID))
@@ -1057,7 +1116,7 @@ final class SensingStopFlowTests: XCTestCase {
     let writes = fixture.recordWriteCount
     let signatures = fixture.signingCallCount
     app.confirmStopSensing()
-    XCTAssertEqual(fixture.sensingCoordinator.eventSigningKeyFailure, .discardFailed)
+    XCTAssertEqual(fixture.sensingCoordinator.eventSigningKeyFailure, failure)
     XCTAssertEqual(fixture.signingCallCount, signatures)
     XCTAssertEqual(fixture.recordWriteCount, writes)
     XCTAssertEqual(try fixtureArtifacts(fixture), artifacts, "Preserve signed and unsigned files byte for byte")
@@ -1164,6 +1223,7 @@ final class SensingStopFlowTests: XCTestCase {
     let proofID = coordinator.sensingCoordinator.currentProofID
 
     coordinator.requestScanClose()
+    XCTAssertEqual(coordinator.stopConfirmSnapshot?.copy, SensingStopConfirmCopy(hasRecord: true))
     XCTAssertEqual(coordinator.stopConfirmSnapshot?.proofID, proofID)
     coordinator.keepSensing()
 
@@ -1354,7 +1414,7 @@ final class SensingStopFlowTests: XCTestCase {
 
     XCTAssertNil(coordinator.sensingCoordinator.currentProofID)
     XCTAssertEqual(coordinator.sensingCoordinator.phase, .idle)
-    XCTAssertEqual(coordinator.sensingCoordinator.eventSigningKeyFailure, .discardFailed)
+    XCTAssertEqual(coordinator.sensingCoordinator.eventSigningKeyFailure?.title, "Record not saved")
     XCTAssertNil(coordinator.stopOutcome)
   }
 
@@ -1511,6 +1571,7 @@ final class SensingStopFlowTests: XCTestCase {
     await sensing.waitForDemoScenarioPreviewToSettle()
 
     app.requestScanClose()
+    XCTAssertEqual(app.stopConfirmSnapshot?.copy, SensingStopConfirmCopy(hasRecord: false))
     XCTAssertNotNil(app.stopConfirmSnapshot)
     app.confirmStopSensing()
 
@@ -1559,6 +1620,7 @@ private final class StopNoticeRuntime: WindowReportSubmissionRuntimeProtocol {
   var onNextSubmit: ((StopNoticeRuntime) -> Void)?
   private(set) var submits = 0
   private(set) var captures = 0
+  private(set) var capturedPeers: Set<String> = []
   private(set) var acknowledgedEvents: [String] = []
 
   func captureAndQueueWindow(
@@ -1566,6 +1628,7 @@ private final class StopNoticeRuntime: WindowReportSubmissionRuntimeProtocol {
     reporterRpid: String?, participantCommitment: Data?, eventSigningPublicKey: Data?
   ) {
     captures += 1
+    capturedPeers = peerRpids
     let callback = onNextCapture
     onNextCapture = nil
     callback?(self)
@@ -1621,6 +1684,17 @@ private final class StopNoticeBoundaryFixture {
   let clock = Clock()
   let registry = FakeEventJoinRegistry()
   let relay = RecordingParticipantRelayControl()
+
+  func enqueueDetection(at second: Int64, device: Int) {
+    sensing.enqueueRadioDetection { sensing in
+      let enin = Int(second / 300)
+      sensing.receiveRadioDetection(
+        enin: enin, rpid: DetectionFixture.rotatingRpid(device: device, enin: enin),
+        detectedDisplayId: DetectionFixture.displayId(device: device),
+        reporterRpid: "reporter", rssi: -60, observedAt: Date(timeIntervalSince1970: Double(second))
+      )
+    }
+  }
 
   func detect(at second: Int64, device: Int) {
     let enin = Int(second / 300)

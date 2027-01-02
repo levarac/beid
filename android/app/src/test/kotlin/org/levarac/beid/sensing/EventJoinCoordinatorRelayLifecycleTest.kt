@@ -66,8 +66,11 @@ class EventJoinCoordinatorRelayLifecycleTest {
         val coordinator = coordinator(engine, registry)
         joinPromotedVectorEvent(coordinator, engine, registry)
 
+        assertEquals(VECTOR_EVENT_ID_HEX, coordinator.publishedRelayGateJoinedEventIdHexForTesting)
+
         coordinator.leaveEvent()
 
+        assertNull(coordinator.publishedRelayGateJoinedEventIdHexForTesting)
         assertNull(engine.configuredRelayVerifier)
     }
 
@@ -117,7 +120,7 @@ class EventJoinCoordinatorRelayLifecycleTest {
 
         assertEquals(
             VECTOR_EVENT_ID_HEX,
-            coordinator.relayGateJoinedEventIdHexForTesting,
+            coordinator.publishedRelayGateJoinedEventIdHexForTesting,
             "the gate must be open before a reset can close it",
         )
         assertTrue(
@@ -140,7 +143,7 @@ class EventJoinCoordinatorRelayLifecycleTest {
             state = ParticipantRelayGateState(
                 candidates = coordinator.nearbyEventCandidates.value,
                 verifiedDefinitionsByHash = emptyMap(),
-                joinedEventIdHex = coordinator.relayGateJoinedEventIdHexForTesting,
+                joinedEventIdHex = coordinator.publishedRelayGateJoinedEventIdHexForTesting,
             ),
             signedEnvelopeHex = VECTOR_ENVELOPE.toHex(),
             eventCodeHashHex = VECTOR_EVENT_CODE_HASH,

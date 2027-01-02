@@ -132,6 +132,10 @@ def scan_failures(root: Path) -> list[str]:
 
     if not SCAN_CALL.search(body):
         failures.append(f"{SCAN_SOURCE}: no `scanForPeripherals(` call -- does observe still scan?")
+    for call in SCAN_CALL.finditer(body):
+        if not re.match(r"\s*withServices:\s*\[\s*Self\.discoveryServiceUUID\s*\]\s*[,)]",
+                        body[call.end():]):
+            failures.append(f"{SCAN_SOURCE}: expected withServices: [Self.discoveryServiceUUID]")
     if SCAN_SERVICES_NIL.search(body):
         failures.append(
             f"{SCAN_SOURCE}: `withServices: nil` scans for everything and therefore misses "

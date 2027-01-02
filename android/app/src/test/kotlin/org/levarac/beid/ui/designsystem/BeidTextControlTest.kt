@@ -56,7 +56,7 @@ class BeidTextControlTest {
             BeidAppTheme {
                 BeidTextControl(
                     text = "How it works",
-                    glyph = BeidTextControlGlyph.trailing("→", announcing = "How it works"),
+                    glyph = BeidTextControlGlyph.trailing("→", announcing = "Open instructions"),
                     onClick = { taps++ },
                     modifier = Modifier.testTag("control"),
                 )
@@ -64,7 +64,7 @@ class BeidTextControlTest {
         }
 
         composeTestRule.onNodeWithTag("control")
-            .assertContentDescriptionEquals("How it works")
+            .assertContentDescriptionEquals("Open instructions")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)

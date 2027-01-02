@@ -128,7 +128,7 @@ struct ReportEvidenceSection: View {
       evidenceRow("INCLUDED IN PUBLISHED DATA", value: String(localized: "NOT YET AVAILABLE"))
       if showsDisclosure {
         NavigationLink { WhatWeSendView() } label: {
-          BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
+          BeidTextControlLabel("What we send", glyph: .trailing("→", announcing: "What we send"))
         }
         .buttonStyle(.plain)
       }
@@ -238,7 +238,7 @@ struct ReportDetailView: View {
           WhatWeSendView()
             .toolbar(.visible, for: .navigationBar)
         } label: {
-          BeidTextControlLabel("WHAT WE SEND", glyph: .trailing("→", announcing: "What we send"))
+          BeidTextControlLabel("What we send", glyph: .trailing("→", announcing: "What we send"))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("report-detail.whatWeSend")
@@ -308,12 +308,14 @@ struct ReportDetailView: View {
   }
 
   private func sessionProofRow(_ session: LinkedSession) -> some View {
-    NavigationLink {
+    let sigilInput = sensing.sigilInput(forProofId: session.proof.id)
+    let hasArtwork = sigilInput != nil || proofStore.firstRings(for: session.proof.id) != nil
+    return NavigationLink {
       ItemDetailView(proof: session.proof)
     } label: {
       HStack(spacing: DS.Space.m) {
         RecordSigilSlot(
-          input: sensing.sigilInput(forProofId: session.proof.id),
+          input: sigilInput,
           placement: .reportDetailRow,
           isDeviceRecord: true
         )
@@ -336,6 +338,7 @@ struct ReportDetailView: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(sessionProofAccessibilityLabel(session))
+    .modifier(OptionalAccessibilityValue(value: hasArtwork ? nil : Text(verbatim: RecordSigilSlot.noArtwork)))
     .accessibilityIdentifier("report-detail.session-proof")
   }
 

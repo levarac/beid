@@ -2,8 +2,12 @@ package org.levarac.beid.sensing
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.UUID
 import kotlin.math.roundToLong
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import org.levarac.beid.persistence.ClosedUnsignedWindowStore
 import org.levarac.beid.persistence.DurableFiles
 import org.levarac.beid.persistence.ReportProofLinkStore
@@ -11,6 +15,7 @@ import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.persistence.SubmissionRecordStore
 import org.levarac.beid.persistence.UnsentWindowLedgerStore
 import org.levarac.beid.persistence.WindowObservationDraftStore
+import org.levarac.beid.persistence.WindowSaveStore
 import org.levarac.beid.persistence.SessionCheckpointStore
 import org.levarac.beid.persistence.StoreWriteSerialization
 import org.levarac.beid.persistence.DirectStoreWrites
@@ -46,6 +51,7 @@ import org.levarac.beid.shared.report.retryNotBeforeEpochMilliseconds as sharedR
 import org.levarac.beid.shared.report.resumeUnsentWindowSubmissionAfterRestore
 import org.levarac.beid.shared.report.windowCloseWaitMillis
 import org.levarac.beid.shared.report.windowDefinitionDecision
+import org.levarac.beid.shared.report.sendingChoiceWhenReportWaits
 import org.levarac.beid.shared.report.windowObservedAtEpochSeconds
 import org.levarac.parallax.observation.InvalidObservationSignatureException
 import org.levarac.parallax.observation.ObservationPreparationResult
@@ -152,13 +158,68 @@ internal class WindowObservationRuntime internal constructor(
     private val contextState: WindowObservationContextState,
     val reportSending: ReportSending,
 ) {
+    // Reused across Activity owners. No join or new draft can overtake
+    // relaunch recovery or a previous session's close.
+    val transitions = SessionWorkQueue()
+
+    @Volatile private var recoveryFinished = false
+    @Volatile private var resumeOnForeground = false
+    private var deferred: Job? = null
+    private var recoveryDispatcher: CoroutineDispatcher = Dispatchers.IO
+
+    fun startRecovery(dispatcher: CoroutineDispatcher) {
+        if (recoveryFinished || deferred != null) return
+        recoveryDispatcher = dispatcher
+        deferred = transitions.submit(dispatcher) {
+            try {
+                recoverAfterRelaunch()
+            } catch (error: Exception) {
+                logWindowRecoveryFailure(error)
+            }
+        }
+    }
+
+    // Storage can open partway through a recording. Queue its first detections
+    // behind recovery and ahead of any Stop, even across Activity replacement.
+    fun afterRecovery(action: () -> Unit) {
+        if (deferred?.isCompleted == false) {
+            deferred = transitions.submit(recoveryDispatcher) { action() }
+        } else {
+            action()
+        }
+    }
+
     fun updateContext(context: WindowObservationContext?) {
         contextState.value = context
     }
 
+    // Only the transition queue touches this. Even a rejoin of the same
+    // event must not append to a window that failed to close.
+    private var pendingClose: (() -> Boolean)? = null
+
+    /** Capture the question policy before Idle ends this session's refusal.
+     * Never restore an old choice or grant permission from a snapshot. */
+    fun prepareClose(): () -> Unit {
+        val time = accumulator.takeCloseTime()
+        val mayAsk = sendingChoiceWhenReportWaits(reportSending.choice.value).isAsking
+        return {
+            pendingClose = { accumulator.close(time) { submissionDrain.start(mayAsk) } }
+            finishPendingClose()
+            Unit
+        }
+    }
+
+    private fun finishPendingClose(): Boolean {
+        if (pendingClose?.invoke() == false) return false
+        pendingClose = null
+        return true
+    }
+
     /** Called once per join. A window this closes still belongs to the session before it. */
-    fun beginEvent(eventCode: String): Boolean =
-        accumulator.beginEvent(eventCode).also { accumulator.beginWarningSession() }
+    fun beginEvent(eventCode: String): Boolean {
+        if (!finishPendingClose()) return false
+        return accumulator.beginEvent(eventCode).also { accumulator.beginWarningSession() }
+    }
 
     /**
      * Runs the relaunch recovery this runtime's storage is owed. Callers must
@@ -174,13 +235,27 @@ internal class WindowObservationRuntime internal constructor(
      * anything left to find when that did not already happen.
      */
     fun recoverAfterRelaunch() {
-        accumulator.recoverAfterRelaunch()
-        submissionDrain.resumeAfterRestore()
+        try {
+            accumulator.recoverAfterRelaunch()
+            submissionDrain.resumeAfterRestore()
+        } catch (error: IOException) {
+            // A failed draft read can leave a durable in-flight report without
+            // a callback. A normal drain waits for that callback indefinitely.
+            resumeOnForeground = true
+            throw error
+        } finally {
+            recoveryFinished = true
+        }
     }
 
     /** The "on foreground resume" occasion; see [WindowObservationSubmissionDrain.start]. */
     fun drainPendingSubmissions() {
-        submissionDrain.start()
+        if (resumeOnForeground) {
+            resumeOnForeground = false
+            submissionDrain.resumeAfterRestore()
+        } else {
+            submissionDrain.start()
+        }
     }
 }
 
@@ -272,13 +347,13 @@ internal class WindowObservationRuntimeOwner(
             askForDefinitions = { definitionRequests?.ask() },
             sending = reportSending,
         )
-        reportSending.onAllowed = { drain.start() }
         return WindowObservationRuntime(
             accumulator = accumulator,
             submissionDrain = drain,
             contextState = contextState,
             reportSending = reportSending,
         ).also { runtime ->
+            reportSending.onAllowed = { runtime.afterRecovery { drain.start() } }
             activeFilesPath = filesPath
             activeRuntime = runtime
         }
@@ -390,7 +465,7 @@ internal class WindowObservationAccumulator(
     private var draftStored = false
 
     /** The timer of the window being collected; `null` once it has run or the window is cleared. */
-    private var closingTimer: ClosingTimer? = null
+    @Volatile private var closingTimer: ClosingTimer? = null
 
     /** What became of the last submission, while the ledger could not store it. See [applySubmissionResult]. */
     private var unsavedSubmissionResult: ((UnsentWindowLedger) -> UnsentWindowLedgerTransition)? = null
@@ -398,6 +473,13 @@ internal class WindowObservationAccumulator(
     /** The last [beginNextSubmissionAttempt] had a report to start and could not store that in the ledger. */
     private var submissionStartUnsaved = false
     private val writeWarnings = RecordWriteWarnings()
+    internal val windowSaves = WindowSaveStore(
+        WindowSaveStore.defaultDirectory(requireNotNull(observationDirectory.parentFile)),
+    )
+
+    private fun recordSave(windowId: UUID, saved: Boolean) {
+        recordingProofId?.let { windowSaves.record(it, windowId, saved) }
+    }
 
     /**
      * Reads storage left by a previous process and reconciles it. **Call this
@@ -419,12 +501,14 @@ internal class WindowObservationAccumulator(
         // before its evidence exists, which is precisely the loss beid#372 is
         // about.
         restoreDurableDraftEvidence()
-        removeClosedWindowsWithArtifact()
+        val saved = removeClosedWindowsWithArtifact()
         try {
-            reconcileDurableArtifactsAfterRelaunch()
+            reconcileDurableArtifactsAfterRelaunch(saved)
         } catch (error: LedgerFullException) {
             // Keep the last durable snapshot and every signed file for a later launch.
             writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, error)
+        } finally {
+            windowSaves.recover(saved, onLaunch = true)
         }
     }
 
@@ -510,7 +594,10 @@ internal class WindowObservationAccumulator(
         val scheduler = windowCloseScheduler ?: return
         val timer = ClosingTimer(windowEndEpochMillis, completedAtEpochMillis)
         closingTimer = timer
-        timer.cancel = scheduler.schedule(waitMillis(timer)) { onClosingTimer(timer) }
+        timer.cancel = scheduler.schedule(waitMillis(timer)) {
+            // A stale main-thread callback must not wait for the signer.
+            if (closingTimer === timer) onClosingTimer(timer)
+        }
     }
 
     private fun waitMillis(timer: ClosingTimer): Long =
@@ -518,6 +605,12 @@ internal class WindowObservationAccumulator(
 
     /** The clock counts whole milliseconds. Rounding gives back exactly the one it was read at. */
     private fun nowEpochMillis(): Long = (nowEpochSeconds() * 1_000.0).roundToLong()
+
+    /** Called by the detection thread before handing this session to the close worker. */
+    internal fun takeCloseTime(): Long {
+        cancelClosingTimer()
+        return windowObservedAtEpochSeconds(nowEpochSeconds())
+    }
 
     private fun cancelClosingTimer() {
         closingTimer?.cancel?.invoke()
@@ -551,9 +644,9 @@ internal class WindowObservationAccumulator(
      * this. A window also closes at the next ENIN and by [onClosingTimer].
      */
     @Synchronized
-    fun close(): Boolean {
+    fun close(observedAtEpochSeconds: Long? = null, onClosed: () -> Unit = onWindowClosed): Boolean {
         openCurrentWindowIfEligible()
-        return closeCurrentWindow()
+        return closeCurrentWindow(observedAtEpochSeconds, onClosed).also { windowSaves.retryWrites() }
     }
 
     /**
@@ -563,11 +656,16 @@ internal class WindowObservationAccumulator(
      * launch closes its row. The draft is kept until the next window writes
      * its own; without draft and observation, the next launch drops the row.
      */
-    private inline fun writeForCurrentWindow(kind: RecordWriteKind, write: () -> Unit): Boolean = try {
+    private inline fun writeForCurrentWindow(
+        kind: RecordWriteKind,
+        lostOnFailure: UUID? = openedWindowId,
+        write: () -> Unit,
+    ): Boolean = try {
         write()
         true
     } catch (error: IOException) {
         writeWarnings.warn(kind, error)
+        lostOnFailure?.let { recordSave(it, saved = false) }
         giveUpCurrentWindow()
         false
     }
@@ -615,11 +713,12 @@ internal class WindowObservationAccumulator(
         // Keep the draft, submission metadata and signed file even when a row
         // cannot fit. Relaunch reconciliation already handles signed files
         // without a row. Never signal a durable close for such a file.
+        recordingProofId?.let { windowSaves.begin(it, id) }
         val opening = openUnsentWindow(ledger, id.toString().lowercase())
         openedWithoutLedgerRow = opening.errorCode == LEDGER_FULL
         if (openedWithoutLedgerRow) {
             writeWarnings.warn(RecordWriteKind.WINDOW_LEDGER, LedgerFullException())
-        } else if (!writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) { apply(opening) }) {
+        } else if (!writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER, lostOnFailure = id) { apply(opening) }) {
             return false
         }
         openedWindowId = id
@@ -718,7 +817,7 @@ internal class WindowObservationAccumulator(
         false
     }
 
-    private fun closeCurrentWindow(): Boolean {
+    private fun closeCurrentWindow(closeTime: Long? = null, onClosed: () -> Unit = onWindowClosed): Boolean {
         val id = openedWindowId
         val closingEnin = enin
         if (id == null || closingEnin == null) {
@@ -740,7 +839,7 @@ internal class WindowObservationAccumulator(
         }
         // Read once. The window closed at this time, whenever it is signed,
         // and this time decides which definition signs it (beid#1150).
-        val observedAt = windowObservedAtEpochSeconds(nowEpochSeconds())
+        val observedAt = closeTime ?: windowObservedAtEpochSeconds(nowEpochSeconds())
         val definition = knownDefinition(closingContext.eventIdHex, observedAt, closingContext.eventDefinitionDigestHex)
         val prepared = preparedObservation(
             id = id,
@@ -753,12 +852,12 @@ internal class WindowObservationAccumulator(
             if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=failure_not_preparable")
             return false
         }
-        if (definition == null) return keepClosedWindowUnsigned(observedAt)
+        if (definition == null) return keepClosedWindowUnsigned(observedAt, onClosed)
         if (definition.digestHex != closingContext.eventDefinitionDigestHex &&
             !recordDefinitionForSigning(id.toString().lowercase(), closingContext.eventIdHex, definition)
         ) {
             // Signed now, it would be sent with the settings of another definition.
-            return keepClosedWindowUnsigned(observedAt)
+            return keepClosedWindowUnsigned(observedAt, onClosed)
         }
         // Barnard declares no exception type for a key it cannot use, so this
         // catch is wide in type and holds nothing but that call (beid#1115).
@@ -768,7 +867,7 @@ internal class WindowObservationAccumulator(
                 prepared.signatureStructure.toByteArray(),
             )
         } catch (_: Exception) {
-            return keepClosedWindowUnsigned(observedAt)
+            return keepClosedWindowUnsigned(observedAt, onClosed)
         }
         // Shared's own type for a signature that does not verify, which is
         // also what a key that changed since the opening leads to. Anything
@@ -776,6 +875,7 @@ internal class WindowObservationAccumulator(
         val signed = try {
             prepared.signWithCompactSignatureHex(signature.r.toHex(), signature.s.toHex())
         } catch (_: InvalidObservationSignatureException) {
+            recordSave(id, saved = false)
             return giveUpUnsignedWindow()
         }
         val stored = storeSignedObservation(signed)
@@ -792,9 +892,11 @@ internal class WindowObservationAccumulator(
         // nothing, because `restoreDurableDraftEvidence` already discards a
         // draft whose window has a durable artifact rather than signing it
         // again.
-        val rowClosed = observationStored && !openedWithoutLedgerRow && writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER) {
-            apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
-        }
+        if (observationStored) recordSave(id, saved = true)
+        val rowClosed = observationStored && !openedWithoutLedgerRow &&
+            writeForCurrentWindow(RecordWriteKind.WINDOW_LEDGER, lostOnFailure = null) {
+                apply(closeUnsentWindow(ledger, id.toString().lowercase(), digest))
+            }
         clearCurrentWindow()
         if (!rowClosed) return true
         // beid#525's "after a window's durable close" drain trigger. Safe to
@@ -804,7 +906,7 @@ internal class WindowObservationAccumulator(
         // this same accumulator. Only the synchronous, already-local
         // ledger-touching part runs on this thread; `SubmissionClient`
         // dispatches the actual HTTP call onto its own coroutine scope.
-        onWindowClosed()
+        onClosed()
         if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=signed_saved")
         return true
     }
@@ -815,7 +917,7 @@ internal class WindowObservationAccumulator(
      * sent nor counted as waiting. If the window cannot be stored, it is
      * given up as after any other failed write.
      */
-    private fun keepClosedWindowUnsigned(observedAtEpochSeconds: Long): Boolean {
+    private fun keepClosedWindowUnsigned(observedAtEpochSeconds: Long, onClosed: () -> Unit): Boolean {
         val kept = writeForCurrentWindow(RecordWriteKind.CLOSED_WINDOW) {
             closedWindowStore.persist(
                 checkNotNull(currentDraft()?.let { createClosedUnsignedWindow(it, observedAtEpochSeconds) }) {
@@ -824,10 +926,11 @@ internal class WindowObservationAccumulator(
             )
         }
         // The draft goes only after the closed window is on the disk.
+        if (kept) openedWindowId?.let { recordSave(it, saved = true) }
         val missingRow = openedWithoutLedgerRow
         clearCurrentWindow()
         if (kept) {
-            if (missingRow) onDefinitionNeeded() else onWindowClosed()
+            if (missingRow) onDefinitionNeeded() else onClosed()
         }
         if (BuildConfig.DEBUG) logRuntimeDiagnostic("window_close outcome=closed_unsigned stored=$kept")
         return true
@@ -899,10 +1002,15 @@ internal class WindowObservationAccumulator(
         return digest
     }
 
+    private fun readableClosedWindows(): List<ClosedUnsignedWindow> =
+        closedWindowStore.loadAll { error ->
+            logRuntimeDiagnostic("closed_window outcome=read_deferred type=${error.javaClass.simpleName}")
+        }
+
     /** The closed windows that can still be signed, the one that closed first at the front. */
     @Synchronized
     internal fun closedUnsignedWindowIds(): List<String> =
-        closedWindowStore.loadAll().filter { it.finalReason == null }.map { it.draft.windowId }
+        readableClosedWindows().filter { it.finalReason == null }.map { it.draft.windowId }
 
     /**
      * Signs one stored window if a known definition covers its closing time.
@@ -979,6 +1087,7 @@ internal class WindowObservationAccumulator(
     }
 
     private fun finishClosedWindow(windowId: String, digest: String): ClosedWindowStep {
+        windowSaves.recover(setOf(windowId))
         val closed = closeUnsentWindow(ledger, windowId, digest)
         if (closed.errorCode == "unknown_window_id") {
             // A start of the app in between has dropped the open row, because
@@ -1218,8 +1327,8 @@ internal class WindowObservationAccumulator(
 
     /** The earliest time a waiting report can start, or `null` while a report is in flight or none waits. */
     @Synchronized
-    internal fun retryNotBeforeEpochMilliseconds(): Long? =
-        sharedRetryNotBeforeEpochMilliseconds(ledger, operatorInput())
+    internal fun retryNotBeforeEpochMilliseconds(nowEpochMilliseconds: Long = nowEpochMillis()): Long? =
+        sharedRetryNotBeforeEpochMilliseconds(ledger, operatorInput(), nowEpochMilliseconds)
 
     /**
      * Puts [submissionKey] back when an older report of its operator waits;
@@ -1240,12 +1349,12 @@ internal class WindowObservationAccumulator(
         nowEpochMilliseconds: Long,
     ): Boolean {
         val operators = operatorInput()
-        if (!hasOlderWaitingReport(ledger, submissionKey, operators)) return false
+        if (!hasOlderWaitingReport(ledger, submissionKey, operators, nowEpochMilliseconds)) return false
         applySubmissionResult {
             if (mayHaveBeenSent) {
                 markUnsentWindowSubmissionRetryable(it, submissionKey, nowEpochMilliseconds)
             } else {
-                putBackUnsentWindowSubmission(it, submissionKey, operators)
+                putBackUnsentWindowSubmission(it, submissionKey, operators, nowEpochMilliseconds)
             }
         }
         return true
@@ -1272,8 +1381,11 @@ internal class WindowObservationAccumulator(
     internal fun hasEarlierReports(): Boolean =
         hasHeldUnsentWindows(ledger, submissionOperatorInput(submissionRecordStore.records, holdsEarlierWindows = true))
 
+    // A local read failure says nothing about the availability of the operator.
+    private val unreadableWindows = mutableSetOf<String>()
+
     private fun operatorInput() =
-        submissionOperatorInput(submissionRecordStore.records, holdsEarlierWindows = !mayStartEarlierWindows())
+        submissionOperatorInput(submissionRecordStore.records, !mayStartEarlierWindows(), unreadableWindows)
 
     /** Whether the ledger could not take the last result or the start of the next report, so that a later try is needed. */
     @Synchronized
@@ -1313,8 +1425,14 @@ internal class WindowObservationAccumulator(
     /** Loads the exact durable bytes an already-selected submission must send — never re-signed, never re-derived. */
     internal fun loadStoredObservationBytes(windowId: String, expectedDigestHex: String): ByteArray? {
         val file = observationDirectory.resolve("$windowId--$expectedDigestHex.cose")
-        if (!file.exists()) return null
-        return file.readBytes()
+        val bytes = try {
+            if (file.exists()) file.readBytes() else null
+        } catch (error: IOException) {
+            synchronized(this) { unreadableWindows.add(windowId) }
+            throw error
+        }
+        synchronized(this) { unreadableWindows.remove(windowId) }
+        return bytes
     }
 
     private fun persistObservation(windowIdHex: String, digest: String, bytes: ByteArray) = artifactSerialization.serialized {
@@ -1405,6 +1523,7 @@ internal class WindowObservationAccumulator(
      */
     private fun restoreDurableDraftEvidence() {
         val draft = draftStore.load() ?: return
+        if (draft.windowId == openedWindowId?.toString()) return
         // Runs before either exit below, not duplicated at each one: a
         // durable draft with no `SubmissionRecord` at all (not merely an
         // unresolved one) is possible at more than one point in this
@@ -1500,13 +1619,19 @@ internal class WindowObservationAccumulator(
         return WindowDefinition(digestHex, validFrom..validUntil, configuration = null)
     }
 
+    // Only a missing directory proves that no previous write reached disk.
+    private fun observationFiles(): Array<File> = observationDirectory.listFiles() ?: run {
+        if (Files.notExists(observationDirectory.toPath())) emptyArray()
+        else throw IOException("Unable to list stored observations")
+    }
+
     /**
      * Writes the folder before it answers with a digest. The save of that file
      * may have failed or been interrupted after its rename, and the callers
      * delete the other copy of the window.
      */
     private fun durableArtifactDigestFor(windowId: String): String? =
-        observationDirectory.listFiles().orEmpty()
+        observationFiles()
             .firstOrNull { it.isFile && it.name.startsWith("$windowId--") && it.extension == "cose" }
             ?.also { DurableFiles.syncDirectory(observationDirectory) }
             ?.name?.removePrefix("$windowId--")?.removeSuffix(".cose")
@@ -1516,16 +1641,23 @@ internal class WindowObservationAccumulator(
      * removing it. The observation is what counts now; its row is closed by
      * the reconcile pass that follows.
      */
-    private fun removeClosedWindowsWithArtifact() {
-        closedWindowStore.loadAll()
-            .filter { durableArtifactDigestFor(it.draft.windowId) != null }
+    private fun removeClosedWindowsWithArtifact(): MutableSet<String> {
+        val closed = try {
+            readableClosedWindows()
+        } catch (error: IOException) {
+            logRuntimeDiagnostic("closed_window outcome=cleanup_deferred type=${error.javaClass.simpleName}")
+            return mutableSetOf()
+        }
+        closed.filter { durableArtifactDigestFor(it.draft.windowId) != null }
             .forEach { removeFinishedWindow(it.draft.windowId) }
+        return closed.mapTo(mutableSetOf()) { it.draft.windowId }
     }
 
-    private fun reconcileDurableArtifactsAfterRelaunch() {
+    private fun reconcileDurableArtifactsAfterRelaunch(saved: MutableSet<String>) {
         val recoveryInput = createUnsentWindowObservationRecoveryInput()
+        recoveryInput.liveWindowId = openedWindowId?.toString()
         var previousWindowId: String? = null
-        observationDirectory.listFiles().orEmpty()
+        observationFiles()
             .filter { it.isFile && it.extension == "cose" }
             .sortedBy { it.name }
             .forEach { artifact ->
@@ -1537,6 +1669,7 @@ internal class WindowObservationAccumulator(
                 check(restored.observationDigest.toByteArray().toHex() == expectedDigest) {
                     "Durable observation digest mismatch: ${artifact.name}"
                 }
+                saved.add(windowId)
                 if (!addPersistedUnsentWindowObservationForRecovery(recoveryInput, windowId, expectedDigest)) {
                     // Names are validated and sorted by UUID. A rejected new UUID
                     // means the recovery input itself is full. Never reconcile a prefix.

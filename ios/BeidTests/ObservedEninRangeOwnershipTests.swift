@@ -37,7 +37,10 @@ final class ObservedEninRangeOwnershipTests: XCTestCase {
   }
 
   func testCoordinatorHoldsTheSharedRangeAndSignsItsEnds() throws {
-    let coordinator = makeIsolatedSensingCoordinator(for: self)
+    let cryptography = DeterministicSensingCryptography()
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, sensingCryptography: cryptography, eventJoinControl: RecordingEventJoinControl()
+    )
     coordinator.useDemoEventMode = false
     coordinator.startSensing(eventCode: "TEST-OBSERVED-RANGE")
     for enin in [7, 9, 6, 8] {
@@ -54,5 +57,10 @@ final class ObservedEninRangeOwnershipTests: XCTestCase {
 
     let record = try XCTUnwrap(coordinator.stopSensing())
     XCTAssertEqual([record.eninStart, record.eninEnd], [6, 9])
+    let signedRanges = cryptography.calls.compactMap { call -> [UInt64]? in
+      guard case let .signSelfProof(_, _, start, end) = call else { return nil }
+      return [start, end]
+    }
+    XCTAssertEqual(signedRanges, [[6, 9]])
   }
 }

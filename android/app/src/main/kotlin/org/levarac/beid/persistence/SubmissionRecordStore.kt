@@ -1,6 +1,7 @@
 package org.levarac.beid.persistence
 
 import java.io.File
+import java.io.IOException
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -32,6 +33,12 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
         fromJson = ::fromJson,
         readOnly = readOnly,
     )
+
+    init {
+        // A suspended writer silently drops new rows. Let the foreground retry
+        // opening storage before the process owner caches it or consumes a draft.
+        if (!readOnly && store.isPersistenceSuspended) throw IOException("Unable to open submission records for writing")
+    }
 
     val records: List<SubmissionRecord> get() = store.records
 
@@ -65,27 +72,35 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
         return recordFor(record.windowId) == updated
     }
 
-    /**
-     * Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance.
-     * The send time is part of the same write. `null`, when it is not known, keeps a time that is
-     * already stored: a lookup after a restart can find the receipt of a POST whose time is known.
-     */
-    fun recordAcceptance(windowId: String, acceptanceReceiptHex: String, sentAtEpochMilliseconds: Long?): Boolean =
-        store.updateRecord(
-            predicate = { it.windowId == windowId },
-            transform = {
-                it.copy(
-                    acceptanceReceiptHex = acceptanceReceiptHex,
-                    sentAtEpochMilliseconds = sentAtEpochMilliseconds ?: it.sentAtEpochMilliseconds,
-                )
-            },
-        )
+    /** Persists an accepted receipt's exact bytes before the ledger is ever told about the acceptance. */
+    fun recordAcceptance(
+        windowId: String,
+        acceptanceReceiptHex: String,
+        sentAtEpochMilliseconds: Long?,
+    ): Boolean = store.updateRecord(
+        predicate = { it.windowId == windowId },
+        transform = { record ->
+            // A crash after this write but before ledger acknowledgement can cause
+            // a lookup to return the same receipt. Keep its original send time.
+            record.copy(
+                acceptanceReceiptHex = acceptanceReceiptHex,
+                sentAtEpochMilliseconds = sentAtEpochMilliseconds
+                    ?: record.sentAtEpochMilliseconds.takeIf { record.acceptanceReceiptHex == acceptanceReceiptHex },
+            )
+        },
+    )
 
     /** Binds the exact ledger observation reference to the existing window record. */
     fun recordObservationDigest(windowId: String, observationDigestHex: String): Boolean =
         store.updateRecord(
             predicate = { it.windowId == windowId },
             transform = { it.copy(observationDigestHex = observationDigestHex) },
+        )
+
+    fun recordRetryAfter(windowId: String, deadline: Long): Boolean =
+        store.updateRecord(
+            predicate = { it.windowId == windowId },
+            transform = { it.copy(retryAfterEpochMilliseconds = deadline) },
         )
 
     /** Records why automatic submission stopped for [windowId] — diagnosis only, never a merge gate for retry. */
@@ -145,7 +160,8 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             put("acceptanceReceiptHex", record.acceptanceReceiptHex)
             put("terminalErrorCode", record.terminalErrorCode)
             put("observationDigestHex", record.observationDigestHex)
-            put("sentAtEpochMilliseconds", record.sentAtEpochMilliseconds)
+            record.sentAtEpochMilliseconds?.let { put("sentAtEpochMilliseconds", it) }
+            record.retryAfterEpochMilliseconds?.let { put("retryAfterEpochMilliseconds", it) }
             put("openedByAskingBuild", record.openedByAskingBuild)
         }
 
@@ -163,6 +179,7 @@ internal class SubmissionRecordStore(file: File, readOnly: Boolean = false) {
             terminalErrorCode = json.stringOrNull("terminalErrorCode"),
             observationDigestHex = json.stringOrNull("observationDigestHex"),
             sentAtEpochMilliseconds = json.longOrNull("sentAtEpochMilliseconds"),
+            retryAfterEpochMilliseconds = json.longOrNull("retryAfterEpochMilliseconds"),
             openedByAskingBuild = json["openedByAskingBuild"]?.jsonPrimitive?.boolean ?: false,
         )
 

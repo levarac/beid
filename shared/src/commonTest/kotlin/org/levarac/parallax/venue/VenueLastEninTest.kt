@@ -91,12 +91,18 @@ class VenueLastEninTest {
     }
 
     @Test
-    fun withoutAScheduleTheAnswersStayAsTheyWere() {
-        val identity = venueLeaseIdentityForWindow(EVENT_START, 1_800_003_299)
+    fun aRefusalInTheLastCompleteEninDependsOnTheEventEnd() {
+        val longer = assertNotNull(
+            verifyVenueBundleSchedule(
+                listOf(VenueVerifiedScheduling(5_999_990, 6_000_011, 6_000_011, 300, 5_999_990)),
+                EVENT_START, 1_800_003_599,
+            ).schedule,
+        )
         for (clock in listOf(1_800_003_000L, 1_800_003_299L)) {
-            assertBlocked("envelopeRejected", evaluateVenueCurrentLease(identity, listOf(null), clock), "at $clock")
+            assertBlocked("envelopeRejected", evaluate(1_800_003_599, clock, schedule = longer), "at $clock")
+            assertBlocked("noCurrentEnvelope", evaluate(1_800_003_299, clock), "at $clock")
         }
-        assertBlocked("expired", evaluateVenueCurrentLease(identity, listOf(null), 1_800_003_300))
+        assertBlocked("expired", evaluate(1_800_003_299, 1_800_003_300))
     }
 
     private fun assertBlocked(code: String, decision: VenueCurrentLeaseDecision, message: String? = null) {

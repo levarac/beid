@@ -125,24 +125,32 @@ private func tokens(inPresenceText text: String) -> [String] {
 }
 
 private struct PresenceSubmissionCapture {
+  let id: UUID
   let eventCode: String
+  let eventIdHex: String?
   let enin: Int
   let peerRpids: Set<String>
   let reporterRpid: String?
   let participantCommitment: Data?
+  let eventSigningPublicKey: Data?
 
   var searchableText: String {
     [
+      "id=\(id.uuidString)",
       "eventCode=\(eventCode)",
+      "eventIdHex=\(eventIdHex ?? "-")",
       "enin=\(enin)",
       "peerRpids=\(peerRpids.sorted().joined(separator: ","))",
       "reporterRpid=\(reporterRpid ?? "-")",
+      "eventSigningPublicKey=\(eventSigningPublicKey.map { $0.map { String(format: "%02x", $0) }.joined() } ?? "-")",
       "participantCommitment=\(participantCommitment.map { $0.map { String(format: "%02x", $0) }.joined() } ?? "-")"
     ].joined(separator: "\n")
   }
 
   var searchableBytes: Data {
     var data = Data(searchableText.utf8)
+    if let eventSigningPublicKey { data.append(eventSigningPublicKey) }
+    withUnsafeBytes(of: id.uuid) { data.append(contentsOf: $0) }
     if let participantCommitment { data.append(participantCommitment) }
     return data
   }
@@ -164,11 +172,14 @@ private final class PresenceContainmentSubmissionSpy: WindowReportSubmissionRunt
   ) {
     captures.append(
       PresenceSubmissionCapture(
+        id: id,
         eventCode: eventCode,
+        eventIdHex: eventIdHex,
         enin: enin,
         peerRpids: peerRpids,
         reporterRpid: reporterRpid,
-        participantCommitment: participantCommitment
+        participantCommitment: participantCommitment,
+        eventSigningPublicKey: eventSigningPublicKey
       )
     )
   }
@@ -299,7 +310,7 @@ final class SigilPresenceNeverLeavesDeviceTests: XCTestCase {
     var sortedRpidsByEnin: [Int: [String]] = [:]
     let unidentifiedRpid = "rpid-unidentified-\(Self.firstEnin)"
 
-    coordinator.startSensing(eventCode: Self.eventCode)
+    coordinator.startSensing(eventCode: Self.eventCode, eventIdHex: String(repeating: "ab", count: 32))
     for enin in enins {
       var rpids: [String] = []
       for device in 0..<deviceCount {
@@ -563,7 +574,9 @@ final class SigilPresenceNeverLeavesDeviceTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(session.submissionCaptures.count, 1)
     XCTAssertFalse(session.presenceTokens.isEmpty)
     for (index, capture) in session.submissionCaptures.enumerated() {
+      XCTAssertEqual(capture.eventSigningPublicKey, Data([0x02] + [UInt8](repeating: 0x33, count: 32)))
       XCTAssertEqual(capture.eventCode, session.eventCode)
+      XCTAssertEqual(capture.eventIdHex, String(repeating: "ab", count: 32))
       XCTAssertEqual(capture.peerRpids.sorted(), try XCTUnwrap(session.sortedRpidsByEnin[capture.enin]),
                      "capture \(index) does not carry the peers this fixture fed")
       assertNoProbe(in: capture.searchableText, artifact: "submission capture \(index)", session: session)

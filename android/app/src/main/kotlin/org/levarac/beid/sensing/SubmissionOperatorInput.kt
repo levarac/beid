@@ -1,5 +1,6 @@
 package org.levarac.beid.sensing
 
+import java.net.InetAddress
 import java.net.URI
 import org.levarac.beid.persistence.SubmissionRecord
 import org.levarac.beid.shared.report.UnsentWindowOperatorInput
@@ -44,6 +45,7 @@ import org.levarac.beid.shared.report.holdUnsentWindowsByDefault
 internal fun submissionOperatorInput(
     records: List<SubmissionRecord>,
     holdsEarlierWindows: Boolean,
+    unreadableWindows: Set<String> = emptySet(),
 ): UnsentWindowOperatorInput {
     val unfinished = records.filter { it.acceptanceReceiptHex == null && it.terminalErrorCode == null }
     val definitionsToLookUp = unfinished.filter { it.submissionEndpoint == null }.map { it.definition }.toSet()
@@ -59,7 +61,8 @@ internal fun submissionOperatorInput(
     unfinished.forEach { record ->
         val key = originsByEndpoint[record.submissionEndpoint ?: endpointsByDefinition[record.definition]]
             ?: "definition:${record.eventIdHex}:${record.eventDefinitionDigestHex}"
-        addUnsentWindowOperator(input, record.windowId, key)
+        val queue = if (record.windowId in unreadableWindows) "unreadable:${record.windowId}" else key
+        addUnsentWindowOperator(input, record.windowId, queue)
     }
     if (holdsEarlierWindows) {
         holdUnsentWindowsByDefault(input)
@@ -75,7 +78,13 @@ private val SubmissionRecord.definition: Pair<String, String?>
 internal fun submissionOperatorOrigin(endpoint: String): String? {
     val uri = runCatching { URI(endpoint) }.getOrNull() ?: return null
     val scheme = uri.scheme?.lowercase() ?: return null
-    val host = uri.host?.lowercase() ?: return null
+    val literal = uri.host?.lowercase() ?: return null
+    // Only parse numeric IPv6 literals. Queue selection must never do a DNS lookup.
+    val host = if (':' in literal) {
+        val address = runCatching { InetAddress.getByName(literal.removeSurrounding("[", "]")) }.getOrNull()
+            ?: return null
+        "[${address.hostAddress}]"
+    } else literal
     val port = when {
         uri.port != -1 -> uri.port
         scheme == "https" -> 443

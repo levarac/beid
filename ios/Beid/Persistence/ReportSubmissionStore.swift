@@ -137,6 +137,7 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
   /// Device wall-clock time when the newly accepted Observation was sent.
   fileprivate(set) var sentAt: Date?
   var terminalErrorCode: String?
+  var retryAfterEpochMilliseconds: Int64?
   /// Presentation metadata only; never part of the signed Observation bytes.
   var hasFailedSendAttempt = false
   let createdAt: Date
@@ -191,6 +192,7 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
     case acceptanceReceiptHex
     case sentAt
     case terminalErrorCode
+    case retryAfterEpochMilliseconds
     case hasFailedSendAttempt
     case createdAt
   }
@@ -221,6 +223,7 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
     acceptanceReceiptHex = try container.decodeIfPresent(String.self, forKey: .acceptanceReceiptHex)
     sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
     terminalErrorCode = try container.decodeIfPresent(String.self, forKey: .terminalErrorCode)
+    retryAfterEpochMilliseconds = try container.decodeIfPresent(Int64.self, forKey: .retryAfterEpochMilliseconds)
     hasFailedSendAttempt = try container.decodeIfPresent(Bool.self, forKey: .hasFailedSendAttempt) ?? false
     createdAt = try container.decode(Date.self, forKey: .createdAt)
   }
@@ -242,6 +245,7 @@ struct ReportSubmissionRecord: Identifiable, Codable, Equatable {
     try container.encodeIfPresent(acceptanceReceiptHex, forKey: .acceptanceReceiptHex)
     try container.encodeIfPresent(sentAt, forKey: .sentAt)
     try container.encodeIfPresent(terminalErrorCode, forKey: .terminalErrorCode)
+    try container.encodeIfPresent(retryAfterEpochMilliseconds, forKey: .retryAfterEpochMilliseconds)
     if hasFailedSendAttempt { try container.encode(true, forKey: .hasFailedSendAttempt) }
     try container.encode(createdAt, forKey: .createdAt)
   }
@@ -283,6 +287,7 @@ final class ReportSubmissionStore: ObservableObject {
   private var pendingCaptureLoadError: Error?
   private var exclusionLoadError: Error?
 
+  var hasReadablePendingCaptures: Bool { pendingCaptureLoadError == nil }
   var hasReadableExclusions: Bool { exclusionLoadError == nil }
 
   /// Now's notice is outside sessions only. An in-flight send alone is not a
@@ -467,6 +472,17 @@ final class ReportSubmissionStore: ObservableObject {
     pendingCaptures = updated
   }
 
+  func clearCaptureDefinitionMismatch(id: UUID) throws {
+    try ensureWritable()
+    guard let index = pendingCaptures.firstIndex(where: { $0.id == id }),
+          pendingCaptures[index].definitionIsFinal != true,
+          pendingCaptures[index].definitionUnavailableCode != nil else { return }
+    var updated = pendingCaptures
+    updated[index].definitionUnavailableCode = nil
+    try persistPendingCaptures(updated)
+    pendingCaptures = updated
+  }
+
   func removePendingCapture(id: UUID) throws {
     try ensureWritable()
     guard let index = pendingCaptures.firstIndex(where: { $0.id == id }) else { return }
@@ -485,15 +501,17 @@ final class ReportSubmissionStore: ObservableObject {
   }
 
   /// Preserve a retryable failure across relaunches without changing delivery state.
-  func markRetryableSendFailure(for id: UUID) throws {
+  func markRetryableSendFailure(for id: UUID, retryAfterEpochMilliseconds: Int64? = nil) throws {
     try ensureWritable()
     guard let index = records.firstIndex(where: { $0.id == id }) else {
       throw ReportSubmissionStoreError.missingObservation
     }
     guard !records[index].isTerminal, !records[index].isReceiptStored,
           records[index].submissionState != .accepted else { return }
-    guard !records[index].hasFailedSendAttempt else { return }
+    guard !records[index].hasFailedSendAttempt ||
+      records[index].retryAfterEpochMilliseconds != retryAfterEpochMilliseconds else { return }
     var updated = records
+    updated[index].retryAfterEpochMilliseconds = retryAfterEpochMilliseconds
     updated[index].hasFailedSendAttempt = true
     try persist(updated)
     records = updated
@@ -600,6 +618,37 @@ final class ReportSubmissionStore: ObservableObject {
     )
   }
 
+  /// Independent files keep a damaged window or queue from blocking later saves.
+  /// The same staged writer and directory defaults protect both copies.
+  private var windowDirectory: URL {
+    fileURL.deletingPathExtension().appendingPathExtension("windows")
+  }
+
+  private func windowURL(_ id: UUID) -> URL {
+    windowDirectory.appendingPathComponent(id.uuidString + ".json")
+  }
+
+  func saveWindow(_ capture: ReportSubmissionCapture) throws {
+    try persistEncoded(capture, to: windowURL(capture.id), stagingPrefix: ".window")
+  }
+
+  func removeWindow(id: UUID) {
+    try? FileManager.default.removeItem(at: windowURL(id))
+  }
+
+  func loadWindows() -> [ReportSubmissionCapture] {
+    let files = try? FileManager.default.contentsOfDirectory(
+      at: windowDirectory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
+    )
+    return (files ?? []).compactMap { url in
+      guard url.pathExtension == "json",
+            let data = try? Data(contentsOf: url),
+            let capture = try? JSONDecoder().decode(ReportSubmissionCapture.self, from: data),
+            url.lastPathComponent == capture.id.uuidString + ".json" else { return nil }
+      return capture
+    }
+  }
+
   private func persistPendingCaptures(_ captures: [ReportSubmissionCapture]) throws {
     try persistEncoded(
       captures,
@@ -615,6 +664,10 @@ final class ReportSubmissionStore: ObservableObject {
       stagingPrefix: ".report-submission-exclusions"
     )
   }
+
+  #if DEBUG
+  var beforeWriteForTesting: (() throws -> Void)?
+  #endif
 
   private func persistEncoded<Value: Encodable>(
     _ value: Value,
@@ -635,6 +688,9 @@ final class ReportSubmissionStore: ObservableObject {
         try? FileManager.default.removeItem(at: stagedURL)
       }
     }
+    #if DEBUG
+    try beforeWriteForTesting?()
+    #endif
     try data.write(to: stagedURL)
     let handle = try FileHandle(forWritingTo: stagedURL)
     try handle.synchronize()

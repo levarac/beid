@@ -683,13 +683,13 @@
         }
       }
     },
-    "FIRST TIME? HOW THIS WORKS": {
+    "First time? How this works": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "FIRST TIME? HOW THIS WORKS"
+            "value": "First time? How this works"
           }
         }
       }
@@ -820,6 +820,17 @@
         }
       }
     },
+    "record.sigil.noArtwork": {
+      "comment": "VoiceOver description of a saved record without a device pattern.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No artwork for this record"
+          }
+        }
+      }
+    },
     "record.stoppedReports.detail": {
       "comment": "Record delivery status. The total report count controls singular or plural wording. This app cannot resend terminally stopped reports. This is local state, not an operator verdict.",
       "localizations": {
@@ -904,6 +915,75 @@
           "stringUnit": {
             "state": "translated",
             "value": "INTERVAL %lld"
+          }
+        }
+      }
+    },
+    "record.unsentWindows.detail": {
+      "comment": "Delivery message for saved observation windows that closed outside the event's time.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld interval can't be sent, because it ended outside the event's time. It is kept on this device."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld intervals can't be sent, because they ended outside the event's time. They are kept on this device."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "record.unsentWindows.waiting": {
+      "comment": "Delivery status for intervals that may still be sent once the event definition is available.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "needs_review",
+                  "value": "%lld interval is waiting for the event definition."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "needs_review",
+                  "value": "%lld intervals are waiting for the event definition."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "record.unsentWindows.marker": {
+      "comment": "Record list and receipt status for windows that closed outside the event's time.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld interval not sent"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld intervals not sent"
+                }
+              }
+            }
           }
         }
       }
@@ -1168,12 +1248,12 @@
         }
       }
     },
-    "VIEW THIS SESSION'S RECORD": {
+    "View this session's record": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "VIEW THIS SESSION'S RECORD"
+            "value": "View this session's record"
           }
         }
       }
@@ -1339,6 +1419,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "SENSING DATA"
+          }
+        }
+      }
+    },
+    "OBSERVED INTERVALS": {
+      "comment": "Number of windows with detections, including those whose reports could not be saved.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OBSERVED INTERVALS"
+          }
+        }
+      }
+    },
+    "proofDetail.with.observedWindows": {
+      "comment": "Number of time windows with observations, including failed saves.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld observed interval"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld observed intervals"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Up to five minutes may be missing from the end of this recording.": {
+      "comment": "A previous launch ended with a window still open. There may have been no nearby devices then.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to five minutes may be missing from the end of this recording."
           }
         }
       }
@@ -1618,13 +1744,13 @@
         }
       }
     },
-    "FIX": {
+    "Fix": {
       "comment": "Action on the Home clock warning; opens instructions and a Check again control.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "FIX"
+            "value": "Fix"
           }
         }
       }
@@ -3309,6 +3435,7 @@
     "About\nsensing": {},
     "HOW IT WORKS": {},
     "Devices exchange IDs made for this event, not names or wallet addresses. One changes every five minutes; one stays the same for the whole event.": {},
+    "View record": {},
     "What we send": {},
     "SENDING": {},
     "About sensing": {},
@@ -4298,13 +4425,13 @@
     "Nearby events appear here. Tap your event’s card to join.": {
       "comment": "Pre-join guidance. An available event's entire card is the join action."
     },
-    "HOW SENSING WORKS": {
+    "How sensing works": {
       "comment": "Opens information about sensing.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "HOW SENSING WORKS"
+            "value": "How sensing works"
           }
         }
       }

@@ -76,4 +76,24 @@ class NowStateTest {
         assertEquals(320, combinations)
         assertEquals(emptyList(), mismatches, "${mismatches.size} of $combinations combinations differ")
     }
+
+    @Test
+    fun radioRecoveryPreservesTheActiveCardAndDoesNotImplyBluetoothIsOff() {
+        fun paused(phase: ScanPhaseKind, saved: Boolean = false, stopped: Boolean = false) =
+            resolveNowState(phase, false, false, false, saved, stopped, false, isRadioPaused = true)
+
+        for (phase in listOf(ScanPhaseKind.SENSING, ScanPhaseKind.IDLE)) {
+            assertEquals(NowStateKind.SENSING_CONTINUES_PAUSED, paused(phase).kind)
+            assertEquals(false, paused(phase).showsBluetoothWarning)
+        }
+        assertEquals(NowStateKind.SAVED, paused(ScanPhaseKind.IDLE, saved = true).kind)
+        assertEquals(NowStateKind.STOPPED, paused(ScanPhaseKind.IDLE, stopped = true).kind)
+        assertEquals(NowCardRole.FOUND_OR_JOINING, paused(ScanPhaseKind.EVENT_FOUND).card)
+        assertEquals(NowCardRole.SIGNAL_LOST, paused(ScanPhaseKind.SIGNAL_LOST).card)
+        assertEquals(NowStateKind.RECORDING_PAUSED, paused(ScanPhaseKind.RECORDING).kind)
+        for (phase in listOf(ScanPhaseKind.EVENT_FOUND, ScanPhaseKind.SIGNAL_LOST, ScanPhaseKind.RECORDING)) {
+            assertEquals(true, paused(phase).isRecordingPaused)
+            assertEquals(false, paused(phase).showsBluetoothWarning)
+        }
+    }
 }

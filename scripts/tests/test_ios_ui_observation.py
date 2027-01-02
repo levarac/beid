@@ -18,14 +18,25 @@ class UIObservationTests(unittest.TestCase):
 echo "$*" >> "$CI_OUTPUT_ROOT/calls"
 if [[ "$FAIL" == 1 ]]; then exit 1; fi
 if [[ "$4" == log ]]; then
+  trap 'echo stopped > "$CI_OUTPUT_ROOT/stopped"; exit 0' TERM
   echo 'sample invalidation'
-  exec sleep 15
+  for ((i=0; i<100; i++)); do sleep 0.02; done
 fi
 """)
             tool.chmod(0o755)
             result = subprocess.run(
-                ["bash", "-c", f'set -euo pipefail; source {HOOK} owned "$1"; sleep 0.2; exit "$2"',
-                 "test", lane, str(status)], cwd=ROOT, capture_output=True, text=True, timeout=5,
+                ["bash", "-c", f"""
+set -euo pipefail
+source {HOOK} owned "$1"
+if [[ "$1" != unit && "$FAIL" == 0 ]]; then
+  for ((i=0; i<100; i++)); do
+    [[ -s "$CI_OUTPUT_ROOT/uikit-observation.log" ]] && break
+    sleep 0.02
+  done
+fi
+exit "$2"
+""",
+                 "test", lane, str(status)], cwd=ROOT, capture_output=True, text=True, timeout=10,
                 env={**os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"],
                      "CI_OUTPUT_ROOT": temporary, "FAIL": str(int(fail))})
             self.assertEqual(result.returncode, status, result.stderr)
@@ -36,6 +47,7 @@ fi
         for lane, code in (("ui-1", 65), ("smoke", 0)):
             with self.subTest(lane=lane):
                 files = self.run_hook(lane, code)
+                self.assertEqual(files.get("stopped"), "stopped\n")
                 calls = files["calls"]
                 self.assertIn("simctl spawn owned defaults write -g UIObservationTrackingLoggingEnabled -bool YES", calls)
                 self.assertIn("simctl spawn owned log stream", calls)

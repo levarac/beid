@@ -14,11 +14,15 @@ import org.levarac.parallax.submission.StoredObservationV1
 import org.levarac.parallax.submission.SubmissionClient
 import org.levarac.parallax.submission.SubmissionOperatorConfiguration
 import org.levarac.parallax.submission.SubmissionResult
-import org.levarac.parallax.submission.createSubmissionOperatorConfigurationWithOperatorId
 import org.levarac.parallax.submission.failedSubmissionDisposition
 import org.levarac.parallax.submission.restoreStoredObservation
+import org.levarac.parallax.submission.restoreSubmissionOperatorConfiguration
 import org.levarac.parallax.submission.storedObservationDefinition
 import org.levarac.parallax.submission.submissionEstablishesSendTime
+import org.levarac.parallax.submission.savedSubmissionWaitEpochMilliseconds
+import org.levarac.parallax.submission.submissionRetryAfterEpochMilliseconds
+import org.levarac.parallax.submission.submissionRetryDelaySeconds
+import org.levarac.parallax.submission.submissionRetryDeadlineMillis
 
 /** Preserves whether a registry lookup produced usable evidence, failed transiently, or failed closed. */
 internal sealed interface SubmissionConfigurationResolution {
@@ -91,6 +95,17 @@ internal class WindowObservationSubmissionDrain(
 ) {
     @Volatile private var closed = false
 
+    // A held window no longer sets a ledger timer, but its operator's wait
+    // still applies to any other window allowed to send to that origin.
+    // Check each saved time against the clock at send time before taking the maximum.
+    private val operatorDeadlines = mutableMapOf<String, MutableList<Long>>().apply {
+        for (record in submissionRecordStore.records) {
+            val deadline = record.retryAfterEpochMilliseconds ?: continue
+            val origin = record.submissionEndpoint?.let(::submissionOperatorOrigin) ?: continue
+            getOrPut(origin) { mutableListOf() }.add(deadline)
+        }
+    }
+
     /** The one timer, for the earliest retry of all operators. Guarded by [accumulator]'s monitor. */
     private var scheduledRetry: RetryHandle? = null
 
@@ -124,10 +139,10 @@ internal class WindowObservationSubmissionDrain(
      * ask for their definition (beid#1150). The question comes first here
      * because it does not depend on a report that can be sent.
      */
-    fun start() {
+    fun start(mayAsk: Boolean = true) {
         if (closed) return
         askForDefinitions()
-        startNextReport(hasAsked = true)
+        startNextReport(hasAsked = true, mayAsk = mayAsk)
     }
 
     /**
@@ -142,12 +157,16 @@ internal class WindowObservationSubmissionDrain(
     fun drain() = startNextReport(hasAsked = false)
 
     /** [hasAsked] keeps one occasion from asking twice. */
-    private fun startNextReport(hasAsked: Boolean) {
+    private fun startNextReport(hasAsked: Boolean, mayAsk: Boolean = true) {
         if (closed) return
         synchronized(accumulator) { sending.earlierObservationsExist(accumulator.hasEarlierReports()) }
         val now = nowEpochMilliseconds()
         if (!sending.isAllowed) {
-            if (accumulator.hasReportToStart(now)) sending.reportWaits() else planRetry(now)
+            if (accumulator.hasReportToStart(now)) {
+                // A delayed close respects the answer given for its recording.
+                // reportWaits also checks the current session's choice.
+                if (mayAsk) sending.reportWaits()
+            } else planRetry(now)
             return
         }
         val submission = accumulator.beginNextSubmissionAttempt(now)
@@ -196,7 +215,7 @@ internal class WindowObservationSubmissionDrain(
             scheduledRetry?.cancel()
             scheduledRetry = null
             if (closed) return
-            val deadline = accumulator.retryNotBeforeEpochMilliseconds()
+            val deadline = accumulator.retryNotBeforeEpochMilliseconds(now)
             val delay = when {
                 // Also without a waiting report: nothing else may start the queue again.
                 accumulator.hasUnsavedSubmissionStep() -> RETRY_BACKOFF_MILLIS
@@ -332,7 +351,18 @@ internal class WindowObservationSubmissionDrain(
         windowId: String,
         digestHex: String,
     ): StoredObservationV1? {
-        val storedBytes = accumulator.loadStoredObservationBytes(windowId, digestHex)
+        val storedBytes = try {
+            accumulator.loadStoredObservationBytes(windowId, digestHex)
+        } catch (_: IOException) {
+            // Keep the first 30 s wait. The shared curve starts at 2 s, so its
+            // sixth step (32–64 s) is the first wholly beyond that wait.
+            val delay = if (submission.attempt == 1) RETRY_BACKOFF_MILLIS else {
+                val step = submission.attempt.coerceAtMost(5) + 4
+                (submissionRetryDelaySeconds(step, kotlin.random.Random.nextDouble()) * 1_000).toLong()
+            }
+            waitAndContinue(submission.submissionKey, delayMillis = delay)
+            return null
+        }
         if (storedBytes == null) {
             hold(submission.submissionKey, windowId, "missing durable observation bytes for window $windowId")
             return null
@@ -355,6 +385,14 @@ internal class WindowObservationSubmissionDrain(
         stored: StoredObservationV1,
         configuration: SubmissionOperatorConfiguration,
     ) {
+        val now = nowEpochMilliseconds()
+        val deadline = submissionOperatorOrigin(configuration.submissionEndpoint)?.let(operatorDeadlines::get)
+            ?.maxOfOrNull { savedSubmissionWaitEpochMilliseconds(it, now) }
+        if (deadline != null && now < deadline) {
+            accumulator.completeSubmissionRetryable(submission.submissionKey, deadline)
+            drain()
+            return
+        }
         // beid#525 part 4: attempt 1 fresh off `beginNextSubmissionAttempt`
         // has never had a chance to reach the operator in this or any other
         // process. Anything else — a resumed/coincidental emission, or a
@@ -429,12 +467,8 @@ internal class WindowObservationSubmissionDrain(
                 // exactly as durably IN_FLIGHT as it already was.
                 return
             }
-            acceptAndContinue(
-                receipt,
-                submission,
-                windowId,
-                sentAtEpochMilliseconds = postedAtEpochMilliseconds.takeIf { submissionEstablishesSendTime(result) },
-            )
+            val sentAt = postedAtEpochMilliseconds.takeIf { submissionEstablishesSendTime(result) }
+            acceptAndContinue(receipt, submission, windowId, sentAt)
             return
         }
         dispatchFailure(result, submission, windowId)
@@ -464,7 +498,19 @@ internal class WindowObservationSubmissionDrain(
         val disposition = failedSubmissionDisposition(result.isRetryable, result.statusCode, result.errorCode)
         if (disposition == FailedSubmissionDisposition.RETRY) {
             logSubmissionOutcome("retry needed for window $windowId: ${result.errorCode}")
-            waitAndContinue(submission.submissionKey)
+            val now = nowEpochMilliseconds()
+            val deadline = submissionRetryAfterEpochMilliseconds(result, now)
+            if (deadline > 0) {
+                val endpoint = submissionRecordStore.recordFor(windowId)?.submissionEndpoint
+                endpoint?.let(::submissionOperatorOrigin)?.let { operatorDeadlines[it] = mutableListOf(deadline) }
+                val saved = try {
+                    submissionRecordStore.recordRetryAfter(windowId, deadline)
+                } catch (_: IOException) {
+                    false
+                }
+                if (!saved) logSubmissionOutcome("unable to store operator wait for window $windowId")
+            }
+            waitAndContinue(submission.submissionKey, now, deadline)
         } else {
             if (!persistSubmissionRecord(submission.submissionKey, windowId, "terminal_failure") {
                 submissionRecordStore.recordTerminalFailure(windowId, result.errorCode ?: "submission_failed")
@@ -477,16 +523,15 @@ internal class WindowObservationSubmissionDrain(
         }
     }
 
-    /**
-     * Stores the time before which the report is not tried again, and goes
-     * on. The waiting report holds back only later reports of its own operator
-     * (beid#1118).
-     */
-    private fun waitAndContinue(submissionKey: String) {
-        accumulator.completeSubmissionRetryable(
-            submissionKey,
-            retryNotBeforeEpochMilliseconds = nowEpochMilliseconds() + RETRY_BACKOFF_MILLIS,
-        )
+    /** Save the wait for this operator and continue with the others. */
+    private fun waitAndContinue(
+        submissionKey: String,
+        now: Long = nowEpochMilliseconds(),
+        operatorDeadline: Long = 0L,
+        delayMillis: Long = RETRY_BACKOFF_MILLIS,
+    ) {
+        val deadline = submissionRetryDeadlineMillis(now + delayMillis, operatorDeadline)
+        accumulator.completeSubmissionRetryable(submissionKey, deadline)
         drain()
     }
 
@@ -541,7 +586,7 @@ internal class WindowObservationSubmissionDrain(
     private fun restoreConfiguration(record: SubmissionRecord): SubmissionOperatorConfiguration? {
         val endpoint = record.submissionEndpoint ?: return null
         val receiptPublicKeyHex = record.receiptPublicKeyHex ?: return null
-        return createSubmissionOperatorConfigurationWithOperatorId(
+        return restoreSubmissionOperatorConfiguration(
             endpoint = endpoint,
             receiptPublicKeyHex = receiptPublicKeyHex,
             operatorIdHex = record.operatorIdHex,

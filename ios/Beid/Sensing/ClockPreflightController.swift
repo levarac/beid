@@ -35,12 +35,26 @@ struct OperatorDateHeaderSource: TrustedDateSource {
     return origin.url
   }
 
+  private final class OriginOnlyDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+      _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+      newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+      // Only the original operator's response can supply the clock reading.
+      completionHandler(nil)
+    }
+  }
+
+  static func makeSession() -> URLSession {
+    URLSession(configuration: .ephemeral, delegate: OriginOnlyDelegate(), delegateQueue: nil)
+  }
+
   func fetchDateHeader() async -> String? {
     guard let origin else { return nil }
     var request = URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
     request.httpMethod = "HEAD"
     request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-    let session = URLSession(configuration: .ephemeral)
+    let session = Self.makeSession()
     defer { session.finishTasksAndInvalidate() }
     guard let result = try? await session.data(for: request) else { return nil }
     return (result.1 as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date")

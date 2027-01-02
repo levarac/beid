@@ -12,6 +12,7 @@ import os
 func makeIsolatedSensingCoordinator(
   for testCase: XCTestCase,
   sensingCryptography: any SensingCryptography = DeterministicSensingCryptography(),
+  selfProofCheckpointStore: SelfProofCheckpointStore? = nil,
   bindingRecordStore: BindingRecordStore? = nil,
   reportSubmissionRuntime: (any WindowReportSubmissionRuntimeProtocol)? = nil,
   participantRelayControl: (any ParticipantRelayControlling)? = nil,
@@ -44,7 +45,7 @@ func makeIsolatedSensingCoordinator(
     selfProofStore: SelfProofStore(
       fileURL: directory.appendingPathComponent("self-proofs.json")
     ),
-    selfProofCheckpointStore: SelfProofCheckpointStore(
+    selfProofCheckpointStore: selfProofCheckpointStore ?? SelfProofCheckpointStore(
       fileURL: directory.appendingPathComponent("self-proof-checkpoint.json")
     ),
     bindingRecordStore: bindingRecordStore ?? BindingRecordStore(
@@ -82,22 +83,29 @@ final class SensingCoordinatorTests: XCTestCase {
   func testDemoModeNeverArmsTheRelayForAnyScenario() async {
     for scenario in DemoScenario.allScenarios {
       let control = RecordingParticipantRelayControl()
-      let coordinator = makeIsolatedSensingCoordinator(for: self, participantRelayControl: control)
+      let engine = RecordingEventJoinControl()
+      let coordinator = makeIsolatedSensingCoordinator(
+        for: self, participantRelayControl: control, eventJoinControl: engine
+      )
       coordinator.useDemoEventMode = true
 
       coordinator.runDemoScenario(scenario, stepDelayNanos: 1_000)
       coordinator.startSensing(demoScenario: scenario)
       coordinator.startParticipantRelay()
 
+      #if DEBUG
+      XCTAssertTrue(coordinator.useDemoEventMode)
+      XCTAssertEqual(engine.requestJoinPermissionsCallCount, 0)
       XCTAssertNil(
         control.verifier,
         "\(scenario.identifier) armed the relay while demo mode fabricates its candidates"
       )
-      XCTAssertEqual(
-        control.advanceCalls,
-        0,
-        "\(scenario.identifier) ran the relay forward in demo mode"
-      )
+      #else
+      XCTAssertFalse(coordinator.useDemoEventMode)
+      XCTAssertEqual(engine.requestJoinPermissionsCallCount, 1)
+      XCTAssertNotNil(control.verifier)
+      #endif
+      XCTAssertEqual(control.advanceCalls, 0, "\(scenario.identifier) unexpectedly advanced the relay")
       _ = coordinator.reset()
     }
   }
@@ -111,7 +119,14 @@ final class SensingCoordinatorTests: XCTestCase {
 
     coordinator.startParticipantRelay()
 
+    #if DEBUG
+    XCTAssertTrue(coordinator.useDemoEventMode)
     XCTAssertNil(control.verifier)
+    #else
+    XCTAssertFalse(coordinator.useDemoEventMode)
+    XCTAssertNotNil(control.verifier)
+    coordinator.stopParticipantRelay()
+    #endif
   }
 
   /// Stand-in B005 v2 container bytes. Nothing here parses them: barnard has
@@ -502,12 +517,17 @@ final class SensingCoordinatorTests: XCTestCase {
     // other activity on this machine, and this test must not destroy them.
     let onDeviceFileURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("binding-records-v2.json")
-    let originalOnDeviceBytes = try? Data(contentsOf: onDeviceFileURL)
+    let originalOnDeviceBytes: Data?
+    do {
+      originalOnDeviceBytes = try Data(contentsOf: onDeviceFileURL)
+    } catch CocoaError.fileReadNoSuchFile {
+      originalOnDeviceBytes = nil
+    }
     addTeardownBlock {
       if let originalOnDeviceBytes {
-        try? originalOnDeviceBytes.write(to: onDeviceFileURL, options: .atomic)
-      } else {
-        try? FileManager.default.removeItem(at: onDeviceFileURL)
+        try originalOnDeviceBytes.write(to: onDeviceFileURL, options: .atomic)
+      } else if FileManager.default.fileExists(atPath: onDeviceFileURL.path) {
+        try FileManager.default.removeItem(at: onDeviceFileURL)
       }
     }
 
@@ -531,7 +551,8 @@ final class SensingCoordinatorTests: XCTestCase {
     // real on-device default path `SensingCoordinator`'s own production
     // `convenience init()` would use — the exact path an isolated test
     // coordinator must never read from.
-    BindingRecordStore().add(mismatchingRecord)
+    XCTAssertTrue(BindingRecordStore().add(mismatchingRecord))
+    XCTAssertNotNil(BindingRecordStore().record(forProofId: mismatchingRecord.proofId))
 
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("sensing-coordinator-binding-isolation-test-\(UUID().uuidString)", isDirectory: true)
@@ -1454,6 +1475,7 @@ final class SensingCoordinatorTests: XCTestCase {
         eventDisplayName: "Community night",
         eventCodeHashHex: nearbyVectorHashHex,
         rawContainerHex: "03000004",
+        relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
         agreesWithRegistry: false,
         additionalNamesOmitted: false,
         additionalEventsOmitted: additionalEventsOmitted,
@@ -1523,6 +1545,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: hash,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_000
     )
@@ -1571,6 +1594,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: canonicalHashBytes,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       verifiedEventIdHex: "0x\(eventIdHex)",
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_800_000_000_000
@@ -1605,7 +1629,9 @@ final class SensingCoordinatorTests: XCTestCase {
     defer { coordinator.reset() }
     coordinator.handleEventInfoEnvelopeV2(
       peripheralId: "target", eventDisplayName: "Beacon", eventCodeHash: hash,
-      rawContainer: Self.envelopeContainer, verifiedEventIdHex: "0x\(eventId)",
+      rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+      verifiedEventIdHex: "0x\(eventId)",
       registryAgreement: { _ in true }
     )
     await Task.yield()
@@ -1627,6 +1653,7 @@ final class SensingCoordinatorTests: XCTestCase {
     coordinator.handleEventInfoEnvelopeV2(
       peripheralId: "target", eventDisplayName: "Beacon", eventCodeHash: hash,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       registryAgreement: { _ in
         agreementCalls += 1
         return true
@@ -1664,6 +1691,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: hash,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_001
     )
@@ -1701,6 +1729,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: hash,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_001
     )
@@ -1730,6 +1759,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: Data([0, 1, 2, 3, 4, 5, 6, 7]),
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_000
     )
@@ -1793,6 +1823,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: Data([0, 1, 2, 3, 4, 5, 6, 7]),
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       verifiedEventIdHex: "0x\(Self.eventIdHex)",
       registryAgreement: { _ in true },
       observedAtEpochMillis: 1_001
@@ -1895,6 +1926,7 @@ final class SensingCoordinatorTests: XCTestCase {
       peripheralId: "private-peripheral-rpid", eventDisplayName: "private-name",
       eventCodeHash: Data([0, 1, 2, 3, 4, 5, 6, 7]),
       rawContainer: Data("private-container".utf8),
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       verifiedEventIdHex: String(repeating: "ab", count: 32) + "\nforged_log_line",
       registryAgreement: { _ in true }, observedAtEpochMillis: 1_000
     )
@@ -1932,6 +1964,87 @@ final class SensingCoordinatorTests: XCTestCase {
     XCTAssertTrue(registry.requestedEventIdHexes.isEmpty)
   }
 
+  func testFailedDefinitionReadWhileEvictedRetriesAtTheBoundaryAfterReappearance() async throws {
+    var now: Int64 = 294_000
+    let store = ExportedKotlinPackages.org.levarac.parallax.discovery.createNearbyEventDiscoveryStore()
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .holds
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinRegistry: registry, nearbyDiscoveryStore: store, nearbyDiscoveryClock: { now }
+    )
+    defer { coordinator.reset() }
+    func announce() {
+      coordinator.handleEventInfoEnvelopeV2(
+        peripheralId: "venue", eventDisplayName: "Event",
+        eventCodeHash: Data([0x9a, 0xdc, 0x61, 0xd6, 0x0d, 0xda, 0x84, 0x3e]),
+        rawContainer: Self.envelopeContainer,
+        relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+        verifiedEventIdHex: "0x" + nearbyVectorEventIdHex, registryAgreement: { _ in true }
+      )
+    }
+
+    announce()
+    XCTAssertTrue(registry.isHoldingRead)
+    now = 295_000
+    for index in 0..<256 {
+      coordinator.handleEventInfoHint(
+        peripheralId: "other-\(index)", eventDisplayName: "Other",
+        eventCodeHash: Data(repeating: 0, count: 8), census: nil,
+        additionalNamesOmitted: false, additionalEventsOmitted: false
+      )
+    }
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 1)
+    registry.answerHeldReadAsFailure()
+    let settled = try await SubmissionTestWait.until(timeout: SubmissionTestWait.hangGuard) {
+      store.snapshot.nextRegistryRetryAtEpochMillis == 300_000
+    }
+    XCTAssertTrue(settled)
+    now = 299_999
+    announce()
+    XCTAssertEqual(coordinator.nearbyEventCandidates.nextRegistryRetryAtEpochMillis, 300_000)
+    XCTAssertEqual(registry.requestedEventIdHexes.count, 1)
+    now = 300_000
+    coordinator.refreshNearbyEventDiscovery()
+    XCTAssertEqual(registry.requestedEventIdHexes.count, 2)
+    let cards = NearbyEventCardListPresentation(
+      candidates: coordinator.nearbyEventCandidates, nowEpochSeconds: now / 1_000
+    ).cards
+    let card = try XCTUnwrap(cards.first { $0.eventCodeHashHex == nearbyVectorHashHex })
+    XCTAssertNil(card.joinActionEventCodeHashHex)
+  }
+
+  func testExpiredRelayStartsAnotherCandidatesDueRegistryRetryBeforeTheTimerFires() async throws {
+    var now: Int64 = 150_000
+    let registry = FakeEventJoinRegistry()
+    registry.answer = .readFails(errorCode: nil)
+    var lines: [String] = []
+    let coordinator = makeIsolatedSensingCoordinator(
+      for: self, eventJoinRegistry: registry, nearbyDiscoveryClock: { now },
+      joinDiagnosticLog: { lines.append($0) }
+    )
+    defer { coordinator.reset() }
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "silent", eventDisplayName: "Example event",
+      eventCodeHash: Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc]),
+      rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+      verifiedEventIdHex: "0x" + String(repeating: "01", count: 32),
+      registryAgreement: { _ in true }
+    )
+    try await waitForRegistryResolution(attempt: 1, diagnostics: { lines })
+    XCTAssertEqual(coordinator.nearbyEventCandidates.nextRegistryRetryAtEpochMillis, 155_000)
+
+    now = 155_000
+    coordinator.handleEventInfoEnvelopeV2(
+      peripheralId: "relay", eventDisplayName: "Expired event",
+      eventCodeHash: Data(repeating: 2, count: 8), rawContainer: Data([4]),
+      relayHopCount: 1, relayExpiresAtEnin: 5, eninSeconds: 30,
+      registryAgreement: { _ in true }
+    )
+    XCTAssertEqual(coordinator.nearbyEventCandidates.candidateCount, 1)
+    XCTAssertEqual(lines.filter { $0.contains("stage=registry_resolution outcome=started attempt=2 ") }.count, 1)
+  }
+
   func testRetryDueAtAnEninBoundaryStartsAtThatBoundaryAndRemainsUnverified() async throws {
     let boundary: Int64 = 1_800_000_000_000
     var now = boundary - 5_000
@@ -1947,6 +2060,7 @@ final class SensingCoordinatorTests: XCTestCase {
       peripheralId: "boundary-source", eventDisplayName: "Example event",
       eventCodeHash: Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc]),
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       verifiedEventIdHex: "0x" + String(repeating: "01", count: 32),
       registryAgreement: { _ in true }
     )
@@ -1984,7 +2098,9 @@ final class SensingCoordinatorTests: XCTestCase {
     coordinator.handleEventInfoEnvelopeV2(
       peripheralId: "expired-source", eventDisplayName: "Example event",
       eventCodeHash: Data([0x6c, 0x86, 0xc6, 0xaa, 0xc5, 0xfb, 0x24, 0xbc]),
-      rawContainer: Self.envelopeContainer, verifiedEventIdHex: eventId,
+      rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+      verifiedEventIdHex: eventId,
       registryAgreement: { _ in true }
     )
     XCTAssertTrue(registry.isHoldingRead)
@@ -2022,6 +2138,7 @@ final class SensingCoordinatorTests: XCTestCase {
       eventDisplayName: "Community night",
       eventCodeHash: eventCodeHash,
       rawContainer: Self.envelopeContainer,
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
       verifiedEventIdHex: "0x\(eventIdHex)",
       registryAgreement: { _ in true },
       observedAtEpochMillis: nowEpochMillis
@@ -2337,6 +2454,27 @@ final class OwnerKeyRestorationNoticeTests: XCTestCase {
     XCTAssertEqual(fixture.runtime.captures.count, 1)
     XCTAssertEqual(fixture.runtime.captures.first?.peerRpids, Set(rpids))
     XCTAssertEqual(fixture.runtime.captures.first?.enin, enin)
+  }
+
+  func testOwnerKeyWaitKeepsOneEntryPerWindowAndPeer() async throws {
+    let fixture = try await makeJoinedOwnerKeyReplayFixture()
+    fixture.crypto.failure = .storage(.readFailed(errSecInteractionNotAllowed))
+    let start = fixture.joinedAt.addingTimeInterval(1)
+    let enin = Int(start.timeIntervalSince1970) / 300
+    for index in 0..<40 {
+      fixture.coordinator.receiveRadioDetection(
+        enin: enin, rpid: DetectionFixture.rotatingRpid(device: 91 + index % 2, enin: enin),
+        detectedDisplayId: nil, reporterRpid: nil, rssi: -60,
+        observedAt: start.addingTimeInterval(Double(index))
+      )
+    }
+    let queue = try XCTUnwrap(Mirror(reflecting: fixture.coordinator)
+      .descendant("queuedDetectionsWhileOwnerKeyUnavailable"))
+    XCTAssertEqual(Mirror(reflecting: queue).children.count, 2)
+    fixture.crypto.failure = nil
+    fixture.coordinator.retryOwnerKeyOperation()
+    XCTAssertEqual(fixture.coordinator.firstSightingAt, start)
+    XCTAssertEqual(fixture.coordinator.detectionSpan?.last, start.timeIntervalSince1970 + 39)
   }
 
   func testAdmittedRadioCallbacksCaptureEarlierRpidAndLaterReporterAndDisplayID() async throws {

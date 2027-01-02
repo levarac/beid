@@ -118,6 +118,11 @@ final class SupportDiagnosticsTests: XCTestCase {
       ownerKeyFailures: failures.eraseToAnyPublisher(),
       clock: { 3_600_123 }
     )
+    let initial = try parse(diagnostics.exportJson())
+    let latched = try XCTUnwrap(initial["entries"] as? [[String: Any]])
+    XCTAssertEqual(latched.count, 1)
+    XCTAssertEqual(latched.first?["failure"] as? String, "OWNER_KEY_UNAVAILABLE")
+
     failures.send(nil)
     failures.send(.unavailable)
     let json = try parse(diagnostics.exportJson())

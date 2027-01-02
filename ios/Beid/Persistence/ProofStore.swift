@@ -91,6 +91,19 @@ final class ProofStore: ObservableObject {
     persistedProofIds.contains(id)
   }
 
+  /// Only the optional notice can advance in memory on write failure. Never
+  /// publish an unsaved parent or promote it to a persisted record here.
+  func updateWindowSaves(for id: UUID, _ change: (inout RecordingWindowSaves) -> Void) {
+    guard hasPersistedProof(withId: id),
+          let index = proofs.firstIndex(where: { $0.id == id }),
+          var saves = proofs[index].windowSaves else { return }
+    change(&saves)
+    guard saves != proofs[index].windowSaves || lastPersistenceError != nil else { return }
+    var updated = proofs
+    updated[index].windowSaves = saves
+    if !save(updated) { proofs = updated }
+  }
+
   func firstRings(for proofId: UUID) -> FirstRingsPicture? {
     guard hasPersistedProof(withId: proofId) else { return nil }
     return firstRingsStore.picture(for: proofId)
@@ -153,9 +166,13 @@ final class ProofStore: ObservableObject {
     try persistDurably(updated)
   }
 
+  func hasOrphanDiscard(for proofId: UUID) -> Bool {
+    orphanDiscards.contains { $0.proofId == proofId }
+  }
+
   func discardOrphanedSelfProof(_ checkpoint: SelfProofCheckpoint, acknowledgedEventCodes: Set<String>) throws {
     guard hasReadableProofs else { throw CocoaError(.fileReadUnknown) }
-    guard !orphanDiscards.contains(where: { $0.proofId == checkpoint.proofId }) else { return }
+    guard !hasOrphanDiscard(for: checkpoint.proofId) else { return }
     let decision = OrphanDiscard(
       proofId: checkpoint.proofId, eventCode: checkpoint.eventCode,
       acknowledged: acknowledgedEventCodes.contains(checkpoint.eventCode)
@@ -303,6 +320,12 @@ final class ProofStore: ObservableObject {
       return false
     }
   }
+
+  #if DEBUG
+  func suspendPersistenceForUITesting() {
+    persistenceSuspensionReason = CocoaError(.fileWriteNoPermission)
+  }
+  #endif
 
   /// Test-only reset: clears in-memory state and deletes any persisted
   /// file, so a `-beid-ui-test` launch (see `AppCoordinator.init`) starts

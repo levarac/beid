@@ -76,7 +76,7 @@ struct VenueScannerScreen: View {
   let isFixture: Bool
   let onCancel: () -> Void
   let onScan: (String) -> Void
-  let onStartFailure: (String) -> Void
+  let onStartFailure: () -> Void
 
   var body: some View {
     NavigationStack {
@@ -125,17 +125,15 @@ struct VenueLinkScannerView: UIViewControllerRepresentable {
   /// a second frame cannot deliver a different link into a screen already acting on
   /// the first one.
   let onScan: (String) -> Void
-  /// Called when the scanner could not start. The sheet says so rather than
-  /// showing a black rectangle with a Cancel button, which is what a swallowed
-  /// `startScanning()` throw looks like to the person holding the iPad.
-  let onStartFailure: (String) -> Void
+  /// Return to paste if scanning fails at startup or becomes unavailable later.
+  let onStartFailure: () -> Void
 
   func makeCoordinator() -> Coordinator {
-    Coordinator(onScan: onScan)
+    Coordinator(onScan: onScan, onStartFailure: onStartFailure)
   }
 
   func makeUIViewController(context: Context) -> VenueLinkScannerHost {
-    VenueLinkScannerHost(delegate: context.coordinator, onStartFailure: onStartFailure)
+    VenueLinkScannerHost(delegate: context.coordinator, onStartFailure: context.coordinator.fail)
   }
 
   func updateUIViewController(_ host: VenueLinkScannerHost, context: Context) {}
@@ -155,9 +153,9 @@ struct VenueLinkScannerView: UIViewControllerRepresentable {
   @MainActor
   final class VenueLinkScannerHost: UIViewController {
     let scanner: DataScannerViewController
-    private let onStartFailure: (String) -> Void
+    private let onStartFailure: () -> Void
 
-    init(delegate: DataScannerViewControllerDelegate, onStartFailure: @escaping (String) -> Void) {
+    init(delegate: DataScannerViewControllerDelegate, onStartFailure: @escaping () -> Void) {
       self.onStartFailure = onStartFailure
       scanner = DataScannerViewController(
         recognizedDataTypes: [.barcode(symbologies: [.qr])],
@@ -188,10 +186,7 @@ struct VenueLinkScannerView: UIViewControllerRepresentable {
       do {
         try scanner.startScanning()
       } catch {
-        // Reported, not swallowed. The camera never appears either way; the
-        // difference is whether the operator is told to fall back to pasting or
-        // left looking at a black sheet deciding the device is broken.
-        onStartFailure(String(describing: error))
+        onStartFailure()
       }
     }
   }
@@ -199,13 +194,27 @@ struct VenueLinkScannerView: UIViewControllerRepresentable {
   @MainActor
   final class Coordinator: NSObject, DataScannerViewControllerDelegate {
     private let onScan: (String) -> Void
-    /// One payload per presentation. Without this the delegate fires again while
+    private let onStartFailure: () -> Void
+    /// One outcome per presentation. Without this the delegate fires again while
     /// the sheet is still dismissing, and the second link supersedes the first
     /// request the operator already saw start.
     private var hasDelivered = false
 
-    init(onScan: @escaping (String) -> Void) {
+    init(onScan: @escaping (String) -> Void, onStartFailure: @escaping () -> Void) {
       self.onScan = onScan
+      self.onStartFailure = onStartFailure
+    }
+
+    func fail() {
+      guard !hasDelivered else { return }
+      hasDelivered = true
+      onStartFailure()
+    }
+
+    func dataScanner(
+      _ scanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
+    ) {
+      fail()
     }
 
     func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {

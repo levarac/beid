@@ -1,16 +1,22 @@
 package org.levarac.beid.sensing
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.levarac.beid.persistence.BindingRecordStore
 import org.levarac.beid.persistence.SelfProofRecordStore
 import org.levarac.beid.shared.event.EventJoinFailureReason
+import org.levarac.beid.ui.screens.EventJoinViewModel
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -23,13 +29,6 @@ import kotlin.test.assertTrue
  * `joinEventStartsNeitherJoinNorSensingWhileTheRegistryLookupIsPending` → iOS `testStartSensingStartsNeitherJoinNorSensingWhileTheRegistryReadIsPending`.
  * `aRefusedJoinLeavesNoRecordingAndNoRelay` → iOS `testARefusedJoinLeavesNoRecordingAndNoRelay` (same name on both).
  *
- * Four of this class's ten tests are paired above. The remaining six have no
- * counterpart that is obvious from the iOS names, and are deliberately left
- * unpaired rather than recorded as absent: naming a twin that exists stays true
- * on its own, while asserting that one does NOT exist is the construct that made
- * this comment stale in the first place. Check the iOS file rather than trusting
- * a list here.
- *
  * "Pending" is expressed by a registry that never answers, not by a timer:
  * that is exactly the state a slow or unreachable operator endpoint leaves the
  * app in, and it is the case the old code failed hardest — it had already
@@ -37,6 +36,68 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventJoinCoordinatorRegistryGateTest {
+    @Test
+    fun correctedCodeWithdrawsTheLookupBeforeAskingToSend() = runTest {
+        val engine = FakeEventJoinEngine()
+        val answers = mutableMapOf<String, (String?, String?) -> Unit>()
+        val registry = object : EventJoinRegistry by PeriodRegistry(64_800L) {
+            override fun resolveEventId(code: String, completion: (String?, String?) -> Unit) {
+                answers[code] = completion
+            }
+        }
+        val session = coordinator(engine, registry, nowEpochMillis = { 64_300_000L })
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val model = EventJoinViewModel(object : EventJoinSession by session {
+                override val reportSending = ReportSending(newTempRecordFile("sending"), enabled = true)
+            })
+            session.joinEvent("first-event")
+            runCurrent()
+            model.onEventCodeChanged("second-event")
+            model.submit()
+            assertTrue(model.uiState.value.asksToSendBeforeJoin)
+            answers.getValue("first-event")("ab".repeat(32), null)
+            runCurrent()
+            assertEquals(0, engine.joinEventCalls)
+            assertEquals(EventJoinUiState.Idle, session.state.value)
+            assertNull(session.scanStopResult.value)
+            assertEquals(listOf("first-event"), answers.keys.toList())
+
+            model.answerBeforeJoin(allows = true)
+            runCurrent()
+            answers.getValue("second-event")("ab".repeat(32), null)
+            runCurrent()
+            assertEquals(1, engine.joinEventCalls)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun correctedCodeSupersedesAnOutstandingLookup() = runTest {
+        val engine = FakeEventJoinEngine()
+        val answers = mutableMapOf<String, (String?, String?) -> Unit>()
+        val registry = object : EventJoinRegistry by PeriodRegistry(64_800L) {
+            override fun resolveEventId(code: String, completion: (String?, String?) -> Unit) {
+                answers[code] = completion
+            }
+        }
+        val coordinator = coordinator(engine, registry, nowEpochMillis = { 64_300_000L })
+        coordinator.joinEvent("first-event")
+        runCurrent()
+        coordinator.joinEvent("second-event")
+        runCurrent()
+        answers.getValue("first-event")("cd".repeat(32), null)
+        runCurrent()
+        assertEquals(EventJoinUiState.VerifyingRegistry, coordinator.state.value)
+        assertEquals(0, engine.joinEventCalls)
+
+        answers.getValue("second-event")("ab".repeat(32), null)
+        runCurrent()
+        assertEquals(1, engine.joinEventCalls)
+        assertEquals("ab".repeat(32), engine.getCurrentEventCode())
+    }
+
     @Test
     fun expiredDetectionStopsTheRadioBeforeTheDelayedTimerAndDisposeConsumesThePendingClose() = runTest {
         val engine = FakeEventJoinEngine()
@@ -606,15 +667,42 @@ class EventJoinCoordinatorRegistryGateTest {
         val coordinator = coordinator(engine, registry)
         coordinator.joinEvent("ABANDONED-EVENT")
         runCurrent()
+        assertEquals(1, registry.lookupRequests)
 
         coordinator.leaveEvent()
         registry.completeHeldLookup()
         runCurrent()
+        assertEquals(0, registry.definitionRequests, "a late lookup must not start a definition read")
         registry.completeHeldDefinition()
         runCurrent()
 
         assertNoJoinAndNoSensing(engine, coordinator)
         assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+    }
+
+    @Test
+    fun detectionsOnlyAdvanceAnAdmittedSession() = runTest {
+        val engine = FakeEventJoinEngine()
+        val nearby = FakeNearbyEventRegistry()
+        val coordinator = coordinator(engine, FakeEventJoinRegistry(), nearby)
+
+        fun detect() = engine.emitDetection(enin = 6_000_000L, rpid = "aa", detectedDisplayId = "device-1")
+
+        detect()
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        assertNull(coordinator.liveRecordStatus.value.firstSightingAt)
+
+        joinPromotedVectorEvent(coordinator, engine, nearby)
+        assertIs<ScanPhase.Sensing>(assertIs<EventJoinUiState.Sensing>(coordinator.state.value).phase)
+        detect()
+        assertNotNull(coordinator.liveRecordStatus.value.firstSightingAt)
+
+        coordinator.leaveEvent()
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        assertNotNull(engine.onEvent)
+        detect()
+        assertEquals(EventJoinUiState.Idle, coordinator.state.value)
+        assertNull(coordinator.liveRecordStatus.value.firstSightingAt)
     }
 
     @Test
@@ -631,7 +719,7 @@ class EventJoinCoordinatorRegistryGateTest {
         engine.emitDetection(enin = 3, rpid = "cc", detectedDisplayId = "device-3")
 
         assertNull(engine.configuredRelayVerifier, "an unverified event may not be relayed")
-        assertNull(coordinator.relayGateJoinedEventIdHexForTesting)
+        assertNull(coordinator.publishedRelayGateJoinedEventIdHexForTesting)
         assertTrue(
             coordinator.state.value !is EventJoinUiState.Sensing,
             "detections must not carry a refused join into a recording session",

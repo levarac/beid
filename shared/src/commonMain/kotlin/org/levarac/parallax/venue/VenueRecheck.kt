@@ -4,10 +4,20 @@ package org.levarac.parallax.venue
 private const val VENUE_RECHECK_WAIT_SECONDS = 30L
 
 /**
+ * A registry node can lag behind the one that confirmed the registration. As on iOS,
+ * failing to read a previously accepted pack also leaves the broadcast interrupted.
+ */
+public fun venueCheckIsInconclusive(code: String?): Boolean = when (code) {
+    "registryUnavailable", "registry_unavailable", "registry_source_mismatch",
+    "definition_not_registered", "malformed_or_out_of_bounds" -> true
+    else -> false
+}
+
+/**
  * How many seconds the app waits before it checks a blocked pack again by itself,
  * or null when it does not.
  *
- * - `registryUnavailable` says nothing about the pack. A broadcast that was
+ * - After an inconclusive check, a broadcast that was
  *   started and not refused since is checked again after 30 seconds, or at
  *   [endsAtUnixSeconds] when that is earlier. From that time on it is not.
  * - `notStarted` names the time of its next check, [recheckAtUnixSeconds]. That
@@ -21,10 +31,11 @@ private const val VENUE_RECHECK_WAIT_SECONDS = 30L
  * The app keeps the timer, the check and the radio. It ends the wait when the
  * operator stops the broadcast.
  *
- * iOS decides the same in `VenueSignedServingViewModel.scheduleRecheckIfNeeded`
- * and does not call this function yet.
+ * iOS uses `VenueSignedServingViewModel.scheduleRecheckIfNeeded`. For a missing
+ * registration it tries to fetch a newer pack once. Android checks the same pack again.
  *
- * @param blockCode [VenueCurrentLeaseDecision.blockCode], `registryUnavailable`
+ * @param blockCode [VenueCurrentLeaseDecision.blockCode], [VenueBundleIdentityCheck.failureCode],
+ *   `registryUnavailable`
  *   when the check got no answer, or null when the pack was refused without a code.
  * @param recheckAtUnixSeconds [VenueCurrentLeaseDecision.recheckAtUnixSeconds].
  * @param broadcastWasStarted whether the operator started the broadcast and has
@@ -41,8 +52,8 @@ public fun venueRecheckWaitSeconds(
     packWasRefused: Boolean,
     endsAtUnixSeconds: Long?,
     nowUnixSeconds: Long?,
-): Long? = when (blockCode) {
-    "registryUnavailable" -> {
+): Long? = when {
+    venueCheckIsInconclusive(blockCode) -> {
         val untilTheEnd = if (endsAtUnixSeconds == null || nowUnixSeconds == null) {
             VENUE_RECHECK_WAIT_SECONDS
         } else {
@@ -54,7 +65,7 @@ public fun venueRecheckWaitSeconds(
             minOf(VENUE_RECHECK_WAIT_SECONDS, untilTheEnd)
         }
     }
-    "notStarted" -> {
+    blockCode == "notStarted" -> {
         if (recheckAtUnixSeconds == null || nowUnixSeconds == null) {
             null
         } else {

@@ -61,6 +61,8 @@ internal class StubOperatorServer(
     @Volatile private var running = false
     private var acceptThread: Thread? = null
 
+    @Volatile var retryAfter: String? = null
+
     /** Answers every request with HTTP 503. Requests are still counted. */
     @Volatile var unavailable = false
 
@@ -180,6 +182,7 @@ internal class StubOperatorServer(
         }
         val head = buildString {
             append("HTTP/1.1 ").append(status).append(' ').append(statusText).append("\r\n")
+            if (status == 503) retryAfter?.let { append("rEtRy-AfTeR: $it\r\n") }
             append("Connection: close\r\n")
             append("Content-Length: ").append(body.size).append("\r\n")
             if (body.isNotEmpty()) append("Content-Type: ").append(ACCEPTANCE_RECEIPT_MEDIA_TYPE).append("\r\n")

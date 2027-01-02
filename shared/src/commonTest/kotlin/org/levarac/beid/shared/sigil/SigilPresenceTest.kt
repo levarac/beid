@@ -312,7 +312,8 @@ class SigilPresenceTest {
         val input = createAggregationObservationInput()
         for (window in 0 until 14) {
             for (peer in 0 until 5) {
-                if ((window * peer) % 4 == 1) continue
+                // Leave whole two-window rings empty for different peers.
+                if ((window / 2 + peer) % 4 == 1) continue
                 assertTrue(addAggregationObservation(input, 40L + window, "r$window-$peer", "e000000$peer", false))
             }
         }
@@ -320,10 +321,27 @@ class SigilPresenceTest {
         fillTokens(session, input, first = 77)
         val live = assertNotNull(buildSigilPresenceInput(session, input).input)
         val decoded = assertNotNull(decodeSigilPresenceSnapshot(encoded(session, input)).input)
+        assertEquals(14, live.windowCount)
+        assertEquals(5, live.peers.size)
+        assertEquals(
+            live.peers.mapValues { it.value.presenceByWindow },
+            decoded.peers.mapValues { it.value.presenceByWindow },
+        )
         for (size in listOf(48.0, 60.0, 84.0, 200.0, 290.0, 300.0)) {
             val a = layoutSigil(live, size, SigilGround.DISC)
             val b = layoutSigil(decoded, size, SigilGround.DISC)
             assertEquals(a.primitiveCount, b.primitiveCount)
+            repeat(a.primitiveCount) { index ->
+                val original = assertNotNull(a.primitiveAt(index))
+                val restored = assertNotNull(b.primitiveAt(index))
+                assertEquals(original.kind, restored.kind)
+                assertEquals(original.x, restored.x)
+                assertEquals(original.y, restored.y)
+                assertEquals(original.x2, restored.x2)
+                assertEquals(original.y2, restored.y2)
+                assertEquals(original.radius, restored.radius)
+                assertEquals(original.lineWidth, restored.lineWidth)
+            }
             assertEquals(a.peerCount, b.peerCount)
             assertEquals(a.windowCount, b.windowCount)
             (0 until a.peerCount).forEach { i ->

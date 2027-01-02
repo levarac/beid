@@ -59,6 +59,14 @@ public struct ObserverLedger {
       tracked[peripheral] = Tracked(lastSeenAt: instant, lastReportedAt: instant)
       return [.firstSeen(id: peripheral, at: instant, rssi: rssi)]
     }
+    // A short quiet window can expire between timer sweeps.
+    if instant - entry.lastSeenAt > lostAfter {
+      tracked[peripheral] = Tracked(lastSeenAt: instant, lastReportedAt: instant)
+      return [
+        .lost(id: peripheral, lastSeenAt: entry.lastSeenAt, at: instant),
+        .firstSeen(id: peripheral, at: instant, rssi: rssi),
+      ]
+    }
     // The freshness update happens whether or not a line is printed. Letting
     // the rate limit move the loss deadline would report a peripheral seen
     // every second as lost every tenth.

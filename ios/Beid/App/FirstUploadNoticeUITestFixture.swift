@@ -5,6 +5,37 @@
 import BeidSharedKit
 import SwiftUI
 
+/// The receiver cannot see attempts that time out before it reads a body.
+private final class FirstUploadClientTrace: @unchecked Sendable {
+  private let lock = NSLock()
+  private var events: [String] = []
+  private var subscription: ExportedKotlinPackages.org.levarac.parallax.submission.IosSubmissionTransportTestSubscription?
+
+  init(endpoint: String, defaults: UserDefaults) {
+    subscription = ExportedKotlinPackages.org.levarac.parallax.submission
+      .observeIosSubmissionTransportForTesting { [weak self] event in
+        guard let self, event.phase != "response" else { return }
+        let path = event.url.hasPrefix(endpoint + "/") ? String(event.url.dropFirst(endpoint.count)) : "unexpected"
+        let outcome: String
+        if !defaults.bool(forKey: "firstUploadNotice.continued.v1_1") {
+          defaults.set(true, forKey: "fixture.beforeConsent")
+          outcome = "before-consent"
+        } else if event.phase != "completed" {
+          outcome = event.phase
+        } else if event.errorDomain == NSURLErrorDomain && event.errorCode == Int64(NSURLErrorTimedOut) {
+          outcome = "timeout"
+        } else {
+          outcome = event.errorDomain.isEmpty ? String(event.httpStatus) : "error"
+        }
+        self.lock.withLock { self.events.append("\(event.method) \(path) \(outcome)") }
+      }
+  }
+
+  var summary: String { lock.withLock { events.joined(separator: ",") } }
+
+  deinit { subscription?.close() }
+}
+
 /// Supplies durable synthetic input to the normal runtime in the app process.
 /// The UI test runner owns the independent IPv4 loopback HTTP receiver.
 @MainActor
@@ -26,6 +57,7 @@ final class FirstUploadNoticeUITestFixture {
   private let runtime: ReportSubmissionRuntime
   private let record: ReportSubmissionRecord
   private let defaults: UserDefaults
+  private let clientTrace: FirstUploadClientTrace
 
   static func fromLaunchEnvironment() -> FirstUploadNoticeUITestFixture? {
     let process = ProcessInfo.processInfo
@@ -48,14 +80,18 @@ final class FirstUploadNoticeUITestFixture {
     else { throw CocoaError(.fileReadCorruptFile) }
     usesSystemOpenURL = environment["BEID_FIRST_UPLOAD_UI_SYSTEM_OPEN_URL"] == "1"
     let endpoint = "http://127.0.0.1:\(port)"
+    clientTrace = FirstUploadClientTrace(endpoint: endpoint, defaults: defaults)
     let publicKey = "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
     let eventId = String(repeating: "11", count: 32)
     let definitionDigest = String(repeating: "22", count: 32)
+    // The signed samples use observation time 1_774_487_000 and receipt times 1 and 2.
+    let validFrom: Int64 = 0
+    let validUntil: Int64 = 4_102_444_800
     guard let stored = ExportedKotlinPackages.org.levarac.parallax.submission
       .restoreStoredObservation(signedBytesHex: signed),
       let configuration = ExportedKotlinPackages.org.levarac.parallax.submission.createSubmissionOperatorConfiguration(
         endpoint: endpoint, receiptPublicKeyHex: publicKey, eventIdHex: eventId,
-        eventDefinitionDigestHex: definitionDigest, validFrom: nil, validUntil: nil,
+        eventDefinitionDigestHex: definitionDigest, validFrom: validFrom, validUntil: validUntil,
         allowInsecureLoopbackForTests: true
       )
     else { throw CocoaError(.fileReadCorruptFile) }
@@ -109,7 +145,7 @@ final class FirstUploadNoticeUITestFixture {
     self.defaults = defaults
     record = ReportSubmissionRecord(
       id: id, eventCode: "BEID936-FIXTURE", endpoint: endpoint, receiptPublicKeyHex: publicKey,
-      eventIdHex: eventId, eventDefinitionDigestHex: definitionDigest, validFrom: nil, validUntil: nil,
+      eventIdHex: eventId, eventDefinitionDigestHex: definitionDigest, validFrom: validFrom, validUntil: validUntil,
       signedObservationHex: signed,
       observationDigestHex: fixtureHex(stored.observationDigest.toByteArray()),
       operatorIdHex: fixtureHex(configuration.operatorId.toByteArray()),
@@ -118,6 +154,14 @@ final class FirstUploadNoticeUITestFixture {
   }
 
   var recordID: UUID { record.id }
+
+  var submissionEvidence: String {
+    if defaults.bool(forKey: "fixture.beforeConsent") { return "before-consent" }
+    let accepted = reportStore.records.filter { $0.submissionState == .accepted }
+    return clientTrace.summary + "|" + accepted.map {
+      $0.isReceiptStored ? $0.id.uuidString : "missing receipt"
+    }.sorted().joined(separator: ",")
+  }
 
   var permissionAndQueue: String {
     let allowed = defaults.bool(forKey: "firstUploadNotice.continued.v1_1")
@@ -194,6 +238,7 @@ struct FirstUploadNoticeUITestRoot: View {
           }
           Text(verbatim: status)
             .accessibilityIdentifier("firstUpload.fixture.state")
+            .accessibilityValue(Text(verbatim: fixture.submissionEvidence))
           Text(verbatim: fixture.permissionAndQueue)
             .accessibilityIdentifier("firstUpload.fixture.permissionAndQueue")
           if let policyURL {

@@ -89,7 +89,7 @@ public class SubmissionClient internal constructor(
     ): SubmissionResult {
         val request = SubmissionHttpRequest(
             method = "GET",
-            url = "${observationsEndpoint(configuration)}/${observation.observationDigest.toHex()}/acceptance",
+            url = observationsEndpoint(configuration, "/${observation.observationDigest.toHex()}/acceptance"),
             headers = mapOf("Accept" to ACCEPTANCE_RECEIPT_MEDIA_TYPE),
             timeoutMillis = REQUEST_TIMEOUT_MILLIS,
         )
@@ -109,6 +109,7 @@ public class SubmissionClient internal constructor(
     ): SubmissionResult {
         return try {
             val response = transport.execute(request)
+            val retryAfter = response.headers.entries.firstOrNull { it.key.equals("Retry-After", true) }?.value
             when {
                 response.statusCode in successStatuses -> {
                     requireResponseContentType(response.headers, ACCEPTANCE_RECEIPT_MEDIA_TYPE)
@@ -131,6 +132,7 @@ public class SubmissionClient internal constructor(
                     statusCode = response.statusCode,
                     code = SubmissionErrorCode.RATE_LIMITED,
                     retryable = true,
+                    retryAfter = retryAfter,
                     message = "operator rate limit exceeded",
                 )
 
@@ -138,6 +140,7 @@ public class SubmissionClient internal constructor(
                     statusCode = response.statusCode,
                     code = SubmissionErrorCode.SERVER_ERROR,
                     retryable = true,
+                    retryAfter = retryAfter,
                     message = "operator service is temporarily unavailable",
                 )
 
@@ -165,7 +168,8 @@ public class SubmissionClient internal constructor(
                 else -> failure(
                     statusCode = response.statusCode,
                     code = SubmissionErrorCode.HTTP_ERROR,
-                    retryable = false,
+                    // A request timeout does not reject the observation.
+                    retryable = response.statusCode == 408,
                     message = "operator returned HTTP ${response.statusCode}",
                 )
             }
@@ -205,6 +209,7 @@ public class SubmissionClient internal constructor(
         code: SubmissionErrorCode,
         retryable: Boolean,
         message: String,
+        retryAfter: String? = null,
     ): SubmissionResult = SubmissionResult(
         isSuccess = false,
         receipt = null,
@@ -212,6 +217,7 @@ public class SubmissionClient internal constructor(
         isRetryable = retryable,
         errorCode = code.wireName,
         errorMessage = message,
+        retryAfter = retryAfter,
     )
 }
 
@@ -221,9 +227,12 @@ public fun createSubmissionClient(): SubmissionClient =
 internal fun createSubmissionClientForTest(transport: SubmissionHttpTransport): SubmissionClient =
     SubmissionClient(transport)
 
-private fun observationsEndpoint(configuration: SubmissionOperatorConfiguration): String {
-    val endpoint = configuration.submissionEndpoint
-    return if (endpoint.endsWith("/v1/observations")) endpoint else "$endpoint/v1/observations"
+private fun observationsEndpoint(configuration: SubmissionOperatorConfiguration, suffix: String = ""): String {
+    val endpoint = configuration.submissionEndpoint.substringBefore('#')
+    val path = endpoint.substringBefore('?')
+    val query = endpoint.substring(path.length)
+    val base = path.trimEnd('/').removeSuffix("/v1/observations")
+    return "$base/v1/observations$suffix$query"
 }
 
 private fun requireResponseContentType(headers: Map<String, String>, expected: String) {
@@ -231,7 +240,7 @@ private fun requireResponseContentType(headers: Map<String, String>, expected: S
         ?.value
         ?.substringBefore(';')
         ?.trim()
-    require(actual == expected) {
+    require(actual.equals(expected, ignoreCase = true)) {
         "operator response Content-Type must be $expected"
     }
 }

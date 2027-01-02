@@ -274,8 +274,8 @@ final class AppCoordinator: ObservableObject {
   @Published private(set) var sealedSnapshot: SensingSealedSnapshot?
   @Published var selectedProof: Proof?
   #if DEBUG
-  /// Frame 09's display-only sample. It never enters ProofStore or a
-  /// signing/reporting store, and is set only by the UI-test launch gate.
+  /// Frame 09 stores a sample record in isolation. Its signature and
+  /// counts are display values only, with no signing or reporting writes.
   private(set) var proofDetailScreenshotPresentation: ProofDetailPresentation?
   #endif
   @Published var accountSheetPresented = false {
@@ -284,7 +284,8 @@ final class AppCoordinator: ObservableObject {
         pendingAccountSensingNavigationID = nil
         accountSheetUntilDismissed = true
       }
-      if oldValue, !accountSheetPresented {
+      // The same event stays open in Records across a visit to Account.
+      if oldValue, !accountSheetPresented, recordsRejoinGeneration != joinAttemptGeneration {
         cancelPendingJoinAttempt()
       }
     }
@@ -402,7 +403,15 @@ final class AppCoordinator: ObservableObject {
     let stopFixture = proofStore == nil && injectedSensingCoordinator == nil
       ? StopOutcomeUITestFixture.fromLaunchArguments() : nil
     self.stopOutcomeUITestFixture = stopFixture
-    let resolvedProofStore = proofStore ?? stopFixture?.proofStore ?? ProofStore()
+    let resolvedProofStore: ProofStore
+    if let store = proofStore ?? stopFixture?.proofStore {
+      resolvedProofStore = store
+    } else if Self.isProofDetailScreenshot {
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent("beid-frame-09-\(UUID().uuidString).json")
+      resolvedProofStore = ProofStore(fileURL: url)
+    } else {
+      resolvedProofStore = ProofStore()
+    }
     #else
     let resolvedProofStore = proofStore ?? ProofStore()
     #endif
@@ -556,7 +565,9 @@ final class AppCoordinator: ObservableObject {
       self.pendingAccountSensingNavigationID = nil
     }
     bluetoothStateObservation = bluetoothMonitor.$state.sink { [weak self] state in
-      guard let self, self.screen == .bluetoothDenied,
+      guard let self else { return }
+      self.sensingCoordinator.receiveBluetoothState(state)
+      guard self.screen == .bluetoothDenied,
         state == .granted || state == .poweredOff else { return }
       // @Published emits in willSet; use the delivered value, not the cached state.
       self.applyBluetoothState(state)
@@ -782,7 +793,16 @@ final class AppCoordinator: ObservableObject {
     let reportID = Self.stoppedReport899FixtureID
     let linkObservedWindow = hasReport && arguments.contains("-beid-report-delivery-time-observed-window")
     let deviceCounts = [23, 18, 31]
-    for (index, start) in starts.enumerated() {
+    let sessionCount: Int
+    if arguments.contains("-beid-unsaved-only-session") {
+      sessionCount = 1
+    } else if arguments.contains("-beid-unsaved-second-session") {
+      sessionCount = 2
+    } else {
+      sessionCount = starts.count
+    }
+    for (index, start) in starts.prefix(sessionCount).enumerated() {
+      if sessionCount < starts.count && index == sessionCount - 1 { proofStore.suspendPersistenceForUITesting() }
       let proof = Proof(
         id: UUID(uuidString: "00000000-0000-4000-8000-00000000063\(index + 1)")!,
         eventName: fixtureEventName, date: Date(timeIntervalSince1970: start),
@@ -1102,6 +1122,7 @@ final class AppCoordinator: ObservableObject {
   /// so the latest attempt or cancellation from any of them should win, not
   /// just the latest within its own surface.
   private var joinAttemptGeneration = 0
+  private var recordsRejoinGeneration: Int?
 
   /// Result of a composed "resolve, then join" attempt below.
   /// `.superseded` means exactly that and nothing else: the attempt neither
@@ -1211,11 +1232,25 @@ final class AppCoordinator: ObservableObject {
   /// past event. `rejoinPastEvent` has no return value to discard on a
   /// superseded attempt; the guard here still prevents it from firing at all.
   func rejoinPastEventResolvingCanonicalId(code: String) async {
+    guard !Task.isCancelled else { return }
     joinAttemptGeneration += 1
     let generation = joinAttemptGeneration
-    let canonicalEventIdHex = await resolveCanonicalEventIdHex(forCode: code)
-    guard generation == joinAttemptGeneration else { return }
-    rejoinPastEvent(code: code, canonicalEventIdHex: canonicalEventIdHex)
+    if selectedHomeTab == .records && !accountSheetPresented {
+      recordsRejoinGeneration = generation
+    }
+    defer {
+      if recordsRejoinGeneration == generation { recordsRejoinGeneration = nil }
+    }
+    let lookup = await lookUpCanonicalEventId(forCode: code)
+    // Keep the result in the Records task so Back or a new selection can
+    // still cancel it through the sheet's dismissal animation.
+    while recordsRejoinGeneration == generation && accountSheetUntilDismissed {
+      guard !Task.isCancelled, generation == joinAttemptGeneration else { return }
+      var dismissal = $accountSheetUntilDismissed.filter { !$0 }.values.makeAsyncIterator()
+      _ = await dismissal.next()
+    }
+    guard !Task.isCancelled, generation == joinAttemptGeneration else { return }
+    rejoinPastEvent(code: code, canonicalEventIdHex: lookup.eventIdHex, lookupErrorCode: lookup.errorCode)
   }
 
   /// Shared join attempt behind both `joinEvent(code:)` and
@@ -1276,9 +1311,11 @@ final class AppCoordinator: ObservableObject {
   /// under the old, platform-diverging rule. A failed attempt has no separate
   /// UI to report to, so it simply does nothing; a successful one finishes
   /// like every other code join (`startSensingAfterSuccessfulJoin`).
-  func rejoinPastEvent(code: String, canonicalEventIdHex: String? = nil) {
+  func rejoinPastEvent(code: String, canonicalEventIdHex: String? = nil, lookupErrorCode: String? = nil) {
     guard sensingCoordinator.canSelectEventToJoin else { return }
-    guard attemptJoinEvent(code: code, canonicalEventIdHex: canonicalEventIdHex) == nil else {
+    guard attemptJoinEvent(
+      code: code, canonicalEventIdHex: canonicalEventIdHex, lookupErrorCode: lookupErrorCode
+    ) == nil else {
       sensingCoordinator.endSendingDeferralIfIdle()
       return
     }
@@ -1524,6 +1561,33 @@ final class AppCoordinator: ObservableObject {
     guard isHomeStandbyFixture else { return }
     homeStandbyFixtureHasCandidate = present
   }
+
+  private static var isProofDetailScreenshot: Bool {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard arguments.contains("-beid-ui-test"),
+      let index = arguments.firstIndex(of: "-beid-sensing-shot"),
+      arguments.indices.contains(index + 1) else { return false }
+    return arguments[index + 1] == "09"
+  }
+
+  func showProofDetailScreenshot() {
+    proofDetailScreenshotPresentation = ProofDetailPresentation(
+      method: "Bluetooth Sensing",
+      hasSelfProof: true,
+      hasBinding: true,
+      deviceCount: 15,
+      windowCount: 6,
+      sessionCount: 1
+    )
+    let proof = Proof(
+      id: UUID(uuidString: "9C410000-0000-4000-8000-00000000E2A7")!,
+      eventName: "ETH Tokyo 2026",
+      date: Date(timeIntervalSince1970: 1_800_000_000),
+      peersVerified: 0
+    )
+    proofStore.add(proof)
+    selectedProof = proof
+  }
   #endif
 
   func startScan() {
@@ -1534,26 +1598,8 @@ final class AppCoordinator: ObservableObject {
     sealedSnapshot = nil
     #if DEBUG
     proofDetailScreenshotPresentation = nil
-    let arguments = ProcessInfo.processInfo.arguments
-    if arguments.contains("-beid-ui-test"),
-      let shotIndex = arguments.firstIndex(of: "-beid-sensing-shot"),
-      arguments.indices.contains(shotIndex + 1),
-      arguments[shotIndex + 1] == "09"
-    {
-      proofDetailScreenshotPresentation = ProofDetailPresentation(
-        method: "Bluetooth Sensing",
-        hasSelfProof: true,
-        hasBinding: true,
-        deviceCount: 15,
-        windowCount: 6,
-        sessionCount: 1
-      )
-      selectedProof = Proof(
-        id: UUID(uuidString: "9C410000-0000-4000-8000-00000000E2A7")!,
-        eventName: "ETH Tokyo 2026",
-        date: Date(timeIntervalSince1970: 1_800_000_000),
-        peersVerified: 0
-      )
+    if Self.isProofDetailScreenshot {
+      showProofDetailScreenshot()
       return
     }
     #endif
@@ -1660,7 +1706,7 @@ final class AppCoordinator: ObservableObject {
     case .eventFound(let event), .recording(let event, _), .signalLost(let event, _):
       scanPresented = true
       finalizeStop(
-        SensingStopConfirmSnapshot(proofID: sensingCoordinator.currentProofID, event: event),
+        askedSessionID: event.sessionID, askedProofID: sensingCoordinator.currentProofID,
         periodEnded: true
       )
     }
@@ -1673,18 +1719,18 @@ final class AppCoordinator: ObservableObject {
     guard sealedSnapshot == nil,
       stopConfirmSnapshot == nil, stopOutcome == nil else { return }
     sensingCoordinator.recordDiagnostic(.lifecycle(.stopRequested))
-    let event: EventSession
-    switch sensingCoordinator.phase {
-    case .eventFound(let currentEvent), .recording(let currentEvent, _), .signalLost(let currentEvent, _):
-      event = currentEvent
-    case .idle, .sensing:
+    let proofID = sensingCoordinator.currentProofID
+    let request = BeidSharedKit.sensing.stopRequest(
+      currentPhase: sensingCoordinator.currentPhaseKind, currentRecordId: proofID?.uuidString
+    )
+    if request == .STOP_NOW {
       // With no detection at the tap, Stop is final. Radio shutdown must not create an unseen Record.
       resetAndDismissScan()
       return
     }
+    guard let event = sensingCoordinator.currentEventSession else { return }
     stopConfirmSnapshot = SensingStopConfirmSnapshot(
-      proofID: sensingCoordinator.currentProofID,
-      event: event
+      proofID: proofID, event: event, hasRecord: request == .ASK_WITH_RECORD
     )
     selectedHomeTab = .now
     scanPresented = true
@@ -1704,22 +1750,25 @@ final class AppCoordinator: ObservableObject {
     guard let snapshot = stopConfirmSnapshot else { return }
     stopConfirmSnapshot = nil
     guard sensingCoordinator.prepareForManualStop() else { return }
-    finalizeStop(snapshot, periodEnded: false)
+    finalizeStop(askedSessionID: snapshot.event.sessionID, askedProofID: snapshot.proofID, periodEnded: false)
   }
 
-  private func finalizeStop(_ snapshot: SensingStopConfirmSnapshot, periodEnded: Bool) {
-    let event: EventSession
-    switch sensingCoordinator.phase {
-    case .eventFound(let currentEvent), .recording(let currentEvent, _), .signalLost(let currentEvent, _):
-      event = currentEvent
-    case .idle, .sensing:
-      homeDiscoveryHeldAfterStop = true
-      stoppedSessionRecordID = nil
-      scanPresented = false
+  private func finalizeStop(askedSessionID: UUID, askedProofID: UUID?, periodEnded: Bool) {
+    let event = sensingCoordinator.currentEventSession
+    guard BeidSharedKit.sensing.stopStillApplies(
+      askedEventId: askedSessionID.uuidString,
+      askedRecordId: askedProofID?.uuidString,
+      currentPhase: sensingCoordinator.currentPhaseKind,
+      currentEventId: event?.sessionID.uuidString,
+      currentRecordId: sensingCoordinator.currentProofID?.uuidString
+    ), let event else {
+      if event == nil {
+        homeDiscoveryHeldAfterStop = true
+        stoppedSessionRecordID = nil
+        scanPresented = false
+      }
       return
     }
-    guard event.sessionID == snapshot.event.sessionID else { return }
-    if let expectedID = snapshot.proofID, sensingCoordinator.currentProofID != expectedID { return }
     if !periodEnded, !sensingCoordinator.stopRadioForConfirmedStop() { return }
     let proofID = sensingCoordinator.currentProofID
     if !periodEnded { sensingCoordinator.recordDiagnostic(.lifecycle(.stopConfirmed)) }
@@ -1777,9 +1826,15 @@ final class AppCoordinator: ObservableObject {
   static func stopPresentation(
     attemptedRecordID: UUID?, signedRecordID: UUID?, storedRecordID: UUID?, hasExplainingAlert: Bool
   ) -> StopPresentation {
-    guard !hasExplainingAlert, let attemptedRecordID else { return .dismiss }
-    guard storedRecordID == attemptedRecordID else { return .noRecordSaved }
-    return signedRecordID == attemptedRecordID ? .sealed : .dismiss
+    let outcome = BeidSharedKit.sensing.stopOutcome(
+      attemptedRecordId: attemptedRecordID?.uuidString,
+      signedRecordId: signedRecordID?.uuidString,
+      storedRecordId: storedRecordID?.uuidString,
+      hasExplainingAlert: hasExplainingAlert
+    )
+    if outcome == .SEALED { return .sealed }
+    if outcome == .NO_RECORD_SAVED { return .noRecordSaved }
+    return .dismiss
   }
 
   func dismissStopOutcome() {

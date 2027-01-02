@@ -113,6 +113,10 @@ class VenueScreenScreenshotTest {
     @Test fun interrupted() = captureInterrupted("record-unreachable", VenueScreenHarness.unreachable)
     @Test fun interruptedOther() =
         captureInterrupted("other-reason", VerificationFailed(VenueImportFailure.ANCHORED_RECORD_MISSING))
+    @Test fun interruptedSourceMismatch() =
+        captureInterrupted("other-record", VerificationFailed(VenueImportFailure.REGISTRY_SOURCE_MISMATCH))
+    @Test fun interruptedUnreadablePack() =
+        captureInterrupted("unreadable-pack", VerificationFailed(VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS))
     @Test fun interruptedEarly() = captureInterrupted("not-started", NotReady("notStarted", 1_790_295_000))
     @Test fun interruptedPending() {
         venue.show().broadcastWithPending().interrupt()
@@ -127,6 +131,12 @@ class VenueScreenScreenshotTest {
     @Test fun endedNoAnnouncement() = captureEnded("no-announcement", NotReady("noCurrentEnvelope"))
     @Test fun endedRejected() = captureEnded("announcement-rejected", NotReady("envelopeRejected"))
     @Test fun endedUpdated() = captureEnded("event-updated", NotReady("staleDefinition"))
+    @Test fun endedDefinitionRejected() =
+        captureEnded("definition-rejected", VerificationFailed(VenueImportFailure.DEFINITION_REJECTED))
+    @Test fun endedGated() = captureEnded("gated", VerificationFailed(VenueImportFailure.GATED_EVENT_UNSUPPORTED))
+    @Test fun endedOtherNetwork() =
+        captureEnded("other-network", VerificationFailed(VenueImportFailure.UNSUPPORTED_DEPLOYMENT))
+    @Test fun endedLinkMismatch() = captureEnded("link-pack-mismatch", VenueImportOutcome.LinkPackMismatch)
 
     @Test fun radioEnded() {
         venue.show().broadcast().on { radio.onEnded!!(VenueRadioFailure.BLUETOOTH_UNAVAILABLE) }
@@ -165,11 +175,13 @@ class VenueScreenScreenshotTest {
 
     private fun captureInterrupted(name: String, answer: VenueImportOutcome) {
         venue.show().broadcast().interrupt(answer)
+        assertTrue(venue.state.isInterrupted, name)
         capture("interrupted-$name", "venue-check-again", stop)
     }
 
     private fun captureEnded(name: String, answer: VenueImportOutcome) {
         venue.show().broadcast().interrupt(answer)
+        assertEquals(true, venue.state.refusal?.endedBroadcast, name)
         capture("broadcast-ended-$name", check)
     }
 

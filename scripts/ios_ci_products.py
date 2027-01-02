@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path, PurePosixPath
 import plistlib
+import re
 import tarfile
 
 
@@ -41,12 +42,16 @@ def unpack(archive_path, derived_data, checkout, sha, provenance):
         for key, expected in {"sha": sha, **provenance}.items():
             if manifest.get(key) != expected:
                 raise ValueError(f"test product provenance mismatch: {key}")
+        regular_products = set()
         for member in archive.getmembers():
             path = PurePosixPath(member.name)
             if path.is_absolute() or ".." in path.parts or not (
                 member.name == "manifest.json" or path.is_relative_to("Build/Products")
-            ) or not (member.isfile() or member.isdir() or member.issym()):
+            ) or not (member.isfile() or member.isdir() or member.issym()
+                      or (member.islnk() and member.linkname in regular_products)):
                 raise ValueError(f"unsafe product archive member: {member.name}")
+            if member.isfile() and member.name != "manifest.json":
+                regular_products.add(member.name)
             if member.issym():
                 target = (derived_data / path.parent / member.linkname).resolve()
                 if not target.is_relative_to((derived_data / "Build/Products").resolve()):
@@ -55,10 +60,15 @@ def unpack(archive_path, derived_data, checkout, sha, provenance):
         archive.extractall(derived_data, filter="data")
     run = test_run(derived_data)
 
+    replacements = {
+        manifest["source_checkout"]: str(checkout.resolve()),
+        manifest["source_derived_data"]: str(derived_data.resolve()),
+    }
+    sources = re.compile("|".join(map(re.escape, sorted(replacements, key=len, reverse=True))))
+
     def relocate(value):
         if isinstance(value, str):
-            return value.replace(manifest["source_derived_data"], str(derived_data.resolve())).replace(
-                manifest["source_checkout"], str(checkout.resolve()))
+            return sources.sub(lambda match: replacements[match[0]], value)
         if isinstance(value, list):
             return [relocate(item) for item in value]
         if isinstance(value, dict):

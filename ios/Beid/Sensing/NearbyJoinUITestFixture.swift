@@ -39,7 +39,9 @@ enum NearbyJoinUITestFixture {
     let store = ExportedKotlinPackages.org.levarac.parallax.discovery.createNearbyEventDiscoveryStore()
     _ = ExportedKotlinPackages.org.levarac.parallax.discovery.recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
       store: store, peripheralId: "nearby-ui-fixture", eventDisplayName: "Sample gathering",
-      eventCodeHashHex: hash, rawContainerHex: "03000004", agreesWithRegistry: false,
+      eventCodeHashHex: hash, rawContainerHex: "03000004",
+      relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+      agreesWithRegistry: false,
       additionalNamesOmitted: false, additionalEventsOmitted: false, observedAtEpochMillis: now * 1_000
     )
     if !arguments.contains("-beid-nearby-unverified-fixture") {
@@ -69,7 +71,9 @@ enum NearbyJoinUITestFixture {
     for other in additionalEvents.prefix(additionalCount) {
       _ = ExportedKotlinPackages.org.levarac.parallax.discovery.recordNearbyEventRadioSelfVerifiedEnvelopeFromHex(
         store: store, peripheralId: "sample-\(other.hash)", eventDisplayName: other.name,
-        eventCodeHashHex: other.hash, rawContainerHex: "03000004", agreesWithRegistry: false,
+        eventCodeHashHex: other.hash, rawContainerHex: "03000004",
+        relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
+        agreesWithRegistry: false,
         additionalNamesOmitted: false, additionalEventsOmitted: false, observedAtEpochMillis: now * 1_000
       )
       guard let otherAttempt = ExportedKotlinPackages.org.levarac.parallax.discovery
@@ -139,6 +143,7 @@ final class NearbyJoinUITestEngine: ObservableObject, EventJoinControlling, Part
   private var joinCount = 0
   private var eventCode: String?
   var onEvent: ((BarnardEvent) -> Void)?
+  var onDebugEvent: ((BarnardDebugEvent) -> Void)?
 
   func requestJoinPermissions(_ completion: @escaping (Bool, Bool) -> Void) { completion(true, true) }
   func startDiscoveryScan() {}
@@ -148,6 +153,9 @@ final class NearbyJoinUITestEngine: ObservableObject, EventJoinControlling, Part
     eventCode = context.joinCode
     receipt = "joins=\(joinCount) event=\(context.joinCode)"
   }
+  func resumeAutomaticOperation(
+    for context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+  ) {}
   func leaveJoinedEvent() { eventCode = nil }
   func stopAutomaticOperation() {}
   func currentJoinedEventCode() -> String? { eventCode }

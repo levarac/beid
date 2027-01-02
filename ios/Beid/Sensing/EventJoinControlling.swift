@@ -48,6 +48,7 @@ protocol EventJoinControlling: AnyObject {
   /// Barnard's event stream. Satisfied by `BarnardEngine`'s own stored
   /// property, so production wiring is unchanged.
   var onEvent: ((BarnardEvent) -> Void)? { get set }
+  var onDebugEvent: ((BarnardDebugEvent) -> Void)? { get set }
 
   /// Asks for the radio permissions sensing needs, and reports the only two
   /// fields this app reads.
@@ -92,6 +93,10 @@ protocol EventJoinControlling: AnyObject {
   /// would put that hole straight back.
   func joinAndStart(
     _ context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+  )
+
+  func resumeAutomaticOperation(
+    for context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
   )
 
   /// Clears the joined event. Named apart from Barnard's `leaveEvent()` for
@@ -182,6 +187,16 @@ extension BarnardEngine: EventJoinControlling {
   ) {
     joinEvent(context.joinCode)
     startAuto()
+  }
+
+  func resumeAutomaticOperation(
+    for context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+  ) {
+    let permission = getPermissionStatus()
+    guard permission.canScan, permission.canAdvertise, getCurrentEventCode() == context.joinCode else { return }
+    // A reset can clear CoreBluetooth's services while Barnard still holds
+    // the characteristic. Reapply the same code to rebuild the GATT database.
+    joinAndStart(context)
   }
 
   func leaveJoinedEvent() {

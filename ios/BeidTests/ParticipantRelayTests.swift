@@ -340,16 +340,9 @@ final class ParticipantRelayTests: XCTestCase {
     )
   }
 
-  /// beid#437's other half: `stopParticipantRelay` is now the *only* closer,
-  /// so it has to clear the stored id and not merely publish a nil alongside
-  /// it. Every no-argument `republishRelayGateState` — a candidate snapshot
-  /// arriving, a definition being cached, the relay being re-armed — rebuilds
-  /// the gate from that property, so a stale id left behind would re-open a
-  /// gate the user had already left. Before #437 this was covered by the
-  /// identity-verification lifecycle clearing the property; that writer is
-  /// gone, which is what makes this assertion load-bearing rather than
-  /// incidental.
-  func testStoppingTheRelayClearsTheStoredGateId() throws {
+  /// A stale stored id would reopen the gate on the next update. A stale
+  /// published id would keep the verifier open even after it was detached.
+  func testStoppingTheRelayClearsTheStoredAndPublishedGateIds() throws {
     let relay = RecordingParticipantRelayControl()
     let coordinator = makeIsolatedSensingCoordinator(
       for: self,
@@ -373,8 +366,12 @@ final class ParticipantRelayTests: XCTestCase {
       "the gate must be open before stopping can be observed to close it"
     )
 
+    let verifier = try XCTUnwrap(relay.verifier as? ParticipantRelayVerifier)
+    XCTAssertEqual(verifier.publishedJoinedEventIdHexForTesting, context.eventIdHex)
+
     coordinator.stopParticipantRelay()
 
+    XCTAssertNil(verifier.publishedJoinedEventIdHexForTesting)
     XCTAssertNil(
       coordinator.relayGateJoinedEventIdHexForTesting,
       "stopping the relay must clear the stored gate id, not just publish nil once"
@@ -658,6 +655,7 @@ final class ParticipantRelayTests: XCTestCase {
         eventDisplayName: "Community night",
         eventCodeHashHex: hashHex,
         rawContainerHex: "03000004" + envelopeHex,
+        relayHopCount: 0, relayExpiresAtEnin: 10, eninSeconds: 300,
         agreesWithRegistry: false,
         additionalNamesOmitted: false,
         additionalEventsOmitted: false,

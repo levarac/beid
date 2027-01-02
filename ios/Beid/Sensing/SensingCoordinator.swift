@@ -4,6 +4,7 @@
 import Barnard
 import BarnardCore
 import BeidSharedKit
+import CoreBluetooth
 import Foundation
 import UIKit
 import os
@@ -239,10 +240,6 @@ enum SensingScreenshotFixture: String {
 final class SensingCoordinator: ObservableObject {
   weak var diagnostics: DiagnosticsController? {
     didSet {
-      keychainEngine?.onDebugEvent = { [weak self] event in
-        // Barnard delivers debug events on the main queue.
-        MainActor.assumeIsolated { self?.recordDiagnosticDebugEvent(event) }
-      }
       keychainEngine?.onB002ReadResponse = { [weak self] response in
         // The peripheral delegate runs on the main queue. Do not enqueue the
         // raw payload for later delivery under a different consent.
@@ -263,6 +260,12 @@ final class SensingCoordinator: ObservableObject {
     }
   }
   @Published private(set) var firstUploadNoticeRequested = false
+  @Published var windowSaveFailed = false
+
+  func retryWindowSaves() {
+    // Let SwiftUI dismiss the current alert before a failed retry presents it again.
+    Task { @MainActor [weak self] in self?.reportSubmissionRuntime?.retryWindowSaves() }
+  }
   private var firstUploadNoticeDeferredForSession = false
   var canConfigureReportSending: Bool { reportSubmissionRuntime != nil }
 
@@ -310,6 +313,7 @@ final class SensingCoordinator: ObservableObject {
   @Published private(set) var phase: ScanPhase = .idle {
     didSet {
       guard phase == .idle else { return }
+      endParticipantRadioRecovery()
       endArrival()
       firstUploadNoticeDeferredForSession = false
       let shouldStopHomeDiscovery = stopHomeStandbyDiscoveryOnIdle == true
@@ -428,6 +432,14 @@ final class SensingCoordinator: ObservableObject {
   private var replayingDetections = false
   private var stoppedAtExpiry = false
   private var participantRadioStopped = false
+  private var radioContext: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext?
+  private var bluetoothState: BluetoothAuthorizationState = .notDetermined
+  private var radioRecovery: Task<Void, Never>?
+  private var managersWaitingForPower = Set<String>()
+  private var radioStartFailed = false
+  private var radioReportedActive = false
+  private var radioRecoveryExhausted = false
+  @Published private(set) var isRadioPaused = false
   // Keep the callbacks waiting for their MainActor hop available to a wake
   // that runs first. Never call the engine or a callback under this lock.
   private struct RadioInbox: Sendable {
@@ -475,7 +487,7 @@ final class SensingCoordinator: ObservableObject {
 
   /// The opening replaces the live details until the person presses Keep sensing.
   var showsArrival: Bool {
-    guard arrival.joinedAt != nil, !arrival.isAcknowledged, joinRefusalReasonKey == nil else { return false }
+    guard !isRadioPaused, arrival.joinedAt != nil, !arrival.isAcknowledged, joinRefusalReasonKey == nil else { return false }
     #if DEBUG
     // Most UI tests are about the live details, which a person sees after Keep sensing.
     let arguments = ProcessInfo.processInfo.arguments
@@ -768,17 +780,29 @@ final class SensingCoordinator: ObservableObject {
     demoInterpreterIsParked ? demoInterpreterCursor : nil
   }
 
-  /// The number of ENIN windows locally signed and stored for one event
-  /// (beid#137's Transparency screen, "Recorded on device" row —
-  /// `docs/specs/visibility-aggregation-ui.md` §5.1). Filters
-  /// `WindowReportStore.reports` by `eventCode`, which is `WindowReport`'s
-  /// own stable per-event field — not the shared unsent-window ledger,
-  /// which has no event scoping (`openWindow` takes only an opaque UUID)
-  /// and never drains today (no report-submission path exists yet), so a
-  /// ledger-derived count would be lifetime-cumulative across every
-  /// session ever run rather than scoped to this event.
+  /// A canonical capture can outlive a failed legacy signature. Conversely,
+  /// the legacy summary alone cannot replace the peers of a failed capture.
+  /// Combine captures across recordings before checking for incomplete intervals.
+  private func recordedWindowCount(_ reports: [WindowReport], matching: (String?) -> Bool) -> Int {
+    var enins: [UUID: Int] = [:]
+    for report in reports where matching(report.eventCode) {
+      enins[report.id] = report.enin
+    }
+    var saved = Set(enins.keys)
+    var failed = Set<UUID>()
+    for proof in proofStore?.proofs ?? [] where matching(proof.eventCode) {
+      guard let saves = proof.windowSaves else { continue }
+      saved.formUnion(saves.saved)
+      failed.formUnion(saves.failed)
+      if let intervals = saves.enins {
+        enins.merge(intervals) { _, capture in capture }
+      }
+    }
+    return RecordingWindowSaves(saved: saved, failed: failed, enins: enins).intervalCounts.saved
+  }
+
   func recordedWindowCount(forEventCode eventCode: String) -> Int {
-    windowReportStore.reports.filter { $0.eventCode == eventCode }.count
+    recordedWindowCount(windowReportStore.reports) { $0 == eventCode }
   }
 
   /// Display metadata for an already-linked UUID; absence is never an ENIN guess.
@@ -794,7 +818,7 @@ final class SensingCoordinator: ObservableObject {
 
   func availableRecordedWindowCount(forEventCode eventCode: String) -> Int? {
     guard !isLedgerLoading, let reports = try? windowReportStore.persistedReportsForLedgerRecovery() else { return nil }
-    return reports.filter { EventGrouping.sameEvent($0.eventCode, eventCode) }.count
+    return recordedWindowCount(reports) { EventGrouping.sameEvent($0, eventCode) }
   }
 
   /// beid#292's Transparency screen ("Sent"/"Acceptance receipt" rows): the
@@ -1044,9 +1068,8 @@ final class SensingCoordinator: ObservableObject {
   /// only so a test need not spend thirty real seconds watching one tick.
   private let relayCadenceNanoseconds: UInt64
 
-  /// The gate's current event id, as the verifier would read it. Exposed so a
-  /// test can assert the gate stays shut for an event whose definition has not
-  /// been verified; nothing in the app reads it.
+  /// The stored id used for the next publication. The verifier reads the
+  /// last published id, exposed by `publishedJoinedEventIdHexForTesting`.
   var relayGateJoinedEventIdHexForTesting: String? { relayGateEventIdHex }
 
   /// The canonical event id the relay gate is open for, which is deliberately
@@ -1195,8 +1218,13 @@ final class SensingCoordinator: ObservableObject {
   /// Detections admitted while the first event-found transition is waiting on
   /// an owner key. Kept raw so a successful explicit key retry can run the
   /// normal reducer and persistence path exactly once.
+  private struct WaitingPeer: Hashable {
+    let enin: Int
+    let rpid: String
+  }
+  private var waitingPeerIndices: [WaitingPeer: Int] = [:]
   private var queuedDetectionsWhileOwnerKeyUnavailable:
-    [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?)] = []
+    [(enin: Int, rpid: String, detectedDisplayId: String?, reporterRpid: String?, observedAt: Date?, span: ClosedRange<Date>?)] = []
   /// Signal-strength samples `handleSignalStrength` deferred while
   /// `isLedgerLoading` was `true`. A separate queue on purpose (beid#652):
   /// RSSI never joins the detection tuple above or reaches `handleDetection`.
@@ -1467,7 +1495,17 @@ final class SensingCoordinator: ObservableObject {
   /// one.
   private var rpidsAwaitingDisplayId: Set<String> = []
   private var currentWindowEnin: Int?
-  private var currentWindowId: UUID?
+  private var currentWindowId: UUID? {
+    didSet {
+      windowCheckpointTimer?.cancel()
+      windowCheckpointTimer = nil
+      windowClosingTime = nil
+      savedFirstPeerChange = false
+    }
+  }
+  private var windowCheckpointTimer: (any ReportSubmissionRetryCancellation)?
+  private var windowClosingTime: TimeInterval?
+  private var savedFirstPeerChange = false
   private var currentWindowObservationReference: String?
   #if DEBUG
   /// Test seam for pre-seeding an already-durable observation artifact so
@@ -1918,6 +1956,7 @@ final class SensingCoordinator: ObservableObject {
       }
 
       self.windowReportStore = recoveredWindowReportStore
+      self.reconcileWindowSaves()
       self.unsentWindowLedgerRuntime = recoveredRuntime
       self.selfProofCheckpointStore = SelfProofCheckpointStore(fileURL: selfProofCheckpointFileURL)
       if let loadFailure {
@@ -2201,6 +2240,13 @@ final class SensingCoordinator: ObservableObject {
     if let ledgerFailure {
       ledgerHealth = .degraded(reason: ledgerFailure, since: Date())
     }
+    engine.onDebugEvent = { [weak self] event in
+      // Barnard delivers manager states on the main queue, independently of diagnostics.
+      MainActor.assumeIsolated {
+        self?.receiveManagerState(event)
+        self?.recordDiagnosticDebugEvent(event)
+      }
+    }
     engine.onEvent = { [weak self] event in
       guard let self else { return }
       if case .detection = event {
@@ -2210,6 +2256,12 @@ final class SensingCoordinator: ObservableObject {
       }
     }
     reconcileSigningKeyChangeAcknowledgements()
+    self.reportSubmissionRuntime?.onWindowSaveFailure = { [weak self] failed in
+      self?.windowSaveFailed = failed
+    }
+    self.reportSubmissionRuntime?.onLateWindowSave = { [weak self] in
+      self?.reconcileWindowSaves()
+    }
     self.reportSubmissionRuntime?.onFirstUploadNoticeRequired = { [weak self] in
       guard let self, !self.firstUploadNoticeDeferredForSession else { return }
       self.firstUploadNoticeRequested = true
@@ -2230,18 +2282,14 @@ final class SensingCoordinator: ObservableObject {
       self?.recordSigningKeyChange(forEventCode: eventCode, reason: reason)
     }
     if !deferCheckpointRecovery {
+      reconcileWindowSaves()
       rebuildSelfProofDiscardNotices()
       reconcileSelfProofCheckpointIfNeeded()
     }
   }
 
   private func rebuildSelfProofDiscardNotices() {
-    guard !selfProofCheckpointStore.isPersistenceSuspended else { return }
-    // A terminal parent is not a completed discard while its input remains.
-    let retainedCheckpointProofId = selfProofCheckpointStore.checkpoint?.proofId
-    let unacknowledgedEvents = (proofStore?.unacknowledgedSigningDiscardEvents(
-      excludingProofId: retainedCheckpointProofId
-    ) ?? [])
+    let unacknowledgedEvents = (proofStore?.unacknowledgedSigningKeyChangeEventCodes ?? [])
       .subtracting(reportSubmissionRuntime?.acknowledgedSigningKeyChangeEventCodes ?? [])
     for eventCode in unacknowledgedEvents.sorted() {
       recordSigningKeyChange(
@@ -2321,6 +2369,14 @@ final class SensingCoordinator: ObservableObject {
       }
       isScanning = state.isScanning
       isAdvertising = state.isAdvertising
+      if let context = radioContext, state.eventCode == context.joinCode {
+        // Barnard may report the outage before the monitor does. An
+        // unsuccessful advertise_start alone is not a power loss.
+        if radioReportedActive && (!isScanning || state.reasonCode == "advertise_stop") {
+          isRadioPaused = true
+        }
+        updateParticipantRadio(active: isScanning && isAdvertising && state.reasonCode != "advertise_failed")
+      }
       if homeStandbyDiscoveryRequested && !isScanning {
         startHomeStandbyDiscovery()
       }
@@ -2352,33 +2408,13 @@ final class SensingCoordinator: ObservableObject {
         additionalNamesOmitted: hint.additionalNamesOmitted,
         additionalEventsOmitted: hint.additionalEventsOmitted
       )
-    // The remaining cases are deliberately ignored, and they are named rather
-    // than swept up by `default:` so that this switch is exhaustive over
-    // `BarnardEvent`. Exhaustiveness is the point: with a `default:` here,
-    // deleting any one of the handled cases above compiles and silently stops
-    // handling that event, which is how beid#571's contract test could stay
-    // green with the `.eventInfoEnvelopeV2` case removed. Barnard is an SPM
-    // source dependency without library evolution, so the compiler treats this
-    // enum as frozen and needs no `@unknown default`.
-    //
-    // The cost, accepted on purpose: a barnard version that adds a case breaks
-    // this build. That is the intended prompt to decide what the new event
-    // means here, instead of dropping it without anyone noticing.
-    //
-    // Why each is ignored today: `.constraint` and `.error` are barnard's own
-    // diagnostics, which this app surfaces through its sensing state rather
-    // than by reacting per event, and reacting to them one at a time would
-    // duplicate that state machine.
-    //
-    // `.rssiUpdate` used to be in this list. It no longer is (beid#652): it
-    // is handled below, and it is handled by the same sibling function the
-    // `.detection` case calls, because it is the same kind of value — signal
-    // strength, used for display only, never for any decision. What has not
-    // changed is the part that mattered: no beid *decision* reads it. Being
-    // handled is not the same as being trusted, and nothing that records,
-    // signs, or submits may start reading it now that it has a home.
-    case .constraint, .error:
-      break
+    case .constraint(let constraint):
+      if constraint.code == "bluetooth_not_ready" { updateParticipantRadio(active: false) }
+    case .error(let error):
+      if error.code == "advertise_failed" || error.code == "gatt_service_add_failed" {
+        radioStartFailed = true
+        updateParticipantRadio(active: false)
+      }
     case .rssiUpdate(let update):
       recordDiagnostic(.rssiUpdated(rpid: update.rpid, rssi: update.rssi))
       receiveRadioSignalStrength(
@@ -2622,6 +2658,7 @@ final class SensingCoordinator: ObservableObject {
   }
 
   private func clearOwnerKeyRetryDetections() {
+    waitingPeerIndices.removeAll()
     queuedDetectionsWhileOwnerKeyUnavailable.removeAll(keepingCapacity: false)
     pendingDetectionIdentity = nil
   }
@@ -2668,21 +2705,30 @@ final class SensingCoordinator: ObservableObject {
         eventCode: code, eventIdHex: pendingCanonicalEventIdHex, signingKey: key, owner: previous
       )
     }
-    guard !queuedDetectionsWhileOwnerKeyUnavailable.contains(where: {
-      $0.enin == enin && $0.rpid == rpid
-        && $0.detectedDisplayId == detectedDisplayId
-        && $0.reporterRpid == reporterRpid
-        && $0.observedAt == observedAt
-    }) else {
+    let peer = WaitingPeer(enin: enin, rpid: rpid)
+    if let index = waitingPeerIndices[peer] {
+      var entry = queuedDetectionsWhileOwnerKeyUnavailable[index]
+      if BeidSharedKit.sensing.normalizedDisplayIdOrNull(detectedDisplayId: entry.detectedDisplayId) == nil {
+        entry.detectedDisplayId = detectedDisplayId
+      }
+      entry.reporterRpid = entry.reporterRpid ?? reporterRpid
+      if let observedAt {
+        entry.observedAt = entry.observedAt ?? observedAt
+        let span = entry.span ?? (observedAt...observedAt)
+        entry.span = min(span.lowerBound, observedAt)...max(span.upperBound, observedAt)
+      }
+      queuedDetectionsWhileOwnerKeyUnavailable[index] = entry
       return
     }
+    waitingPeerIndices[peer] = queuedDetectionsWhileOwnerKeyUnavailable.count
     queuedDetectionsWhileOwnerKeyUnavailable.append(
       (
         enin: enin,
         rpid: rpid,
         detectedDisplayId: detectedDisplayId,
         reporterRpid: reporterRpid,
-        observedAt: observedAt
+        observedAt: observedAt,
+        span: observedAt.map { $0...$0 }
       )
     )
   }
@@ -2702,6 +2748,10 @@ final class SensingCoordinator: ObservableObject {
         observedAt: detection.observedAt,
         for: latestSession
       )
+      if let span = detection.span {
+        rememberSighting(at: span.lowerBound)
+        rememberSighting(at: span.upperBound)
+      }
     }
   }
 
@@ -2778,7 +2828,7 @@ final class SensingCoordinator: ObservableObject {
     if currentWindowReporterRpid == nil {
       currentWindowReporterRpid = reporterRpid
     }
-    currentWindowRpids.insert(rpid)
+    let newPeer = currentWindowRpids.insert(rpid).inserted
 
     let deviceCountChanged = recordDeviceIdentity(
       enin: enin, rpid: rpid, detectedDisplayId: detectedDisplayId, observedAt: observedAt
@@ -2793,8 +2843,18 @@ final class SensingCoordinator: ObservableObject {
     if result.resultingPhase == .RECORDING {
       // Include the detection that opened the window. Confirmation may also
       // occur later in the same window, after the parent Record is saved.
-      if result.confirmedEvent || previousWindow != currentWindowId {
+      if result.confirmedEvent || previousWindow != currentWindowId || selfProofCheckpointStore.isRetryDue {
         checkpointSelfProofStateIfNeeded()
+        // The proof checkpoint cancels the pending peer write. A new timer saves its own first batch.
+        if couldCloseByTimer { checkpointObservationWindow() }
+      } else if !savedFirstPeerChange, (newPeer || deviceCountChanged), selfProofCheckpointStore.lastSaveError == nil {
+        // Save the first change immediately. Later peers share a timer that a
+        // steady stream of detections cannot push back.
+        savedFirstPeerChange = true
+        checkpointSelfProofStateIfNeeded()
+        checkpointObservationWindow()
+      } else if newPeer || deviceCountChanged {
+        scheduleWindowCheckpoint()
       }
       ensureLedgerWindowOpen()
     }
@@ -3023,7 +3083,7 @@ final class SensingCoordinator: ObservableObject {
   /// native-owned associated data (`EventSession`/`peersVerified`) — the
   /// conversion half of the adapter contract for every call into
   /// `BeidSharedKit.sensing`.
-  private var currentPhaseKind: BeidSharedKit.sensing.ScanPhaseKind {
+  var currentPhaseKind: BeidSharedKit.sensing.ScanPhaseKind {
     switch phase {
     case .idle: return .IDLE
     case .sensing: return .SENSING
@@ -3357,6 +3417,7 @@ final class SensingCoordinator: ObservableObject {
   /// Calls the Barnard SDK's leave API (`BarnardEngine.leaveEvent`) to clear
   /// whichever manual or nearby join code is current.
   func leaveEvent() {
+    if radioContext != nil { engine.stopAutomaticOperation() }
     clearRecordingPeriod()
     pendingDetections.withLock { $0 = RadioInbox() }
     clearOwnerKeyRetryDetections()
@@ -3756,6 +3817,9 @@ final class SensingCoordinator: ObservableObject {
       }
       guard !settlePeriodAndCheckExpiry() else { finishExpiredRecording(); return }
       pendingDetections.withLock { $0.acceptsDetections = true }
+      radioContext = context
+      // Bluetooth can go off while the join waits for the registry.
+      if bluetoothState == .poweredOff { isRadioPaused = true }
       engine.joinAndStart(context)
       // Not at `.sensing`, which begins before the permissions and the registry read.
       arrival.join(at: sensingPresentationNow(Date()))
@@ -3781,7 +3845,89 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
+  private func receiveManagerState(_ event: BarnardDebugEvent) {
+    guard event.name == "central_state" || event.name == "peripheral_state",
+      let state = event.data?["state"] as? Int else { return }
+    if state == CBManagerState.poweredOn.rawValue {
+      guard managersWaitingForPower.remove(event.name) != nil, isRadioPaused else { return }
+      updateParticipantRadio(active: false)
+    } else {
+      managersWaitingForPower.insert(event.name)
+      guard radioContext != nil, radioReportedActive || isRadioPaused else { return }
+      cancelRadioRecovery()
+      radioReportedActive = false
+      isRadioPaused = true
+    }
+  }
+
+  func receiveBluetoothState(_ state: BluetoothAuthorizationState) {
+    guard bluetoothState != state else { return }
+    bluetoothState = state
+    guard radioContext != nil else { return }
+    if state == .granted {
+      updateParticipantRadio(active: false)
+    } else {
+      cancelRadioRecovery()
+      isRadioPaused = true
+      radioReportedActive = false
+      // Clear Barnard's deferred starts as well as any active transport.
+      engine.stopAutomaticOperation()
+    }
+  }
+
+  // The monitor and Barnard's two managers can report loss in any order.
+  // Only this task restarts the joined radio. An advertise_start report
+  // can still be followed by advertise_failed before the next check.
+  private func updateParticipantRadio(active: Bool) {
+    guard radioContext != nil, bluetoothState == .granted, !radioRecoveryExhausted else { return }
+    radioReportedActive = active
+    guard isRadioPaused, !active, managersWaitingForPower.isEmpty, radioRecovery == nil else { return }
+    radioStartFailed = false
+    radioRecovery = Task { @MainActor [weak self] in
+      let limit = 3
+      var delay = 200
+      for attempt in 0...limit {
+        try? await Task.sleep(for: .milliseconds(delay))
+        guard !Task.isCancelled, let self, let context = self.radioContext else { return }
+        guard !self.settlePeriodAndCheckExpiry() else { self.finishExpiredRecording(); return }
+        guard self.engine.currentJoinedEventCode() == context.joinCode else {
+          self.cancelRadioRecovery()
+          return
+        }
+        if self.radioReportedActive && !self.radioStartFailed {
+          self.radioRecovery = nil
+          self.isRadioPaused = false
+          return
+        }
+        guard attempt < limit else {
+          self.radioRecoveryExhausted = true
+          self.radioRecovery = nil
+          // A working scan can still record detections without advertising.
+          return
+        }
+        // Reserve the last start for a slow manager if no failure was reported.
+        delay = attempt == 1 && !self.radioStartFailed ? 2_500 : 500
+        self.radioStartFailed = false
+        self.engine.resumeAutomaticOperation(for: context)
+      }
+    }
+  }
+
+  private func cancelRadioRecovery() {
+    radioRecovery?.cancel()
+    radioRecovery = nil
+    radioRecoveryExhausted = false
+  }
+
+  private func endParticipantRadioRecovery() {
+    cancelRadioRecovery()
+    radioContext = nil
+    radioReportedActive = false
+    isRadioPaused = false
+  }
+
   private func clearRecordingPeriod() {
+    endParticipantRadioRecovery()
     recordingPeriod = nil
     periodWake?.cancel()
     periodWake = nil
@@ -3808,6 +3954,7 @@ final class SensingCoordinator: ObservableObject {
   private func stopParticipantRadio() {
     guard !participantRadioStopped else { return }
     participantRadioStopped = true
+    endParticipantRadioRecovery()
     clearOwnerKeyRetryDetections()
     stopParticipantRelay()
     // Barnard delivers CoreBluetooth events on the main queue and stops
@@ -4182,6 +4329,9 @@ final class SensingCoordinator: ObservableObject {
     joinRefusalReasonKey = nil
     activeCommit = nil
     activeEventSigningPublicKey = nil
+    if let activeProofId {
+      proofStore?.updateWindowSaves(for: activeProofId) { $0.openLaunchID = nil }
+    }
     activeProofId = nil
     pendingBindingMessage = nil
     bindingState = .none
@@ -4200,16 +4350,6 @@ final class SensingCoordinator: ObservableObject {
       // Reading a new session's key does not resolve an earlier capture.
       if !hasUnacknowledgedCaptureFailure { signingKeyAvailabilityFailure = nil }
       eventSigningKeyFailure = pendingSigningKeyChangeEvents.first?.reason.failure ?? signingKeyAvailabilityFailure
-      // Complete any existing launch checkpoint with the resolved secret
-      // before a new session can replace that checkpoint.
-      proofStore?.reloadAfterReadFailure()
-      reconcileSelfProofCheckpointIfNeeded()
-      guard selfProofCheckpointStore.checkpoint == nil else {
-        discoveryOnlyScanOwned = false
-        engine.stopAutomaticOperation()
-        refuseJoin(.eventSigningKeyUnavailable, "The earlier record could not be completed.", reasonKey: "device_key_unavailable")
-        return false
-      }
       return true
     } catch {
       if !suppressAcknowledgedOutage || !hasAcknowledgedDeviceKeyUnavailable {
@@ -4677,6 +4817,9 @@ final class SensingCoordinator: ObservableObject {
       eventDisplayName: envelope.eventDisplayName,
       eventCodeHash: Data(envelope.eventCodeHash),
       rawContainer: event.rawContainer,
+      relayHopCount: Int32(envelope.relayHopCount),
+      relayExpiresAtEnin: envelope.relayExpiresAtEnin,
+      eninSeconds: Int32(envelope.eninSeconds),
       verifiedEventIdHex: "0x" + Data(envelope.eventId).lowercaseHexString,
       registryAgreement: { definition in
         BarnardB005EnvelopeV2.registryAgreement(envelope, definition: definition) == .agrees
@@ -4695,7 +4838,7 @@ final class SensingCoordinator: ObservableObject {
   /// directly. Both entries are MainActor-isolated by `engine.onEvent`'s
   /// `Task { @MainActor in }`.
   ///
-  /// This records an observation and raises the hash's receiver tier. It never
+  /// This records an observation and updates the hash's receiver tier. It never
   /// joins, never touches session state, and never assigns REGISTRY_VERIFIED
   /// itself -- the shared reducer owns that, and only once this host's own
   /// registry read agrees.
@@ -4704,6 +4847,9 @@ final class SensingCoordinator: ObservableObject {
     eventDisplayName: String,
     eventCodeHash: Data,
     rawContainer: Data,
+    relayHopCount: Int32,
+    relayExpiresAtEnin: Int64,
+    eninSeconds: Int32,
     verifiedEventIdHex: String? = nil,
     registryAgreement: @escaping (BarnardEventDefinitionV1) -> Bool,
     observedAtEpochMillis: Int64? = nil
@@ -4724,12 +4870,22 @@ final class SensingCoordinator: ObservableObject {
         eventDisplayName: eventDisplayName,
         eventCodeHashHex: hash,
         rawContainerHex: rawContainer.lowercaseHexString,
+        relayHopCount: relayHopCount,
+        relayExpiresAtEnin: relayExpiresAtEnin,
+        eninSeconds: eninSeconds,
         agreesWithRegistry: agrees,
         additionalNamesOmitted: false,
         additionalEventsOmitted: false,
         observedAtEpochMillis: observedAt
       )
-    guard update.acceptedHint else { return }
+    guard update.acceptedHint else {
+      // A relay can expire between verification and this callback.
+      if update.changed {
+        publishNearbyEventDiscovery(update.snapshot, asOf: observedAt)
+        resolveNearbyCandidates(update.snapshot)
+      }
+      return
+    }
     emitJoinStageDiagnostic(
       joinDiagnosticLog,
       eventIdHex: verifiedEventIdHex,
@@ -5040,20 +5196,23 @@ final class SensingCoordinator: ObservableObject {
           Task { @MainActor in
             guard let self else { return }
             guard generation == self.nearbyDiscoveryCallbackGeneration else { return }
+            let eventID = resolution.isSuccess ? resolution.eventIdHex : nil
+            let failure: ExportedKotlinPackages.org.levarac.parallax.discovery
+              .NearbyEventRegistryResolutionResult = resolution.errorCode == "event_code_lookup_not_found"
+              ? .NOT_REGISTERED : .LOOKUP_UNAVAILABLE
             guard ExportedKotlinPackages.org.levarac.parallax.discovery
-              .isNearbyEventRegistryResolutionAttemptActive(
+              .acceptNearbyEventRegistryResponse(
                 store: self.nearbyDiscoveryStore,
-                attempt: attempt
+                attempt: attempt,
+                result: eventID == nil ? failure : nil,
+                nowEpochMillis: self.nearbyDiscoveryClock()
               )
             else { return }
-            guard resolution.isSuccess, let eventID = resolution.eventIdHex else {
-              let result: ExportedKotlinPackages.org.levarac.parallax.discovery
-                .NearbyEventRegistryResolutionResult = resolution.errorCode == "event_code_lookup_not_found"
-                ? .NOT_REGISTERED : .LOOKUP_UNAVAILABLE
+            guard let eventID else {
               _ = ExportedKotlinPackages.org.levarac.parallax.discovery
                 .completeNearbyEventRegistryResolutionFromHex(
                   store: self.nearbyDiscoveryStore, attempt: attempt,
-                  result: result, resolvedEventIdHex: nil,
+                  result: failure, resolvedEventIdHex: nil,
                   verifiedDefinitionJoinMode: nil,
                   verifiedDefinitionEventIdHex: nil,
                   verifiedDefinitionEventCodeHashHex: nil,
@@ -5074,7 +5233,7 @@ final class SensingCoordinator: ObservableObject {
                 snapshot: armed.snapshot,
                 hash: hash,
                 eventIdHex: nil,
-                outcome: self.nearbyRegistryOutcome(result),
+                outcome: self.nearbyRegistryOutcome(failure),
                 attempt: String(describing: attemptNumber)
               )
               self.resolveNearbyCandidates(armed.snapshot)
@@ -5109,15 +5268,17 @@ final class SensingCoordinator: ObservableObject {
       Task { @MainActor in
         guard let self else { return }
         guard generation == self.nearbyDiscoveryCallbackGeneration else { return }
-        guard ExportedKotlinPackages.org.levarac.parallax.discovery
-          .isNearbyEventRegistryResolutionAttemptActive(
-            store: self.nearbyDiscoveryStore,
-            attempt: attempt
-          )
-        else { return }
         let result: ExportedKotlinPackages.org.levarac.parallax.discovery
           .NearbyEventRegistryResolutionResult = verified?.isSuccess == true
           ? .VERIFIED : .VERIFICATION_UNAVAILABLE
+        guard ExportedKotlinPackages.org.levarac.parallax.discovery
+          .acceptNearbyEventRegistryResponse(
+            store: self.nearbyDiscoveryStore,
+            attempt: attempt,
+            result: result,
+            nowEpochMillis: self.nearbyDiscoveryClock()
+          )
+        else { return }
         let definition = verified?.context.flatMap(Self.barnardDefinition(from:))
         if result == .VERIFIED, let definition {
           self.nearbyVerifiedDefinitions[hash] = definition
@@ -5127,6 +5288,11 @@ final class SensingCoordinator: ObservableObject {
           self.nearbyPeriodResolutions.removeValue(forKey: hash)
         }
         let agrees = definition.map { self.nearbyEnvelopeAgreements[hash]?($0) ?? false } ?? false
+        // The response can beat the timer after its deadline. Expire sources
+        // before applying the agreement, then arm retries after completion.
+        let completedAt = self.nearbyDiscoveryClock()
+        _ = ExportedKotlinPackages.org.levarac.parallax.discovery
+          .refreshNearbyEventDiscovery(store: self.nearbyDiscoveryStore, nowEpochMillis: completedAt)
         _ = ExportedKotlinPackages.org.levarac.parallax.discovery
           .completeNearbyEventRegistryResolutionFromHex(
             store: self.nearbyDiscoveryStore, attempt: attempt,
@@ -5140,7 +5306,6 @@ final class SensingCoordinator: ObservableObject {
             verifiedDefinitionValidFromEpochSeconds: verified?.context?.validFrom.value,
             verifiedDefinitionValidUntilEpochSeconds: verified?.context?.validUntil.value
           )
-        let completedAt = self.nearbyDiscoveryClock()
         let armed = ExportedKotlinPackages.org.levarac.parallax.discovery
           .refreshNearbyEventDiscovery(
             store: self.nearbyDiscoveryStore,
@@ -5309,7 +5474,14 @@ final class SensingCoordinator: ObservableObject {
     phase = .recording(event: event, peersVerified: peersVerified)
     let proofId = UUID()
     activeProofId = proofId
-    let proof = Proof(id: proofId, eventName: event.name, date: Date(), peersVerified: peersVerified, eventCode: event.id)
+    var proof = Proof(id: proofId, eventName: event.name, date: Date(), peersVerified: peersVerified, eventCode: event.id)
+    // Write the first open marker with the parent itself. A kill can precede
+    // the first checkpoint. Demo sessions never open native report windows.
+    if currentWindowId != nil {
+      proof.windowSaves = RecordingWindowSaves(
+        openLaunchID: RecordingWindowSaves.launchID, localReportsOnly: reportSubmissionRuntime == nil
+      )
+    }
     onProofCollected?(proof)
     arrival.createRecord(at: sensingPresentationNow(Date()))
     scheduleArrivalFinish()
@@ -5334,7 +5506,7 @@ final class SensingCoordinator: ObservableObject {
   // the message/signing/persistence side so the view only ever handles the
   // wallet connector's `connect()`/`requestPersonalSign(messageHex:)` calls.
 
-  private var currentEventSession: EventSession? {
+  var currentEventSession: EventSession? {
     switch phase {
     case .eventFound(let event), .recording(let event, _), .signalLost(let event, _):
       return event
@@ -5694,6 +5866,9 @@ final class SensingCoordinator: ObservableObject {
     recordDiagnostic(.windowOpened(enin))
     let windowId = UUID()
     currentWindowId = windowId
+    if let activeProofId {
+      proofStore?.updateWindowSaves(for: activeProofId) { $0.openLaunchID = RecordingWindowSaves.launchID }
+    }
     currentWindowEnin = enin
     // The clock can move back, so the newest window is not always the highest.
     // Barnard refuses a self-proof whose start is above its end.
@@ -5748,7 +5923,27 @@ final class SensingCoordinator: ObservableObject {
   private func startWindowCloseTimer(enin: Int) {
     guard let windowId = currentWindowId else { return }
     let windowEnd = (Int64(enin) + 1) * Int64(ClockPreflightController.barnardEngineEninSeconds) * 1_000
-    waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: nearbyDiscoveryClock())
+    let completedAt = nearbyDiscoveryClock()
+    windowClosingTime = Double(BeidSharedKit.report.windowCloseEpochMillis(
+      windowEndEpochMillis: windowEnd, completedAtEpochMillis: completedAt
+    )) / 1_000
+    checkpointObservationWindow()
+    waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: completedAt)
+  }
+
+  private func checkpointObservationWindow() {
+    guard let runtime = reportSubmissionRuntime, let id = currentWindowId,
+          let eventCode = currentSessionEventCode, let enin = currentWindowEnin,
+          let reporter = currentWindowReporterRpid, let commitment = activeCommit,
+          let key = activeEventSigningPublicKey, let closingTime = windowClosingTime else { return }
+    let capture = ReportSubmissionCapture(
+      id: id, eventCode: eventCode, eventIdHex: currentSessionEventIdHex, enin: enin,
+      peerRpids: Array(currentWindowRpids), reporterRpid: reporter,
+      participantCommitment: commitment, eventSigningPublicKey: key, finalizedAt: closingTime
+    )
+    if runtime.checkpointWindow(capture), let proofId = activeProofId {
+      try? reportProofLinkStore?.add(windowId: id, proofId: proofId)
+    }
   }
 
   /// A timer is never cancelled. Every window has its own identifier, so one
@@ -5763,6 +5958,9 @@ final class SensingCoordinator: ObservableObject {
       guard self.windowCloseWait(windowEnd: windowEnd, completedAt: completedAt) == 0 else {
         self.waitToCloseWindow(windowId, windowEnd: windowEnd, completedAt: completedAt)
         return
+      }
+      if self.windowCheckpointTimer != nil || self.selfProofCheckpointStore.lastSaveError != nil {
+        self.checkpointSelfProofStateIfNeeded()
       }
       self.closeWindow(enin: enin, eventCode: eventCode)
     }
@@ -5809,6 +6007,7 @@ final class SensingCoordinator: ObservableObject {
     closeWindow(enin: enin, eventCode: eventCode, onExplainingAlert: onExplainingAlert)
   }
 
+  /// Draining queued detections can finish an expired recording first.
   /// Checkpoints (does not end) an in-progress session when the app
   /// backgrounds — called from `ScanFlowView`'s existing `scenePhase`
   /// observer (`docs/specs/session-end-finalization.md` §3.4). Closes
@@ -5834,6 +6033,12 @@ final class SensingCoordinator: ObservableObject {
   /// (so the next detection starts a genuinely new window), but signs and
   /// persists nothing.
   func checkpointOpenWindowForBackgrounding() {
+    if pendingDetections.withLock({ !$0.callbacks.isEmpty }) {
+      drainRadioDetections()
+    }
+    if windowCheckpointTimer != nil || selfProofCheckpointStore.lastSaveError != nil {
+      checkpointSelfProofStateIfNeeded()
+    }
     defer { finishArrivalIfDue() }
     redeliverPendingWindowReports()
     guard let enin = currentWindowEnin, let eventCode = currentSessionEventCode else {
@@ -5917,6 +6122,19 @@ final class SensingCoordinator: ObservableObject {
       eventSigningPublicKey: activeEventSigningPublicKey
     )
 
+    // The local legacy report cannot restore the peer IDs of a failed
+    // capture. When submission is disabled it is the only report we write.
+    defer {
+      if let activeProofId {
+        let saved = reportSubmissionRuntime?.hasSavedWindow(id: currentWindowId)
+          ?? (windowReportStore.report(id: currentWindowId) != nil)
+        proofStore?.updateWindowSaves(for: activeProofId) {
+          $0.record(currentWindowId, saved: saved, enin: enin)
+          $0.openLaunchID = nil
+        }
+      }
+    }
+
     let observationReference: String
     if let currentWindowObservationReference {
       observationReference = currentWindowObservationReference
@@ -5996,10 +6214,33 @@ final class SensingCoordinator: ObservableObject {
     clearCurrentWindowState()
   }
 
+  // Capture and notice writes are independent. On relaunch repair a stale
+  // failure from the store that owned the recording, even if submission
+  // has been enabled or disabled since then.
+  private func reconcileWindowSaves() {
+    guard let proofStore else { return }
+    for proof in proofStore.proofs {
+      guard let saves = proof.windowSaves else { continue }
+      let recovered = saves.failed.filter { id in
+        if saves.localReportsOnly == true { return windowReportStore.report(id: id) != nil }
+        return reportSubmissionRuntime?.hasSavedWindow(id: id) == true
+      }
+      guard !recovered.isEmpty else { continue }
+      proofStore.updateWindowSaves(for: proof.id) { current in
+        for id in recovered { current.record(id, saved: true) }
+      }
+    }
+  }
+
   private func redeliverPendingWindowReports() {
     while let report = windowReportRedeliveryBuffer.reports.first {
       do {
         let observationReference = try windowReportStore.add(report)
+        if let proofStore,
+           let owner = proofStore.proofs.first(where: { $0.windowSaves?.failed.contains(report.id) == true }),
+           owner.windowSaves?.localReportsOnly == true {
+          proofStore.updateWindowSaves(for: owner.id) { $0.record(report.id, saved: true) }
+        }
         if let unsentWindowLedgerRuntime {
           try unsentWindowLedgerRuntime.closeWindow(
             windowId: report.id.uuidString.lowercased(),
@@ -6143,7 +6384,7 @@ final class SensingCoordinator: ObservableObject {
     }
 
     if proofStore?.proof(withId: proofId)?.selfProofDiscardedForKeyChange == true {
-      discardSelfProofCheckpoint(proofId: proofId, onExplainingAlert: onExplainingAlert)
+      markSelfProofIncomplete(proofId: proofId, onExplainingAlert: onExplainingAlert)
       return result
     }
     do {
@@ -6162,7 +6403,7 @@ final class SensingCoordinator: ObservableObject {
       }
       #endif
     } catch let error as EventSigningKeyContinuityError {
-      discardSelfProofCheckpoint(proofId: proofId, reason: error.discardReason, onExplainingAlert: onExplainingAlert)
+      markSelfProofIncomplete(proofId: proofId, reason: error.discardReason, onExplainingAlert: onExplainingAlert)
     } catch {
       recordEventSigningKeyFailure(.unavailable)
       onExplainingAlert()
@@ -6170,25 +6411,28 @@ final class SensingCoordinator: ObservableObject {
     return result
   }
 
+  private func recordSaveFailure(for proofId: UUID) {
+    let missingActiveRecord = proofId == activeProofId && proofStore?.hasPersistedProof(withId: proofId) == false
+    recordEventSigningKeyFailure(missingActiveRecord ? .currentRecordingSaveFailed : .discardFailed)
+  }
+
   private func persistSelfProofRecord(
-    _ record: SelfProofRecord, onExplainingAlert: () -> Void = {}
+    _ record: SelfProofRecord, recoveredFrom source: URL? = nil, onExplainingAlert: () -> Void = {}
   ) -> SelfProofRecord? {
     do {
       if selfProofStore.record(forProofId: record.proofId) == nil {
         try selfProofStore.addDurably(record)
       }
-      if selfProofCheckpointStore.checkpoint?.proofId == record.proofId {
-        try selfProofCheckpointStore.clearDurably()
-      }
+      try selfProofCheckpointStore.clearDurably(for: record.proofId, recoveredFrom: source)
       return record
     } catch {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: record.proofId)
       onExplainingAlert()
       return nil
     }
   }
 
-  private func discardSelfProofCheckpoint(
+  private func markSelfProofIncomplete(
     proofId: UUID, reason: EventSigningDiscardReason = .unverifiable, onExplainingAlert: () -> Void = {}
   ) {
     do {
@@ -6197,9 +6441,6 @@ final class SensingCoordinator: ObservableObject {
         for: proofId, reason: reason,
         acknowledgedEventCodes: reportSubmissionRuntime?.acknowledgedSigningKeyChangeEventCodes ?? []
       )
-      if selfProofCheckpointStore.checkpoint?.proofId == proofId {
-        try selfProofCheckpointStore.clearDurably()
-      }
       if let parent = proofStore.proof(withId: proofId), !parent.signingKeyChangeNoticeAcknowledged {
         recordSigningKeyChange(
           forEventCode: parent.eventCode ?? parent.id.uuidString, reason: parent.selfProofDiscardReason ?? .unverifiable
@@ -6207,7 +6448,7 @@ final class SensingCoordinator: ObservableObject {
         onExplainingAlert()
       }
     } catch {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: proofId)
       onExplainingAlert()
     }
   }
@@ -6297,9 +6538,22 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  /// Capture the range and summary after confirmation and each real window
-  /// change. Finalization also checkpoints the final state before signing.
+  /// A burst of peers shares one write, even if no more callbacks arrive.
+  private func scheduleWindowCheckpoint() {
+    guard windowCheckpointTimer == nil, let id = currentWindowId else { return }
+    windowCheckpointTimer = windowCloseScheduler.schedule(after: 1) { [weak self] in
+      guard let self, self.currentWindowId == id else { return }
+      self.windowCheckpointTimer = nil
+      self.checkpointObservationWindow()
+      if self.selfProofCheckpointStore.lastSaveError == nil || self.selfProofCheckpointStore.isRetryDue {
+        self.checkpointSelfProofStateIfNeeded()
+      }
+    }
+  }
+
   private func checkpointSelfProofStateIfNeeded(onExplainingAlert: () -> Void = {}) {
+    windowCheckpointTimer?.cancel()
+    windowCheckpointTimer = nil
     guard
       let proofId = activeProofId,
       let eventCode = currentBindingEvent?.id,
@@ -6309,11 +6563,11 @@ final class SensingCoordinator: ObservableObject {
       return
     }
     if let proofStore, !proofStore.hasPersistedProof(withId: proofId) {
-      recordEventSigningKeyFailure(.discardFailed)
+      recordSaveFailure(for: proofId)
       onExplainingAlert()
       return
     }
-    selfProofCheckpointStore.save(
+    let saved = selfProofCheckpointStore.save(
       SelfProofCheckpoint(
         proofId: proofId,
         eventCode: eventCode,
@@ -6325,9 +6579,15 @@ final class SensingCoordinator: ObservableObject {
         }
       )
     )
+    if let error = selfProofCheckpointStore.lastSaveError {
+      Self.ledgerLog.error("Unable to save self-proof checkpoint: \(String(describing: type(of: error)), privacy: .public)")
+    }
+    if !saved {
+      recordSaveFailure(for: proofId)
+      onExplainingAlert()
+    }
   }
 
-  /// A new session must not replace the only recovery input for an older one.
   /// Loading waits for the real store; an empty placeholder grants no admission.
   private func prepareForSessionAdmission(retry: @escaping () -> Void) -> Bool {
     if isLedgerLoading {
@@ -6345,15 +6605,11 @@ final class SensingCoordinator: ObservableObject {
                               stage: "admission", outcome: "waiting_storage_load")
       return false
     }
-    // A parent read failure must be retried before its checkpoint can block
-    // admission; prepareDeviceSecret is reached only after this gate passes.
-    proofStore?.reloadAfterReadFailure()
-    if !selfProofCheckpointStore.isPersistenceSuspended {
-      reconcileSelfProofCheckpointIfNeeded()
+    if proofStore?.hasReadableProofs == false {
+      proofStore?.reloadAfterReadFailure()
+      reconcileWindowSaves()
     }
-    guard !selfProofCheckpointStore.isPersistenceSuspended,
-          !selfProofStore.isPersistenceSuspended,
-          selfProofCheckpointStore.checkpoint == nil else {
+    guard !selfProofStore.isPersistenceSuspended else {
       refuseSessionAdmissionForStorage(retry: retry)
       return false
     }
@@ -6390,12 +6646,19 @@ final class SensingCoordinator: ObservableObject {
   /// Restore the summary even if a previous attempt already wrote the
   /// signature. Never sign the same Record twice.
   private func reconcileSelfProofCheckpointIfNeeded() {
-    guard let checkpoint = selfProofCheckpointStore.checkpoint else { return }
+    selfProofCheckpointStore.forEachCheckpoint { checkpoint, source in
+      reconcileSelfProof(checkpoint, from: source)
+    }
+  }
+
+  private func reconcileSelfProof(_ checkpoint: SelfProofCheckpoint, from source: URL) {
     if let proofStore {
       guard proofStore.hasReadableProofs else {
         recordEventSigningKeyFailure(.discardFailed)
         return
       }
+      // Restoring a missing parent does not undo the decision saved for this ID.
+      if proofStore.hasOrphanDiscard(for: checkpoint.proofId) { return }
       guard let parent = proofStore.proof(withId: checkpoint.proofId) else {
         do {
           _ = try sensingCryptography.recoverySigningSnapshot()
@@ -6409,7 +6672,6 @@ final class SensingCoordinator: ObservableObject {
           try proofStore.discardOrphanedSelfProof(
             checkpoint, acknowledgedEventCodes: reportSubmissionRuntime?.acknowledgedSigningKeyChangeEventCodes ?? []
           )
-          try selfProofCheckpointStore.clearDurably()
           if !proofStore.isSigningKeyChangeAcknowledged(forEventCode: checkpoint.eventCode) {
             recordSigningKeyChange(forEventCode: checkpoint.eventCode, reason: .unverifiable)
           }
@@ -6418,15 +6680,14 @@ final class SensingCoordinator: ObservableObject {
         }
         return
       }
-      if parent.selfProofDiscardedForKeyChange {
-        discardSelfProofCheckpoint(proofId: checkpoint.proofId)
-        return
-      }
+      // The parent owns this decision and its acknowledgement. Retain the
+      // original input without signing or announcing it again after dismissal.
+      if parent.selfProofDiscardedForKeyChange { return }
     }
     restoreSessionSummary(from: checkpoint)
     guard selfProofStore.durableRecord(forProofId: checkpoint.proofId) == nil else {
       do {
-        try selfProofCheckpointStore.clearDurably()
+        try selfProofCheckpointStore.clearDurably(for: checkpoint.proofId, recoveredFrom: source)
       } catch {
         recordEventSigningKeyFailure(.discardFailed)
       }
@@ -6445,9 +6706,9 @@ final class SensingCoordinator: ObservableObject {
         capturedPublicKey: checkpoint.eventSigningPublicKey,
         signingCryptography: signingCryptography
       ) else { return }
-      _ = persistSelfProofRecord(record)
+      _ = persistSelfProofRecord(record, recoveredFrom: source)
     } catch let error as EventSigningKeyContinuityError {
-      discardSelfProofCheckpoint(proofId: checkpoint.proofId, reason: error.discardReason)
+      markSelfProofIncomplete(proofId: checkpoint.proofId, reason: error.discardReason)
     } catch {
       recordEventSigningKeyFailure(.unavailable)
     }
@@ -6467,12 +6728,11 @@ final class SensingCoordinator: ObservableObject {
     }
   }
 
-  /// Earlier builds stored the first and the newest window. They are reversed
-  /// when the clock moved back, and then say nothing about the windows seen
-  /// before that. The signed reports linked to the same Proof still do.
-  /// A checkpoint in order is used as stored.
+  /// Builds that saved a summary already tracked the lowest and highest windows.
+  /// Older checkpoints stored the first and last, which can miss an intermediate
+  /// window after a clock change even when the endpoints are in order.
   private func recoveredSelfProofRange(_ checkpoint: SelfProofCheckpoint) -> ClosedRange<UInt64> {
-    guard checkpoint.eninStart > checkpoint.eninEnd else {
+    if checkpoint.aggregateSnapshot != nil && checkpoint.eninStart <= checkpoint.eninEnd {
       return checkpoint.eninStart...checkpoint.eninEnd
     }
     var windows = [checkpoint.eninStart, checkpoint.eninEnd]

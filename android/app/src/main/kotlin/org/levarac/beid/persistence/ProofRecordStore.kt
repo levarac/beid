@@ -65,22 +65,28 @@ class ProofRecordStore(internal val file: File) {
     private val _recordsFlow = MutableStateFlow(store.records)
     val recordsFlow: StateFlow<List<ProofRecord>> = _recordsFlow.asStateFlow()
 
-    fun add(record: ProofRecord) = serialization.serialized {
+    // A folder sync can fail after replacement. Publish the store's actual
+    // state under the same lock even when the caller must see the failure.
+    private fun mutate(write: () -> Unit) = serialization.serialized {
         synchronized(lock) {
-            store.addRecord(record)
-            _recordsFlow.value = store.records
+            try {
+                write()
+            } finally {
+                _recordsFlow.value = store.records
+            }
         }
     }
 
+    fun add(record: ProofRecord) = mutate {
+        store.addRecord(record)
+    }
+
     /** Grows a recording proof's peer count in place, mirroring iOS's `ProofStore.updatePeersVerified(for:to:)`. */
-    fun updatePeersVerified(id: UUID, peersVerified: Int) = serialization.serialized {
-        synchronized(lock) {
-            store.updateRecord(
-                predicate = { it.id == id },
-                transform = { it.copy(peersVerified = peersVerified) },
-            )
-            _recordsFlow.value = store.records
-        }
+    fun updatePeersVerified(id: UUID, peersVerified: Int) = mutate {
+        store.updateRecord(
+            predicate = { it.id == id },
+            transform = { it.copy(peersVerified = peersVerified) },
+        )
     }
 
     /** Sets a proof's derived signature status once self-proof/binding evidence exists, mirroring iOS's `ProofStore.updateSignatureState(for:to:)`. */
@@ -92,19 +98,18 @@ class ProofRecordStore(internal val file: File) {
         eventIdHex: String? = null,
         firstDetectionMillis: Long? = null,
         lastDetectionMillis: Long? = null,
-    ) = serialization.serialized {
-        synchronized(lock) {
-            store.updateRecord(
-                predicate = { it.id == id },
-                // Recover missing verified metadata in the same durable replacement.
-                // Existing identity survives checkpoints that predate these fields.
-                transform = { it.copy(hasSelfProof = hasSelfProof, hasBinding = hasBinding,
-                    eventName = it.eventName ?: eventName, eventIdHex = it.eventIdHex ?: eventIdHex,
-                    firstDetectionMillis = firstDetectionMillis ?: it.firstDetectionMillis,
-                    lastDetectionMillis = lastDetectionMillis ?: it.lastDetectionMillis) },
-            )
-            _recordsFlow.value = store.records
-        }
+        minimumPeersVerified: Int? = null,
+    ) = mutate {
+        store.updateRecord(
+            predicate = { it.id == id },
+            // Recover missing verified metadata in the same durable replacement.
+            // Existing identity survives checkpoints that predate these fields.
+            transform = { it.copy(hasSelfProof = hasSelfProof, hasBinding = hasBinding,
+                peersVerified = maxOf(it.peersVerified, minimumPeersVerified ?: it.peersVerified),
+                eventName = it.eventName ?: eventName, eventIdHex = it.eventIdHex ?: eventIdHex,
+                firstDetectionMillis = firstDetectionMillis ?: it.firstDetectionMillis,
+                lastDetectionMillis = lastDetectionMillis ?: it.lastDetectionMillis) },
+        )
     }
 
     /** Publishes already persisted records without rewriting their file. */

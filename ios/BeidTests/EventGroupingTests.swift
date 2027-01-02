@@ -270,6 +270,72 @@ final class RecordsOpeningTests: XCTestCase {
   private let oldest = UUID()
   private var records: [UUID] { [newest, middle, oldest] }
 
+  @MainActor
+  func testLeavingAnEventCancelsTheLookupAndClearsNotNowOnce() {
+    let exits: [(String, (inout RecordsOpening) -> Void)] = [
+      ("Back, column changes first", {
+        $0.compactColumnChanged(from: .detail, to: .sidebar)
+        $0.listAppeared(compactColumn: .sidebar)
+      }),
+      ("Back, list appears first", {
+        $0.listAppeared(compactColumn: .detail)
+        $0.compactColumnChanged(from: .detail, to: .sidebar)
+      }),
+      ("Close", { $0.close() }),
+      ("Another event", { $0.open(.event(self.oldest)) }),
+      ("A record", { $0.open(.record(self.middle)) }),
+      ("Another tab", { $0.leaveTab(showsOnlyList: false) })
+    ]
+    for (name, leave) in exits {
+      var opening = RecordsOpening()
+      opening.open(.event(middle))
+      let lookup = Task { @MainActor in }
+      var cleared = 0
+      opening.trackRejoin(lookup) { cleared += 1 }
+      leave(&opening)
+      XCTAssertTrue(lookup.isCancelled, name)
+      XCTAssertEqual(cleared, 1, name)
+      opening.leaveTab(showsOnlyList: true)
+      XCTAssertEqual(cleared, 1, name)
+    }
+  }
+
+  @MainActor
+  func testPoppingASessionCanPreferTheSidebarWhileTheEventStillCoversTheList() {
+    var opening = RecordsOpening()
+    opening.listAppeared(compactColumn: .sidebar)
+    opening.open(.event(middle))
+    opening.listDisappeared()
+    let lookup = Task { @MainActor in }
+    opening.trackRejoin(lookup) { XCTFail("The event is still open") }
+
+    opening.compactColumnChanged(from: .detail, to: .sidebar)
+    XCTAssertFalse(lookup.isCancelled)
+    opening.finishRejoin()
+  }
+
+  @MainActor
+  func testPagesSheetsAndColumnChangesKeepTheEventRejoin() {
+    var opening = RecordsOpening()
+    opening.open(.event(middle))
+    let lookup = Task { @MainActor in }
+    opening.trackRejoin(lookup) { XCTFail("Not now still applies") }
+
+    // Sessions, records, reports and sheets use the same root event.
+    opening.open(.event(middle))
+    opening.compactColumnChanged(from: .detail, to: nil)
+    opening.listAppeared(compactColumn: nil)
+    opening.compactColumnChanged(from: nil, to: nil)
+    opening.listDisappeared()
+    opening.compactColumnChanged(from: nil, to: .sidebar)
+    opening.compactColumnChanged(from: .sidebar, to: .detail)
+    XCTAssertEqual(item(opening, wide: false), .event(middle))
+    XCTAssertFalse(lookup.isCancelled)
+    opening.finishRejoin()
+    opening.close()
+    XCTAssertFalse(lookup.isCancelled)
+  }
+
   func testNewestRecordIsOpenOnlyBesideTheList() {
     let opening = RecordsOpening()
     XCTAssertEqual(item(opening, wide: true), .record(newest))

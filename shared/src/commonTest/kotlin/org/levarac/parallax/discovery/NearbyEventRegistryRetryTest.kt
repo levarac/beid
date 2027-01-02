@@ -30,6 +30,40 @@ import kotlin.test.assertTrue
 class NearbyEventRegistryRetryTest {
 
     @Test
+    fun aReorderedHintWithinTheLifetimeKeepsTheExistingRetry() {
+        val store = createNearbyEventDiscoveryStore()
+        recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, false, false, 301_000L)
+        failOnce(store, NearbyEventRegistryResolutionResult.LOOKUP_UNAVAILABLE, at = 301_000L)
+
+        recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, false, false, 300_999L)
+        assertNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        assertEquals(601_000L, store.snapshot.nextExpiryAtEpochMillis)
+    }
+
+    @Test
+    fun aLargeClockRollbackDropsTheSilentSourceAndItsRetry() {
+        val store = createNearbyEventDiscoveryStore()
+        recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, true, true, 3_601_000L)
+        failOnce(store, NearbyEventRegistryResolutionResult.LOOKUP_UNAVAILABLE, at = 3_601_000L)
+
+        val refreshed = refreshNearbyEventDiscovery(store, 1_000L)
+        assertEquals(0, refreshed.snapshot.candidateCount)
+        assertNull(refreshed.snapshot.nextRegistryRetryAtEpochMillis)
+        assertNull(refreshed.snapshot.nextExpiryAtEpochMillis)
+    }
+
+    @Test
+    fun aFreshHintAfterClockCorrectionDoesNotWaitForTheOldRetryTime() {
+        val store = createNearbyEventDiscoveryStore()
+        recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, false, false, 3_601_000L)
+        failOnce(store, NearbyEventRegistryResolutionResult.LOOKUP_UNAVAILABLE, at = 3_601_000L)
+
+        recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, false, false, 1_000L)
+        assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        assertEquals(301_000L, store.snapshot.nextExpiryAtEpochMillis)
+    }
+
+    @Test
     fun aResolverThatFailsTwiceThenSucceedsEndsWithTheEventIdPublished() {
         val store = createNearbyEventDiscoveryStore()
         recordNearbyEventHint(store, "p", "Event", HASH.hexBytes(), null, false, false, 0L)
@@ -224,6 +258,29 @@ class NearbyEventRegistryRetryTest {
         refreshNearbyEventDiscovery(store, readmittedAt + SECOND_RETRY_DELAY_MILLIS)
 
         assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+    }
+
+    @Test
+    fun aFailedReadAfterEvictionStillWaitsFromCompletionBeforeRetrying() {
+        val store = createNearbyEventDiscoveryStore()
+        var now = 294_000L
+        recordNearbyEventHint(store, "venue", "Event", HASH.hexBytes(), null, false, false, now)
+        val attempt = assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        evictTheOldestSourceWithFreshTraffic(store, after = now)
+        now = 295_000L
+        completeNearbyEventRegistryResolutionFromHex(
+            store, attempt, NearbyEventRegistryResolutionResult.VERIFICATION_UNAVAILABLE,
+            null, null, null, null, false,
+        )
+        refreshNearbyEventDiscovery(store, now)
+        now = 299_999L
+        val returned = recordNearbyEventHint(store, "venue", "Event", HASH.hexBytes(), null, false, false, now)
+        assertEquals(300_000L, returned.snapshot.nextRegistryRetryAtEpochMillis)
+        assertNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        now = 300_000L
+        refreshNearbyEventDiscovery(store, now)
+        assertNotNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
+        assertNull(beginNearbyEventRegistryResolutionFromHex(store, HASH))
     }
 
     /**

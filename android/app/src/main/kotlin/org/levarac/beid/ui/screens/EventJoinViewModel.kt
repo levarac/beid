@@ -275,6 +275,7 @@ class EventJoinViewModel(
             perform(join)
             return
         }
+        if (join is Join.WithCode) session.withdrawJoinLookup()
         joinAfterAnswer = join
         _uiState.update { it.copy(asksToSendBeforeJoin = true) }
     }

@@ -109,6 +109,7 @@ enum EventSigningKeyFailure: String, Identifiable {
   case changed
   case unverifiable
   case discardFailed
+  case currentRecordingSaveFailed
 
   var id: String { rawValue }
   var isDiscardNotice: Bool { self == .changed || self == .unverifiable }
@@ -117,6 +118,8 @@ enum EventSigningKeyFailure: String, Identifiable {
     switch self {
     case .changed, .unverifiable:
       return String(localized: "eventSigningKeyFailure.changed.title", defaultValue: "Earlier session not fully signed")
+    case .currentRecordingSaveFailed:
+      return String(localized: "stop.outcome.title")
     case .discardFailed:
       return String(
         localized: "eventSigningKeyFailure.discardFailed.title", defaultValue: "Earlier record update failed"
@@ -128,6 +131,8 @@ enum EventSigningKeyFailure: String, Identifiable {
 
   var message: String {
     switch self {
+    case .currentRecordingSaveFailed:
+      return String(localized: "stop.outcome.message")
     case .unavailable:
       return String(
         localized: "eventSigningKeyFailure.unavailable",

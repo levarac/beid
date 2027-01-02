@@ -1819,6 +1819,9 @@ final class BeidIPadLayoutTests: XCTestCase {
     app.staticTexts["scan.sealed.explainer"].scrollToHittable(in: app)
     done.assertHittable()
     closeSealAndAssertQuietNow()
+    if app.hasRegularWidthLayout && viewport.height >= 744 {
+      assertSavedPictureAndActionsFit()
+    }
     capture(named: "now-after-stop-\(orientation)")
     app.tabButton("Records").tap()
 
@@ -2184,37 +2187,13 @@ final class BeidIPadLayoutTests: XCTestCase {
     XCTAssertTrue(app.scrollViews["proof.detail.content"].waitForExistence(timeout: 5))
   }
 
-  /// beid#218, DECISIONS 2026-08-20: the Recording screen must show a
-  /// diagnostic caption with both the identified and unidentified device
-  /// counts, unconditionally (not `#if DEBUG`-gated), so a field tester can
-  /// read them without a debugger attached. Asserts the caption's static
-  /// structure only ("Diagnostics:" prefix, "identified"/"unidentified"
-  /// present) — not an exact numeric value for the identified count, since
-  /// `devicesVerified` grows across several `Task.sleep`-gated steps in the
-  /// DemoEvent sequence and pinning a number would make this test racy for
-  /// reasons unrelated to whether the fix is correct. The unidentified
-  /// count IS asserted exactly as "0": DemoEvent's synthetic devices always
-  /// carry a `detectedDisplayId` (`observeOneDemoDevice()`), so none should
-  /// ever land in the unidentified bucket — this also serves as the
-  /// empirical, on-screen confirmation of that (not just a code-reading
-  /// claim); the full caption text is printed to the test log for manual
-  /// review.
+  /// The controlled Debug demo pauses after three identified devices.
+  /// This launch cannot establish whether TestFlight displays the caption.
   func testRecordingScreenShowsDiagnosticCounters() {
     reachRecordingScreen()
 
-    let diagnosticCaption = app.staticTexts.matching(
-      NSPredicate(format: "label CONTAINS %@", "Diagnostics:")
-    ).firstMatch
+    let diagnosticCaption = app.staticTexts["Diagnostics: 3 identified · 0 unidentified"]
     XCTAssertTrue(diagnosticCaption.waitForExistence(timeout: 5))
-
-    let label = diagnosticCaption.label
-    print("RECORDING DIAGNOSTIC CAPTION: \(label)")
-    XCTAssertTrue(label.contains("identified"), "Expected an \"identified\" count in: \(label)")
-    XCTAssertTrue(label.contains("unidentified"), "Expected an \"unidentified\" count in: \(label)")
-    XCTAssertTrue(
-      label.contains("0 unidentified"),
-      "Expected the DemoEvent sequence's unidentified count to stay 0; got: \(label)"
-    )
   }
 
   /// Shared navigation prefix: joins the DemoEvent event and waits until
@@ -2265,6 +2244,38 @@ final class BeidIPadLayoutTests: XCTestCase {
       )
       dismissBindingSheetToReachLiveRecording()
     }
+  }
+
+  private func assertSavedPictureAndActionsFit() {
+    let now = app.scrollViews["home.now"]
+    let picture = now.descendants(matching: .any)["firstRings.picture"]
+    let view = app.buttons["home.saved.view-record"]
+    let look = app.buttons["home.look-for-events"]
+    let frames = settledFrames([picture, view, look])
+    guard frames.count == 3 else { return }
+
+    let window = app.windows.firstMatch.frame
+    let viewport = app.visibleScrollFrame(for: now.frame)
+    // Wide windows can show the tabs at the top without exposing a tab bar.
+    let bar = app.tabBars.firstMatch
+    let tabs = bar.exists ? bar.frame : app.tabButton("Now").frame
+    XCTAssertFalse(tabs.isEmpty)
+    for (name, frame) in zip(["First moments", "View record", "Look for events"], frames) {
+      let context = "\(name) before scrolling: \(frame), window: \(window), viewport: \(viewport), tabs: \(tabs)"
+      XCTAssertTrue(!frame.isEmpty && window.contains(frame) && viewport.contains(frame), context)
+      XCTAssertFalse(frame.intersects(tabs), context)
+    }
+    let drawing = frames[0]
+    XCTAssertEqual(drawing.width, drawing.height, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(min(drawing.width, drawing.height), 104)
+    // Both orientations on the 13-inch iPad and portrait on iPad mini.
+    if window.height >= 1024 {
+      XCTAssertEqual(drawing.height, 240, accuracy: 1)
+    } else if window.height == 744 {
+      XCTAssertLessThan(drawing.height, 240)
+    }
+    view.assertHittable()
+    look.assertHittable()
   }
 
   private func assertSensingFooterVisibleInPortrait() {

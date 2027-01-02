@@ -280,6 +280,107 @@ final class EventCodeLookupJoinIntegrationTests: XCTestCase {
     XCTAssertNil(coordinator.sensingCoordinator.joinedCanonicalEventIdHex)
   }
 
+  func testCancelledPastEventRejoinIgnoresALateLookupAndStaysOnRecords() async {
+    let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
+    sensing.useDemoEventMode = false
+    let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil)
+    coordinator.selectedHomeTab = .records
+    let relay = ContinuationRelay()
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      .init(eventIdHex: await relay.suspend(), errorCode: nil)
+    }
+
+    let rejoin = Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: "past") }
+    await relay.waitUntilSuspended()
+    rejoin.cancel()
+    await relay.resume(returning: "0x" + String(repeating: "aa", count: 32))
+    await rejoin.value
+
+    XCTAssertNil(sensing.joinedEventCode)
+    XCTAssertNil(sensing.joinedCanonicalEventIdHex)
+    XCTAssertEqual(sensing.phase, .idle)
+    XCTAssertFalse(coordinator.scanPresented)
+    XCTAssertEqual(coordinator.selectedHomeTab, .records)
+  }
+
+  func testPastEventRejoinCancelledBeforeStartingDoesNotLookUpTheCode() async {
+    let coordinator = AppCoordinator(registryClient: nil)
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      XCTFail("A cancelled rejoin must not start a lookup")
+      return .noAnswer
+    }
+    let rejoin = Task { @MainActor in
+      await coordinator.rejoinPastEventResolvingCanonicalId(code: "past")
+    }
+    rejoin.cancel()
+    await rejoin.value
+    XCTAssertFalse(coordinator.scanPresented)
+  }
+
+  func testRecordsRejoinSurvivesAnAccountVisitDuringLookup() async {
+    let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
+    sensing.useDemoEventMode = false
+    let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil)
+    coordinator.screen = .home
+    coordinator.selectedHomeTab = .records
+    let relay = ContinuationRelay()
+    coordinator.resolveCanonicalEventIdHexOverride = { _ in
+      .init(eventIdHex: await relay.suspend(), errorCode: nil)
+    }
+
+    let rejoin = Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: "past") }
+    await relay.waitUntilSuspended()
+    coordinator.accountSheetPresented = true
+    coordinator.accountSheetPresented = false
+    coordinator.accountSheetUntilDismissed = false
+    let eventID = "0x" + String(repeating: "aa", count: 32)
+    await relay.resume(returning: eventID)
+    await rejoin.value
+
+    XCTAssertEqual(sensing.joinedCanonicalEventIdHex, eventID)
+    XCTAssertEqual(coordinator.selectedHomeTab, .now)
+    XCTAssertTrue(coordinator.scanPresented)
+    _ = sensing.stopSensing()
+  }
+
+  func testRecordsRejoinWaitsForAccountDismissalAndStillHonorsCancellation() async {
+    for cancel in [false, true] {
+      let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
+      sensing.useDemoEventMode = false
+      let resolved = expectation(description: "Lookup finished behind Account")
+      let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil, joinDiagnosticLog: {
+        if $0.contains("stage=registry_lookup outcome=success") { resolved.fulfill() }
+      })
+      coordinator.screen = .home
+      coordinator.selectedHomeTab = .records
+      let relay = ContinuationRelay()
+      coordinator.resolveCanonicalEventIdHexOverride = { _ in
+        .init(eventIdHex: await relay.suspend(), errorCode: nil)
+      }
+
+      let rejoin = Task { await coordinator.rejoinPastEventResolvingCanonicalId(code: "past") }
+      await relay.waitUntilSuspended()
+      coordinator.accountSheetPresented = true
+      await relay.resume(returning: "0x" + String(repeating: "aa", count: 32))
+      await fulfillment(of: [resolved], timeout: 5)
+
+      XCTAssertTrue(coordinator.accountSheetPresented)
+      XCTAssertEqual(coordinator.selectedHomeTab, .records)
+      XCTAssertFalse(coordinator.scanPresented)
+      XCTAssertNil(sensing.joinedEventCode)
+      coordinator.accountSheetPresented = false
+      XCTAssertFalse(coordinator.scanPresented)
+      if cancel { rejoin.cancel() }
+      coordinator.accountSheetUntilDismissed = false
+      await rejoin.value
+
+      XCTAssertEqual(coordinator.scanPresented, !cancel)
+      XCTAssertEqual(sensing.joinedEventCode, cancel ? nil : "past")
+      XCTAssertEqual(coordinator.selectedHomeTab, cancel ? .records : .now)
+      _ = sensing.stopSensing()
+    }
+  }
+
   func testDismissingAccountSheetWhileSuspendedCancelsPastEventRejoin() async {
     let sensing = makeIsolatedSensingCoordinator(for: self, eventJoinControl: RecordingEventJoinControl())
     sensing.useDemoEventMode = false
@@ -630,6 +731,25 @@ final class JoinGateRefusalReasonTests: XCTestCase {
     coordinator.startSensing()
     await waitUntil("a refusal to be published") { coordinator.joinRefusalReasonKey != nil }
     return coordinator.joinRefusalReasonKey
+  }
+
+  func testPastEventRejoinPreservesTheRegistryFailureReason() async {
+    for (error, expected) in [("timeout", "network_required"), ("event_code_lookup_not_found", "event_not_found")] {
+      let engine = RecordingEventJoinControl()
+      engine.permissionOutcome = .granted
+      let sensing = makeIsolatedSensingCoordinator(
+        for: self, eventJoinControl: engine, eventJoinRegistry: FakeEventJoinRegistry()
+      )
+      sensing.useDemoEventMode = false
+      let coordinator = AppCoordinator(sensingCoordinator: sensing, registryClient: nil)
+      coordinator.resolveCanonicalEventIdHexOverride = { _ in .init(eventIdHex: nil, errorCode: error) }
+
+      await coordinator.rejoinPastEventResolvingCanonicalId(code: "past-event")
+
+      await waitUntil("a rejoin refusal for \(error)") { sensing.joinRefusalReasonKey != nil }
+      XCTAssertEqual(sensing.joinRefusalReasonKey, expected)
+      XCTAssertFalse(engine.didJoin)
+    }
   }
 
   func testATransportFailureDuringLookupIsReportedAsNeedingANetwork() async {

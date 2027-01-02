@@ -2,8 +2,27 @@
 // SPDX-License-Identifier: MIT
 
 import BeidSharedKit
+import VisionKit
 import XCTest
 @testable import Beid
+
+@MainActor
+final class VenueLinkScannerTests: XCTestCase {
+  func testLosingTheScannerReportsOneFailureAndNoLink() {
+    var failures = 0
+    let view = VenueLinkScannerView(
+      onScan: { _ in XCTFail("Losing the camera cannot supply a link") },
+      onStartFailure: { failures += 1 }
+    )
+    let delegate: any DataScannerViewControllerDelegate = view.makeCoordinator()
+    let scanner = DataScannerViewController(recognizedDataTypes: [.barcode()])
+
+    delegate.dataScanner(scanner, becameUnavailableWithError: .cameraRestricted)
+    delegate.dataScanner(scanner, becameUnavailableWithError: .unsupported)
+
+    XCTAssertEqual(failures, 1)
+  }
+}
 
 /// beid#597 — the venue screen's single input: a link whose fragment carries the
 /// handoff, pasted or scanned.
@@ -277,7 +296,7 @@ final class VenueLinkSupplyTests: XCTestCase {
     let artifact = VenuePublicArtifact(bundleBytes: fixture.artifact.bundleBytes, handoffBytes: handoffBytes)
     ports.importReplies = [.immediate(.imported(VenueServingContractTestFactory.imported(
       identity: fixture.identity, publicArtifact: artifact)))]
-    ports.evaluationReplies = [.immediate(.blocked(try XCTUnwrap(VenueServingRejection(reason: .expired))))]
+    ports.evaluationReplies = [.immediate(.permitted(fixture.permit()))]
     acquisition.replies = [.artifact(artifact)]
 
     let viewModel = makeViewModel()
@@ -286,6 +305,19 @@ final class VenueLinkSupplyTests: XCTestCase {
     let record = try XCTUnwrap(store.record)
     XCTAssertEqual(record.handoffBytes, handoffBytes)
     XCTAssertEqual(record.sourceDescription, "link, bundle from artifacts.example")
+
+    for reason: VenueServingBlock in [.expired, .registryUnavailable] {
+      ports.importReplies = [.immediate(.imported(fixture.imported()))]
+      ports.evaluationReplies = [.immediate(.blocked(try XCTUnwrap(VenueServingRejection(reason: reason))))]
+      acquisition.replies = [.artifact(fixture.artifact)]
+      await viewModel.supply(link: Self.link(base: Self.bundleUrl, handoff: handoffBytes))
+      XCTAssertEqual(store.record, record)
+    }
+    ports.importReplies = [.immediate(.rejected(.handoffMismatch))]
+    acquisition.replies = [.artifact(fixture.artifact)]
+    await viewModel.supply(link: Self.link(base: Self.bundleUrl, handoff: handoffBytes))
+    XCTAssertEqual(viewModel.status, .importRejected(.handoffMismatch))
+    XCTAssertEqual(store.record, record)
   }
 
   func testStopClearsWhatTheScreenSaysAboutTheLastLink() async {
@@ -314,7 +346,7 @@ final class VenueLinkSupplyTests: XCTestCase {
         identity: fixture.identity, publicArtifact: artifact))),
     ]
     ports.evaluationReplies = [
-      .immediate(.blocked(try XCTUnwrap(VenueServingRejection(reason: .expired)))),
+      .immediate(.permitted(fixture.permit())),
       .immediate(.blocked(try XCTUnwrap(VenueServingRejection(reason: .expired)))),
     ]
     acquisition.replies = [.artifact(artifact)]
@@ -327,6 +359,7 @@ final class VenueLinkSupplyTests: XCTestCase {
     XCTAssertEqual(viewModel.linkFailure, .malformedLink)
 
     await viewModel.restoreFromStorage()
+    XCTAssertEqual(viewModel.status, .blocked(try XCTUnwrap(VenueServingRejection(reason: .expired))))
 
     // Loading the stored pack is a different act on a different pack. Carrying
     // the last link's complaint into it would have the screen arguing about a

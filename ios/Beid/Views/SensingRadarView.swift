@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Levarac Foundation
 // SPDX-License-Identifier: MIT
 
+import BeidSharedKit
 import Foundation
 import SwiftUI
 
@@ -28,13 +29,9 @@ struct SensingRadarEdge: Equatable {
   let to: CGPoint
 }
 
-/// Provisional signal mapping; Figma fixes the drawing dimensions in DS.Size,
-/// while real-device observation must settle these dBm display anchors.
 private enum SensingRadarMetrics {
   static let coreClearance: CGFloat = 14
   static let outerInset: CGFloat = 12
-  static let strongSignalDbm = -40.0
-  static let weakSignalDbm = -100.0
 }
 
 /// Pure, small projection for the SwiftUI renderer and geometry tests.
@@ -52,21 +49,6 @@ enum SensingRadarProjection {
       .map { $0 * scale }
   }
 
-  /// FNV-1a 64 over UTF-8, matching `sigilPeerHash` in shared's
-  /// `SigilLayout.kt`. Swift's `hashValue` is process-seeded and would rotate
-  /// every peer between launches. The caller must pass a stable normalized ID.
-  static func stablePeerHash(_ peerID: String) -> UInt64 {
-    var hash: UInt64 = 0xcbf29ce484222325
-    for byte in peerID.utf8 {
-      hash = (hash ^ UInt64(byte)) &* 0x100000001b3
-    }
-    return hash
-  }
-
-  static func angleDegrees(for peerID: String) -> Int {
-    Int(stablePeerHash(peerID) % 360)
-  }
-
   /// Nodes sit exactly on one of the three hairline rings, chosen by signal
   /// band: the stronger third of the strong..weak display range lands on the
   /// inner ring, the middle third on the middle ring, and the weaker third on
@@ -77,13 +59,14 @@ enum SensingRadarProjection {
   /// hardware-verified calibration, and the bands are display only.
   static func radius(for signal: NodeSignalStrength, size: CGFloat) -> CGFloat {
     let diameters = ringDiameters(size: size)
-    guard case let .measured(dBm) = signal, dBm.isFinite, dBm < 0 else {
-      return diameters[2] / 2
+    let signalDbm: Double?
+    switch signal {
+    case .unmeasured: signalDbm = nil
+    case .measured(let dBm): signalDbm = dBm
     }
-    let fraction = (SensingRadarMetrics.strongSignalDbm - dBm)
-      / (SensingRadarMetrics.strongSignalDbm - SensingRadarMetrics.weakSignalDbm)
-    if fraction < 1.0 / 3.0 { return diameters[0] / 2 }
-    if fraction < 2.0 / 3.0 { return diameters[1] / 2 }
+    let ring = BeidSharedKit.sensing.radarRing(signalDbm: signalDbm)
+    if ring == .INNER { return diameters[0] / 2 }
+    if ring == .MIDDLE { return diameters[1] / 2 }
     return diameters[2] / 2
   }
 
@@ -92,7 +75,7 @@ enum SensingRadarProjection {
   ) {
     let center = CGPoint(x: size / 2, y: size / 2)
     let nodes = peers.map { peer in
-      let angle = angleDegrees(for: peer.id)
+      let angle = Int(BeidSharedKit.sigil.sigilBaseAngleDegrees(peerKey: peer.id))
       let radians = Double(angle) * .pi / 180
       let radius = radius(for: peer.signalStrength, size: size)
       return SensingRadarNode(

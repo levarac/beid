@@ -5,7 +5,11 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
@@ -28,6 +32,57 @@ import org.levarac.parallax.venue.decodeVenueHandoff
 /** Uses the exact signed gap/full-schedule artifacts and registry recordings used on iOS. */
 class VenueScheduleImportTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test fun stopDuringScheduleVerificationDiscardsThePendingPack() = runTest {
+        withImporter(full = true, now = 1_790_294_401) { importer, link ->
+            val caller = Thread.currentThread()
+            val checking = CompletableDeferred<Thread>()
+            val resume = CountDownLatch(1)
+            val radio = VenueTestRadio()
+            val expiry = VenueTestExpiry(now = 1_790_294_401)
+            val controller = coroutineScope {
+                val session = VenueController(importer, radio, this, expiry.clock, expiry)
+                session.useLink(link)
+                settle(session)
+                session.start()
+                settle(session)
+                assertTrue(session.state.value.isBroadcasting)
+                nowSeconds = {
+                    checking.complete(Thread.currentThread())
+                    if (Thread.currentThread() !== caller) check(resume.await(10, TimeUnit.SECONDS))
+                    1_790_294_401L
+                }
+                try {
+                    session.useLink(link)
+                    assertTrue(checking.await() !== caller)
+                    session.stop()
+                    assertFalse(session.state.value.isBroadcasting)
+                    assertEquals(1, radio.stops)
+                } finally {
+                    resume.countDown()
+                }
+                session
+            }
+            assertNull(controller.state.value.pendingPack)
+            assertEquals(VenueNotice.STOPPED, controller.state.value.message)
+        }
+    }
+
+    @Test fun leaseEndingDuringVerificationIsCheckedAgainBeforeItIsReturned() = runTest {
+        withImporter(full = true, now = 1_790_466_899) { importer, link ->
+            val reads = AtomicInteger()
+            nowSeconds = { if (reads.incrementAndGet() == 1) 1_790_466_899L else 1_790_467_201L }
+            assertEquals(VenueImportOutcome.NotReady("expired"), importer.import(link))
+        }
+    }
+
+    @Test fun anImplausibleClockDoesNotScheduleTheEventStart() = runTest {
+        withImporter(full = true, now = 1_756_943_999) { importer, link ->
+            assertEquals(VenueImportOutcome.NotReady("clockUnavailable"), importer.import(link))
+            nowSeconds = { 1_756_944_000L }
+            assertEquals(VenueImportOutcome.NotReady("notStarted", 1_790_294_400), importer.import(link))
+        }
+    }
 
     @Test fun gapBundleIsRejectedAtImportEvenWhileItsCurrentLeaseVerifies() = runTest {
         withImporter(full = false, now = 1_800_000_000) { importer, link ->

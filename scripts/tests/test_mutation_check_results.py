@@ -132,13 +132,23 @@ class CurrentRunResultsTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(sys, "argv", self.argv))
             stack.enter_context(contextlib.redirect_stdout(stdout))
             if first_site_only:
-                first = self.tool.find_sites(self.target)[0]
-                stack.enter_context(mock.patch.object(self.tool, "find_sites", return_value=[first]))
+                find_sites = self.tool.find_sites
+                stack.enter_context(mock.patch.object(self.tool, "find_sites", side_effect=lambda path: find_sites(path)[:1]))
             with self.assertRaises(SystemExit) as caught:
                 self.tool.main()
         report = json.loads((self.root / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(self.target.read_bytes(), SOURCE.encode("utf-8"))
         return caught.exception.code, stdout.getvalue(), report, mutations
+
+    def test_single_site_with_a_symlinked_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            alias = Path(directory) / "linked"
+            alias.symlink_to(self.root, target_is_directory=True)
+            self.target = alias / "HttpDate.kt"
+            self.argv[self.argv.index("--target") + 1] = str(self.target)
+            code, _, report, _ = self.run_main(["green", "killed"], first_site_only=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["killed"], 1)
 
     def test_http_date_null_guard_compile_failure_is_reported_separately(self):
         code, out, report, mutations = self.run_main(["green", "compile-failed"], first_site_only=True)
@@ -169,6 +179,38 @@ class CurrentRunResultsTests(unittest.TestCase):
         self.assertEqual(report["killed"], 0)
         self.assertEqual(code, 1)
 
+    def test_broken_xml_invalidates_whole_run(self):
+        def write_results(*args, **kwargs):
+            self.write_xml(failed=True)
+            self.xml.with_name("TEST-Broken.xml").write_text("<testsuite>")
+            return subprocess.CompletedProcess([], 1, "tests failed")
+
+        with mock.patch.object(self.tool, "run", side_effect=write_results):
+            _, results, tail = self.tool.run_tests([TASK], {})
+        self.assertIsNone(results)
+        self.assertIn("TEST-Broken.xml", tail[-1])
+
+    def test_same_case_in_two_tasks(self):
+        def write_results(*args, **kwargs):
+            self.write_xml(failed=True)
+            other = self.xml.parent.parent / "testOther" / self.xml.name
+            other.parent.mkdir()
+            other.write_text('<testsuite><testcase classname="HttpDateTest" name="acceptsValidHeader"/></testsuite>')
+            return subprocess.CompletedProcess([], 1, "tests failed")
+
+        with mock.patch.object(self.tool, "run", side_effect=write_results):
+            _, results, _ = self.tool.run_tests([TASK, ":shared:testOther"], {})
+        self.assertEqual(sorted(results.values()), [False, True])
+
+    def test_failed_baseline_with_green_xml_stops_before_mutation(self):
+        with mock.patch.object(self.tool, "run_tests", return_value=(1, {"case": False}, ["failed"])) as run, \
+                mock.patch.object(self.tool, "resolve_java_home", return_value="/fake/jdk"), \
+                mock.patch.object(self.tool, "note_if_dirty"), \
+                mock.patch.object(self.tool.tempfile, "mkdtemp", return_value=str(self.backups)), \
+                mock.patch.object(sys, "argv", self.argv):
+            with self.assertRaisesRegex(SystemExit, "baseline"):
+                self.tool.main()
+        run.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()

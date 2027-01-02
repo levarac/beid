@@ -7,6 +7,37 @@ import XCTest
 @testable import Beid
 
 final class UnsentWindowLedgerStoreTests: XCTestCase {
+  func testRecoveredWindowsSurviveReopeningTheStore() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("beid-ledger-recovered-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let fileURL = directory.appendingPathComponent("ledger.snapshot")
+    let runtime = try UnsentWindowLedgerRuntime(
+      store: UnsentWindowLedgerStore(fileURL: fileURL),
+      ledgerInstanceIdHex: "000102030405060708090a0b0c0d0e0f"
+    )
+    try runtime.reconcileAfterRelaunch(persistedObservations: [("a", "ref-a"), ("b", "ref-b")])
+
+    let restored = try XCTUnwrap(try UnsentWindowLedgerStore(fileURL: fileURL).load())
+    XCTAssertEqual(restored.persistenceRevision, 2)
+    let prepared = BeidSharedKit.report.prepareNextUnsentWindowSubmission(
+      ledger: try XCTUnwrap(restored.ledger),
+      maximumWindowCount: 10,
+      nowEpochMilliseconds: 0
+    )
+    let submission = try XCTUnwrap(
+      BeidSharedKit.report.confirmUnsentWindowLedgerPersistence(
+        ledger: prepared.ledger,
+        revision: prepared.persistenceRevision
+      ).submission
+    )
+    XCTAssertEqual(submission.windowCount, 2)
+    XCTAssertEqual(submission.observationReferenceAt(index: 0), "ref-a")
+    XCTAssertEqual(submission.observationReferenceAt(index: 1), "ref-b")
+  }
+
   func testStrictStoreOpeningRejectsCorruptSnapshotAndLeavesBytesUntouched() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("beid-ledger-strict-corrupt-\(UUID().uuidString)", isDirectory: true)
@@ -57,6 +88,23 @@ final class UnsentWindowLedgerStoreTests: XCTestCase {
     )
     try runtime.openWindow(windowId: "fresh-window")
     XCTAssertEqual(try XCTUnwrap(try recovery.store.load()).persistenceRevision, 1)
+  }
+
+  func testQuarantineProtectsTheLatestBytesAcrossClockRollbackAndCountsNegativeTimes() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("ledger.snapshot")
+    for (index, seconds) in [10, 20, 30, 40, 50, 1, -2, -1].enumerated() {
+      let bytes = Data("invalid-\(index)".utf8)
+      try bytes.write(to: fileURL)
+      let recovery = try UnsentWindowLedgerStore.recoveringCorruptSnapshot(
+        fileURL: fileURL, now: Date(timeIntervalSince1970: Double(seconds)))
+      let saved = try XCTUnwrap(recovery.quarantinedSnapshotURL)
+      XCTAssertEqual(try Data(contentsOf: saved), bytes)
+      let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+      XCTAssertEqual(files.count, min(index + 1, 5))
+    }
   }
 
   func testRecoveringStorePrunesOldestQuarantineFilesBeyondRetentionCap() throws {
@@ -114,6 +162,26 @@ final class UnsentWindowLedgerStoreTests: XCTestCase {
     XCTAssertNil(recovery.quarantinedSnapshotURL)
     XCTAssertEqual(try Data(contentsOf: fileURL), originalBytes)
     XCTAssertEqual(try XCTUnwrap(try recovery.store.load()).persistenceRevision, 1)
+  }
+
+  func testSameRevisionComparisonPropagatesReadErrors() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    var reads = 0
+    let store = try UnsentWindowLedgerStore(fileURL: url, readData: { file in
+      reads += 1
+      if reads == 2 { throw CocoaError(.fileReadNoPermission) }
+      return try Data(contentsOf: file)
+    })
+    let ledger = try XCTUnwrap(BeidSharedKit.report.createUnsentWindowLedger(
+      ledgerInstanceIdHex: "000102030405060708090a0b0c0d0e0f"
+    ).ledger)
+    let opened = BeidSharedKit.report.openUnsentWindow(ledger: ledger, windowId: "window-1")
+    XCTAssertEqual(try store.persist(opened), 1)
+    XCTAssertThrowsError(try store.persist(opened)) { error in
+      XCTAssertEqual((error as? CocoaError)?.code, .fileReadNoPermission)
+    }
+    XCTAssertEqual(try store.persist(opened), 1)
   }
 
   func testPersistSynchronizesStagedFileBeforeAtomicSwap() throws {

@@ -181,9 +181,9 @@ final class RecordSchemaEnvelopeMigrationTests: XCTestCase {
     XCTAssertNil(reloaded.quarantinedFileURL)
   }
 
-  // MARK: - SelfProofCheckpoint (single-optional-record store)
+  // MARK: - SelfProofCheckpoint
 
-  func testSelfProofCheckpointStoreV0FixtureMigratesToVersionedEnvelopeOnNextSave() throws {
+  func testSelfProofCheckpointStoreReadsV0AndSavesNewSessionsSeparately() throws {
     let directory = try makeIsolatedDirectory(named: "beid-migration-checkpoint")
     let fileURL = directory.appendingPathComponent("self-proof-checkpoint.json")
     let proofID = UUID(uuidString: "88888888-8888-8888-8888-888888888888")!
@@ -197,19 +197,16 @@ final class RecordSchemaEnvelopeMigrationTests: XCTestCase {
     XCTAssertEqual(store.checkpoint?.proofId, proofID)
     XCTAssertEqual(store.checkpoint?.eninStart, 100)
     XCTAssertEqual(store.checkpoint?.eninEnd, 200)
-    XCTAssertNil(store.quarantinedFileURL)
 
-    // (b) triggering a save (an upsert with identical content) rewrites the
-    // file as the versioned envelope.
-    store.save(SelfProofCheckpoint(proofId: proofID, eventCode: "TEST-EVENT", eninStart: 100, eninEnd: 200))
-    try assertFileIsNowVersionedEnvelope(at: fileURL)
+    let newID = UUID()
+    let next = SelfProofCheckpoint(proofId: newID, eventCode: "TEST-EVENT", eninStart: 201, eninEnd: 202)
+    XCTAssertTrue(store.save(next))
+    try assertFileIsNowVersionedEnvelope(at: directory.appendingPathComponent("self-proof-checkpoint.sessions/\(newID).json"))
+    XCTAssertEqual(try Data(contentsOf: fileURL), v0Fixture)
 
-    // (c) a fresh store against the now-rewritten file reloads correctly.
     let reloaded = SelfProofCheckpointStore(fileURL: fileURL)
-    XCTAssertEqual(reloaded.checkpoint?.proofId, proofID)
-    XCTAssertEqual(reloaded.checkpoint?.eninStart, 100)
-    XCTAssertEqual(reloaded.checkpoint?.eninEnd, 200)
-    XCTAssertNil(reloaded.quarantinedFileURL)
+    XCTAssertEqual(Set(reloaded.savedCheckpoints.map(\.proofId)), [proofID, newID])
+    XCTAssertTrue(reloaded.savedCheckpoints.contains(next))
   }
 
   // MARK: - Unknown schemaVersion fails closed via the "unpreserved" branch
@@ -238,6 +235,27 @@ final class RecordSchemaEnvelopeMigrationTests: XCTestCase {
       "this build must not overwrite a file it cannot interpret"
     )
     XCTAssertTrue(store.proofs.isEmpty)
+
+    let proof = Proof(eventName: "New session", date: Date(), peersVerified: 1, eventCode: "NEWEVENT")
+    XCTAssertFalse(store.add(proof))
+    let ids = EventGrouping.homeGroups(from: store.proofs, activeEventCode: nil).flatMap { $0.map(\.id) }
+    XCTAssertEqual(ids, [proof.id])
+    XCTAssertFalse(store.hasPersistedProof(withId: proof.id))
+    XCTAssertThrowsError(try ReportProofLinkPresentation.readReports(
+      for: proof, submissionStore: ReportSubmissionStore(fileURL: directory.appendingPathComponent("reports.json")),
+      linkStore: ReportProofLinkStore(fileURL: directory.appendingPathComponent("links.json")), proofStore: store
+    ).get())
+    for wide in [false, true] {
+      for grouping in [RecordsOpening.Grouping.allRecords, .byEvent] {
+        var opening = RecordsOpening()
+        opening.open(grouping == .byEvent ? .event(proof.id) : .record(proof.id))
+        let selection = opening.item(
+          in: ids, grouping: grouping, showsDetailBesideList: wide,
+          isStored: { store.hasPersistedProof(withId: $0) }
+        )
+        XCTAssertEqual(selection?.proof(in: store), proof)
+      }
+    }
 
     // The file on disk must be untouched -- still the schemaVersion:999
     // envelope, not rewritten or removed.

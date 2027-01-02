@@ -698,6 +698,31 @@ final class ProductionVenueBundleVerifierTests: XCTestCase {
                          "the screen's end covers the verified chain, not just this ENIN")
   }
 
+  func testVerifiedScheduleDistinguishesTheLastIntervalFromALiveRefusal() async throws {
+    struct RejectingNameValidator: BarnardB005DisplayNameNormalizing, Sendable {
+      func isNormalizedNFC(_ value: String) -> Bool { false }
+    }
+    let pack = try VenueBundleConformanceFixture.loadFullSchedule()
+    let registry = try await makeFullScheduleRegistry()
+    defer { registry.server.stop(); registry.client.close() }
+    let verifier = ProductionVenueBundleVerifier(registryClient: registry.client)
+    let result = await verifier.importBundle(bundleBytes: pack.bundle, handoffBytes: pack.handoff)
+    guard case .imported(let imported) = result else { return XCTFail("expected a verified schedule") }
+
+    for now: Int64 in [1_790_466_900, 1_790_467_199, 1_790_467_200] {
+      let decision = await verifier.evaluate(imported, clock: .available(unixSeconds: now))
+      guard case .blocked(let block) = decision else { return XCTFail("no lease at the end") }
+      XCTAssertEqual(block.reason, .noCurrentEnvelope)
+      XCTAssertNil(block.recheckAtUnixSeconds)
+    }
+
+    let refusing = ProductionVenueBundleVerifier(registryClient: registry.client, nameValidator: RejectingNameValidator())
+    let decision = await refusing.evaluate(imported, clock: .available(unixSeconds: 1_790_294_401))
+    guard case .blocked(let block) = decision else { return XCTFail("a schedule cannot authorize serving") }
+    XCTAssertEqual(block.reason, .envelopeRejected)
+    XCTAssertNil(block.recheckAtUnixSeconds)
+  }
+
   func testImportAndLeaseVerifyEnvelopesOffMainThread() async throws {
     XCTAssertTrue(Thread.isMainThread)
     let fixture = try VenueBundleConformanceFixture.loadFullSchedule()
@@ -1124,6 +1149,7 @@ final class ProductionVenueBundleVerifierTests: XCTestCase {
     acquisition.replies = [.artifact(artifact)]
     await model.supply(bundleSource: Self.pairedBundleURL, handoffSource: Self.pairedHandoffURL,
                        sourceDescription: "venue.example")
+    XCTAssertEqual(model.status, .blocked(try XCTUnwrap(VenueServingRejection(reason: .noCurrentEnvelope))))
     guard case .blocked = model.status else { return XCTFail("an ended chain must not serve: \(model.status)") }
     XCTAssertNil(ports.installedPermit)
     XCTAssertNil(model.refreshFailure)

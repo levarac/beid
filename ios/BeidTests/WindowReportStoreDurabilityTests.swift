@@ -38,6 +38,23 @@ final class WindowReportStoreDurabilityTests: XCTestCase {
     XCTAssertEqual(WindowReportStore(fileURL: fileURL).reports, [report])
   }
 
+  func testQuarantineProtectsTheLatestBytesAcrossClockRollbackAndCountsNegativeTimes() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("window-reports.json")
+    for (index, seconds) in [10, 20, 30, 40, 50, 1, -2, -1].enumerated() {
+      let bytes = Data("invalid-\(index)".utf8)
+      try bytes.write(to: fileURL)
+      let recovery = try WindowReportStore.recoveringCorruptReports(
+        fileURL: fileURL, now: Date(timeIntervalSince1970: Double(seconds)))
+      let saved = try XCTUnwrap(recovery.quarantinedReportsURL)
+      XCTAssertEqual(try Data(contentsOf: saved), bytes)
+      let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+      XCTAssertEqual(files.count, min(index + 1, 5))
+    }
+  }
+
   func testRecoveringStorePrunesOldestQuarantineFilesBeyondRetentionCap() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("beid-window-report-quarantine-retention-\(UUID().uuidString)", isDirectory: true)

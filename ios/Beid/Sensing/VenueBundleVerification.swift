@@ -129,11 +129,14 @@ struct VenueArtifactIdentity: Equatable {
   let bundleDigestHex: String
 }
 
-/// An opaque identity-verification receipt. This does NOT authenticate every
-/// envelope, prove current eligibility, or establish event-wide coverage.
-/// EventDefinitionV1 has no display name; only an SDK-verified permit has one.
-/// No production construction path exists in the initial interface commit.
+/// A production import checks the complete schedule. Only a fresh lease authorizes serving.
 final class VenueImportedBundle: Sendable {
+  // Swift Export omits Sendable. The verified schedule holds only immutable integers.
+  fileprivate struct ScheduleSnapshot: @unchecked Sendable {
+    let value: ExportedKotlinPackages.org.levarac.parallax.venue.VenueVerifiedSchedule
+  }
+
+  fileprivate let schedule: ScheduleSnapshot?
   let identity: VenueArtifactIdentity
   let publicArtifact: VenuePublicArtifact
   /// End of the complete, signature-checked chain, not the current ENIN permit.
@@ -141,7 +144,9 @@ final class VenueImportedBundle: Sendable {
   let registrarHex: String?
 
   init(identity: VenueArtifactIdentity, publicArtifact: VenuePublicArtifact,
-       broadcastUntilUnixSeconds: Int64? = nil, registrarHex: String? = nil) {
+       broadcastUntilUnixSeconds: Int64? = nil, registrarHex: String? = nil,
+       schedule: ExportedKotlinPackages.org.levarac.parallax.venue.VenueVerifiedSchedule? = nil) {
+    self.schedule = schedule.map { ScheduleSnapshot(value: $0) }
     self.identity = identity
     self.publicArtifact = publicArtifact
     self.broadcastUntilUnixSeconds = broadcastUntilUnixSeconds
@@ -616,7 +621,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
         ),
         publicArtifact: artifact,
         broadcastUntilUnixSeconds: schedule.requiredEndEnin * Int64(schedule.eninSeconds),
-        registrarHex: identity.definition.registrarHex
+        registrarHex: identity.definition.registrarHex, schedule: schedule
       ))
     }
   }
@@ -656,25 +661,29 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
       return .blocked(VenueServingRejection(reason: .clockUnavailable)!)
     }
     return await Self.verifyServing(
-      artifact: imported.publicArtifact, now: now, nameValidator: nameValidator,
+      imported: imported, now: now, nameValidator: nameValidator,
       resolveRegistry: { await self.resolveRegistry(eventIdHex: $0) }
     )
   }
 
   @concurrent
   private nonisolated static func verifyServing(
-    artifact: VenuePublicArtifact,
+    imported: VenueImportedBundle,
     now: Int64,
     nameValidator: any BarnardB005DisplayNameNormalizing & Sendable,
     resolveRegistry: RegistryResolver
   ) async -> VenueServingDecision {
-    switch await Self.verifyIdentity(artifact: artifact, resolveRegistry: resolveRegistry) {
+    switch await Self.verifyIdentity(artifact: imported.publicArtifact, resolveRegistry: resolveRegistry) {
     case .malformed, .noClient:
       return .blocked(VenueServingRejection(reason: .registryUnavailable)!)
     case .rejected(let code):
       return .blocked(Self.reimportFailureRejection(forIdentityCode: code))
     case .ok(let identity):
-      return Self.evaluateCurrentLease(identity: identity, now: now, nameValidator: nameValidator)
+      guard let schedule = imported.schedule else {
+        return .blocked(VenueServingRejection(reason: .envelopeRejected)!)
+      }
+      return Self.evaluateCurrentLease(
+        identity: identity, schedule: schedule.value, now: now, nameValidator: nameValidator)
     }
   }
 
@@ -798,6 +807,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
   /// clock ENIN and ask shared code which current lease is eligible.
   private nonisolated static func evaluateCurrentLease(
     identity: ExportedKotlinPackages.org.levarac.parallax.venue.VenueBundleIdentity,
+    schedule: ExportedKotlinPackages.org.levarac.parallax.venue.VenueVerifiedSchedule,
     now: Int64,
     nameValidator: any BarnardB005DisplayNameNormalizing
   ) -> VenueServingDecision {
@@ -871,7 +881,7 @@ final class ProductionVenueBundleVerifier: VenueBundleVerifying {
     // necessary because the selected lease must still be freshly verified at
     // the live ENIN before shared code can permit serving.
     let decision = ExportedKotlinPackages.org.levarac.parallax.venue.evaluateVenueCurrentLease(
-      identity: identity, candidates: currentLeaseCandidates, clockUnixSeconds: now
+      identity: identity, candidates: currentLeaseCandidates, clockUnixSeconds: now, schedule: schedule
     )
     if let lease = decision.lease {
       guard let servable = servableByIndex[Int(lease.selectedEnvelopeIndex)] else {

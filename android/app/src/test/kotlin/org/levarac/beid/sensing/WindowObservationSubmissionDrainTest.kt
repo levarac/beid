@@ -13,6 +13,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import org.levarac.beid.persistence.DirectStoreWrites
 import org.levarac.beid.persistence.StoreWriteSerialization
 import org.levarac.beid.persistence.SubmissionRecord
@@ -41,6 +46,38 @@ import org.levarac.parallax.submission.createSubmissionOperatorConfiguration
  * relaunch would.
  */
 class WindowObservationSubmissionDrainTest {
+    @Test
+    fun unreadableObservationRetriesWithTheOriginalBytes() {
+        val directory = Files.createTempDirectory("drain-read").toFile()
+        val server = newStubOperatorServer()
+        val endpoint = server.start()
+        try {
+            var now = NOW_EPOCH_MILLIS
+            val scheduler = RecordingRetryScheduler()
+            val (accumulator, drain) = buildSystem(
+                directory, vectorCryptography(), resolvedConfiguration(endpoint),
+                retryScheduler = scheduler,
+                nowEpochMilliseconds = { now },
+            )
+            closeOneWindow(accumulator)
+            val file = observationFile(directory, WINDOW_ID)
+            val bytes = file.readBytes()
+            check(file.delete() && file.mkdir())
+            drain.drain()
+            assertEquals(0, server.postCount)
+            assertEquals(RETRY_BACKOFF_MILLIS, scheduler.delayMillis)
+
+            check(file.delete())
+            file.writeBytes(bytes)
+            now += RETRY_BACKOFF_MILLIS
+            scheduler.task.invoke()
+            waitUntil { server.postCount == 1 }
+            assertContentEquals(bytes, server.postBodies.single())
+        } finally {
+            server.stop()
+        }
+    }
+
     @Test
     fun retryableFailureSchedulesDrainWhenNoNewObservationArrives() {
         val directory = Files.createTempDirectory("drain-retry-schedule").toFile()
@@ -142,6 +179,7 @@ class WindowObservationSubmissionDrainTest {
                 directory = directory,
                 cryptography = vectorCryptography(),
                 submissionConfiguration = configuration,
+                nowEpochMilliseconds = { if (server.postCount == 0) NOW_EPOCH_MILLIS else NOW_EPOCH_MILLIS + 500 },
             )
 
             closeOneWindow(accumulator)
@@ -149,9 +187,27 @@ class WindowObservationSubmissionDrainTest {
 
             waitUntil { server.postCount == 1 }
             waitUntil { submissionRecordStore(directory).recordFor(WINDOW_ID)?.acceptanceReceiptHex != null }
+            assertEquals(NOW_EPOCH_MILLIS, savedSendTime(directory))
             Thread.sleep(150) // give any errant second POST a chance to arrive
             assertEquals(1, server.postCount, "the happy path must produce exactly one POST")
             assertEquals(0, server.getCount, "a first attempt must never look up before posting")
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun alreadyAcceptedPostStoresReceiptWithoutSendTime() {
+        val directory = Files.createTempDirectory("drain-already-accepted").toFile()
+        val server = newStubOperatorServer()
+        server.acceptsWithStatus = 200
+        val endpoint = server.start()
+        try {
+            val (accumulator, drain) = buildSystem(directory, vectorCryptography(), resolvedConfiguration(endpoint))
+            closeOneWindow(accumulator)
+            drain.drain()
+            waitUntil { submissionRecordStore(directory).recordFor(WINDOW_ID)?.acceptanceReceiptHex != null }
+            assertNull(savedSendTime(directory))
         } finally {
             server.stop()
         }
@@ -192,6 +248,7 @@ class WindowObservationSubmissionDrainTest {
             waitUntil { submissionRecordStore(directory).recordFor(WINDOW_ID)?.acceptanceReceiptHex != null }
             Thread.sleep(150)
 
+            assertNull(savedSendTime(directory))
             assertEquals(1, server.postCount, "a successful lookup must prevent a duplicate POST")
             assertEquals(1, server.getCount, "resuming after restore must look up before doing anything else")
             assertEquals(
@@ -235,12 +292,20 @@ class WindowObservationSubmissionDrainTest {
                 directory = directory,
                 cryptography = secondProcessCryptography,
                 submissionConfiguration = configuration,
+                nowEpochMilliseconds = {
+                    when {
+                        server.getCount == 0 -> NOW_EPOCH_MILLIS
+                        server.postCount == 0 -> NOW_EPOCH_MILLIS + 123
+                        else -> NOW_EPOCH_MILLIS + 500
+                    }
+                },
             )
             secondAccumulator.recoverAfterRelaunch()
             secondDrain.resumeAfterRestore()
 
             waitUntil { server.postCount == 1 }
             waitUntil { submissionRecordStore(directory).recordFor(WINDOW_ID)?.acceptanceReceiptHex != null }
+            assertEquals(NOW_EPOCH_MILLIS + 123, savedSendTime(directory))
             Thread.sleep(150)
 
             assertEquals(1, server.postCount, "receipt_not_found permits exactly one re-POST")
@@ -1322,6 +1387,13 @@ class WindowObservationSubmissionDrainTest {
         receiptPrivateScalar = RECEIPT_PRIVATE_SCALAR,
         nowEpochSeconds = { NOW_EPOCH_MILLIS / 1_000L },
     )
+
+    private fun savedSendTime(directory: File): Long? {
+        val file = directory.resolve("submission-records.json")
+        val envelope = Json.parseToJsonElement(file.readText()).jsonObject
+        val row = envelope.getValue("records").jsonArray.single().jsonObject
+        return row["sentAtEpochMilliseconds"]?.jsonPrimitive?.longOrNull
+    }
 
     private fun submissionRecordStore(directory: File): SubmissionRecordStore =
         SubmissionRecordStore(directory.resolve("submission-records.json"))

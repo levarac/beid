@@ -21,6 +21,16 @@ struct SelfProofCheckpoint: Codable, Equatable {
   /// The same portable aggregate used by the Record. Older checkpoints omit it.
   let aggregateSnapshot: String?
 
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    proofId = try fields.decode(UUID.self, forKey: .proofId)
+    eventCode = try fields.decode(String.self, forKey: .eventCode)
+    eninStart = try fields.decode(UInt64.self, forKey: .eninStart)
+    eninEnd = try fields.decode(UInt64.self, forKey: .eninEnd)
+    eventSigningPublicKey = try fields.decodeIfPresent(Data.self, forKey: .eventSigningPublicKey)
+    aggregateSnapshot = try? fields.decode(String.self, forKey: .aggregateSnapshot)
+  }
+
   init(
     proofId: UUID, eventCode: String, eninStart: UInt64, eninEnd: UInt64,
     eventSigningPublicKey: Data? = nil, aggregateSnapshot: String? = nil

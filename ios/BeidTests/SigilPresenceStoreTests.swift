@@ -179,6 +179,33 @@ final class SigilPresenceStoreTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
   }
 
+  func testFileExclusionFailureKeepsAddedAndRemovedRowsInSyncWithDisk() throws {
+    let store = SigilPresenceStore(fileURL: fileURL, excludeFileFromBackup: { _ in
+      throw CocoaError(.fileWriteNoPermission)
+    })
+    let proofId = UUID()
+    let (session, observations) = makeSession()
+    XCTAssertThrowsError(try store.persist(session: session, observations: observations, proofId: proofId)) {
+      XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteNoPermission)
+    }
+    XCTAssertNotNil(SigilPresenceStore(fileURL: fileURL).sigilInput(proofId: proofId))
+    XCTAssertNotNil(store.sigilInput(proofId: proofId))
+
+    XCTAssertThrowsError(try store.remove(proofId: proofId))
+    XCTAssertNil(SigilPresenceStore(fileURL: fileURL).sigilInput(proofId: proofId))
+    XCTAssertNil(store.sigilInput(proofId: proofId))
+  }
+
+  func testFailedAtomicWriteDoesNotPublishARow() throws {
+    let store = SigilPresenceStore(fileURL: fileURL)
+    try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: true)
+    let (session, observations) = makeSession()
+    let proofId = UUID()
+    XCTAssertThrowsError(try store.persist(session: session, observations: observations, proofId: proofId))
+    XCTAssertNil(store.sigilInput(proofId: proofId))
+    XCTAssertTrue(store.records.isEmpty)
+  }
+
   func testEveryWriteKeepsTheFileAndItsDirectoryOutOfBackups() throws {
     let store = SigilPresenceStore(fileURL: fileURL)
     for firstToken in [1, 10, 20] {

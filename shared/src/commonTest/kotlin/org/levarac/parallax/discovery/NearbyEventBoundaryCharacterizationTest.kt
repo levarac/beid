@@ -9,7 +9,7 @@ import kotlin.test.assertNull
 /**
  * Synthetic-clock characterization for beid#587.
  *
- * ENIN is deliberately absent from the discovery reducer's inputs. These
+ * None of the calls below gives the discovery reducer an ENIN. These
  * cases put observations on either side of a 300-second boundary to separate
  * a healthy envelope handoff, a registry transport failure, and actual loss
  * of the broadcast without assigning any of them to the boundary itself.

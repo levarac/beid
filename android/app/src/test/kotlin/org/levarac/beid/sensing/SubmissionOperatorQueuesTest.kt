@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -56,6 +57,44 @@ class SubmissionOperatorQueuesTest {
         serverB.stop()
     }
 
+    @Test
+    fun anUnreadableObservationLetsTheNextOneThroughAndWaitsLongerAfterAnotherFailure() {
+        var blocked: File? = null
+        val phone = Phone(beforeDrain = {
+            if (blocked == null) {
+                val file = directory.resolve("observations").listFiles().orEmpty().single { it.name.startsWith(FIRST) }
+                check(file.renameTo(directory.resolve("saved")) && file.mkdir())
+                blocked = file
+            }
+        })
+        phone.closeWindow(contextA)
+        assertEquals(listOf(1_800_000_030_000L), time.pending)
+        phone.closeWindow(contextA)
+        waitUntil { accepted(SECOND) && time.planned == 2 }
+        assertEquals(listOf(observation(SECOND)), serverA.sent())
+        assertFalse(accepted(FIRST))
+
+        time.moveTo(1_800_000_030_000L)
+        val retry = time.pending.single()
+        assertTrue(retry - time.millis in 32_000L..64_000L)
+        assertEquals(1, serverA.postCount)
+
+        val file = requireNotNull(blocked)
+        check(file.delete() && directory.resolve("saved").renameTo(file))
+        time.moveTo(retry)
+        waitUntil { accepted(FIRST) && inFlightCount() == 0 }
+        assertEquals(listOf(observation(SECOND), observation(FIRST)), serverA.sent())
+        assertTrue(time.pending.isEmpty())
+    }
+
+    @Test
+    fun equivalentIpv6AddressesShareOneQueue() {
+        val origin = submissionOperatorOrigin("https://[2001:db8::1]/submit")
+        assertNotEquals(null, origin)
+        assertEquals(origin, submissionOperatorOrigin("https://[2001:0DB8:0:0:0:0:0:1]:443"))
+        assertNotEquals(origin, submissionOperatorOrigin("https://[2001:db8::2]"))
+    }
+
     /** The reproduction in the issue. */
     @Test
     fun aReportForAHealthyOperatorIsSentWhileAnotherOperatorIsUnavailable() {
@@ -83,6 +122,147 @@ class SubmissionOperatorQueuesTest {
         waitUntil { accepted(FIRST) && inFlightCount() == 0 }
         assertEquals(2, serverA.postCount)
         assertEquals(emptyList(), time.pending)
+    }
+
+    @Test
+    fun operatorWaitCoversLookupsAndNewReportsButLeavesOtherOperatorsFree() {
+        serverA.unavailable = true
+        serverA.retryAfter = "90"
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { time.planned == 1 }
+        assertEquals(listOf(START + 90_000L), time.pending)
+        phone.closeWindow(contextA)
+        phone.closeWindow(contextB)
+        waitUntil { accepted(THIRD) && time.pending == listOf(START + 90_000L) }
+        time.moveTo(START + 89_999L)
+        phone.drain.start()
+        assertEquals(listOf(1, 0, 1, 0), contacts())
+        time.moveTo(START + 90_000L)
+        waitUntil { serverA.getCount == 1 && time.pending == listOf(START + 180_000L) }
+        serverA.unavailable = false
+        time.moveTo(START + 180_000L)
+        waitUntil { accepted(FIRST) && accepted(SECOND) }
+    }
+
+    @Test
+    fun allowingAnEarlierWindowRespectsTheOperatorWaitFromANewerReport() {
+        val earlier = Phone()
+        earlier.drain.close()
+        earlier.closeWindow(contextA)
+        val phone = relaunchedAfterAnEarlierBuild(earlier)
+        serverA.unavailable = true
+        serverA.retryAfter = "90"
+        phone.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + 90_000L) }
+
+        serverA.unavailable = false
+        phone.sending.allowEarlierObservations()
+        time.moveTo(START + 89_999L)
+        phone.drain.start()
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+        assertEquals(listOf(START + 90_000L), time.pending)
+        time.moveTo(START + 90_000L)
+        waitUntil { accepted(FIRST) && accepted(SECOND) }
+        assertEquals(listOf(observation(SECOND), observation(FIRST), observation(SECOND)), serverA.sent())
+    }
+
+    @Test
+    fun holdingAnEarlierWindowDoesNotLiftTheOperatorWait() {
+        serverA.unavailable = true
+        serverA.retryAfter = "90"
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { time.planned == 1 }
+        val phone = relaunchedAfterAnEarlierBuild(earlier)
+        serverA.unavailable = false
+        phone.closeWindow(contextA)
+        waitUntil { time.pending.isNotEmpty() || serverA.postCount > 1 }
+        assertEquals(listOf(START + 90_000L), time.pending)
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+        time.moveTo(START + 90_000L)
+        waitUntil { accepted(SECOND) }
+        assertFalse(accepted(FIRST))
+    }
+
+    @Test
+    fun aNewReportStoresTheCappedWaitAfterASmallBackwardClockStep() {
+        time.moveTo(START + 2_000L)
+        serverA.unavailable = true
+        serverA.retryAfter = "3600"
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + 3_602_000L) }
+        val phone = relaunchedAfterAnEarlierBuild(earlier)
+
+        time.moveTo(START)
+        serverA.unavailable = false
+        phone.closeWindow(contextA)
+        waitUntil { time.pending.isNotEmpty() || serverA.postCount > 1 }
+        // The ledger also filters when planning a timer. Check what the drain actually saved.
+        assertEquals(listOf(START + 3_602_000L, START + 3_600_000L), waitingTimes())
+        assertEquals(listOf(START + 3_600_000L), time.pending)
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+    }
+
+    @Test
+    fun aWrongClockRecordCannotHideAnotherWaitForTheSameOperator() {
+        serverA.unavailable = true
+        serverA.retryAfter = "90"
+        val earlier = Phone()
+        earlier.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + 90_000L) }
+        earlier.closeWindow(contextA)
+        val phone = relaunchedAfterAnEarlierBuild(earlier) {
+            val records = SubmissionRecordStore(submissionRecordFile)
+            assertTrue(records.recordRetryAfter(SECOND, START + 365L * 24 * 3_600_000))
+        }
+        serverA.unavailable = false
+        phone.closeWindow(contextA)
+        waitUntil { time.pending.isNotEmpty() || serverA.postCount > 1 }
+        assertEquals(listOf(START + 90_000L), time.pending)
+        assertEquals(listOf(1, 0, 0, 0), contacts())
+        time.moveTo(START + 90_000L)
+        waitUntil { accepted(THIRD) }
+    }
+
+    @Test
+    fun aWaitFromBeforeClockCorrectionCannotDelayAnotherRetryAtTheSameOperator() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + BACKOFF) }
+        time.moveTo(START + BACKOFF)
+        waitUntil { time.pending == listOf(START + 2 * BACKOFF) }
+        val nextYear = START + 365L * 24 * 3_600_000
+        time.moveTo(nextYear)
+        waitUntil { time.pending == listOf(nextYear + BACKOFF) }
+
+        time.moveTo(START)
+        val planned = time.planned
+        phone.closeWindow(contextA)
+        waitUntil { serverA.postCount == 2 && time.planned > planned }
+        assertEquals(listOf(observation(FIRST), observation(SECOND)), serverA.sent())
+        assertEquals(listOf(START + 30_000L), time.pending)
+    }
+
+    @Test
+    fun repeatedFailuresGiveAnotherWindowATurnAtTheSameOperator() {
+        serverA.unavailable = true
+        val phone = Phone()
+        phone.closeWindow(contextA)
+        waitUntil { time.pending == listOf(START + BACKOFF) }
+        phone.closeWindow(contextA)
+        repeat(2) {
+            time.moveTo(time.millis + BACKOFF)
+            waitUntil { time.pending == listOf(time.millis + BACKOFF) }
+        }
+        assertEquals(listOf(observation(FIRST)), serverA.sent())
+        serverA.unavailable = false
+        time.moveTo(START + 3 * BACKOFF)
+        waitUntil { accepted(SECOND) && accepted(FIRST) }
+        assertEquals(listOf(observation(FIRST), observation(SECOND), observation(FIRST)), serverA.sent())
+        assertEquals(3, serverA.getCount)
     }
 
     @Test
@@ -302,14 +482,19 @@ class SubmissionOperatorQueuesTest {
         val starting = CountDownLatch(1)
         val goOn = CountDownLatch(1)
         val request = thread { sending.whileAllowed { starting.countDown(); goOn.await() } }
-        starting.await()
-        val withdrawal = thread { sending.withdraw() }
-
-        waitUntil { withdrawal.state == Thread.State.BLOCKED }
-        assertTrue(sending.choice.value.isAllowed, "the withdrawal waits for the request that is starting")
-        goOn.countDown()
-        request.join()
-        withdrawal.join()
+        val withdrawal = thread(start = false) { sending.withdraw() }
+        try {
+            assertTrue(starting.await(5, TimeUnit.SECONDS), "request never started")
+            withdrawal.start()
+            waitUntil { withdrawal.state == Thread.State.BLOCKED }
+            assertTrue(sending.choice.value.isAllowed, "the withdrawal waits for the request that is starting")
+        } finally {
+            goOn.countDown()
+            request.join(5_000)
+            withdrawal.join(5_000)
+        }
+        assertFalse(request.isAlive)
+        assertFalse(withdrawal.isAlive)
 
         assertFalse(sending.whileAllowed { error("must not start") })
     }

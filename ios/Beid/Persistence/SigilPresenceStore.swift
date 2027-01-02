@@ -88,7 +88,13 @@ final class SigilPresenceStore: ObservableObject {
 
   private var decodedInputs: [UUID: DecodedInput] = [:]
 
-  init(fileURL: URL? = nil) {
+  private let excludeFileFromBackup: (URL) throws -> Void
+
+  init(
+    fileURL: URL? = nil,
+    excludeFileFromBackup: @escaping (URL) throws -> Void = SigilPresenceStore.excludeFromBackup
+  ) {
+    self.excludeFileFromBackup = excludeFileFromBackup
     self.fileURL = fileURL ?? Self.defaultFileURL()
     load()
   }
@@ -157,7 +163,6 @@ final class SigilPresenceStore: ObservableObject {
       return
     }
     try write(updatedRecords)
-    records = updatedRecords
   }
 
   /// Test-only reset, called with `ProofStore.resetForUITesting()`, so a
@@ -186,7 +191,6 @@ final class SigilPresenceStore: ObservableObject {
     }
 
     try write(updatedRecords)
-    records = updatedRecords
     return record
   }
 
@@ -197,10 +201,12 @@ final class SigilPresenceStore: ObservableObject {
     // Before the first byte is written, so the data is never backup-eligible.
     try Self.excludeFromBackup(directory)
     try data.write(to: fileURL, options: .atomic)
-    try Self.excludeFromBackup(fileURL)
+    // The replacement is visible on disk even if marking this file fails.
+    records = updatedRecords
+    try excludeFileFromBackup(fileURL)
   }
 
-  private static func excludeFromBackup(_ url: URL) throws {
+  nonisolated private static func excludeFromBackup(_ url: URL) throws {
     var markedURL = url
     var values = URLResourceValues()
     values.isExcludedFromBackup = true

@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import org.levarac.beid.BuildConfig
 import org.levarac.beid.R
@@ -83,13 +84,12 @@ fun SensingDetailsRoute(
 
     val currentOnClose by rememberUpdatedState(onClose)
     LaunchedEffect(session, viewModel) {
-        viewModel.uiState.first {
-            // The session has the result before it is Idle. The ViewModel can hear of it later, and
-            // until then it does not know whether a stop screen is due.
-            it.sessionState == EventJoinUiState.Idle &&
-                it.scanStopResult == session.scanStopResult.value &&
-                !it.stopScreenPresented
-        }
+        combine(viewModel.uiState, session.stopResultPending) { state, pending ->
+            // Both the final store read and its delivery to the ViewModel must finish.
+            !pending && !session.stopResultPending.value && state.sessionState == EventJoinUiState.Idle &&
+                state.scanStopResult == session.scanStopResult.value &&
+                !state.stopScreenPresented
+        }.first { it }
         currentOnClose()
     }
 

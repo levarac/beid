@@ -393,12 +393,18 @@ class VenueControllerTest {
         val failures = listOf(
             VenueImportOutcome.FetchFailed,
             VenueImportOutcome.VerificationFailed(null),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.REGISTRY_UNAVAILABLE),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.REGISTRY_SOURCE_MISMATCH),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.ANCHORED_RECORD_MISSING),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.MALFORMED_OR_OUT_OF_BOUNDS),
             VenueImportOutcome.NotReady("registryUnavailable"),
         )
         for (failure in failures) {
             val setup = ExpirySetup()
             setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
             setup.failAtTheStopTime(failure)
+            assertTrue(setup.state.isInterrupted, "$failure")
+            assertEquals(1_330L, setup.expiry.armedFor, "$failure")
             setup.outcomes[LINK_A] = VenueImportOutcome.Ready(pack("0c", stopAt = 1_600))
 
             setup.expiry.advanceTo(1_329)
@@ -466,9 +472,14 @@ class VenueControllerTest {
     @Test
     fun answersThatAnotherCheckCannotChangeEndTheChecks() {
         val answers = listOf(
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.DEFINITION_REJECTED),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.HANDOFF_MISMATCH),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.GATED_EVENT_UNSUPPORTED),
+            VenueImportOutcome.VerificationFailed(VenueImportFailure.UNSUPPORTED_DEPLOYMENT),
             VenueImportOutcome.LinkPackMismatch,
             VenueImportOutcome.NotReady("expired"),
             VenueImportOutcome.NotReady("noCurrentEnvelope"),
+            VenueImportOutcome.NotReady("envelopeRejected"),
             VenueImportOutcome.NotReady("staleDefinition"),
         )
         for (answer in answers) {
@@ -476,6 +487,7 @@ class VenueControllerTest {
             setup.broadcast(LINK_A, pack("0a", stopAt = 1_300))
             setup.failAtTheStopTime(answer)
 
+            assertEquals(VenueRefusal(answer, LINK_A, endedBroadcast = true), setup.state.refusal)
             assertNull(setup.expiry.armedFor, "$answer")
             assertFalse(setup.state.isInterrupted)
             assertEquals(VenueNotice.EXPIRED, setup.state.message)

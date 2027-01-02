@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.levarac.parallax.venue.VenuePackSaveRule
+import org.levarac.parallax.venue.venueCheckIsInconclusive
 import org.levarac.parallax.venue.venuePackSaveRule
 import org.levarac.parallax.venue.venueRecheckWaitSeconds
 
@@ -390,7 +391,7 @@ internal class VenueController(
     private fun endChecks(message: VenueNotice?, failure: VenueRadioFailure? = null) {
         expiry.cancel()
         // Without an answer the checks end only because the event is over.
-        val reason = if (lastCheck.blockCode() == "registryUnavailable") VenueImportOutcome.NotReady("expired") else lastCheck
+        val reason = if (venueCheckIsInconclusive(lastCheck.blockCode())) VenueImportOutcome.NotReady("expired") else lastCheck
         mutableState.value = mutableState.value.copy(
             isStarting = false, isInterrupted = false, message = message,
             radioProblem = failure?.let { VenueRadioProblem(it, wasBroadcasting = true) },
@@ -573,13 +574,10 @@ internal fun VenueImportOutcome.saveRule(broadcastWasStarted: Boolean): VenuePac
     )
 }
 
-/**
- * The code that shared uses for this answer to a check, or null when it has none. The importer reports
- * a registry that it could not read as VerificationFailed, and a pack that it could not fetch says as
- * little, so both count as no answer.
- */
+/** A failed fetch or a check without a known reason gives no answer about the pack. */
 private fun VenueImportOutcome.blockCode(): String? = when (this) {
-    VenueImportOutcome.FetchFailed, is VenueImportOutcome.VerificationFailed -> "registryUnavailable"
+    VenueImportOutcome.FetchFailed -> "registryUnavailable"
+    is VenueImportOutcome.VerificationFailed -> failure?.sharedCode ?: "registryUnavailable"
     is VenueImportOutcome.NotReady -> reason
     else -> null
 }

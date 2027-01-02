@@ -3,6 +3,7 @@
 
 @testable import Barnard
 import BeidSharedKit
+import CoreBluetooth
 import Foundation
 @testable import Beid
 
@@ -61,6 +62,12 @@ final class RecordingEventJoinControl: EventJoinControlling, @unchecked Sendable
   }
 
   var onEvent: ((BarnardEvent) -> Void)?
+  var onDebugEvent: ((BarnardDebugEvent) -> Void)?
+
+  func emitManagerState(_ name: String, _ state: CBManagerState) {
+    onDebugEvent?(BarnardDebugEvent(timestamp: Date(), level: "info", name: name,
+                                    data: ["state": state.rawValue]))
+  }
 
   var permissionOutcome: PermissionOutcome = .neverAnswers
 
@@ -144,6 +151,21 @@ final class RecordingEventJoinControl: EventJoinControlling, @unchecked Sendable
   ) {
     joinAndStartContexts.append(context)
     currentEventCode = context.joinCode
+  }
+
+  private(set) var resumedCodes: [String] = []
+  var onResume: (() -> Void)?
+
+  func resumeAutomaticOperation(
+    for context: ExportedKotlinPackages.org.levarac.parallax.discovery.RegistryVerifiedJoinContext
+  ) {
+    resumedCodes.append(context.joinCode)
+    onResume?()
+  }
+
+  func emitAdvertisingFailure() {
+    onEvent?(.error(BarnardErrorEvent(code: "advertise_failed", message: "failed", recoverable: true)))
+    emitState(isScanning: true)
   }
 
   func leaveJoinedEvent() {

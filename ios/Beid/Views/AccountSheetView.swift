@@ -305,11 +305,11 @@ private enum AccountSheetHitTarget {
 
 /// Observes the radio independently of AppCoordinator's published state, so
 /// turning Bluetooth off while Account is open refreshes its status promptly.
-private struct AccountBluetoothRow: View {
+struct AccountBluetoothRow: View {
   @ObservedObject var monitor: BluetoothMonitor
   let relayNote: String
 
-  private var isOff: Bool {
+  var needsSettings: Bool {
     #if DEBUG
     let arguments = ProcessInfo.processInfo.arguments
     if arguments.contains("-beid-ui-test"),
@@ -318,12 +318,12 @@ private struct AccountBluetoothRow: View {
       return true
     }
     #endif
-    return monitor.isPoweredOff
+    return monitor.isPoweredOff || monitor.state == .denied
   }
 
   var body: some View {
     Section {
-      if isOff {
+      if needsSettings {
         Button {
           UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
         } label: {
@@ -336,7 +336,9 @@ private struct AccountBluetoothRow: View {
       }
     } footer: {
       VStack(alignment: .leading, spacing: DS.Space.s) {
-        if isOff {
+        if monitor.state == .denied {
+          Text("beid uses Bluetooth to find nearby events and hear nearby devices. Turn it on for beid in Settings.")
+        } else if needsSettings {
           Text("Sensing is paused until Bluetooth is on. Tap to open Settings.")
         }
         // DECISIONS 2026-09-26 (#642 Q2 / #644): keep relay disclosure visible.
@@ -351,10 +353,12 @@ private struct AccountBluetoothRow: View {
       Text(.SharedTexts.accountBluetoothLabel)
       Spacer()
       Circle()
-        .fill(isOff ? DS.Color.statusOff : DS.Color.statusOn)
+        .fill(needsSettings ? DS.Color.statusOff : DS.Color.statusOn)
         .frame(width: DS.Size.statusDot, height: DS.Size.statusDot)
         .accessibilityHidden(true)
-      if isOff {
+      if monitor.state == .denied {
+        Text(.SharedTexts.bluetoothDeniedOpenSettingsButton)
+      } else if needsSettings {
         Text("Off · Fix")
       } else {
         Text("Active")

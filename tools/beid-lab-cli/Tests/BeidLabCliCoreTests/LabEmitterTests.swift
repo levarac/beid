@@ -14,6 +14,22 @@ private final class RecordingSink: LabLineSink {
 /// `LabLogLevelTests` proves the comparison; this proves the emitter actually
 /// consults it, which is the half that silently regresses.
 final class LabEmitterTests: XCTestCase {
+  func testMissingLogDirectoryFailsAtOpen() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    XCTAssertThrowsError(try LabFileSink(path: directory.appendingPathComponent("run.jsonl").path))
+  }
+
+  func testFileSinkCreatesAndReplacesALog() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    for line in ["longer previous content", "new"] {
+      let sink = try LabFileSink(path: url.path)
+      sink.write(line: line)
+      sink.close()
+      XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), line + "\n")
+    }
+  }
+
   private let instant = Date(timeIntervalSince1970: 1_789_610_400.123)
 
   private func emitter(

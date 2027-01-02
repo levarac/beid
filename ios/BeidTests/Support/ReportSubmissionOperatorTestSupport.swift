@@ -187,7 +187,7 @@ final class StubOperatorServer {
   private let signingPrivateKey: [UInt8]
   private let signingPublicKey: Data
   private let receiptAcceptedAt: UInt64
-  private var receipt: Data?
+  private var receiptsByPath: [String: Data] = [:]
   private var startupError: Error?
   private var isReady = false
   private var isCancelled = false
@@ -196,6 +196,7 @@ final class StubOperatorServer {
   private var connectionCount = 0
   private var receivedByteCount = 0
   private var requestCount = 0
+  private let retryAfter: String?
   private let transientPostFailures: Int
   private let terminalPostFailures: Int
   private let terminalStatus: Int
@@ -403,6 +404,7 @@ final class StubOperatorServer {
     eventId: Data,
     signingPrivateKey: [UInt8],
     signingPublicKey: Data,
+    retryAfter: String? = nil,
     transientPostFailures: Int = 0,
     holdResponses: Bool = false,
     holdSuccessfulPostResponses: Bool = false,
@@ -414,6 +416,7 @@ final class StubOperatorServer {
     self.eventId = eventId
     self.signingPrivateKey = signingPrivateKey
     self.signingPublicKey = signingPublicKey
+    self.retryAfter = retryAfter
     self.transientPostFailures = transientPostFailures
     self.terminalPostFailures = terminalPostFailures
     self.terminalStatus = terminalStatus
@@ -622,14 +625,16 @@ final class StubOperatorServer {
       } else if shouldFail {
         response = (503, Data(), nil)
       } else {
-        let generated = makeReceipt(observationBytes: request.body)
-        lock.withLock { receipt = generated }
+        let digest = domainDigest("levarac:observation-digest:v1", bytes: request.body)
+        let digestHex = digest.map { String(format: "%02x", $0) }.joined()
+        let generated = makeReceipt(observationDigest: digest)
+        lock.withLock { receiptsByPath["/v1/observations/\(digestHex)/acceptance"] = generated }
         response = (201, generated, "application/vnd.levarac.acceptance-receipt+cose")
       }
     } else if request.method == "GET", request.path.hasSuffix("/acceptance") {
       lock.lock()
       _getCount += 1
-      let storedReceipt = receipt
+      let storedReceipt = receiptsByPath[request.path]
       lock.unlock()
       if let storedReceipt {
         response = (200, storedReceipt, "application/vnd.levarac.acceptance-receipt+cose")
@@ -641,6 +646,9 @@ final class StubOperatorServer {
     }
 
     var headers = "HTTP/1.1 \(response.status) \(response.status == 200 || response.status == 201 ? "OK" : "Not Found")\r\n"
+    if response.status == 503, let retryAfter {
+      headers += "Retry-After: \(retryAfter)\r\n"
+    }
     if let contentType = response.contentType {
       headers += "Content-Type: \(contentType)\r\n"
     }
@@ -686,11 +694,7 @@ final class StubOperatorServer {
     )
   }
 
-  private func makeReceipt(observationBytes: Data) -> Data {
-    let observationDigest = domainDigest(
-      "levarac:observation-digest:v1",
-      bytes: observationBytes
-    )
+  private func makeReceipt(observationDigest: Data) -> Data {
     let operatorId = domainDigest(
       "levarac:operator-id:v1",
       bytes: signingPublicKey

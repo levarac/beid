@@ -20,6 +20,9 @@ import org.levarac.beid.shared.report.addWindowObservationDraftRpid
 import org.levarac.beid.shared.report.createUnsentWindowLedger
 import org.levarac.beid.shared.report.createWindowObservationDraft
 import org.levarac.beid.shared.report.openUnsentWindow
+import org.levarac.beid.shared.report.prepareNextUnsentWindowSubmission
+import org.levarac.beid.shared.report.retryNotBeforeEpochMilliseconds
+import org.levarac.parallax.submission.createSubmissionClient
 
 /**
  * beid#372 — the observation set of a window that is still open must survive
@@ -38,6 +41,24 @@ import org.levarac.beid.shared.report.openUnsentWindow
  * reverse.
  */
 class WindowObservationAccumulatorRecoveryTest {
+    @Test
+    fun lateRecoveryLeavesTheLiveDraftAndItsLedgerRowOpen() {
+        val directory = Files.createTempDirectory("window-live-draft").toFile()
+        val cryptography = VectorCryptography()
+        val accumulator = openAccumulator(directory, cryptography)
+        accumulator.observe(ENIN, RPID_TWO, REPORTER_RPID, recording = true)
+        accumulator.observe(ENIN, RPID_ONE, REPORTER_RPID, recording = true)
+
+        accumulator.recoverAfterRelaunch()
+
+        assertNull(cryptography.signedBytes)
+        assertTrue(draftFile(directory).exists())
+        assertTrue(artifacts(directory).isEmpty())
+        assertTrue(accumulator.close())
+        assertEquals(1, artifacts(directory).size)
+        assertFalse(draftFile(directory).exists())
+    }
+
     /**
      * Acceptance 1. The relaunched accumulator is built from storage alone —
      * a different instance, different stores, `context` permanently null, and
@@ -317,6 +338,80 @@ class WindowObservationAccumulatorRecoveryTest {
         assertFalse(draftFile(directory).exists())
     }
 
+    @Test
+    fun aFailedArtifactListingDoesNotConsumeTheRemainingDraft() {
+        val directory = Files.createTempDirectory("window-list-failure").toFile()
+        val accumulator = openAccumulator(directory, VectorCryptography())
+        accumulator.observe(ENIN, RPID_TWO, REPORTER_RPID, recording = true)
+        accumulator.observe(ENIN, RPID_ONE, REPORTER_RPID, recording = true)
+        check(accumulator.close())
+        WindowObservationDraftStore(draftFile(directory)).persist(durableDraft(REPORTER_RPID))
+        val before = draftFile(directory).readBytes()
+        val unreadable = object : File(observationDirectory(directory).path) {
+            override fun listFiles(): Array<File>? = null
+        }
+
+        val restored = relaunchedWithoutRecovering(directory, VectorCryptography(), artifactsDirectory = unreadable)
+        assertFailsWith<IOException> { restored.recoverAfterRelaunch() }
+        assertContentEquals(before, draftFile(directory).readBytes())
+
+        relaunched(directory, VectorCryptography())
+        assertFalse(draftFile(directory).exists())
+        assertEquals(1, artifacts(directory).size)
+    }
+
+    @Test
+    fun aFailedArtifactListingDoesNotDiscardAnOpenLedgerRow() {
+        val directory = Files.createTempDirectory("window-list-ledger").toFile()
+        val accumulator = openAccumulator(directory, VectorCryptography())
+        accumulator.observe(ENIN, RPID_TWO, REPORTER_RPID, recording = true)
+        val before = ledgerFile(directory).readBytes()
+        check(draftFile(directory).delete())
+        observationDirectory(directory).writeText("not a directory")
+
+        assertFailsWith<IOException> { relaunched(directory, VectorCryptography()) }
+        assertContentEquals(before, ledgerFile(directory).readBytes())
+    }
+
+    @Test
+    fun foregroundResumesAnInFlightReportAfterAnUnrelatedDraftReadFailed() {
+        val directory = Files.createTempDirectory("window-resume-in-flight").toFile()
+        val first = openAccumulator(directory, VectorCryptography())
+        first.observe(ENIN, RPID_TWO, REPORTER_RPID, recording = true)
+        first.observe(ENIN, RPID_ONE, REPORTER_RPID, recording = true)
+        check(first.close())
+        val store = UnsentWindowLedgerStore(ledgerFile(directory))
+        fun ledger() = requireNotNull(store.load()?.ledger)
+        store.persist(prepareNextUnsentWindowSubmission(ledger(), 1, 1_000L))
+
+        val restored = relaunchedWithoutRecovering(directory, VectorCryptography())
+        val sending = ReportSending(ReportSending.defaultFile(directory), enabled = true)
+        val client = createSubmissionClient()
+        val drain = WindowObservationSubmissionDrain(
+            accumulator = restored,
+            submissionRecordStore = SubmissionRecordStore(SubmissionRecordStore.defaultFile(directory)),
+            client = client,
+            nowEpochMilliseconds = { 2_000L },
+            sending = sending,
+        )
+        val runtime = WindowObservationRuntime(restored, drain, WindowObservationContextState(), sending)
+        try {
+            check(draftFile(directory).mkdir())
+            assertFailsWith<IOException> { runtime.recoverAfterRelaunch() }
+            check(draftFile(directory).delete())
+            runtime.drainPendingSubmissions()
+
+            // The previous build's report must go back to waiting, freeing the queue.
+            assertEquals(2_000L, retryNotBeforeEpochMilliseconds(ledger()))
+            val revision = store.load()?.persistenceRevision
+            runtime.drainPendingSubmissions()
+            assertEquals(revision, store.load()?.persistenceRevision)
+        } finally {
+            drain.close()
+            client.close()
+        }
+    }
+
     /**
      * What type this recovery fails with, measured rather than assumed.
      *
@@ -459,12 +554,13 @@ class WindowObservationAccumulatorRecoveryTest {
         directory: File,
         cryptography: SensingCryptography,
         ledgerInstanceId: () -> String = { error("the existing ledger must be reused") },
+        artifactsDirectory: File = observationDirectory(directory),
     ) = WindowObservationAccumulator(
         context = { null },
         cryptography = cryptography,
         ledgerStore = UnsentWindowLedgerStore(ledgerFile(directory)),
         draftStore = WindowObservationDraftStore(draftFile(directory)),
-        observationDirectory = observationDirectory(directory),
+        observationDirectory = artifactsDirectory,
         nowEpochSeconds = { FINALIZED_AT },
         newWindowId = { error("a relaunch must not invent a window id") },
         ledgerInstanceId = ledgerInstanceId,

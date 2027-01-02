@@ -68,6 +68,7 @@ public class NowState internal constructor(
     public val kind: NowStateKind,
     public val card: NowCardRole?,
     public val showsBluetoothWarning: Boolean,
+    public val isRecordingPaused: Boolean = kind == NowStateKind.RECORDING_PAUSED,
 )
 
 /**
@@ -79,7 +80,9 @@ public class NowState internal constructor(
  * 2. [hasSavedRecord]: the last Stop left a saved and signed Record that is
  *    still stored.
  * 3. [isStopped]: an explicit Stop still holds discovery.
- * 4. [isAdvertising] while idle.
+ * 4. [isAdvertising] or [isRadioPaused] while idle.
+ * Radio recovery can outlast Bluetooth being off. Keep the active card and
+ * pause its headline without asking the user to turn Bluetooth on again.
  * 5. Standby: [offersCodeEntry], then [hasJoinableCandidate], then
  *    [isBluetoothOff].
  *
@@ -98,29 +101,33 @@ public fun resolveNowState(
     hasSavedRecord: Boolean,
     isStopped: Boolean,
     isAdvertising: Boolean,
+    isRadioPaused: Boolean = false,
 ): NowState = when (phase) {
-    // Joining has no radio evidence to lose yet, so it shows no warning.
     ScanPhaseKind.SENSING ->
-        NowState(NowStateKind.JOINING, NowCardRole.FOUND_OR_JOINING, showsBluetoothWarning = false)
+        if (isRadioPaused) {
+            NowState(NowStateKind.SENSING_CONTINUES_PAUSED, NowCardRole.SENSING, isBluetoothOff)
+        } else {
+            NowState(NowStateKind.JOINING, NowCardRole.FOUND_OR_JOINING, showsBluetoothWarning = false)
+        }
 
     ScanPhaseKind.EVENT_FOUND ->
-        NowState(NowStateKind.EVENT_FOUND, NowCardRole.FOUND_OR_JOINING, isBluetoothOff)
+        NowState(NowStateKind.EVENT_FOUND, NowCardRole.FOUND_OR_JOINING, isBluetoothOff, isRadioPaused)
 
     ScanPhaseKind.RECORDING ->
         NowState(
-            if (isBluetoothOff) NowStateKind.RECORDING_PAUSED else NowStateKind.RECORDING,
+            if (isBluetoothOff || isRadioPaused) NowStateKind.RECORDING_PAUSED else NowStateKind.RECORDING,
             NowCardRole.SENSING,
             isBluetoothOff,
         )
 
     ScanPhaseKind.SIGNAL_LOST ->
-        NowState(NowStateKind.SIGNAL_LOST, NowCardRole.SIGNAL_LOST, isBluetoothOff)
+        NowState(NowStateKind.SIGNAL_LOST, NowCardRole.SIGNAL_LOST, isBluetoothOff, isRadioPaused)
 
     ScanPhaseKind.IDLE -> when {
         hasSavedRecord -> NowState(NowStateKind.SAVED, NowCardRole.SAVED, showsBluetoothWarning = false)
         isStopped -> NowState(NowStateKind.STOPPED, card = null, showsBluetoothWarning = false)
-        isAdvertising -> NowState(
-            if (isBluetoothOff) NowStateKind.SENSING_CONTINUES_PAUSED else NowStateKind.SENSING_CONTINUES,
+        isAdvertising || isRadioPaused -> NowState(
+            if (isBluetoothOff || isRadioPaused) NowStateKind.SENSING_CONTINUES_PAUSED else NowStateKind.SENSING_CONTINUES,
             NowCardRole.SENSING,
             isBluetoothOff,
         )

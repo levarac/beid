@@ -97,6 +97,7 @@ class HomeStandbyViewModel(
         viewModelScope.launch { session.state.collect { refresh() } }
         viewModelScope.launch { session.nearbyEventCards.collect { refresh() } }
         viewModelScope.launch { session.scanStopResult.collect { refresh() } }
+        viewModelScope.launch { session.stopResultPending.collect { refresh() } }
     }
 
     fun onTabSelected(tab: HomeTab) {
@@ -118,7 +119,7 @@ class HomeStandbyViewModel(
         val sessionState = session.state.value
         val atRest = sessionState.isAtRest()
         val isEnabled = selectedTab == HomeTab.Now && rootResumed && !bluetoothOff && atRest &&
-            session.scanStopResult.value == null
+            !session.stopResultPending.value && session.scanStopResult.value == null
         if (sessionState is EventJoinUiState.Sensing) stopOwed = false
         if (isEnabled && !discoveryActive) {
             discoveryActive = true

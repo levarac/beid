@@ -4,11 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import android.view.ViewGroup
+import androidx.compose.runtime.MutableState
 import androidx.core.view.descendants
 import io.metamask.androidsdk.CommunicationClientModuleInterface
 import org.junit.Before
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.Implementation
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -108,7 +110,7 @@ class MainActivityRecreationTest {
             ReflectionHelpers.setField(coordinator, "eventJoinRegistry", FakeEventJoinRegistry())
             // Window submission is independently covered; this lifecycle test performs no HTTP.
             ReflectionHelpers.setField(coordinator, "windowAccumulator", null)
-            ReflectionHelpers.setField(coordinator, "windowObservationRuntime", null)
+            field<MutableState<Any?>>(coordinator, "windowObservationRuntime\$delegate").value = null
 
             assertFalse("before a session the screen may turn off", keepsScreenOn(oldActivity))
             joinPromotedVectorEvent(coordinator, engine, registry)
@@ -125,7 +127,14 @@ class MainActivityRecreationTest {
             val selfProofs = ProcessSessionCheckpointRuntimeOwner.selfProofStore(SelfProofRecordStore.defaultFile(oldActivity.filesDir))
             assertTrue(selfProofs.records.isEmpty())
 
+            // A marker in the same FIFO waits for work already submitted by
+            // the actual lifecycle callbacks. It never starts finalization.
+            suspend fun awaitFinalizers() {
+                coordinator.checkpointSerialization.finalizers.submit(Dispatchers.IO) {}.join()
+            }
+
             controller.recreate()
+            awaitFinalizers()
             val recreated = controller.get()
             assertNotSame(oldActivity, recreated)
             assertEquals("configuration destruction must not dispose", 0, engine.disposeCalls)
@@ -149,6 +158,7 @@ class MainActivityRecreationTest {
             // A new observation proves the original event callback still reaches the live proof.
             engine.emitDetection(enin = 8, rpid = "dd", detectedDisplayId = "device-4")
             controller.recreate()
+            awaitFinalizers()
             assertSame(coordinator, controller.get().eventJoinCoordinator)
             assertEquals(0, engine.disposeCalls)
             assertTrue(selfProofs.records.isEmpty())
@@ -158,13 +168,17 @@ class MainActivityRecreationTest {
             controller.pause().stop().destroy()
             assertEquals(1, engine.disposeCalls)
             assertFalse(engine.engineState.isScanning)
+            awaitFinalizers()
             assertEquals(1, cryptography.calls.filterIsInstance<FakeSensingCryptography.Call.SignSelfProof>().size)
             assertEquals(proofId, selfProofs.records.single().proofId)
             assertEquals(8L, selfProofs.records.single().eninEnd)
             assertEquals(4, coordinator.sessionAggregateSnapshot(proofId)?.observationCount)
             assertTrue(records.records.single().hasSelfProof)
+            assertEquals(selfProofs.records.single(), selfProofs.readBackRecordForProofId(proofId))
             controller.get().viewModelStore.clear()
+            awaitFinalizers()
             assertEquals(1, engine.disposeCalls)
+            assertEquals(1, cryptography.calls.filterIsInstance<FakeSensingCryptography.Call.SignSelfProof>().size)
             assertEquals(1, selfProofs.records.size)
         } finally {
             if (!controller.get().isDestroyed) {

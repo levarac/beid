@@ -11,13 +11,14 @@ struct VenueSignedServingView: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.windowHasRegularWidth) private var windowHasRegularWidth
+  @State private var scannerTask: Task<Void, Never>?
   @State private var requestTask: Task<Void, Never>?
   @StateObject private var lifecycleTasks = VenueLifecycleTaskOwner()
   @State private var venueLinkText = ""
   @State private var isScanning = false
   /// Stays true until the scanner has left the screen.
   @State private var scannerIsOnScreen = false
-  @State private var scannerStartFailure: String?
+  @State private var scannerStartFailed = false
   @State private var scannerRefusal: VenueLinkScanner.Authorization?
   @State private var showsLinkInput = false
   @State private var fixtureStarted = false
@@ -125,9 +126,10 @@ struct VenueSignedServingView: View {
         guard fixtureCode == nil else { return }
         venueLinkText = payload
         supply(payload)
-      }, onStartFailure: { description in
+      }, onStartFailure: {
+        guard isScanning else { return }
         isScanning = false
-        scannerStartFailure = description
+        scannerStartFailed = true
       })
       .presentationDetents([.large])
       .presentationDragIndicator(.hidden)
@@ -157,10 +159,11 @@ struct VenueSignedServingView: View {
   }
 
   private func screenDidDisappear(_ screen: VenueSignedServingViewModel.BroadcastScreen) {
-    let (model, request, tasks) = (viewModel, requestTask, lifecycleTasks)
+    let (model, request, scanner, tasks) = (viewModel, requestTask, scannerTask, lifecycleTasks)
     model.screenDidDisappear(screen) {
       UIDevice.current.isBatteryMonitoringEnabled = false
       request?.cancel()
+      scanner?.cancel()
       tasks.cancelAll()
     }
   }
@@ -279,8 +282,6 @@ struct VenueSignedServingView: View {
         BeidPrimaryButton(primaryAction == .check ? "Check saved pack" : "Check again") {
           requestTask?.cancel()
           if viewModel.isInterrupted {
-            // Opening the scanner cancels `requestTask`, and that would end the
-            // broadcast this check is meant to bring back.
             lifecycleTasks.start { await viewModel.performPackAction() }
           } else {
             requestTask = Task { await viewModel.performPackAction() }
@@ -316,6 +317,7 @@ struct VenueSignedServingView: View {
       viewModel.stop()
       venueLinkText = ""
       requestTask?.cancel()
+      scannerTask?.cancel()
       lifecycleTasks.cancelAll()
     }
     .accessibilityIdentifier("Stop broadcasting")
@@ -338,7 +340,11 @@ struct VenueSignedServingView: View {
       }
       .buttonStyle(.plain)
       .accessibilityIdentifier("venue.showLink")
-      if showsLinkInput { pasteSection }
+      if showsLinkInput {
+        pasteSection
+      } else if let failure = linkFailure {
+        outcome(title: linkFailureTitle(failure), message: message(for: failure))
+      }
       scannerOutcome
     }
   }
@@ -391,11 +397,13 @@ struct VenueSignedServingView: View {
       scannerRefusal = .unavailableAnyway
       return
     }
-    scannerStartFailure = nil
+    scannerStartFailed = false
     scannerRefusal = nil
-    requestTask?.cancel()
-    requestTask = Task {
-      switch await VenueLinkScanner.authorize() {
+    scannerTask?.cancel()
+    scannerTask = Task {
+      let authorization = await VenueLinkScanner.authorize()
+      guard !Task.isCancelled else { return }
+      switch authorization {
       case .granted: openScanner()
       case .denied: scannerRefusal = .denied
       case .unavailableAnyway: scannerRefusal = .unavailableAnyway
@@ -427,12 +435,11 @@ struct VenueSignedServingView: View {
           .accessibilityIdentifier("Open Settings")
         }
       }
-      if let failure = effectiveScannerStartFailure {
-        outcome(title: "Camera could not start", message: "The camera could not start. Paste the link instead.")
-          .padding(.top, DS.Space.s)
-        Text(verbatim: failure)
-          .beidTextStyle(DS.Font.Library.labelMono9)
+      if fixtureCode == "14f3" || scannerStartFailed {
+        Text("The camera could not start. Paste the link instead.")
+          .beidTextStyle(DS.Font.Library.body13)
           .foregroundStyle(DS.Color.textSecondary)
+          .padding(.top, DS.Space.s)
       }
     }
   }
@@ -570,6 +577,8 @@ struct VenueSignedServingView: View {
       return (title: "Broadcast interrupted", message: "Check the saved pack before starting again.")
     case .blocked where isFetchingForRecheck:
       return nil
+    case .blocked(let rejection) where rejection.reason == .notStarted:
+      return (title: "This event has not started yet.", message: message(for: rejection))
     case .blocked(let rejection):
       return (title: blockedTitle(rejection.reason), message: message(for: rejection))
     case .importRejected(let failure):
@@ -1001,11 +1010,6 @@ struct VenueSignedServingView: View {
     case "14f2": return .unavailableAnyway
     default: return scannerRefusal
     }
-  }
-
-  private var effectiveScannerStartFailure: String? {
-    if fixtureCode == "14f3" { return "AVCaptureSession could not start — the camera is in use by another app." }
-    return scannerStartFailure
   }
 
   private var effectiveUnsavedArtifact: Bool {

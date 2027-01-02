@@ -432,6 +432,55 @@ class NearbyEventDiscoverySessionTest {
     }
 
     @Test
+    fun aFailedDefinitionReadWhileEvictedRetriesAtTheBoundaryAfterReappearance() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry, baseEpochMillis = 294_000L)
+        fun announce() = session.recordRadioSelfVerifiedEnvelope(
+            "venue", "Event", EVENT_HASH, CONTAINER, verifiedEventIdHex = EVENT_ID_HEX,
+        ) { true }
+
+        announce()
+        runCurrent()
+        assertEquals(1, registry.definitionEventIds.size)
+        advanceTimeBy(1_000L)
+        repeat(256) { session.recordHint("other-$it", "Other", ByteArray(8), null, false, false) }
+        assertEquals(1, session.cards.value.size)
+        registry.completeDefinition(NearbyEventDefinitionVerification(false, null, null, null, null, null))
+        runCurrent()
+        advanceTimeBy(4_999L)
+        announce()
+        runCurrent()
+        assertEquals(300_000L, session.candidates.value.nextRegistryRetryAtEpochMillis)
+        assertEquals(1, registry.definitionEventIds.size)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(listOf(EVENT_ID_HEX, EVENT_ID_HEX), registry.definitionEventIds)
+        val card = session.cards.value.single { it.eventCodeHashHex == EVENT_HASH.toHex() }
+        assertEquals(NearbyEventCardVerification.RETRYING, card.verification)
+        assertNull(card.eventIdHex)
+    }
+
+    @Test
+    fun anExpiredRelayStartsAnotherCandidatesDueRegistryRetryBeforeTheTimerFires() = runTest {
+        val registry = FakeNearbyEventRegistry()
+        val session = session(registry, baseEpochMillis = 150_000L)
+        session.recordHint("silent", "Example event", EVENT_HASH, null, false, false)
+        registry.completeLookup(NearbyEventIdLookup(false, null, "protocol_error"))
+        runCurrent()
+        assertEquals(155_000L, session.candidates.value.nextRegistryRetryAtEpochMillis)
+
+        advanceTimeBy(5_000L)
+        session.recordRadioSelfVerifiedEnvelope(
+            "relay", "Expired event", ByteArray(8) { 2 }, byteArrayOf(4),
+            relayHopCount = 1, relayExpiresAtEnin = 5L, eninSeconds = 30,
+        ) { true }
+        runCurrent()
+
+        assertEquals(1, session.cards.value.size)
+        assertEquals(2, registry.lookupRequests)
+    }
+
+    @Test
     fun aSuccessfulResolutionSaysSoInTheLogAndSchedulesNoRetry() = runTest {
         val registry = FakeNearbyEventRegistry()
         val lines = mutableListOf<String>()

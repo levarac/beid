@@ -26,6 +26,23 @@ final class FirstRingsStoreTests: XCTestCase {
     return try XCTUnwrap(FirstRingsPicture(field: field))
   }
 
+  func testSavedPictureWithoutSigilClearsMissingArtworkOnTileAndEventLink() throws {
+    let store = ProofStore(fileURL: try fixture())
+    let proof = Proof(eventName: "Sample", date: Date(), peersVerified: 1)
+    XCTAssertTrue(store.add(proof))
+    let artwork = [RecordSigilPlacement.recordsGrid, .eventDetailRow].map {
+      SavedRecordArtwork(proofStore: store, proofID: proof.id, input: nil, placement: $0)
+    }
+    for view in artwork {
+      XCTAssertEqual(view.accessibilitySummary, "No artwork for this record")
+    }
+
+    XCTAssertTrue(store.saveFirstRings(try picture(), for: proof.id))
+    for view in artwork {
+      XCTAssertNil(view.accessibilitySummary)
+    }
+  }
+
   func testAttachmentRequiresSavedParentAndLeavesRecordBytesAlone() throws {
     let url = try fixture()
     let proof = Proof(eventName: "Sample", date: Date(), peersVerified: 1)

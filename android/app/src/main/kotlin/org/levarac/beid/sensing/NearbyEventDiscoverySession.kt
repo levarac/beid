@@ -22,7 +22,7 @@ import org.levarac.parallax.discovery.refreshNearbyEventDiscovery
 import org.levarac.parallax.discovery.resetNearbyEventDiscovery
 import org.levarac.parallax.discovery.beginNearbyEventRegistryResolutionFromHex
 import org.levarac.parallax.discovery.completeNearbyEventRegistryResolutionFromHex
-import org.levarac.parallax.discovery.isNearbyEventRegistryResolutionAttemptActive
+import org.levarac.parallax.discovery.acceptNearbyEventRegistryResponse
 import org.levarac.parallax.discovery.NearbyEventRegistryResolutionResult
 import org.levarac.parallax.registry.EventDefinitionContext
 import org.levarac.parallax.registry.EventDefinitionResolution
@@ -230,12 +230,19 @@ internal class NearbyEventDiscoverySession(
      * An `UNVERIFIED` receipt must not reach here: barnard's `verify` returns
      * nothing for both a malformed container and a bad signature, so such a
      * receipt has no event-code hash and describes no candidate.
+     *
+     * [relayHopCount], [relayExpiresAtEnin] and [eninSeconds] come from the
+     * same envelope. The shared store decides with them when a relayed copy
+     * stops counting; the wake-up timer below refreshes the list at that time.
      */
     fun recordRadioSelfVerifiedEnvelope(
         peripheralId: String,
         eventDisplayName: String,
         eventCodeHash: ByteArray,
         rawContainer: ByteArray,
+        relayHopCount: Int,
+        relayExpiresAtEnin: Long,
+        eninSeconds: Int,
         verifiedEventIdHex: String? = null,
         registryAgreement: (BarnardEventDefinitionV1) -> Boolean,
     ) {
@@ -252,12 +259,22 @@ internal class NearbyEventDiscoverySession(
             eventDisplayName = eventDisplayName,
             eventCodeHash = eventCodeHash,
             rawContainer = rawContainer,
+            relayHopCount = relayHopCount,
+            relayExpiresAtEnin = relayExpiresAtEnin,
+            eninSeconds = eninSeconds,
             agreesWithRegistry = agrees,
             additionalNamesOmitted = false,
             additionalEventsOmitted = false,
             observedAtEpochMillis = nowEpochMillis(),
         )
-        if (!update.acceptedHint) return
+        if (!update.acceptedHint) {
+            // An envelope can expire between verification and this callback.
+            if (update.changed) {
+                publishAndSchedule(update.snapshot)
+                resolveUnresolvedCandidates(update.snapshot)
+            }
+            return
+        }
         emitJoinStageDiagnostic(
             log,
             eventIdHex = verifiedEventIdHex,
@@ -366,13 +383,13 @@ internal class NearbyEventDiscoverySession(
             val handleLookup: (NearbyEventIdLookup) -> Unit = { resolution ->
                 coroutineScope.launch {
                     registryRequests.remove(lookup)
-                    if (disposed || generation != callbackGeneration ||
-                        !isNearbyEventRegistryResolutionAttemptActive(store, attempt)) return@launch
+                    if (disposed || generation != callbackGeneration) return@launch
                     val eventId = resolution.eventIdHex
                     if (!resolution.isSuccess || eventId == null) {
                         val result = if (resolution.errorCode == "event_code_lookup_not_found")
                             NearbyEventRegistryResolutionResult.NOT_REGISTERED
                         else NearbyEventRegistryResolutionResult.LOOKUP_UNAVAILABLE
+                        if (!acceptNearbyEventRegistryResponse(store, attempt, result, nowEpochMillis())) return@launch
                         val failure = completeNearbyEventRegistryResolutionFromHex(
                             store = store,
                             attempt = attempt,
@@ -393,14 +410,15 @@ internal class NearbyEventDiscoverySession(
                         resolveUnresolvedCandidates(armed.snapshot)
                         return@launch
                     }
+                    if (!acceptNearbyEventRegistryResponse(store, attempt, null, nowEpochMillis())) return@launch
                     lateinit var verification: NearbyEventRegistryRequest
                     verification = client.resolveEventDefinition(eventId, nowEpochMillis() / 1000L) { verified ->
                         coroutineScope.launch {
                             registryRequests.remove(verification)
-                            if (disposed || generation != callbackGeneration ||
-                                !isNearbyEventRegistryResolutionAttemptActive(store, attempt)) return@launch
+                            if (disposed || generation != callbackGeneration) return@launch
                             val result = if (verified.isSuccess) NearbyEventRegistryResolutionResult.VERIFIED
                             else NearbyEventRegistryResolutionResult.VERIFICATION_UNAVAILABLE
+                            if (!acceptNearbyEventRegistryResponse(store, attempt, result, nowEpochMillis())) return@launch
                             val definition = verified.toBarnardDefinition()
                             if (definition != null && result == NearbyEventRegistryResolutionResult.VERIFIED) {
                                 verifiedDefinitionByHash[hash] = definition
@@ -413,24 +431,28 @@ internal class NearbyEventDiscoverySession(
                             // it is asked with a definition this host read itself.
                             val agrees = definition != null &&
                                 envelopeAgreementByHash[hash]?.invoke(definition) == true
-                            val update = completeNearbyEventRegistryResolutionFromHex(
-                                    store = store,
-                                    attempt = attempt,
-                                    result = result,
-                                    resolvedEventIdHex = eventId,
-                                    verifiedDefinitionJoinMode = verified.joinMode,
-                                    verifiedDefinitionEventIdHex = verified.eventIdHex,
-                                    verifiedDefinitionEventCodeHashHex = verified.eventCodeHashHex,
-                                    envelopeAgreesWithRegistry = agrees,
-                                    // Retained so a later join can prove it is
-                                    // joining the definition that promoted this
-                                    // candidate, not merely the same event id.
-                                    verifiedDefinitionHashHex = verified.definitionHashHex,
-                                    registryBlockHashHex = verified.blockHashHex,
-                                    verifiedDefinitionValidFromEpochSeconds = verified.validFromEpochSeconds,
-                                    verifiedDefinitionValidUntilEpochSeconds = verified.validUntilEpochSeconds,
-                                )
-                            val armed = refreshNearbyEventDiscovery(store, nowEpochMillis())
+                            // The response can beat the timer after its deadline. Expire sources
+                            // before applying the agreement, then arm retries after completion.
+                            val completedAt = nowEpochMillis()
+                            refreshNearbyEventDiscovery(store, completedAt)
+                            completeNearbyEventRegistryResolutionFromHex(
+                                store = store,
+                                attempt = attempt,
+                                result = result,
+                                resolvedEventIdHex = eventId,
+                                verifiedDefinitionJoinMode = verified.joinMode,
+                                verifiedDefinitionEventIdHex = verified.eventIdHex,
+                                verifiedDefinitionEventCodeHashHex = verified.eventCodeHashHex,
+                                envelopeAgreesWithRegistry = agrees,
+                                // Retained so a later join can prove it is
+                                // joining the definition that promoted this
+                                // candidate, not merely the same event id.
+                                verifiedDefinitionHashHex = verified.definitionHashHex,
+                                registryBlockHashHex = verified.blockHashHex,
+                                verifiedDefinitionValidFromEpochSeconds = verified.validFromEpochSeconds,
+                                verifiedDefinitionValidUntilEpochSeconds = verified.validUntilEpochSeconds,
+                            )
+                            val armed = refreshNearbyEventDiscovery(store, completedAt)
                             logResolutionOutcome(hash, eventId, result, attemptNumber, armed.snapshot)
                             publishAndSchedule(armed.snapshot)
                             resolveUnresolvedCandidates(armed.snapshot)

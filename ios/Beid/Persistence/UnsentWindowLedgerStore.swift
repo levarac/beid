@@ -25,14 +25,17 @@ final class UnsentWindowLedgerStore {
   private static let persistenceLock = NSLock()
 
   private let fileURL: URL
+  private let readData: (URL) throws -> Data
   private let synchronizeStagedFile: (URL) throws -> Void
 
   init(
     fileURL: URL? = nil,
+    readData: @escaping (URL) throws -> Data = { try Data(contentsOf: $0) },
     synchronizeStagedFile: @escaping (URL) throws -> Void = UnsentWindowLedgerStore
       .defaultSynchronizeStagedFile
   ) throws {
     self.fileURL = fileURL ?? Self.defaultFileURL()
+    self.readData = readData
     self.synchronizeStagedFile = synchronizeStagedFile
     _ = try withPersistenceLock {
       try durableRevision()
@@ -69,7 +72,7 @@ final class UnsentWindowLedgerStore {
       let suffix = "corrupt-\(timestampMilliseconds)-\(UUID().uuidString.lowercased())"
       let quarantinedURL = resolvedFileURL.appendingPathExtension(suffix)
       try FileManager.default.moveItem(at: resolvedFileURL, to: quarantinedURL)
-      pruneOldQuarantinedSnapshots(around: resolvedFileURL)
+      pruneOldQuarantinedSnapshots(around: resolvedFileURL, keeping: quarantinedURL)
       return UnsentWindowLedgerStoreRecovery(
         store: store,
         quarantinedSnapshotURL: quarantinedURL
@@ -87,7 +90,7 @@ final class UnsentWindowLedgerStore {
   /// simpler and needs no extra clock reasoning.
   private static let maxQuarantinedSnapshotCount = 5
 
-  private static func pruneOldQuarantinedSnapshots(around fileURL: URL) {
+  private static func pruneOldQuarantinedSnapshots(around fileURL: URL, keeping latest: URL) {
     let directory = fileURL.deletingLastPathComponent()
     let prefix = fileURL.lastPathComponent + ".corrupt-"
     guard let siblings = try? FileManager.default.contentsOfDirectory(
@@ -97,7 +100,10 @@ final class UnsentWindowLedgerStore {
       return
     }
 
-    let quarantined = siblings
+    // Reserve one slot for this move, even if the clock went backwards.
+    let allowedOthers = maxQuarantinedSnapshotCount - 1
+    let others = siblings
+      .filter { $0.lastPathComponent != latest.lastPathComponent }
       .compactMap { url -> (url: URL, timestampMilliseconds: Int64)? in
         guard let timestamp = quarantineTimestampMilliseconds(of: url, prefix: prefix) else {
           return nil
@@ -106,10 +112,7 @@ final class UnsentWindowLedgerStore {
       }
       .sorted { $0.timestampMilliseconds < $1.timestampMilliseconds }
 
-    guard quarantined.count > maxQuarantinedSnapshotCount else {
-      return
-    }
-    for entry in quarantined.prefix(quarantined.count - maxQuarantinedSnapshotCount) {
+    for entry in others.dropLast(allowedOthers) {
       try? FileManager.default.removeItem(at: entry.url)
     }
   }
@@ -123,7 +126,8 @@ final class UnsentWindowLedgerStore {
       return nil
     }
     let afterPrefix = name.dropFirst(prefix.count)
-    guard let dashIndex = afterPrefix.firstIndex(of: "-") else {
+    // The first character may be a minus sign.
+    guard let dashIndex = afterPrefix.dropFirst().firstIndex(of: "-") else {
       return nil
     }
     return Int64(afterPrefix[..<dashIndex])
@@ -160,10 +164,7 @@ final class UnsentWindowLedgerStore {
 
       let snapshotData = Data(snapshotText.utf8)
       if transition.persistenceRevision == currentRevision {
-        guard
-          let durableData = try? Data(contentsOf: fileURL),
-          durableData == snapshotData
-        else {
+        guard try readData(fileURL) == snapshotData else {
           throw UnsentWindowLedgerStoreError.sameRevisionConflict
         }
         return currentRevision
@@ -214,6 +215,7 @@ final class UnsentWindowLedgerStore {
     synchronizeStagedFile: @escaping (URL) throws -> Void
   ) {
     fileURL = unvalidatedFileURL
+    readData = { try Data(contentsOf: $0) }
     self.synchronizeStagedFile = synchronizeStagedFile
   }
 
@@ -241,7 +243,7 @@ final class UnsentWindowLedgerStore {
   private func decodedDurableSnapshot() throws
     -> BeidSharedKit.report.UnsentWindowLedgerLoadResult
   {
-    let data = try Data(contentsOf: fileURL)
+    let data = try readData(fileURL)
     guard let snapshotText = String(data: data, encoding: .utf8) else {
       throw UnsentWindowLedgerStoreError.invalidSnapshot
     }

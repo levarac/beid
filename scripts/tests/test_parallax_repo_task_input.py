@@ -37,7 +37,7 @@ def statements_for_every_test_task(build: str) -> str:
     Comments are removed. A nested block is reduced to `{}`, because its code may
     run too late to declare an input, as in `doFirst`, or not at all.
     """
-    code = TOKEN.sub(lambda token: " " if token[0].startswith(("//", "/*")) else token[0], build)
+    code = TOKEN.sub(lambda token: " " if token[0].startswith(("//", "/*", '"""')) else token[0], build)
     kept, depth, inside, start = [], 0, False, 0
     for token in TOKEN.finditer(code):
         if token[0] not in ("{", "}"):
@@ -60,6 +60,17 @@ def declares_parallax_repo(build: str) -> bool:
 
 
 class SharedBuildFileTest(unittest.TestCase):
+    def test_comparison_tracks_the_checkout_at_the_same_path(self) -> None:
+        build = SHARED_GRADLE.read_text()
+        self.assertIn('inputs.property("parallaxCheckout", checkoutHead)', statements_for_every_test_task(build))
+        self.assertIn('dir("../../parallax")', build)
+        self.assertIn('commandLine("git", "-C", checkout, "rev-parse", "--show-toplevel", "HEAD^{commit}")', build)
+        self.assertIn('}.standardOutput.asText', build)
+
+    def test_an_empty_override_is_distinct_from_an_absent_one(self) -> None:
+        code = statements_for_every_test_task(SHARED_GRADLE.read_text())
+        self.assertIn('inputs.property("parallaxRepoConfigured", providers.environmentVariable("PARALLAX_REPO").isPresent)', code)
+
     def test_every_test_task_declares_parallax_repo_as_an_input(self) -> None:
         self.assertTrue(
             declares_parallax_repo(SHARED_GRADLE.read_text(encoding="utf-8")),
@@ -119,6 +130,7 @@ class DeclarationRuleTest(unittest.TestCase):
         ]
         for name, build in {
             "removed": self.changed(declaration, ""),
+            "only in raw text": self.changed(declaration, 'val example = """' + declaration + '"""'),
             "commented out line by line":
                 self.changed(declaration, re.sub(r"(?m)^", "//", declaration.rstrip("\n")) + "\n"),
             "commented out as a block": self.changed(declaration, "/*\n" + declaration + "*/\n"),

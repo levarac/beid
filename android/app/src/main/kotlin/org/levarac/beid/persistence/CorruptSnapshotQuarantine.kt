@@ -72,7 +72,7 @@ internal object CorruptSnapshotQuarantine {
             return null
         }
         val afterPrefix = name.substring(prefix.length)
-        val dashIndex = afterPrefix.indexOf('-')
+        val dashIndex = afterPrefix.indexOf('-', startIndex = 1) // Skip a possible minus sign.
         if (dashIndex < 0) {
             return null
         }

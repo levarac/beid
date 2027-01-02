@@ -328,6 +328,37 @@ class RegistryResolverTest {
     }
 
     @Test
+    fun strictCacheHitChecksTheSecondaryHeaderAfterPrimaryRetriesAreExhausted() = runTest {
+        val primary = RecordingRegistryTransport(
+            RegistryTestFixtures.headerResponse(),
+            RegistryTestFixtures.callResponse(),
+            RegistryHttpResponse(503, "unavailable"),
+            RegistryHttpResponse(503, "unavailable"),
+        )
+        val secondary = RecordingRegistryTransport(
+            RegistryTestFixtures.callResponse(),
+            RegistryTestFixtures.headerResponse(),
+        )
+        val delay = RecordingRetryDelay()
+        val resolver = resolver(primary, secondary, delay)
+        val pin = requireNotNull(strictRegistryReadPin(RegistryTestFixtures.BLOCK_HASH))
+        val first = resolver.resolve(RegistryTestFixtures.eventId, pin)
+
+        val cached = resolver.resolve(RegistryTestFixtures.eventId, pin)
+
+        assertContentEquals(first.rawCbor, cached.rawCbor)
+        assertEquals(1, delay.delays.size)
+        assertEquals(4, primary.requests.size)
+        assertEquals(2, secondary.requests.size)
+        for (request in primary.requests.drop(2) + secondary.requests.last()) {
+            val body = requireNotNull(request.body)
+            assertTrue(body.contains("eth_getBlockByNumber"))
+            assertTrue(body.contains("\"0x1234\""))
+        }
+        assertTrue(resolver.quarantinedEndpointIds().isEmpty())
+    }
+
+    @Test
     fun strictBlockHashCacheEntryIsQuarantinedWhenItsNumberIsNoLongerCanonical() = runTest {
         val primaryTransport = RecordingRegistryTransport(
             RegistryTestFixtures.headerResponse(),

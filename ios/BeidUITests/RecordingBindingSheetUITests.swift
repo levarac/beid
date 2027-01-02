@@ -136,6 +136,10 @@ final class RecordingBindingSheetUITests: XCTestCase {
     app.staticTexts["home.stopped.title"].assertExists()
     XCTAssertFalse(app.buttons["View records"].exists)
     app.descendants(matching: .any)["scan.sealed"].assertDisappears()
+    let now = app.scrollViews["home.now"]
+    now.descendants(matching: .any)["firstRings.picture"].assertExists()
+    app.buttons["home.saved.view-record"].scrollToHittable(in: app, within: now)
+    app.buttons["home.look-for-events"].scrollToHittable(in: app, within: now)
   }
 
   // S47: a failed save needs an outcome, while a durable unsigned Record
@@ -247,7 +251,7 @@ final class RecordingBindingSheetUITests: XCTestCase {
   func testConfirmedStopAfterSaveFailureWithEndpointsUsesExistingAlertOnlyOnce() {
     reachStopOutcomeFixture("save-failure-with-endpoints")
     confirmStop()
-    let alert = app.alerts["Earlier record update failed"]
+    let alert = app.alerts["Record not saved"]
     alert.assertHittable()
     XCTAssertEqual(app.alerts.count, 1)
     XCTAssertFalse(app.staticTexts["stop.outcome.message"].exists)

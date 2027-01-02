@@ -6,6 +6,7 @@ import org.levarac.parallax.observation.ImmutableBytes
 import org.levarac.parallax.observation.ProtocolUInt
 import org.levarac.parallax.observation.Sha256Digest
 import org.levarac.parallax.observation.SignedObservationV1
+import org.levarac.parallax.registry.EventDefinitionCborCodec
 import org.levarac.parallax.registry.EventDefinitionContext
 
 /** Exact bytes and digest retained after the native app has signed an Observation. */
@@ -55,6 +56,7 @@ public class SubmissionResult internal constructor(
     public val isRetryable: Boolean,
     public val errorCode: String?,
     public val errorMessage: String?,
+    internal val retryAfter: String? = null,
 )
 
 public class SubmissionRequest internal constructor(private val cancelJob: () -> Unit) {
@@ -101,7 +103,7 @@ public fun createSubmissionOperatorConfiguration(
     allowInsecureLoopbackForTests = allowInsecureLoopbackForTests,
 )
 
-/** Restores a durable submission configuration with the operator ID from its verified context. */
+/** Lower-level configuration with an explicit operator ID and a bare endpoint. */
 public fun createSubmissionOperatorConfigurationWithOperatorId(
     endpoint: String,
     receiptPublicKeyHex: String,
@@ -122,6 +124,21 @@ public fun createSubmissionOperatorConfigurationWithOperatorId(
     allowInsecureLoopbackForTests = allowInsecureLoopbackForTests,
 )
 
+/** Restore the endpoint exactly as accepted by the signed Event Definition profile. */
+public fun restoreSubmissionOperatorConfiguration(
+    endpoint: String,
+    receiptPublicKeyHex: String,
+    operatorIdHex: String?,
+    eventIdHex: String?,
+    eventDefinitionDigestHex: String?,
+    validFrom: Long?,
+    validUntil: Long?,
+    allowInsecureLoopbackForTests: Boolean,
+): SubmissionOperatorConfiguration? = createSubmissionOperatorConfigurationInternal(
+    endpoint, receiptPublicKeyHex, operatorIdHex, eventIdHex, eventDefinitionDigestHex,
+    validFrom, validUntil, allowInsecureLoopbackForTests, restoringDefinition = true,
+)
+
 private fun createSubmissionOperatorConfigurationInternal(
     endpoint: String,
     receiptPublicKeyHex: String,
@@ -131,8 +148,15 @@ private fun createSubmissionOperatorConfigurationInternal(
     validFrom: Long?,
     validUntil: Long?,
     allowInsecureLoopbackForTests: Boolean,
+    restoringDefinition: Boolean = false,
 ): SubmissionOperatorConfiguration? = try {
-    val normalizedEndpoint = validateSubmissionEndpoint(endpoint, allowInsecureLoopbackForTests)
+    val testHttp = allowInsecureLoopbackForTests && endpoint.startsWith("http://", ignoreCase = true)
+    val normalizedEndpoint = if (restoringDefinition && !testHttp) {
+        EventDefinitionCborCodec.validateSubmissionEndpoint(endpoint)
+        endpoint
+    } else {
+        validateSubmissionEndpoint(endpoint, allowInsecureLoopbackForTests)
+    }
     val receiptPublicKey = CompressedSecp256k1PublicKey(receiptPublicKeyHex.decodeHex(33))
     val operatorId = operatorIdHex?.let { ByteString32(it.decodeHex(32)) }
         ?: ByteString32(acceptanceOperatorId(receiptPublicKey.toByteArray()))

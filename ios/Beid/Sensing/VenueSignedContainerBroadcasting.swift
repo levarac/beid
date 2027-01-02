@@ -100,10 +100,11 @@ final class BarnardVenueSignedContainerBroadcasting: VenueSignedContainerBroadca
   }
 
   private func connectEvents() {
-    engine?.onEvent = { [weak self] event in
+    // A queued event must never look up the next engine's receiver.
+    engine?.onEvent = { [onState] event in
       MainActor.assumeIsolated {
-        guard let self, let update = Self.update(for: event) else { return }
-        self.onState?(update)
+        guard let update = Self.update(for: event) else { return }
+        onState?(update)
       }
     }
   }

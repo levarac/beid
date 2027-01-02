@@ -132,6 +132,7 @@ data class LiveRecordStatus(
     val recordIsStored: Boolean = false,
 )
 
+private val noPendingStop = MutableStateFlow(false).asStateFlow()
 private val noScanStopResult = MutableStateFlow<ScanStopResult?>(null).asStateFlow()
 
 private val emptyLiveRecordStatus = MutableStateFlow(LiveRecordStatus()).asStateFlow()
@@ -165,11 +166,14 @@ interface EventJoinSession {
     val liveRecordStatus: StateFlow<LiveRecordStatus> get() = emptyLiveRecordStatus
 
     /**
-     * What the last explicit Stop left behind. Published just before [state]
-     * returns to [EventJoinUiState.Idle], and cleared by the next join just after
-     * [state] leaves rest, so no reader sees "at rest" without the matching result.
+     * What the last explicit Stop left behind. A queued signature can finish after
+     * the radio goes Idle. Wait for [stopResultPending] to clear before treating
+     * a missing result as the end of a session without a Stop.
      */
     val scanStopResult: StateFlow<ScanStopResult?> get() = noScanStopResult
+
+    /** Holds the details page and discovery gate until the final store read. */
+    val stopResultPending: StateFlow<Boolean> get() = noPendingStop
 
     /** Forgets [scanStopResult]. */
     fun clearScanStopResult() = Unit
@@ -246,6 +250,9 @@ interface EventJoinSession {
      * only invokes it while no join is in flight and nothing is sensing.
      */
     fun stopNearbyEventDiscovery()
+
+    /** Withdraw only an outstanding registry lookup, without publishing a stop result. */
+    fun withdrawJoinLookup() {}
 
     fun joinEvent(code: String)
 

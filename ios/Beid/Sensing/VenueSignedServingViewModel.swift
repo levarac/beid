@@ -96,6 +96,21 @@ enum VenueLinkFailure: String, CaseIterable, Hashable {
   case unsupportedBundleUrl
 }
 
+private extension VenueImportFailure {
+  var packSaveCode: String {
+    switch self {
+    case .malformedOrOutOfBounds: "malformed_or_out_of_bounds"
+    case .handoffMismatch: "handoff_mismatch"
+    case .unsupportedDeployment: "deployment_mismatch"
+    case .registryUnavailable: "registry_unavailable"
+    case .registrySourceMismatch: "registry_source_mismatch"
+    case .anchoredRecordMissing: "definition_not_registered"
+    case .definitionRejected: "invalid_definition"
+    case .gatedEventUnsupported: "gated_event_unsupported"
+    }
+  }
+}
+
 enum VenueServingStatus: Equatable {
   case idle
   case acquiring
@@ -266,10 +281,6 @@ final class VenueSignedServingViewModel: ObservableObject {
     didSet { updateIdleTimer() }
   }
 
-  /// Short enough that a venue phone is back soon after the network is, long
-  /// enough to stay at two registry checks a minute during an outage.
-  static let registryRecheckSeconds: Int64 = 30
-
   /// The event id the pasted link's own fragment named, published the moment the
   /// fragment decodes and before anything is fetched.
   ///
@@ -323,6 +334,8 @@ final class VenueSignedServingViewModel: ObservableObject {
     var expectedCanonicalEventIdHex: String?
     var stage: Stage
     var refreshSource: VenueRefreshSource?
+    // An unfinished check can still permit this selection on a later attempt.
+    var pendingSave: (source: String, broadcastWasStarted: Bool)?
     /// This pack got an answer and was refused, so its broadcast has ended.
     /// Later checks of it are not repeated on their own.
     var refused = false
@@ -431,8 +444,17 @@ final class VenueSignedServingViewModel: ObservableObject {
     // A view model starts stopped; nothing is on the air until a permit is.
     radio = VenueRadioUpdate(state: .stopped)!
     storedSourceDescription = store.record?.sourceDescription
-    self.broadcasting.onState = { [weak self] update in
-      self?.handleRadioUpdate(update)
+    bindRadioUpdates()
+  }
+
+  private var radioInstallID = UUID()
+
+  /// Each engine retains its own callback, even for a repeat of the same permit.
+  private func bindRadioUpdates() {
+    radioInstallID = UUID()
+    broadcasting.onState = { [weak self, radioInstallID] update in
+      guard let self, self.radioInstallID == radioInstallID else { return }
+      self.handleRadioUpdate(update)
     }
   }
 
@@ -493,18 +515,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       pendingInstallFailure = failure
       return
     }
-    // Only a device that believes it is serving has anything to tear down.
-    // This handler is long-lived and fires outside any request, so a late
-    // failure can also arrive after an explicit stop or onto a blocked
-    // screen; there it must not overwrite a verdict the verifier issued or an
-    // idle state the operator chose.
-    //
-    // The cost of this rule, stated because it is a real one: the port
-    // carries no request id, so a failure belonging to a PREVIOUS permit that
-    // arrives after a newer one installed will tear the newer one down. That
-    // is the over-eager direction, and it is the safe one — it ends in a
-    // visible `.radioRefused` the operator can retry from, never in bytes
-    // left on the air or a screen claiming to serve.
+    // A failure after Stop or a verification refusal cannot replace that status.
     guard case .serving = status else { return }
     guard !isHandlingRadioFailure else { return }
     isHandlingRadioFailure = true
@@ -603,6 +614,7 @@ final class VenueSignedServingViewModel: ObservableObject {
 
   func supply(bundleSource: URL, handoffSource: URL, sourceDescription: String, expectedCanonicalEventIdHex: String? = nil) async {
     guard sessionActive else { return }
+    let broadcastWasStarted = didRequestBroadcast
     let owner = select(nil, stage: .acquiring, expectedCanonicalEventIdHex: expectedCanonicalEventIdHex)
     workflow?.refreshSource = .paired(bundle: bundleSource, handoff: handoffSource)
     status = eligible ? .acquiring : .idle
@@ -620,19 +632,8 @@ final class VenueSignedServingViewModel: ObservableObject {
       }
       guard mayCommit(owner, operation: operation) else { return }
       workflow?.artifact = artifact
-      let configured = workflow?.expectedCanonicalEventIdHex != nil
+      workflow?.pendingSave = (sourceDescription, broadcastWasStarted)
       await resumeSelected(owner: owner, operation: operation)
-      guard mayCommit(owner, operation: operation) else { return }
-      if configured {
-        guard let expected = workflow?.expectedCanonicalEventIdHex,
-          let actual = workflow?.receipt?.identity.eventIdHex,
-          VenueBundleURLTemplate.normalizedEventId(actual) == VenueBundleURLTemplate.normalizedEventId(expected) else { return }
-      }
-      store.store(VenuePublicArtifactRecord(
-        bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
-        sourceDescription: sourceDescription, storedAt: Date(), refreshSource: workflow?.refreshSource))
-      hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
-      storedSourceDescription = sourceDescription
     }
   }
 
@@ -686,6 +687,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       return
     }
 
+    let broadcastWasStarted = didRequestBroadcast
     let owner = select(nil, stage: .acquiring)
     workflow?.refreshSource = .link(bundle: bundleSource, handoff: Data(VenueKotlinBytes.swiftBytes(handoffBytes)))
     status = eligible ? .acquiring : .idle
@@ -705,18 +707,37 @@ final class VenueSignedServingViewModel: ObservableObject {
         handoffBytes: Data(VenueKotlinBytes.swiftBytes(handoffBytes))
       )
       workflow?.artifact = artifact
-      await resumeSelected(owner: owner, operation: operation)
-      guard mayCommit(owner, operation: operation) else { return }
       // Names where the BUNDLE came from. The handoff came from the link, and the
       // spec is explicit that a consumer credits it to whoever handed that over,
       // never to a host — so this string must not read as the handoff's origin.
       let description = "link, bundle from \(bundleSource.host ?? bundleUrlText)"
-      store.store(VenuePublicArtifactRecord(
-        bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
-        sourceDescription: description, storedAt: Date(), refreshSource: workflow?.refreshSource))
-      hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
-      storedSourceDescription = description
+      workflow?.pendingSave = (description, broadcastWasStarted)
+      await resumeSelected(owner: owner, operation: operation)
     }
+  }
+
+  private func saveSelection(canBroadcastNow: Bool, code: String?) {
+    guard let pending = workflow?.pendingSave, let artifact = workflow?.artifact else { return }
+    let rule = ExportedKotlinPackages.org.levarac.parallax.venue.venuePackSaveRule(
+      canBroadcastNow: canBroadcastNow, code: code, broadcastWasStarted: pending.broadcastWasStarted)
+    if rule == .NEVER {
+      // A started broadcast also protects its saved pack while a replacement
+      // waits. Only a refusal that holds without that protection is final.
+      if !pending.broadcastWasStarted || ExportedKotlinPackages.org.levarac.parallax.venue.venuePackSaveRule(
+        canBroadcastNow: false, code: code, broadcastWasStarted: false) == .NEVER {
+        workflow?.pendingSave = nil
+      }
+      return
+    }
+    // A configured source must first prove it names the selected event.
+    guard workflow?.expectedCanonicalEventIdHex == nil || workflow?.receipt != nil else { return }
+    guard rule == .ALWAYS || (rule == .IF_NONE_IS_SAVED && store.record == nil) else { return }
+    store.store(VenuePublicArtifactRecord(
+      bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
+      sourceDescription: pending.source, storedAt: Date(), refreshSource: workflow?.refreshSource))
+    hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
+    if !hasUnsavedArtifact { workflow?.pendingSave = nil }
+    storedSourceDescription = pending.source
   }
 
   /// Acquires the selected event's bundle when the app is configured for the
@@ -1016,6 +1037,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       switch result {
       case .rejected(let failure):
         workflow?.stage = .settled
+        saveSelection(canBroadcastNow: false, code: failure.packSaveCode)
         status = eligible ? .importRejected(failure) : .idle
         return
       case .imported(let imported):
@@ -1023,6 +1045,7 @@ final class VenueSignedServingViewModel: ObservableObject {
           VenueBundleURLTemplate.normalizedEventId(imported.identity.eventIdHex)
             != VenueBundleURLTemplate.normalizedEventId(expected) {
           workflow?.stage = .settled
+          workflow?.pendingSave = nil
           status = .acquisitionFailed(.eventIdentityMismatch)
           return
         }
@@ -1055,6 +1078,7 @@ final class VenueSignedServingViewModel: ObservableObject {
       switch decision {
       case .blocked(let rejection):
         workflow?.stage = .settled
+        saveSelection(canBroadcastNow: false, code: rejection.reason.rawValue)
         switch rejection.reason {
         case .expired, .noCurrentEnvelope, .envelopeRejected, .staleDefinition: workflow?.refused = true
         case .clockUnavailable, .notStarted, .registryUnavailable: break
@@ -1067,12 +1091,13 @@ final class VenueSignedServingViewModel: ObservableObject {
           return
         }
         status = .blocked(rejection)
-        scheduleRecheckIfNeeded(for: rejection, unreachable: unreachable, generation: lease)
+        scheduleRecheckIfNeeded(for: rejection, generation: lease)
         return
       case .permitted(let permit):
         workflow?.refused = false
         guard case .available(let now) = clock() else {
           workflow?.stage = .settled
+          saveSelection(canBroadcastNow: false, code: VenueServingBlock.clockUnavailable.rawValue)
           status = .blocked(VenueServingRejection(reason: .clockUnavailable)!)
           return
         }
@@ -1090,17 +1115,18 @@ final class VenueSignedServingViewModel: ObservableObject {
             await self?.handleExpiry(generation: lease)
           }
         }
+        saveSelection(canBroadcastNow: true, code: nil)
         workflow?.stage = .settled
         return
       }
     }
+    // Neither answer was usable. This counts as an unfinished check.
+    saveSelection(canBroadcastNow: false, code: nil)
     if wantsBroadcasting, didRequestBroadcast, workflow?.refused == false, !packHasEnded {
-      // Neither answer could be used, because the clock changed during both.
-      // That says nothing about the pack, so it counts as no answer.
       let rejection = VenueServingRejection(reason: .registryUnavailable)!
       workflow?.stage = .settled
       status = .blocked(rejection)
-      scheduleRecheckIfNeeded(for: rejection, unreachable: true, generation: generation)
+      scheduleRecheckIfNeeded(for: rejection, generation: generation)
       return
     }
     workflow?.stage = .parked
@@ -1112,40 +1138,30 @@ final class VenueSignedServingViewModel: ObservableObject {
     return now >= end
   }
 
-  /// `.notStarted` is the one rejection that names its own wake-up instant
-  /// (`recheckAtUnixSeconds`). Without arming a timer for it, a device
-  /// holding a not-yet-started pack never re-evaluates on its own and stays
-  /// blocked until some unrelated event (foreground, clock change) happens
-  /// to trigger a refresh (beid#530). An unreachable registry names none, so
-  /// a started broadcast gets a fixed one, or the pack's end when that is
-  /// earlier: `handleExpiry` ends the waiting there.
-  private func scheduleRecheckIfNeeded(for rejection: VenueServingRejection, unreachable: Bool, generation: UUID) {
-    let now: Int64
-    if case .available(let reading) = clock() {
-      now = reading
-    } else {
-      // The timer only measures the time between the two, so 30 seconds need no clock.
-      guard unreachable else { return }
-      now = 0
+  private func scheduleRecheckIfNeeded(for rejection: VenueServingRejection, generation: UUID) {
+    let now: Int64?
+    switch clock() {
+    case .available(let reading): now = reading
+    case .unavailable: now = nil
     }
-    let recheckAt: Int64
-    if unreachable {
-      let end = workflow?.receipt?.broadcastUntilUnixSeconds ?? .max
-      // Never at once: the check that failed has not returned yet.
-      recheckAt = max(now + 1, min(now + Self.registryRecheckSeconds, end))
-    } else {
-      guard rejection.reason == .notStarted, let named = rejection.recheckAtUnixSeconds else { return }
-      // The time can pass while the check runs. The next check then reads a later clock.
-      guard named > now || didRequestBroadcast else { return }
-      recheckAt = max(named, now + 1)
-    }
+    guard let wait = ExportedKotlinPackages.org.levarac.parallax.venue.venueRecheckWaitSeconds(
+      blockCode: rejection.reason.rawValue,
+      recheckAtUnixSeconds: rejection.recheckAtUnixSeconds,
+      broadcastWasStarted: didRequestBroadcast,
+      packWasRefused: workflow?.refused == true,
+      endsAtUnixSeconds: workflow?.receipt?.broadcastUntilUnixSeconds,
+      nowUnixSeconds: now
+    ) else { return }
+    // The timer measures an interval even when the clock is unavailable.
+    let start = now ?? 0
     recheckIsPlanned = true
-    expiry.schedule(stopAtUnixSeconds: recheckAt, now: now) { [weak self] in
+    expiry.schedule(stopAtUnixSeconds: start + wait, now: start) { [weak self] in
       await self?.handleExpiry(generation: generation)
     }
   }
 
   private func install(_ permit: VenueServePermit, generation: UUID, now: Int64) {
+    bindRadioUpdates()
     pendingInstallFailure = nil
     isInstalling = true
     defer { isInstalling = false }
@@ -1323,10 +1339,13 @@ final class VenueSignedServingViewModel: ObservableObject {
         workflow?.artifact = artifact
         workflow?.receipt = receipt
         workflow?.refused = false
+        let description = workflow?.pendingSave?.source ?? storedSourceDescription ?? "Venue pack"
         store.store(VenuePublicArtifactRecord(
           bundleBytes: artifact.bundleBytes, handoffBytes: artifact.handoffBytes,
-          sourceDescription: storedSourceDescription ?? "Venue pack", storedAt: Date(), refreshSource: source))
+          sourceDescription: description, storedAt: Date(), refreshSource: source))
         hasUnsavedArtifact = store.persistenceWriteFailure != nil || store.isPersistenceSuspended
+        if !hasUnsavedArtifact { workflow?.pendingSave = nil }
+        storedSourceDescription = description
       }
     }
     renewalTask = task

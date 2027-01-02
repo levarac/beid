@@ -59,6 +59,28 @@ class SignedDefinitionFetcherTest {
     }
 
     @Test
+    fun maximumSizePayloadStillGetsATypedHashMismatch() = runTest {
+        val vector = readEventDefinitionVector("vectors/positive/event-definition-v1.json")
+        val fetcher = SignedDefinitionFetcher(
+            template = requireNotNull(createDefinitionUrlTemplate("https://defs.example/{definitionHash}")),
+            transport = RecordingRegistryTransport(
+                RegistryHttpResponse(statusCode = 200, body = "", bodyBytes = ByteArray(524_288)),
+            ),
+        )
+
+        val error = assertFailsWith<DefinitionFetchException> {
+            fetcher.fetch(
+                eventId = vector.vectorEventId(),
+                registration = vector.anchorRegistration(),
+                record = vector.definitionRecord(),
+                selectedAt = vector.definitionRecord().validFrom,
+                encodedEventKeySet = vector.requiredString("eventKeySetHex").vectorHexBytes(),
+            )
+        }
+        assertEquals(DefinitionFetchError.HASH_MISMATCH, error.reason)
+    }
+
+    @Test
     fun oversizedRemotePayloadIsRejectedBeforeDomainHashing() = runTest {
         val vector = readEventDefinitionVector("vectors/positive/event-definition-v1.json")
         val fetcher = SignedDefinitionFetcher(

@@ -8,10 +8,11 @@ import SwiftUI
 struct SensingStopConfirmSnapshot {
   let proofID: UUID?
   let event: EventSession
+  let hasRecord: Bool
 
   /// What the confirmation says. There is one stop action; the message only
   /// differs by whether a Record exists yet.
-  var copy: SensingStopConfirmCopy { SensingStopConfirmCopy(hasRecord: proofID != nil) }
+  var copy: SensingStopConfirmCopy { SensingStopConfirmCopy(hasRecord: hasRecord) }
 }
 
 struct SensingStopConfirmCopy: Equatable {
